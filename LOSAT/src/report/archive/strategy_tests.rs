@@ -514,10 +514,10 @@ impl Write for Full {
 // fails to flush them and posts its chain at byte 420 (`ostream::DocumentEnd::Unwound`), and the
 // run ends with the read's exception, exit status 255, after those posts, which the BLAST archive
 // saves as one message each.
-/// The posts of the write of a request that NCBI's stream threw in wait for the run's end
-/// (`State::thrown_posts`), which writes them before the run's error, to the run's diagnostics and
-/// archive; no batch start comes for them (where they waited for one, the run ended with LOSAT's
-/// internal error, exit status 1).
+/// The request that NCBI's stream threw in waits for the run's end (`State::thrown`), which
+/// writes it with its posts before the run's error, to the run's diagnostics and archive; no
+/// batch start comes for them (where they waited for one, the run ended with LOSAT's internal
+/// error, exit status 1).
 #[test]
 fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() {
     let pssm = crate::blastinput::pssm_text::read_pssm_xml(
@@ -534,7 +534,10 @@ fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() 
     for line in crate::report::ostream::close_failure_posts("tblastn", 420) {
         let mut post = Vec::new();
         crate::report::ostream::post_strategy_error(&mut post, None, &line).unwrap();
-        messages.push((ERROR, crate::report::diag_log::sanitize(&post)));
+        messages.push((
+            crate::report::diag_log::ERROR,
+            crate::report::diag_log::sanitize(&post),
+        ));
         chain.extend_from_slice(&post);
     }
     for archived in [false, true] {

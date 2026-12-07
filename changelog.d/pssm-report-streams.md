@@ -23,4 +23,5 @@
   in a coding that NCBI does not convert to a protein one (iupacna, ncbi2na, ncbi4na, ncbi8na, ncbipna, ncbi8aa, ncbipaa, a gap),
   which LOSAT refused. A run whose search strategy's request NCBI's stream cannot write ends
   there with NCBI's error (exit status 255), with no PSSM file, `-outfmt 11` included for `tblastn -in_pssm`, where LOSAT
-  refused the PSSM or the format before.
+  refused the PSSM or the format before; with `-export_search_strategy -` on the report's standard output, NCBI's post of
+  a character that its writer replaced in that request now comes before the request's bytes, as in NCBI's output.

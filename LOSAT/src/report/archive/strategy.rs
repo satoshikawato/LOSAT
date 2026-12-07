@@ -57,7 +57,7 @@ use anyhow::Result;
 use super::options::OptionInputs;
 use super::writer::{encode_strategy_request, EncodedStrategyRequest, RequestInputs};
 use super::{ArchiveHandle, ArchiveRequest, HandleCarry, OptionsHandle, SearchedContext0};
-use crate::report::diag_log::{Posts, ERROR};
+use crate::report::diag_log::Posts;
 use crate::report::ostream::{
     emit_strategy_posts, CoutStrategy, DocumentEnd, RequestPoint, StrategyStream,
 };
@@ -278,24 +278,6 @@ impl StrategySink for ReceivedFile {
     }
 }
 
-// No NCBI counterpart: the posts of a write of a request that NCBI's stream threw in
-// (`StrategyExport::write_with`), kept for the run's error.
-/// The posts that a sink writes to its diagnostics, each one write: without an archive, each post
-/// of the strategy's streams is one write (`ostream::post_strategy_error`).
-#[derive(Default)]
-struct WrittenPosts(Vec<Vec<u8>>);
-
-impl Write for WrittenPosts {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.push(buf.to_vec());
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 // No NCBI counterpart: tracks a batch's pending `Posts` and whether its request carried `803.7`
 // diagnostics so `end_export` can detect untaken posts without storing a flag on `RequestMark`.
 struct PendingBatch {
@@ -318,10 +300,10 @@ struct State {
     /// The request mark of each batch encoded (`write_with`), by the run's first query of the
     /// batch, until the run takes it (`take_posts`) to release the request where the batch starts.
     pending: Vec<PendingBatch>,
-    /// NCBI's posts of the write of the request that NCBI's stream threw in (`write_with`: the
-    /// request's `803.7` posts, an unwound request's `Close` failure), which NCBI made before the
-    /// stream's exception ended the run: the run's end writes them before that error (`end_run`).
-    thrown_posts: Posts,
+    /// The run's first query of the batch whose request NCBI's stream threw in (`write_with`), held
+    /// (`HeldRequest::Partial`) until the run's end writes it with the run's diagnostics, before
+    /// that error (`end_run`).
+    thrown: Option<usize>,
 }
 
 struct Shared {
@@ -726,7 +708,7 @@ impl StrategyExport {
                 noted_through: 0,
                 stop: usize::MAX,
                 pending: Vec::new(),
-                thrown_posts: Posts::new(),
+                thrown: None,
             }),
             held: Mutex::new(HeldSink { sink, requests }),
         }));
@@ -867,34 +849,18 @@ impl StrategyExport {
                 made_one = true;
                 // NCBI's stream threw while it wrote this request (an element stated as `NULL` in a
                 // PSSM query, `encoder::NullElement`; or a delay buffer's read that failed): NCBI's
-                // error ends the run there, after the bytes its stream wrote, so those go to the
-                // sink now, and the posts of the write (the request's `803.7` posts; an unwound
-                // request's `Close` failure, `ostream::DocumentEnd::Unwound`) wait for the run's
-                // end, which writes them before the error (`State::thrown_posts`, `end_run`)
-                // wherever the run's error returns from. A write of the stream's that fails
-                // (`StrategyWriteFault`, which NCBI's `CATCH_ALL` swallows: exit status 0) ends
-                // the run as a failed write instead, after the posts made up to it and its write
-                // fault (`cli::NativeError::write_failure_after`, exit status 6; Owner decision
-                // RGCUT-1, 2026-12-04, Q-RGCUT=A); none of the posts waits then.
+                // error ends the run there. The request waits for the run's end, which writes it
+                // with the run's diagnostics before the error (`end_run`), wherever the run's error
+                // returns from: its `803.7` posts, which NCBI made as its stream wrote, come between
+                // its stream's writes of its buffer (on the report's standard output, before the
+                // bytes that the stream held at the throw, `ostream::DocumentEnd::end_writes`).
                 if let Some(thrown) = encoded.thrown.take() {
                     shared.write_held(|at| at < queries.start, &mut std::io::sink(), None)?;
                     hook_lock(&shared.held)
                         .requests
                         .push_back((queries.start, HeldRequest::Partial(encoded)));
-                    let mut written = WrittenPosts::default();
-                    return match shared.write_held(|at| at <= queries.start, &mut written, None) {
-                        Ok(()) => {
-                            for text in written.0 {
-                                state.thrown_posts.post(ERROR, text);
-                            }
-                            Err(thrown.into())
-                        }
-                        Err(error) if crate::report::ostream::is_strategy_write_fault(&error) => {
-                            Err(crate::cli::NativeError::write_failure_after(&written.0.concat())
-                                .into())
-                        }
-                        Err(error) => Err(error.into()),
-                    };
+                    state.thrown = Some(queries.start);
+                    return Err(thrown.into());
                 }
                 has_posts |= !encoded.posts.is_empty();
                 posts.append(&Posts::request(self.clone(), queries.start));
@@ -1138,10 +1104,13 @@ fn write_held_of(open: &[std::sync::Weak<Shared>]) {
 /// 0 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero); a
 /// run that failed otherwise ends with its own error.
 ///
-/// NCBI's posts of the write of a request that NCBI's stream threw in (`State::thrown_posts`),
-/// which NCBI made before its exception ended the run, go first, to the run's diagnostics
-/// `diagnostics` (each a message of the run's archive `archive`): the run's error follows them
-/// wherever it returned from, on the command line, in the library and on LOSAT Web alike.
+/// The request that NCBI's stream threw in (`State::thrown`) goes first, with its posts, which
+/// NCBI made before its exception ended the run, on the run's diagnostics `diagnostics` (each a
+/// message of the run's archive `archive`) between its writes: the run's error follows them
+/// wherever it returned from, on the command line, in the library and on LOSAT Web alike. A write
+/// of it that fails (`StrategyWriteFault`, after its write fault's post) ends the run as a failed
+/// write instead (`cli::NativeError::write_failure`, exit status 6; Owner decision RGCUT-1,
+/// 2026-12-04, Q-RGCUT=A).
 pub fn end_run(
     strategy: Option<&StrategyExport>,
     diagnostics: &mut dyn Write,
@@ -1151,10 +1120,17 @@ pub fn end_run(
     let Some(strategy) = strategy else {
         return result;
     };
-    let thrown_posts = strategy.with_state(|state| std::mem::take(&mut state.thrown_posts));
-    // A run whose stream threw ends with that exception even where its posts fail to show.
-    let result = match thrown_posts.write(diagnostics, archive) {
+    let thrown = strategy.with_state(|state| state.thrown.take());
+    let written = thrown.map_or(Ok(()), |first| {
+        strategy
+            .0
+            .write_held(|at| at <= first, diagnostics, archive)
+    });
+    // A run whose stream threw ends with that exception even where its posts fail to show, or as
+    // a failed write where the request's write fails (below: `failed`).
+    let result = match written {
         Ok(()) => result,
+        Err(error) if crate::report::ostream::is_strategy_write_fault(&error) => Err(error.into()),
         Err(error) => result.and(Err(error.into())),
     };
     let ended = end_export(strategy, result);

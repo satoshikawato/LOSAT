@@ -2376,3 +2376,39 @@ fn a_refused_master_id_of_in_msa_comes_after_round_1s_files() {
         assert_eq!(names(&dir), ["a.txt", "p.asn", "s.asn"], "{row}");
     }
 }
+
+// NCBI 2.17.0 (probe h3 of B-D48b2, line WQA D48, 2026-12-07; review r3 L3, DECISIONS 157 (d)):
+// `-export_search_strategy -` with the report on standard output, of `ps9_xml_dl_ovf.xml` whose
+// title holds the byte 0x7F, with standard output and standard error in one file (`2>&1`; the
+// frozen file is NCBI's). NCBI's object stream posts its `803.7` for the byte as it writes the
+// title, while the request's bytes sit in its buffer; the failed read of the delayed member
+// unwinds the stream, whose `Close` flushes the 420 bytes; then the exception, status 255. The
+// post comes between the prolog and the request (LOSAT wrote the request before the post).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_thrown_requests_post_comes_before_its_bytes_on_the_reports_standard_output() {
+    let (base, _dir, home) = scratch("h3_7f");
+    let input = base.join("h3_7f.xml");
+    let pssm = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pssm/ps9_xml_dl_ovf.xml"),
+    )
+    .unwrap();
+    let titled = pssm.replace("rnd random", "rnd\u{7f}random");
+    assert_ne!(titled, pssm);
+    std::fs::write(&input, titled).unwrap();
+    let merged = base.join("o");
+    let out = std::fs::File::create(&merged).unwrap();
+    let status = losat_psiblast(&home)
+        .args(["-db", "tests/db_search/paja", "-in_pssm", path(&input)])
+        .args(["-num_threads", "1", "-export_search_strategy", "-"])
+        .stdin(std::process::Stdio::null())
+        .stdout(out.try_clone().unwrap())
+        .stderr(out)
+        .status()
+        .expect("run LOSAT CLI");
+    assert_eq!(status.code(), Some(255));
+    assert_eq!(
+        String::from_utf8_lossy(&std::fs::read(&merged).unwrap()),
+        String::from_utf8_lossy(&ncbi_out("db.xml.ps.h3_7f.strat.merged"))
+    );
+}

@@ -62,8 +62,14 @@ D8F317A00FD40073F5EC16146771D0'H
       subject sequences {
         {
           id {
-            genbank { accession "AAA00001", version 1 },
-            genbank { accession "AAA00001", version 2 }
+            genbank {
+              accession "AAA00001",
+              version 1
+            },
+            genbank {
+              accession "AAA00001",
+              version 2
+            }
           },
           descr {
             user {
@@ -235,7 +241,10 @@ D8F317A00FD40073F5EC16146771D0'H
             dim 2,
             ids {
               local str "Query_1",
-              genbank { accession "AAA00001", version 1 }
+              genbank {
+                accession "AAA00001",
+                version 1
+              }
             },
             loc {
               int {
@@ -248,7 +257,10 @@ D8F317A00FD40073F5EC16146771D0'H
                 from 0,
                 to 39,
                 strand unknown,
-                id genbank { accession "AAA00001", version 1 }
+                id genbank {
+                  accession "AAA00001",
+                  version 1
+                }
               }
             }
           }
@@ -418,7 +430,9 @@ D8F317A00FD40073F5EC16146771D0'H
             dim 2,
             ids {
               local str "Query_1",
-              genbank { accession "AAA00001" }
+              genbank {
+                accession "AAA00001"
+              }
             },
             loc {
               int {
@@ -431,7 +445,9 @@ D8F317A00FD40073F5EC16146771D0'H
                 from 3,
                 to 38,
                 strand unknown,
-                id genbank { accession "AAA00001" }
+                id genbank {
+                  accession "AAA00001"
+                }
               }
             }
           }
@@ -479,7 +495,10 @@ D8F317A00FD40073F5EC16146771D0'H
             dim 2,
             ids {
               local str "Query_1",
-              genbank { accession "AAA00001", version 2 }
+              genbank {
+                accession "AAA00001",
+                version 2
+              }
             },
             loc {
               int {
@@ -492,7 +511,10 @@ D8F317A00FD40073F5EC16146771D0'H
                 from 0,
                 to 39,
                 strand unknown,
-                id genbank { accession "AAA00001", version 2 }
+                id genbank {
+                  accession "AAA00001",
+                  version 2
+                }
               }
             }
           }

@@ -1309,3 +1309,46 @@ fn a_record_subject_s_title_of_punctuation_is_its_whole_bioseq_s() {
         "{err}"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:926,1033-1035
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1977-1981
+// The organism report refuses a protein subject Bioseq whose title LOSAT's makeblastdb does not
+// make (`organism::print_object`): NCBI makes that title, whose end only decides whether it
+// crashes, though the report drops the Bioseq (no Blast-def-line). in/bsrc_subj_p_mag.asn's
+// Subject_3, a hit, untitled and with a protein feature located by an `equiv`: LOSAT's
+// makeblastdb ends on that Bioseq (its length is not determined), and NCBI BLAST+ 2.17.0 prints
+// the organism report without it and skips its alignment in `-outfmt 0` (probe I-D59m m18 E).
+// A nucleotide's title is not refused there (rows bsrc_k2_*).
+#[test]
+fn the_organism_report_refuses_a_protein_whose_title_losat_does_not_make() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bsrc_subj_p_mag.asn"
+    ))
+    .unwrap();
+    let edit = |text: &str, old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replacen(old, new, 1)
+    };
+    let text = edit(&text, "},\n            title \"p3\"\n", "}\n");
+    let text = edit(
+        &text,
+        "seq-data ncbieaa \"NRWEVCSKIKQLLDDGIHVV\"\n          }\n        }\n      },\n      \
+         algorithm-options",
+        "seq-data ncbieaa \"NRWEVCSKIKQLLDDGIHVV\"\n          },\n          annot { { data \
+         ftable { { data prot { name { \"kinase\" } }, location equiv { whole local str \
+         \"Subject_3\" } } } } }\n        }\n      },\n      algorithm-options",
+    );
+    let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", "18"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_ne!(status, 0, "{err}");
+    assert!(
+        err.contains("a subject Bioseq whose title LOSAT's makeblastdb does not make either"),
+        "{err}"
+    );
+}

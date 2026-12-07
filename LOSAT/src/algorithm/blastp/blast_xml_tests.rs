@@ -114,6 +114,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
             found: false,
         },
         hits: vec![MadeHit::Call {
+            q_idx: 0,
             s_idx: 0,
             lists: std::slice::from_ref(&list),
             rows: &rows,

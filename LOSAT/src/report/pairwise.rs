@@ -1383,15 +1383,18 @@ fn write_subject_part<'h, W: Write>(
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
-    let html_throws = config
-        .html
-        .as_ref()
-        .is_some_and(|report| report.links.registry.throws());
+    // Made only where asked (`-html`, or ids that the display compares).
     let heading = |s_idx| {
         group.heading(
             s_idx,
             |a, b| config.seq_align_ids_match(a, b),
-            |subject| heading_of(subject).starts(protein, html_throws),
+            |subject| {
+                let html_throws = config
+                    .html
+                    .as_ref()
+                    .is_some_and(|report| report.links.registry.throws());
+                heading_of(subject).starts(protein, html_throws)
+            },
         )
     };
     let (hits, indices) = (

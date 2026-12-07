@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::blastinput::ncbi_environment::ApplicationStart;
+use crate::utils::same_file::same_file_target;
 
 /// [`check_disk_logfile_with`] of a command-line run (`Disk`, no inputs outside its argv).
 fn check_disk_logfile<S: AsRef<OsStr>>(

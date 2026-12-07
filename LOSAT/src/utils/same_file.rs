@@ -1,6 +1,6 @@
 //! Whether two names are one file: the check that a `-logfile` file is not one of the run's
-//! input files ([`same_file_target`], `report::log_inputs`), and the canonical path of a
-//! directory ([`canonical_path`], `writedb::gi_mask`).
+//! input files ([`same_file_target`], [`LogTarget`]: `report::log_inputs`), and the canonical
+//! path of a directory ([`canonical_path`], `writedb::gi_mask`).
 //!
 //! Unix compares the device and inode of existing files. Elsewhere (Windows, WASI) two names
 //! are the same file when they have the same canonical path ([`canonical_path`]:
@@ -13,6 +13,7 @@
 //! symbolic links, but not a hard link to the file (a second name of the same file): such an
 //! alias is not one file on WASI.
 
+use std::cell::OnceCell;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
@@ -108,57 +109,122 @@ pub(crate) fn resolved_by_names(path: &Path) -> Option<PathBuf> {
 
 /// Whether `log_path` (a file path that `-logfile` would open with `create(true).append(true)`)
 /// and `input_path` (an input file path read by the run) refer to the same file or would create
-/// and read the same missing file (line WQA D23, `Q-D23=A`).
-///
-/// - Directories and character devices (such as `/dev/null` or `/dev/stderr`) return `false`.
-/// - When both paths exist: Unix compares `(dev, ino)` (handling symlinks, hard links, relative
-///   paths, and case-insensitive file systems); Windows compares `GetFileInformationByHandle`
-///   volume/index IDs with a `path_identity` fallback; WASI compares `path_identity`.
-/// - When neither path exists yet: both paths resolve dangling symlinks (up to 40 hops) and
-///   canonicalize their existing parent directory (falling back to `lexical_absolute`), so
-///   `-logfile missing.fa` matching a missing `-query missing.fa` (or via a symlink directory or
-///   dangling symlink) is also caught before `-logfile` creates the file.
+/// and read the same missing file (line WQA D23, `Q-D23=A`): [`LogTarget::same_file`] of a
+/// [`LogTarget`] made for this one comparison.
 pub(crate) fn same_file_target(log_path: &Path, input_path: &Path) -> bool {
-    match (std::fs::metadata(log_path), std::fs::metadata(input_path)) {
-        (Ok(log_meta), Ok(input_meta)) => {
-            if log_meta.is_dir() || input_meta.is_dir() {
-                return false;
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{FileTypeExt, MetadataExt};
-                if log_meta.file_type().is_char_device() {
+    LogTarget::new(log_path.to_path_buf()).same_file(input_path)
+}
+
+/// A file that `-logfile` would open with `create(true).append(true)`, to compare with the input
+/// files of a run ([`LogTarget::same_file`]). What the file system holds at its path is read on
+/// the first comparison and kept for the next: the check writes nothing between them, so the
+/// answers are those of a reading for each comparison, and a run's inputs read it once (line
+/// WQA D41).
+pub(crate) struct LogTarget {
+    path: PathBuf,
+    /// What is at `path`, read on the first comparison.
+    state: OnceCell<LogState>,
+}
+
+/// What [`LogTarget`] read at its path.
+enum LogState {
+    /// An existing file (`metadata`, through symbolic links).
+    Exists(std::fs::Metadata),
+    /// Nothing exists there: the path after its chain of dangling symbolic links
+    /// ([`missing_target_chain`]) with, made where a comparison needs it, that path resolved
+    /// ([`resolve_chain_parent`]); `None` where opening the path creates no file.
+    Missing(Option<(PathBuf, OnceCell<Option<PathBuf>>)>),
+}
+
+impl LogTarget {
+    /// The file of the path `path`, not read yet.
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            state: OnceCell::new(),
+        }
+    }
+
+    /// The path of the file.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn state(&self) -> &LogState {
+        self.state
+            .get_or_init(|| match std::fs::metadata(&self.path) {
+                Ok(meta) => LogState::Exists(meta),
+                Err(_) => LogState::Missing(
+                    missing_target_chain(&self.path).map(|chained| (chained, OnceCell::new())),
+                ),
+            })
+    }
+
+    /// Whether this file and `input_path` (an input file path read by the run) are the same file
+    /// or would create and read the same missing file (line WQA D23, `Q-D23=A`).
+    ///
+    /// - Directories and character devices (such as `/dev/null` or `/dev/stderr`) return `false`.
+    /// - When both paths exist: Unix compares `(dev, ino)` (handling symlinks, hard links, relative
+    ///   paths, and case-insensitive file systems); Windows compares `GetFileInformationByHandle`
+    ///   volume/index IDs with a `path_identity` fallback; WASI compares `path_identity`.
+    /// - When neither path exists yet: both paths resolve dangling symlinks (up to 40 hops) and
+    ///   canonicalize their existing parent directory (falling back to `lexical_absolute`), so
+    ///   `-logfile missing.fa` matching a missing `-query missing.fa` (or via a symlink directory
+    ///   or dangling symlink) is also caught before `-logfile` creates the file. The last names
+    ///   come first: the resolved paths end in them, so where they differ as [`paths_equal`]
+    ///   compares them ([`last_names_differ`]), so do the paths, and no directory is resolved.
+    pub(crate) fn same_file(&self, input_path: &Path) -> bool {
+        match self.state() {
+            LogState::Exists(log_meta) => {
+                let Ok(input_meta) = std::fs::metadata(input_path) else {
+                    return false;
+                };
+                if log_meta.is_dir() || input_meta.is_dir() {
                     return false;
                 }
-                (log_meta.dev(), log_meta.ino()) == (input_meta.dev(), input_meta.ino())
-            }
-            #[cfg(windows)]
-            {
-                if let (Some(a), Some(b)) = (windows_file_id(log_path), windows_file_id(input_path))
+                #[cfg(unix)]
                 {
-                    return a == b;
+                    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+                    if log_meta.file_type().is_char_device() {
+                        return false;
+                    }
+                    (log_meta.dev(), log_meta.ino()) == (input_meta.dev(), input_meta.ino())
                 }
-                path_identity(log_path)
-                    .zip(path_identity(input_path))
-                    .is_some_and(|(a, b)| a == b)
+                #[cfg(windows)]
+                {
+                    if let (Some(a), Some(b)) =
+                        (windows_file_id(&self.path), windows_file_id(input_path))
+                    {
+                        return a == b;
+                    }
+                    path_identity(&self.path)
+                        .zip(path_identity(input_path))
+                        .is_some_and(|(a, b)| a == b)
+                }
+                #[cfg(not(any(unix, windows)))]
+                {
+                    path_identity(&self.path)
+                        .zip(path_identity(input_path))
+                        .is_some_and(|(a, b)| a == b)
+                }
             }
-            #[cfg(not(any(unix, windows)))]
-            {
-                path_identity(log_path)
-                    .zip(path_identity(input_path))
-                    .is_some_and(|(a, b)| a == b)
+            LogState::Missing(None) => false,
+            LogState::Missing(Some((chained, resolved))) => {
+                if std::fs::metadata(input_path).is_ok() {
+                    return false;
+                }
+                let Some(input) = missing_target_chain(input_path) else {
+                    return false;
+                };
+                if last_names_differ(chained, &input) {
+                    return false;
+                }
+                let Some(log) = resolved.get_or_init(|| resolve_chain_parent(chained)) else {
+                    return false;
+                };
+                resolve_chain_parent(&input).is_some_and(|input| paths_equal(log, &input))
             }
         }
-        (Err(_), Err(_)) => {
-            let (Some(a), Some(b)) = (
-                resolve_missing_target(log_path),
-                resolve_missing_target(input_path),
-            ) else {
-                return false;
-            };
-            paths_equal(&a, &b)
-        }
-        _ => false,
     }
 }
 
@@ -210,11 +276,22 @@ pub(crate) fn created_file_name(log_path: &Path) -> Option<std::ffi::OsString> {
 /// directory) to its canonical parent directory joined with the final file name, or `None` if the
 /// path ends in a directory component (`.`, `..`, or root) or exceeds the symlink hop limit.
 fn resolve_missing_target(path: &Path) -> Option<PathBuf> {
+    resolve_chain_parent(&missing_target_chain(path)?)
+}
+
+/// The path that opening the missing `path` for writing creates, its folder not resolved: `path`
+/// after its chain of dangling symbolic links (up to 40 hops); `None` where the chain ends at an
+/// existing entry (a directory, or a link after the 40th hop) or at a path without a last name
+/// (`.`, `..`, the root).
+fn missing_target_chain(path: &Path) -> Option<PathBuf> {
     const MAX_HOPS: usize = 40;
     let mut current = path.to_path_buf();
-    for _ in 0..MAX_HOPS {
+    let mut hops = 0;
+    // The entry at the end of the chain (`lstat`), read once.
+    let end = loop {
         match std::fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if meta.file_type().is_symlink() && hops < MAX_HOPS => {
+                hops += 1;
                 let target = std::fs::read_link(&current).ok()?;
                 current = if target.is_absolute() {
                     target
@@ -225,16 +302,22 @@ fn resolve_missing_target(path: &Path) -> Option<PathBuf> {
                     }
                 };
             }
-            _ => break,
+            end => break end,
         }
-    }
-    if std::fs::symlink_metadata(&current)
-        .is_ok_and(|meta| meta.file_type().is_symlink() || meta.is_dir())
-    {
+    };
+    if end.is_ok_and(|meta| meta.file_type().is_symlink() || meta.is_dir()) {
         return None;
     }
-    let file_name = current.file_name()?;
-    let parent = match current.parent() {
+    current.file_name()?;
+    Some(current)
+}
+
+/// `chained` (a path of [`missing_target_chain`]) with its folder resolved: the canonical path of
+/// its parent (`.` where it has none; made absolute by name where that does not resolve,
+/// [`lexical_absolute`]) joined with its last name.
+fn resolve_chain_parent(chained: &Path) -> Option<PathBuf> {
+    let file_name = chained.file_name()?;
+    let parent = match chained.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
@@ -243,6 +326,25 @@ fn resolve_missing_target(path: &Path) -> Option<PathBuf> {
         None => lexical_absolute(parent)?,
     };
     Some(resolved_parent.join(file_name))
+}
+
+/// Whether the last names of the paths `a` and `b` of [`missing_target_chain`] differ as
+/// [`paths_equal`] compares them (ASCII case folded on Windows): the paths that
+/// [`resolve_chain_parent`] makes of them end in these names, so they differ too, whatever
+/// their folders resolve to. `false` where one has no last name (none of the chain's paths).
+fn last_names_differ(a: &Path, b: &Path) -> bool {
+    let (Some(a), Some(b)) = (a.file_name(), b.file_name()) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        !a.as_encoded_bytes()
+            .eq_ignore_ascii_case(b.as_encoded_bytes())
+    }
+    #[cfg(not(windows))]
+    {
+        a != b
+    }
 }
 
 /// Compares two resolved non-existent target paths, folding ASCII case on Windows.

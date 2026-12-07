@@ -860,7 +860,6 @@ fn build_database_with_log(
     end_messages: &mut Vec<Vec<u8>>,
     files: &OpenFiles,
 ) -> Result<(), MakedbError> {
-    let registry_blastdb = registry_blastdb(settings);
     let is_protein = args.dbtype == "prot";
     let blastdb_input = args.input_type == "blastdb";
     let asn_format = asn_format(args);
@@ -871,7 +870,13 @@ fn build_database_with_log(
     }
     // LOSAT Web's check ends here, at the log's opening, before the writer makes the database's
     // folders and deletes an older database of its name (`BuildDatabase::new`).
-    let &Steps::Build { env, now, platform } = steps else {
+    let &Steps::Build {
+        env,
+        now,
+        platform,
+        search,
+    } = steps
+    else {
         return Ok(());
     };
 
@@ -983,7 +988,7 @@ fn build_database_with_log(
             &names,
             &user_path,
             is_protein,
-            registry_blastdb,
+            search,
             randomize,
             err,
             &mut cerr,
@@ -1006,7 +1011,7 @@ fn build_database_with_log(
             env,
             &user_path,
             is_protein,
-            registry_blastdb,
+            search,
             stdin,
             err,
         )
@@ -1018,7 +1023,7 @@ fn build_database_with_log(
             (names[0] == b"-").then_some(stdin_map),
             &user_path,
             is_protein,
-            registry_blastdb,
+            search,
             stdin,
             err,
         )
@@ -1130,16 +1135,15 @@ fn copy_input_databases(
     names: &[&[u8]],
     user_path: &[u8],
     is_protein: bool,
-    registry_blastdb: Option<&[u8]>,
+    search: &SearchPath,
     randomize: Option<u32>,
     err: &mut dyn Write,
     cerr: &mut Option<&mut dyn Write>,
 ) -> Result<(), MakedbError> {
     let seqtype = seq_type(is_protein);
-    let search = SearchPath::from_environment(registry_blastdb);
     for &name in names {
         let mut lines = Vec::new();
-        let opened = SeqDb::open_in_cerr(name, seqtype, &search, &mut lines);
+        let opened = SeqDb::open_in_cerr(name, seqtype, search, &mut lines);
         cerr_lines(cerr, err, &lines);
         match opened {
             Ok(_) => {}
@@ -1162,7 +1166,7 @@ fn copy_input_databases(
         ));
     }
     let mut lines = Vec::new();
-    let input = SeqDb::open_in_cerr(&combine_and_quote(names), seqtype, &search, &mut lines);
+    let input = SeqDb::open_in_cerr(&combine_and_quote(names), seqtype, search, &mut lines);
     cerr_lines(cerr, err, &lines);
     let input = input.map_err(input_error)?;
     // The walk of the leaf taxids requests the OIDs first; the raw source's own `CSeqDB` builds
@@ -1199,7 +1203,7 @@ fn copy_input_databases(
         db.end_build(false, &mut warn)
     };
     if closed? {
-        open_new_database(db, user_path, is_protein, registry_blastdb, err)?;
+        open_new_database(db, user_path, is_protein, search, err)?;
     }
     Ok(())
 }
@@ -1232,7 +1236,7 @@ fn add_input_and_close(
     from_stdin: Option<Option<bool>>,
     user_path: &[u8],
     is_protein: bool,
-    registry_blastdb: Option<&[u8]>,
+    search: &SearchPath,
     stdin: &mut dyn Read,
     err: &mut dyn Write,
 ) -> Result<(), MakedbError> {
@@ -1295,7 +1299,7 @@ fn add_input_and_close(
         db.end_build(false, &mut warn)
     };
     if closed? {
-        open_new_database(db, user_path, is_protein, registry_blastdb, err)?;
+        open_new_database(db, user_path, is_protein, search, err)?;
     }
     Ok(())
 }
@@ -1317,7 +1321,7 @@ fn add_asn_and_close(
     env: MakedbEnv,
     user_path: &[u8],
     is_protein: bool,
-    registry_blastdb: Option<&[u8]>,
+    search: &SearchPath,
     stdin: &mut dyn Read,
     err: &mut dyn Write,
 ) -> Result<bool, MakedbError> {
@@ -1383,7 +1387,7 @@ fn add_asn_and_close(
         db.end_build(false, &mut warn)
     };
     if closed? {
-        open_new_database(db, user_path, is_protein, registry_blastdb, err)?;
+        open_new_database(db, user_path, is_protein, search, err)?;
     }
     Ok(true)
 }
@@ -1430,7 +1434,7 @@ fn open_new_database(
     db: &BuildDatabase<'_>,
     user_path: &[u8],
     is_protein: bool,
-    registry_blastdb: Option<&[u8]>,
+    search: &SearchPath,
     err: &mut dyn Write,
 ) -> Result<(), MakedbError> {
     // The serializer's posts of `EndBuild` may have ended the run: no metadata file after them.
@@ -1441,10 +1445,9 @@ fn open_new_database(
     let output_dbname = db.output_dbname();
     let seqtype = seq_type(is_protein);
     // `CSeqDB` names its search path in the message of a database that is not there: the
-    // current directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` (`registry_blastdb`,
-    // of the application settings that the callers of `run_with` read before the build).
-    let search = SearchPath::from_environment(registry_blastdb);
-    let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, &search) {
+    // current directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` (`search`, the
+    // build's: `Steps::Build`).
+    let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, search) {
         Ok(located) => located,
         Err(error) => return Err(MakedbError::Database(error)),
     };

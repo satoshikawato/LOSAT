@@ -13,7 +13,6 @@
 //! F2f), which NCBI reads after it has opened the file of `-logfile`; a library call's words name
 //! its inputs as the command line does, those that it holds in memory too (`Supplied`).
 
-use std::cell::LazyCell;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -37,7 +36,7 @@ use crate::report::run_files::OpenFiles;
 use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
-use crate::utils::same_file::same_file_target;
+use crate::utils::same_file::LogTarget;
 use crate::writedb::alias_file;
 
 /// Data files that `rpsbproc` reads from its `-d` directory (default `data`).
@@ -227,7 +226,11 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     let Some(raw_name) = disk_log_name(log_name) else {
         return Ok(None);
     };
-    let candidates = disk_log_candidates(program, raw_name);
+    // Each file is read once for all the inputs that it is compared with (`LogTarget`).
+    let candidates: Vec<LogTarget> = disk_log_candidates(program, raw_name)
+        .into_iter()
+        .map(LogTarget::new)
+        .collect();
     if candidates.is_empty() {
         return Ok(None);
     }
@@ -946,16 +949,20 @@ impl DirWalk {
     /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
     /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
     /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says, along
-    /// `search_path` (made where a database is opened). The walk goes to `walked`, for the run
-    /// (`Found::run_walk`).
+    /// the search path of `start` (`ApplicationStart::search_path`, made where a database is
+    /// opened). The walk goes to `walked`, for the run (`Found::run_walk`).
     fn reads_any(
         &self,
-        candidates: &[PathBuf],
+        candidates: &[LogTarget],
         db_use: DbUse,
-        search_path: &LazyCell<SearchPath, impl FnOnce() -> SearchPath>,
+        start: &ApplicationStart,
         walked: &mut Option<Found>,
     ) -> bool {
-        let created: Vec<PathBuf> = candidates.iter().chain(&self.run_made).cloned().collect();
+        let created: Vec<PathBuf> = candidates
+            .iter()
+            .map(|candidate| candidate.path().to_path_buf())
+            .chain(self.run_made.iter().cloned())
+            .collect();
         let found = walked.insert(find(&self.dir, &self.dbtype, self.recursive, &created));
         // The walk's list is read where the run reads a file of it: the alias files of
         // `-remove_redundant_dbs`, the files of the databases that the run opens.
@@ -964,7 +971,7 @@ impl DirWalk {
         if !self.remove_redundant && !opens {
             return false;
         }
-        let walk = found.walk(self.remove_redundant, candidates);
+        let walk = found.walk(self.remove_redundant, &created[..candidates.len()]);
         if walk
             .alias_reads
             .iter()
@@ -977,6 +984,7 @@ impl DirWalk {
                 let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
                 let seqtypes = seqtype_slice(db.seqtype);
                 let entry = EntryArgs::default();
+                let search_path = start.search_path();
                 database_reads_named(&name, seqtypes, search_path, db_use, candidates, entry).0
             })
     }
@@ -1349,7 +1357,7 @@ fn opens_to_read(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
 /// `walked`.
 fn matches_any_input(
     program: &str,
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     inputs: &RunInputs,
     start: &ApplicationStart,
     walked: &mut Option<Found>,
@@ -1358,7 +1366,7 @@ fn matches_any_input(
         if inputs
             .files
             .iter()
-            .any(|input| same_file_target(candidate, input))
+            .any(|input| candidate.same_file(input))
         {
             return true;
         }
@@ -1372,14 +1380,11 @@ fn matches_any_input(
     {
         return false;
     }
-    // Made where a file of a database is looked for along it: a walk whose run opens none of the
+    // The search path of the start (`ApplicationStart::search_path`), which the run reads too, is
+    // made where a file of a database is looked for along it: a walk whose run opens none of the
     // databases it finds (`-list_outfmt %f`) reads no file there.
-    let search_path = LazyCell::new(|| {
-        let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
-        SearchPath::from_environment(registry_blastdb.as_deref())
-    });
     for (db_base, seqtype) in &inputs.output_dbs {
-        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, &search_path)
+        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, start.search_path())
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
         {
@@ -1404,7 +1409,7 @@ fn matches_any_input(
     };
     for (db, seqtypes, db_use) in databases {
         let (named, volumes) =
-            database_reads_named(db, seqtypes, &search_path, db_use, candidates, entry);
+            database_reads_named(db, seqtypes, start.search_path(), db_use, candidates, entry);
         if named {
             return true;
         }
@@ -1412,21 +1417,21 @@ fn matches_any_input(
     }
     if inputs.new_alias.as_ref().is_some_and(|alias| {
         alias
-            .read_paths(&search_path, inputs.db_use)
+            .read_paths(start.search_path(), inputs.db_use)
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
     }) {
         return true;
     }
     if let Some(walk) = &inputs.walk {
-        if walk.reads_any(candidates, inputs.db_use, &search_path, walked) {
+        if walk.reads_any(candidates, inputs.db_use, start, walked) {
             return true;
         }
     }
     inputs
         .mb_index
         .as_ref()
-        .is_some_and(|index| matches_mb_index(candidates, index, &volumes_of, &search_path))
+        .is_some_and(|index| matches_mb_index(candidates, index, &volumes_of, start.search_path()))
 }
 
 /// The sequence types tried when resolving a BLAST database for `program` (`SeqDb::open_in` /
@@ -1470,7 +1475,7 @@ fn database_reads_named(
     seqtypes: &[SeqType],
     search_path: &SearchPath,
     db_use: DbUse,
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     entry: EntryArgs<'_>,
 ) -> (bool, Vec<Vec<u8>>) {
     let db_bytes = crate::utils::os_bytes::os_str_bytes(db_name);
@@ -1537,7 +1542,7 @@ fn database_reads_named(
 /// volumes of each `-db` value (`volumes_of`, from `database_reads_named`) and then its
 /// old-style index volumes.
 fn matches_mb_index(
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     index: &MbIndexNames,
     volumes_of: &[(&OsStr, Vec<Vec<u8>>)],
     search_path: &SearchPath,
@@ -1566,7 +1571,7 @@ fn matches_mb_index(
 /// needs the volume's own index file, and the check does not read it; and the old-style names of
 /// the `-db` value that [`matches_mb_index`] adds are read only after the new style fails.
 fn matches_new_style_index(
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     volumes: &[Vec<u8>],
     search_path: &SearchPath,
 ) -> bool {
@@ -1596,7 +1601,7 @@ fn matches_new_style_index(
 /// volume of each name's range, `<base>.NN.idx`, 00 to 99 by default); the loader refuses a range
 /// that it never finishes before it looks for that name's volumes.
 fn matches_old_style_index(
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     index_name: &OsStr,
     search_path: &SearchPath,
 ) -> bool {
@@ -1615,15 +1620,15 @@ fn matches_old_style_index(
     false
 }
 
-fn matches_bytes_path(candidates: &[PathBuf], path: &[u8]) -> bool {
+fn matches_bytes_path(candidates: &[LogTarget], path: &[u8]) -> bool {
     let path = crate::utils::os_bytes::path_of_bytes(path);
     matches_candidate(candidates, &path)
 }
 
-fn matches_candidate(candidates: &[PathBuf], target: &Path) -> bool {
+fn matches_candidate(candidates: &[LogTarget], target: &Path) -> bool {
     candidates
         .iter()
-        .any(|candidate| same_file_target(candidate, target))
+        .any(|candidate| candidate.same_file(target))
 }
 
 impl RunInputs {

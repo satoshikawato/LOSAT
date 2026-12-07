@@ -31,7 +31,7 @@ use crate::algorithm::blastp::hsp::{
     edit_script_ends, update_best_evalue, BlastpHitList, BlastpHsp, BlastpHspList,
     PhiOccurrenceIndex,
 };
-use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimOrdinal, XPrelimHsp};
+use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimTag, XPrelimHsp};
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::phi_search::engine::{
     self, PhiHsp, PhiLink, PhiSearch, PhiSetup, PhiSetupError,
@@ -620,9 +620,9 @@ fn phi_link(args: &ResolvedBlastpArgs, search: &PhiSearch, first_length: usize) 
 /// subject's count of pattern hits (NCBI's `lookup_hits`): a subject of at most `MAX_DBSEQ_LEN`
 /// letters searched whole (`PhiSearch::prelim`), a longer one in NCBI's overlapping parts
 /// (`long_subject_prelim`); then psiblast's `-sum_stats true` (`PhiSearch::link_preliminary`).
-/// The one producer of a subject's preliminary list: the traceback calls it again for the
-/// subjects of the kept lists and selects the kept HSPs by their position in it
-/// (`PhiPrelimOrdinal`, `select_kept_prelim`).
+/// The one producer of a subject's preliminary list; each HSP the hit lists keep carries what the
+/// traceback reads of it besides its extent and score (`PhiPrelimTag`), so the traceback aligns
+/// the kept HSPs without searching the subject again.
 fn subject_prelim(
     search: &PhiSearch,
     subject: &[u8],
@@ -660,7 +660,7 @@ fn long_subject_prelim(
     use crate::core::subject_split::{HardSplitState, DBSEQ_CHUNK_OVERLAP};
     let mut split = HardSplitState::default();
     split.start(length, vec![(0, length as i32)], false);
-    // Every part's HSPs, by the ordinal that their preliminary view carries through the merge.
+    // Every part's HSPs, by the index that their preliminary view carries through the merge.
     let mut found: Vec<PhiHsp> = Vec::new();
     let mut combined: Vec<BlastpPreliminaryHsp> = Vec::new();
     let mut incoming: Vec<BlastpPreliminaryHsp> = Vec::new();
@@ -677,11 +677,10 @@ fn long_subject_prelim(
             hsp.subject_start += offset;
             hsp.subject_end += offset;
             hsp.s_pattern_offset += offset;
-            incoming.push(
-                preliminary_of(&hsp, 0, 0, 0)
-                    .with_phi_ordinal(PhiPrelimOrdinal::new(found.len()))
-                    .hsp,
-            );
+            incoming.push(with_part_index(
+                preliminary_of(&hsp, 0, 0, 0).hsp,
+                found.len(),
+            ));
             found.push(hsp);
         }
         super::prelim_kernel::merge_prelim_subject_chunks(
@@ -695,27 +694,61 @@ fn long_subject_prelim(
     let hsps = combined
         .iter()
         .map(|merged| {
-            let ordinal =
-                PhiPrelimOrdinal::of(merged).expect("every PHI part HSP carries its ordinal");
-            let own = &found[ordinal.index()];
-            PhiHsp {
-                occurrence: own.occurrence,
-                s_pattern_length: own.s_pattern_length,
-                q_pattern_offset: merged.gapped_query_start,
-                s_pattern_offset: merged.gapped_subject_start,
-                query_start: merged.query_start,
-                query_end: merged.query_end,
-                subject_start: merged.subject_start,
-                subject_end: merged.subject_end,
-                score: merged.raw_score,
-                evalue: 0.0,
-                bit_score: 0.0,
-                num: 1,
-                edit_script: Vec::new(),
-            }
+            let own = &found[part_index(merged)];
+            phi_hsp_of(merged, 0.0, phi_tag_of(own))
         })
         .collect();
     Ok((hsps, hits))
+}
+
+/// The part HSP `hsp` with its index `index` in `long_subject_prelim`'s list of every part's HSPs,
+/// carried through the merge of the parts in `query_frame` as `index + 1`: the merge
+/// (`merge_prelim_subject_chunks`) compares `query_context` and `subject_frame`, never
+/// `query_frame`, and keeps the first HSP's `query_frame` when it merges two.
+fn with_part_index(mut hsp: BlastpPreliminaryHsp, index: usize) -> BlastpPreliminaryHsp {
+    hsp.query_frame = index
+        .checked_add(1)
+        .and_then(|value| i32::try_from(value).ok())
+        .expect("a PHI part HSP index in Int4 range");
+    hsp
+}
+
+/// The index that `with_part_index` gave the merged part HSP `hsp`.
+fn part_index(hsp: &BlastpPreliminaryHsp) -> usize {
+    usize::try_from(hsp.query_frame)
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        .expect("every PHI part HSP carries its index")
+}
+
+/// The PHI-BLAST values of `hsp` that its preliminary view carries to the traceback.
+fn phi_tag_of(hsp: &PhiHsp) -> PhiPrelimTag {
+    PhiPrelimTag {
+        occurrence: hsp.occurrence,
+        s_pattern_length: hsp.s_pattern_length,
+        num: hsp.num,
+    }
+}
+
+/// The `PhiHsp` that the preliminary HSP `hsp` with e-value `e_value` and PHI-BLAST values `tag`
+/// stands for (the inverse of `preliminary_of` with `XPrelimHsp::with_phi_tag`): its extent and
+/// score, its pattern starts (`gapped_query_start`, `gapped_subject_start`), no edit script.
+fn phi_hsp_of(hsp: &BlastpPreliminaryHsp, e_value: f64, tag: PhiPrelimTag) -> PhiHsp {
+    PhiHsp {
+        occurrence: tag.occurrence,
+        s_pattern_length: tag.s_pattern_length,
+        q_pattern_offset: hsp.gapped_query_start,
+        s_pattern_offset: hsp.gapped_subject_start,
+        query_start: hsp.query_start,
+        query_end: hsp.query_end,
+        subject_start: hsp.subject_start,
+        subject_end: hsp.subject_end,
+        score: hsp.raw_score,
+        evalue: e_value,
+        bit_score: 0.0,
+        num: tag.num,
+        edit_script: Vec::new(),
+    }
 }
 
 /// The preliminary HSP that the hit lists keep for a PHI HSP of query `q_idx` and subject
@@ -804,10 +837,9 @@ pub(super) fn phi_prelim(
                 query_index: q_idx as u32,
                 hsps: hsps
                     .iter()
-                    .enumerate()
-                    .map(|(index, hsp)| {
+                    .map(|hsp| {
                         preliminary_of(hsp, q_idx, s_idx, query_length)
-                            .with_phi_ordinal(PhiPrelimOrdinal::new(index))
+                            .with_phi_tag(phi_tag_of(hsp))
                     })
                     .collect(),
                 best_evalue: 0.0,
@@ -868,30 +900,9 @@ pub(super) fn phi_prelim(
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:780-794
-/// Keeps only the re-scanned `PhiHsp`s that survived in the preliminary hit list `kept`
-/// (after `-culling_limit` / `-best_hit_*` preliminary filtering), selecting each entry by its
-/// `PhiPrelimOrdinal` in `kept` order so variable-length pattern hits sharing a start offset and
-/// preliminary bounds stay unambiguous.
-fn select_kept_prelim(kept: &[XPrelimHsp], all: Vec<PhiHsp>) -> Vec<PhiHsp> {
-    let mut slots: Vec<Option<PhiHsp>> = all.into_iter().map(Some).collect();
-    kept.iter()
-        .map(|prelim| {
-            let index = prelim
-                .phi_ordinal()
-                .expect("every PHI preliminary HSP carries a PhiPrelimOrdinal")
-                .index();
-            slots
-                .get_mut(index)
-                .and_then(Option::take)
-                .expect("each PHI preliminary ordinal is in range and unique")
-        })
-        .collect()
-}
-
 /// The traceback of a PHI-BLAST search (`s_PHITracebackFromHSPList` of each kept list): the
-/// subject's preliminary HSPs that survived in `list.hsps` (re-found by `PhiSearch::prelim` and
-/// selected by `select_kept_prelim` via `PhiPrelimOrdinal`), each traced with the final X-drop,
+/// subject's preliminary HSPs that survived in `list.hsps`, in their order, as the preliminary
+/// stage left them (`phi_hsp_of` with their `PhiPrelimTag`), each traced with the final X-drop,
 /// its e-value from the count of pattern hits of every scanned subject (`num_patterns_db`, NCBI's
 /// `(Int4)` of its `Int8` sum), reaped by `-evalue`; the final HSPs with their counts
 /// (`pssm_search::traceback0::final_hsp`), into the final hit lists as blastp's traceback inserts
@@ -929,21 +940,24 @@ pub(super) fn phi_traceback(
                 traced.push((q_idx, None));
                 continue;
             }
+            // The subject's letters and the sentinel after them, read in place as the
+            // preliminary stage reads them (no copy).
             let read = subjects.read(list.oid)?;
+            let subject = subjects.residues_and_sentinel(list.oid, &read);
             let residues = read.residues();
-            let mut subject = Vec::with_capacity(residues.len() + 1);
-            subject.extend_from_slice(residues);
-            subject.push(0);
-            let (all_hsps, _) = subject_prelim(search, &subject, residues.len(), &mut scratch)
-                .map_err(|error| match error {
-                    PhiError::Refusal(message) | PhiError::Ncbi(message) => {
-                        anyhow::anyhow!("{message}")
-                    }
-                })?;
-            let hsps = select_kept_prelim(&list.hsps, all_hsps);
+            let hsps = list
+                .hsps
+                .iter()
+                .map(|prelim| {
+                    let tag = prelim
+                        .phi_tag()
+                        .expect("every PHI preliminary HSP carries its PhiPrelimTag");
+                    phi_hsp_of(&prelim.hsp, prelim.e_value, tag)
+                })
+                .collect();
             let kept = search
                 .traceback(
-                    &subject,
+                    subject,
                     residues.len(),
                     hsps,
                     num_patterns_db,

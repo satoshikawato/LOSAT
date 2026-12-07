@@ -72,6 +72,58 @@ fn xml2_block_plan_admits_outfmt_13_to_16() {
     }
 }
 
+// A table of a field list that shows no alignment letters reads a database's subjects as the
+// default fields do (only for the recount of the HSPs with an O or a gap character,
+// `XShownResidues::WithO`); a field of the rows, rpsblast's identities and the reports that render
+// the alignments read every final subject's letters.
+#[test]
+fn tables_without_rows_read_letters_only_to_recount() {
+    use crate::algorithm::blastp::tabular::custom_tabular_spec;
+    use crate::report::pairwise::PairwiseView;
+    use report_prep::recounts_letters_only;
+    let custom = |outfmt: &str, app| {
+        BlastpReport::CustomTabular(custom_tabular_spec(outfmt, app).expect("a field list"))
+    };
+    for app in [
+        BlastpApp::Blastp,
+        BlastpApp::Psiblast,
+        BlastpApp::Deltablast,
+    ] {
+        for report in [
+            BlastpReport::Text(OutputFormat::Tabular),
+            BlastpReport::Text(OutputFormat::TabularWithComments),
+            BlastpReport::Archive,
+            custom("6 score", app),
+            custom(
+                "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore score",
+                app,
+            ),
+            custom("7 nident mismatch gaps", app),
+            custom("10 qseqid sseqid", app),
+        ] {
+            assert!(recounts_letters_only(report, app), "{app:?} {report:?}");
+        }
+        for report in [
+            custom("6 qseq", app),
+            custom("6 sseq", app),
+            custom("7 pident btop", app),
+            custom("10 positive", app),
+            custom("6 score ppos", app),
+            BlastpReport::Pairwise(PairwiseView::Pairwise),
+            BlastpReport::Xml,
+        ] {
+            assert!(!recounts_letters_only(report, app), "{app:?} {report:?}");
+        }
+    }
+    // A delimiter alone makes a spec of blastp's only (psiblast's and deltablast's formatters
+    // keep the tab: their `6 delim=@` is the default outfmt 6, `TabularSpec::of_app`).
+    let blastp = BlastpApp::Blastp;
+    assert!(recounts_letters_only(custom("6 delim=@", blastp), blastp));
+    let rps = BlastpApp::Rpsblast;
+    assert!(recounts_letters_only(custom("6 score", rps), rps));
+    assert!(!recounts_letters_only(custom("6 pident", rps), rps));
+}
+
 // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): a stored residue reads as the letter that
 // `ListedSubjects::read_titles` writes into its record (`ncbistdaa_to_ascii`), for every code
 // and for a code past the table; the O test and the O of a rendered row agree.
@@ -390,7 +442,7 @@ fn the_unknown_matrix_error_names_each_querys_messages() {
         FastaRecord::new("Query_4", b"d", b"MKVL"),
     ];
     assert_eq!(
-        unknown_matrix_message(&records),
+        unknown_matrix_message(&records, |_| None),
         "Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 2 \
              Error: Unknown error code -1 Warning: Sequence contains no data \
              Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 0, 3 \
@@ -543,7 +595,7 @@ fn make_blastp_args() -> BlastpArgs {
         gap_trigger: None,
         sum_stats: false,
         first_query_ordinal: 0,
-        scope_refusal: None,
+        batch_scope: None,
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,
@@ -589,6 +641,115 @@ fn db_extent_holds_a_total_of_2_to_the_32_letters_or_more() {
             Some(total),
             "{name}"
         );
+    }
+}
+
+/// A PSSM search of the three-letter query `MKV` whose Bioseq letters are `letters`
+/// (`PsiSearch::bioseq_letters`): a later round's search as `PsiSearch::from_engine` makes it,
+/// which stands for an `-in_pssm` query's too (`written_finds` reads the letters' source only).
+fn psi_search_with(
+    letters: Option<crate::algorithm::pssm_search::BioseqLetters>,
+) -> std::sync::Arc<crate::algorithm::pssm_search::PsiSearch> {
+    let blk = crate::core::psi::KarlinBlk {
+        lambda: 0.3,
+        k: 0.1,
+        h: 0.4,
+    };
+    let pssm = crate::core::psi::PsiPssm {
+        scores: vec![[0; crate::core::blast_util::BLASTAA_SIZE]; 3],
+        gapped: blk,
+        ungapped: blk,
+        diagnostics: crate::core::psi::PsiDiagnostics::default(),
+    };
+    let mut search = crate::algorithm::pssm_search::PsiSearch::from_engine(
+        &pssm,
+        FastaRecord::new("Query_1", b"q", b"MKV"),
+        Vec::new(),
+    );
+    search.bioseq_letters = letters;
+    std::sync::Arc::new(search)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:293-381
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
+// The finds of a reported sequence as a query that each program's reports may write
+// (`BlastpReport::written_finds`, line RG item X7-2b review 2 B1, decision XT-X7-2b-20): only
+// psiblast's `-phi_pattern` writes non-letter-reading tables only (`WithoutRows`, item PS8b) and
+// an `-in_pssm` query of lower-case iupacaa letters refuses them all; deltablast's `-query_loc`
+// record letters (its NCBI rows db.x7.dl.ql.*) write them as deltablast's other queries do.
+#[test]
+fn written_finds_follow_each_programs_rule() {
+    use crate::algorithm::pssm_search::BioseqLetters;
+    use crate::report::query_bioseq::WrittenFinds;
+    let letters: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"mKV"[..]);
+    let base = make_blastp_args().resolve().expect("resolved blastp args");
+    let case = |app: BlastpApp, psi: Option<Option<BioseqLetters>>, phi: bool| -> WrittenFinds {
+        let mut args = base.clone();
+        args.app = app;
+        args.psi_search = psi.map(psi_search_with);
+        args.phi = phi.then(|| {
+            std::sync::Arc::new(Err(crate::algorithm::phi_search::pattern::PhiError::Ncbi(
+                String::new(),
+            )))
+        });
+        BlastpReport::written_finds(&args)
+    };
+    let lower = || Some(BioseqLetters::LowerCasePssm(letters.clone()));
+    let ranged = || Some(BioseqLetters::QueryLocRecord(letters.clone()));
+    for (name, app, psi, phi, expected) in [
+        ("blastp", BlastpApp::Blastp, None, false, WrittenFinds::All),
+        // psiblast's FASTA query in round 1 (or its one round).
+        (
+            "psiblast",
+            BlastpApp::Psiblast,
+            None,
+            false,
+            WrittenFinds::All,
+        ),
+        (
+            "psiblast -in_pssm of capitals, or a later round's PSSM",
+            BlastpApp::Psiblast,
+            Some(None),
+            false,
+            WrittenFinds::GeneratedOnly,
+        ),
+        (
+            "psiblast -in_pssm lower case",
+            BlastpApp::Psiblast,
+            Some(lower()),
+            false,
+            WrittenFinds::Refused,
+        ),
+        (
+            "psiblast -phi_pattern",
+            BlastpApp::Psiblast,
+            None,
+            true,
+            WrittenFinds::WithoutRows,
+        ),
+        (
+            "deltablast",
+            BlastpApp::Deltablast,
+            Some(None),
+            false,
+            WrittenFinds::All,
+        ),
+        (
+            "deltablast -query_loc",
+            BlastpApp::Deltablast,
+            Some(ranged()),
+            false,
+            WrittenFinds::All,
+        ),
+        (
+            "rpsblast",
+            BlastpApp::Rpsblast,
+            None,
+            false,
+            WrittenFinds::All,
+        ),
+    ] {
+        assert_eq!(case(app, psi, phi), expected, "{name}");
     }
 }
 
@@ -2717,7 +2878,7 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
             &outputs,
             10000,
         )
-        .map(|(_, blocks)| blocks.len())
+        .map(|(_, blocks, _)| blocks.len())
     };
     for args in [&searchsp, &old_fsc, &gumbel] {
         assert!(plan(args, &counts).is_some_and(|blocks| blocks > 1));
@@ -3219,6 +3380,66 @@ fn the_rows_read_each_residue_by_the_operations() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited above
+// `restore_displayed_o`): a row reads the letters of its own residues' positions alone, so an O
+// elsewhere in the sequence changes none of its columns, and the test of the row's letters
+// (`ShownLetters::within`) shows each row as the test of the whole sequence did.
+#[test]
+fn the_rows_test_only_the_letters_they_read() {
+    // Subject side: an O outside the row's residues (positions 1..4 of `OKVAO`) leaves the row.
+    let subject = ShownLetters::Ascii(b"OKVAO");
+    assert!(subject.shows_other_letters() && !subject.within(1, 4).shows_other_letters());
+    let hit = row_hit((1, 3), (2, 4), None);
+    let shown = restore_displayed_o(Some("KVA".to_string()), subject, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("KVA"));
+    // An O (or o) inside them is shown where the search read X.
+    for letters in [&b"AKOVA"[..], b"AKoVA"] {
+        let subject = ShownLetters::Ascii(letters);
+        assert!(subject.within(1, 4).shows_other_letters());
+        let shown = restore_displayed_o(Some("KXV".to_string()), subject, &hit, RowSide::Subject);
+        assert_eq!(shown.as_deref(), Some("KOV"));
+    }
+    // A database subject's stored residues: an O past the row's residues leaves it.
+    let residues = [1, 10, 19, STORED_O];
+    let stored = ShownLetters::Stored(&residues);
+    assert!(stored.has_o() && !stored.within(0, 3).has_o());
+    let hit = row_hit((1, 3), (1, 3), None);
+    let shown = restore_displayed_o(Some("AKV".to_string()), stored, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("AKV"));
+    // Query side, with a gap: the query reads two residues (`A`, `K`), so its O at position 2 is
+    // outside its row; the subject reads three, its O in the deletion's column.
+    let ops = vec![GapEditOp::Sub(1), GapEditOp::Del(1), GapEditOp::Sub(1)];
+    let hit = row_hit((1, 2), (1, 3), Some(ops));
+    let query = ShownLetters::query(b"AKO", None);
+    assert!(query.shows_other_letters() && !query.within(0, 2).shows_other_letters());
+    let shown = restore_displayed_o(Some("A-K".to_string()), query, &hit, RowSide::Query);
+    assert_eq!(shown.as_deref(), Some("A-K"));
+    let query = ShownLetters::query(b"OK", None);
+    let shown = restore_displayed_o(Some("X-K".to_string()), query, &hit, RowSide::Query);
+    assert_eq!(shown.as_deref(), Some("O-K"));
+    let subject = ShownLetters::Ascii(b"AOK");
+    let shown = restore_displayed_o(Some("AXK".to_string()), subject, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("AOK"));
+    // A PHI-BLAST row that runs past the end of the subject's letters: the letters it reads are
+    // those before the end; its columns past the end stay.
+    let subject = ShownLetters::Ascii(b"AKO");
+    let hit = row_hit((1, 4), (2, 5), Some(vec![GapEditOp::Sub(4)]));
+    assert!(subject.within(1, 5).shows_other_letters());
+    let shown = restore_displayed_o(Some("KX--".to_string()), subject, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("KO--"));
+    // A row that starts past the end reads none of them.
+    let hit = row_hit((1, 2), (5, 6), None);
+    assert!(!subject.within(4, 6).shows_other_letters());
+    let shown = restore_displayed_o(Some("XX".to_string()), subject, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("XX"));
+    // A PSSM query's Bioseq letters are tested as before: always shown as they are.
+    let bioseq = ShownLetters::query(b"MKV", Some(b"mKv"));
+    assert!(bioseq.within(3, 3).shows_other_letters());
+    let hit = row_hit((2, 3), (1, 2), None);
+    let shown = restore_displayed_o(Some("KV".to_string()), bioseq, &hit, RowSide::Query);
+    assert_eq!(shown.as_deref(), Some("Kv"));
+}
+
 // psiblast `-phi_pattern` (PS8a fix round 1): the rows of a batch whose first query has no letters
 // show a gap character at each position of the searched query, read as a Bioseq's letters
 // (`ShownQueries::phi_shown`; NCBI BLAST+ 2.17.0 `PS/tmp/rev8a/ncbi3/er.first.0`).
@@ -3490,7 +3711,7 @@ fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
     });
     let mut hit_lists = vec![Some(hit_list)];
     let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
-    recount_shown_identities::<false>(
+    recount_shown_identities::<false, false>(
         &mut hit_lists,
         ShownQueries {
             records: &queries,
@@ -3567,7 +3788,7 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     });
     let mut hit_lists = vec![Some(hit_list)];
     let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
-    recount_shown_identities::<false>(
+    recount_shown_identities::<false, true>(
         &mut hit_lists,
         ShownQueries {
             records: &queries,
@@ -3586,4 +3807,26 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+}
+
+// The holders' letters reach as far as every reader of an HSP reads them
+// (`report_prep::subject_read_end`, which `HeldLetters::holders` reads them up to): its own end,
+// or that of its edit script where that reaches further (a PHI-BLAST HSP whose Seq-align ends past
+// its own end, `BlastpHsp::seqalign_ends`), where a read up to its own end would show gap
+// residues for the holder's letters.
+#[test]
+fn the_holders_letters_reach_the_end_of_every_position_read() {
+    use GapEditOp::{Del, Ins, Sub};
+    let end =
+        |s, ops| report_prep::subject_read_end(&BlastpHsp::from_hit(row_hit((1, 10), s, ops)));
+    // Positions 11-20 (1-based), ungapped or gapped: their end.
+    assert_eq!(end((11, 20), None), 20);
+    assert_eq!(
+        end((11, 20), Some(vec![Sub(5), Del(2), Sub(3), Ins(2)])),
+        20
+    );
+    // An edit script that reads 4 positions past the HSP's own end: the script's end.
+    assert_eq!(end((11, 20), Some(vec![Sub(10), Del(4)])), 24);
+    // An HSP of length 0 (no column): its start.
+    assert_eq!(end((11, 10), Some(Vec::new())), 11);
 }

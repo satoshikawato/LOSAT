@@ -1,16 +1,20 @@
 // A minimal request/response channel between the main thread and a worker. The worker
 // serves the methods of one object; the main thread gets an object with the same methods,
-// each of which returns a promise. Errors keep their name and message.
+// each of which returns a promise. Errors keep their name and message (`failureText`: fixed words for a reason that
+// cannot be read).
 //
-// Transfer rule for results: a typed array (a Uint8Array, or a column of
-// an HSP table) that owns its whole buffer
-// (at the top level or as a property of the result), are transferred instead of copied.
-// A served object must therefore return buffers that it does not keep.
+// Transfer rule, one for both ways: a typed array (a Uint8Array, or a column of an HSP table) that owns its whole buffer,
+// given as an argument of a call or of an update, or as its result, or as a property of one of them, is transferred
+// instead of copied; everything else is copied. A caller therefore passes, and a served object returns, buffers that it
+// does not keep: a chunk of a tool run's output (DataGateway.toolOutput), a part of a counts file
+// (CountsStore.appendCounts), the bytes of a read. Until line WQA's D49b (2026-12-04) arguments were copied: a tool run's
+// output, whose buffers moved over a MessagePort before #1899, was copied on its way to the Data worker.
 //
 // A call may pass one function among its arguments (DataGateway.indexSource's `onRead`): the
 // served method gets in its place a function that sends its arguments back as an update of the
 // call, and the caller's function is called with them until the call settles; updates after that
-// are dropped. Arguments, of a call and of an update, are copied, never transferred.
+// are dropped.
+import { failureText } from 'losat/domain';
 
 export interface RpcEndpoint {
   postMessage(message: unknown, transfer: Transferable[]): void;
@@ -52,7 +56,7 @@ export function serveRpc<T extends object>(
   ready.catch(() => undefined);
   endpoint.addEventListener('message', (event) => {
     const request = (event as MessageEvent<RpcRequest>).data;
-    // Not a call: a message of another protocol on the same endpoint (data-worker.ts, the outputs of runs), not answered.
+    // Not a call: a message of another protocol on the same endpoint (serve.ts, the outputs of runs), not answered.
     if (typeof request?.id !== 'number') return;
     void (async () => {
       try {
@@ -63,21 +67,15 @@ export function serveRpc<T extends object>(
         if (request.callback !== undefined) {
           args[request.callback] = (...values: unknown[]) => {
             const update: RpcUpdate = { id: request.id, update: values };
-            endpoint.postMessage(update, []);
+            endpoint.postMessage(update, transferables(values));
           };
         }
         const value = await method.apply(target, args);
         const response: RpcResponse = { id: request.id, ok: true, value };
-        endpoint.postMessage(response, transferables(value));
+        endpoint.postMessage(response, transferables([value]));
       } catch (error) {
-        const response: RpcResponse = {
-          id: request.id,
-          ok: false,
-          error: {
-            name: error instanceof Error ? error.name : 'Error',
-            message: error instanceof Error ? error.message : String(error),
-          },
-        };
+        // Answered whatever the reason: failureText never throws (a revoked Proxy, a getter that throws).
+        const response: RpcResponse = { id: request.id, ok: false, error: failureText(error) };
         endpoint.postMessage(response, []);
       }
     })();
@@ -158,16 +156,18 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
         // The function among the arguments stays here; the served method's calls of it come back as updates.
         const callback = args.findIndex((arg) => typeof arg === 'function');
         const update = callback < 0 ? undefined : (args[callback] as (...values: unknown[]) => void);
-        pending.set(id, update === undefined ? { resolve, reject } : { resolve, reject, update });
         const request: RpcRequest =
           update === undefined ? { id, method, args } : { id, method, args: args.map((arg, i) => (i === callback ? null : arg)), callback };
-        endpoint.postMessage(request, []);
+        // A post that throws (an argument that cannot be cloned) rejects the call, which is then not pending.
+        endpoint.postMessage(request, transferables(request.args));
+        pending.set(id, update === undefined ? { resolve, reject } : { resolve, reject, update });
       });
   }
   return client as T;
 }
 
-function transferables(value: unknown): Transferable[] {
+/** The buffers of a message to transfer (the transfer rule above): those of `values`, and of their properties, that own them whole. */
+function transferables(values: readonly unknown[]): Transferable[] {
   const found: Transferable[] = [];
   const add = (item: unknown) => {
     if (
@@ -181,9 +181,11 @@ function transferables(value: unknown): Transferable[] {
       found.push(item.buffer);
     }
   };
-  add(value);
-  if (typeof value === 'object' && value !== null && !ArrayBuffer.isView(value)) {
-    for (const item of Object.values(value)) add(item);
+  for (const value of values) {
+    add(value);
+    if (typeof value === 'object' && value !== null && !ArrayBuffer.isView(value)) {
+      for (const item of Object.values(value)) add(item);
+    }
   }
   return found;
 }

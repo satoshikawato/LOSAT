@@ -55,6 +55,16 @@ const ROW_FIELDS: [TabularField; 8] = [
     TabularField::PercentIdentical,
 ];
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,970-986
+/// Whether the custom tabular report of `fields` reads the alignment's two rows
+/// (`GetWholeAlnSeqString`): a field of `ROW_FIELDS`. Each of them but `nident` opens the block
+/// that reads them; `nident` alone opens it where the Seq-align's identities are above 0
+/// (`write_tblastx_tabular`), which this predicate counts as read: the rows of a found query's
+/// Bioseq can throw (`report::query_bioseq::tblastx_rows_throw`).
+pub(crate) fn reads_rows(fields: &[TabularField]) -> bool {
+    fields.iter().any(|field| ROW_FIELDS.contains(field))
+}
+
 /// Whether the custom tabular report of `fields` reads the letters of the subjects: a field of
 /// `ROW_FIELDS` or of `COUNTS_BLOCK` (`write_tblastx_tabular`). Its other fields read the HSP,
 /// the titles and the lengths only.
@@ -107,7 +117,10 @@ pub(super) struct TblastxTabular<'a, 'r> {
 /// Writes the report of every query of `tab.run` to `writer`: outfmt 20's header line first
 /// (for the run's first queries), then for each query its warnings (and the taxonomy database's
 /// warning of its formatter) before its lines, and outfmt 7's last line after the last query when
-/// `run.epilog`. `probe` marks each row (the format observer).
+/// `run.epilog`. `probe` marks each row (the format observer). Out of line, so that its row loop
+/// keeps its values in registers rather than share them with the other formats' writers in the
+/// caller (no NCBI counterpart: code placement only).
+#[inline(never)]
 pub(super) fn write_tblastx_tabular(
     tab: &TblastxTabular<'_, '_>,
     writer: &mut crate::cli::NcbiOstream<'_>,
@@ -168,8 +181,9 @@ pub(super) fn write_tblastx_tabular(
         },
     };
     let names = run.tabular_names;
-    // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also
-    // with `-query_loc` (as outfmt 0's).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
+    // Outfmt 18, the organism report: the `Query=` block shows the length of the query's Bioseq
+    // as outfmt 0's (`TblastxReportRun::query_bioseq_length`).
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
         let mut queries: Vec<crate::report::tax_report::TaxQuery<'_>> = run
             .queries
@@ -177,7 +191,7 @@ pub(super) fn write_tblastx_tabular(
             .enumerate()
             .map(|(q_idx, query)| crate::report::tax_report::TaxQuery {
                 title: tab.query_titles[q_idx],
-                length: run.ranges.input.placements.length(q_idx, query.seq().len()),
+                length: run.query_bioseq_length(q_idx, query.seq().len()),
                 // A query of a batch that NCBI did not search has no Seq-align-set.
                 hsps: (!tab.unsearched[q_idx]).then(Vec::new),
             })
@@ -255,7 +269,7 @@ pub(super) fn write_tblastx_tabular(
     for (hsp_index, hsp) in hits.iter().enumerate() {
         by_query[hsp.hit.q_idx as usize].push(hsp_index);
     }
-    let reads_rows = spec.fields.iter().any(|field| ROW_FIELDS.contains(field));
+    let reads_rows = reads_rows(&spec.fields);
     let counts_block = spec.fields.iter().any(|field| COUNTS_BLOCK.contains(field));
     // Which rows read their subject (`TabularSpec::subject_fetch`).
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Tblastx);
@@ -274,13 +288,12 @@ pub(super) fn write_tblastx_tabular(
         warn(&mut *writer, warnings.as_deref_mut())?;
         let query_letters = query.seq();
         let searched_length = query_letters.len();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-        // `qlen` and the `qcovs` of the subjects: the length of the `-query_loc` range as given,
-        // else the nucleotide record's.
-        let query_length = run.ranges.input.range_length.unwrap_or(searched_length);
-        // The record's length, which the frames are read in (`GetFrame`).
-        let query_record_length = run.ranges.input.placements.length(q_idx, searched_length);
+        // The query Bioseq's length (`GetBioseqLength`), which the frames are read in (`GetFrame`)
+        // and which `qlen` and `qcovs` use when no `-query_loc` range is given.
+        let query_record_length = run.query_bioseq_length(q_idx, searched_length);
+        let query_length = run.ranges.input.range_length.unwrap_or(query_record_length);
         let tabular_query = TabularQuery::of_ids(
             run.queries[q_idx].believed(),
             run.query_ids[q_idx].as_ref(),
@@ -299,6 +312,8 @@ pub(super) fn write_tblastx_tabular(
         buf.clear();
         // The query's formatter (`TabularRows`).
         let mut rows = TabularRows::default();
+        // The query's HSPs by subject: the ranges of `query_hits` of one subject each.
+        let mut lists: Vec<std::ops::Range<usize>> = Vec::new();
         let mut first = 0usize;
         while first < query_hits.len() {
             let s_idx = hits[query_hits[first]].hit.s_idx;
@@ -307,26 +322,56 @@ pub(super) fn write_tblastx_tabular(
                     .iter()
                     .take_while(|&&index| hits[index].hit.s_idx == s_idx)
                     .count();
-            let group = &query_hits[first..end];
+            lists.push(first..end);
             first = end;
-            let s_idx = s_idx as usize;
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2985
+        // The HSPs of one subject are one group of `InsertSubjectScores` (consecutive Seq-aligns of
+        // one subject), with those of the subjects that follow it in its hit
+        // (`report::tabular::subject_coverage`); their query intervals in nucleotides (the
+        // Std-seg's query location), which a `-query_loc` shift moves alike.
+        let subject_of =
+            |list: &std::ops::Range<usize>| hits[query_hits[list.start]].hit.s_idx as usize;
+        let coverage = if needs.qcovs {
+            let parsed = subjects.parsed();
+            crate::report::tabular::subject_coverage(
+                &lists,
+                |list| Some(subject_of(list)),
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
+                },
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut group_qcovs = -1;
+        for (list_index, list) in lists.iter().enumerate() {
+            let group = &query_hits[list.clone()];
+            let s_idx = subject_of(list);
             let values = subjects.values_for(q_idx, s_idx, spec, program)?;
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2985
-            // The HSPs of one subject are one group of `InsertSubjectScores` (consecutive
-            // Seq-aligns of one subject); their query intervals in nucleotides (the Std-seg's
-            // query location), which a `-query_loc` shift moves alike.
-            let qcovs = if needs.qcovs {
-                query_ranges.clear();
-                query_ranges.extend(group.iter().map(|&index| {
-                    let hit = &hits[index].hit;
-                    (
-                        hit.q_start.min(hit.q_end) as u64 - 1,
-                        hit.q_start.max(hit.q_end) as u64 - 1,
-                    )
-                }));
-                coverage_percent(union_length(&mut query_ranges), query_length)
-            } else {
-                -1
+            let qcovs = match coverage.get(list_index) {
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                    query_ranges.clear();
+                    query_ranges.extend(
+                        lists[range.clone()]
+                            .iter()
+                            .flat_map(|list| &query_hits[list.clone()])
+                            .map(|&index| {
+                                let hit = &hits[index].hit;
+                                (
+                                    hit.q_start.min(hit.q_end) as u64 - 1,
+                                    hit.q_start.max(hit.q_end) as u64 - 1,
+                                )
+                            }),
+                    );
+                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs
+                }
+                Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
             };
             // `qcovus` is inserted for BLASTN alone (`eQueryCovPerUniqSubj`): `N/A`.
             let subject = values.nucleotide_subject(names, qcovs, -1);
@@ -421,16 +466,30 @@ pub(super) fn write_tblastx_tabular(
                         warnings.sink.flush()?;
                     }
                 }
+                // The rows of a sequence whose Bioseq the scope finds as a query read that query's
+                // letters (line RG item X7-2b, `TabularSubjects::seen_at`).
+                let found = subjects.seen_at(q_idx, hit.s_idx as usize);
                 if rows_read {
-                    run.subject_letters.rows_into(
-                        hsp,
-                        query_letters,
-                        &query_code,
-                        &db_code,
-                        &mut window,
-                        &mut qrow,
-                        &mut srow,
-                    );
+                    match found {
+                        Some(found) => super::report::found_rows_into(
+                            hsp,
+                            query_letters,
+                            found.letters(),
+                            &query_code,
+                            &db_code,
+                            &mut qrow,
+                            &mut srow,
+                        ),
+                        None => run.subject_letters.rows_into(
+                            hsp,
+                            query_letters,
+                            &query_code,
+                            &db_code,
+                            &mut window,
+                            &mut qrow,
+                            &mut srow,
+                        ),
+                    }
                 }
                 let (q_low, q_high) = (hit.q_start.min(hit.q_end), hit.q_start.max(hit.q_end));
                 let (s_low, s_high) = (hit.s_start.min(hit.s_end), hit.s_start.max(hit.s_end));
@@ -445,7 +504,7 @@ pub(super) fn write_tblastx_tabular(
                     i32::try_from(q_high)?,
                     i32::try_from(query_record_length)?,
                 );
-                let s_frame = match subjects.seen_at(q_idx, hit.s_idx as usize) {
+                let s_frame = match found {
                     Some(bioseq) => crate::report::query_bioseq::ncbi_frame(
                         hsp.subject_frame > 0,
                         i32::try_from(hit.s_start)?,

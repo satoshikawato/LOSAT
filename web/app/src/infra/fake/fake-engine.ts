@@ -314,8 +314,10 @@ export class FakeEngine implements EngineGateway, ToolEngine {
         let offset = 0;
         for (const text of chunks) {
           const bytes = encoder.encode(text);
+          // The chunk is the sink's own (losat/ports: ToolFileSink.write), which may move its buffer: its length is read first.
+          const length = bytes.length;
           await sink.write(bytes, offset);
-          offset += bytes.length;
+          offset += length;
         }
         await sink.close();
       } else {

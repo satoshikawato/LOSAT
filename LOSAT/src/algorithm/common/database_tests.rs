@@ -406,6 +406,22 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
         (sum, |_| unreachable!()),
     );
     assert!(off.loads_one_by_one(3) && !off.report_read(3, 0).prefetch_fails);
+    // Line DBID item S7 (review 1 B1): each batch, with whether its reports load their subjects
+    // one by one (the refusal of a weak family, `report::db_subject::refuse_weak_batches`): the
+    // second (off under limit 3, or failing), both (limit 0), none (no limit); a query of no batch
+    // range (4) is a batch of its own, taken both ways.
+    let batches = |prefetch: &BatchPrefetch| prefetch.report_batches().collect::<Vec<_>>();
+    let limited = BatchPrefetch::at(Some(3), table, 5, 0, &[0..2, 2..5], (sum, never));
+    assert_eq!(batches(&limited), [(0..2, false), (2..5, true)]);
+    assert_eq!(batches(&failing), [(0..2, false), (2..5, true)]);
+    assert_eq!(batches(&off), [(0..2, true), (2..5, true)]);
+    let every = BatchPrefetch::at(None, table, 5, 0, &[0..2, 2..5], (sum, never));
+    assert_eq!(batches(&every), [(0..2, false), (2..5, false)]);
+    let beyond = BatchPrefetch::at(Some(3), table, 5, 0, &[0..2, 2..4], (sum, never));
+    assert_eq!(
+        batches(&beyond),
+        [(0..2, false), (2..4, false), (4..5, true)]
+    );
     let shown = ParsedShown {
         prefetched: true,
         ..ParsedShown::default()
@@ -1647,4 +1663,169 @@ fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
     let mut merged = LoadedParts::default();
     merged.merge(right);
     assert_eq!(merged, right);
+}
+
+/// A lookup's error that the refusal of a Seq-align id's other holders quotes (`error_words`):
+/// NCBI's message in LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12); LOSAT's
+/// own error as it is.
+#[test]
+fn a_lookups_error_is_quoted_in_losats_words() {
+    let mapped = SeqDbError::MemoryMap(
+        b"CMemoryFile: Cannot memory map file '/d/x.pin':Permission denied".to_vec(),
+    );
+    assert_eq!(
+        error_words(&mapped),
+        "Database memory map file error - Cannot memory map file '/d/x.pin':Permission denied"
+    );
+    let own = SeqDbError::Internal("a lookup file that ends early".to_owned());
+    assert_eq!(error_words(&own), "a lookup file that ends early");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+// `x_GetOid` serves the sequence its lookup gives only where one of its ids compares equal to the
+// asked id (`CSeq_id::Compare` gives `e_YES`); else the scope asks its next loader (review 1 of
+// line DBID item dlz, B1: probes `pl` and `pll`). A sequence without parsed Seq-ids holds its
+// `gnl|BL_ORD_ID|n` alone.
+#[test]
+fn loader_keeps_header_compares_as_x_get_oid() {
+    use crate::seqdb::{OrdinalDefline, SequenceHeader};
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let id = |text: &str| -> ParsedSeqId {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap()
+    };
+    let parsed = |text: &str| {
+        let set = DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![id(text)],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        };
+        SequenceHeader::Parsed(set)
+    };
+    // `lcl|AB000001` for `gb|AB000001|`: the line that NCBI builds the Bioseq of holds it (its local
+    // form of the content label), but no id compares equal, so `-db` answers (probe `pl`).
+    let local = parsed("lcl|AB000001");
+    let SequenceHeader::Parsed(set) = &local else {
+        unreachable!()
+    };
+    assert!(set.bioseq_defline(&id("gb|AB000001|")).is_some());
+    assert!(!loader_keeps_header(&local, &id("gb|AB000001|")));
+    // `gb|AB000001.1|` for `lcl|AB000001` (probe `pll`).
+    assert!(!loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("lcl|AB000001")
+    ));
+    // An accession without a version compares equal to the versioned one.
+    assert!(loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("gb|AB000001|")
+    ));
+    assert!(loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("gb|AB000001.1|")
+    ));
+    // A sequence without parsed Seq-ids is asked for by its `gnl|BL_ORD_ID|n`.
+    let ordinal = SequenceHeader::Ordinal(vec![OrdinalDefline {
+        title: b"t".to_vec(),
+        bl_ord_id: 7,
+        replaced_title_bytes: 0,
+        taxid: 0,
+        utf8: false,
+    }]);
+    assert!(loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|7")));
+    assert!(!loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|8")));
+    assert!(!loader_keeps_header(&ordinal, &id("lcl|7")));
+}
+
+// Line RG-KB item 12i-c: what the scope gets by a Seq-align id in the Bioseq of the database
+// sequence that `x_GetOid` keeps (`kept_bioseq`). The Bioseq is built from the first line that
+// holds the id or its local form (`lcl|AB12` for `pir|AB12|`); NCBI 2.17.0's scope gets it for
+// `pir|AB12|` by the name alone `gb||AB12` of that line where the tree of that name holds no
+// unpacked accession of the prefix `AB`: one on a line of the sequence (`gb|AB34|NAMEX`, whose
+// handle the load registers) blocks it; else the handles of the rest of the run decide
+// (`unsure`, refused).
+#[test]
+fn kept_bioseq_finds_the_id_in_the_line_it_builds_the_bioseq_of() {
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let id = |text: &str| -> ParsedSeqId {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let set = |lines: &[&[&str]]| DeflineSet {
+        deflines: lines
+            .iter()
+            .map(|ids| BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: ids.iter().map(|&text| id(text)).collect(),
+                ..BlastDefline::default()
+            })
+            .collect(),
+        utf8: false,
+    };
+    use crate::seqid::relation::LoadedFind::{self, Found, NotFound, Unsure};
+    let read = |bioseq: LoadedFind, throws: bool| ScopeBioseq {
+        blob: Some(3),
+        bioseq,
+        throws,
+    };
+    let pir = id("pir|AB12|");
+    let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
+    assert_eq!(
+        kept_bioseq(&set(&[name_alone, &["pir|AB12|"]]), 3, &pir),
+        read(Unsure, false)
+    );
+    // Its reader gets no sure answer, which it refuses (`scope_bioseq`).
+    assert_eq!(
+        kept_bioseq(&set(&[name_alone, &["pir|AB12|"]]), 3, &pir).sure(),
+        None
+    );
+    assert_eq!(
+        kept_bioseq(
+            &set(&[name_alone, &["pir|AB12|"], &["gb|AB34|NAMEX"]]),
+            3,
+            &pir
+        ),
+        read(NotFound, false)
+    );
+    // An accession that does not pack: the weak match surely holds.
+    let pirw = id("pir|PIRW1|");
+    assert_eq!(
+        kept_bioseq(
+            &set(&[&["lcl|PIRW1", "gb||PIRW1"], &["pir|PIRW1|"]]),
+            3,
+            &pirw
+        ),
+        read(Found, false)
+    );
+    // Its own handle on the first line that holds it.
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000001.1|")),
+        read(Found, false)
+    );
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000001.1|")).sure(),
+        Some(ScopeBioseq {
+            blob: Some(3),
+            bioseq: true,
+            throws: false,
+        })
+    );
+    // A local form's line that holds no id the scope takes (`lcl|888 ^A gi|888`), and no line
+    // that holds the id or its local form (the load throws).
+    assert_eq!(
+        kept_bioseq(&set(&[&["lcl|888"], &["gi|888"]]), 3, &id("gi|888")),
+        read(NotFound, false)
+    );
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000002|")),
+        read(NotFound, true)
+    );
 }

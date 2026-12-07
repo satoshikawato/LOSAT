@@ -135,9 +135,7 @@ fn post_diag_flushes_cout_only_for_cerr_and_respects_empty_and_suppressed_posts(
     let mut pipe2 = FailingWriter(std::io::ErrorKind::BrokenPipe);
     let mut stdout2 = cout(&mut pipe2, block_stream);
     stdout2.insert(b"still buffered\n");
-    let mem_target = crate::blastinput::ncbi_environment::DiagTarget::Stream(
-        std::sync::Mutex::new(Box::new(Vec::new())),
-    );
+    let mem_target = crate::blastinput::ncbi_environment::DiagTarget::stream(Box::new(Vec::new()));
     let mut stderr2 = Vec::new();
     let mut diag2 = Diag::new(&mem_target, &mut stderr2, &super::super::TOOL);
     post_diag(&mut stdout2, &mut diag2, |d| d.post("logged")).unwrap();
@@ -179,6 +177,14 @@ fn aborts_strips_trailing_newline_from_exception_message() {
         &plain,
         "an error (ERROR: boom) after which the database's writer stops with another \
          (Error: No tax info for any oid; NCBI's makeprofiledb aborts there)",
+    );
+
+    // The first error's NCBI message in LOSAT's words, as the second's (review R-TAGD-1 M1).
+    assert_refused(
+        RunError::Exception(b"basic_ios::clear: iostream error".to_vec()),
+        &plain,
+        "an error (ERROR: output stream error) after which the database's writer stops with \
+         another (Error: No tax info for any oid; NCBI's makeprofiledb aborts there)",
     );
 }
 

@@ -439,6 +439,102 @@ fn a_text_id_matches_without_a_version_and_across_the_genbank_kinds() {
     assert!(!scope_finds(&id("gb|KCW91010|"), &id("gb|KCW91010.1|")));
 }
 
+// A PDB id without a chain compares equal to an id of another chain of its molecule
+// (`CPDB_seq_id::Match`), so NCBI's data loader keeps such a sequence that the lookup gives for
+// it, but its handle matches only its own molecule and chain: the scope finds no Bioseq of the
+// other chain for it (line RG-KB item 12i).
+#[test]
+fn a_pdb_id_without_a_chain_finds_no_bioseq_of_another_chain() {
+    use crate::seqid::defline_set::{compare, Sic};
+    for chain in ["pdb|1ABC|AB", "pdb|1ABC|a"] {
+        assert_eq!(compare(&id(chain), &id("pdb|1ABC|")), Sic::Yes, "{chain}");
+        assert!(!scope_finds(&id(chain), &id("pdb|1ABC|")), "{chain}");
+    }
+    assert!(scope_finds(&id("pdb|1ABC|"), &id("pdb|1ABC|")));
+    assert!(scope_finds(&id("pdb|1ABC|AB"), &id("pdb|1ABC|AB")));
+}
+
+/// `loaded_find` of the Bioseq of the FASTA ids `bioseq`, of a sequence whose definition lines
+/// also hold `others`, for the FASTA id `asked`.
+fn loaded(bioseq: &[&str], others: &[&str], asked: &str) -> LoadedFind {
+    let bioseq: Vec<ParsedSeqId> = bioseq.iter().map(|&text| id(text)).collect();
+    let others: Vec<ParsedSeqId> = others.iter().map(|&text| id(text)).collect();
+    loaded_find(&bioseq, || bioseq.iter().chain(&others), &id(asked))
+}
+
+// The Bioseq of a loaded sequence (the definition line that `GetBioseq` builds it from, here the
+// local form's) is found by its handle or a weak match that surely holds, and not by an id that
+// only compares equal (line RG-KB item 12i-c).
+#[test]
+fn a_loaded_bioseq_is_found_by_its_handle_or_a_sure_weak_match() {
+    use LoadedFind::{Found, NotFound};
+    // Its own handle, in any letter case of the accession.
+    assert_eq!(loaded(&["gb|AB000001.1|"], &[], "gb|ab000001.1|"), Found);
+    // An accession without a version finds every version of it, across the GenBank kinds.
+    assert_eq!(
+        loaded(&["lcl|AB1", "emb|KCW91010.1|"], &[], "gb|KCW91010|"),
+        Found
+    );
+    // A name alone finds an id of that name with an accession.
+    assert_eq!(loaded(&["gb|AAQ00001.1|NAMEQ"], &[], "gb||NAMEQ"), Found);
+    // A local form's line that holds no id the scope takes: `gi|888` of `lcl|888 ^A gi|888`,
+    // and a PDB id without a chain of another chain's line.
+    assert_eq!(loaded(&["lcl|888"], &["gi|888"], "gi|888"), NotFound);
+    assert_eq!(loaded(&["pdb|1ABC|AB"], &[], "pdb|1ABC|"), NotFound);
+    // A version does not find the id without one.
+    assert_eq!(loaded(&["gb|KCW91010|"], &[], "gb|KCW91010.1|"), NotFound);
+}
+
+// NCBI 2.17.0's scope finds a name alone (`gb||AB12`) for a `pir` or `prf` accession alone
+// (`eOnlyName`), but where that accession packs (`pir|AB12|`) the tree of the name skips that
+// match when it holds an unpacked accession of the same prefix (`gb|AB34|NAMEX`), any letter
+// case: the sequence's own lines hold their handles (`RegisterIds`), so one there decides
+// `NotFound`; else the rest of the run's handles decide, which LOSAT does not know (probes of
+// line RG-KB item 12i-c: `-db` `pir|AB12` alone finds `lcl|AB12|gb||AB12 ^A pir|AB12`, not where
+// `gb|AB34|NAMEX` or a `-parse_deflines` query `gb|AB56|NAMEQ` is in the run).
+#[test]
+fn a_packed_pir_accession_finds_a_name_alone_as_the_tree_decides() {
+    use LoadedFind::{Found, NotFound, Unsure};
+    let line = ["lcl|AB12", "gb||AB12"];
+    assert_eq!(loaded(&line, &["pir|AB12|"], "pir|AB12|"), Unsure);
+    assert_eq!(loaded(&line, &["prf|AB12|"], "prf|AB12|"), Unsure);
+    for blocker in ["gb|AB34|NAMEX", "emb|AB34|NAMEX", "dbj|ab34|NAMEX"] {
+        assert_eq!(
+            loaded(&line, &["pir|AB12|", blocker], "pir|AB12|"),
+            NotFound,
+            "{blocker}"
+        );
+    }
+    // Accessions that pack (with a version too), another prefix or another tree do not block.
+    for other in [
+        "gb|AB34|",
+        "gb|AB34.1|",
+        "gb|AC34|NAMEX",
+        "pir|AB34|NAMEX",
+        "ref|AB34|NAMEX",
+    ] {
+        assert_eq!(
+            loaded(&line, &["pir|AB12|", other], "pir|AB12|"),
+            Unsure,
+            "{other}"
+        );
+    }
+    // A name alone in the `pir` tree is blocked by that tree's accessions.
+    assert_eq!(
+        loaded(&["lcl|AB12", "pir||AB12"], &["pir|AB34|NAMEX"], "pir|AB12|"),
+        NotFound
+    );
+    // Another id of the line that the scope surely takes decides first.
+    assert_eq!(loaded(&["pir|AB12|", "gb||AB12"], &[], "pir|AB12|"), Found);
+    // An accession that does not pack never skips the match; a GenBank accession alone never
+    // takes a name alone.
+    assert_eq!(
+        loaded(&["lcl|PIRW1", "gb||PIRW1"], &[], "pir|PIRW1|"),
+        Found
+    );
+    assert_eq!(loaded(&["gb||AB12"], &[], "gb|AB12|"), NotFound);
+}
+
 // The generated ids of a run without `-parse_deflines` (`Query_N`, `Subject_N`) are local ids;
 // a database sequence without parsed Seq-ids is `gnl|BL_ORD_ID|n`.
 #[test]
@@ -541,4 +637,48 @@ fn reported_ids_match_as_their_built_seq_ids() {
     // Some pairs of different forms match (a local string and a local integer, a database
     // sequence's OID and its `general` id), so the oracle is not trivially false.
     assert!(found > ids.len());
+}
+
+// Line XT item X7-2b (decision XT-X7-2b-2): the exact rule of a weak pair, which a writer of the
+// found query asks; the weak keys are a superset of it (review 1 of X7-2a-1, B1).
+#[test]
+fn a_weak_pair_holds_only_where_ncbi_takes_it() {
+    let holds = |reported: &str, query: &str| weak_match_holds(&id(reported), &id(query));
+    // By the accession: a version-less accession takes every version, in any letter case.
+    assert!(holds("gb|FFF00040|", "gb|FFF00040.1|"));
+    assert!(holds("gb|fff00040|", "emb|FFF00040.2|"));
+    assert!(!holds("gb|FFF00040.2|", "gb|FFF00040.1|"));
+    // By the name: the release of a `sp|` id is on the query's `sp|` id too (rows
+    // db.id.blastp.weak.q.name / .alone, NCBI 2.17.0).
+    assert!(holds("sp|P00041.1|NAMEW", "sp||NAMEW"));
+    assert!(holds("sp||NAMEX", "sp|P00045.1|NAMEX"));
+    // ... but not on a GenBank id (`X7-1w` keys the release, so the index skips it too).
+    assert!(!holds("sp|P0C000|NAMEA_HUMAN", "gb||NAMEA_HUMAN"));
+    let sp_for_gb = ReportedKeys::of(&id("sp|P0C000|NAMEA_HUMAN"), None);
+    let mut index = QueryIndex::default();
+    index.add(0, &id("gb||NAMEA_HUMAN"));
+    assert_eq!(index.found(&sp_for_gb), None);
+    // A reported id without a release takes the name of any query's id; two accessions never.
+    assert!(holds("gb||NAMEQ", "gb|AAQ00001.1|NAMEQ"));
+    assert!(!holds("gb|AAQ00002.1|NAMEQ", "gb|AAQ00001.1|NAMEQ"));
+    // A `pir` accession alone takes a name alone where it does not pack; one that packs is not
+    // sure (NCBI may skip that lookup: the weak keys find it, `weak_match_holds` refuses it).
+    assert!(holds("pir|PIRW1|", "pir||PIRW1"));
+    assert!(!holds("pir|AB12|", "pir||AB12"));
+    let pir_packed = ReportedKeys::of(&id("pir|AB12|"), None);
+    let mut pir_index = QueryIndex::default();
+    pir_index.add(0, &id("pir||AB12"));
+    assert_eq!(
+        pir_index.found(&pir_packed),
+        Some(Found::Query {
+            item: 0,
+            weak: true
+        })
+    );
+    // A `tr|` id's release (unreviewed) is not a `sp|` id's (reviewed).
+    assert!(!holds("tr|Q00041.1|NAMEW", "sp||NAMEW"));
+    // The own id holds (an exact find); a local or generated id is never a weak pair.
+    assert!(holds("gb|FFF00040.1|", "gb|FFF00040.1|"));
+    assert!(!holds("lcl|NAMEW", "sp||NAMEW"));
+    assert!(!holds("lcl|Query_1", "lcl|Query_1"));
 }

@@ -408,12 +408,12 @@ pub struct BlastpArgs {
     // starts there (`api::run_batches`): a query's `Query_N` in the messages. 0 on the command
     // line, whose records are the whole input.
     pub first_query_ordinal: usize,
-    /// LOSAT's refusal of a record of these records with the id of a query of an earlier call of
-    /// the run (`query_batch::ScopeRefusal`), where the library searches each query batch as a call
-    /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
-    /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
-    /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// psiblast's PSSM options (`-save_pssm_after_last_round`, `-save_each_pssm`,
     /// `-out_ascii_pssm`, `-pseudocount`); `None` for blastp.
     pub psiblast_pssm: Option<crate::algorithm::psiblast::pssm::PsiblastPssmOptions>,
@@ -509,7 +509,7 @@ impl BlastpArgs {
             gap_trigger: Default::default(),
             sum_stats: Default::default(),
             first_query_ordinal: Default::default(),
-            scope_refusal: Default::default(),
+            batch_scope: Default::default(),
             psiblast_pssm: Default::default(),
             rps: Default::default(),
             delta: Default::default(),
@@ -717,8 +717,8 @@ pub struct ResolvedBlastpArgs {
     pub inclusion_ethresh: f64,
     /// `BlastpArgs::first_query_ordinal`.
     pub first_query_ordinal: usize,
-    /// `BlastpArgs::scope_refusal`.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// `BlastpArgs::batch_scope`.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The ASCII PSSMs that psiblast writes after its round (`algorithm::psiblast::pssm`).
     pub psi_pssm: Option<crate::algorithm::psiblast::pssm::PssmRequest>,
     /// psiblast `-in_pssm`: the query given as a PSSM, read with the options
@@ -1599,7 +1599,7 @@ impl BlastpArgs {
             archive: self.archive.clone(),
             strategy: self.strategy.clone(),
             first_query_ordinal: self.first_query_ordinal,
-            scope_refusal: self.scope_refusal.clone(),
+            batch_scope: self.batch_scope.clone(),
             psi_pssm,
             psi_search,
             rps_search: self.rps.clone().map(std::sync::Arc::new),
@@ -1705,7 +1705,7 @@ pub(crate) struct PhiRounds {
 pub(crate) struct PhiLaterOptions {
     comp_based_stats: BlastpCompBasedStats,
     identity_cbs_reset: bool,
-    pub(crate) use_sw_tback: bool,
+    use_sw_tback: bool,
     traceback_hitlist: usize,
 }
 

@@ -189,3 +189,159 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     assert!(!scope.conflicted(Some(&q3)));
     assert!(!scope.conflicted(None));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-268
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
+/// A translated HSP's frames come from each nucleotide row's strand, positions and the length
+/// the HSP read (a minus-strand frame from the length, in NCBI's `int`); only a nucleotide row's
+/// frame is set; a query row of codons walks its residues from its lower position on the plus
+/// strand and from its higher one on the minus strand.
+#[test]
+fn translated_hsp_frames_follow_strand_length_and_query_width() {
+    use crate::report::serial::seqalign::Strand;
+    let hsp = |query: (i32, i32), hit: (i32, i32)| {
+        let mut hsp = OwnedHsp::unaligned(HspScores {
+            score: 50,
+            bit_score: 23.5,
+            evalue: 1e-3,
+            alignment_identities: 7,
+        });
+        (hsp.query_from, hsp.query_to) = query;
+        (hsp.hit_from, hsp.hit_to) = hit;
+        hsp
+    };
+    let frames = |hsp: &OwnedHsp| (hsp.query_frame, hsp.hit_frame, hsp.framed);
+    let walk = |hsp: &OwnedHsp| (hsp.query_first, hsp.query_step);
+    // BLASTX, plus strand: frame of the start, codons from the lower position.
+    let mut bx = hsp((5, 31), (2, 10));
+    bx.set_translated([true, false], [Strand::Plus; 2], 3, [100, 40]);
+    assert_eq!(frames(&bx), (2, 0, [true, false]));
+    assert_eq!(walk(&bx), (4, 3));
+    // BLASTX, minus strand: frame of the length less the end, codons from the higher position.
+    let mut bx = hsp((5, 31), (2, 10));
+    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [100, 40]);
+    assert_eq!(frames(&bx), (-1, 0, [true, false]));
+    assert_eq!(walk(&bx), (30, -3));
+    // The length the HSP read decides a minus-strand frame: 101 letters, or 4294967295 letters
+    // declared (NCBI's `int` -1) where no map gives the length.
+    let mut bx = hsp((5, 31), (2, 10));
+    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [101, 40]);
+    assert_eq!(frames(&bx).0, -2);
+    let mut bx = hsp((5, 31), (2, 10));
+    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [-1, 40]);
+    assert_eq!(frames(&bx).0, 1);
+    // TBLASTN: the subject's frame only; a protein query row walks one residue at a time.
+    let mut tn = hsp((3, 12), (20, 49));
+    tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, 60]);
+    assert_eq!(frames(&tn), (0, -3, [false, true]));
+    assert_eq!(walk(&tn), (0, 1));
+    // TBLASTX: both frames.
+    let mut tx = hsp((7, 33), (20, 46));
+    tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);
+    assert_eq!(frames(&tx), (1, -3, [true, true]));
+}
+
+/// `bytes` with every `from` replaced by `to`.
+fn swapped(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(from.len()).position(|window| window == from) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend_from_slice(to);
+        rest = &rest[at + from.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+/// `losat blast_formatter -archive - -outfmt <format>` over the fixture archive `in/<archive>.asn`
+/// on the standard input, against the frozen NCBI BLAST+ 2.17.0 row `row` of
+/// tests/blast_formatter/cases.tsv: its exit status, standard output and standard error. The rows
+/// run in tests/blast_formatter, so the archive's database `db` (and every byte that names it) is
+/// made absolute here (an archive of a `-subject` search names none: `db` is empty).
+fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/");
+    let absolute = format!("{dir}{db}");
+    let swap = |bytes: Vec<u8>| {
+        if db.is_empty() {
+            bytes
+        } else {
+            swapped(&bytes, db.as_bytes(), absolute.as_bytes())
+        }
+    };
+    let read = |path: String| std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let input = swap(read(format!("{dir}in/{archive}.asn")));
+    let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", format]
+        .iter()
+        .map(std::ffi::OsString::from)
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
+    // NCBI's bytes in LOSAT's words, as the fixture rows compare them (tests/masker_fixtures.rs
+    // `expected_row`).
+    let want_out = swap(
+        crate::wording::losat_output_bytes(&read(format!("{dir}ncbi/{row}.out"))).into_owned(),
+    );
+    let want_err =
+        swap(crate::wording::losat_bytes(&read(format!("{dir}ncbi/{row}.err"))).into_owned());
+    let want_status: i32 = String::from_utf8(read(format!("{dir}ncbi/{row}.rc")))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let first_difference = out
+        .iter()
+        .zip(&want_out)
+        .position(|(a, b)| a != b)
+        .unwrap_or(out.len().min(want_out.len()));
+    assert!(
+        status == want_status && out == want_out && err == want_err,
+        "{row}: exit status {status} (NCBI {want_status}); standard output {} bytes (NCBI {}), \
+         first difference at {first_difference}; standard error:\n{}\nNCBI's:\n{}",
+        out.len(),
+        want_out.len(),
+        String::from_utf8_lossy(&err),
+        String::from_utf8_lossy(&want_err),
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:750-760, 877-890
+/// XML2 and JSON make a database search's whole report (every `Hit`, loading its subject) before
+/// they write any of it (`HspMaker::fill_hits`, then `write_held`), as NCBI fills its report
+/// object before it serializes it: the lines of the first load of a subject at the report's
+/// start (rows `aff_g4n_15`, `aff_g4n_16`), and a report whose making throws (`Unable to find
+/// genetic code number 0`, caught by NCBI's report function) writes nothing of it while the run
+/// goes on (rows `of15_mix_bx_tn`, `of16_mix_bx_tn`).
+#[test]
+fn xml2_and_json_reports_made_before_they_are_written_give_ncbis_bytes_and_posts() {
+    for format in ["15", "16"] {
+        assert_database_row(
+            "aff_g4n",
+            "../db_search/idlist/g4_sqffn",
+            format,
+            &format!("aff_g4n_{format}"),
+        );
+        assert_database_row(
+            "mix_bx_tn",
+            "../db_search/paja",
+            format,
+            &format!("of{format}_mix_bx_tn"),
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+/// XML2 and JSON hold the report of a `-subject` or iterative search until NCBI makes it
+/// (`flush_held_iters`; each held iteration owns its query's names, as the query's object is gone
+/// by then), while any other report is written at once on names borrowed from the object's query
+/// (`write_held`; the database rows of
+/// `xml2_and_json_reports_made_before_they_are_written_give_ncbis_bytes_and_posts`): a held
+/// report gives NCBI's bytes too (rows `of15_ps`, `of16_ps`: psiblast iterations of one query;
+/// `of15_bp_subject`, `of16_bp_subject`: a `-subject` search).
+#[test]
+fn xml2_and_json_reports_held_for_later_iterations_give_ncbis_bytes() {
+    for format in ["15", "16"] {
+        assert_database_row("ps", "../db_search/paja", format, &format!("of{format}_ps"));
+        assert_database_row("bp_subject", "", format, &format!("of{format}_bp_subject"));
+    }
+}

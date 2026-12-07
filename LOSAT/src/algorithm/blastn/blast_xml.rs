@@ -245,13 +245,16 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
         let (Ok(text), Ok(shown)) = (&texts[q_idx], &texts[label]) else {
             anyhow::bail!("LOSAT internal error: a refused query text of BLAST XML was written");
         };
+        let shown_id = xml.queries[label].names().query_id();
         let query = XmlQuery {
-            id: shown.query_id(xml.queries[label].local_id.as_bytes()),
+            id: shown.query_id(&shown_id),
             title: &shown.title,
             len: xml.searched_lengths[label] as i32,
             stats: xml.stats[q_idx],
             message: text.message.as_deref(),
-            searched: xml.searched.get(q_idx).copied().unwrap_or(true),
+            result: crate::report::blast_xml::ResultSet::of_batch(
+                xml.searched.get(q_idx).copied().unwrap_or(true),
+            ),
             masks: xml.masks.get(q_idx).map_or(&[], Vec::as_slice),
             joins_held: show.joins_held,
         };
@@ -275,7 +278,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 return Ok(());
             };
             let lists = &hit_list.hsplist_array[..];
-            // A copy of one record that follows another is shown in its `Hit`.
+            // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
             let ranges = hit_ranges(
                 lists,
                 |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
@@ -341,6 +344,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             hit_to: hsp.s_end as i32,
                             query_frame: 1,
                             hit_frame: if minus { -1 } else { 1 },
+                            framed: [false, false],
                             qrow: &query_row,
                             srow: &subject_row,
                             // NCBI reference (598d8ae6):
@@ -478,11 +482,10 @@ impl crate::report::ostream::ReportWrite for StartFirst<'_> {
 
     fn resolve_object(
         &mut self,
-        pieces: &[crate::report::serial::out_buffer::BufferPiece],
-        object: &[u8],
+        object: &mut dyn crate::report::ostream::ObjectPieces,
     ) -> std::io::Result<()> {
         self.emit()?;
-        self.inner.resolve_object(pieces, object)
+        self.inner.resolve_object(object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {

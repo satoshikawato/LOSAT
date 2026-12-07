@@ -9,6 +9,7 @@
 // ones in turn, down to the 1 GiB that the modules declared before. Below that the
 // threaded engine does not start, as before, and the search runs on the serial module
 // (plan §4.7): its memory is not reserved in advance and grows as far as the device lets it.
+import { failureText } from '../../domain/failure.js';
 import type { MemoryLimits } from './artifact.js';
 
 const PAGE_BYTES = 65_536;
@@ -50,7 +51,7 @@ export function createSharedMemory(
     }
   }
   const smallest = (candidates[candidates.length - 1]! * PAGE_BYTES) / 2 ** 30;
-  const reason = last instanceof Error ? last.message : String(last);
+  const reason = failureText(last).message;
   throw new Error(`the browser could not reserve ${formatGib(smallest)} GiB of shared memory (${reason})`, { cause: last });
 }
 

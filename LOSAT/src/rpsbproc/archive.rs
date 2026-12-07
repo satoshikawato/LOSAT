@@ -19,8 +19,18 @@
 //! the `Seq-loc` variants that the grammar does not read, the `Seq-align` members `bounds` and
 //! `ext`, the segments other than `denseg`, `std` and `packed`, the large `Blast4-value`
 //! variants, the `phi-alignments`, `pssm` and `simple-results` of the results, the `Seq-ext`
-//! variants other than `delta` and the `loc` items of a `delta`, `Seq-hist` and `gap` data), over
-//! the same lexical reader.
+//! variants other than `delta` and the `loc` items of a `delta`, `Seq-hist` and `gap` data, a
+//! `Bioseq-set` inside the queries' `Bioseq-set`, and the `object`, `fields` and `objects` of a
+//! descriptor's `User-field`), over the same lexical reader.
+//!
+//! The types that hold values of their own type (a `Bioseq-set` through `seq-set`, a
+//! `User-object` and a `User-field` through `object`, `fields` and `objects`) are read by the
+//! grammar at their first level only, and below it by the typed reader, which keeps the values
+//! it has open on the heap (`TypedReader::read_value`): so the grammar nests a bounded number of
+//! levels, and an archive whose values nest to any depth is read with LOSAT's stack as it is, as
+//! NCBI's reader reads it with a stack large enough (PD-LOSAT-NCBI-DEFECTS exception 15). NCBI's
+//! reader recurses for each value, and with its default stack of 8 MiB rpsbproc 0.5.1 crashes
+//! (SIGSEGV) on such a nest some thousands of levels deep.
 //!
 //! A byte outside 0x20..0x7E in a VisibleString is read as `#`, with NCBI's post of it
 //! (`Bad char`, 803.7, the stack trace of the string), as NCBI's reader does by default
@@ -1195,7 +1205,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         self.r().end_block()
     }
 
-    /// A `Bioseq-set`: its `seq-set`.
+    /// The queries' `Bioseq-set`: its `seq-set`. A `set` entry, at which rpsbproc fails after
+    /// NCBI's reader read it whole (`query::process_blast_results`), is read by the typed reader,
+    /// to any depth (the module's comment).
     // NCBI reference (598d8ae6): c++/src/objects/seqset/seqset.asn:22-60
     fn bioseq_set(&mut self, at: &Frame<'_>) -> Result<Vec<SeqEntry>> {
         let mut members = self.r().begin_members(at, &BIOSEQ_SET)?;
@@ -1235,7 +1247,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         list.push(if entry.index() == 0 {
                             SeqEntry::Seq(self.bioseq(&entry)?)
                         } else {
-                            self.bioseq_set(&entry)?;
+                            self.typed_member(named::SEQ_ENTRY, &entry)?;
                             SeqEntry::Set
                         });
                     }
@@ -1360,7 +1372,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     }
                 }
                 "user" => {
-                    if self.user_object(&variant, true)? && query.unread_descriptor.is_none() {
+                    if self.user_object(&variant)? && query.unread_descriptor.is_none() {
                         query.unread_descriptor =
                             Some("a CFastaReader user object whose DefLine is not a string");
                     }
@@ -1375,16 +1387,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         Ok(())
     }
 
-    /// A `User-object`: whether it is a `CFastaReader` object with a `DefLine` field whose
-    /// value is not a string.
+    /// A descriptor's `User-object` (whose `CFastaReader` DefLine rpsbproc reads): whether it is
+    /// a `CFastaReader` object with a `DefLine` field whose value is not a string.
     // NCBI reference (598d8ae6): c++/src/objects/general/general.asn:128-148
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:504-523
     // The fields are read as the module has them; a `str` or `strs` is a UTF8String, which NCBI
     // reads with any byte (`Reader::utf8_string`).
-    //
-    // `top`: the object is a descriptor's (whose `CFastaReader` DefLine rpsbproc reads). Returns
-    // whether it is a `CFastaReader` object with a `DefLine` field whose value is not a string.
-    fn user_object(&mut self, at: &Frame<'_>, top: bool) -> Result<bool> {
+    fn user_object(&mut self, at: &Frame<'_>) -> Result<bool> {
         let mut members = self.r().begin_members(at, &["class", "type", "data"])?;
         let (mut fasta_reader, mut type_seen, mut data_seen, mut bad_defline) =
             (false, false, false, false);
@@ -1396,8 +1405,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 1 => {
                     type_seen = true;
                     let id = self.object_id(members.at())?;
-                    fasta_reader =
-                        top && matches!(id, ObjectId::Str(text) if text == b"CFastaReader");
+                    fasta_reader = matches!(id, ObjectId::Str(text) if text == b"CFastaReader");
                 }
                 _ => {
                     data_seen = true;
@@ -1415,8 +1423,10 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         Ok(bad_defline)
     }
 
-    /// A `User-field` (`User-object` above); `fasta_reader`: the field is one of a descriptor's
+    /// A `User-field` of a descriptor's `User-object` (above); `fasta_reader`: the object is a
     /// `CFastaReader` object. Returns whether it is a `DefLine` field whose value is not a string.
+    /// A value that holds User-objects or User-fields (`object`, `fields`, `objects`), which
+    /// rpsbproc does not read, is read by the typed reader, to any depth (the module's comment).
     fn user_field(&mut self, at: &Frame<'_>, fasta_reader: bool) -> Result<bool> {
         const FIELD_DATA: [&str; 12] = [
             "str", "int", "real", "bool", "os", "object", "strs", "ints", "reals", "oss", "fields",
@@ -1454,9 +1464,6 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         "os" => {
                             self.r().octets()?;
                         }
-                        "object" => {
-                            self.user_object(&variant, false)?;
-                        }
                         "strs" => self
                             .r()
                             .each(&variant, |reader, _| reader.utf8_string().map(drop))?,
@@ -1469,20 +1476,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                         "oss" => self
                             .r()
                             .each(&variant, |reader, _| reader.octets().map(drop))?,
-                        "fields" => {
-                            let mut items = self.r().begin_list(&variant)?;
-                            while self.r().next_item(&mut items)? {
-                                self.user_field(items.at(), false)?;
-                            }
-                            self.r().end_block()?;
-                        }
-                        _ => {
-                            let mut items = self.r().begin_list(&variant)?;
-                            while self.r().next_item(&mut items)? {
-                                self.user_object(items.at(), false)?;
-                            }
-                            self.r().end_block()?;
-                        }
+                        _ => self.typed_member(member::user_field::DATA.ty, &variant)?,
                     }
                 }
             }

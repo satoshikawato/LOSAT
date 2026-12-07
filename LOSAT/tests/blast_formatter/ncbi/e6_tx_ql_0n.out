@@ -1,0 +1,48 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/e6rc.fa
+           4 sequences; 1,400 total letters
+
+
+
+Query= AB000011.1 s1 in gb
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+AB000099.1 s1 reverse complement                                      227     2e-64  1
+AB000011.1 s1 in gb                                                   227     2e-64  1
+AB000012.1 s2 in gb                                                   211     1e-59  1
+AB000013.2 s3 in gb                                                   83.5    4e-21  1
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 30248
+
+
+  Database: in/e6rc.fa
+    Posted date:  Nov 30, 2026  8:40 AM
+  Number of letters in database: 1,400
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

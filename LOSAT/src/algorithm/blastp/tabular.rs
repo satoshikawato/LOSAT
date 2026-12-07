@@ -65,6 +65,10 @@ pub(super) struct BlastpTabular<'a> {
     pub searched_lengths: &'a [usize],
     /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
     pub range_length: Option<usize>,
+    /// Without `-query_loc`, in a call with a query whose ids repeat an earlier record's of another
+    /// length, by query the length that the rows show: that record's for such a query, else the
+    /// searched length (`query_batch::shown_lengths`); `None` in the other calls.
+    pub repeat_lengths: Option<&'a [usize]>,
     /// An ungapped search (`-ungapped`), whose Seq-aligns are Dense-diags (`qcovhsp`,
     /// `report::tabular::QueryCoveragePerHsp`).
     pub ungapped: bool,
@@ -286,6 +290,16 @@ impl<'a> TabularSubjects<'a> {
                     loads,
                     seen: occurrences.numbered_from(0),
                 }
+            }
+        }
+    }
+
+    /// The subjects with parsed Seq-ids by subject index: the records whose ids `-parse_deflines`
+    /// read, or the reported database sequences with them (empty without them).
+    pub(super) fn parsed(&self) -> &'a [Option<Arc<ParsedSubject>>] {
+        match *self {
+            TabularSubjects::Records { parsed, .. } | TabularSubjects::Database { parsed, .. } => {
+                parsed
             }
         }
     }
@@ -911,6 +925,16 @@ fn write_rpsblast_tabular(
     write_tabular_rows::<true>(tab, hit_lists, writer, warnings, probe, rows)
 }
 
+/// Bioseq length of a query in a call with a query whose ids repeat an earlier record's of another
+/// length (`BlastpTabular::repeat_lengths`), kept out of line so that the queries of the other
+/// calls test one `Option` in `write_tabular_rows`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
+#[cold]
+#[inline(never)]
+fn repeat_query_length(repeat_lengths: &[usize], q_idx: usize, query_length: usize) -> usize {
+    repeat_lengths.get(q_idx).copied().unwrap_or(query_length)
+}
+
 /// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities and
 /// handed only to the HSPs whose alignment block opens (`needs_rows`).
 fn write_tabular_rows<const RPS: bool>(
@@ -983,8 +1007,11 @@ fn write_tabular_rows<const RPS: bool>(
         }
         warn(&mut *writer, warnings.as_deref_mut())?;
         let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
-        let query_length = tab.range_length.unwrap_or(searched_length);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
+        let mut query_length = tab.range_length.unwrap_or(searched_length);
+        if let Some(repeat_lengths) = tab.repeat_lengths {
+            query_length = repeat_query_length(repeat_lengths, q_idx, query_length);
+        }
         let query = TabularQuery::of_ids(
             tab.query_records.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids.get(q_idx).map_or(&b""[..], |id| id.as_ref()),
@@ -1027,28 +1054,51 @@ fn write_tabular_rows<const RPS: bool>(
         let mut row_index = 0usize;
         // The query's (or round's) formatter (`TabularRows`).
         let mut table_rows = TabularRows::default();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+        // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
+        // subject once), with those of the subjects that follow it in its hit
+        // (`report::tabular::subject_coverage`); `qcovus` is blastn's only
+        // (blast_format.cpp:818-820).
+        let lists =
+            &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
+        let coverage = if needs.qcovs {
+            let parsed = tab.subjects.parsed();
+            crate::report::tabular::subject_coverage(
+                lists,
+                |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
+                },
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut group_qcovs = -1;
         for (list_index, hsp_list) in reported(hit_list).enumerate() {
             let Some(first) = hsp_list.hsps.first() else {
                 continue;
             };
             let s_idx = first.s_idx as usize;
             let values = tab.subjects.values_for(q_idx, s_idx, spec, tab.app)?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-            // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
-            // subject once); `qcovus` is blastn's only (blast_format.cpp:818-820).
-            let qcovs = if needs.qcovs {
-                query_ranges.clear();
-                // An HSP of length 0 has no letter to cover (its range is empty).
-                query_ranges.extend(
-                    hsp_list
-                        .hsps
-                        .iter()
-                        .filter(|hsp| hsp.length > 0)
-                        .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
-                );
-                coverage_percent(union_length(&mut query_ranges), query_length)
-            } else {
-                -1
+            let qcovs = match coverage.get(list_index) {
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                    query_ranges.clear();
+                    // An HSP of length 0 has no letter to cover (its range is empty).
+                    query_ranges.extend(
+                        lists[range.clone()]
+                            .iter()
+                            .flat_map(|list| &list.hsps)
+                            .filter(|hsp| hsp.length > 0)
+                            .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
+                    );
+                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs
+                }
+                Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
             };
             let subject = values.subject(tab.names, qcovs, s_idx);
             // A subject whose lookups fail shows what the last found subject set

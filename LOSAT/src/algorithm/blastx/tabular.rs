@@ -26,7 +26,9 @@ use super::empty_rows::{
     AlignQueryIds, MappedRows, SubjectLoc, TabularEmptyRow,
 };
 use super::input::FastaRecord;
-use super::report::{alignment, has_seqalign, query_endpoints, query_warning, ShownSubjects};
+use super::report::{
+    alignment, has_seqalign, query_endpoints, query_may_warn, query_warning_cold, ShownSubjects,
+};
 use super::runtime::BatchResults;
 use crate::algorithm::common::tabular::FailedValues;
 use crate::cli::NativeError;
@@ -392,11 +394,21 @@ pub(super) fn write_blastx_tabular(
     subjects: &[FastaRecord],
     shown: &ShownSubjects<'_>,
     batches: &[BatchResults],
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     mut probe: Option<&mut crate::api::local_blast::FormatProbe<'_>>,
     first_hsp: crate::api::local_blast::HspIndex,
 ) -> Result<()> {
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
-        return write_blastx_tax_report(writer, stderr, options, queries, subjects, shown, batches);
+        return write_blastx_tax_report(
+            writer,
+            stderr,
+            options,
+            queries,
+            subjects,
+            shown,
+            batches,
+            query_scopes,
+        );
     }
     let needs = spec.needs();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:183
@@ -437,11 +449,22 @@ pub(super) fn write_blastx_tabular(
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
     let mut buf: Vec<u8> = Vec::new();
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
     for batch in batches {
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let query = &queries[batch.query_ordinal + qidx];
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-            stderr.write_all(&query_warning(options, query, batch.search_skipped))?;
+            if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
+                let warning = query_warning_cold(
+                    options,
+                    query,
+                    batch.search_skipped,
+                    repeats.get(batch.query_ordinal + qidx),
+                );
+                if !warning.is_empty() {
+                    stderr.write_all(&warning)?;
+                }
+            }
             stderr.write_all(shown.query_fetches(batch.query_ordinal + qidx))?;
             // The texts of the subjects that the query's rows read one by one, written where they
             // read each (`ReadCursor`, the query's only).
@@ -490,10 +513,17 @@ pub(super) fn write_blastx_tabular(
                 let searched_length = query.sequence.len();
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
                 // `qlen` and the `qcovs` of the subjects: the length of the `-query_loc` range as
-                // given (even where it ends past the record), else the query's.
+                // given (even where it ends past the record), else the query's Bioseq's
+                // (`FastaRecord::bioseq_length`). The query's place in that Bioseq is also where
+                // its rows read their frames (`report::alignment`), found once per query.
+                let query_place = if repeats.is_empty() {
+                    query.placement()
+                } else {
+                    query.bioseq_placement()
+                };
                 let query_length = options
                     .query_range
-                    .map_or(searched_length, |range| range.length());
+                    .map_or(query_place.length, |range| range.length());
                 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1497-1499
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1034-1043
                 // The length against which `hsp_percent_coverage` counts an HSP's residues in its
@@ -552,7 +582,31 @@ pub(super) fn write_blastx_tabular(
                     writer.flush()?;
                     return Err(NativeError::exception(&row_range_exception(error)).into());
                 }
-                for list in listed {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+                // The HSPs of the subjects that follow one in its hit are of its group of
+                // `InsertSubjectScores` (`report::tabular::subject_coverage`).
+                let coverage = if needs.qcovs {
+                    let parsed = shown.parsed_subjects();
+                    crate::report::tabular::subject_coverage(
+                        listed,
+                        |list| {
+                            list.hsps
+                                .iter()
+                                .any(|hsp| has_seqalign(hsp, options.gapped))
+                                .then_some(list.oid)
+                        },
+                        |previous, oid| {
+                            crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid)
+                        },
+                        |previous, oid| {
+                            crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
+                        },
+                    )
+                } else {
+                    Vec::new()
+                };
+                let mut group_qcovs = -1;
+                for (list_index, list) in listed.iter().enumerate() {
                     let shown_hsps = || {
                         list.hsps
                             .iter()
@@ -591,40 +645,64 @@ pub(super) fn write_blastx_tabular(
                     let mapped = (shown_count == 1)
                         .then(|| subject_mapped_rows(loc, list, options.gapped, query, subject))
                         .flatten();
-                    let qcovs = if needs.qcovs {
-                        query_ranges.clear();
-                        query_ranges.extend(shown_hsps().map(|hsp| {
-                            let raw = &hsp.hsp;
-                            if let Some(MappedRows::Letters(mapped)) = &mapped {
-                                let (start, end) = (mapped.q_start as u64, mapped.q_end as u64);
-                                return (start.min(end) - 1, start.max(end) - 1);
-                            }
-                            // The one nucleotide of `-subject`'s mapped empty row
-                            // (`seqalign::mapped_empty_query_nucleotide`); `-db` stopped above.
-                            if rows_empty(hsp) {
-                                let at = mapped_empty_query_nucleotide(
-                                    ungapped_interval(
-                                        raw.q_start,
-                                        raw.q_end,
+                    let qcovs = match coverage.get(list_index) {
+                        Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                            query_ranges.clear();
+                            for list in &listed[range.clone()] {
+                                // Each list's HSPs as its own subject's Seq-aligns show them.
+                                let list_shown = || {
+                                    list.hsps
+                                        .iter()
+                                        .filter(|hsp| has_seqalign(hsp, options.gapped))
+                                };
+                                let mapped = (list_shown().count() == 1)
+                                    .then(|| {
+                                        subject_mapped_rows(
+                                            SubjectLoc::of(shown).of_list(list, options.gapped),
+                                            list,
+                                            options.gapped,
+                                            query,
+                                            &subjects[list.oid],
+                                        )
+                                    })
+                                    .flatten();
+                                query_ranges.extend(list_shown().map(|hsp| {
+                                    let raw = &hsp.hsp;
+                                    if let Some(MappedRows::Letters(mapped)) = &mapped {
+                                        let (start, end) =
+                                            (mapped.q_start as u64, mapped.q_end as u64);
+                                        return (start.min(end) - 1, start.max(end) - 1);
+                                    }
+                                    // The one nucleotide of `-subject`'s mapped empty row
+                                    // (`seqalign::mapped_empty_query_nucleotide`); `-db` stopped above.
+                                    if rows_empty(hsp) {
+                                        let at = mapped_empty_query_nucleotide(
+                                            ungapped_interval(
+                                                raw.q_start,
+                                                raw.q_end,
+                                                raw.frame,
+                                                searched_length as i32,
+                                            )
+                                            .0,
+                                            raw.frame,
+                                        ) as u64;
+                                        return (at, at);
+                                    }
+                                    let (start, end) = query_endpoints(
+                                        searched_length,
                                         raw.frame,
-                                        searched_length as i32,
-                                    )
-                                    .0,
-                                    raw.frame,
-                                ) as u64;
-                                return (at, at);
+                                        raw.q_start,
+                                        hsp.seqalign_ends().0,
+                                    );
+                                    (start.min(end) as u64 - 1, start.max(end) as u64 - 1)
+                                }));
                             }
-                            let (start, end) = query_endpoints(
-                                searched_length,
-                                raw.frame,
-                                raw.q_start,
-                                hsp.seqalign_ends().0,
-                            );
-                            (start.min(end) as u64 - 1, start.max(end) as u64 - 1)
-                        }));
-                        coverage_percent(union_length(&mut query_ranges), query_length)
-                    } else {
-                        -1
+                            group_qcovs =
+                                coverage_percent(union_length(&mut query_ranges), query_length);
+                            group_qcovs
+                        }
+                        Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                        Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
                     };
                     let tabular_subject = values.subject(names, qcovs, list.oid);
                     // A subject whose lookups fail shows what the last found subject set
@@ -809,7 +887,7 @@ pub(super) fn write_blastx_tabular(
                         } else {
                             // The writer counts the rows' identities and positives
                             // (`TabularWriter::row`); `alignment` makes no counts.
-                            a = alignment(hsp, subject, query, &code)?;
+                            a = alignment(hsp, subject, query, query_place, &code)?;
                             // NCBI reads the alignment's rows when a field reads its counts
                             // (`COUNTS_FIELDS`, or `nident` with the engine's identities above 0;
                             // BLASTX fetches the sequences, so `nident`, `mismatch` and `pident`
@@ -953,6 +1031,7 @@ fn write_blastx_tax_report(
     subjects: &[FastaRecord],
     shown: &ShownSubjects<'_>,
     batches: &[BatchResults],
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
 ) -> Result<()> {
     use crate::report::tax_report::{report_batch, TaxHsp, TaxPlain, TaxQuery};
     let program = options.program().refusal;
@@ -971,6 +1050,7 @@ fn write_blastx_tax_report(
     // to the hit list size (no `PruneSeqalign` or `TrimSeqAlign`, as for the archive), so
     // RPSTBLASTN's merged lists of several volumes are read whole (`BatchResults::shown_lists`
     // is the cut of the other reports).
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
     let tax_queries: Vec<TaxQuery<'_>> = batches
         .iter()
         .flat_map(|batch| {
@@ -985,7 +1065,14 @@ fn write_blastx_tax_report(
         .zip(&titles)
         .map(|((ordinal, lists, alignment_set), title)| TaxQuery {
             title,
-            length: queries[ordinal].placement().length,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
+            // The length of the query's Bioseq, as outfmt 0's: of the earlier record whose Bioseq
+            // the scope finds for a query read past it (`RepeatQuery`).
+            length: if repeats.is_empty() {
+                queries[ordinal].placement().length
+            } else {
+                queries[ordinal].bioseq_length()
+            },
             // A query without an alignment set (`BatchResults::has_alignment_set`: of a batch
             // that NCBI did not search, but for the merge of several volumes) has no
             // Seq-align-set.
@@ -1069,11 +1156,18 @@ fn write_blastx_tax_report(
             let query = &queries[batch.query_ordinal + qidx];
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
             // `cerr` is tied to `cout`: the report before the texts reaches the output first.
-            let warning = query_warning(options, query, batch.search_skipped);
-            if !warning.is_empty() {
-                writer.flush()?;
+            if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
+                let warning = query_warning_cold(
+                    options,
+                    query,
+                    batch.search_skipped,
+                    repeats.get(batch.query_ordinal + qidx),
+                );
+                if !warning.is_empty() {
+                    writer.flush()?;
+                    stderr.write_all(&warning)?;
+                }
             }
-            stderr.write_all(&warning)?;
             // The texts of the subjects that the query's report reads one by one, written where
             // it reads each (`ReadCursor`, the query's only).
             let mut reads = crate::report::query_warnings::ReadCursor::new(std::slice::from_ref(

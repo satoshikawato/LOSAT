@@ -2,6 +2,7 @@
 // synchronous access handles, which exist only in dedicated workers, so it runs only in
 // the Data worker. Blocks of one working session live under tmp/<session-token>/; their
 // names are internal tokens, never input names.
+import { failureName } from 'losat/domain';
 import {
   asStorageFull,
   checkRange,
@@ -21,7 +22,6 @@ import { StorageRefusedError, StorageUnsupportedError, TMP_DIRECTORY, type OpfsA
 interface SyncAccessHandle {
   write(buffer: BufferSource, options?: { at?: number }): number;
   truncate(size: number): void;
-  flush(): void;
   close(): void;
 }
 
@@ -155,11 +155,10 @@ export class OpfsBlockStore implements BlockStore {
       seal: async () => {
         if (live() && block.state === 'full') throw new StorageFullError();
         const h = openHandle();
-        try {
-          h.flush();
-        } catch (error) {
-          throw isStorageFull(error) ? asStorageFull(error) : error;
-        }
+        // Closed without flush(), which is the disk's fsync: a block lives only as long as its session, whose data the next
+        // tab removes once this one has ended (session.ts), so nothing reads it back after a crash, and the closed file
+        // gives what was written. On a busy disk an fsync took up to 3.6 s, and a run's blocks (five, six with a custom
+        // -outfmt) kept it on "finalizing" for 5 s and more (Chromium, storage.spec.ts; line WUX's dwfix notes, 2026-12-06).
         h.close();
         block.handle = undefined;
         block.state = 'sealed';
@@ -300,7 +299,7 @@ async function firstRoot(storage: StorageManager): Promise<FileSystemDirectoryHa
     try {
       return await storage.getDirectory();
     } catch (error) {
-      const name = (error as { name?: unknown }).name;
+      const name = failureName(error);
       if (name === 'UnknownError' && attempt < 2) continue;
       throw name === 'SecurityError' ? new StorageRefusedError(error) : error;
     }
@@ -319,7 +318,7 @@ async function sessionRemoved(token: string): Promise<boolean> {
     await (await root.getDirectoryHandle(TMP_DIRECTORY)).getDirectoryHandle(token);
     return false;
   } catch (error) {
-    if ((error as { name?: unknown }).name === 'NotFoundError') return true;
+    if (failureName(error) === 'NotFoundError') return true;
     throw error;
   }
 }
@@ -364,7 +363,7 @@ async function hasEntry(directory: FileSystemDirectoryHandle, name: string): Pro
     await directory.getFileHandle(name);
     return true;
   } catch (error) {
-    if ((error as { name?: unknown }).name === 'TypeMismatchError') return true;
+    if (failureName(error) === 'TypeMismatchError') return true;
     ignoreNotFound(error);
     return false;
   }
@@ -381,7 +380,7 @@ async function removeEntry(directory: FileSystemDirectoryHandle, name: string, r
       await directory.removeEntry(name, { recursive });
       return;
     } catch (error) {
-      const busy = (error as { name?: unknown }).name === 'NoModificationAllowedError';
+      const busy = failureName(error) === 'NoModificationAllowedError';
       if (!busy || attempt >= 40) {
         ignoreNotFound(error);
         return;
@@ -392,5 +391,5 @@ async function removeEntry(directory: FileSystemDirectoryHandle, name: string, r
 }
 
 function ignoreNotFound(error: unknown): void {
-  if ((error as { name?: unknown }).name !== 'NotFoundError') throw error;
+  if (failureName(error) !== 'NotFoundError') throw error;
 }

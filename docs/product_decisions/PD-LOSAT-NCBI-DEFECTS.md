@@ -1,7 +1,9 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
+New entries go into `PD-LOSAT-NCBI-DEFECTS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.155
+- Version: 1.156
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1298,6 +1300,15 @@
   merge of dev 7f9a7ef34 that brought line RG-KB item 18b's 1.123, then 1.127 at the merge of dev
   74f94b820 that brought line RG-D2's 1.124 and 1.125 (exceptions 35 and 36) and line RG item
   T4b-f's 1.126, then 1.129 on 2026-11-28, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136);
+  1.153 2026-12-01 (rule 2's refusal of a sequence that NCBI's scope finds as a query, line RG-XT item X7-2b: BLASTP,
+  BLASTN, TBLASTX, psiblast's one-round runs of a FASTA query that make no PSSM and deltablast's rounds that make no
+  PSSM write the found query in the tables, the organism report and BLASTN's SAM, as NCBI does, for the query's own,
+  generated or weak id, RPSBLAST, psiblast's `-in_pssm` and psiblast's rounds after the first for the generated id
+  alone, and the generated id in a round that makes a PSSM (its next PSSM checked after the round's report); what stays
+  refused is narrowed in that item; inside the class accepted 2026-11-02, as 1.24, 1.28 and 1.39;
+  decisions XT-X7-2b-1 to XT-X7-2b-25 and XT-115-4 to XT-115-6, Owner-delegated,
+  standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.152 (line PS-SW, PR #1865) at the merge of dev 3e45a5ed5c; first 1.142, then 1.145, then 1.147,
+  then 1.148, now 1.153);
   1.154 2026-11-27 / 2026-11-30 (1.147's narrowing extended to the pairwise reports, BLAST XML, XML2 and JSON and
   the organism report: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX with `-outfmt` 0 to 4, with and
   without `-html`, 5, 13 to 16 and 18 write NCBI's output and `Error: (803.7)` messages, rule 2,
@@ -1337,7 +1348,17 @@
   a7e7d4095e), which brought line PS item PSP1's 1.142 and moved PS-SW to 1.143; 1.143 on
   2026-12-01 after PS-SW's 1.142, which the merge of dev b970293186 moved past
   line RG item X7-1r's 1.141; 1.141 on 2026-11-30 after PS-SW's 1.140, which the merge of dev
-  93af70b658 moved past line RG-D2 item i64's 1.139; first 1.140)
+  93af70b658 moved past line RG-D2 item i64's 1.139; first 1.140);
+  1.156 2026-12-05 (rule 2's refusal of a sequence that NCBI's scope finds as a query, line RG item X7-3 PR-B:
+  the pairwise report, outfmt 0 also with `-html` and `-show_gis`, of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`)
+  and deltablast's calls that write the tables so writes the found query as NCBI does for the query's own or
+  weak id, and a description line whose display id NCBI's scope finds as a query writes that query's title
+  (also with `-query_loc`; psiblast's and deltablast's rounds that make a PSSM keep the refusal of that title);
+  RPSBLAST and deltablast's `-show_domain_hits` domain sections write a profile found by the query's own or weak id
+  as 1.153 writes BLASTP's; line RG item X7-3 PR-C (same day) writes the query-anchored formats (outfmt 1 to 4) of the same calls
+  (BLASTP, BLASTN, RPSBLAST, psiblast without `-phi_pattern`, deltablast) for such a sequence found by the query's own, weak or display id
+  as NCBI writes it; BLAST XML, XML2 and JSON, and BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, and the generated id `lcl|Query_N`, keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
+  instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3775,7 +3796,10 @@ file would differ, and NCBI's programs still could not open the database).
 - BLASTP and BLASTN `-outfmt 1` to `4` (the query-anchored views; version 1.23, 2026-11-14, line RG
   item T3a, Owner-delegated; BLASTN version 1.28, 2026-11-15, line RG item T3b, probes
   `bn.t3b.bself*`): a query read with `-parse_deflines` that is also a subject (one record, the
-  same definition line and letters) is the query's own Bioseq for NCBI's `CAlnMix`, whose `Add`
+  same definition line and letters; or, in a database search, a database sequence that NCBI's
+  scope finds as the query's own Bioseq by its Seq-align id, line RG item X7-3 PR-C, 2026-12-05,
+  rows `db.x73.bp.own_self.*` and `db.x73.bn.own_self.*`) is the query's own Bioseq for NCBI's
+  `CAlnMix`, whose `Add`
   presets that subject's row to the HSP added first (`alnseq.cpp:165-186`). The first match that
   `x_Merge` places on the query (the longest aligned segment) sets that row to its own HSP
   (`alnmerger.cpp:499-501`) and goes to an extra row; when that HSP has no other segment, the
@@ -4287,7 +4311,7 @@ file would differ, and NCBI's programs still could not open the database).
   `pdb|1AB1|A` and `N/A`), and since decision KB-12-1 (2026-11-25) so does LOSAT, from one owner
   of the run's query Bioseqs (`report::query_bioseq`) that the tables and the organism report
   read, for every sequence with the id of a query in BLASTP, BLASTN, BLASTX, TBLASTN, TBLASTX
-  and a psiblast call that makes no PSSM (PD-LOSAT-DATABASE-SEARCH): the query's ids,
+  and psiblast's one-round runs of a FASTA query that make no PSSM (PD-LOSAT-DATABASE-SEARCH): the query's ids,
   `stitle` `N/A`, the query's length as `slen`, no taxonomy, and the query's line in the organism
   report. The fields and formats that read the found Bioseq's letters keep the refusal.
 - makeblastdb `-mask_data` (version 1.52, 2026-11-18, line NP item M4a-1c, Owner-delegated,
@@ -6523,6 +6547,41 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.ldo.*.later.5`; or its own id where the reports show the query, `-parse_deflines`): its lookup neither
   stops nor fails the batch and nothing is loaded for it (rows `db.ldo.bn.query.6`, `db.ldo.ps.query.6`,
   `db.ldo.*.drop.6`, `db.hr2.bp.zpA.qsh.6`).
+  Since version 1.153 (line RG-XT item X7-2b), BLASTP,
+  BLASTN, TBLASTX, psiblast's one-round runs of a FASTA query that make no PSSM and deltablast's rounds that make no
+  PSSM write NCBI's bytes for such a sequence in the tables (outfmt 6, 7, 10 and 20), the organism report (18) and
+  BLASTN's SAM (17), whether NCBI's scope finds the
+  query by its own id (without `-query_loc`), by its generated id or weakly where NCBI's rule of the pair surely takes
+  it (a text id without an accession found by its own name, too: `sp||NAME`, whose id has a release, does not match a
+  query `gb||NAME` and writes the database sequence as NCBI does, row `db.x72.bp.name_only.f6.reject`; `gb||NAME` takes `emb||NAME` and `sp||NAME`, rows
+  `db.x72.bp.name_only.emb.f6` and `db.x72.bp.name_only.sp.f6`); RPSBLAST, psiblast's `-in_pssm` and psiblast's
+  rounds after the first by the generated id (the PSSM query's) alone, and by the generated id in a round that makes a
+  PSSM (psiblast's round 1 of a multi-round or PSSM-saving FASTA run, deltablast's rounds that make a PSSM; its next
+  PSSM is checked after the round's report),
+  not where the PSSM's query has iupacaa letters in lower case, which NCBI's found Bioseq shows and counts as they are
+  (row `db.x72.ps.inpssm_lower.f6.reject`): the query's ids, `N/A` for its title and taxonomy, its length, and the
+  rows and counts of its letters (in TBLASTX their translation at the sequence's frame; SAM names it by `GetAccVer`
+  of the sequence's Seq-align id: that id where it is an accession with a version, else the query's, in one `@SQ`
+  line per Bioseq of the query's call and Seq-id of the run; rows `db.x7.*` and `db.x72.*`). These formats keep the
+  refusal where NCBI's rule of a weak find is not sure (a `pir` or `prf` accession that packs), where several
+  queries of the batch hold the id, with psiblast's `-phi_pattern`, and in
+  TBLASTX's tables of a field that reads the rows where an HSP on the plus strand passes the found query's end
+  with a part inside it whose length is not a multiple of 3 (NCBI stops with `eTranslateFailure`, exit 255; row `db.x7.tx.q2t.f6.reject`).
+  Since version 1.156 (line RG item X7-3 PR-B), the pairwise report (outfmt 0, also with `-html` and
+  `-show_gis`) of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`) and deltablast's calls that write the tables so
+  writes NCBI's bytes for such a sequence found by the query's own or weak id: the query's ids and title in
+  the description line and the heading, its length, and the rows and counts of its letters; a description
+  line whose display id NCBI's scope finds as a query writes that query's title (also with `-query_loc`),
+  unless an earlier load gave the line another database sequence; psiblast's and deltablast's rounds that
+  make a PSSM (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) keep the refusal of that
+  title. RPSBLAST and deltablast's
+  `-show_domain_hits` domain sections write a profile found by the query's own or weak id as BLASTP writes
+  such a sequence, in the pairwise report, the tables (outfmt 6, 7, 10 and 20), the organism report
+  (outfmt 18), the Seq-annots (outfmt 8, 9 and 12) and the archive (outfmt 11) (rows `db.x73.*`). The query-anchored
+  formats (outfmt 1 to 4) of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`) and deltablast's calls that write
+  the tables write such a sequence the same way (line RG item X7-3 PR-C: the sequence's ids, length and letters in the rows
+  NCBI stacks under the query); BLAST XML, XML2 and JSON, the reports of BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, psiblast's
+  `-phi_pattern` and the generated id keep the refusal.
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
   `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns

@@ -213,7 +213,12 @@ fn not_refused(what: &str, run: &Run, outfmt: &str, status: i32, error: &str, wr
         "{what}: status, stderr {}",
         run.stderr
     );
-    assert!(run.stderr.contains(error), "{what}: stderr {}", run.stderr);
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    assert!(
+        run.stderr.contains(&*losat::wording::losat_text(error)),
+        "{what}: stderr {}",
+        run.stderr
+    );
     assert_eq!(reports(run, outfmt), written, "{what}: reports");
 }
 

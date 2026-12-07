@@ -28,13 +28,12 @@ function setup(
 ) {
   let token = 0;
   const data = new DataService({
-    store: new MemoryBlockStore(),
+    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
   const checks: string[] = [];
   const checkInput = data.checkInput.bind(data);
@@ -295,7 +294,7 @@ describe('SearchDraft inputs', () => {
     expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', lead: { mark: 'UTF-8' } });
     expect(sourceOf(draft, 'query').base?.records).toEqual([]);
     expect(sourceOf(draft, 'query').base?.readerError?.message).toContain("doesn't look like plausible data");
-    expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok', records: 0, readerError: expect.stringContaining('LOSAT query error: CFastaReader: Near line 1') });
+    expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok', records: 0, readerError: expect.stringContaining('LOSAT query error: FASTA input: Near line 1') });
     expect(draft.readiness()).toMatch(/^Add the subject/);
     draft.removeByteOrderMark('query');
     await draft.idle();

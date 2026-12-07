@@ -9,6 +9,9 @@
 //! - Labels: `x_FillSeqid` of the Bioseq's Seq-ids (`query_anchored::fill_seqid`): a record read
 //!   with `-parse_deflines` by its ids, else its local id (`Query_N`, `Subject_N`); a database
 //!   sequence by its parsed Seq-ids (`ParsedSubject::anchored_label`), else by its OID.
+//! - Found queries: where the scope of a query finds a query's Bioseq for a database subject
+//!   (line RG item X7-3, `report_prep::HeldLetters`), that query's rows read the found Bioseq's
+//!   letters, length and label, as outfmt 0's rows and description lines read them.
 //! - Masks: the query's `TMaskedQueryRegions` (`query_record_masks`) and each subject's
 //!   `-lcase_masking` runs of its HSP list with the query (`x_soft_subject::x_subject_masks`).
 
@@ -34,7 +37,8 @@ pub(super) struct AnchoredSequences<'a> {
     pub(super) shown_subjects: ShownSubjects<'a>,
     /// The holders' letters of the subjects whose Seq-align ids NCBI's places give another
     /// sequence for (`report_prep::HeldLetters`): a section's row of such a subject shows the
-    /// holder's letters (CAlnVec reads the Bioseq of the Seq-align id), line DBID hr2dl.
+    /// holder's letters (CAlnVec reads the Bioseq of the Seq-align id), line DBID hr2dl; and the
+    /// found queries' letters and records by (the call's query, subject), line RG item X7-3.
     pub(super) held: &'a super::report_prep::HeldLetters,
     pub(super) subject_placements: &'a Placements,
     /// The subjects as the report names them: the records of a `-subject` set, or a `-db`
@@ -57,8 +61,8 @@ fn push_masks(masks: &[(i32, i32)], out: &mut Vec<Mask>) {
 
 impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record
-    /// (`subject_is_query_record`; a database sequence with the query's id is refused before the
-    /// reports).
+    /// (`subject_is_query_record`), or a database sequence for which the scope of the query finds
+    /// the query's own Bioseq (`report_prep::HeldLetters::found_is_query`, line RG item X7-3).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         match self.names {
             SubjectNames::Records(records) => {
@@ -67,7 +71,7 @@ impl ReportSequences for AnchoredSequences<'_> {
                     _ => false,
                 }
             }
-            SubjectNames::Database { .. } => false,
+            SubjectNames::Database { .. } => self.held.found_is_query(q_idx, s_idx as usize),
         }
     }
 
@@ -86,11 +90,11 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let shift = self.subject_placements.offset(s_idx as usize);
         let encoded = &self
             .held
-            .subject(s_idx as usize)
+            .subject(q_idx, s_idx as usize)
             .unwrap_or(&self.subjects[s_idx as usize])
             .aa_seq;
         let letters = encoded
@@ -98,7 +102,7 @@ impl ReportSequences for AnchoredSequences<'_> {
             .unwrap_or_default();
         let input = self
             .held
-            .letters(s_idx as usize)
+            .letters(q_idx, s_idx as usize)
             .or_else(|| self.shown_subjects.letters(s_idx as usize));
         for position in from as usize - shift..=to as usize - shift {
             let Some(&residue) = letters.get(position) else {
@@ -109,25 +113,48 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The holder's length of a database subject whose letters are another sequence's
+    /// (`report_prep::HeldLetters`, line DBID hr-2): its rows read what `GetSeqString` reads of
+    /// the holder's vector, none of the gap residues that `HeldLetters` keeps past the holder's end
+    /// for the pairwise rows (`row_letters::shown_subject_row`), so a row's inserted letters past
+    /// that end show none (BLASTN's `subject_size`); a found query's Bioseq likewise (line RG item
+    /// X7-3). A subject's own letters hold every row.
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
+        self.held
+            .subject(q_idx, s_idx as usize)
+            .map(|held| u32::try_from(held.aa_len).unwrap_or(u32::MAX))
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         record_label(&self.queries.records[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
-        let s_idx = s_idx as usize;
+    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         match self.names {
-            // A database sequence: its parsed Seq-ids, else its OID (`database_label`).
+            // A database sequence: the found query's record where the scope of the query finds
+            // one (its Bioseq's Seq-ids, `HeldLetters::found_records`; a subject whose description
+            // line only writes a found query's title keeps its own ids there), else its parsed
+            // Seq-ids, else its OID (`database_label`).
             SubjectNames::Database {
                 ordinals,
                 oids,
                 parsed,
                 ..
-            } => database_label(
-                parsed.get(s_idx).and_then(Option::as_deref),
-                oids.oid(ordinals[s_idx]),
-                out,
-            ),
-            SubjectNames::Records(records) => record_label(&records[s_idx], self.show_gis, out),
+            } => {
+                let found = self.held.found_records().record(q_idx, s_idx);
+                let s_idx = s_idx as usize;
+                database_label(
+                    found
+                        .or_else(|| parsed.get(s_idx).and_then(Option::as_ref))
+                        .map(std::sync::Arc::as_ref),
+                    oids.oid(ordinals[s_idx]),
+                    out,
+                )
+            }
+            SubjectNames::Records(records) => {
+                record_label(&records[s_idx as usize], self.show_gis, out)
+            }
         }
     }
 

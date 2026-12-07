@@ -318,9 +318,11 @@ impl RunFiles {
         match log_name(name, Some(&made)) {
             LogName::File { name, .. } => Some(name),
             LogName::Stdout => Some(b"/dev/stdout".to_vec()),
-            LogName::Unopened | LogName::StandardError | LogName::Nowhere | LogName::Existing => {
-                None
-            }
+            LogName::Unopened
+            | LogName::StandardError
+            | LogName::Nowhere
+            | LogName::Failing
+            | LogName::Existing => None,
         }
     }
 
@@ -492,6 +494,10 @@ fn received_log_target<T>(
                 LogName::Unopened => Ok(direct(DiagTarget::Stderr)),
                 LogName::StandardError => Ok(direct(DiagTarget::StderrFile)),
                 LogName::Nowhere => Ok(direct(DiagTarget::Discard)),
+                // The writes of the command line's file of a device of `FAILING_DEVICES` fail
+                // (`OpenedFile::Full`, as an output of `/dev/full`, `OpenFiles::create`): a post to
+                // it ends the run as a failed write (`DiagTarget::write_failed`).
+                LogName::Failing => Ok(direct(DiagTarget::stream(Box::new(OpenedFile::Full)))),
                 LogName::Stdout => Ok(stdout()),
                 LogName::Existing => {
                     match log_key(bytes).and_then(|key| Some((written_here(&key)?, key))) {
@@ -525,6 +531,49 @@ pub(crate) enum ToolLog {
     Stdout,
 }
 
+/// The tools' output streams of a run (`OpenFiles::keep_stream`) and how its other outputs ended
+/// (`EndNotes`), in one allocation of the run.
+#[derive(Default)]
+struct RunStreams {
+    list: Mutex<Vec<crate::report::ostream::ReportStream>>,
+    /// `NOTED_FAILED` where a write of an output of the run that is none of `list` failed other
+    /// than at a closed pipe (a file that a tool writes by its name, the caller's writer of a
+    /// library run's standard output), `NOTED_CLOSED` where such a write met a pipe whose reader
+    /// has closed it (the caller's writer, a file that a tool writes by its name and that is a
+    /// named pipe, `blastdb_aliastool`'s standard output).
+    noted: std::sync::atomic::AtomicU8,
+}
+
+/// `RunStreams::noted`: a failed write.
+const NOTED_FAILED: u8 = 1;
+/// `RunStreams::noted`: a closed pipe.
+const NOTED_CLOSED: u8 = 2;
+
+/// The handle by which an output of a run that is none of its streams notes how its writes ended
+/// (`OpenFiles::end_notes`: the caller's writer of a library run's standard output,
+/// `ncbi_app::files::CallerOutput`; a file that a tool writes by its name and the standard output
+/// of `blastdb_aliastool`, through `OpenFiles::note_write`), which the run's end reads
+/// (`OpenFiles::finish_streams`).
+#[derive(Clone)]
+pub(crate) struct EndNotes(Arc<RunStreams>);
+
+impl EndNotes {
+    /// Notes a failed write other than at a closed pipe (`report::ostream::StreamEnd::Failed`).
+    pub(crate) fn note_failed_write(&self) {
+        self.0
+            .noted
+            .fetch_or(NOTED_FAILED, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Notes a write that met a pipe whose reader has closed it, which ends the run as a stream's
+    /// closed pipe ends it (`report::ostream::StreamEnd::Closed`).
+    pub(crate) fn note_closed_pipe(&self) {
+        self.0
+            .noted
+            .fetch_or(NOTED_CLOSED, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// The files that one run of a tool opens by name for writing (`ncbi_app::run_app`: the file of
 /// `-logfile` and the outputs, `-out FILE`), as the system opens them (line NP WW3a, D-WW3-9,
 /// 2026-11-23). On `Disk` the file system's: `-logfile` as `diag_target` opens it, an output made
@@ -543,7 +592,7 @@ pub(crate) enum ToolLog {
 #[derive(Clone)]
 pub(crate) struct OpenFiles {
     table: Option<Arc<FileTable>>,
-    streams: Arc<Mutex<Vec<crate::report::ostream::ReportStream>>>,
+    streams: Arc<RunStreams>,
     /// The run is the command line's process (`ncbi_app::run`, `of_command_line`): its output
     /// streams are NCBI's and tied to its standard error (`ncbi_app::files::tool_stream`).
     command_line: bool,
@@ -699,26 +748,73 @@ impl OpenFiles {
     /// (`finish_streams`).
     pub(crate) fn keep_stream(&self, stream: crate::report::ostream::ReportStream) {
         self.streams
+            .list
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(stream);
     }
 
+    /// Notes a failed write of an output of the run that is not one of its streams (a file that a
+    /// tool writes by its name, the caller's writer of a library run's standard output), other
+    /// than at a closed pipe: the run's end reads it (`finish_streams`).
+    pub(crate) fn note_failed_write(&self) {
+        self.end_notes().note_failed_write();
+    }
+
+    /// The handle by which an output of the run that is none of its streams notes how its writes
+    /// ended (`EndNotes`), which the run's end reads (`finish_streams`).
+    pub(crate) fn end_notes(&self) -> EndNotes {
+        EndNotes(self.streams.clone())
+    }
+
+    /// Notes where `result`, the outcome of making or writing such an output (a file that NCBI's
+    /// `ofstream` makes, or the run's standard output, whose failure it drops), is an error: a
+    /// closed pipe (`report::ostream::ends_like_sigpipe`, exception 10) as `note_closed_pipe`, any
+    /// other error as `note_failed_write`; `result` is given back.
+    pub(crate) fn note_write<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
+        if let Err(error) = &result {
+            if crate::report::ostream::ends_like_sigpipe(error) {
+                self.end_notes().note_closed_pipe();
+            } else {
+                self.note_failed_write();
+            }
+        }
+        result
+    }
+
     /// Ends the tools' output streams of the run, in the order it opened them
-    /// (`ReportStream::finish_tool`): whether a write met a closed pipe, which ended NCBI's
-    /// process (`report::ostream::ends_like_sigpipe`).
-    pub(crate) fn finish_streams(&self) -> bool {
+    /// (`ReportStream::finish_tool`): how the run's outputs ended (`StreamEnd`), a write that
+    /// met a closed pipe, which ended NCBI's process (`report::ostream::ends_like_sigpipe`), or
+    /// one that failed otherwise (`note_failed_write` too).
+    pub(crate) fn finish_streams(&self) -> crate::report::ostream::StreamEnd {
         let streams = std::mem::take(
             &mut *self
                 .streams
+                .list
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-        let mut closed = false;
+        let mut end = self.noted_end();
         for stream in streams {
-            closed |= stream.finish_tool().is_err() || stream.closed();
+            end = end.and(stream.finish_tool());
         }
-        closed
+        end
+    }
+
+    /// `Failed` where a failed write was noted (`EndNotes::note_failed_write`), then `Closed`
+    /// where a closed pipe was (`EndNotes::note_closed_pipe`).
+    fn noted_end(&self) -> crate::report::ostream::StreamEnd {
+        let noted = self
+            .streams
+            .noted
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if noted & NOTED_FAILED != 0 {
+            crate::report::ostream::StreamEnd::Failed
+        } else if noted & NOTED_CLOSED != 0 {
+            crate::report::ostream::StreamEnd::Closed
+        } else {
+            crate::report::ostream::StreamEnd::Written
+        }
     }
 
     /// Ends the tools' output streams of a run that ended at a write that met a closed pipe
@@ -727,21 +823,27 @@ impl OpenFiles {
     /// NCBI's buffer holds (`ReportStream::end_at_closed_pipe`; an `-out` file of blastdbcmd keeps
     /// only the blocks its buffer wrote before a post to a closed `-logfile`, line RG item T8d); a
     /// library run is no process that the signal ends, and its streams end as `finish_streams`
-    /// ends them.
-    pub(crate) fn end_streams_at_closed_pipe(&self) {
+    /// ends them. `Closed`, or `Failed` where a write failed otherwise before (`StreamEnd::and`).
+    pub(crate) fn end_streams_at_closed_pipe(&self) -> crate::report::ostream::StreamEnd {
         if !self.command_line {
-            self.finish_streams();
-            return;
+            return self
+                .finish_streams()
+                .and(crate::report::ostream::StreamEnd::Closed);
         }
         let streams = std::mem::take(
             &mut *self
                 .streams
+                .list
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
+        let mut end = self
+            .noted_end()
+            .and(crate::report::ostream::StreamEnd::Closed);
         for stream in streams {
-            stream.end_at_closed_pipe();
+            end = end.and(stream.end_at_closed_pipe());
         }
+        end
     }
 
     /// The target of the `-logfile` value `name` (`RunFiles::log_target`), whose file, for a
@@ -761,7 +863,7 @@ impl OpenFiles {
                 // `diag_target` opens it there (`cerr` where it does not open).
                 |path, _key| {
                     ToolLog::Target(
-                        append_in_run_directory(&path).map_or(DiagTarget::Stderr, DiagTarget::File),
+                        append_in_run_directory(&path).map_or(DiagTarget::Stderr, DiagTarget::file),
                     )
                 },
             ),
@@ -1180,12 +1282,28 @@ impl OpenFiles {
         Ok(Some(host_path))
     }
 
-    /// Activates the `Receiver` disk-path limit check (`check_disk_path`) on the current thread
-    /// for the duration of the returned guard. On `Disk` (`table` is `None`), leaves no active
-    /// table so CLI paths are untouched.
-    pub(crate) fn enter_disk_guard(&self) -> DiskPathGuard {
-        let previous = ACTIVE_DISK_TABLE.with(|slot| slot.replace(self.table.clone()));
-        DiskPathGuard { previous }
+    /// Makes the run the active run of the current thread for the duration of the returned guard
+    /// (`ACTIVE_RUN`): its file streams note a failed write in its notes
+    /// (`note_failed_file_write`), which its end reads (`finish_streams`). A tool's run enters it
+    /// once, where it starts (`ncbi_app::run_app_target`; makeblastdb's with the path check,
+    /// `enter_disk_guard`).
+    pub(crate) fn enter_run(&self) -> RunGuard {
+        self.enter_active(None)
+    }
+
+    /// `enter_run` with the `Receiver` disk-path limit check (`check_disk_path`) of makeblastdb's
+    /// run. On `Disk` (`table` is `None`), no table is active, so CLI paths are untouched.
+    pub(crate) fn enter_disk_guard(&self) -> RunGuard {
+        self.enter_active(self.table.clone())
+    }
+
+    fn enter_active(&self, disk_table: Option<Arc<FileTable>>) -> RunGuard {
+        let active = ActiveRun {
+            disk_table,
+            notes: self.end_notes(),
+        };
+        let previous = ACTIVE_RUN.with(|slot| slot.replace(Some(active)));
+        RunGuard { previous }
     }
 
     /// Hands the files that the run made in the host's folders (`place`) to the receiver, as the
@@ -1222,24 +1340,48 @@ impl OpenFiles {
     }
 }
 
+/// The run whose files the current thread writes (`OpenFiles::enter_run`). A run's files are
+/// written on the thread that runs it (the writer of makeblastdb and makeprofiledb starts no
+/// thread), on the command line, in a library call and in LOSAT Web alike.
+struct ActiveRun {
+    /// makeblastdb's `Receiver` file table for `check_disk_path` (`OpenFiles::enter_disk_guard`);
+    /// `None` on `Disk` and for the other tools.
+    disk_table: Option<Arc<FileTable>>,
+    /// The run's notes, where its file streams note a failed write (`note_failed_file_write`).
+    notes: EndNotes,
+}
+
 thread_local! {
-    /// Active `Receiver` file table on this thread for `check_disk_path`, set by
-    /// `OpenFiles::enter_disk_guard` during a `makeblastdb` tool run.
-    static ACTIVE_DISK_TABLE: RefCell<Option<Arc<FileTable>>> = const { RefCell::new(None) };
+    /// The active run on this thread (`OpenFiles::enter_run`, `OpenFiles::enter_disk_guard`).
+    static ACTIVE_RUN: RefCell<Option<ActiveRun>> = const { RefCell::new(None) };
 }
 
-/// RAII guard restoring the previous thread-local `ACTIVE_DISK_TABLE` on drop.
-pub(crate) struct DiskPathGuard {
-    previous: Option<Arc<FileTable>>,
+/// RAII guard restoring the previous thread-local `ACTIVE_RUN` on drop.
+pub(crate) struct RunGuard {
+    previous: Option<ActiveRun>,
 }
 
-impl Drop for DiskPathGuard {
+impl Drop for RunGuard {
     fn drop(&mut self) {
         let previous = self.previous.take();
-        ACTIVE_DISK_TABLE.with(|slot| {
+        ACTIVE_RUN.with(|slot| {
             *slot.borrow_mut() = previous;
         });
     }
+}
+
+/// Notes a failed write of a file stream of the active run (`OpenFiles::enter_run`) other than
+/// at a closed pipe: a file that the system did not open, a write, `lseek` or `close(2)` that
+/// failed (`writedb::ofstream::FileBuf`), a volume file left under its old name by a rename that
+/// failed (`writedb::files`), which NCBI's writer drops (exit status 0) and the run's end reports
+/// (`OpenFiles::finish_streams`: exit status 6, line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
+/// Nothing outside a run (the stream's own tests).
+pub(crate) fn note_failed_file_write() {
+    ACTIVE_RUN.with(|slot| {
+        if let Some(active) = slot.borrow().as_ref() {
+            active.notes.note_failed_write();
+        }
+    });
 }
 
 /// Whether `path` satisfies Linux's `NAME_MAX` (255 bytes per component) and `PATH_MAX` (< 4096
@@ -1253,9 +1395,12 @@ pub(crate) fn fits_path(path: &[u8]) -> bool {
 /// path NCBI opens (`m_OutputDbName` + extension, or GI-mask typed name + extension); paths inside
 /// the run directory are checked directly. Returns `Ok(())` on `Disk` (CLI) runs.
 pub(crate) fn check_disk_path(path: &std::path::Path) -> io::Result<()> {
-    ACTIVE_DISK_TABLE.with(|slot| {
+    ACTIVE_RUN.with(|slot| {
         let borrow = slot.borrow();
-        let Some(table) = borrow.as_ref() else {
+        let Some(table) = borrow
+            .as_ref()
+            .and_then(|active| active.disk_table.as_ref())
+        else {
             return Ok(());
         };
         let raw = crate::utils::os_bytes::path_bytes(path);
@@ -1534,12 +1679,12 @@ impl FileTable {
     /// appends to it (`Opening::Append`), as NCBI's log handler writes (`RunFiles::log_target`,
     /// `OpenFiles::log_target`).
     fn log_file(self: &Arc<Self>, name: &[u8], key: Vec<u8>) -> DiagTarget {
-        DiagTarget::Stream(Mutex::new(Box::new(self.open(
+        DiagTarget::stream(Box::new(self.open(
             name,
             key,
             Opening::Append,
             Some(RunFileOption::Logfile),
-        ))))
+        )))
     }
 
     /// `RunFiles::end`: the files of the run's paths, whole to the receiver in the order in which
@@ -1828,6 +1973,9 @@ impl Write for OpenedFile {
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         match self {
             OpenedFile::Disk(file) => file.write_all(buf),
+            // The system's `write_all` of no bytes makes no write, so `/dev/full` fails none (an
+            // empty post, such as a configuration load that posts nothing).
+            _ if buf.is_empty() => Ok(()),
             _ => self.write(buf).map(|_| ()),
         }
     }
@@ -2386,6 +2534,9 @@ enum LogName {
     /// No message: the null device written otherwise than NCBI's special `/dev/null`, or a file
     /// system that reports no free space.
     Nowhere,
+    /// A device of `FAILING_DEVICES`, whose writes fail, as on the command line (no file of the
+    /// run: `OpenedFile::Full`, which an output of `/dev/full` opens too, `OpenFiles::create`).
+    Failing,
     /// A file of the run's working directory (refused by LOSAT Web).
     Existing,
     /// A new file made at this host name (`host_file_name`) and file-table key (`file_key`).
@@ -2614,7 +2765,9 @@ const NO_FREE_SPACE: [&[u8]; 4] = [b"/proc", b"/sys", b"/dev/pts", b"/dev/mqueue
 /// `/dev/urandom`, and a new terminal's master (`/dev/ptmx`), FUSE's device (`/dev/fuse`) and the
 /// TUN device (`/dev/net/tun`), whose writes fail or no one reads (line WQA's D11 round 3,
 /// 2026-11-20: NCBI BLAST+ 2.17.0 and LOSAT's command line write no message there). `/dev/tty`
-/// is a device too, which a run without a terminal does not open.
+/// is a device too, which a run without a terminal does not open. A `-logfile` of one of
+/// `FAILING_DEVICES` fails its writes as the command line's file of it (`LogName::Failing`): a
+/// post to it ends a run as a failed write (line RG-T item W2i).
 const LOST_DEVICES: [&[u8]; 8] = [
     b"/dev/null",
     b"/dev/full",
@@ -2625,6 +2778,14 @@ const LOST_DEVICES: [&[u8]; 8] = [
     b"/dev/fuse",
     b"/dev/net/tun",
 ];
+
+/// The devices of `LOST_DEVICES` whose every write fails on the command line on Linux, which
+/// NCBI's handler of `-logfile` drops: `/dev/full` (no space), FUSE's device (`/dev/fuse`, not
+/// permitted without a mount) and the TUN device (`/dev/net/tun`, a descriptor in a bad state
+/// without an interface). A post to a `-logfile` of one of them ends the command line's run as a
+/// failed write, and LOSAT Web's too (`LogName::Failing`; line RG-T item W2i, the CLI's runs on
+/// ws, 2026-12-05).
+const FAILING_DEVICES: [&[u8]; 3] = [b"/dev/full", b"/dev/fuse", b"/dev/net/tun"];
 
 /// The entries of procfs in LOSAT Web's Linux, a Linux without host state (line WQA DECISIONS 68,
 /// 2026-11-29): those that the kernel always makes, which scripts/procfs_fixed_table.py measured as
@@ -3157,10 +3318,11 @@ thread_local! {
 /// (`NO_FREE_SPACE`) gets no message (`/dev/fd/2`, `/dev/fd/1`, `/proc/self/fd/1`,
 /// `/proc/self/fd/2`, `/proc/self/comm`, `/dev/mqueue/q`, `/dev/fd/../stderr`). Otherwise
 /// `/dev/stderr` (also `//dev/stderr`) is `StandardError`; `/dev/stdout` (also `//dev/stdout`) is
-/// `Stdout`; `/dev/stdin` and `LOST_DEVICES` are `Nowhere`; inside the working directory,
-/// `Entry::Directory` is `Unopened`, `Entry::File` is `Existing` (refused by LOSAT Web), and
-/// `Entry::Missing` is `File` named relative to the working directory (`host_file_name`); outside
-/// it, `File` is named by the path that NCBI opens (`LogFileName::path`).
+/// `Stdout`; `FAILING_DEVICES` are `Failing`; `/dev/stdin` and the other `LOST_DEVICES` are
+/// `Nowhere`; inside the working directory, `Entry::Directory` is `Unopened`, `Entry::File` is
+/// `Existing` (refused by LOSAT Web), and `Entry::Missing` is `File` named relative to the working
+/// directory (`host_file_name`); outside it, `File` is named by the path that NCBI opens
+/// (`LogFileName::path`).
 fn log_name(name: &[u8], entry: Option<EntryLookup<'_>>) -> LogName {
     let (cwd, file) = log_file(name);
     // The directories that the walk of the checked directory passes, each a directory of the
@@ -3214,6 +3376,9 @@ fn log_name(name: &[u8], entry: Option<EntryLookup<'_>>) -> LogName {
     }
     if stream(b"/fd/1".as_slice()) {
         return LogName::Stdout;
+    }
+    if FAILING_DEVICES.contains(&path.as_slice()) {
+        return LogName::Failing;
     }
     if stream(b"/fd/0".as_slice()) || LOST_DEVICES.contains(&path.as_slice()) {
         return LogName::Nowhere;

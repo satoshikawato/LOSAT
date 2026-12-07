@@ -5,15 +5,17 @@
 //! The ids are parsed by the reader of `makeblastdb -parse_seqids` (`process_ids`, with the same
 //! `fQuickIDCheck` and `fAssumeNuc` or `fAssumeProt`).
 //!
-//! What NCBI's object manager does with these ids is not reproduced where it shows another
-//! sequence than the record's (`dropin-survey-20261029/DI7/DECISIONS.md` 8): LOSAT refuses
-//! such input. NCBI keeps the queries of a batch in one scope (every batch's with `-subject` and in
+//! What NCBI's object manager does with these ids where it shows another sequence than the
+//! record's (`dropin-survey-20261029/DI7/DECISIONS.md` 8) is reproduced where the reports write
+//! the query that NCBI's scope finds (the tables, the organism report and BLASTN's SAM; line RG
+//! items X7-1 and X7-2b, `report::query_bioseq::FoundWriters`); the other formats refuse such
+//! input. NCBI keeps the queries of a batch in one scope (every batch's with `-subject` and in
 //! outfmt 5) and finds a sequence again by its id, so of two queries with one id there it searches
 //! the first's letters twice, and it shows a database sequence with the id of such a query as that
 //! query (probe of 2026-10-30; per batch: series Q of line RG, Q1c, `query_batch::QueryScopes`).
-//! A query that repeats the earlier one as written (its defline and its letters) is the record that
-//! NCBI finds again, so LOSAT searches it as read (`query_batch::QueryScope::repeats_record`, line
-//! DBID item U1d); a repeat with other letters or another defline stays refused.
+//! A query whose Seq-ids repeat an earlier query of its scope (`query_batch::RepeatQuery`) is
+//! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does;
+//! partial or split id matches and `psiblast` past-end repeats stay refused.
 //! When an id's accession names the other molecule (`named_molecule`), LOSAT reproduces NCBI's
 //! deterministic reading (`fasta_reader::reader::FastaReader::parse_data_line`, line RG-XT item X7-5).
 
@@ -150,7 +152,10 @@ impl BelievedIds {
         if let Some(id) = find_best(&self.ids, text_score) {
             label::bare(id, &mut out);
         }
-        String::from_utf8_lossy(&out).into_owned()
+        // `from_utf8_lossy` of the bytes, without a copy where they are UTF-8 (every id but one
+        // of bytes that are not).
+        String::from_utf8(out)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
     }
 }
 
@@ -311,9 +316,9 @@ impl SeenIds for HashSet<u64> {
 }
 
 /// LOSAT's refusal of the ids of a record, or `None`: an id that a record of the role read before
-/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which does not
-/// ask for a query that repeats its earlier record as written, `QueryScope::repeats_record`: the
-/// refusal names a repeat with other letters or another defline). The readers
+/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which follows
+/// full-id repeats via `RepeatQuery` and refuses partial or split id matches and `psiblast`
+/// past-end repeats). The readers
 /// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
 /// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
 /// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none
@@ -335,20 +340,15 @@ pub(crate) fn duplicate_id(
     };
     // Where two queries are in one scope (`query_batch::QueryScopeSpan`): psiblast's batches
     // hold one query, after each of which NCBI's formatter empties the scope against a database
-    // (`CBlastFormat::ResetScopeHistory`), so only `-subject` keeps two, where NCBI BLAST+ 2.17.0
-    // searches the first's letters for both or crashes (review of RG Q1, S1; series Q, Q1c; review
-    // 5 of line WQA D10, L3: g2a with `-subject` exits 1 with the reader's error after two searched
-    // batches, g2b crashes, exit 139).
+    // (`CBlastFormat::ResetScopeHistory`), so only `-subject` and outfmt 5 keep two, where NCBI
+    // BLAST+ 2.17.0 searches the first's letters for both or crashes (review of RG Q1, S1; series
+    // Q, Q1c; review 5 of line WQA D10, L3: g2a with `-subject` exits 1 with the reader's error
+    // after two searched batches, g2b crashes, exit 139; probe 4 of line RG-KB item 7d: a repeat
+    // read past its earlier record's end crashes with `-subject` and with `-db` in outfmt 5).
     let scope = match (role, program) {
-        ("query", "PSIBLAST") => " with -subject",
+        ("query", "PSIBLAST") => " with -subject or outfmt 5",
         ("query", _) => " in one query batch, or in any with -subject or outfmt 5",
         _ => "",
-    };
-    // A query that repeats its earlier record as written is not refused (`QueryScopes`).
-    let differs = if role == "query" {
-        ", but other letters or another defline"
-    } else {
-        ""
     };
     let mut keys = Vec::new();
     for id in ids {
@@ -357,16 +357,15 @@ pub(crate) fn duplicate_id(
         if keys.iter().any(|&key| seen.holds(key)) {
             let why = match (role, program) {
                 ("query", "PSIBLAST") => {
-                    "NCBI BLAST+'s psiblast searches the letters of the first for both, or crashes"
+                    "NCBI BLAST+'s psiblast crashes where a repeat reads past its earlier record's \
+                     end, or its scope picks among partial or split id matches"
                 }
-                ("query", _) => {
-                    "NCBI BLAST+'s scope holds both and searches the letters of the first for both"
-                }
+                ("query", _) => "NCBI BLAST+'s scope picks among partial or split id matches",
                 _ => "NCBI BLAST+ shows the first for both",
             };
             return Some(anyhow::anyhow!(
-                "two {role} records have the Seq-id {} under -parse_deflines{scope}{differs} \
-                 ({why}); this is not supported by LOSAT's {name}",
+                "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \
+                 is not supported by LOSAT's {name}",
                 fasta(id)
             ));
         }

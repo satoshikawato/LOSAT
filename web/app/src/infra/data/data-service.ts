@@ -6,10 +6,14 @@
 // - the run registry: staged runs, whose outputs arrive from the engine (openRun's sink, or
 //   postRunOutput in the Data worker), and committed runs. Staged and committed runs use the same blocks; the
 //   registry, not a move of files, says which runs are committed (plan §2.3).
+// The sources and the record tables need no storage, and are used while the session's storage is still opening; the
+// runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
 import { RunOutputReceiver } from 'losat';
 import {
   CUSTOM_OUTPUT,
+  failureText,
   OUTPUT_FORMATS,
+  toError,
   type FastaReader,
   type IndexedRecord,
   type OutputPlace,
@@ -51,8 +55,25 @@ import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type B
 import { inflateFile, inflateToWriter } from './inflate';
 import { hasEntryBytes } from './zip-entries';
 
-export interface DataServiceDeps {
+/** The storage of the working session (session.ts, startDataSession). */
+export interface SessionStorage {
   readonly store: BlockStore;
+  /** Why the session keeps its data in memory instead of OPFS, in LOSAT's words (session.ts). */
+  readonly fallbackReason?: string;
+  /** The error behind fallbackReason, "<name>: <message>", for developers (session.ts). */
+  readonly fallbackError?: string;
+  /** Settles when the removal of abandoned sessions has finished (session.ts). */
+  readonly cleanup: Promise<CleanupState>;
+}
+
+export interface DataServiceDeps {
+  /**
+   * The session's storage, or its start while the browser opens it (the Data worker's). The sources and their record
+   * tables need none of it and are served before it has opened (the Data worker waits only for the session's lock); the
+   * runs, the tool runs, the session files and the storage status use it, and are called only once it has opened
+   * (`opened`; DATA_WORKER_NEEDS in the Data worker's methods.ts).
+   */
+  readonly session: SessionStorage | Promise<SessionStorage>;
   readonly scanner: RecordScanner;
   /** The engine's inflation of a file named `.gz`, `.bz2` or `.zst`, for addSource. */
   readonly inflater: FileInflater;
@@ -62,11 +83,6 @@ export interface DataServiceDeps {
   readonly digest: (bytes: Uint8Array) => Promise<string>;
   /** A new random token; tokens name blocks, so they never contain input names. */
   readonly newToken: () => string;
-  readonly fallbackReason?: string;
-  /** The error behind fallbackReason, "<name>: <message>", for developers (session.ts). */
-  readonly fallbackError?: string;
-  /** Settles when the removal of abandoned sessions has finished (session.ts). */
-  readonly cleanup: Promise<CleanupState>;
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range read from a source at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
@@ -138,7 +154,7 @@ interface StagedToolRun {
   stderrSize: number;
   readonly files: Map<string, StagedToolFile>;
   readonly fileOrder: string[];
-  failure: Error | undefined;
+  failure: ToolFailure | undefined;
 }
 
 interface CommittedToolFile extends StoredToolFile {
@@ -163,12 +179,41 @@ export class DataService implements DataGateway {
   private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
   private cleanup: CleanupState = { state: 'pending' };
+  /** The session's storage, once it has opened (`opened`). */
+  private session: SessionStorage | undefined;
+  /**
+   * Settles once the session's storage has opened: at once when it was given open; rejects with the error of a start that
+   * failed. Until then only the sources and their record tables can be used (DataServiceDeps.session).
+   */
+  readonly opened: Promise<void>;
 
   constructor(private readonly deps: DataServiceDeps) {
     this.chunkBytes = deps.readChunkBytes ?? 8 * 1024 * 1024;
-    void deps.cleanup.then((state) => {
+    const { session } = deps;
+    if ('then' in session) {
+      this.opened = session.then((storage) => this.open(storage));
+      // A start that failed is told to the calls that wait for it (`opened`), not as an unhandled rejection.
+      this.opened.catch(() => undefined);
+    } else {
+      this.open(session);
+      this.opened = Promise.resolve();
+    }
+  }
+
+  private open(storage: SessionStorage): void {
+    this.session = storage;
+    void storage.cleanup.then((state) => {
       this.cleanup = state;
     });
+  }
+
+  /**
+   * The session's storage. Only the calls that wait for `opened` use it (DATA_WORKER_NEEDS in the Data worker); any other
+   * use before it has opened fails here instead of reaching a storage that is still opening.
+   */
+  private get storage(): SessionStorage {
+    if (this.session === undefined) throw new Error('the storage of this session has not opened yet');
+    return this.session;
   }
 
   // --- sources and record tables -------------------------------------------------------
@@ -296,9 +341,9 @@ export class DataService implements DataGateway {
     const writers = new Map<OutputStream, BlockWriter>();
     const streams: readonly OutputStream[] = [...new Set([...OUTPUT_FORMATS, ...outputs]), HITS_STREAM, DIAGNOSTICS_STREAM];
     try {
-      for (const stream of streams) writers.set(stream, await this.deps.store.create(blockPath(token, stream)));
+      for (const stream of streams) writers.set(stream, await this.storage.store.create(blockPath(token, stream)));
     } catch (error) {
-      await this.deps.store.removeAll(runPrefix(token)).catch(() => undefined);
+      await this.storage.store.removeAll(runPrefix(token)).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
     const lengths: Lengths = Object.fromEntries(streams.map((stream) => [stream, 0]));
@@ -322,7 +367,7 @@ export class DataService implements DataGateway {
   }
 
   /**
-   * A message of the output of staged run `runId`, which the page posted to the Data worker (data-worker.ts): as if posted to
+   * A message of the output of staged run `runId`, which the page posted to the Data worker (serve.ts): as if posted to
    * the sink of `openRun`. A run that is not staged (discarded, committed) drops it.
    */
   postRunOutput(runId: string, message: unknown): void {
@@ -387,7 +432,7 @@ export class DataService implements DataGateway {
         for (const writer of run.writers.values()) await writer.seal();
         const length = run.lengths[DIAGNOSTICS_STREAM]!;
         const diagnostics =
-          length === 0 ? '' : new TextDecoder().decode(await this.deps.store.read(blockPath(run.token, DIAGNOSTICS_STREAM), 0, length));
+          length === 0 ? '' : new TextDecoder().decode(await this.storage.store.read(blockPath(run.token, DIAGNOSTICS_STREAM), 0, length));
         if (this.runs.get(runId) === run) {
           if (!(await this.keptBytes(run))) {
             // Nothing was written to a kept output (an empty file, an archive of empty entries): the run keeps only
@@ -418,7 +463,7 @@ export class DataService implements DataGateway {
     for (const output of [0, 6, 7, CUSTOM_OUTPUT] as const) {
       const length = run.lengths[output] ?? 0;
       if (length === 0 || run.failed.has(output)) continue;
-      const read = (start: number, end: number) => this.deps.store.read(blockPath(run.token, output), start, end - start);
+      const read = (start: number, end: number) => this.storage.store.read(blockPath(run.token, output), start, end - start);
       if (await hasEntryBytes(read, length)) return true;
     }
     return false;
@@ -434,7 +479,7 @@ export class DataService implements DataGateway {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > length) {
       throw new RangeError(`bytes [${start}, ${end}) are not in outfmt ${format} of run ${runId} (${length} bytes)`);
     }
-    return this.deps.store.read(blockPath(run.token, format), start, end - start);
+    return this.storage.store.read(blockPath(run.token, format), start, end - start);
   }
 
   async readHits(runId: string): Promise<readonly HspRecord[]> {
@@ -464,10 +509,10 @@ export class DataService implements DataGateway {
     let stdout: BlockWriter;
     let stderr: BlockWriter;
     try {
-      stdout = await this.deps.store.create(toolBlockPath(token, 'stdout'));
-      stderr = await this.deps.store.create(toolBlockPath(token, 'stderr'));
+      stdout = await this.storage.store.create(toolBlockPath(token, 'stdout'));
+      stderr = await this.storage.store.create(toolBlockPath(token, 'stderr'));
     } catch (error) {
-      await this.deps.store.removeAll(toolRunPrefix(token)).catch(() => undefined);
+      await this.storage.store.removeAll(toolRunPrefix(token)).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
     const run: StagedToolRun = {
@@ -500,12 +545,12 @@ export class DataService implements DataGateway {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > size) {
       throw new RangeError(`bytes [${start}, ${end}) are not in output ${key} of run ${runId} (${size} bytes)`);
     }
-    return this.deps.store.read(path, start, end - start);
+    return this.storage.store.read(path, start, end - start);
   }
 
   async getToolOutputFile(runId: string, key: string, fileName: string): Promise<File> {
     const { path } = this.committedToolOutput(runId, key);
-    return this.deps.store.readFile(path, fileName, 'application/octet-stream');
+    return this.storage.store.readFile(path, fileName, 'application/octet-stream');
   }
 
   async inflateToSessionFile(file: File): Promise<SessionFileRef> {
@@ -513,12 +558,12 @@ export class DataService implements DataGateway {
     const token = this.deps.newToken();
     const prefix = sessionFilePrefix(token);
     const path = `${prefix}/data`;
-    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.deps.store.create(path));
+    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.storage.store.create(path));
     if (inflated === undefined) {
       return { file, name: file.name, size: file.size };
     }
     this.sessionFiles.set(token, { prefix, path });
-    const stored = await this.deps.store.readFile(path, inflated.plainName, 'text/plain');
+    const stored = await this.storage.store.readFile(path, inflated.plainName, 'text/plain');
     return { token, file: stored, name: inflated.plainName, size: inflated.size, inflatedFrom: file.name };
   }
 
@@ -526,7 +571,7 @@ export class DataService implements DataGateway {
     const entry = this.sessionFiles.get(token);
     if (entry === undefined) return;
     this.sessionFiles.delete(token);
-    await this.deps.store.removeAll(entry.prefix).catch(() => undefined);
+    await this.storage.store.removeAll(entry.prefix).catch(() => undefined);
   }
 
   async checkStoredResults(): Promise<StoredResultsCheck> {
@@ -563,7 +608,7 @@ export class DataService implements DataGateway {
     if (run.state !== 'committed') return 'kept';
     let failure: { readonly error: unknown } | undefined;
     try {
-      await this.deps.store.read(blockPath(run.token, HITS_STREAM), 0, Math.min(1, run.lengths[HITS_STREAM]!));
+      await this.storage.store.read(blockPath(run.token, HITS_STREAM), 0, Math.min(1, run.lengths[HITS_STREAM]!));
     } catch (error) {
       failure = { error };
     }
@@ -576,7 +621,7 @@ export class DataService implements DataGateway {
     if (run.state !== 'committed') return 'kept';
     let failure: { readonly error: unknown } | undefined;
     try {
-      await this.deps.store.read(toolBlockPath(run.token, 'stdout'), 0, Math.min(1, run.stdoutSize));
+      await this.storage.store.read(toolBlockPath(run.token, 'stdout'), 0, Math.min(1, run.stdoutSize));
     } catch (error) {
       failure = { error };
     }
@@ -597,39 +642,48 @@ export class DataService implements DataGateway {
     cmd: ToolOutputCommand,
     reply: (msg: ToolOutputReply) => void,
   ): Promise<void> {
-    const removeToolBlocks = () => this.deps.store.removeAll(toolRunPrefix(run.token)).catch(() => undefined);
+    // Best effort, and never throws: a store that throws at once is caught like one that rejects.
+    const removeToolBlocks = async () => {
+      try {
+        await this.storage.store.removeAll(toolRunPrefix(run.token));
+      } catch {
+        // Ignored, as a removal that failed always was.
+      }
+    };
     const requireOpenFile = (key: string) => {
       const file = run.files.get(key);
       if (file === undefined || file.closed) throw new Error(`tool output ${key} is not open`);
       return file;
     };
+    // Never throws (`toolFailure`, `removeToolBlocks`).
     const fail = (error: unknown) => {
-      const normalized = isStorageFull(error) ? asStorageFull(error) : toError(error);
-      run.failure ??= normalized;
+      const failure = (run.failure ??= toolFailure(error));
       void removeToolBlocks();
-      reply({ id: cmd.id, ok: false, error: { name: normalized.name, message: normalized.message } });
+      reply({ id: cmd.id, ok: false, error: failure });
     };
-    if (cmd.op === 'discard') {
-      if (this.toolRuns.get(runId) === run) {
-        this.toolRuns.delete(runId);
-        await removeToolBlocks();
-      }
-      reply({ id: cmd.id, ok: true });
-      return;
-    }
-    if (this.toolRuns.get(runId) !== run) {
-      reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
-      return;
-    }
-    if (run.failure !== undefined) {
-      if (cmd.op === 'commit') {
-        this.toolRuns.delete(runId);
-        await removeToolBlocks();
-      }
-      reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } });
-      return;
-    }
+    // Every command runs inside the try: whatever throws or rejects is the run's failure, answered and kept (line WQA,
+    // D49b), so the run's command chain (toolOutput) never rejects and its later commands are still answered.
     try {
+      if (cmd.op === 'discard') {
+        if (this.toolRuns.get(runId) === run) {
+          this.toolRuns.delete(runId);
+          await removeToolBlocks();
+        }
+        reply({ id: cmd.id, ok: true });
+        return;
+      }
+      if (this.toolRuns.get(runId) !== run) {
+        reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+        return;
+      }
+      if (run.failure !== undefined) {
+        if (cmd.op === 'commit') {
+          this.toolRuns.delete(runId);
+          await removeToolBlocks();
+        }
+        reply({ id: cmd.id, ok: false, error: run.failure });
+        return;
+      }
       if (cmd.op === 'stdout') {
         run.stdout.append(cmd.bytes);
         run.stdoutSize += cmd.bytes.length;
@@ -643,7 +697,7 @@ export class DataService implements DataGateway {
         if (match === null) throw new Error(`invalid tool output key ${cmd.key}`);
         if (run.files.has(cmd.key)) throw new Error(`tool output ${cmd.key} is already open`);
         const blockName = `f${match[1]}`;
-        const writer = await this.deps.store.create(toolBlockPath(run.token, blockName));
+        const writer = await this.storage.store.create(toolBlockPath(run.token, blockName));
         if (this.toolRuns.get(runId) !== run) {
           await removeToolBlocks();
           reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
@@ -716,16 +770,17 @@ export class DataService implements DataGateway {
 
   private async dropTool(runId: string, run: StagedToolRun | CommittedToolRun): Promise<void> {
     this.toolRuns.delete(runId);
-    await this.deps.store.removeAll(toolRunPrefix(run.token));
+    await this.storage.store.removeAll(toolRunPrefix(run.token));
   }
 
   async storageInfo(): Promise<StorageInfo> {
+    const { store, fallbackReason, fallbackError } = this.storage;
     const estimate = await this.deps.estimate?.().catch(() => undefined);
     return {
-      backend: this.deps.store.backend,
-      ...(this.deps.fallbackReason === undefined ? {} : { fallbackReason: this.deps.fallbackReason }),
-      ...(this.deps.fallbackError === undefined ? {} : { fallbackError: this.deps.fallbackError }),
-      sessionBytes: this.deps.store.usage(),
+      backend: store.backend,
+      ...(fallbackReason === undefined ? {} : { fallbackReason }),
+      ...(fallbackError === undefined ? {} : { fallbackError }),
+      sessionBytes: store.usage(),
       ...(estimate === undefined ? {} : { estimate }),
       cleanup: this.cleanup,
     };
@@ -742,9 +797,9 @@ export class DataService implements DataGateway {
       if (writer === undefined) throw new Error(`The engine wrote output stream ${stream}, which this run does not write`);
       writer.append(bytes);
     } catch (error) {
-      run.failure = isStorageFull(error) ? asStorageFull(error) : toError(error);
+      run.failure = toRunFailure(error);
       // Give the space back at once; the commit reports the failure.
-      void this.deps.store.removeAll(runPrefix(run.token)).catch(() => undefined);
+      void this.storage.store.removeAll(runPrefix(run.token)).catch(() => undefined);
       return;
     }
     run.lengths[stream] = run.lengths[stream]! + bytes.length;
@@ -773,7 +828,7 @@ export class DataService implements DataGateway {
       writer.clear();
     } catch (error) {
       run.failure = toError(error);
-      void this.deps.store.removeAll(runPrefix(run.token)).catch(() => undefined);
+      void this.storage.store.removeAll(runPrefix(run.token)).catch(() => undefined);
       return;
     }
     run.lengths[stream] = 0;
@@ -782,7 +837,7 @@ export class DataService implements DataGateway {
 
   private async readStream(runId: string, stream: OutputStream): Promise<Uint8Array> {
     const length = this.committed(runId, stream);
-    return this.deps.store.read(blockPath(this.runs.get(runId)!.token, stream), 0, length);
+    return this.storage.store.read(blockPath(this.runs.get(runId)!.token, stream), 0, length);
   }
 
   /** The bytes of a stream of a committed run; throws for a run that is not committed, and for an output that it does not write. */
@@ -797,7 +852,7 @@ export class DataService implements DataGateway {
   private async drop(runId: string, run: StagedRun | CommittedRun): Promise<void> {
     this.runs.delete(runId);
     if (run.state === 'staged') run.receiver.close();
-    await this.deps.store.removeAll(runPrefix(run.token));
+    await this.storage.store.removeAll(runPrefix(run.token));
   }
 
   private keep(revision: DatasetRevision): DatasetRevision {
@@ -915,6 +970,24 @@ async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, nu
   return concatBytes(parts);
 }
 
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
+/**
+ * `error` as the failure a run keeps: its StorageFullError for a full store (a StorageFullError, the browser's
+ * QuotaExceededError), else `toError`'s Error. Never throws, as none of its parts does: `isStorageFull` and `toError`
+ * read a reason only through failure.ts, and StorageFullError's constructor reads nothing of it. A reason that
+ * `failureText` cannot read as a whole (a revoked Proxy) is kept as an Error with UNREADABLE_FAILURE.
+ */
+function toRunFailure(error: unknown): Error {
+  return isStorageFull(error) ? asStorageFull(error) : toError(error);
+}
+
+/** What a tool run answers for its failure: plain strings, read once, so answering with it again cannot throw. */
+type ToolFailure = Extract<ToolOutputReply, { ok: false }>['error'];
+
+/**
+ * The name and message of `toRunFailure(error)`, read once (`failureText`). Never throws: each field of the Error that
+ * cannot be read gives its fallback ("Error" for a `name` getter that throws, UNREADABLE_FAILURE for a `message` one),
+ * so an Error whose `name` getter throws keeps its message.
+ */
+function toolFailure(error: unknown): ToolFailure {
+  return failureText(toRunFailure(error));
 }

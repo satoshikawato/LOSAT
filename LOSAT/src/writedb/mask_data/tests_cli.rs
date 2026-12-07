@@ -35,7 +35,7 @@ use crate::utils::test_dir::TempDir;
 use crate::writedb::makeblastdb::run_with;
 use crate::writedb::tests::{
     base_in, files_named, log_with_markers, parse_makedb_words, replace_bytes, seqdb_fixtures,
-    stored_date, time_of, ClosedAfter, LINUX,
+    stored_date, time_of, ClosedAfter, FAILED_WRITE, LINUX,
 };
 
 /// What a run of the command left on its two streams, with the directory of the input files cut
@@ -475,8 +475,9 @@ fn errors_of_makeblastdb_come_before_the_refusal_of_masks_ordered_by_address() {
 
 /// The build `tie` of `tests/seqdb/mask_order`, which LOSAT refuses at its end, with its log on a
 /// pipe whose reader closes after the line "Adding sequences from FASTA": the first line of
-/// `EndBuild` ends the build with exit status 0 and no message (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 10), and its files are removed as the refusal removes them: no file of the build is
+/// `EndBuild` ends the build with LOSAT's text of a failed write and exit status 6
+/// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, the Owner's answer 「Q-RGT-PIPE=A」 of
+/// 2026-12-04), and its files are removed as the refusal removes them: no file of the build is
 /// left, so no database whose masks are in LOSAT's order.
 #[cfg(not(windows))]
 #[test]
@@ -515,8 +516,8 @@ fn a_refused_build_that_meets_a_closed_pipe_leaves_no_database() {
             &mut log,
             &mut err,
         );
-        assert_eq!(status, 0, "v{version}");
-        assert_eq!(String::from_utf8_lossy(&err), "", "v{version}");
+        assert_eq!(status, 6, "v{version}");
+        assert_eq!(String::from_utf8_lossy(&err), FAILED_WRITE, "v{version}");
         assert!(log.log.ends_with(b" seconds.\n"), "v{version}");
         let left: String = files_named(&tmp, "db.")
             .iter()

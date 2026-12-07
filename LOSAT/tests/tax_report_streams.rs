@@ -17,7 +17,9 @@
 //! after `Length=`; `query`: q1's title puts q2's `"Query"` at byte 8,186, so the buffer writes
 //! at its `"= "`. Under `prlimit --fsize` (SIGXFSZ ignored) the `-out` file takes 8,195 bytes
 //! (`length`: the write of 8,198 fails, "BLAST failed to write output", exit 6) or 8,192
-//! (`query`: the write at `"= "` is the end of a later block, exit 0). And a query without
+//! (`query`: the write at `"= "` is the end of a later block, NCBI's exit 0, the failure
+//! unreported; LOSAT's run ends with "BLAST failed to write output", exit 6, Owner decision
+//! RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero). And a query without
 //! warnings writes nothing to `cerr` (NCBI posts none), so it does not flush `cout` (fix 3's
 //! `T/t2/fix3/probe_tie.sh`, `blastx_tie.stdout.txt`), and a blastx run that holds its output for
 //! `-export_search_strategy` writes the same bytes (review 4 D1, `blastx_strategy.*`), also when it
@@ -44,8 +46,8 @@ struct Case {
     fsize: Fsize,
 }
 
-/// The `-out` file of a case under `prlimit --fsize`: its room, and the run's exit status and
-/// standard error.
+/// The `-out` file of a case under `prlimit --fsize`: its room, and LOSAT's exit status and
+/// standard error (NCBI's but where NCBI's failure is unreported, RGCUT-1).
 #[cfg(target_os = "linux")]
 struct Fsize {
     room: u64,
@@ -70,10 +72,16 @@ const CASES: &[Case] = &[
         second_titled: false,
         title: 7447,
         #[cfg(target_os = "linux")]
+        // NCBI: exit status 0 and the three texts alone.
         fsize: Fsize {
             room: 8192,
-            exit: 0,
-            stderr: &[OFFSET_ERROR, OFFSET_ERROR, OFFSET_ERROR],
+            exit: 6,
+            stderr: &[
+                OFFSET_ERROR,
+                OFFSET_ERROR,
+                OFFSET_ERROR,
+                "BLAST failed to write output\n",
+            ],
         },
     },
 ];
@@ -276,8 +284,9 @@ fn the_standard_outputs_texts_come_after_the_report_before_them() {
 }
 
 /// `-out F` that takes `room` bytes (`prlimit --fsize`, SIGXFSZ ignored, so the write that
-/// passes it fails): the exit status says whether NCBI's buffer wrote past it during the run (6)
-/// or only at the end (0, the failure unreported).
+/// passes it fails): NCBI's exit status says whether NCBI's buffer wrote past it during the run (6)
+/// or only at the end (0, the failure unreported, where LOSAT's run ends with "BLAST failed to
+/// write output", exit 6: RGCUT-1).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_full_out_file_fails_where_ncbis_buffer_writes() {
@@ -314,7 +323,9 @@ fn a_full_out_file_fails_where_ncbis_buffer_writes() {
 /// output keeps what glibc's buffer holds: NCBI BLAST+ 2.17.0 (fix 3's `probe_tie.sh`), blastx of
 /// two queries (q1's report 4,682 bytes) with the taxonomy database `good`, standard output a file
 /// that takes 4,200 bytes: glibc writes the first block of 4,096 bytes while it writes q1's report,
-/// the rest at the exit, whose failure is unreported (exit 0).
+/// the rest at the exit, whose failure NCBI does not report (exit 0); LOSAT's run writes the same
+/// bytes and ends with "BLAST failed to write output", exit 6 (Owner decision RGCUT-1, 2026-12-04,
+/// Q-RGCUT=A).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_query_without_warnings_leaves_standard_output_held() {
@@ -334,7 +345,7 @@ fn a_query_without_warnings_leaves_standard_output_held() {
             output.status.code(),
             String::from_utf8_lossy(&output.stderr)
         ),
-        (Some(0), "".into())
+        (Some(6), "BLAST failed to write output\n".into())
     );
     assert!(written == ncbi_fixture("blastx_tie.stdout.txt")[..4200]);
 }
@@ -437,6 +448,8 @@ fn a_blastx_strategy_run_that_ends_in_ncbis_error_writes_ncbis_order() {
     let expected = String::from_utf8(ncbi_fixture("blastx_hold_error.txt"))
         .unwrap()
         .replace("{DB}", db.to_str().unwrap());
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let expected = losat::wording::losat_text(&expected).into_owned();
     for replaced in [true, false] {
         for threads in ["1", "4"] {
             let dir = scratch(&format!("blastx-hold-error-{replaced}-{threads}"));
@@ -482,7 +495,12 @@ fn a_blastx_strategy_run_on_a_full_standard_output_reports_the_failed_write() {
                 std::os::unix::process::ExitStatusExt::signal(&output.status),
                 String::from_utf8_lossy(&output.stderr)
             ),
-            (Some(6), format!("{WARNING}{FAILURE}").into()),
+            (
+                Some(6),
+                losat::wording::losat_text(&format!("{WARNING}{FAILURE}"))
+                    .into_owned()
+                    .into()
+            ),
             "replaced {replaced}"
         );
     }

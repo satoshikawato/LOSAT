@@ -278,6 +278,19 @@ class DbSearchFixtureTests(unittest.TestCase):
         self.assertFalse(db_fixtures.under_valgrind({"covers": "ncbi-valgrind"}))
         self.assertTrue(db_fixtures.ncbi_stderr({"covers": "a | expect: b | ncbi-stderr"}))
         self.assertFalse(db_fixtures.ncbi_stderr({"covers": "ncbi-stderr"}))
+        # LOSAT ends a failed write with exit status 6 where NCBI ends with 0 (RGCUT-1): a part after a ` | `.
+        self.assertTrue(db_fixtures.losat_write_failure({"covers": "T6a | device: fsize=10 | losat-write-failure"}))
+        self.assertFalse(db_fixtures.losat_write_failure({"covers": "losat-write-failure"}))
+        self.assertFalse(db_fixtures.losat_write_failure({"covers": "a | device: out-full"}))
+        self.assertEqual(db_fixtures.device_mode({"covers": "a | device: fsize=10 | losat-write-failure"}),
+                         "fsize=10")
+        # A row without a device (the object manager's failed stream): its error archive gains an empty message.
+        archive = (b'Blast4-archive ::= {\n  messages {\n    {\n      code 2,\n      message "a"\n'
+                   + db_fixtures.ARCHIVE_MESSAGES_END)
+        self.assertEqual(db_fixtures.with_empty_archive_message(archive),
+                         b'Blast4-archive ::= {\n  messages {\n    {\n      code 2,\n      message "a"\n    },\n'
+                         b'    {\n      code 2,\n      message ""\n' + db_fixtures.ARCHIVE_MESSAGES_END)
+        self.assertEqual(db_fixtures.with_empty_archive_message(b"Query= q\n"), b"Query= q\n")
         # NCBI's stderr before its report of the exception at which it stops: a C++ exception's, or the
         # application's report of an engine exception (line RG item X7-1r), whichever comes first.
         self.assertEqual(db_fixtures.exception_report_at(b"t\nError: NCBI C++ Exception:\n"), 2)
@@ -733,8 +746,11 @@ class DbSearchFixtureTests(unittest.TestCase):
                 self.assertEqual(db_fixtures.check_row(row, losat, 1, env)[0], status, len(stdout))
 
     def test_every_row_with_the_1_thread_record_is_named_in_the_ncbi_defects_decision(self):
-        # `ncbi-threads: 1` is an NCBI-defect exception, which the Owner reserves: the row must be in the PD.
-        decision = (Path(__file__).resolve().parents[2] / "docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md").read_text()
+        # `ncbi-threads: 1` is an NCBI-defect exception, which the Owner reserves: the row must be in the PD,
+        # its file or one of its fragments (one file per pull request, docs/product_decisions/README.md).
+        records = Path(__file__).resolve().parents[2] / "docs/product_decisions"
+        decision = "\n".join(path.read_text() for path in [records / "PD-LOSAT-NCBI-DEFECTS.md",
+                                                            *sorted((records / "PD-LOSAT-NCBI-DEFECTS.d").glob("*.md"))])
 
         def unnamed(rows):
             return [row["row_id"] for row in rows if db_fixtures.one_thread_record(row)
@@ -1436,11 +1452,17 @@ class XincludeFixtureTests(unittest.TestCase):
             directory = Path(tmp)
             big = b"x" * (xinclude.FREEZE_LIMIT + 1)
             for name, data in (("r.pssm", b"ascii"), ("r.asn.2", b"two"), ("r.asn.1", big), ("r.asn", b"asn"),
-                               ("other", b"")):
+                               ("other", b""), ("r.report_2.json", b"j2"), ("r.report", b"master"),
+                               ("r.report_1.json", b"j1"), ("r.report_1.txt", b"")):
                 (directory / name).write_bytes(data)
             files, stray = xinclude.pssm_files(directory, "r")
-            self.assertEqual([name for name, _ in files], ["r.asn", "r.asn.1", "r.asn.2", "r.pssm"])
-            self.assertEqual(stray, ["other"])
+            self.assertEqual([name for name, _ in files], ["r.asn", "r.asn.1", "r.asn.2", "r.pssm", "r.report",
+                                                           "r.report_1.json", "r.report_2.json"])
+            self.assertEqual(stray, ["other", "r.report_1.txt"])
+            (directory / "r.report_1.txt").unlink()
+            for name in ("r.report", "r.report_1.json", "r.report_2.json"):
+                (directory / name).unlink()
+            files, stray = xinclude.pssm_files(directory, "r")
             result = xinclude.PssmResult(None, files)
             cell = xinclude.pssm_cell(files, "r", xinclude.PSSM_BOTH)
             self.assertTrue(cell.startswith(f".asn={xinclude.sha256(b'asn')}:3,"), cell)
@@ -1982,7 +2004,7 @@ class WasmDbTotalRowsTests(unittest.TestCase):
         rows = db_fixtures.read_manifest()[1]
         expected = [row["row_id"] for row in rows if row["kind"] == "ncbi" and 2**32 <= alias_length(row) < 2**63]
         self.assertEqual(sorted(watcher.DB_TOTAL_ROWS), sorted(expected))
-        self.assertEqual(len(set(watcher.DB_TOTAL_ROWS)), 35)
+        self.assertEqual(len(set(watcher.DB_TOTAL_ROWS)), 37)
         # The watcher selects each row by `--only` (a prefix of the row id): it names that row alone.
         for row_id in watcher.DB_TOTAL_ROWS:
             self.assertEqual([row["row_id"] for row in rows if row["row_id"].startswith(row_id)], [row_id])

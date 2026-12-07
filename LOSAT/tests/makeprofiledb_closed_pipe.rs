@@ -6,19 +6,23 @@
 //! exclusion lines are written without `endl` to `m_LogFile` (`cout` by default or with
 //! `-logfile -`, 4096-byte pipe buffer; `OfStream` with `-logfile /dev/stdout`, 8191-byte put
 //! area): exclusion text within the stream buffer stays buffered so all volumes are built (14
-//! files, exit 0 in LOSAT), whereas exclusion text that overflows the buffer hits the closed pipe
-//! before any volume is created (0 files; NCBI SIGPIPE 141, LOSAT exit 0). Overwriting an
+//! files; LOSAT's end of the log then meets the closed pipe), whereas exclusion text that
+//! overflows the buffer hits the closed pipe before any volume is created (0 files; NCBI SIGPIPE
+//! 141). Overwriting an
 //! existing database of the same name deletes its files (`s_DeleteMakeprofileDb`) and then writes
 //! `Deleted existing BLAST database with identical name.` with `endl` to `m_LogFile`: when that
 //! stream is a closed pipe outside Windows, NCBI 2.17.0 is ended by SIGPIPE (exit status 141, no
-//! message) before creating any new volume, and LOSAT stops there with exit status 0 and no
-//! message (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10). When `CWriteDB` writes an
+//! message) before creating any new volume, and LOSAT stops there
+//! (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10). When `CWriteDB` writes an
 //! `ib=...,n4sz=...` line to `cout` (`writedb_convert.cpp:464-466`) on a closed standard-output
 //! pipe (even with `-logfile`), NCBI is ended by SIGPIPE inside `AddSequence` without closing the
 //! database writer, flushing buffered `-logfile` bytes, or running `~CMakeProfileDBApp`, and
-//! LOSAT stops there with exit status 0, empty stderr, and unflushed `-logfile` bytes discarded.
-//! Non-pipe write failures (`/dev/full`) and `-logfile` naming a regular file finish with exit
-//! status 0 in both.
+//! LOSAT stops there, unflushed `-logfile` bytes discarded. Wherever a write met the closed pipe,
+//! LOSAT's run ends with `BLAST failed to write output` on its standard error and exit status 6,
+//! as a failed write ends (the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04; exit status 0 and
+//! no message before). A write that fails otherwise (`/dev/full`), where NCBI finishes with exit
+//! status 0, ends LOSAT's run so too (line RG's RGCUT-1, 「Q-RGCUT=A」 of 2026-12-04); a
+//! `-logfile` naming a regular file finishes with exit status 0 in both.
 //!
 //! What the files hold where the run ends is NCBI's too (probes of 2026-11-27 for line RG item
 //! T8c, `a_closed_pipe_leaves_ncbis_bytes_where_the_run_ends`): NCBI's ended process loses what
@@ -34,17 +38,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::closed_pipe::closed_pipe;
+
 mod temp_support;
 use temp_support::unique_dir;
 
+/// LOSAT's text of a failed write (`cli::NativeError::write_failure`), also that of a closed
+/// pipe (the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
+const FAILED_WRITE: &[u8] = b"BLAST failed to write output\n";
+
 fn fixtures_in() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in")
-}
-
-fn closed_pipe() -> Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
 }
 
 fn run_makeprofiledb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
@@ -122,9 +126,9 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
         &["-in", "in/l_p3.lst", "-out", "db2", "-dbtype", "rps"],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(6));
     assert!(
-        out.stderr.is_empty(),
+        out.stderr == FAILED_WRITE,
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -156,8 +160,8 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
             ],
             closed_pipe(),
         );
-        assert_eq!(out.status.code(), Some(0), "logfile={flag}");
-        assert!(out.stderr.is_empty(), "logfile={flag}");
+        assert_eq!(out.status.code(), Some(6), "logfile={flag}");
+        assert!(out.stderr == FAILED_WRITE, "logfile={flag}");
         assert!(
             db_files(dir.path(), "db_lf.").is_empty(),
             "logfile={flag}: {:?}",
@@ -196,8 +200,8 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
         ],
         closed_pipe(),
     );
-    assert_eq!(mv_out.status.code(), Some(0));
-    assert!(mv_out.stderr.is_empty());
+    assert_eq!(mv_out.status.code(), Some(6));
+    assert!(mv_out.stderr == FAILED_WRITE);
     assert!(
         db_files(dir.path(), "db_mv").is_empty(),
         "{:?}",
@@ -206,7 +210,7 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
 }
 
 #[test]
-fn overwrite_with_regular_logfile_or_dev_full_completes() {
+fn overwrite_with_regular_logfile_completes_and_dev_full_ends_with_a_failed_write() {
     let dir = unique_dir("losat_mp_pipe_logfile");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
 
@@ -244,8 +248,8 @@ fn overwrite_with_regular_logfile_or_dev_full_completes() {
             &["-in", "in/l_p3.lst", "-out", "db_log", "-dbtype", "rps"],
             Stdio::from(full),
         );
-        assert_eq!(out.status.code(), Some(0));
-        assert!(out.stderr.is_empty());
+        assert_eq!(out.status.code(), Some(6));
+        assert!(out.stderr == FAILED_WRITE);
         assert!(db_files(dir.path(), "db_log.").contains(&"db_log.rps".to_string()));
     }
 }
@@ -264,9 +268,9 @@ fn writer_cout_on_closed_stdout_pipe_stops_without_cleanup_even_with_logfile() {
         let mut args = vec!["-in", "list.pn", "-out", db, "-dbtype", "rps"];
         args.extend_from_slice(extra);
         let out = run_makeprofiledb(dir.path(), &args, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{db}");
+        assert_eq!(out.status.code(), Some(6), "{db}");
         assert!(
-            out.stderr.is_empty(),
+            out.stderr == FAILED_WRITE,
             "{db}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -281,14 +285,21 @@ fn writer_cout_on_closed_stdout_pipe_stops_without_cleanup_even_with_logfile() {
 fn help_version_and_dryrun_on_closed_stdout_pipe() {
     let dir = unique_dir("losat_mp_pipe_meta");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
-    for words in [
-        &["-help"][..],
-        &["-version"][..],
-        &["-in", "in/l_p3.lst", "-out", "db_dry", "-dryrun"][..],
+    // The help and version texts cannot be written: "BLAST failed to write output", exit status
+    // 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A, line RG-T item W2f); a dry
+    // run writes nothing on the standard output.
+    for (words, status, stderr) in [
+        (&["-help"][..], 6, "BLAST failed to write output\n"),
+        (&["-version"][..], 6, "BLAST failed to write output\n"),
+        (
+            &["-in", "in/l_p3.lst", "-out", "db_dry", "-dryrun"][..],
+            0,
+            "",
+        ),
     ] {
         let out = run_makeprofiledb(dir.path(), words, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{words:?}");
-        assert!(out.stderr.is_empty(), "{words:?}");
+        assert_eq!(out.status.code(), Some(status), "{words:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), stderr, "{words:?}");
     }
 }
 
@@ -323,9 +334,9 @@ fn delta_buffered_exclusion_completes_on_closed_stdout_pipe() {
         ];
         args.extend_from_slice(extra);
         let out = run_makeprofiledb(dir.path(), &args, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{db}");
+        assert_eq!(out.status.code(), Some(6), "{db}");
         assert!(
-            out.stderr.is_empty(),
+            out.stderr == FAILED_WRITE,
             "{db}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -371,9 +382,9 @@ fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
         ];
         args.extend_from_slice(extra);
         let out = run_makeprofiledb(dir.path(), &args, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{label}");
+        assert_eq!(out.status.code(), Some(6), "{label}");
         assert!(
-            out.stderr.is_empty(),
+            out.stderr == FAILED_WRITE,
             "{label}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
@@ -423,8 +434,8 @@ fn delta_overwrite_plus_exclusion_stops_at_delete_line() {
         ],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
-    assert!(out.stderr.is_empty());
+    assert_eq!(out.status.code(), Some(6));
+    assert!(out.stderr == FAILED_WRITE);
     assert!(
         db_files(dir.path(), "db_ov.").is_empty(),
         "{:?}",
@@ -495,9 +506,9 @@ fn delta_writer_closed_pipe_does_not_flush_regular_logfile() {
         ],
         closed_pipe(),
     );
-    assert_eq!(pipe.status.code(), Some(0));
+    assert_eq!(pipe.status.code(), Some(6));
     assert!(
-        pipe.stderr.is_empty(),
+        pipe.stderr == FAILED_WRITE,
         "{}",
         String::from_utf8_lossy(&pipe.stderr)
     );
@@ -541,9 +552,9 @@ fn delta_buffered_exclusion_before_error_on_closed_stdout_pipe() {
         ],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(6));
     assert!(
-        out.stderr.is_empty(),
+        out.stderr == FAILED_WRITE,
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -668,8 +679,8 @@ fn delta_cerr_tie_stops_at_ncbi_point_on_closed_stdout_pipe() {
         &["-dbtype", "delta", "-in", "in/l_D25.lst", "-out", "db"],
         closed_pipe(),
     );
-    assert_eq!(d25_out.status.code(), Some(0));
-    assert_eq!(d25_out.stderr, badchar);
+    assert_eq!(d25_out.status.code(), Some(6));
+    assert_eq!(d25_out.stderr, [&badchar[..], FAILED_WRITE].concat());
     assert!(
         db_files(d25_dir.path(), "db.").is_empty(),
         "{:?}",
@@ -695,9 +706,9 @@ fn delta_cerr_tie_stops_at_ncbi_point_on_closed_stdout_pipe() {
         ],
         closed_pipe(),
     );
-    assert_eq!(d31_out.status.code(), Some(0));
+    assert_eq!(d31_out.status.code(), Some(6));
     assert!(
-        d31_out.stderr.is_empty(),
+        d31_out.stderr == FAILED_WRITE,
         "{}",
         String::from_utf8_lossy(&d31_out.stderr)
     );
@@ -1157,8 +1168,8 @@ fn a_closed_pipe_leaves_ncbis_bytes_where_the_run_ends() {
         words.extend_from_slice(stop.words);
         let out = run_makeprofiledb(dir.path(), &words, closed_pipe());
         let case = format!("{} {:?}", stop.name, stop.words);
-        assert_eq!(out.status.code(), Some(0), "{case}");
-        let want_err: &[u8] = if stop.badchar { BADCHAR } else { b"" };
+        assert_eq!(out.status.code(), Some(6), "{case}");
+        let want_err = [if stop.badchar { BADCHAR } else { &b""[..] }, FAILED_WRITE].concat();
         assert_eq!(
             out.stderr,
             want_err,

@@ -4130,16 +4130,6 @@ pub(super) fn report_values<'a>(
                 .is_some();
         record_reads.add_pssm_reads(hit_lists, &batch_prefetch, (args.inclusion_ethresh, filed));
     }
-    let pssm_making = psi_round::PssmMaking {
-        files: psiblast_aligns,
-        next: next_aligns,
-        shown_subjects,
-        listed_ordinals: listed_subjects
-            .as_ref()
-            .map(|listed| listed.ordinals.as_slice()),
-        parsed,
-        made: pssm_made,
-    };
     // The lists before the cut, for the formats that read them (the archive beside formats
     // that cut after the PSSM): as the search of those formats alone keeps them, the cut being
     // the formatters' (`PruneSeqalign` of a copy).
@@ -4214,7 +4204,18 @@ pub(super) fn report_values<'a>(
         batch_prefetch,
         pssm_reads,
         psiblast_pssms: stopped_pssms,
-        pssm_making,
+        // Made where it is returned: made before the reads above, it held the round's outcome
+        // (`next_aligns`) in a place of its own, copied once more on every call.
+        pssm_making: psi_round::PssmMaking {
+            files: psiblast_aligns,
+            next: next_aligns,
+            shown_subjects,
+            listed_ordinals: listed_subjects
+                .as_ref()
+                .map(|listed| listed.ordinals.as_slice()),
+            parsed,
+            made: pssm_made,
+        },
         psi_found_before,
         psiblast_hits_found,
         record_reads,

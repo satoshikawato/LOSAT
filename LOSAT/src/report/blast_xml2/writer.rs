@@ -1445,6 +1445,10 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        // No report is made after the document's end: the buffer that the reports were made in
+        // (the results that joined the held report, `join_search`) is freed before the epilog
+        // writes the held report.
+        self.report = Vec::new();
         self.document.epilog(out)
     }
 

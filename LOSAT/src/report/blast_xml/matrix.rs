@@ -22,14 +22,28 @@ use crate::wording::ENGINE_ERROR;
 const SYMBOLS: &[u8; 25] = b"ARNDCQEGHILKMFPSTWYVBJZX*";
 
 /// The letters of the NCBIstdaa codes 1-27 that `CSeqportUtil::Convert` gives an IUPACaa
-/// letter: all but `*` (code 25), and `-` (code 0).
+/// letter: all but `*` (code 25), and `-` (code 0). They are the 26 capital letters.
 const IUPACAA_LETTERS: &[u8; 26] = b"ABCDEFGHIKLMNPQRSTVWXYZUOJ";
 
+/// The rows, and the columns, of [`FormattingMatrix`]: one per IUPACaa letter.
+const LETTERS: usize = IUPACAA_LETTERS.len();
+
 /// The scores of `CBlastFormattingMatrix` for a pair of letters, `i32::MIN` for a pair with a
-/// letter that has no entry.
+/// letter that has no entry. NCBI's table is indexed by any two bytes, but only the IUPACaa
+/// letters have entries: the table keeps those (26 x 26 scores, 2.7 KB, where a table of every
+/// byte pair takes 256 KB), and every other byte reads `i32::MIN` (`score`). A held report's run
+/// keeps a copy (`blastp::held_report::HeldRun`).
 #[derive(Clone)]
 pub struct FormattingMatrix {
-    scores: Box<[i32]>,
+    scores: Box<[i32; LETTERS * LETTERS]>,
+}
+
+/// The place of the IUPACaa letter `byte` in a row of [`FormattingMatrix`] (its distance from
+/// `A`: the letters are the capitals), `None` for any other byte.
+#[inline]
+fn letter_index(byte: u8) -> Option<usize> {
+    let index = usize::from(byte.wrapping_sub(b'A'));
+    (index < LETTERS).then_some(index)
 }
 
 /// The packed matrix of `data4xmlformat.cpp`'s `x_FillScoreMatrix` by name, compared with
@@ -138,18 +152,23 @@ impl FormattingMatrix {
     /// The matrix of the score matrix `name` (`CCmdLineBlastXMLReportData::x_FillScoreMatrix`).
     pub fn new(name: impl AsRef<[u8]>) -> Option<Self> {
         let matrix = packed_matrix(name)?;
-        let mut scores = vec![i32::MIN; 256 * 256].into_boxed_slice();
+        let mut scores = Box::new([i32::MIN; LETTERS * LETTERS]);
+        let at = |letter: u8| letter_index(letter).expect("an IUPACaa letter is a capital");
         for &row in IUPACAA_LETTERS {
             for &col in IUPACAA_LETTERS {
-                scores[usize::from(row) * 256 + usize::from(col)] = packed_score(matrix, row, col);
+                scores[at(row) * LETTERS + at(col)] = packed_score(matrix, row, col);
             }
         }
         Some(Self { scores })
     }
 
     /// The element of NCBI's `matrix` at row `query` and column `subject` (its `operator()`).
+    #[inline]
     pub fn score(&self, query: u8, subject: u8) -> i32 {
-        self.scores[usize::from(query) * 256 + usize::from(subject)]
+        match (letter_index(query), letter_index(subject)) {
+            (Some(row), Some(col)) => self.scores[row * LETTERS + col],
+            _ => i32::MIN,
+        }
     }
 
     /// Whether the pair counts as a positive (`score > 0`).

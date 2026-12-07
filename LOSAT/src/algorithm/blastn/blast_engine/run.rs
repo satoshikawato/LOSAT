@@ -5987,6 +5987,11 @@ fn post_process_hits_and_write(
         .iter()
         .filter(|format| format.is_structured_xml())
         .all(|format| format.xml2_kind().is_some());
+    // The formats mute the archive's handle in turn; their end, or an error that returns before
+    // it, drops the posts held for the archive that it did not reach (`SearchFormats`).
+    let search_formats = report
+        .archive
+        .map(crate::report::archive::ArchiveHandle::formats);
     for (format_index, (format, &output_format)) in
         outputs.formats.iter_mut().zip(output_formats).enumerate()
     {
@@ -5995,7 +6000,9 @@ fn post_process_hits_and_write(
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a search with several formats, `run_local`).
+        // messages (a search with several formats, `run_local`), except the posts of its queries
+        // that the first format writes and a run of the archive alone writes too, which the
+        // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = report.archive {
             handle.set_muted(output_format != BlastnOutputFormat::Archive);
         }
@@ -6290,10 +6297,10 @@ fn post_process_hits_and_write(
         // the formats after it are written then.
         format.refusal.check(written)?;
     }
-    // Without an output format the warnings are written all at once.
-    if let Some(handle) = report.archive {
-        handle.set_muted(false);
+    if let Some(formats) = search_formats {
+        formats.end();
     }
+    // Without an output format the warnings are written all at once.
     if let Some(before) = warning_lines {
         for query_warnings in before {
             query_warnings.write(&mut *outputs.diagnostics, report.archive)?;
@@ -10241,7 +10248,9 @@ fn run_in_pool(
             let prefetch_error = match prefetch {
                 None => None,
                 Some(Ok(posts)) => {
-                    batch_warnings_slice!()[0].append(&posts);
+                    // The prefetch follows the first format: its posts are the first format's
+                    // own (`Posts::first_format`).
+                    batch_warnings_slice!()[0].first_format(&posts);
                     None
                 }
                 Some(Err(error))
@@ -10350,12 +10359,14 @@ fn run_in_pool(
                     &messages,
                 );
                 match result_warnings {
-                    true => bw[index].lines(&text),
+                    true => bw[index].first_format_lines(&text),
                     false => bw[index].later(&text),
                 }
             }
+            // The texts of the first format's fetches one by one are its own, as its result
+            // warnings (`Posts::first_format`).
             for (index, messages) in query_fetches.into_iter().enumerate() {
-                bw[index].lines(&messages);
+                bw[index].first_format_lines(&messages);
             }
         }
         // NCBI's `Int4` count of the batch's successful initial extensions.

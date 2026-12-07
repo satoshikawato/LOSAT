@@ -4626,7 +4626,8 @@ fn sorted_first_global(
 }
 
 /// The columns and the 1-based ends of the rows (query, subject) of the `AlnMap` of `ds`: what
-/// the sorts read of a Seq-align that converts (`sorted_conversions`, `sorted_read_hits`).
+/// the sorts read of a Seq-align that converts (`sort_values`, which `sorted_conversions` calls, and
+/// `sorted_read_hits`).
 fn sort_columns(
     scratch: &mut HspScratch,
     ds: PairDenseg,

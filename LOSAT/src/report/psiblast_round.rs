@@ -199,7 +199,9 @@ impl<'a> RoundSections<'a> {
             super::stored_source(self.subject_sources, s_idx),
             super::parsed_subject(&parsed, s_idx),
             true,
-            self.loads.describes_thrown(s_idx as usize),
+            // In the scope of the query's batch (line DBID hlb).
+            self.loads
+                .describes_thrown_in(super::group_query(group), s_idx as usize),
         )
     }
 

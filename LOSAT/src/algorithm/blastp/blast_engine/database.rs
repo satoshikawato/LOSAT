@@ -2173,9 +2173,10 @@ pub(super) struct ShownRecords {
     pub(super) call: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
     /// The records that the reports of some query batches only write, with the scopes of those
     /// batches (`HitLoads::scope_of`, ascending): the other batches write another record of the
-    /// subject, as NCBI's formatter empties its scope after each batch (line DBID hlb). Every
-    /// writer reads a subject's record by rank for the call, so LOSAT refuses these
-    /// (`report_prep::refuse_scoped_records`).
+    /// subject, as NCBI's formatter empties its scope after each batch (line DBID hlb). The
+    /// pairwise and query-anchored writers read them by the pair of a query of those batches and
+    /// the subject (`report_prep::HeldLetters::recounted`); LOSAT refuses them where a format
+    /// that reads a subject's record by rank is written (`report_prep::refuse_scoped_records`).
     pub(super) scoped: Vec<(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)>,
 }
 

@@ -12496,14 +12496,17 @@ fn prefetch_call<'a>(
     // A batch that these refusals fail (a sequence found by a generated id, line RG item X7) is
     // refused at its reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
-    report_prep::refuse_unreportable(&prep, &rows_of, &prefetched.shown_records).map_err(
-        |error| {
-            // The batch's title posts before its prefetch's, as written before its report.
-            let mut posts = std::mem::take(&mut prefetched.title_posts);
-            posts.append(&mut prefetched.posts);
-            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
-        },
-    )?;
+    report_prep::refuse_unreportable(
+        &prep,
+        &rows_of,
+        (&prefetched.shown_records, &prefetched.scoped_records),
+    )
+    .map_err(|error| {
+        // The batch's title posts before its prefetch's, as written before its report.
+        let mut posts = std::mem::take(&mut prefetched.title_posts);
+        posts.append(&mut prefetched.posts);
+        crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
@@ -12564,8 +12567,16 @@ fn prefetch_call<'a>(
     let described = listed_titles.as_ref().map_or_else(Vec::new, |titles| {
         titles.described_records(&hit_lists, &prefetched.shown_records)
     });
+    // And the holders' records that the reports of some query batches only write, by the pair of
+    // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
+    let scope_reports = |scope: u32| prefetched.hit_loads.scope_reports(scope);
     let held = report_prep::HeldLetters::recounted(
-        (&prefetched.shown_records, found, described),
+        (
+            &prefetched.shown_records,
+            (&prefetched.scoped_records, &scope_reports),
+            found,
+            described,
+        ),
         &ranges.query_input.placements,
         (
             database,

@@ -3880,6 +3880,8 @@ fn section_hsps_of(
 ) -> super::query_anchored::Hsps {
     let mut segments = super::serial::seqalign::Segments::default();
     let aligned = group.aligned(num_alignments);
+    // The loads of the section's query: those of its batch's scope (line DBID hlb).
+    let loads = loads.map(|loads| (loads, group_query(group)));
     for &s_idx in aligned {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
         if finds_no_bioseq(parsed, s_idx) {
@@ -3891,7 +3893,9 @@ fn section_hsps_of(
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
         // The row of the subject whose Bioseq this one's loads give, in the section.
         debug_assert!(
-            loads.is_none_or(|loads| loads.anchored_row(s_idx as usize) != Some(None)),
+            loads.is_none_or(
+                |(loads, query)| loads.anchored_row_in(query, s_idx as usize) != Some(None)
+            ),
             "a subject whose row LOSAT does not name is refused before the report"
         );
         let row = anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx);
@@ -3935,7 +3939,8 @@ fn section_hsps_of(
 
 /// The subject of a query-anchored section (`aligned`, the hits that it shows) whose row holds the
 /// HSPs of the shown subject `s_idx` where its loads give the Bioseq of another subject's row,
-/// `row` (`loads`, `HitLoads::anchored_row`): `row` where it is one of them, else the one whose
+/// `row` (`loads`, with the section's query: `HitLoads::anchored_row_in` in the scope of that
+/// query's batch, line DBID hlb): `row` where it is one of them, else the one whose
 /// hit shows `row` as a copy of its record (`QueryGroup::new`'s `joins`: one Bioseq), else the
 /// first whose hit shows a subject of that Bioseq (the section does not show `row`: a
 /// `-num_alignments` cut, or another query's or batch's row). `None` for a subject of its own
@@ -3944,12 +3949,12 @@ fn anchored_section_row(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     aligned: &[u32],
     s_idx: u32,
-    loads: Option<&crate::report::db_subject::HitLoads>,
+    loads: Option<(&crate::report::db_subject::HitLoads, usize)>,
 ) -> Option<u32> {
-    let loads = loads?;
+    let (loads, query) = loads?;
     let row_of = |subject: u32| {
         loads
-            .anchored_row(subject as usize)
+            .anchored_row_in(query, subject as usize)
             .flatten()
             .and_then(|row| u32::try_from(row).ok())
     };
@@ -4642,7 +4647,8 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                     stored_source(self.subject_sources, s_idx),
                     parsed_subject(parsed, s_idx),
                     true,
-                    self.loads.describes_thrown(s_idx as usize),
+                    // In the scope of this query's batch (line DBID hlb).
+                    self.loads.describes_thrown_in(q_idx, s_idx as usize),
                 )
             },
             place,

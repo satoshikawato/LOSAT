@@ -11481,13 +11481,6 @@ impl HitLoads {
     }
 
     /// [`HitLoads::describes_thrown`] in the scope of report `report`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the pairwise writers read it from line DBID hlb step 2b-2 on"
-        )
-    )]
     pub fn describes_thrown_in(&self, report: usize, key: usize) -> bool {
         self.thrown(key).is_some()
             || self.described_line_in(report, key) == Some(Some(Described::Thrown))

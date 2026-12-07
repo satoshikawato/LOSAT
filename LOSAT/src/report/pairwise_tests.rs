@@ -2007,12 +2007,12 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         crate::report::db_subject::HitLoads::with_joined_copies(&[(6, 0), (5, 0), (3, 0), (2, 0)]);
     let aligned = group.aligned(3);
     assert_eq!(aligned, [6, 4, 3]);
-    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some(&loads));
+    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)));
     assert_eq!((row(6), row(3), row(4)), (Some(6), Some(6), None));
     // The first copy shown: its row.
     let aligned = group.aligned(5);
     assert_eq!(
-        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some(&loads))),
+        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)))),
         [Some(0), Some(0), None]
     );
     assert_eq!(anchored_section_row(&group, aligned, 6, None), None);

@@ -837,7 +837,7 @@ impl<'r, 'o> Run<'r, 'o> {
             iteration,
             subject_index: &self.subject_index,
         };
-        document.object(&args, &mut self.output, diag)
+        document.object(&args, None, &mut self.output, diag)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1733-1737
@@ -1074,7 +1074,8 @@ impl<'r, 'o> Run<'r, 'o> {
                 subjects,
                 side_file_sink: self.output.files.side_file_sink(out_path),
             };
-            let mut doc = super::structured::Document::open(open_args, &mut self.output, diag)?;
+            let (mut doc, obj1) =
+                super::structured::Document::open(open_args, &mut self.output, diag)?;
             let alignments = search.results.alignments();
             let obj_args = super::structured::ObjectArgs {
                 queries: &queries,
@@ -1091,7 +1092,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
             };
-            let outcome = doc.object(&obj_args, &mut self.output, diag);
+            let outcome = doc.object(&obj_args, obj1, &mut self.output, diag);
             doc.remember_obj1_queries(queries);
             self.structured = Some(doc);
             return outcome;

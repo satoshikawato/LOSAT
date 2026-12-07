@@ -650,14 +650,15 @@ fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
         .collect();
     let scope = ScopeBioseqs::new(&queries, &[]);
     for (q, query) in queries.iter().enumerate() {
+        let [query_id, result_id] = query.seq_ids();
         assert_eq!(
             scope.bioseq_found(q, 0),
-            query.query_id().and_then(|id| scope.query_bioseq_of(id)),
+            query_id.and_then(|id| scope.query_bioseq_of(id)),
             "query id of {q}"
         );
         assert_eq!(
             scope.bioseq_found(q, 1),
-            query.result_id().and_then(|id| scope.query_bioseq_of(id)),
+            result_id.and_then(|id| scope.query_bioseq_of(id)),
             "result id of {q}"
         );
         assert_eq!(scope.shown_bioseq(q), scope.bioseq_found(q, 0).unwrap_or(q));
@@ -692,7 +693,11 @@ fn the_shown_query_is_the_first_of_the_whole_vector_that_matches() {
             .iter()
             .map(|&(first, best)| (id(first), id(best)))
             .collect();
-        shown_of(ids.iter().map(|(first, best)| (Some(first), Some(best))))
+        shown_of(
+            &ids.iter()
+                .map(|(first, best)| [Some(first), Some(best)])
+                .collect::<Vec<_>>(),
+        )
     };
     // An earlier query whose first id matches (gb `AB000011` matches `AB000011.1`).
     assert_eq!(
@@ -722,12 +727,12 @@ fn the_shown_query_is_the_first_of_the_whole_vector_that_matches() {
     // the others do not take it.
     let local = id("lcl|q");
     assert_eq!(
-        shown_of([(None, None), (Some(&local), Some(&local))]),
+        shown_of(&[[None, None], [Some(&local), Some(&local)]]),
         [Some(0), Some(1)]
     );
     // Many distinct ids: each its own (the index, not a scan per result).
     let many: Vec<ParsedSeqId> = (0..2000).map(|n| id(&format!("lcl|q{n}"))).collect();
-    let all = shown_of(many.iter().map(|each| (Some(each), Some(each))));
+    let all = shown_of(&many.iter().map(|each| [Some(each); 2]).collect::<Vec<_>>());
     assert!(all.iter().enumerate().all(|(q, &s)| s == Some(q)));
 }
 
@@ -817,8 +822,13 @@ fn a_result_of_its_query_own_id_shows_what_a_copy_of_the_id_shows() {
             2 => Some(&queries[(q + 2) % n]),
             _ => None,
         };
-        let own = shown_of((0..n).map(|q| (Some(&queries[q]), result(q, false))));
-        let copied = shown_of((0..n).map(|q| (Some(&queries[q]), result(q, true))));
+        let ids = |copy: bool| -> Vec<_> {
+            (0..n)
+                .map(|q| [Some(&queries[q]), result(q, copy)])
+                .collect()
+        };
+        let own = shown_of(&ids(false));
+        let copied = shown_of(&ids(true));
         assert_eq!(own, copied, "form {kinds:?}");
     }
 }

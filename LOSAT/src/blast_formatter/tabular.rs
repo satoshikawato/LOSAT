@@ -431,10 +431,9 @@ fn refused(what: &str) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
-/// For each query of `ids` (its Seq-id in NCBI's query vector, `GetQueryId`: a location's own, a
-/// query Bioseq's first id; and its result's, `CSearchResults::GetSeqId`: a location's Seq-id, a
-/// query Bioseq's best id; `None` for a query that an earlier object's location resolved), the
-/// query that NCBI's XML, XML2 and JSON reports show for its result: the first of the whole
+/// For each query of `ids` (its Seq-ids in NCBI's query vector and of its result,
+/// [`QueryEntry::seq_ids`]), the query that NCBI's XML, XML2 and JSON reports show for its
+/// result: the first of the whole
 /// vector whose Seq-id matches the result's (`CSeq_id::Match`), whose identity and length the
 /// report reads (the masks are the result's own): two locations of one sequence show the first's;
 /// a query Bioseq whose id an earlier one's matches, as gb `AB000011` and `AB000011.1`, shows the
@@ -447,17 +446,15 @@ fn refused(what: &str) -> anyhow::Error {
 /// is its query's own (the same id: a Bioseq whose first id is its best) has the keys of its query,
 /// the index's of the query: one walk over the index answers those, and only a result whose walk
 /// finds no query reads its keys again.
-pub(super) fn shown_of<'i>(
-    ids: impl IntoIterator<Item = (Option<&'i ParsedSeqId>, Option<&'i ParsedSeqId>)>,
-) -> Vec<Option<usize>> {
-    let (query_ids, result_ids): (Vec<_>, Vec<_>) = ids.into_iter().unzip();
+pub(super) fn shown_of(ids: &[QueryIds<'_>]) -> Vec<Option<usize>> {
+    let query_id = |s: usize| ids[s][0];
     // The index's keys are compared with its own alone: the faster hasher (`match_keys_hashed`).
     let keys_of = |id: &ParsedSeqId, keys: &mut Vec<u64>| {
         match_keys_hashed::<rustc_hash::FxHasher>(id, |key| keys.push(key));
     };
     let mut keys = Vec::new();
-    let mut index: Vec<(u64, usize)> = Vec::with_capacity(query_ids.len());
-    for (s, id) in query_ids.iter().enumerate() {
+    let mut index: Vec<(u64, usize)> = Vec::with_capacity(ids.len());
+    for (s, &[id, _]) in ids.iter().enumerate() {
         if let Some(id) = id {
             keys.clear();
             keys_of(id, &mut keys);
@@ -467,7 +464,7 @@ pub(super) fn shown_of<'i>(
     index.sort_unstable();
     index.dedup();
     let matches = |s: usize, id: &ParsedSeqId| {
-        query_ids[s].is_some_and(|other| compare(other, id) == Sic::Yes)
+        query_id(s).is_some_and(|other| compare(other, id) == Sic::Yes)
     };
     // The first query of each key's queries that matches a result (the least of them). An id
     // that has keys matches itself (`compare`: each alternative's `Match` is reflexive where the
@@ -477,15 +474,15 @@ pub(super) fn shown_of<'i>(
             .iter()
             .take_while(|&&(each, _)| each == key)
             .map(|&(_, s)| s)
-            .find(|&s| query_ids[s].is_some_and(|other| std::ptr::eq(other, id)) || matches(s, id))
+            .find(|&s| query_id(s).is_some_and(|other| std::ptr::eq(other, id)) || matches(s, id))
     };
-    let mut shown: Vec<Option<usize>> = vec![None; result_ids.len()];
+    let mut shown: Vec<Option<usize>> = vec![None; ids.len()];
     let mut group = 0;
     for (at, &(key, q)) in index.iter().enumerate() {
         if index[group].0 != key {
             group = at;
         }
-        if let (Some(query_id), Some(id)) = (query_ids[q], result_ids[q]) {
+        if let [Some(query_id), Some(id)] = ids[q] {
             if std::ptr::eq(query_id, id) {
                 if let Some(s) = first_match(group, key, id) {
                     shown[q] = Some(shown[q].map_or(s, |least| least.min(s)));
@@ -500,13 +497,13 @@ pub(super) fn shown_of<'i>(
         keys.clear();
         keys_of(id, &mut keys);
         if keys.is_empty() {
-            return (0..query_ids.len()).find(|&s| matches(s, id));
+            return (0..ids.len()).find(|&s| matches(s, id));
         }
         keys.iter()
             .filter_map(|&key| first_match(index.partition_point(|&(each, _)| each < key), key, id))
             .min()
     };
-    for (q, &id) in result_ids.iter().enumerate() {
+    for (q, &[_, id]) in ids.iter().enumerate() {
         if shown[q].is_none() {
             shown[q] = answer(q, id);
         }
@@ -680,7 +677,7 @@ pub(super) struct QueryEntry<'r> {
     /// block's query (`QueryLookups::block_query`); `None` for a query Bioseq and a row's query.
     location: Option<ParsedSeqId>,
     /// Whether the query is a Bioseq of the request's queries (`QueryEntry::new`, never given as
-    /// a location), whose result's id is its best id (`QueryEntry::result_id`).
+    /// a location), whose result's id is its best id (`QueryEntry::seq_ids`).
     request_bioseq: bool,
 }
 
@@ -849,35 +846,30 @@ impl<'r> QueryEntry<'r> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
-    /// For each query of `queries`, the query that NCBI's XML, XML2 and JSON reports show for its
-    /// result ([`shown_of`] of each query's `query_id` and `result_id`). A query of a later
-    /// XML2/JSON object that an earlier object's location resolved (`kept`) shows its own.
-    pub(super) fn shown_queries(queries: &[QueryEntry<'_>]) -> Vec<Option<usize>> {
-        shown_of(
-            queries
-                .iter()
-                .map(|query| (query.query_id(), query.result_id())),
-        )
+    /// The query's Seq-ids in NCBI's query vector (`GetQueryId`) and of its result
+    /// (`CSearchResults::GetSeqId`): a location's Seq-id for both; a query Bioseq's
+    /// [`request_bioseq_ids`](Self::request_bioseq_ids); none for a query that an earlier
+    /// object's location resolved. The ids that the XML, XML2 and JSON reports show a query for
+    /// ([`shown_of`]) and that `ScopeBioseqs::new` finds the query Bioseqs of.
+    pub(super) fn seq_ids(&self) -> QueryIds<'_> {
+        match (&self.location, self.sequence) {
+            (Some(id), _) => [Some(id); 2],
+            (None, QuerySequence::Bioseq(bioseq)) if self.request_bioseq => {
+                Self::request_bioseq_ids(bioseq)
+            }
+            (None, _) => [None; 2],
+        }
     }
 
-    /// The Seq-id of the query's result (`CSearchResults::GetSeqId`): a location's Seq-id, a
-    /// query Bioseq's best id; `None` for a query that an earlier object's location resolved.
+    /// A query Bioseq of the request's ids in NCBI's query vector and of its result
+    /// ([`seq_ids`](Self::seq_ids)): its first id and its best id.
+    pub(super) fn request_bioseq_ids(bioseq: Bioseq<'_>) -> QueryIds<'_> {
+        [bioseq.ids().next(), bioseq.best_id()]
+    }
+
+    /// The Seq-id of the query's result (`CSearchResults::GetSeqId`, [`seq_ids`](Self::seq_ids)).
     pub(super) fn result_id(&self) -> Option<&ParsedSeqId> {
-        match (&self.location, self.sequence) {
-            (Some(id), _) => Some(id),
-            (None, QuerySequence::Bioseq(bioseq)) if self.request_bioseq => bioseq.best_id(),
-            (None, _) => None,
-        }
-    }
-
-    /// The query's Seq-id in NCBI's query vector (`GetQueryId`): a location's Seq-id, a query
-    /// Bioseq's first id; `None` for a query that an earlier object's location resolved.
-    fn query_id(&self) -> Option<&ParsedSeqId> {
-        match (&self.location, self.sequence) {
-            (Some(id), _) => Some(id),
-            (None, QuerySequence::Bioseq(bioseq)) if self.request_bioseq => bioseq.ids().next(),
-            (None, _) => None,
-        }
+        self.seq_ids()[1]
     }
 
     /// Whether NCBI's scope gives one sequence for this query and `other` (`scope_sequence`).
@@ -997,9 +989,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// several of them (`queries_holding`).
     added_handles: OnceCell<AddedHandles>,
     /// For each query Bioseq of the request, the query Bioseq that the scope finds for its
-    /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::query_id`,
-    /// `QueryEntry::result_id`: `query_bioseq_of`), [`NO_BIOSEQ`] where none or several do and
-    /// for a query location: asked once with the keys that the adds made (`new`), for
+    /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::seq_ids`:
+    /// `query_bioseq_of`), [`NO_BIOSEQ`] where none or several do and for a query location:
+    /// asked once with the keys that the adds made (`with_query_ids`), for
     /// `shown_bioseq` and `QueryLookups::block_query_found`.
     bioseqs_found: Vec<[u32; 2]>,
 }
@@ -1007,8 +999,11 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
 /// [`ScopeBioseqs::bioseqs_found`] where the scope finds no one query Bioseq.
 const NO_BIOSEQ: u32 = u32::MAX;
 
-/// A query Bioseq's ids in NCBI's query vector and its result's (`QueryEntry::query_id`,
-/// `QueryEntry::result_id`), each with its own keys, as `ScopeBioseqs::new` asks them once.
+/// A query's Seq-ids in NCBI's query vector and of its result (`QueryEntry::seq_ids`).
+pub(super) type QueryIds<'q> = [Option<&'q ParsedSeqId>; 2];
+
+/// A query Bioseq's ids in NCBI's query vector and its result's (`QueryEntry::seq_ids`), each
+/// with its own keys, as `ScopeBioseqs::with_query_ids` asks them once.
 type AskedIds<'q> = [Option<(&'q ParsedSeqId, OwnKeys)>; 2];
 
 impl<'r> ScopeBioseqs<'_, 'r> {
@@ -1021,19 +1016,19 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// for both, whose names and letters are its own; of any other two Bioseqs of one id the scope
     /// finds the first added (`queries_holding`).
     /// Each id's own keys are made once, for the lookup and the add. Returns the query's ids in
-    /// NCBI's query vector and its result's (`QueryEntry::query_id`, `QueryEntry::result_id`;
-    /// none for a query location) with their own keys, asked once here for their lookups after
-    /// the adds (`new`): the keys that the add made, or made here for an id that a repeated
-    /// Bioseq does not add (64 bytes per query on a 64-bit target, freed when `new` returns).
+    /// NCBI's query vector and its result's (`ids`, `QueryEntry::seq_ids`; none for a query
+    /// location) with their own keys, for their lookups after the adds (`with_query_ids`): the keys that
+    /// the add made, or made here for an id that a repeated Bioseq does not add (64 bytes per
+    /// query on a 64-bit target, freed when `with_query_ids` returns).
     fn add_query_bioseq<'q>(
         query_ids: &mut ScopeIndex,
         queries: &'q [QueryEntry<'r>],
         at: usize,
         bioseq: Bioseq<'r>,
+        ids: QueryIds<'q>,
     ) -> AskedIds<'q> {
-        let query = &queries[at];
-        let asked = if query.location.is_none() {
-            [query.query_id(), query.result_id()]
+        let asked = if queries[at].location.is_none() {
+            ids
         } else {
             [None; 2]
         };
@@ -1080,12 +1075,24 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         queries: &'b [QueryEntry<'r>],
         subjects: &'b [Bioseq<'r>],
     ) -> ScopeBioseqs<'b, 'r> {
+        Self::with_query_ids(queries, subjects, |at| queries[at].seq_ids())
+    }
+
+    /// [`new`](Self::new), where `ids` gives each query's `QueryEntry::seq_ids` (asked here once
+    /// for each query, in order): a caller that asked them already hands those in, and one that
+    /// reads them again (the XML, XML2 and JSON reports' `shown_of`) keeps them as they are asked.
+    pub(super) fn with_query_ids<'b>(
+        queries: &'b [QueryEntry<'r>],
+        subjects: &'b [Bioseq<'r>],
+        mut ids: impl FnMut(usize) -> QueryIds<'b>,
+    ) -> ScopeBioseqs<'b, 'r> {
         let mut query_ids = ScopeIndex::default();
         let mut row_ids = ScopeIndex::default();
         let mut query_of = FxHashMap::default();
         // Each query Bioseq's two ids that `bioseqs_found` asks, with the keys that the adds made.
         let mut asked: Vec<AskedIds<'_>> = vec![[None; 2]; queries.len()];
         for (at, query) in queries.iter().enumerate() {
+            let query_seq_ids = ids(at);
             if query.location.is_some() {
                 let sequence = query.scope_sequence();
                 if query_of.contains_key(&sequence) {
@@ -1095,7 +1102,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
             match query.bioseq() {
                 Some(bioseq) => {
-                    asked[at] = Self::add_query_bioseq(&mut query_ids, queries, at, bioseq);
+                    asked[at] =
+                        Self::add_query_bioseq(&mut query_ids, queries, at, bioseq, query_seq_ids);
                 }
                 None => {
                     for id in &query.located_ids {
@@ -1205,7 +1213,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
     /// The query whose identity, title and length NCBI's XML, XML2 and JSON reports show for the
-    /// shown query `s` (`QueryEntry::shown_queries`): a query Bioseq's query is the whole sequence
+    /// shown query `s` ([`shown_of`]): a query Bioseq's query is the whole sequence
     /// of its first id (`SetWhole`), which the report reads in the scope, so the Bioseq that the
     /// scope finds for that id (`query_bioseq_of`, an earlier query Bioseq that holds it as
     /// another of its ids); else `s` (a location, which the object's lookups give).
@@ -1214,7 +1222,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 
     /// The query Bioseq that the scope finds for the query Bioseq `q`'s Seq-id in NCBI's query
-    /// vector (`which` 0, `QueryEntry::query_id`) or its result's (1, `QueryEntry::result_id`):
+    /// vector (`which` 0) or its result's (1; `QueryEntry::seq_ids`):
     /// `query_bioseq_of` of the id (`bioseqs_found`); `None` for a query location.
     pub(super) fn bioseq_found(&self, q: usize, which: usize) -> Option<usize> {
         match self.bioseqs_found[q][which] {

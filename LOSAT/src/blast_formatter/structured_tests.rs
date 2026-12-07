@@ -195,6 +195,37 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     assert!(!kept.conflicted(Some(&q2)));
 }
 
+/// A query's summary keeps the results' query id only where it is another id than its best id:
+/// an id equal to the best id in every field (a location's id, a separate object) keeps no copy
+/// and reads as that id; an id that differs in any field (here only the version) is kept.
+#[test]
+fn stale_query_keeps_the_results_id_only_where_it_differs_from_the_best_id() {
+    use crate::seqid::model::TextseqId;
+    let gb = |version| {
+        ParsedSeqId::Genbank(TextseqId {
+            accession: Some(b"AB000011".to_vec()),
+            version,
+            ..TextseqId::default()
+        })
+    };
+    let identity = |seq_id| (Vec::new(), Vec::new(), Vec::new(), seq_id);
+    let best = gb(Some(1));
+    let equal = gb(Some(1));
+    let other = gb(None);
+    for result in [&best, &equal] {
+        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result));
+        assert!(query.result_id.is_none());
+        assert_eq!(query.result_id(), Some(&equal));
+    }
+    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other));
+    assert_eq!(query.result_id.as_deref(), Some(&other));
+    assert_eq!(query.result_id(), Some(&other));
+    let query = StaleQuery::new(identity(None), 1, Some(&other));
+    assert_eq!(query.result_id(), Some(&other));
+    let query = StaleQuery::new(identity(Some(&best)), 1, None);
+    assert_eq!(query.result_id(), Some(&best));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-268
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
 /// A translated HSP's frames come from each nucleotide row's strand, positions and the length

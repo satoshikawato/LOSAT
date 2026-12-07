@@ -1247,7 +1247,6 @@ fn values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itse
                 &records,
                 &all_batches,
                 first_letters,
-                batch_size,
                 &pool,
                 XCompressedBlockState::default(),
             )
@@ -1276,7 +1275,6 @@ fn values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itse
                         &records,
                         &all_batches,
                         block_letters,
-                        batch_size,
                         &pool,
                         next_state,
                     );

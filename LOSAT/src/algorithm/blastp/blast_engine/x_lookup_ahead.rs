@@ -1103,7 +1103,6 @@ fn x_prepare_compressed_block(
     searched_queries: &[FastaRecord],
     all_batches: &[seq_range::RangedBatch],
     block_letters: usize,
-    batch_size: u32,
     pool: &SearchPool<'_>,
     mut state: XCompressedBlockState,
 ) -> Option<XPreparedCompressedBlock> {
@@ -1410,7 +1409,6 @@ pub(super) fn x_build_next_compressed_block(
     searched_queries: &[FastaRecord],
     all_batches: &[seq_range::RangedBatch],
     block_letters: usize,
-    batch_size: u32,
     pool: &SearchPool<'_>,
     state: XCompressedBlockState,
 ) -> Option<XCompressedBlockBuilt> {
@@ -1419,7 +1417,6 @@ pub(super) fn x_build_next_compressed_block(
         searched_queries,
         all_batches,
         block_letters,
-        batch_size,
         pool,
         state,
     )?;
@@ -1431,6 +1428,16 @@ pub(super) fn x_build_next_compressed_block(
 pub(super) struct XLookupAhead<'a, 'p> {
     args: &'a ResolvedBlastpArgs,
     pool: &'a SearchPool<'p>,
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        expect(
+            dead_code,
+            reason = "read only by run_block's build ahead (used only with `parallel` threads)"
+        )
+    )]
     batch_size: u32,
     acts: bool,
     next: Option<XBuilt<XAheadLookup>>,
@@ -1626,8 +1633,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         if has_next {
-            let (args, pool, batch_size, largest_hits) =
-                (self.args, self.pool, self.batch_size, &self.largest_hits);
+            let (args, pool, largest_hits) = (self.args, self.pool, &self.largest_hits);
             let pending_state: Mutex<Option<XCompressedBlockState>> = Mutex::new(Some(next_state));
             let (result, built) = x_run_with_two_phase_ahead(
                 pool,
@@ -1643,7 +1649,6 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                         searched_queries,
                         all_batches,
                         block_letters,
-                        batch_size,
                         pool,
                         st,
                     )
@@ -1752,7 +1757,6 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                         searched_queries,
                         all_batches,
                         block_letters,
-                        self.batch_size,
                         self.pool,
                         state,
                     ),

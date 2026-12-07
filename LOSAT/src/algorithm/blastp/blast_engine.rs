@@ -8441,7 +8441,6 @@ fn x_resolve_block_mode(
                 searched_queries,
                 all_batches,
                 block_letters,
-                batch_size,
                 pool,
                 x_lookup_ahead::XCompressedBlockState::default(),
             )?;

@@ -1324,7 +1324,6 @@ fn refusal_cuts<'a>(
         passes,
         spare,
         lent: None,
-        x_ahead: false,
         stripe_fill,
     }
 }

@@ -480,18 +480,22 @@ fn x_uncounted_words(
 // No NCBI counterpart: gives the items of an ordered `XBlockCarry` their slots, strictly
 // preserving monotonic offset order across `0..total_slots`: each carried run one slot, each
 // un-enumerated item its slotted runs. Returns the carried records, the slot of each of their runs
-// (per record, in the record's order), the slotted un-enumerated runs and the number of slots.
+// (per record, in the record's order), the slotted un-enumerated runs and the number of slots;
+// `XRefused` where the allocator refuses the room of an item's runs (`x_offset_parts`).
 #[allow(clippy::type_complexity)]
 fn x_merge_carry_and_runs<const BLOCK: usize>(
     word_size: usize,
     carry: XBlockCarry<BLOCK>,
     pieces: usize,
-) -> (
-    Vec<XCarriedRecord<BLOCK>>,
-    Vec<Vec<usize>>,
-    Vec<(usize, Vec<(i32, i32)>)>,
-    usize,
-) {
+) -> Result<
+    (
+        Vec<XCarriedRecord<BLOCK>>,
+        Vec<Vec<usize>>,
+        Vec<(usize, Vec<(i32, i32)>)>,
+        usize,
+    ),
+    XRefused,
+> {
     let total_rem_offsets: usize = carry
         .items
         .iter()
@@ -532,7 +536,7 @@ fn x_merge_carry_and_runs<const BLOCK: usize>(
                     } else {
                         ((pieces * seg_offsets).div_ceil(total_rem_offsets)).max(1)
                     };
-                    x_offset_parts(word_size, &segs, sub_pieces)
+                    x_offset_parts(word_size, &segs, sub_pieces)?
                         .into_iter()
                         .filter(|run| !run.is_empty())
                         .collect()
@@ -548,7 +552,7 @@ fn x_merge_carry_and_runs<const BLOCK: usize>(
         run_slots.iter().flatten().all(|&slot| slot != usize::MAX),
         "every carried run is an item"
     );
-    (carry.records, run_slots, slotted_runs, slot)
+    Ok((carry.records, run_slots, slotted_runs, slot))
 }
 
 // No NCBI counterpart: per-run metadata recorded during a Case B capped batch so that on overflow
@@ -982,6 +986,31 @@ struct XWave0BlockResult<const BLOCK: usize> {
     unused_segments: Vec<Vec<u32>>,
 }
 
+impl<const BLOCK: usize> XWave0BlockResult<BLOCK> {
+    // No NCBI counterpart: the block Pass 1 stopped (`stop`), with what the stop reports.
+    fn stopped(
+        stop: XFlatStop,
+        total_appends: usize,
+        accepted_batches: usize,
+        max_batch_words: usize,
+    ) -> Self {
+        Self {
+            workers: Vec::new(),
+            word_starts: Vec::new(),
+            run_count: 0,
+            total_appends,
+            batch_runs: Vec::new(),
+            accepted_batches,
+            max_batch_words,
+            uncounted: Vec::new(),
+            settled_words: 0,
+            carry: None,
+            stop: Some(stop),
+            unused_segments: Vec::new(),
+        }
+    }
+}
+
 // No NCBI counterpart: a LOSAT_X_STATS line; it changes no value NCBI computes.
 /// With `LOSAT_X_STATS`, the `[X_STATS] BPCLUTBLOCK` line of a block that Pass 1 closed: its Case B
 /// batches that fit (`capped_fits`, m; each records into worker records of its own, so the block
@@ -1067,8 +1096,12 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     // RG-X): the block ends out of memory once batch 0 is recorded.
     let mut carried_refused = false;
     let (b0_appends, b0_words, b0_runs, b0_stopped, b0_uncounted) = if let Some(carry) = carry_in {
-        let (records, run_slots, slotted_runs, total_slots) =
-            x_merge_carry_and_runs(word_size, carry, b0_pieces);
+        let Ok((records, run_slots, slotted_runs, total_slots)) =
+            x_merge_carry_and_runs(word_size, carry, b0_pieces)
+        else {
+            // The allocator refused the room of an un-enumerated item's runs: out of memory.
+            return XWave0BlockResult::stopped(XFlatStop::OutOfMemory, 0, 1, prev_max_batch_words);
+        };
         if WAVED {
             all_word_starts.resize_with(total_slots, Vec::new);
         }
@@ -1190,7 +1223,16 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         (0, 0, 0, false, Vec::new())
     } else {
         let b0_cuts = if parts > 1 {
-            x_offset_parts(word_size, &batch_locs[0], b0_pieces)
+            let Ok(cuts) = x_offset_parts(word_size, &batch_locs[0], b0_pieces) else {
+                // The allocator refused the room of batch 0's runs: out of memory.
+                return XWave0BlockResult::stopped(
+                    XFlatStop::OutOfMemory,
+                    0,
+                    1,
+                    prev_max_batch_words,
+                );
+            };
+            cuts
         } else {
             vec![batch_locs[0].clone()]
         };
@@ -1236,20 +1278,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         // left once the cut was settled too.
         let b0_words =
             b0_words + x_uncounted_words(words, word_size, query, &all_word_starts, &b0_uncounted);
-        return XWave0BlockResult {
-            workers: Vec::new(),
-            word_starts: Vec::new(),
-            run_count: 0,
-            total_appends: b0_appends,
-            batch_runs: Vec::new(),
-            accepted_batches: 1,
-            max_batch_words: prev_max_batch_words.max(b0_words),
-            uncounted: Vec::new(),
-            settled_words: 0,
-            carry: None,
-            stop: Some(stop),
-            unused_segments: Vec::new(),
-        };
+        return XWave0BlockResult::stopped(stop, b0_appends, 1, prev_max_batch_words.max(b0_words));
     }
 
     let mut block_appends = b0_appends;
@@ -1273,7 +1302,12 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                     continue;
                 }
                 let cuts = if parts > 1 {
-                    x_offset_parts(word_size, locs, run_pieces)
+                    let Ok(cuts) = x_offset_parts(word_size, locs, run_pieces) else {
+                        // The allocator refused the room of the batch's runs: out of memory.
+                        refused = true;
+                        break;
+                    };
+                    cuts
                 } else {
                     vec![locs.clone()]
                 };
@@ -1369,33 +1403,21 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
 
     if overflow_max || refused {
         // A refused worker's record (a Case A batch's, `XRunAppendState::refuse`, or a Case B
-        // batch's, `XCappedBatch::Refused`): out of memory, before `TooLarge`.
+        // batch's, `XCappedBatch::Refused`) or a refused room of a batch's runs
+        // (`x_offset_parts`): out of memory, before `TooLarge`.
         let stop = if refused {
             XFlatStop::OutOfMemory
         } else {
             x_workers_stop(&x_lock(&worker_pool))
         };
         // A Case A batch follows no batch whose count stopped (that one leaves `block_words` above
-        // `k_most`), so every accepted batch's words were counted in full (a refused Case B batch
-        // ends the build: its words decide nothing).
+        // `k_most`), so every accepted batch's words were counted in full (a refusal ends the
+        // build: its words decide nothing).
         debug_assert!(
             refused || uncounted.is_empty(),
             "Case A after a settled count"
         );
-        return XWave0BlockResult {
-            workers: Vec::new(),
-            word_starts: Vec::new(),
-            run_count: 0,
-            total_appends: block_appends,
-            batch_runs: Vec::new(),
-            accepted_batches,
-            max_batch_words,
-            uncounted: Vec::new(),
-            settled_words: 0,
-            carry: None,
-            stop: Some(stop),
-            unused_segments: Vec::new(),
-        };
+        return XWave0BlockResult::stopped(stop, block_appends, accepted_batches, max_batch_words);
     }
 
     let mut workers = x_into_inner(worker_pool);

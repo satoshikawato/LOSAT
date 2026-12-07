@@ -91,7 +91,7 @@ RMVWRAWNFEPDAGEGLNRYIRTSGIRTDTATR"
         score {
           {
             id str "num_ident",
-            value real { 60, 10, 0 }
+            value real { 6, 10, 1 }
           },
           {
             id str "score",

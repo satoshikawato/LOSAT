@@ -856,26 +856,48 @@ fn a_kept_hit_of_a_dropped_query_keeps_only_what_the_made_report_writes() {
     assert!(KeptHsps::of([hsp(1), hsp(1)].iter(), &records.own, true).is_err());
 }
 
-// Line PS, PS15b-7 review r1 B1: a held report whose load of a later `Hit` throws where NCBI
-// makes it fails there (`HeldMade::thrown`) and writes no `Hit`, so no `Hit` before the throw
-// asks for the record of its answer: a `Hit` to which the walk gave another record (`MadeRecord`)
-// writes the one that its call kept, where the same report without the throw writes the made one
-// (before, such a `Hit` was LOSAT's internal error mid-output: no form of another record).
+// Line PS, PS15b-7: a held report whose `Hit`'s load throws where NCBI makes it fails there
+// (`HeldMade::thrown`) and writes no `Hit` (NCBI leaves it out with the exception's post), so no
+// `Hit` asks for the record of its answer: a `Hit` whose answer gave a holder writes its own
+// record, where the same report without the throw writes the holder's. A `Hit` whose Seq-align id
+// the scope there finds as a query, which loads nothing (`HitNames::Unread`), writes that query's
+// record (`MadeRecord`, by key) in the failed report too, as in the one that does not fail (before,
+// it was LOSAT's internal error after the prolog: the writer read its own names). XML2 and JSON
+// alike.
 #[test]
-fn a_held_report_that_fails_where_it_is_made_asks_no_record_of_its_hits() {
+fn a_held_report_that_fails_where_it_is_made_asks_no_answer_and_writes_its_found_records() {
     let records = Records::new();
-    let made_records = [holder_made(0)];
-    let made = KeptRecords(&made_records);
-    let search = dropped_search();
+    let holder = HitLoad::Shown(ShownInstead::new(
+        Some(DbSequence::of_unrestricted(0)),
+        ShownBy::Holder,
+        0,
+    ));
+    let search = search(false);
+    let found = [MadeRecord {
+        record: HeldRecord::Found,
+        ..holder_made(0)
+    }];
+    let mut unread = dropped_search();
+    unread.hits[0].names = HitNames::Unread;
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let own = || (Records::own_hit(), &records.own[..]);
-        let held = (Records::holder_hit(), &records.own[..]);
-        let answers = vec![HitLoad::Loaded, HitLoad::Throws];
-        let failed = held_bytes_thrown(kind, &made, &search, (answers.clone(), Some(1)));
+        let failed = held_bytes_thrown(
+            kind,
+            &records,
+            &search,
+            (vec![holder, HitLoad::Throws], Some(1)),
+        );
         assert_eq!(failed.unwrap(), round_bytes(kind, [own(), own()]));
-        let answers = vec![HitLoad::Loaded, HitLoad::Loaded];
-        let made_bytes = held_bytes_of(kind, &made, &search, answers).unwrap();
-        assert_eq!(made_bytes, round_bytes(kind, [held, own()]));
+        let answered = held_bytes(kind, &search, vec![holder, HitLoad::Loaded]).unwrap();
+        let held = (Records::holder_hit(), &records.holder[..]);
+        assert_eq!(answered, round_bytes(kind, [held, own()]));
+        let made = || (Records::holder_hit(), &records.own[..]);
+        let answers = vec![HitLoad::Unread, HitLoad::Throws];
+        let failed = held_bytes_thrown(kind, &KeptRecords(&found), &unread, (answers, Some(1)));
+        assert_eq!(failed.unwrap(), round_bytes(kind, [made(), own()]));
+        let answers = vec![HitLoad::Unread, HitLoad::Loaded];
+        let written = held_bytes_of(kind, &KeptRecords(&found), &unread, answers).unwrap();
+        assert_eq!(written, round_bytes(kind, [made(), own()]));
     }
 }
 

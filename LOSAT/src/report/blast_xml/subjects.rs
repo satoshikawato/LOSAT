@@ -494,7 +494,9 @@ impl HitNames {
 
     /// The names that the `Hit` shows. The `Hit` of a subject that no report loads is LOSAT's
     /// internal error: the hit loop ends at the `Hit` that throws before it (outfmt 13 to 16,
-    /// whose writers raise its exception), as `HitLoads` does.
+    /// whose writers raise its exception), as `HitLoads` does, and a held report's `Hit` whose
+    /// Seq-align id the scope where the report is made finds as a query writes that query's
+    /// record without reading these (`held_report::MadeRecord`, also in a report that fails).
     pub fn names(&self) -> Result<&SubjectNames> {
         match self {
             HitNames::Names(names) => Ok(names),

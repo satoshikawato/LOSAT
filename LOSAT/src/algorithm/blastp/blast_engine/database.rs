@@ -306,7 +306,9 @@ impl BlastpDatabase {
     /// show the taxonomy); one that finds the subject (checked in the call of its report) where
     /// that call wrote a holder's record is refused as the subject's own load where its lookup
     /// refuses it, else as a load of that holder (`HeldHitCheck::Fetched`). Where
-    /// a later `Hit` of the report throws, the report fails and no record of it is written. In
+    /// a later `Hit` of the report throws, the report fails and no record of it is written (its
+    /// loads are not checked; a `Hit` before the throw that the scope finds as a query still gets
+    /// that query's record, which the writer asks for). In
     /// both, the load of another sequence is its blob, whose taxonomy texts can differ from the
     /// subject's (`shared::check_prefetched_parsed`, as a batch's prefetch's load of such a
     /// subject; `HeldArrival` writes the subject's texts). The `Hit`s after the one that throws
@@ -340,7 +342,9 @@ impl BlastpDatabase {
             for &key in loaded {
                 // The scope of the arrival finds a query for the `Hit`'s Seq-align id: nothing of
                 // the database sequence is loaded (`CallReads::held_found`), and the report
-                // writes the query's record, for a carried `Hit` and a call's own alike.
+                // writes the query's record, for a carried `Hit` and a call's own alike; also in
+                // a report that a later `Hit` fails, whose writer asks each `Hit` before the one
+                // that throws for its record (`held_report::write_held_report`).
                 let found = making.and_then(|making| {
                     making
                         .arrival
@@ -360,9 +364,7 @@ impl BlastpDatabase {
                             self.program,
                         )
                     })?;
-                    if made.thrown.is_none() {
-                        records.push(record);
-                    }
+                    records.push(record);
                     continue;
                 }
                 // The call's own `Hit`s are checked with its reports

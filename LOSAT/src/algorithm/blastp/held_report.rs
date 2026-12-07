@@ -464,10 +464,11 @@ impl HeldRecords for KeptRecords<'_> {
         search.of
     }
 
-    // The record that the walk made (`made`), else the answer's, which `check_held_in` checked is
-    // the kept one. A `Hit` without an answer writes as kept (a run whose formats refuse a lookup
-    // that throws loads nothing, `HitLoads::held_unordered`, and a failed report's `Hit`s load
-    // nothing), whatever record it reads here: no other method of these records reads it.
+    // The record that the walk made (`made`, also in a report that fails), else the answer's,
+    // which `check_held_in` checked is the kept one. A `Hit` without an answer writes as kept (a
+    // run whose formats refuse a lookup that throws loads nothing, `HitLoads::held_unordered`, and
+    // a failed report's `Hit`s read no answer), whatever record it reads here: no other method of
+    // these records reads it.
     fn record(
         &self,
         _: &HeldSearchHit,
@@ -642,9 +643,10 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     }
     // A report that fails where NCBI makes it (a `Hit`'s load throws there, `HeldMade::thrown`)
     // writes no `Hit`: NCBI leaves it out with the exception's post. No `Hit` of it asks for the
-    // record of its answer; each writes the one that its call wrote (the document fails the
-    // report at the `Hit` that throws, `XmlHit::lookup_throws`, or after it is made,
-    // `HeldMade::failure`).
+    // record of its answer; each writes the one that its call wrote, but a `Hit` whose Seq-align
+    // id the scope there finds as a query, which loads nothing, that query's record (by its key)
+    // (the document fails the report at the `Hit` that throws, `XmlHit::lookup_throws`, or after
+    // it is made, `HeldMade::failure`).
     let fails = made.is_some_and(|(_, made)| made.thrown.is_some());
     let mut answers = made
         .map_or(&[][..], |(_, made)| made.answers.as_slice())
@@ -659,8 +661,8 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
         let answered = answered(search);
         document.query(run, &query, out, |sink| {
             for hit in hits {
-                let (answer, key) = match answered && !fails {
-                    true => (answers.next(), keys.next()),
+                let (answer, key) = match answered {
+                    true => (answers.next().filter(|_| !fails), keys.next()),
                     false => (None, None),
                 };
                 let record = records.record(hit, answer, key)?;

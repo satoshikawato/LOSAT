@@ -901,6 +901,18 @@ impl LmdbEntry {
         tax_files::acc_oids_of(env, db, acc).map_err(|error| self.lookup_error(error))
     }
 
+    /// Whether a key of the `acc2oid` database `db` of the LMDB file opened as `env` starts with
+    /// `prefix` in any case of its letters (`tax_files::acc_key_starts_in_any_case`).
+    pub(super) fn has_key_in_any_case_starting_with(
+        &self,
+        env: &Env<DbFile>,
+        db: &Db,
+        prefix: &[u8],
+    ) -> Result<bool, SeqDbError> {
+        tax_files::acc_key_starts_in_any_case(env, db, prefix)
+            .map_err(|error| self.lookup_error(error))
+    }
+
     /// The OIDs of the other keys that differ from `acc` only in the case of letters at or after
     /// byte `from` (`tax_files::acc_case_variant_oids`, the prefixes found kept in `prefixes`), in
     /// the `acc2oid` database `db` of the LMDB file opened as `env`.

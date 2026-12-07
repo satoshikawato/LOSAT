@@ -1,0 +1,167 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x72c/r41_z"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "other",
+              "query_title": "qA title",
+              "query_len": 20,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|ZZ000001.1|",
+                      "accession": "ZZ000001",
+                      "title": "q2 title"
+                    }
+                  ],
+                  "len": 10,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 32.3098,
+                      "score": 72,
+                      "evalue": 9.78177e-10,
+                      "identity": 0,
+                      "positive": 2,
+                      "query_from": 1,
+                      "query_to": 20,
+                      "hit_from": 1,
+                      "hit_to": 20,
+                      "align_len": 20,
+                      "gaps": 0,
+                      "qseq": "RLGVNIDHVATLRNARGTNY",
+                      "hseq": "KTARDKAKYH----------",
+                      "midline": "+   +               "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 56,
+                "hsp_len": 0,
+                "eff_space": 1120,
+                "kappa": 0.0447349279440166,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x72c/r41_z"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "ZZ000001.1",
+              "query_title": "db zz title",
+              "query_len": 14,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "other",
+                      "accession": "other",
+                      "title": "db other title"
+                    }
+                  ],
+                  "len": 18,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 16.4571,
+                      "score": 31,
+                      "evalue": 0.000875511,
+                      "identity": 2,
+                      "positive": 2,
+                      "query_from": 6,
+                      "query_to": 14,
+                      "hit_from": 10,
+                      "hit_to": 18,
+                      "align_len": 9,
+                      "gaps": 0,
+                      "qseq": "IDHVATLRN",
+                      "hseq": "TYWDHKCRN",
+                      "midline": "       RN"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 56,
+                "hsp_len": 0,
+                "eff_space": 784,
+                "kappa": 0.0435297558640861,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "ZZ000001.1",
+              "query_title": "db zz title",
+              "query_len": 14,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 56,
+                "hsp_len": 0,
+                "eff_space": 560,
+                "kappa": 0.0384980428037758,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

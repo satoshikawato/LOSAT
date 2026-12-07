@@ -355,13 +355,16 @@ fn ncbistdaa_codes_from_28() {
     }
 }
 
-// `SeqDataTo1LtrSeq` of `gap` data (biodata_core.cpp:193-194, cited at `fill_sequence`): no
+// `SeqDataTo1LtrSeq` of `gap` data (biodata_core.cpp:193-194, cited at `one_letter`): no
 // letters and no exception, so NCBI meets its later errors (the unassigned `inst.length`, a
-// `DefLine` that is not a string) first; LOSAT refuses the gap data after them.
+// `DefLine` that is not a string) as for any query, and otherwise goes on with no letters and
+// the length of `inst.length`, as for a query without `seq-data`: `ext` is not read when
+// `seq-data` is set (`Get1LetterSeqData`, biodata_core.cpp:199-246), and a literal of `gap` data
+// in `ext delta` is skipped, so the kind of the letters is that of the first literal with letters.
 #[test]
-fn gap_data_is_refused_after_ncbis_errors() {
+fn gap_data_gives_no_letters() {
     let query = |length: Option<u32>, defline_error| Query {
-        ids: vec![ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()))],
+        ids: vec![local("Query_1")],
         mol: 3,
         length,
         seq_data: Some(("gap", Vec::new())),
@@ -384,9 +387,67 @@ fn gap_data_is_refused_after_ncbis_errors() {
         message(fill_sequence(&mut query(Some(79), int))),
         "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
     );
+    let filled = |mut query: Query| {
+        fill_sequence(&mut query)
+            .map(|(accession, _, length, residues)| (accession, length, residues))
+            .ok()
+    };
     assert_eq!(
-        message(fill_sequence(&mut query(Some(79), None))),
-        "a query whose Seq-data is gap is not supported by LOSAT's rpsbproc"
+        filled(query(Some(79), None)),
+        Some((b"Query_1".to_vec(), 79, Vec::new()))
+    );
+    // With `ext delta`: its letters and a `NULL` `Delta-seq` in it are not read.
+    let mut with_delta = query(Some(79), None);
+    with_delta.delta_literals = vec![("ncbieaa", b"MK".to_vec())];
+    with_delta.delta_null = true;
+    assert_eq!(
+        filled(with_delta),
+        Some((b"Query_1".to_vec(), 79, Vec::new()))
+    );
+    // Literals of `gap` data in `ext delta`, without `seq-data`.
+    let delta = |literals: Vec<(&'static str, Vec<u8>)>| Query {
+        ids: vec![local("Query_1")],
+        mol: 1,
+        length: Some(9),
+        delta_literals: literals,
+        ..Query::default()
+    };
+    assert_eq!(
+        filled(delta(vec![("gap", Vec::new())])),
+        Some((b"Query_1".to_vec(), 9, Vec::new()))
+    );
+    assert_eq!(
+        filled(delta(vec![
+            ("gap", Vec::new()),
+            ("iupacna", b"AC".to_vec()),
+            ("gap", Vec::new()),
+            ("ncbieaa", b"MK".to_vec()),
+            ("iupacna", b"GT".to_vec()),
+        ])),
+        Some((b"Query_1".to_vec(), 9, b"ACGT".to_vec()))
+    );
+}
+
+// A query whose `seq-data` is `gap` keeps its hits (`ProcessBlastResults`), with no letters and
+// the length of `inst.length`; the sites, which read its letters, are refused where they are
+// printed (as for a query without `seq-data`).
+#[test]
+fn a_gap_query_keeps_its_hits() {
+    let mut entries = protein_query(vec![local("Query_1")]);
+    let SeqEntry::Seq(query) = &mut entries[0] else {
+        unreachable!()
+    };
+    query.seq_data = Some(("gap", Vec::new()));
+    let hit = dense_align(vec![local("Query_1"), cdd_id(488084)], None);
+    let queries = process_blast_results(&mut entries, &[hit], &fixture_data()).unwrap();
+    assert_eq!(queries.len(), 1);
+    assert_eq!(
+        (
+            queries[0].length,
+            queries[0].residues.len(),
+            queries[0].aligns.len()
+        ),
+        (79, 0, 1)
     );
 }
 

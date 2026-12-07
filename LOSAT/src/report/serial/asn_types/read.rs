@@ -550,12 +550,7 @@ impl<S: AsnSource, C: Classes> ObjectStream<XmlInput<S>, Vec<Post>, C> {
     /// `classes` (`Built`).
     pub(crate) fn xml_with(src: S, style: XmlStyle, names: Names, classes: C) -> Self {
         ObjectStream {
-            reader: TypedReader::new(
-                XmlInput::new(src, style, names),
-                names,
-                Vec::new(),
-                classes,
-            ),
+            reader: TypedReader::new(XmlInput::new(src, style, names), names, Vec::new(), classes),
             failed: false,
         }
     }

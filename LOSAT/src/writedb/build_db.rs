@@ -1097,12 +1097,7 @@ impl<'a> BuildDatabase<'a> {
                 Err(error) => break Err(error),
             };
             if !found {
-                match self.add_asn_bioseqs(
-                    &mut source,
-                    stream.classes(),
-                    scan_cfastareader,
-                    warn,
-                ) {
+                match self.add_asn_bioseqs(&mut source, stream.classes(), scan_cfastareader, warn) {
                     Ok(added) => found = added,
                     Err(error) => break Err(error),
                 }
@@ -1254,11 +1249,8 @@ impl<'a> BuildDatabase<'a> {
         // The other titles matter only where the title is used.
         let alternatives = std::mem::take(&mut bioseq.title_alternatives);
         if let Some(bin_hdr) = bioseq.binary_header.take() {
-            let (decoded, posts) = deflines::decode_binary_deflines_with_names(
-                &bin_hdr,
-                Names::DEFLINE_HEADER,
-                built,
-            );
+            let (decoded, posts) =
+                deflines::decode_binary_deflines_with_names(&bin_hdr, Names::DEFLINE_HEADER, built);
             write_serial_posts(posts, warn, &mut self.utf8_once);
             let mut decoded = match decoded {
                 Ok(inner) => inner,

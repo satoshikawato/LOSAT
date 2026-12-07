@@ -33,9 +33,12 @@ fn ber(root: u16, bytes: &[u8]) -> Result<Value, ReadError> {
 /// [`read`] by a reader that keeps NCBI's registry of classes (`Built`), whose process has built
 /// the classes of `start` before the read (`Built::starting`).
 fn read_built(root: u16, start: &[u16], text: &str) -> Result<Value, ReadError> {
-    let (value, posts) =
-        ObjectStream::text_with(SliceSource::new(text.as_bytes()), Names::TEST, Built::starting(start))
-            .read_object(root);
+    let (value, posts) = ObjectStream::text_with(
+        SliceSource::new(text.as_bytes()),
+        Names::TEST,
+        Built::starting(start),
+    )
+    .read_object(root);
     assert!(posts.is_empty(), "{text}: {posts:?}");
     value
 }
@@ -244,7 +247,11 @@ fn an_object_index_and_another_class_are_ncbis_errors() {
         "Date-std",
         &[0x30, 0x80, 0xa0, 0x80, 0x02, 0x02, 0x07, 0xea, 0, 0, 0, 0],
     );
-    let e = serial(ber_built(named::PDB_SEQ_ID, &[], &pdb_ber(Some(&other_date_std))));
+    let e = serial(ber_built(
+        named::PDB_SEQ_ID,
+        &[],
+        &pdb_ber(Some(&other_date_std)),
+    ));
     assert!(e.contains("class not found: Date-std"), "{e}");
     let e = serial(ber_built(
         named::PDB_SEQ_ID,
@@ -253,7 +260,11 @@ fn an_object_index_and_another_class_are_ncbis_errors() {
     ));
     assert!(e.contains("incompatible member type"), "{e}");
     let other_outside = other_pointer("Object-id", &[0xa0, 0x80, 0x02, 0x01, 0x05, 0, 0]);
-    let e = serial(ber_built(named::PDB_SEQ_ID, &[], &pdb_ber(Some(&other_outside))));
+    let e = serial(ber_built(
+        named::PDB_SEQ_ID,
+        &[],
+        &pdb_ber(Some(&other_outside)),
+    ));
     assert!(e.contains("class not found: Object-id"), "{e}");
     // A reader that keeps no registry (`NoClasses`: makeprofiledb's, the mask data's) refuses a
     // value of another class, whatever it is.
@@ -321,7 +332,11 @@ fn a_class_not_built_is_not_found() {
         let text = format!(
             "PssmWithParameters ::= {{ pssm {{ numRows 1, numColumns 1 }}, params :{name} {body} }}"
         );
-        let e = serial(read_built(named::PSSMWITHPARAMETERS, Names::PSSM.start, &text));
+        let e = serial(read_built(
+            named::PSSMWITHPARAMETERS,
+            Names::PSSM.start,
+            &text,
+        ));
         assert!(
             e.contains(&format!("class not found: {name}")),
             "{text}: {e}"

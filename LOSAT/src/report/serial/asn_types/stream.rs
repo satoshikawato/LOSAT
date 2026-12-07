@@ -135,7 +135,8 @@ impl<R: IoRead> Guessed<R> {
 /// The objects of an ASN.1 text stream read in blocks, one at a time: one reader for the whole
 /// stream (`read::ObjectStream`), as NCBI keeps one object stream (its buffer goes on from one
 /// object to the next).
-pub(crate) type TextStream<R, C = NoClasses> = ObjectStream<TextInput<StreamSource<R>>, Vec<Post>, C>;
+pub(crate) type TextStream<R, C = NoClasses> =
+    ObjectStream<TextInput<StreamSource<R>>, Vec<Post>, C>;
 
 /// The objects of an ASN.1 binary stream read in blocks, one at a time (`CObjectIStreamAsnBinary`).
 pub(crate) type BinaryStream<R, C = NoClasses> =

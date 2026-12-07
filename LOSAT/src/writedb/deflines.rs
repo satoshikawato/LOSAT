@@ -9,7 +9,9 @@ use super::bioseq::{Bioseq, ParsedIds};
 use super::fasta_source::{fasta_reader_fasta, post_seq_id_warning, Warn};
 use crate::report::serial::asn_input::{Input, Names, R};
 use crate::report::serial::asn_text_reader::SliceSource;
-use crate::report::serial::asn_types::read::{Classes, NoClasses, ObjectStream, PostSink, TypedReader};
+use crate::report::serial::asn_types::read::{
+    Classes, NoClasses, ObjectStream, PostSink, TypedReader,
+};
 use crate::report::serial::asn_types::seq_id::read_seq_id;
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::{Post, ReadError, Value, M};

@@ -540,11 +540,9 @@ fn binary_and_xml_archives_match_their_text_twins() {
             Ok(Encoding::Binary) => {
                 drain_to_text(&mut guessed.into_binary(Names::BLAST_ARCHIVE, NoClasses))
             }
-            Ok(Encoding::Xml) => drain_to_text(&mut guessed.into_xml(
-                XmlStyle::Asn,
-                Names::BLAST_ARCHIVE,
-                NoClasses,
-            )),
+            Ok(Encoding::Xml) => {
+                drain_to_text(&mut guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE, NoClasses))
+            }
             other => panic!("expected binary or XML, got {other:?}"),
         }
     };

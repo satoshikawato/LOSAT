@@ -250,21 +250,26 @@ test.describe('long words stay inside the page', () => {
     await expectFits(page, '[data-testid="tool-output-download"]', 'WindowMasker download button');
   });
 
-  // The words of a failed run (the results box) carry the name that the user gave: -out_pssm in a folder of 400 characters.
+  // The words of a failed run (the results box) carry a name that the user gave: a Seq-id of 400 characters. Two subject
+  // sources that each pass the input check carry two records of that id, which -parse_deflines refuses when the run reads
+  // them together (parse-deflines.spec.ts: LOSAT's message names the Seq-id). The test used -out_pssm in a folder of 400
+  // characters until D48 (#1897): a PSSM file that does not open now gives NCBI's post of the object stream, which does
+  // not name the file.
   test('the words of a failed run wrap a name of 400 characters', async ({ page }) => {
     test.skip(!BUILD_HAS_ENGINE, 'needs the engine build (LOSAT_WEB_REACTORS)');
     test.setTimeout(180_000);
-    const fasta = (path: string): string => readFileSync(join(REPOSITORY, 'LOSAT/tests/fasta/psiblast', path), 'utf8');
     await openSearch(page);
-    await program(page, 'psiblast');
-    await paste(page, 'query', fasta('q1b_gi.faa'));
-    await paste(page, 'subject', fasta('q1_subj_ids.faa'));
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1 query\n${DNA}${DNA}\n`);
     await openParameters(page);
-    await page.getByTestId('param-num_iterations').fill('2');
-    await page.getByTestId('param-out_pssm').fill(`${LONG}/x.asn`);
+    await page.getByTestId('param-extra').fill('-parse_deflines');
+    await openFiles(page, 'subject', [
+      { name: 's1.fa', text: `>${LONG} one\n${DNA}\n` },
+      { name: 's2.fa', text: `>${LONG} two\n${DNA}\n` },
+    ]);
     await submit(page);
     await waitStatus(page, 1, 'failed');
-    expect(await runMessage(page, 1)).toContain('YYYY');
+    expect(await runMessage(page, 1)).toContain('two subject records have the Seq-id lcl|YYYY');
     await expectFits(page, '[data-testid="results-status"]', 'failed run message');
   });
 

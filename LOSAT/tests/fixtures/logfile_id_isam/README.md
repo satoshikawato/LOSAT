@@ -10,7 +10,8 @@ other run gives NCBI's bytes.
 
 ## Origin
 - Program: NCBI BLAST+ 2.17.0 (`blastdbcmd`, `blastn`, `blastp`, `blast_formatter`, `blastdbcheck` of the official
-  x64-linux build), run on the local ws host on 2026-12-07 by `freeze.py` of line WQA-LOG (outside the repository,
+  x64-linux build), run on the local ws host on 2026-12-07 (the rows `n4-str-C-entry-gi` and `*-num` on 2026-12-08) by
+  `freeze.py` of line WQA-LOG (outside the repository,
   `web-qa-20261119/fix-d41/probe-c2b2a/`), as `timeout 60 unshare -cn prlimit --as=8589934592 -- env
   BLAST_USAGE_REPORT=false LANG=C HOME=<RUN> <program> <args>`, standard input `/dev/null`, working directory the
   row's fresh run directory `<RUN>`. No network.
@@ -19,7 +20,8 @@ other run gives NCBI's bytes.
   v5, LMDB), `p4` (protein, v4), `nogi4` (nucleotide, v4, no GI in any header: `gnl|x|...`), each with the query `q.fa` and
   (n4, n5, p4) the BLAST archive `arch.asn` of a search of that database; `ti/h.nni`, `ti/h.nnd` are the GI ISAM of a
   helper database whose key 5001 is OID 2: `makeblastdb` 2.17.0 writes no TI ISAM, so a TI pair is made by copying
-  them as `db.nti`/`db.ntd`.
+  them as `db.nti`/`db.ntd`. `batch/gi-miss` is an `-entry_batch` file with the bare number `99999`, which is no GI of
+  `n4`.
 
 ## Rows
 `cases.tsv`: `id`, `class`, `form` (the directory of `db/` whose files, `q.fa` and `arch.asn` are copied into `<RUN>`),
@@ -30,17 +32,26 @@ frozen runs the test repeats).
 Row naming: `<form>-<kind>-<state>-<run>`; state `P` = both files of the pair of `<kind>` absent and the log takes the
 index's name, `D` = the same, the log takes the data file's name, `I` = the index absent and the data file present
 (the log takes the index's name), `J` = the data file absent and the index present (the log takes the data file's
-name), `I0`/`J0` = the same half pair with the log elsewhere (`ctl.log`).
-- `same` (18 rows; in `nogi4-gi-I-search` run 1 makes the log `db.nni`, which completes a GI pair on a database whose
-  headers hold no GI; NCBI reads no GI index there, so run 2 runs, and LOSAT does not refuse it, DECISIONS 163): LOSAT gives NCBI's exit status, standard output, standard error and log bytes in both runs: pair
-  absent on both sides (P/D, including the natural states: a version 4 database has no TI pair, version 5 no string
-  pair), a half pair of a kind the run does not look up (`n4-gi-I-entry-acc`, `n4-str-J-entry-gi`,
-  `nogi4-gi-I-search`), half pairs with the log elsewhere (I0/J0), `-filtering_db` whose repeat search reads no id
-  index (`n5-filt-halfpair-nsd`: `-logfile f/db.nsd`, the filtering database has no `.nsd`), and `blastn -logfile db.pin|db.pal`
-  on a nucleotide database (`n5-blastn-log-pin`, `-pal`: NCBI never looks at them; WSR-R2 r1 M1).
-- `refuse` (7 rows): a half pair of the kind the run looks up. NCBI's rows stay beside as it gave them (`rc` -11 =
-  SIGSEGV, standard error `timeout: the monitored command dumped core`); LOSAT must exit 1 with the refusal naming
-  the file, print nothing on standard output and leave every file of `<RUN>` as it was.
+name), `C` = both files present (a complete pair; the log takes one file's name and is appended to it), `I0`/`J0` =
+the same half pair with the log elsewhere (`ctl.log`). A suffix names the id asked: `-acc` an accession, `-gi` the
+number `1001` (a GI of `n4`; `nogi4` holds no GI), `-num` the number `99999` (no GI of `n4`).
+- `same` (19 rows; in `nogi4-gi-I-search` run 1 makes the log `db.nni`, which completes a GI pair on a database whose
+  headers hold no GI; NCBI reads no GI index there, so run 2 runs, and LOSAT does not refuse it, DECISIONS 163): LOSAT
+  gives NCBI's exit status, standard output, standard error and log bytes in both runs: pair absent on both sides
+  (P/D, including the natural states: a version 4 database has no TI pair, version 5 no string pair), a half pair of a
+  kind the run does not look up (`n4-gi-I-entry-acc`, `n4-str-J-entry-gi` (the GI is found, so the string index is not
+  looked up), `nogi4-gi-I-search`), a complete string pair that a found GI leaves unread (`n4-str-C-entry-gi`: the log
+  is appended to `db.nsi` on both sides, DECISIONS 166), half pairs with the log elsewhere (I0/J0), `-filtering_db`
+  whose repeat search reads no id index (`n5-filt-halfpair-nsd`: `-logfile f/db.nsd`, the filtering database has no
+  `.nsd`), and `blastn -logfile db.pin|db.pal` on a nucleotide database (`n5-blastn-log-pin`, `-pal`: NCBI never looks
+  at them; WSR-R2 r1 M1).
+- `refuse` (11 rows): a half pair of the kind the run looks up, including a bare number that is no GI of the database
+  (`-num` rows, `-entry` and `-entry_batch ... -get_dups`: NCBI looks it up in the string index after the GI index
+  misses, DECISIONS 166), and a file of a complete pair that the run reads as the index (`n4-str-C-entry-num`). NCBI's
+  rows stay beside as it gave them (`rc` -11 = SIGSEGV, standard error `timeout: the monitored command dumped core`;
+  `n4-str-C-entry-num`: `rc` 1, the entry is not found and the log is appended to the user's `db.nsi`, which NCBI also
+  reads as the string index); LOSAT must exit 1 with the refusal naming the file, print nothing on standard output and
+  leave every file of `<RUN>` as it was.
 
 ## How frozen
 Each row ran twice in the same `<RUN>`: run 1 makes the log, run 2 appends to it. `ncbi/<id>/rc` = the two exit

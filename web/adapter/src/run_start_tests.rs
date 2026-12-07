@@ -1643,16 +1643,54 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             .0
             .unwrap_or_else(|error| panic!("{name} without the index: run: {error}"));
     }
-    // With a string and a GI index beside v, those two pairs are refused while an absent trace-id
-    // pair (neither .nti nor .ntd exists) stays allowed as the run's log.
+    // With a string and a GI index beside v (both pairs complete), these names stay allowed as
+    // the run's log: v's headers hold only `gnl|BL_ORD_ID|n` ids (makeblastdb without
+    // -parse_seqids), which NCBI takes as the OID itself and looks up in no id index (NCBI
+    // reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2294-2297,
+    // seqdbvol.cpp:2712-2715), so the run opens no file of either pair, and a `-logfile` that
+    // names a file of a complete pair is an input only where the volume's headers hold an id of
+    // its kind (line WQA D41, DECISIONS 163). The absent trace-id pair (neither .nti nor .ntd
+    // exists) is opened by no run (DECISIONS 78).
     let placeholders = ["v.nsi", "v.nsd", "v.nni", "v.nnd"];
     for name in placeholders {
         std::fs::write(tmp_dir.join(name), b"x").unwrap();
     }
-    for name in placeholders {
+    for name in placeholders.into_iter().chain(["v.ntd", "v.nti"]) {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
         let owned = words(path);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: {error}"));
+        run_db_of(&words)
+            .0
+            .unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: run: {error}"));
+    }
+    for name in placeholders {
+        std::fs::remove_file(tmp_dir.join(name)).unwrap();
+    }
+    // The same pairs beside a volume whose headers hold string ids and GIs (the database n4 of
+    // LOSAT/tests/fixtures/logfile_id_isam: makeblastdb -parse_seqids, GIs 1001..) are opened for
+    // the lookups of those ids, so their names are refused as on the command line; the absent
+    // trace-id pair stays allowed.
+    let held = format!(
+        "{}/../../LOSAT/tests/fixtures/logfile_id_isam/db/n4/db",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
+        std::fs::copy(format!("{held}.{ext}"), tmp_dir.join(format!("g.{ext}"))).unwrap();
+    }
+    let g = tmp_dir.join("g");
+    let g = g.to_str().unwrap();
+    let words_g = |log: &str| -> Vec<String> {
+        words(log)
+            .into_iter()
+            .map(|word| if word == db { g.to_string() } else { word })
+            .collect()
+    };
+    for name in ["g.nsi", "g.nsd", "g.nni", "g.nnd"] {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let owned = words_g(path);
         let words: Vec<&str> = owned.iter().map(String::as_str).collect();
         assert_eq!(
             validate(&words).unwrap_err(),
@@ -1661,15 +1699,15 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         );
         assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
     }
-    for name in ["v.ntd", "v.nti"] {
+    for name in ["g.ntd", "g.nti"] {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words(path);
+        let owned = words_g(path);
         let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} without mate: {error}"));
+        validate(&words).unwrap_or_else(|error| panic!("{name} without the pair: {error}"));
     }
-    for name in placeholders {
-        std::fs::remove_file(tmp_dir.join(name)).unwrap();
+    for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
+        std::fs::remove_file(tmp_dir.join(format!("g.{ext}"))).unwrap();
     }
     let plain_validate = |path: &str, name: &str| {
         let owned = words(path);

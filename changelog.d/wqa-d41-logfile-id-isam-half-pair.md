@@ -2,8 +2,8 @@
   `.Xni`/`.Xnd`, the trace id index `.Xti`/`.Xtd`; on a version 5 volume only its GI pair, and its
   trace id pair for an alias `TILIST`) is now refused where NCBI BLAST+ 2.17.0 would read the log as
   that index: the other file of the pair exists and the run looks that kind of id up (`blastdbcmd
-  -entry` and `-entry_batch` for the ids they name, a bare number as a GI and, where the volume's GI
-  index does not find it, as a string id; an id list, whether an option's or an alias file's; and for
+  -entry` and `-entry_batch` for the ids they name, a bare number as a GI and, where no GI index of
+  the database finds it, as a string id; an id list, whether an option's or an alias file's; and for
   searches, `blastdbcheck` and `blast_formatter` the kinds of id that the volume's sequences hold).
   NCBI crashes or reads the log's bytes there, and LOSAT let some of these names through (a log that
   is one file of such a half pair). A name whose pair is absent on both sides, or of a kind that the

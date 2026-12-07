@@ -2126,8 +2126,10 @@ fn id_isam_tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
 /// absent on both sides or the run never looks that kind up, `-filtering_db`'s repeat search, the
 /// log elsewhere, blastn's `db.pin`/`db.pal`): the row's runs (run 1 makes the log, run 2
 /// appends) give NCBI's exit status, standard output, standard error and log bytes. `class refuse`
-/// rows (a half pair of the kind the run looks up): LOSAT exits 1 with the self-reference refusal
-/// and changes nothing in the run directory, in each run.
+/// rows (a half pair of the kind the run looks up, or a file of a complete pair that the run reads
+/// as the index, such as the string index after a bare number misses the GI index, DECISIONS 166):
+/// LOSAT exits 1 with the self-reference refusal and changes nothing in the run directory, in each
+/// run.
 #[test]
 fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
     let fix = id_isam_fixture();
@@ -2217,7 +2219,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
         let _ = fs::remove_dir_all(&dir);
     }
     // The count keeps a row dropped from the loop (or a changed header) from passing unseen.
-    assert_eq!((same, refused), (36, 14), "runs made");
+    assert_eq!((same, refused), (38, 22), "runs made");
 }
 
 // `blastdbcmd -list` with a `-list_outfmt` letter that opens the databases it lists,

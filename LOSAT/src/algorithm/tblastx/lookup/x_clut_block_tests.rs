@@ -708,7 +708,7 @@ fn bp_build_compressed_block_rebases_carry_and_reuses_spare_and_pool() {
                     starts: clone_starts,
                     hits: clone_hits,
                 };
-                spare.give(flat);
+                spare.give(flat, None);
                 results.push((range, snapshot));
                 next_batch += built.accepted_batches;
                 max_batch_words = built.max_batch_words;
@@ -1587,7 +1587,7 @@ fn a_worker_record_takes_a_kept_block_with_no_advice_and_maps_a_new_one_unlocked
     use std::cell::Cell;
     use std::rc::Rc;
     const B: usize = 64;
-    let seg_pool: Rc<Mutex<Vec<Vec<u32>>>> =
+    let seg_pool: Rc<Mutex<Vec<XFirst>>> =
         Rc::new(Mutex::new(vec![XRecord::<B>::new(B).into_first()]));
     let asked = Rc::new(Cell::new(0usize));
     let asked_locked = Rc::new(Cell::new(0usize));
@@ -2411,4 +2411,43 @@ fn a_refused_copy_of_carried_word_starts_ends_the_next_block_out_of_memory() {
         }
         built
     });
+}
+
+// No NCBI counterpart: RG-X 3a hs16 (T-f). Kept record buffers that Pass 1 left untaken are returned
+// before the partition and their resident extents credited to its hits debt (`x_return_untaken`):
+// each page returned there is one the partition need not return from what it reads.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn untaken_kept_buffers_are_returned_and_credited_to_the_hits_debt() {
+    let page = rustix::param::page_size();
+    let mut unused: Vec<XFirst> = [100usize, 37]
+        .iter()
+        .map(|&pages| {
+            let mut block = x_record_block(1 << 18).expect("room");
+            let extent = pages * page / 4;
+            block.extend(0..extent as u32);
+            (block, extent)
+        })
+        .collect();
+    let debt = XHitsDebt::new(1000 * page);
+    x_return_untaken(&mut unused, Some(&debt));
+    assert_eq!(
+        debt.left(),
+        (1000 - 137) * page,
+        "the extents are credited to the debt"
+    );
+    for (block, extent) in &unused {
+        assert_eq!(*extent, 0, "a returned buffer keeps no extent");
+        // The whole pages inside the buffer only: glibc may serve it from a heap (its mmap
+        // threshold rises as other tests free large blocks), where the pages at its two ends
+        // also hold the allocator's neighbors.
+        let base = block.as_ptr() as usize;
+        let start = base.next_multiple_of(page);
+        let end = (base + block.capacity() * 4) / page * page;
+        assert_eq!(
+            super::super::tests::x_resident_pages(start as *const u32, end - start),
+            0,
+            "an untaken buffer's pages are returned"
+        );
+    }
 }

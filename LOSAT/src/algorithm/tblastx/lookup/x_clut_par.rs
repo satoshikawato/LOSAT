@@ -564,14 +564,6 @@ impl XPasses<'_> {
     }
 }
 
-impl<H> XFlatSpare<H> {
-    // No NCBI counterpart: buffer reuse only (`XFlatSpare`).
-    /// The vectors kept (empty ones when none are); the spare then keeps none.
-    fn take(&self) -> (Vec<u32>, Vec<H>, Vec<u32>) {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-}
-
 // No NCBI counterpart: buffer reuse (LOSAT_X_BPLKPFLAT; module header: no entry is read before the
 // stripes write it). It changes no value NCBI computes.
 /// `len` entries in `spare`'s buffer when it has room for them (its values kept, new entries 0),
@@ -1783,7 +1775,7 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     // (module header).
     let stop = |end: XFlatStop| {
         if let Some(spare) = cuts.spare {
-            drop(spare.take());
+            drop(spare.take(cuts.segments.map(|pool| &pool.dead)));
         }
         XFlatStage::Built(Some(end.x_built()))
     };
@@ -2034,7 +2026,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     // LOSAT_X_BXCLUTPOOL / LOSAT_X_BPLKPFLAT: the vectors BLASTX's pool lent or an earlier table's.
     let (spare_starts, spare_hits, mut spare_pv) = lent
         .map(|lent| (lent.starts, lent.hits, lent.pv))
-        .or_else(|| spare.map(XFlatSpare::take))
+        .or_else(|| spare.map(|spare| spare.take(segments.map(|pool| &pool.dead))))
         .unwrap_or_default();
     // Item X-wasmcell of line RG-X: a vector the allocator refuses (the PV array, the starts, the
     // hits, a wave's) ends the build out of memory, one check per vector.

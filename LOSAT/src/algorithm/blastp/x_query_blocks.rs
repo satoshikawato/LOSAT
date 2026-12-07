@@ -611,7 +611,9 @@ pub(crate) struct XBlockSubjects {
     x_meta: Option<super::blast_engine::x_subject_meta::XSubjectMeta>,
     encoded: Vec<EncodedProtein>,
     x_lookup_spare: XFlatSpare,
-    /// Item SC2d-2: the record buffers kept from one flat build to the next (`x_bp_segments`).
+    /// Item SC2d-2: the record buffers kept from one flat build to the next (`x_bp_segments`), and
+    /// the lender of `x_lookup_spare`'s hits (`XSegmentPool::dead`, `XDeadHits`): beside the spare,
+    /// dropped with it.
     x_segments: XSegmentPool,
     /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the vectors and neighbour lists of exact blastp's tables
     /// built ahead of their blocks (`x_bp_aa_spares`); EXPERIMENT (LOSAT_X_BPLKREUSE): or the

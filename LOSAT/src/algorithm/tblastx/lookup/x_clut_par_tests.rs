@@ -756,7 +756,7 @@ fn builds_on_recycled_vectors_equal_fresh_builds() {
                             "the build took them"
                         );
                         drop(kept);
-                        spare.give(built);
+                        spare.give(built, None);
                     }
                 }
             }

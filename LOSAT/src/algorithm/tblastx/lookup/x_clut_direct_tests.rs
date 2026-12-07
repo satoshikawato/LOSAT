@@ -828,13 +828,13 @@ fn the_record_frees_each_block_once_read() {
     assert_eq!(x_record_blocks_freed() - freed_before, made_blocks - 1);
     read.reverse();
     assert_eq!(read, made);
-    let first = record.into_first();
+    let (first, _) = record.into_first();
     assert!(first.is_empty() && first.capacity() <= 8);
 }
 
 // The pages of `[ptr, ptr + bytes)` that are resident (the present bit of `/proc/self/pagemap`).
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn x_resident_pages(ptr: *const u32, bytes: usize) -> usize {
+pub(super) fn x_resident_pages(ptr: *const u32, bytes: usize) -> usize {
     use std::io::{Read, Seek, SeekFrom};
     let page = rustix::param::page_size();
     let first = ptr as usize / page;
@@ -875,7 +875,7 @@ fn the_partition_returns_the_pages_of_a_record_it_has_read() {
     let mut left = entries;
     while left > 0 {
         let n = 50_000.min(left);
-        record.pop_back_with::<false>(n, |entry| read.push(entry));
+        record.pop_back_with::<false>(n, None, |entry| read.push(entry));
         left -= n;
         let granule = crate::utils::x_mapped::X_MAPPED_FROM / 4;
         // Every page that lies whole above the last release point plus a granule is returned.
@@ -888,6 +888,170 @@ fn the_partition_returns_the_pages_of_a_record_it_has_read() {
     }
     read.reverse();
     assert!(read.iter().copied().eq(0..entries as u32));
+}
+
+// No NCBI counterpart: RG-X 3a hs16 tests' record. Entries `0..n` written to a new record of
+// `BLOCK`-entry blocks, read back by the partition (`pop_back_with::<false>`) in reads of `chunk`
+// entries with a hits debt of `debt` bytes (`None`: no account, `XHitsDebt`); every entry read is
+// checked against the one written.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn x_record_read_with_debt<const BLOCK: usize>(
+    n: usize,
+    chunk: usize,
+    debt: Option<usize>,
+) -> XRecord<BLOCK> {
+    let mut record = XRecord::<BLOCK>::new(BLOCK);
+    for index in 0..n as u32 {
+        record.one(index);
+    }
+    let debt = debt.map(XHitsDebt::new);
+    let mut read = Vec::with_capacity(n);
+    let mut left = n;
+    while left > 0 {
+        let part = chunk.min(left);
+        record.pop_back_with::<false>(part, debt.as_ref(), |entry| read.push(entry));
+        left -= part;
+    }
+    read.reverse();
+    assert!(
+        read.iter().copied().eq(0..n as u32),
+        "{n} entries, debt {debt:?}: an entry read is not the one written",
+        debt = debt.as_ref().map(XHitsDebt::left)
+    );
+    record
+}
+
+// No NCBI counterpart: RG-X 3a hs16 (T-e). The partition reads every entry of a record as it was
+// written whatever its hits debt (`XHitsDebt`): a page it returns never holds an entry it has not
+// read yet (one block or several, no account, no debt, some debt, more debt than pages).
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn the_partition_reads_every_entry_as_written_whatever_its_debt() {
+    const BLOCK: usize = 1 << 18;
+    let page = rustix::param::page_size();
+    for n in [200_000, 600_000] {
+        for debt in [None, Some(0), Some(37 * page), Some(usize::MAX)] {
+            let _ = x_record_read_with_debt::<BLOCK>(n, 50_000, debt);
+        }
+    }
+}
+
+// No NCBI counterpart: RG-X 3a hs16 (T-b). The partition pays for the hits pages it must fault with
+// read record pages, no more (`XHitsDebt`): with no debt every page it read stays resident (the next
+// block's records write them, `into_first`), with a debt of `k` pages it returns `k` of them, from
+// the top of those resident.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn the_partition_returns_as_many_read_record_pages_as_its_hits_debt() {
+    const BLOCK: usize = 1 << 21;
+    let page = rustix::param::page_size();
+    let page_entries = page / 4;
+    let n = 600 * page_entries + 100;
+    let resident =
+        |record: &XRecord<BLOCK>, to: usize| x_resident_pages(record.last.as_ptr(), to * 4);
+    let no_debt = x_record_read_with_debt::<BLOCK>(n, n / 2, Some(0));
+    assert!(
+        resident(&no_debt, n) >= 600,
+        "no debt: the pages read stay resident ({} of 601)",
+        resident(&no_debt, n)
+    );
+    let k = 200;
+    let some_debt = x_record_read_with_debt::<BLOCK>(n, n / 2, Some(k * page));
+    let left = resident(&some_debt, n);
+    assert!(
+        left.abs_diff(601 - k) <= 1,
+        "a debt of {k} pages: {left} of 601 pages left"
+    );
+    assert!(
+        resident(&some_debt, (600 - k) * page_entries) >= 600 - k,
+        "the pages returned are the top ones"
+    );
+}
+
+// No NCBI counterpart: RG-X 3a hs16 (T-d). A record's first block keeps, as its extent
+// (`into_first`), the entries from its start that its records wrote and whose pages the partition
+// left resident: all it wrote with no debt, all but the top `k` pages with a debt of `k`.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn into_first_keeps_the_resident_prefix_the_partition_left() {
+    const BLOCK: usize = 1 << 21;
+    let page = rustix::param::page_size();
+    let page_entries = page / 4;
+    let n = 600 * page_entries + 100;
+    let (_, extent) = x_record_read_with_debt::<BLOCK>(n, n / 2, Some(0)).into_first();
+    assert_eq!(extent, n, "no debt: the extent is every entry written");
+    let k = 200;
+    let (first, extent) = x_record_read_with_debt::<BLOCK>(n, n / 2, Some(k * page)).into_first();
+    assert!(
+        extent.abs_diff(n - k * page_entries) <= page_entries,
+        "a debt of {k} pages: extent {extent} of {n} entries"
+    );
+    assert!(
+        x_resident_pages(first.as_ptr(), extent * 4) >= extent / page_entries,
+        "the pages below the extent are resident"
+    );
+}
+
+// No NCBI counterpart: RG-X 3a hs16 (T-a). A record that takes a kept first block back through the
+// pool (`XSegmentPool::keep_records`, `take_all`, `XRecord::from_first`) writes the pages of its
+// extent before it faults fresh ones and pays for none of them (`XDeadHits`): the same record
+// written again pays nothing.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn a_kept_record_writes_its_extent_without_paying() {
+    const BLOCK: usize = 1 << 21;
+    let page_entries = rustix::param::page_size() / 4;
+    let n = 300 * page_entries + 7;
+    let pool = XSegmentPool::default();
+    let first = x_record_read_with_debt::<BLOCK>(n, n / 2, Some(0)).into_first();
+    pool.keep_records(vec![first]);
+    let first = pool.take_all().pop().expect("the kept first block");
+    assert_eq!(first.1, n, "kept with its extent");
+    let hits = vec![1i32; 1 << 20];
+    pool.dead.lend(&hits);
+    let lent = pool.dead.pages.load(Ordering::Relaxed);
+    assert!(lent >= 1000, "{lent} pages lent");
+    let mut again = XRecord::<BLOCK>::from_first(first);
+    for index in 0..n as u32 {
+        again.one(index);
+        again.pay(Some(&pool.dead));
+    }
+    again.pay_rest(Some(&pool.dead));
+    let left = pool.dead.pages.load(Ordering::Relaxed);
+    let _ = pool.dead.close(hits.as_ptr() as usize);
+    assert_eq!(left, lent, "the same record written again pays nothing");
+}
+
+// No NCBI counterpart: RG-X 3a hs16 (T-c). Pass 1 pays for each fresh page a record writes (past
+// the extent its block kept) with one page of the lent hits (`XRecord::pay`, `XDeadHits::pay`),
+// returned from the top of their resident pages.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn pass1_pays_one_lent_hits_page_per_fresh_record_page() {
+    const BLOCK: usize = 1 << 21;
+    let page_entries = rustix::param::page_size() / 4;
+    let (kept, k) = (100 * page_entries, 300);
+    let mut block = x_record_block(BLOCK).expect("room");
+    block.extend(0..kept as u32);
+    let hits = vec![1i32; 1 << 20];
+    let hits_resident = || x_resident_pages(hits.as_ptr().cast(), hits.len() * 4);
+    let dead = XDeadHits::default();
+    dead.lend(&hits);
+    let (lent, resident_before) = (dead.pages.load(Ordering::Relaxed), hits_resident());
+    let mut record = XRecord::<BLOCK>::from_first((block, kept));
+    for index in 0..(kept + k * page_entries) as u32 {
+        record.one(index);
+        record.pay(Some(&dead));
+    }
+    record.pay_rest(Some(&dead));
+    let paid = lent - dead.pages.load(Ordering::Relaxed);
+    let returned = resident_before - hits_resident();
+    let _ = dead.close(hits.as_ptr() as usize);
+    assert!(
+        paid.abs_diff(k) <= 1,
+        "{k} fresh pages written past the kept extent: {paid} lent pages paid"
+    );
+    assert_eq!(returned, paid, "each page paid is returned");
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r). A record block that glibc maps is
@@ -2742,7 +2906,7 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
     for i in 0..200u32 {
         rec.one(i);
     }
-    rec.pop_back_with::<true>(200, |_| {});
+    rec.pop_back_with::<true>(200, None, |_| {});
     assert!(
         !rec.kept_blocks.is_empty(),
         "pop_back_with::<true> keeps emptied blocks"
@@ -2836,7 +3000,7 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
         x_assert_same_flat_tables(&first, &want);
         let kept = || -> Vec<usize> {
             let kept = seg_pool.records.lock().unwrap();
-            kept.iter().map(|seg| seg.as_ptr() as usize).collect()
+            kept.iter().map(|(seg, _)| seg.as_ptr() as usize).collect()
         };
         let kept_after_first = kept();
         assert!(
@@ -2845,7 +3009,7 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
         );
         let first_starts = first.starts.as_ptr() as usize;
         let first_hits = first.hits.as_ptr() as usize;
-        spare.give(first);
+        spare.give(first, None);
         let Some(Some(XFlatBuild::Table(second))) = x_bp_buckets_in_pool(
             ScoringMatrix::Blosum62,
             5,
@@ -2873,35 +3037,36 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
     .expect("test pool");
 }
 
-// No NCBI counterpart: pins `XSegmentPool::keep_records` (3a R5, keep bound): every record buffer a
-// block returns is kept, emptied (none is unmapped while the next block maps as many), and the next
-// block's records (`x_new_worker_record`, which pops from the back) take them in the order given.
+// No NCBI counterpart: pins `XSegmentPool::keep_records` (3a R5, keep bound; RG-X 3a hs16): every
+// record buffer a block returns is kept with its extent (none is unmapped while the next block maps
+// as many), and the next block's records (`x_new_worker_record`, which pops from the back) take
+// those of the largest extents first.
 #[test]
-fn keep_records_keeps_every_buffer_and_gives_them_back_in_order() {
+fn keep_records_keeps_every_buffer_and_gives_the_largest_extents_first() {
     let pool = XSegmentPool::default();
-    let mut given: Vec<Vec<u32>> = (0..5u32)
-        .map(|i| {
-            let mut buffer = Vec::with_capacity(16 + i as usize);
-            buffer.extend([i; 3]);
-            buffer
+    let extents = [2usize, 4, 0, 3, 1];
+    let mut given: Vec<XFirst> = extents
+        .iter()
+        .map(|&extent| {
+            let mut buffer = Vec::with_capacity(16 + extent);
+            buffer.extend([extent as u32; 3]);
+            (buffer, extent)
         })
         .collect();
-    let at: Vec<usize> = given
-        .iter()
-        .map(|buffer| buffer.as_ptr() as usize)
-        .collect();
-    given.insert(2, Vec::new());
+    let at = |extent: usize| {
+        let i = extents.iter().position(|&e| e == extent).unwrap();
+        given[i].0.as_ptr() as usize
+    };
+    let want: Vec<(usize, usize)> = [4, 3, 2, 1, 0].iter().map(|&e| (at(e), e)).collect();
+    given.insert(2, (Vec::new(), 9));
     pool.keep_records(given);
     let mut kept = pool.take_all();
-    let taken: Vec<usize> = std::iter::from_fn(|| kept.pop())
-        .map(|buffer| {
-            assert!(buffer.is_empty(), "a kept buffer is emptied");
-            buffer.as_ptr() as usize
-        })
+    let taken: Vec<(usize, usize)> = std::iter::from_fn(|| kept.pop())
+        .map(|(buffer, extent)| (buffer.as_ptr() as usize, extent))
         .collect();
     assert_eq!(
-        taken, at,
-        "every buffer kept and taken back in the order given"
+        taken, want,
+        "every buffer kept with its extent, taken back largest extent first"
     );
 }
 
@@ -2916,8 +3081,8 @@ fn segment_pool_gives_records_their_blocks_with_no_advice_and_advises_segments_o
     let asked = Rc::new(Cell::new(0usize));
     let pool = XSegmentPool::default();
     let blocks = vec![
-        x_record_block(64).expect("room"),
-        x_record_block(64).expect("room"),
+        (x_record_block(64).expect("room"), 0),
+        (x_record_block(64).expect("room"), 0),
     ];
     X_ADVICE_HOOK.set(Some(Box::new({
         let asked = asked.clone();
@@ -2945,10 +3110,11 @@ fn segment_pool_gives_records_their_blocks_with_no_advice_and_advises_segments_o
     assert_eq!(
         (
             from_segments.len(),
-            from_segments[0].is_empty(),
+            from_segments[0].0.is_empty(),
+            from_segments[0].1,
             segments_asked
         ),
-        (1, true, 1),
+        (1, true, 0, 1),
         "a segment of appends is emptied and advised once"
     );
     assert_eq!(
@@ -3390,6 +3556,7 @@ fn a_refused_record_stops_its_run() {
         1,
         &appended,
         &stopped,
+        None,
     );
     let mut emitted = false;
     assert!(!state.record_offset(0, |_| emitted = true));
@@ -3410,6 +3577,7 @@ fn a_refused_record_stops_its_run() {
             1,
             &appended,
             &stopped,
+            None,
         );
         assert!(state.record_offset(0, |targets| {
             targets.many(0, &row);

@@ -12812,32 +12812,32 @@ fn prefetch_call<'a>(
         (&prefetched.shown_records, &prefetched.scoped_records),
     )
     .and_then(|()| {
-            refuse_dropped_loads(
-                &args,
-                database,
-                listed_titles.as_ref(),
-                &prefetched.dropped_loads,
-                reports.scope_records.is_none(),
-            )
-        })
-        .and_then(|()| match &listed_titles {
-            Some(titles) if dropped => refuse_dropped_hits(
-                titles,
-                database,
-                &hit_lists,
-                &args,
-                query_records,
-                ranges.searched_base,
-                reports,
-            ),
-            _ => Ok(()),
-        })
-        .map_err(|error| {
-            // The batch's title posts before its prefetch's, as written before its report.
-            let mut posts = std::mem::take(&mut prefetched.title_posts);
-            posts.append(&mut prefetched.posts);
-            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
-        })?;
+        refuse_dropped_loads(
+            &args,
+            database,
+            listed_titles.as_ref(),
+            &prefetched.dropped_loads,
+            reports.scope_records.is_none(),
+        )
+    })
+    .and_then(|()| match &listed_titles {
+        Some(titles) if dropped => refuse_dropped_hits(
+            titles,
+            database,
+            &hit_lists,
+            &args,
+            query_records,
+            ranges.searched_base,
+            reports,
+        ),
+        _ => Ok(()),
+    })
+    .map_err(|error| {
+        // The batch's title posts before its prefetch's, as written before its report.
+        let mut posts = std::mem::take(&mut prefetched.title_posts);
+        posts.append(&mut prefetched.posts);
+        crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its

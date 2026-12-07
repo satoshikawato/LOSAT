@@ -790,7 +790,9 @@ impl<'a> Frame<'a> {
     }
 
     /// The type of the value that the frame holds: its member's or variant's, or the element's
-    /// or the root's own ([`NO_TYPE`] where none is known).
+    /// or the root's own ([`NO_TYPE`] where none is known; debug builds, for the checks of the
+    /// noted classes).
+    #[cfg(debug_assertions)]
     pub(crate) fn value_type(&self) -> u16 {
         if self.names.is_empty() || self.of == NO_TYPE {
             return self.of;

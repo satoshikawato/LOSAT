@@ -892,8 +892,9 @@ fn with_other_form_handle<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Op
 }
 
 /// Whether the handle of `id` (`mask_handle_key`) is `handle`: the confirm of a handle key
-/// (`hash_handle_bytes`, which two handles may share).
-fn has_handle(id: &ParsedSeqId, handle: &[u8]) -> bool {
+/// (`hash_handle_bytes`, which two handles may share), and the test of each id of a database
+/// sequence's header (`common::database::header_holds_handle`).
+pub(crate) fn has_handle(id: &ParsedSeqId, handle: &[u8]) -> bool {
     with_handle_key(id, |own| own == handle) == Some(true)
 }
 

@@ -14322,12 +14322,11 @@ pub(crate) fn loader_oid(
 }
 
 /// Whether one of the ids of `header` (`GetSeqIDs`, as [`loader_keeps_header`] reads them) is of
-/// the Seq-id handle whose key is `key` (`seqid::mask_handle::mask_handle_key`): a load of that
-/// sequence registers the handle for it (`CCachedSequence::RegisterIds`).
+/// the Seq-id handle whose key is `key` (`seqid::mask_handle::mask_handle_key`; the test of
+/// each id is `seqid::relation::has_handle`): a load of that sequence registers the handle for it
+/// (`CCachedSequence::RegisterIds`).
 pub(crate) fn header_holds_handle(header: &crate::seqdb::SequenceHeader, key: &[u8]) -> bool {
-    let of = |id: &crate::seqid::ParsedSeqId| {
-        crate::seqid::mask_handle::with_handle_key(id, |held| held == key).unwrap_or(false)
-    };
+    let of = |id: &crate::seqid::ParsedSeqId| crate::seqid::relation::has_handle(id, key);
     match header {
         crate::seqdb::SequenceHeader::Parsed(set) => set.ids().any(of),
         crate::seqdb::SequenceHeader::Ordinal(lines) => {

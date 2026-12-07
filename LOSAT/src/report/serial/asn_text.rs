@@ -13,7 +13,9 @@
 //! NCBI wrote, `out_buffer::OutBuffer`, which keeps those 80 bytes): either way it holds every
 //! byte that the wrap looks at.
 
-use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition};
+use super::encoder::{
+    drop_front, Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition,
+};
 use super::real::write_asn_text_double;
 use crate::utils::byte_search::{count_byte, find_last_byte};
 
@@ -26,7 +28,10 @@ const OCTET_WRAP: usize = 78;
 /// The ASN.1 text encoder, appending one document to `out`.
 pub struct AsnTextEncoder<'b> {
     out: &'b mut Vec<u8>,
-    /// Where the document starts in `out` (the start of NCBI's buffer, `m_Buffer`).
+    /// Where the document starts in `out`.
+    origin: usize,
+    /// Where the bytes held start in `out` (the start of NCBI's buffer, `m_Buffer`): `origin`,
+    /// or after the bytes handed on that `drop_held` keeps until it removes them (`drop_front`).
     start: usize,
     /// `COStreamBuffer::m_IndentLevel`.
     indent: usize,
@@ -54,6 +59,7 @@ impl<'b> AsnTextEncoder<'b> {
         let start = out.len();
         Self {
             out,
+            origin: start,
             start,
             indent: 0,
             line_length: 0,
@@ -419,7 +425,8 @@ impl Encoder for AsnTextEncoder<'_> {
     fn flush_to(&mut self, sink: &mut dyn std::io::Write, all: bool) -> std::io::Result<()> {
         if all {
             sink.write_all(&self.out[self.start..])?;
-            self.out.truncate(self.start);
+            self.out.truncate(self.origin);
+            self.start = self.origin;
             return Ok(());
         }
         let Some(last_eol) = find_last_byte(&self.out[self.start..], b'\n') else {
@@ -453,7 +460,7 @@ impl Encoder for AsnTextEncoder<'_> {
     }
 
     fn drop_held(&mut self, count: usize) {
-        self.out.drain(self.start..self.start + count);
+        drop_front(self.out, self.origin, &mut self.start, count);
         // `line` counts again from the bytes held (`encoder::Traced` adds those handed on).
         (self.lines_to, self.lines) = (self.start, 0);
     }

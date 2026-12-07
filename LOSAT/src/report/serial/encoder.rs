@@ -619,7 +619,8 @@ pub trait Encoder {
         None
     }
     /// Drops the first `count` bytes of `held`, which `Traced` has handed on (the bytes that
-    /// NCBI's buffer has written to its output). The default holds nothing.
+    /// NCBI's buffer has written to its output; the encoders drop them by an offset,
+    /// `drop_front`). The default holds nothing.
     fn drop_held(&mut self, count: usize) {
         let _ = count;
     }
@@ -661,6 +662,20 @@ pub trait Encoder {
     /// returns `ReplacedChar`s from its `take_replaced_chars`.
     fn take_replaced(&mut self) -> Vec<Replaced> {
         Vec::new()
+    }
+}
+
+/// `Encoder::drop_held` of the encoders: the first `count` bytes held, which start at `*start`
+/// in `out`, are dropped by moving `*start` past them. The bytes dropped (from `origin`, where
+/// the encoder's bytes held started before any was dropped) stay in `out` until they are more
+/// than the bytes held after them; then they are removed in one move of the bytes held, so
+/// that each hand-on of a large buffer does not move all that it holds (a drop of its front).
+pub(crate) fn drop_front(out: &mut Vec<u8>, origin: usize, start: &mut usize, count: usize) {
+    debug_assert!(origin <= *start && *start + count <= out.len());
+    *start += count;
+    if *start - origin > out.len() - *start {
+        out.drain(origin..*start);
+        *start = origin;
     }
 }
 
@@ -1412,7 +1427,16 @@ impl<E: Encoder, P> Traced<E, P> {
     /// stay in bounded memory.
     fn drop_handed(&mut self, done: usize) {
         if done > 0 {
+            // The encoder drops by an offset (`drop_front`): what it holds after is what a
+            // removal of the bytes handed on from the front of its buffer leaves.
+            #[cfg(debug_assertions)]
+            let kept = self.inner.held()[done..].to_vec();
             self.inner.drop_held(done);
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                self.inner.held() == kept.as_slice(),
+                "the bytes held after a drop of {done} differ from those after them before"
+            );
             self.flushed_lines = None;
         }
         if self.post.is_some() && self.next_piece.0 > 0 {

@@ -9,12 +9,16 @@
 //! (`m_EnforceWritingDefaults`), as the type writers do.
 
 use super::asn_text::itoa_i32;
-use super::encoder::{Encoder, SerialError};
+use super::encoder::{drop_front, Encoder, SerialError};
 use super::real::write_json_double;
 
 /// The JSON encoder, appending one document to `out`.
 pub struct JsonEncoder<'b> {
     out: &'b mut Vec<u8>,
+    /// The bytes at the front of `out` that `drop_held` dropped and keeps until it removes them
+    /// (`drop_front`): the bytes held start after these, and every offset in `out` below
+    /// (`start`, `drain_front`'s) counts from there.
+    dropped: usize,
     /// `COStreamBuffer::m_IndentLevel`.
     indent: usize,
     /// `CObjectOStreamJson::m_BlockStart`.
@@ -280,6 +284,7 @@ impl<'b> JsonEncoder<'b> {
             array_element: false,
             error: None,
             start: out.len(),
+            dropped: 0,
             drained: 0,
             fed_to: 0,
             fed_lines: 0,
@@ -331,7 +336,7 @@ impl<'b> JsonEncoder<'b> {
             .scan
             .take()
             .unwrap_or_else(|| Box::new(WrittenScan::new(!self.array_element)));
-        let held = &self.out[self.start..];
+        let held = &self.out[self.dropped + self.start..];
         let Some(from) = self.stack_from else {
             debug_assert_eq!(
                 self.drained, 0,
@@ -358,11 +363,11 @@ impl<'b> JsonEncoder<'b> {
         self.thrown = Some(Box::new(thrown));
     }
 
-    /// The first `count` bytes of `out` handed on: those of the document scanned (`scanning`),
-    /// and the document starting `count` bytes earlier in `out`.
+    /// The first `count` bytes held (`out` after `dropped`) handed on: those of the document
+    /// scanned (`scanning`), and the document starting `count` bytes earlier in them.
     fn pass(&mut self, count: usize) {
         if let Some(scan) = self.scan.as_mut() {
-            scan.feed(&self.out[self.start.min(count)..count]);
+            scan.feed(&self.out[self.dropped + self.start.min(count)..self.dropped + count]);
         }
         self.start = self.start.saturating_sub(count);
     }
@@ -377,7 +382,7 @@ impl<'b> JsonEncoder<'b> {
             self.scan.is_none(),
             "a drained document is never a scanning one (its handed-on bytes are not scanned)"
         );
-        let held = &self.out[self.start..];
+        let held = &self.out[self.dropped + self.start..];
         self.stack_head.clear();
         self.stack_head.extend_from_slice(held);
         self.stack_from = Some(self.drained + held.len());
@@ -393,16 +398,17 @@ impl<'b> JsonEncoder<'b> {
     /// line in the document up to there: a throw's line goes on from it, so that no byte is read
     /// again here.
     pub fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64) {
-        debug_assert!(count <= fed && fed <= self.out.len() - self.start);
+        debug_assert!(count <= fed && fed <= self.written() - self.start);
         debug_assert!(
             count == 0 || self.stack_from.is_some(),
             "a drained document keeps its stack's head (keep_stack_head)"
         );
         if self.stack_from.is_some() {
-            self.stack_from = Some(self.drained + self.out.len() - self.start);
+            self.stack_from = Some(self.drained + self.written() - self.start);
         }
         (self.fed_to, self.fed_lines) = (self.drained + fed, fed_lines);
-        self.out.drain(self.start..self.start + count);
+        let from = self.dropped + self.start;
+        self.out.drain(from..from + count);
         self.drained += count;
     }
 
@@ -410,12 +416,13 @@ impl<'b> JsonEncoder<'b> {
     /// `drain_front` drops and `keep_stack_head` keeps; `Encoder::held` holds the output's bytes
     /// before the document too, which `encoder::Traced` counts as foreign).
     pub fn document_held(&self) -> &[u8] {
-        &self.out[self.start..]
+        &self.out[self.dropped + self.start..]
     }
 
-    /// The length of the output written so far (`XmlEncoder::written`).
+    /// The length of the output written so far (`XmlEncoder::written`), less the bytes that
+    /// `drop_held` dropped.
     pub fn written(&self) -> usize {
-        self.out.len()
+        self.out.len() - self.dropped
     }
 
     /// `COStreamBuffer::PutEol` with its flag true (`asn_text::AsnTextEncoder::eol`).
@@ -528,7 +535,7 @@ impl Encoder for JsonEncoder<'_> {
 
     /// The document so far (`Traced` follows NCBI's buffer over it).
     fn held(&self) -> &[u8] {
-        self.out
+        &self.out[self.dropped..]
     }
 
     /// Each end of line of a call is at the indentation that the call leaves: `end_block` and
@@ -541,7 +548,7 @@ impl Encoder for JsonEncoder<'_> {
 
     fn drop_held(&mut self, count: usize) {
         self.pass(count);
-        self.out.drain(..count);
+        drop_front(self.out, 0, &mut self.dropped, count);
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:137-150
@@ -696,15 +703,16 @@ impl Encoder for JsonEncoder<'_> {
     }
 
     fn buffered(&self) -> usize {
-        self.out.len()
+        self.written()
     }
 
     /// The JSON stream never looks back at what it wrote: every byte is final, and all of them
     /// go (with what preceded the document in `out`).
     fn flush_to(&mut self, sink: &mut dyn std::io::Write, _all: bool) -> std::io::Result<()> {
-        sink.write_all(self.out)?;
-        self.pass(self.out.len());
+        sink.write_all(&self.out[self.dropped..])?;
+        self.pass(self.written());
         self.out.clear();
+        self.dropped = 0;
         Ok(())
     }
 

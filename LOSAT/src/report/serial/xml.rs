@@ -38,7 +38,7 @@
 //! own line only when the last thing written was a closing tag (`m_EndTag`): a primitive
 //! member is one line, `<T_m>value</T_m>`.
 
-use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
+use super::encoder::{drop_front, Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
 use super::real::write_xml_double;
 use crate::ncbi_exception::NcbiException;
 use crate::ncbi_str::utf8::{decode_to_ascii, Utf8Error};
@@ -105,7 +105,10 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     std_xml: bool,
     /// The root tag still to write has the namespace attributes (a 14 side file).
     root_attributes: bool,
-    /// Where this document starts in `out` (what `flush_to` hands over starts here).
+    /// Where this document starts in `out`.
+    origin: usize,
+    /// Where the bytes held start in `out` (what `flush_to` hands over starts here): `origin`, or
+    /// after the bytes handed on that `drop_held` keeps until it removes them (`drop_front`).
     start: usize,
     /// Outside the object mode: the bytes of the document that `drain_front` dropped from the
     /// front of `out`. Every offset that the encoder gives (`XmlPost::at`, `XmlThrow::at`) and
@@ -287,9 +290,10 @@ impl<'b> XmlEncoder<'b, false> {
         self.out.extend_from_slice(bytes);
     }
 
-    /// The length of the output written so far, where the next `raw` bytes start.
+    /// The length of the output written so far, where the next `raw` bytes start (less the
+    /// bytes that `drop_held` dropped).
     pub fn written(&self) -> usize {
-        self.out.len()
+        self.out.len() - (self.start - self.origin)
     }
 
     /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`): a
@@ -335,6 +339,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         debug_assert_eq!(OBJECT, piece == Piece::NcbiObject);
         let start = out.len();
         Self {
+            origin: start,
             start,
             drained: 0,
             out,
@@ -1232,6 +1237,11 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
             // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
             (self.lines_to, self.lines) = (self.start, 0);
         }
+        if all && self.start > self.origin {
+            // The bytes handed on that `drop_held` kept (`drop_front`) go with the last.
+            self.out.truncate(self.origin);
+            (self.start, self.lines_to, self.lines) = (self.origin, self.origin, 0);
+        }
         Ok(())
     }
 
@@ -1240,7 +1250,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     }
 
     fn drop_held(&mut self, count: usize) {
-        self.out.drain(self.start..self.start + count);
+        drop_front(self.out, self.origin, &mut self.start, count);
         // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
         (self.lines_to, self.lines) = (self.start, 0);
     }

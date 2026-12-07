@@ -14,7 +14,9 @@
 use super::asn_ber_reader::{
     REAL_DECIMAL, REAL_MINUS_INFINITY, REAL_NOT_A_NUMBER, REAL_PLUS_INFINITY,
 };
-use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition};
+use super::encoder::{
+    drop_front, Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition,
+};
 use super::real::double_to_string_posix;
 
 /// `DBL_DIG`: the precision of `WriteDouble` (`WriteDouble2` of `data` with `DBL_DIG`).
@@ -96,6 +98,9 @@ pub(crate) fn write_int8_value(out: &mut Vec<u8>, value: i64) {
 /// The ASN.1 binary encoder, appending one document to `out`.
 pub struct AsnBinaryEncoder<'b> {
     out: &'b mut Vec<u8>,
+    /// The bytes at the front of `out` that `drop_held` dropped and keeps until it removes them
+    /// (`drop_front`): the bytes held, and every offset in them, start after these.
+    dropped: usize,
     error: Option<SerialError>,
     /// The bytes that `visible_str_replacing` replaced (`replace`).
     replaced: Vec<Replaced>,
@@ -106,6 +111,7 @@ impl<'b> AsnBinaryEncoder<'b> {
     pub fn new(out: &'b mut Vec<u8>) -> Self {
         Self {
             out,
+            dropped: 0,
             error: None,
             replaced: Vec::new(),
         }
@@ -118,9 +124,9 @@ impl<'b> AsnBinaryEncoder<'b> {
     fn replace(&mut self, byte: u8) {
         self.replaced.push(Replaced {
             byte,
-            position: StreamPosition::Byte(self.out.len() as u64),
+            position: StreamPosition::Byte((self.out.len() - self.dropped) as u64),
             with_string: true,
-            at: self.out.len(),
+            at: self.out.len() - self.dropped,
         });
     }
 
@@ -333,12 +339,13 @@ impl Encoder for AsnBinaryEncoder<'_> {
     }
 
     fn buffered(&self) -> usize {
-        self.out.len()
+        self.out.len() - self.dropped
     }
 
     fn flush_to(&mut self, sink: &mut dyn std::io::Write, _all: bool) -> std::io::Result<()> {
-        sink.write_all(self.out)?;
+        sink.write_all(&self.out[self.dropped..])?;
         self.out.clear();
+        self.dropped = 0;
         Ok(())
     }
 
@@ -373,11 +380,11 @@ impl Encoder for AsnBinaryEncoder<'_> {
 
     /// The whole buffer (`flush_to` hands it all on, with what preceded the document).
     fn held(&self) -> &[u8] {
-        self.out
+        &self.out[self.dropped..]
     }
 
     fn drop_held(&mut self, count: usize) {
-        self.out.drain(..count);
+        drop_front(self.out, 0, &mut self.dropped, count);
     }
 
     /// As `AsnTextEncoder::null_element`.
@@ -389,7 +396,7 @@ impl Encoder for AsnBinaryEncoder<'_> {
 
     /// `byte N`: the offset in the bytes held (`encoder::Traced` adds those handed on).
     fn position(&mut self) -> Option<StreamPosition> {
-        Some(StreamPosition::Byte(self.out.len() as u64))
+        Some(StreamPosition::Byte((self.out.len() - self.dropped) as u64))
     }
 
     fn error(&self) -> Option<SerialError> {

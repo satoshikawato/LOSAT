@@ -480,3 +480,38 @@ value of another kind ends the run with exit status 3 and NCBI's invalid choice 
   `defline_int_before_descr_null.asn` with the `NULL` before the `CFastaReader` object, and without the `source`
   (rpsbproc's search for a taxon id reaches the `NULL` before the `DefLine`). NCBI stops on the `NULL` with a NULL
   pointer stack trace (refused by LOSAT).
+
+## A Dense-seg without ids, and a score of the other value type
+
+rpsbproc asks each alignment that it reads for its query's id (`CSeq_align::GetSeq_id(0)`); a Dense-seg without ids
+ends the run with exit status 3 and NCBI's `CSeqalignException` (`CDense_seg::GetSeq_id()`). It reads the scores of a
+hit that it keeps in list order, `score` and `num_ident` as integers and `e_value` and `bit_score` as reals: the first
+of them whose value is of the other kind (`real` or `int`) ends the run with exit status 3 and NCBI's invalid choice
+selection (`CScore::C_Value::GetInt()` or `GetReal()`, naming the kind). The rows below are `arch/one.asn` edited
+(`nt_e_value_int.asn.gz`: `arch/nt63.asn.gz`), with NCBI's 0.5.1 bytes:
+
+- `denseg_no_ids.asn`: the alignment's `ids` is empty.
+- `denseg_no_ids_second_align.asn` and `denseg_no_ids_before_score_type.asn`: the alignment without ids comes after
+  one of the same query, which has right scores or a `score` of kind `real`: rpsbproc reads every alignment of the
+  query for its id before it reads any scores, so the ids end the run.
+- `denseg_no_ids_unreached.asn`: the alignment without ids comes after one of another query (`Query_2`), where
+  rpsbproc stops reading the query's alignments: it is never read (exit status 0).
+- `denseg_no_ids_query_without_ids.asn`: the query has no ids either: the alignment's ids end the run first.
+- `score_real.asn`, `num_ident_real.asn`, `e_value_int.asn` and `bit_score_int.asn`: one score of the other kind.
+  `nt_e_value_int.asn.gz`: a nucleotide query's first alignment (a Std-seg) has an `e_value` of kind `int`.
+- `score_types_num_ident_first.asn`: a `num_ident` of kind `real` before an `e_value` of kind `int`: the first one in
+  the list ends the run.
+- `score_real_then_int.asn` and `score_int_then_real.asn`: `score` twice, of the other kind first and then of the
+  right kind, and the reverse: either one ends the run.
+- `score_type_unread_name.asn`: a score of a name rpsbproc does not read (`blast_score`) of the other kind: the query
+  is processed (exit status 0).
+- `score_type_pssm_id_0.asn`: a `score` of kind `real` on a hit whose PSSM-ID is 0: rpsbproc drops the hit without
+  reading its scores (exit status 0).
+- `score_type_hit_local.asn`: a `score` of kind `real` on a hit whose id is `local`: the id's error
+  (`CSeq_id::GetGeneral()`) ends the run before the scores are read.
+- `refuse_denseg_one_id.asn` and `refuse_score_null_before_type.asn` (`refused/`): a Dense-seg whose `ids` has only
+  the query's id (rpsbproc reads past it), and a `NULL` `Score` before a `score` of kind `real`. NCBI stops with a NULL
+  pointer stack trace (refused by LOSAT).
+- `refuse_score_type_before_null.asn` (`refused/`): a `score` of kind `real` before a `NULL` `Score`. NCBI ends the
+  run with its invalid choice selection; LOSAT's reader keeps whether a score list has a `NULL` element but not its
+  place, so it refuses a list with one.

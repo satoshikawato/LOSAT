@@ -384,6 +384,7 @@ export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
 export LOSAT_X_BNRANKONCE=1
 export LOSAT_X_BNSEEDLISTS=1
+export LOSAT_X_BNSORTINPLACE=1
 export LOSAT_X_BNSTORE=1
 export LOSAT_X_BNSTREAM=1
 export LOSAT_X_BNTABPAR=1
@@ -1759,7 +1760,8 @@ Rebuilding less:
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
   `x_blastna`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
-  scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`). Such a buffer gets a capacity above glibc's
+  scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`; only with `LOSAT_X_BNSORTINPLACE=0`: by
+  default the hits are sorted in place, with no scratch). Such a buffer gets a capacity above glibc's
   largest dynamic mmap threshold (32 MiB and one page) once it needs 1 MiB, so glibc maps it; its pages beyond its
   length are not resident until they are touched. Without it glibc raises its threshold to the size of each mapped
   block that is freed, so after a few frees the chromosome-sized buffers of the worker threads come from their arenas,
@@ -1769,13 +1771,13 @@ Rebuilding less:
   that are done after every subject go to pools shared by all threads (`utils/x_mapped.rs` `XPool`), from which the
   next buffer that must grow past 1 MiB is taken with its pages resident: the database's blocks, sequences and BLASTNA
   letters to `X_BYTES` (idle bound `LOSAT_X_POOLIDLE`, below), the sort's scratch to `X_SORT` (`run.rs`, idle bound
-  `LOSAT_X_SORTIDLE`, below). The hits are mapped but not pooled: a thread keeps its scratch, and with it its hit
-  buffer, from one subject to the next (as NCBI keeps its `init_hitlist`), so idle hit buffers in a pool only added to
-  those in use (Sakai x EDL933 `-subject` blastn at 4 threads: max RSS 298-327 MiB with a pool of 64 MiB, 245-264
-  without, 238-261 with the switch off). The sort is a stable merge sort with the same comparator (runs of 64 KiB
-  sorted with `sort_by`, merged pairwise into the scratch and back, the left run first among equal elements), so the
-  order is that of `sort_by`; its scratch is as long as the hits (a half-size scratch, the left run copied out before
-  each merge, held no less at the peak).
+  `LOSAT_X_SORTIDLE`, below; only with `LOSAT_X_BNSORTINPLACE=0`). The hits are mapped but not pooled: a thread keeps
+  its scratch, and with it its hit buffer, from one subject to the next (as NCBI keeps its `init_hitlist`), so idle
+  hit buffers in a pool only added to those in use (Sakai x EDL933 `-subject` blastn at 4 threads: max RSS 298-327 MiB
+  with a pool of 64 MiB, 245-264 without, 238-261 with the switch off). The sort with `LOSAT_X_BNSORTINPLACE=0` is a
+  stable merge sort with the same comparator (runs of 64 KiB sorted with `sort_by`, merged pairwise into the scratch
+  and back, the left run first among equal elements), so the order is that of `sort_by`; its scratch is as long as the
+  hits (a half-size scratch, the left run copied out before each merge, held no less at the peak).
   The preliminary stage's blocks below 1 MiB (the usual block: at most 1 MiB at one thread, 256 KiB with
   `LOSAT_X_BNDBSMALL` at more) are read, with every allocator, into one buffer per worker (the one-thread loop, the
   rounds' `map_init`, the window of `LOSAT_X_BNDBSTREAM`) that the worker keeps from one block to the next
@@ -1829,7 +1831,9 @@ Rebuilding less:
   at 16 threads (above): max RSS 273 MiB with 0, 317-331 with 64, 346-367 with 256; with 0 every reuse faults again
   (x1.04 wall).
 - `LOSAT_X_SORTIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
-  first takes a scratch back) the same bound for `X_SORT`, the scratch of the ungapped hits' sort, 0 to 65,536. Unset
+  first takes a scratch back) the same bound for `X_SORT`, the scratch of the ungapped hits' sort (only with
+  `LOSAT_X_BNSORTINPLACE=0`: by default the hits are sorted in place, with no scratch, and this bound has no effect),
+  0 to 65,536. Unset
   or any other value gives 16 (one scratch of the largest hit lists measured: 11.4 MiB, Sakai x EDL933 blastn),
   without a message. The output does not depend on it. Sakai x EDL933 blastn at 4 threads (above), per-pair against
   16: 8 x1.009 (6 of 8 pairs slower; the scratches of 9.6-11.4 MiB are mapped again at every sort), 0 x1.009-1.027,
@@ -1837,6 +1841,33 @@ Rebuilding less:
   when a query batch's preliminary stage ends (`x_clear_idle` next to the lookup drop, `run.rs`), so the bound holds
   only while preliminary stages run; the first large sort of the next batch maps one again. Two searches of one process
   at once (pylosat threads) share the pool: one search's clear frees the other's idle scratch (time only).
+- `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
+  (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
+  place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the
+  `-ungapped` list and each query's list of `LOSAT_X_QGROUPPAR`. Each hit (`UngappedHit`, 32 bytes, its layout not
+  switched) holds NCBI's score, `s_start`, `length` and concatenated-query `q_start` as two integer keys in
+  `score_compare_match`'s order (`k1`, `k2`) and its place in the list (`ordinal`), set in the order the seed stage
+  saved the hits just before the sort (before the grouping by query of `LOSAT_X_QGROUPPAR`); `sort_unstable` on
+  `(k1, k2, ordinal)` then gives the one order of that total order, which is the order of NCBI's stable sort (glibc
+  2.39's qsort) with the comparator. With `=0` the same hits are sorted by the stable sort with the comparator, its
+  scratch as long as the list from `X_SORT` (`LOSAT_X_BNMAPPED`; `sort_by` for the query groups), as before. The
+  scratch of that sort and the 44-byte hits it replaced held 88 bytes per hit at the sort, 32 now; at 16 threads a
+  `-db` subject over 5 Mbp runs up to 16 of its chunks at once, each with its list and its sort. No rule: it acts on
+  every sort, so it records no `LOSAT_X_REACH` side; with `LOSAT_X_STATS` the line
+  `[X_STATS] BNSORTINPLACE sorts=<lists> hits=<hits>` at exit counts the lists sorted in place (none with `=0`, no
+  line then). Tests: lib tests in `run_tests.rs` (the in-place sort against `=0`'s stable sorts on random lists with
+  forced ties, the 32-byte hit's values against the 44-byte hit's and its keys against the comparator, the grouping by
+  query, no scratch taken from a pool); `tests/blastn_sort_in_place.rs` compares reports with `=0` (megablast
+  `-word_size 11` against a `-db` of a 5.5 Mbp genome in two chunks, at 1 and 4 threads, gapped and `-ungapped`, and
+  per-query groups at 4 threads) and reads the `[X_STATS]` line. Evidence (ws node 1 timed, 16 cores, 2026-12-06/07,
+  medians, against the dev the branch had merged and `=0` in the head's binary; reports equal across arms and NCBI
+  2.17.0 on every row): megablast `-word_size 11` of BlobToolKit's badger (Meles meles) contig subset against the
+  mMelMel3.1 genome `-db` at 16 threads max RSS 0.71x dev (NCBI 729,700 KiB: still 1.59x NCBI, dev 2.25x), wall 0.96x;
+  at 8 threads 0.75x (1.26x NCBI), wall 0.96x; at 1 thread 0.74x (0.71x NCBI), wall 0.97x (n = 3); `-word_size 7` at
+  16 threads 0.78x, wall 0.89x (n = 2 dev, 1 head; NCBI over 3,600 s); `-word_size 16` 0.98x, wall 0.99x, instructions
+  0.99x; a pyani pair at 1 thread 0.95x, wall 0.99x, instructions 0.99x; Sakai against EDL933 `-subject` and the `r16`
+  row within 0.2 % of dev in max RSS and instructions, wall 1.00x (n = 5; `=0` against dev spreads 0.7 % in RSS and
+  0.4 % in instructions on these rows).
 - `LOSAT_X_BNTBRANGE=1` (BLASTN `-db`, every task, memory and time; in the strict set from the pull request that added
   it (perf/bn-tb-range, evidence at the end of this entry): on unless it is `0`)
   the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes a sequence of
@@ -6059,33 +6090,78 @@ Scheduling (each value computed by one thread with the original function; order 
   forbidden range changes only its own rows and, through the columns, the rows after them until the columns come
   back to what they were. In a window of more than one HSP (the loop's own test of whether a round can follow,
   `redo_alignment.c` 1517 and 1529; a window of one HSP makes one round and keeps the scan of every row, which
-  records nothing) the scan keeps, on the thread's scratch, the best cell of every segment of rows between
-  checkpoints and the columns after every `ceil(rows / (7 + ceil(16384 / columns)))`-th row (at most
-  `6 + ceil(16384/columns)` checkpoints), each column coded exactly in 4 bytes (S minus the S before it, S minus C;
-  a column whose values do not fit is kept whole); a scan after the window's first starts at the checkpoint before
-  the first row a range pushed since the last scan holds, stops at the first checkpoint after the last such row
-  whose columns equal the recorded ones, and combines the segment bests in row order with strict `>` from 0 (NCBI's
-  test, `smith_waterman.c` 326-330). A cell reads only up, left and up-left, so the rows before the first changed
-  row and the rows after equal columns keep their values: every score, end and report stays the same (unit tests
-  `the_incremental_scan_equals_the_full_scan_in_every_round` (random windows, several rounds of the loop's pushes,
-  overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and columns, a few of up
-  to 1,500 rows and 4,000 columns, and windows whose costs keep a column of every checkpoint whole; against the
-  scan of every row and, on small windows, NCBI's whole-matrix recurrence; fewer rows computed after the first
-  rounds), `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP among
-  them), `checkpoint_rows_bounds_the_record` (the checkpoints and bytes of every window up to 2,000 rows, titin's
-  length) and `a_coded_checkpoint_round_trips_and_compares_exactly` (the 4-byte coding and the comparison with the
-  recorded columns, values at and past the coding's reach, `i32`'s wrap); `tests/redo_sw_inc.rs`: the default
-  report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a blastp, a blastx and an rpsblast `-use_sw_tback`
-  case, and the `[X_STATS] SWINC scans=N rows=R full_rows=F` line shows fewer rows computed by default and every
-  row with `=0`). Memory per thread, kept for its next windows (each buffer only grows and keeps its own largest
-  size, which may come from different windows): coded columns below `28 * C + 65,536` bytes, C the columns of the
-  thread's widest window; segment bests 12 bytes per segment, at most `7 + ceil(16384 / columns)` segments per
-  window (at most 196,692 bytes, for 1-column windows; under 7 KB for windows of 30 columns or more); one list
-  header of 24 bytes per checkpoint (at most 393,360 bytes; under 14 KB for 30 columns or more); 8 bytes per column
-  kept whole, whose capacity the thread keeps from earlier windows where columns did not fit (columns fit in 4
-  bytes unless scores and gap costs are far beyond NCBI's accepted ones). So: below `28 * C + 65,536` bytes plus
-  about 20 KB for windows of 30 columns or more, and under 0.6 MB more in any case; titin x titin (34,350 x
-  34,350): 961,896 bytes (0.96 MB). Time and max RSS against dev (ws node 1, 16 cores, 8 rounds per cell,
+  records nothing) the scan keeps, on the thread's scratch, a record in tiles (`tile_shape`): of the first form
+  (one strip, segments of u rows, u = `ceil(rows / (7 + ceil(16384 / columns)))`) and the tilings of k strips of
+  nearly equal width (the last narrower by the rounding), k from `ceil(columns / max(16384, 12 * rows))` to
+  `ceil(columns / 16384)`, each with segments of `min(rows, u * k)` rows (at least as many tiles as the first
+  form's segments, each about as large), the one whose words and tile bests take the fewest bytes; a window of at
+  most 16,384 columns or of 1 row is the first form, and no window takes more bytes than the first form; for each tile its
+  best cell, for each segment but the last the columns after it (a checkpoint), each column coded exactly in 4 bytes from the column
+  before it in its strip (S minus the S before it, S minus C; a strip's first column from 0 in the first strip and from its own
+  score, kept in a word, in the others; a column whose values do not fit is kept whole), and for each
+  boundary between strips a cut, what every row carries across it (the gap along the row, the score without it and
+  the score of the row before at the strip's last column, 12 bytes a row). A cell reads only up, left and up-left,
+  so a tile's cells depend only on its rows, the checkpoint above it and the cut on its left: a scan after the
+  window's first visits the tiles from the segment of the first row and the strip of the first column that a range
+  pushed since the last scan holds (`ForbiddenRanges::changed`, a rectangle), computes a tile that meets the
+  rectangle or whose top edge or left cut this scan changed, keeps every other tile's record, and combines the tile
+  bests by score and then the first cell in row order (NCBI's strict `>` from 0, `smith_waterman.c` 326-330: the
+  cell of the largest score with the smallest query and then subject position). Every score, end and report stays
+  the same (unit tests `the_incremental_scan_equals_the_full_scan_in_every_round` (random windows, several rounds of
+  the loop's pushes, overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and
+  columns, a few of up to 1,500 rows and 4,000 columns, windows whose costs keep a column of every checkpoint whole,
+  and every other window in tiles the test forces, strips of 1 column up; against the scan of every row and, on
+  small windows, NCBI's whole-matrix recurrence; the same tile bests, checkpoints and cuts as the record of every
+  tile; fewer cells computed after the first rounds), `a_wide_window_scans_its_changed_tiles_only` (40 x 70,000 on
+  the law, 2 segments by 5 strips, 12 rounds), `ties_across_strips_keep_the_first_cell_of_the_window`,
+  `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP among them),
+  `the_tile_law_bounds_the_record` (the tiles and bytes of every window up to 2,000 rows, titin's length, 1.2 M
+  columns, against the first form's bytes), `a_thread_keeps_no_more_than_the_first_form_over_its_windows` (one
+  record through sequences of windows, against the first form's buffers each at its largest),
+  `a_thread_of_one_strip_windows_keeps_the_first_forms_buffers` (threads of windows of one strip, a tblastn's and a
+  blastp's among them: the first form's buffers, lengths and capacities, after every window),
+  `a_thread_keeps_the_first_forms_capacities_of_words_lists_and_tile_bests` (threads of windows of several strips
+  and of one: the first form's capacities of the coded columns, lists and segment bests after every window, 400 x
+  1,201,040 among them), `a_coded_checkpoint_round_trips_and_compares_exactly` (the
+  4-byte coding, in strips too, and the comparison with the recorded columns, values at and past the coding's
+  reach, `i32`'s wrap) and `a_strips_first_column_is_kept_whole_only_where_the_first_form_kept_it` (strips of 1 to
+  6,000 columns whose first columns score above 32,767: the columns kept whole are the first form's);
+  `tests/redo_sw_inc.rs`: the default report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a blastp, a
+  blastx and an rpsblast `-use_sw_tback` case, and the `[X_STATS] SWINC scans=N cells=C full_cells=F` line shows
+  fewer cells computed by default and every cell with `=0`). Memory per thread, kept for its next windows (the
+  buffers only grow): the tile bests, as many as the first form's segments, have a buffer of their own, as the first
+  form's segment bests had; the coded columns, the cuts, for each strip past the first a word for the top edge of its
+  next tile (the scan's state, strip 0's outside the buffers) and one for its first column's score at each
+  checkpoint, and the tile bests past the first form's segments (12 bytes each) share one buffer of 4-byte words, so
+  the thread uses the words of its largest window, never more than the first form's coded columns (a tiling has at
+  least as many tiles as the first form's segments), which stay below `28 * C + 65,536` bytes (C columns; up to 28
+  bytes per subject letter); list headers of 24 bytes, one per strip of a checkpoint, never more than the first
+  form's one per checkpoint (at most 393,360 bytes; under 14 KB for 30 columns or more). Before the words and the
+  lists grow, the record reserves the first form's coded columns and lists (`ScanRecord::resize_tiles`; a `Vec` grows
+  from its capacity and the length asked alone), and the tile bests' buffer grows to the first form's segments, so
+  after every window of a thread the three take exactly the first form's capacities, through the same allocations in
+  the same order, and a window of several strips writes only part of them. Without the reserve, a tiled window left
+  the words shorter than the first form's coded columns and a later window could double them past those (a
+  5,000-letter query against 16,385 letters, then 7,250: 513,248 bytes where the first form kept 458,780); with a
+  tile best for every tile in their own buffer, 400 x 1,201,040 kept 74 tile bests where the first form keeps 8
+  segment bests. A window of one strip (every window of at most 16,384 columns or of 1 row, and others where
+  `tile_shape` takes the first form) sizes and writes exactly the first form's buffers. Besides, 8 bytes per column
+  kept whole, at least 32 a list, whose capacity the thread keeps from earlier windows where columns did not fit:
+  each column is coded from the one before it in its strip, as in the first form, and a strip's first column from
+  its own score, so a checkpoint's columns kept whole are among the first form's, which keeps columns whole only
+  where scores and gap costs are far beyond NCBI's accepted ones. A query of at most 1,364 letters against a subject
+  of more than 114,688 writes under 1 byte per subject letter (one segment, no checkpoint). In use, with their list
+  headers: titin x titin (34,350 x 34,350), 4 segments by 2 strips, 824,656 bytes (first form 962,064); a
+  400-letter query against a 1,201,040-letter subject, one segment by 74 strips, 351,580 bytes (the first form kept 7
+  checkpoints of every column there, 33.6 MB, 28 bytes per subject letter); one thread through a titin-length query
+  against subjects of 25,000 and 26,000 letters, 724,480 bytes (first form 728,264; both allocate 1,400,264 bytes;
+  with the coded columns, cuts and tile bests in buffers of their own, 1,112,464; with the tile bests among the
+  words, 724,464 and a byte per strip), 2026-12-06. Every tile best in the words had made a
+  tblastn window of 190 x 380 grow that buffer to 143,656 bytes where the first form grew its coded columns to
+  142,504 beside 576 bytes of segment bests (one more heap page kept per thread on that run); the tile bests past
+  the first form's segments fit in the room of its coded columns.
+  The first form (rows only, 961,896 bytes for titin x titin) against the dev before it (ws node 1, 16 cores, 8
+  rounds per cell,
   every report NCBI's bytes, 2026-12-01): blastx of a 200 kb query against a protein database x0.123-0.127
   at 4, 8 and 16 threads (`BATCH_SIZE=40000`) and x0.122 (default batch, 16 threads), of a 9 kb query x0.131
   (4 threads); rpsblast x0.20-0.33; tblastn x0.28-0.42; blastp of one 6,729 x 6,157 window of 7 HSPs x0.49, of

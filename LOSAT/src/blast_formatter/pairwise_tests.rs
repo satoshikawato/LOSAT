@@ -430,3 +430,47 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
     let (_, title, _) = subject.description_line(true);
     assert_eq!(title.text, b"first");
 }
+
+// The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
+// queries' order): a query that has some reads its own, every other query none.
+#[test]
+fn the_writer_reads_the_other_rows_kept_for_its_query() {
+    let other_rows: OtherRows = vec![
+        (1, vec![(SeqKey::Query, true)]),
+        (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
+    ];
+    for q in [0, 2, 3, 5, 9] {
+        assert!(other_rows_of(&other_rows, q).is_empty(), "query {q}");
+    }
+    assert_eq!(other_rows_of(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(
+        other_rows_of(&other_rows, 4),
+        &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
+    );
+    assert!(other_rows_of(&Vec::new(), 0).is_empty());
+}
+
+/// The query rows of the other molecule than the subjects' that the pre-pass keeps for a query
+/// (`validate_object_hits`) reach its section's writer (`other_rows_of`): the query-anchored
+/// report of a BLASTP archive whose Seq-align's query id names a nucleotide query sequence, and of
+/// a BLASTN archive whose names a protein one, gives NCBI's bytes (the rows `l2q_bpng2_1` and
+/// `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with LOSAT's version statement; NCBI BLAST+
+/// 2.17.0, line RG-F3 item L2Q).
+#[test]
+fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
+    let rows = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
+    for (archive, row) in [("l2q_bpng2", "l2q_bpng2_1"), ("l2q_bnpg1", "l2q_bnpg1_1")] {
+        let bytes = std::fs::read(format!("{rows}/in/{archive}.asn")).unwrap();
+        let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", "1"]
+            .iter()
+            .map(Into::into)
+            .collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut &bytes[..], &mut out, &mut err);
+        assert_eq!((status, err.as_slice()), (0, &b""[..]), "{row}");
+        // NCBI's bytes with LOSAT's version statement (`crate::wording`).
+        let ncbi = std::fs::read(format!("{rows}/ncbi/{row}.out")).unwrap();
+        let ncbi = crate::wording::losat_output_bytes(&ncbi);
+        assert!(out == *ncbi, "{row}:\n{}", String::from_utf8_lossy(&out));
+    }
+}

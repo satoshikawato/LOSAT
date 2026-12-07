@@ -612,9 +612,35 @@ fn found_in(held: impl IntoIterator<Item = Held>) -> Option<Finds> {
     found.map(Finds::One)
 }
 
-/// What a [`ScopeIndex`] holds of the own keys of an id (`defline_set::scope_keys`: at most one
-/// key, room for two), in the keys' order ([`ScopeIndex::own_held`]): read by `first_holding`,
-/// `finds` and `finds_first_added` without a key made or looked up twice.
+/// The own keys of an id (`defline_set::scope_keys`: at most one key, room for two), made once
+/// for each lookup and add of the id that a caller asks ([`ScopeIndex::finds_own`],
+/// [`ScopeIndex::finds_first_added_own`], [`ScopeIndex::add_keys`]).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OwnKeys {
+    keys: [u64; 2],
+    len: u8,
+}
+
+impl OwnKeys {
+    /// The own keys of `id`.
+    pub(crate) fn of(id: &ParsedSeqId) -> Self {
+        let mut own = OwnKeys::default();
+        scope_keys_with(id, |key| {
+            own.keys[usize::from(own.len)] = key;
+            own.len += 1;
+        });
+        own
+    }
+
+    /// The keys, in their order.
+    pub(crate) fn keys(&self) -> &[u64] {
+        &self.keys[..usize::from(self.len)]
+    }
+}
+
+/// What a [`ScopeIndex`] holds of the own keys of an id ([`OwnKeys`]), in the keys' order
+/// ([`ScopeIndex::own_held`]): read by `first_holding`, `finds` and `finds_first_added` without a
+/// key made or looked up twice.
 #[derive(Clone, Copy)]
 struct OwnHeld {
     held: [Held; 2],
@@ -753,31 +779,24 @@ impl ScopeIndex {
         found_in(keys.iter().filter_map(|&key| self.get(key)))
     }
 
-    /// What the data source holds of the own keys of `id` (`defline_set::scope_keys`), each key
-    /// made and looked up once.
-    fn own_held(&self, id: &ParsedSeqId) -> OwnHeld {
-        let mut own = OwnHeld {
+    /// What the data source holds of the own keys `own` of an id, each key looked up once.
+    fn own_held(&self, own: &OwnKeys) -> OwnHeld {
+        let mut held = OwnHeld {
             held: [0; 2],
             len: 0,
         };
-        scope_keys_with(id, |key| {
-            if let Some(held) = self.get(key) {
-                own.held[own.len] = held;
-                own.len += 1;
+        for &key in own.keys() {
+            if let Some(each) = self.get(key) {
+                held.held[held.len] = each;
+                held.len += 1;
             }
-        });
-        own
+        }
+        held
     }
 
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the id `id`.
     pub(crate) fn add(&mut self, item: usize, id: &ParsedSeqId) {
-        let mut own = [0u64; 2];
-        let mut own_len = 0;
-        scope_keys_with(id, |key| {
-            own[own_len] = key;
-            own_len += 1;
-        });
-        self.add_keys(item, &own[..own_len], id);
+        self.add_keys(item, OwnKeys::of(id).keys(), id);
     }
 
     /// `add` of an id whose own keys (`defline_set::scope_keys`) the caller made: `own`.
@@ -830,7 +849,7 @@ impl ScopeIndex {
     /// of its own keys' first Bioseqs, as `blast_formatter`'s record of the loaded database
     /// sequences takes the first load of an id that one resolved (`x_IsBetter`).
     pub(crate) fn first_holding(&self, id: &ParsedSeqId) -> Option<usize> {
-        self.own_held(id).first()
+        self.own_held(&OwnKeys::of(id)).first()
     }
 
     /// What NCBI's scope finds for `id` in this data source: a Bioseq with an id that the scope
@@ -843,7 +862,17 @@ impl ScopeIndex {
 
     /// `finds` of a lookup whose handles' unpacked accessions are `blockers` (`weak_keys_with`).
     pub(crate) fn finds_with(&self, id: &ParsedSeqId, blockers: NameBlockers<'_>) -> Option<Finds> {
-        self.own_held(id)
+        self.finds_own(&OwnKeys::of(id), id, blockers)
+    }
+
+    /// `finds_with` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of `id`).
+    pub(crate) fn finds_own(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
+        self.own_held(own)
             .found()
             .or_else(|| self.found_weakly(id, blockers))
     }
@@ -856,32 +885,43 @@ impl ScopeIndex {
         self.found(&weak)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-247, 1390-1468, 2642-2664
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1114, 1141-1153
-    /// `finds` in a data source of Bioseqs added one by one (`CScope::AddBioseq`: the request's
-    /// query Bioseqs), as far as the keys tell it. Each added Bioseq is a static TSE whose blob
-    /// version is below the one before (`AddStaticTSE`), so of the Bioseqs that hold an id's own
-    /// handle `x_FindBestTSE` keeps the first added (`GetBestTSEs`, `IsBetter`), with no conflict.
-    /// The own key of an id is its handle (`defline_set::scope_keys`) but for an id whose key
-    /// also holds the ids of other handles: a text id with an accession (the accession with its
-    /// version: with a name or without, another release, `gb|` and `emb|` of an accession that
-    /// does not pack), a local or general tag of a number (`id 123` and `str "123"`) and a patent
-    /// (its `number` and its `app-number`). There one Bioseq of the key, with no other that a text
-    /// id's weak keys find, is the one NCBI finds by the handle or weakly, but for a patent, a
-    /// general tag below 0 or a tag string of a number outside int, whose forms NCBI does not
-    /// link (`other_form`); `Several` there and where the keys hold more, which
-    /// [`AddedHandles::finds`] tells apart by the Bioseqs' ids (the one that holds the id's own
-    /// handle, or none).
-    /// The weak finds take the trees that `blockers`, the handles' unpacked accessions at the
-    /// lookup, leave open (`weak_keys_with`).
+    /// [`ScopeIndex::finds_first_added_own`] with the own keys of `id` made here.
+    #[cfg(test)]
     pub(crate) fn finds_first_added(
         &self,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
-        // The id's own keys, made and looked up once: their first Bioseq (`first_holding`) and
-        // what they find (`finds`).
-        let own = self.own_held(id);
+        self.finds_first_added_own(&OwnKeys::of(id), id, blockers)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-247, 1390-1468, 2642-2664
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1114, 1141-1153
+    /// `finds` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of `id`), in a data
+    /// source of Bioseqs added one by one (`CScope::AddBioseq`: the request's query Bioseqs), as
+    /// far as the keys tell it. Each added Bioseq is a static TSE whose blob version is below the
+    /// one before (`AddStaticTSE`), so of the Bioseqs that hold an id's own handle `x_FindBestTSE`
+    /// keeps the first added (`GetBestTSEs`, `IsBetter`), with no conflict. The own key of an id is
+    /// its handle (`defline_set::scope_keys`) but for an id whose key also holds the ids of other
+    /// handles: a text id with an accession (the accession with its version: with a name or
+    /// without, another release, `gb|` and `emb|` of an accession that does not pack), a local or
+    /// general tag of a number (`id 123` and `str "123"`) and a patent (its `number` and its
+    /// `app-number`). There one Bioseq of the key, with no other that a text id's weak keys find,
+    /// is the one NCBI finds by the handle or weakly, but for a patent, a general tag below 0 or a
+    /// tag string of a number outside int, whose forms NCBI does not link (`other_form`); `Several`
+    /// there and where the keys hold more, which [`AddedHandles::finds`] tells apart by the
+    /// Bioseqs' ids (the one that holds the id's own handle, or none).
+    /// The weak finds take the trees that `blockers`, the handles' unpacked accessions at the
+    /// lookup, leave open (`weak_keys_with`).
+    pub(crate) fn finds_first_added_own(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
+        // The id's own keys, looked up once: their first Bioseq (`first_holding`) and what they
+        // find (`finds`).
+        let own = self.own_held(own);
         // Where no Bioseq holds the id's own key: what it matches weakly (`finds`).
         let Some(first) = own.first() else {
             return self.found_weakly(id, blockers);
@@ -1013,7 +1053,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:250-275, 1251-1296, 1436-1494, 1564-1572
 /// The handles of the ids of Bioseqs added one by one (the request's query Bioseqs), by which
-/// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added`] finds
+/// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
 /// `Several` of (`x_GetSeqMatch`). The first Bioseq that holds the id's own handle
 /// (`x_FindBestTSE`, the first added: `exact`); where none does, of the handles that the id
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id

@@ -2035,11 +2035,10 @@ pub(crate) enum DroppedHit {
 }
 
 impl DroppedHit {
-    /// LOSAT's refusal of the reported sequence `subject` (OID `oid`) for this answer, `Ok` for
-    /// the answers that the report writes.
+    /// LOSAT's refusal of the reported sequence of OID `oid` for this answer, `Ok` for the
+    /// answers that the report writes.
     pub(crate) fn refuse(
         self,
-        subject: &ParsedSubject,
         oid: impl Fn() -> crate::seqdb::Oid,
         program: &str,
     ) -> anyhow::Result<()> {

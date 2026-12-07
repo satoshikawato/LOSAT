@@ -84,6 +84,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
         parsed: &parsed,
         parsed_taxonomy: &[],
         loads: &loads,
+        found: Default::default(),
     };
     let mut names = SubjectNameCache::new(&subjects);
     names.get(0, "BLASTP").unwrap();

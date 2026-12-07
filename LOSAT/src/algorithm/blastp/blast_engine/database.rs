@@ -2548,11 +2548,9 @@ impl ListedTitles<'_> {
                 if let Some(Some(subject)) = self.parsed.get(rank) {
                     let report =
                         report.narrowed(|| self.queries_finding(|| std::iter::once(query), rank));
-                    report.hit(subject).refuse(
-                        subject,
-                        || self.oids.oid(self.listed.ordinals[rank]),
-                        self.program,
-                    )?;
+                    report
+                        .hit(subject)
+                        .refuse(|| self.oids.oid(self.listed.ordinals[rank]), self.program)?;
                 }
             }
         }

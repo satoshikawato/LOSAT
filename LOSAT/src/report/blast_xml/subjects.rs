@@ -787,7 +787,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         let XmlSubjects::Database { parsed, .. } = self.subjects else {
             return None;
         };
-        let parsed: &'a [Option<Arc<ParsedSubject>>] = *parsed;
+        let parsed: &'a [Option<Arc<ParsedSubject>>] = parsed;
         let subject = parsed.get(s_idx).and_then(Option::as_deref)?;
         let report = crate::report::query_bioseq::DroppedReport {
             query: Some(query?),

@@ -4154,11 +4154,7 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
     assert_eq!(hit, DroppedHit::DomainUtf8(Some(0)));
     assert_eq!(report.hit(&subject("lcl|myprof")), DroppedHit::Domain);
     let refusal = hit
-        .refuse(
-            &held,
-            || crate::seqdb::Oid::of_unrestricted(7),
-            "DELTABLAST",
-        )
+        .refuse(|| crate::seqdb::Oid::of_unrestricted(7), "DELTABLAST")
         .unwrap_err()
         .to_string();
     for words in [
@@ -4356,16 +4352,11 @@ fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database(
 /// `-show_domain_hits` refuses, naming the sequence's OID.
 #[test]
 fn a_dropped_hits_refusals_name_the_domain_database() {
-    let reported = subject("lcl|MyProt");
     let oid = || crate::seqdb::Oid::of_unrestricted(7);
-    assert!(DroppedHit::Database
-        .refuse(&reported, oid, "PSIBLAST")
-        .is_ok());
-    assert!(DroppedHit::Caught
-        .refuse(&reported, oid, "PSIBLAST")
-        .is_ok());
+    assert!(DroppedHit::Database.refuse(oid, "PSIBLAST").is_ok());
+    assert!(DroppedHit::Caught.refuse(oid, "PSIBLAST").is_ok());
     let domain = DroppedHit::Domain
-        .refuse(&reported, oid, "DELTABLAST")
+        .refuse(oid, "DELTABLAST")
         .unwrap_err()
         .to_string();
     for words in [

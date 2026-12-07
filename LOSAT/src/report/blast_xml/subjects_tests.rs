@@ -292,7 +292,10 @@ fn a_found_query_s_names_have_one_hit_descr_with_the_accession_of_a_best_id_that
     )
     .unwrap();
     assert_eq!(names.descriptions.len(), 1);
-    assert!(names.accession.is_empty() && names.descriptions[0].accession.is_empty());
+    // The `HitDescr` has no accession; the names' own one (the label of the best id, outfmt 5's
+    // `Hit_accession`) is not written where a `HitDescr` is.
+    assert!(names.descriptions[0].accession.is_empty());
+    assert_eq!(names.accession, b"myquery");
     assert_eq!(names.descriptions[0].id, names.id);
     let names =
         SubjectNames::of_found_query(query(None, b"q9 a\x81b z"), true, b"lcl|Query_1".to_vec())

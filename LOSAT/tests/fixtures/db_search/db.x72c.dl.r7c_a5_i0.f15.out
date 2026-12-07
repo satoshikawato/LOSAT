@@ -1,0 +1,173 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x72c/rb_ref"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "NP_000001.1",
+              "query_title": "db ref seq",
+              "query_len": 369,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|OT000001.1|",
+                      "accession": "OT000001",
+                      "title": "db other seq"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 237.079,
+                      "score": 605,
+                      "evalue": 7.91795e-80,
+                      "identity": 12,
+                      "positive": 23,
+                      "query_from": 9,
+                      "query_to": 367,
+                      "hit_from": 2,
+                      "hit_to": 357,
+                      "align_len": 363,
+                      "gaps": 11,
+                      "qseq": "FNGCLKNFKKMCSVIREQLDFLHLKITKMVCKMGVKGYENAVEKIKN--ITNNKVCKIKLEELKMYVLGRRLHFWDDFCTG------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",
+                      "hseq": "DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKS--TTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSVV",
+                      "midline": "                     +   +  +   +     E   E         +   + +  +  + +L R L   +                                                                --                                                                                 -                        --                                                                              --                                 "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 446,
+                "hsp_len": 31,
+                "eff_space": 129792,
+                "kappa": 0.0608842692812161,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "NP_000001.1",
+              "query_title": "db ref seq",
+              "query_len": 369,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|OT000001.1|",
+                      "accession": "OT000001",
+                      "title": "db other seq"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 237.079,
+                      "score": 605,
+                      "evalue": 7.91795e-80,
+                      "identity": 12,
+                      "positive": 23,
+                      "query_from": 9,
+                      "query_to": 367,
+                      "hit_from": 2,
+                      "hit_to": 357,
+                      "align_len": 363,
+                      "gaps": 11,
+                      "qseq": "FNGCLKNFKKMCSVIREQLDFLHLKITKMVCKMGVKGYENAVEKIKN--ITNNKVCKIKLEELKMYVLGRRLHFWDDFCTG------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",
+                      "hseq": "DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKS--TTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSVV",
+                      "midline": "                     +   +  +   +     E   E         +   + +  +  + +L R L   +                                                                --                                                                                 -                        --                                                                              --                                 "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 446,
+                "hsp_len": 31,
+                "eff_space": 129792,
+                "kappa": 0.0608842692812161,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 3,
+            "search": {
+              "query_id": "NP_000001.1",
+              "query_title": "db ref seq",
+              "query_len": 369,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|OT000001.1|",
+                      "accession": "OT000001",
+                      "title": "db other seq"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 533.552,
+                      "score": 1373,
+                      "evalue": 0,
+                      "identity": 12,
+                      "positive": 23,
+                      "query_from": 9,
+                      "query_to": 367,
+                      "hit_from": 2,
+                      "hit_to": 357,
+                      "align_len": 363,
+                      "gaps": 11,
+                      "qseq": "FNGCLKNFKKMCSVIREQLDFLHLKITKMVCKMGVKGYENAVEKIKN--ITNNKVCKIKLEELKMYVLGRRLHFWDDFCTG------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",
+                      "hseq": "DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYKPNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKS--TTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSVV",
+                      "midline": "                     +   +  +   +     E   E         +   + +  +  + +L R L   +                                                                --                                                                                 -                        --                                                                              --                                 "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 446,
+                "hsp_len": 31,
+                "eff_space": 129792,
+                "kappa": 0.0371523979220544,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

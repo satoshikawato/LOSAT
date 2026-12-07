@@ -1,8 +1,9 @@
 //! The directory of the tests' temporary files, the number in their names, the guard that removes
-//! a test's directory (`TempDir`), and the name NCBI's database reader gives such a directory
+//! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
+//! (`d4_with_utf8_title`), and the name NCBI's database reader gives such a directory
 //! (`ncbi_dir`).
 //!
-//! No NCBI counterpart for the first three: test plumbing; the product code that needs a temporary
+//! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
 
 /// `std::env::temp_dir()` off WASI. On WASI Rust's `temp_dir()` panics ("no filesystem on wasm",
@@ -95,6 +96,37 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// A copy of the version 4 protein database `tests/blastdbcmd/db/d4` in a directory of its own
+/// (`TempDir::unique(stem)`; the database is `<dir>/d4`), whose title of OID 1 (`XP_800001.1 dup
+/// one a`) has the tag of a UTF8String where a VisibleString's stands: the version check of an
+/// accession that no sequence holds in that version (`XP_800001.3`) reads that header, whose read
+/// posts NCBI's warning of a UTF8String.
+#[cfg(unix)]
+pub(crate) fn d4_with_utf8_title(stem: &str) -> TempDir {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastdbcmd/db");
+    let dir = TempDir::unique(stem);
+    for ext in ["pin", "psq", "psd", "psi"] {
+        std::fs::copy(
+            source.join(format!("d4.{ext}")),
+            dir.join(format!("d4.{ext}")),
+        )
+        .unwrap();
+    }
+    let index = std::fs::read(dir.join("d4.pin")).unwrap();
+    let word = |at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 8;
+    for _ in 0..2 {
+        at += 4 + word(at);
+    }
+    let first_header = at + 4 + 8 + 4;
+    let mut header = std::fs::read(source.join("d4.phr")).unwrap();
+    let title = word(first_header + 4) + 6;
+    assert_eq!(header[title], 0x1a);
+    header[title] = 0x0c;
+    std::fs::write(dir.join("d4.phr"), header).unwrap();
+    dir
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:820-972

@@ -1655,6 +1655,151 @@ fn the_pssm_files_are_the_command_lines() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+// Line WQA D48 (I-D48b's finding, 2026-12-05): an `-out_ascii_pssm` text that its stream's buffer
+// holds to the run's end (6,005 bytes, `psiblast_pssm_files.rs`
+// `the_ascii_pssm_comes_after_the_runs_error_post`) fails only at the stream's deletion, on
+// `/dev/full`: the command line's run ends after its report with `BLAST failed to write output`,
+// exit status 6 (NCBI's ends with status 0; Owner decisions RGCUT-1, 2026-12-04, and 「失敗時は
+// exit 6 に直す」, 2026-12-05, Q-WQA3=A). A library call ends with that error after the same
+// report: `run`, `run_to_file`, `run_collect`, and the batches after their last (`run_batches`).
+#[cfg(target_os = "linux")]
+#[test]
+fn an_ascii_pssm_file_that_fails_at_the_runs_end_fails_the_call() {
+    let directory = temp_path("pssm_end");
+    std::fs::create_dir_all(&directory).unwrap();
+    let (query, subject) = (
+        fixture("psiblast/q1b_gi.faa"),
+        fixture("psiblast/q1_subj_ids.faa"),
+    );
+    let read = |role: Role, path: &Path| {
+        read_fasta(Program::Psiblast, role, &std::fs::read(path).unwrap()).unwrap()
+    };
+    let (queries, subjects) = (read(Role::Query, &query), read(Role::Subject, &subject));
+    let inputs =
+        Inputs::new(&queries, &subjects).named(query.to_str().unwrap(), subject.to_str().unwrap());
+    let options = [
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        "/dev/full",
+    ];
+    let cli = command(env!("CARGO_BIN_EXE_losat"))
+        .arg("psiblast")
+        .arg("-query")
+        .arg(&query)
+        .arg("-subject")
+        .arg(&subject)
+        .args(options)
+        .args(["-num_threads", "1", "-outfmt", "6"])
+        .output()
+        .unwrap();
+    assert_eq!(cli.status.code(), Some(6));
+    assert_eq!(cli.stderr, b"BLAST failed to write output\n");
+    assert!(!cli.stdout.is_empty());
+    let failed = |result: Result<(), Error>, call: &str| {
+        let error = result.expect_err(call);
+        assert!(matches!(error, Error::Search(_)), "{call}: {error}");
+        assert_eq!(
+            String::from_utf8_lossy(error.message()),
+            "BLAST failed to write output\n",
+            "{call}"
+        );
+    };
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let mut written = Vec::new();
+    let result = run(
+        &search,
+        inputs,
+        &mut [("6", &mut written)],
+        &mut std::io::sink(),
+    );
+    failed(result, "run");
+    assert_eq!(written, cli.stdout, "run");
+    let out = directory.join("report.out");
+    failed(
+        run_to_file(&search, inputs, "6", &out, &mut std::io::sink()),
+        "run_to_file",
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), cli.stdout, "run_to_file");
+    failed(
+        run_collect(&search, inputs, &["6"]).map(drop),
+        "run_collect",
+    );
+    let mut batches = run_batches(&search, inputs).unwrap();
+    assert!(batches.next().unwrap().is_ok(), "the one batch");
+    failed(batches.next().unwrap().map(drop), "the batches' end");
+    assert!(batches.next().is_none(), "the batches' end comes once");
+    // A file that takes the text: every call ends well.
+    let file = directory.join("p.txt");
+    let search = validate(
+        Program::Psiblast,
+        &[
+            "-save_pssm_after_last_round",
+            "-out_ascii_pssm",
+            file.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    run_collect(&search, inputs, &["6"]).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 6005);
+    assert_eq!(run_batches(&search, inputs).unwrap().count(), 1);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+// Line WQA D48 review r1b M1 (2026-12-06): an `-out_pssm` text that the file's buffer holds whole
+// (2,023 bytes; `psiblast_pssm_files.rs`
+// `a_pssm_file_that_fails_only_at_its_close_gets_ncbis_posts_and_the_run_goes_on`) fails only at
+// its object stream's `Close`, on `/dev/full`: NCBI's chain of posts goes to the call's
+// diagnostics where the command line's goes to its standard error, the run goes on to its report's
+// end, and the call ends with `BLAST failed to write output` as the command line's ends with exit
+// status 6 (NCBI's with status 0; Owner 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_fails_at_its_close_fails_the_call_after_its_report() {
+    let pssm =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pssm/ps9_xml_bin_dl_ctrl.asnb");
+    let database = engine_tests("db_search/paja");
+    let options = [
+        "-save_pssm_after_last_round",
+        "-evalue",
+        "1e-200",
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "/dev/full",
+    ];
+    let cli = command(env!("CARGO_BIN_EXE_losat"))
+        .arg("psiblast")
+        .arg("-in_pssm")
+        .arg(&pssm)
+        .args(["-db", database.as_str(), "-num_threads", "1"])
+        .args(options)
+        .output()
+        .unwrap();
+    assert_eq!(cli.status.code(), Some(6));
+    let posts = cli
+        .stderr
+        .strip_suffix(b"BLAST failed to write output\n")
+        .expect("the command line's end");
+    let close = b"cannot close output stream\n";
+    assert_eq!(
+        posts.windows(close.len()).filter(|at| at == close).count(),
+        6,
+        "two saves' chains"
+    );
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let inputs = Inputs::pssm_database(&pssm, &database);
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    let error = run(&search, inputs, &mut [("0", &mut report)], &mut diagnostics)
+        .expect_err("the call fails");
+    assert!(matches!(error, Error::Search(_)), "{error}");
+    assert_eq!(
+        String::from_utf8_lossy(error.message()),
+        "BLAST failed to write output\n"
+    );
+    assert_eq!(report, cli.stdout);
+    assert_eq!(diagnostics, posts);
+}
+
 #[test]
 fn the_writers_of_a_run_receive_the_reports_of_the_collected_run() {
     for case in [&CASES[0], &CASES[1], &CASES[WARNINGS_CASE]] {
@@ -2930,6 +3075,106 @@ fn a_database_fails_as_on_the_command_line() {
     let outcome = run_collect(&search, Inputs::database(&[], &db), &["6"]).unwrap();
     assert_eq!(outcome.diagnostics, b"Warning: [blastn] Query is Empty!\n");
     assert!(outcome.reports[0].bytes.is_empty());
+}
+
+/// A psiblast call whose XML2 or JSON report and another format take one search (line RG item
+/// X7-2c, `prefetch_call`): the query `lcl|kco1` is a database sequence's id (`kb12c/kcp`,
+/// `-parse_deflines`, the inputs of the frozen row `db.x72c.ps.own_lcl.p2d.f15`), so NCBI's scope
+/// finds that query for the reported sequence and BLAST XML shows it, but the XML2 and JSON reports
+/// are made after NCBI drops the query and show the database's sequence: the two cannot both be
+/// exact in one call. The library can request several formats in one call (the command line writes
+/// one stream per call, so no row reaches this).
+#[test]
+fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
+    let query = engine_tests("db_search/kb12c/qpp_own_lcl_2.faa");
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    let bytes = std::fs::read(query).unwrap();
+    let (records, none) = read_inputs(&search, &bytes, b"").unwrap();
+    assert!(none.is_empty());
+    let inputs = || Inputs::database(&records, &db);
+    // The XML2 or JSON report alone, BLAST XML alone: written.
+    for formats in [&["15"][..], &["16"], &["5"]] {
+        let outcome = run_collect(&search, inputs(), formats).unwrap();
+        assert!(!outcome.reports[0].bytes.is_empty(), "{formats:?}");
+    }
+    // The table with the XML2 or JSON report, in either order: written, and each format's bytes
+    // are those of the call with that format alone (the pairwise report is refused by the dropped
+    // hits' own check, `refuse_dropped_hits`).
+    for formats in [
+        ["15", "6"],
+        ["6", "15"],
+        ["16", "11"],
+        ["11", "16"],
+        ["15", "7"],
+        ["7", "15"],
+    ] {
+        let outcome = run_collect(&search, inputs(), &formats).unwrap();
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            assert_eq!(report.outfmt, *format, "{formats:?}");
+            let alone = run_collect(&search, inputs(), &[*format]).unwrap();
+            let alone = &alone.reports[0].bytes;
+            assert!(!alone.is_empty(), "{format}");
+            if report.bytes != *alone {
+                let (call, one) = (
+                    String::from_utf8_lossy(&report.bytes),
+                    String::from_utf8_lossy(alone),
+                );
+                let line = call.lines().zip(one.lines()).position(|(a, b)| a != b);
+                let (a, b) = line.map_or((None, None), |at| {
+                    (call.lines().nth(at), one.lines().nth(at))
+                });
+                panic!(
+                    "{formats:?}: format {format} of the call differs from the call with that \
+                     format alone; first differing line {line:?}\n  call: {a:?}\n  alone: {b:?}"
+                );
+            }
+        }
+    }
+    // The XML2 or JSON report with BLAST XML, which shows the query that NCBI's scope finds for
+    // the sequence, in either order: refused after the search, with the words of the refusal.
+    for formats in [["15", "5"], ["5", "15"], ["16", "5"]] {
+        let error = run_collect(&search, inputs(), &formats).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.starts_with("-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope")
+                && text.contains("finds a query for a reported database sequence")
+                && text.contains("this is not supported by LOSAT's PSIBLAST"),
+            "{formats:?}: {text}"
+        );
+    }
+}
+
+/// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG
+/// item X7-2c, review 31 C2-1): BLAST XML gives the call the run's scope, but the XML2 and JSON
+/// report of the first query is made after NCBI drops it, in the scope of the second query's batch
+/// alone (`QueryScopes::of_query_batch`), which does not hold the first query's id: each format is
+/// written as the call of that format alone (the run's scope refused every such call).
+#[test]
+fn a_psiblast_call_of_two_queries_with_xml2_and_blast_xml_writes_each_format_alone() {
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    // kco1's letters, which the database holds under lcl|kco1, for two queries of other ids.
+    let letters =
+        "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNN\
+                   PWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW";
+    let text = format!(">lcl|q1 first\n{letters}\n>lcl|q2 second\n{letters}\n");
+    let (records, none) = read_inputs(&search, text.as_bytes(), b"").unwrap();
+    assert!(none.is_empty());
+    for formats in [["5", "15"], ["15", "5"], ["5", "16"]] {
+        let outcome = run_collect(&search, Inputs::database(&records, &db), &formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            let alone = run_collect(&search, Inputs::database(&records, &db), &[*format]).unwrap();
+            assert!(!alone.reports[0].bytes.is_empty(), "{format}");
+            assert!(
+                report.bytes == alone.reports[0].bytes,
+                "{formats:?}: format {format} of the call differs from the call with that format alone"
+            );
+        }
+    }
 }
 
 /// `run_makeblastdb` takes the masking options of the command line (`-mask_data`, `-mask_id`,

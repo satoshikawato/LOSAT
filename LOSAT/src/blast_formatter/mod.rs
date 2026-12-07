@@ -138,7 +138,7 @@ pub(crate) use formatting::{formats_before_database, reads_subject_sequences};
 /// The input file names that a `blast_formatter` run with `words` opens for reading:
 /// `(for_logfile, for_out)`: `-archive` and the files of the databases of its objects
 /// ([`archive_databases`], `log_inputs::tool_database_files`), as the command line's check
-/// (`log_inputs::check_disk_logfile`).
+/// (`log_inputs::check_disk_logfile_with`).
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut for_logfile = Vec::new();
     let mut archive = ArchiveDatabases::default();

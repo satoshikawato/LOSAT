@@ -1,0 +1,1 @@
+Error: the structured XML and JSON output formats (5, 13, 14, 15 and 16) of a BLAST archive with a query Bioseq whose best Seq-id is no query's first Seq-id are not supported by LOSAT's BLAST_FORMATTER

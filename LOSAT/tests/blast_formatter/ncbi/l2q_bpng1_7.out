@@ -1,0 +1,7 @@
+# BLASTP 2.17.0+
+# Query: AB000011.1 nt251_290 residues 251-290 of YP_009220601.1 TK-TMK
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+AB000011.1	sp|P0E1A1.1|E1A1_TEST	14.286	21	17	1	1	21	1	20	1.62e-17	53.9
+# BLAST processed 1 queries

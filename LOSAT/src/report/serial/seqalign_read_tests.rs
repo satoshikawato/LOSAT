@@ -236,3 +236,53 @@ fn segs_variant_matches_schema_order_and_iter_set_matches_read_set() {
         }
     }
 }
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): `ReadAlign::seq_id` reads a Dense-seg's
+// and Std-segs' Seq-align from the segments it holds; its ids and exceptions are those of
+// `seq_align_id` (`CSeq_align::GetSeq_id`), for every row, a row past the last included.
+#[test]
+fn a_read_seq_aligns_ids_are_those_of_get_seq_id() {
+    let outcome = |read: Result<&ParsedSeqId, Stop>| match read {
+        Ok(id) => Ok(id as *const ParsedSeqId),
+        Err(stop) => Err(thrown(ReadStop::Stop(stop))),
+    };
+    let aligns = [
+        value(DENSEG),
+        value(DENDIAG),
+        std_align(
+            "{ dim 2, ids { local str \"q1\", local str \"s1\" }, loc { int { from 0, to 8, id \
+             local str \"q1\" }, int { from 0, to 2, id local str \"s1\" } } }",
+        ),
+        std_align(
+            "{ dim 2, loc { int { from 0, to 8, id local str \"q1\" }, int { from 0, to 2, id \
+             local str \"s1\" } } }, { dim 2, loc { int { from 9, to 11, id local str \"q2\" }, \
+             int { from 3, to 3, id local str \"s2\" } } }",
+        ),
+    ];
+    for (n, align) in aligns.iter().enumerate() {
+        let set = [V::new(named::SEQ_ALIGN, align)];
+        for read in read_set(&set, false) {
+            for row in 0..3 {
+                assert_eq!(
+                    outcome(read.seq_id(row)),
+                    outcome(seq_align_id(read.align_value(), row)),
+                    "align {n} row {row}"
+                );
+            }
+        }
+        // A piece of the ungapped split reads its own segment's ids.
+        for read in read_set(&set, true)
+            .into_iter()
+            .filter(|read| read.piece.is_some())
+        {
+            for row in 0..3 {
+                let own = read.seq_id(row).map(|_| ());
+                if row < 2 {
+                    assert!(own.is_ok(), "align {n} row {row}");
+                } else {
+                    assert_eq!(thrown(ReadStop::Stop(own.unwrap_err())).0, 396);
+                }
+            }
+        }
+    }
+}

@@ -333,9 +333,9 @@ impl BlastpDatabase {
             if let Some(program) = others_made.filter(|_| made.failure().is_some()) {
                 anyhow::bail!(
                     "-outfmt 13 to 16 with -show_domain_hits where a domain database sequence's \
-                     load fails in the report that NCBI BLAST+ makes at the next query's domain \
-                     section: NCBI BLAST+ then loads none of that report's database sequences; \
-                     this is not supported by LOSAT's {program}"
+                     load fails in a report that NCBI BLAST+ makes at a later query's domain \
+                     section or at the end of the run: NCBI BLAST+ then loads none of that \
+                     report's database sequences; this is not supported by LOSAT's {program}"
                 );
             }
             let loaded = &made.hits[..made.thrown.unwrap_or(made.hits.len())];

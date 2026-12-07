@@ -146,6 +146,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
         answers: vec![HitLoad::Loaded],
         thrown: None,
         exception: None,
+        made_first: false,
     };
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let bytes = |search: &MadeSearch<'_>| {
@@ -298,6 +299,7 @@ fn a_held_report_s_hit_found_as_the_call_s_query_shows_that_query() {
         answers: vec![HitLoad::Loaded],
         thrown: None,
         exception: None,
+        made_first: false,
     };
     let bytes = |search: &MadeSearch<'_>| {
         let mut document = held_writer(Xml2Kind::Single15);
@@ -320,4 +322,70 @@ fn a_held_report_s_hit_found_as_the_call_s_query_shows_that_query() {
     assert!(own.contains("\"title\": \"qA title\"") && own.contains("\"len\": 184"));
     assert!(!own.contains("db title"));
     assert_eq!(bytes(&MadeSearch::kept(&kept)), own);
+}
+
+// Line PS, PS15b-7 (deltablast -show_domain_hits -num_iterations 0 with batches of several
+// queries, NCBI BLAST+ 2.17.0 rows `db.dl15b6.hm.it0.b2.15` and `.16`): a later batch formats its
+// domain sections before its round 1's prefetch; the first section makes the report of the `-db`
+// `Hit`s held before it, which the first query's `-db` walk makes first, as it enters the batch
+// (`HeldMade::made_first`), and which that section's writer reads as its `-db` walk's (`made_at`,
+// `BlastpXml::db_walk`). The first query's round 1 follows the last section: its writer makes the
+// report held before it, the last section's `Search` of the domain database, with no answer of
+// its walk there (`own_made_at`), and its own report later with its walk's answers. Reading the
+// made-first answers as its own fails the report's count of `-db` `Hit`s after output.
+#[test]
+fn a_db_call_s_writer_reads_no_report_that_its_walk_made_first_for_a_section() {
+    use super::super::held_report::tests::{held_writer, run, search};
+    use crate::report::blast_xml::matrix::FormattingMatrix;
+    use crate::report::blast_xml2::Xml2Kind;
+    use crate::report::db_subject::HeldKey;
+    let made_of = |at: usize, hits: Vec<HeldKey>, made_first: bool| HeldMade {
+        at,
+        answers: vec![HitLoad::Loaded; hits.len()],
+        hits,
+        thrown: None,
+        exception: None,
+        made_first,
+    };
+    // The section's report of two `-db` `Hit`s held before it, made first; the call's own at its
+    // epilog (after its one result).
+    let made = [
+        made_of(0, vec![HeldKey::Carried(0), HeldKey::Carried(1)], true),
+        made_of(1, vec![HeldKey::Key(0)], false),
+    ];
+    assert_eq!(made_at(&made, 0), Some(&made[0]));
+    assert_eq!(own_made_at(&made, 0), None);
+    assert_eq!(own_made_at(&made, 1), Some(&made[1]));
+    assert_eq!(own_made_at(&made, 2), None);
+    // A report made at an arrival (one result, after the batch's prefetch: deltablast with one
+    // round, or psiblast) is the call's own.
+    let arrival = [made_of(0, vec![HeldKey::Carried(0)], false)];
+    assert_eq!(own_made_at(&arrival, 0), Some(&arrival[0]));
+    // The bytes of the last section's report where the call's arrival makes it.
+    let none = made_of(0, Vec::new(), false);
+    let domain = HeldSearch {
+        of: HeldOf::Domain,
+        ..search(false)
+    };
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let write = |own: &HeldMade| -> Result<Vec<u8>> {
+            let mut document = held_writer(kind);
+            let mut out = Vec::new();
+            write_held_report(
+                (&mut document, &run),
+                (&KeptRecords::default(), std::slice::from_ref(&domain)),
+                &[(HeldOf::Db, own)],
+                (None, None),
+                &mut out,
+                |_, _, _| Ok(()),
+            )?;
+            Ok(out)
+        };
+        let written = write(own_made_at(&made, 0).unwrap_or(&none)).unwrap();
+        assert!(!written.is_empty());
+        let read_first = write(made_at(&made, 0).unwrap()).unwrap_err();
+        assert!(format!("{read_first:#}").contains("keeps 0 Hits where NCBI makes 2"));
+    }
 }

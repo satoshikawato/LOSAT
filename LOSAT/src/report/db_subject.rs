@@ -9101,7 +9101,12 @@ pub enum HeldKey {
 /// throws, whose held reports load nothing, `HitLoads::held_unordered`), and the place among them
 /// of the `Hit` whose load threw (`thrown`) and its exception (`exception`): no `Hit` after it is
 /// loaded, and the report fails there (outfmt 15 and 16 leave it out with the exception's post,
-/// 13 and 14 end the run).
+/// 13 and 14 end the run). `made_first`: the walk made it as it entered its first batch, before
+/// that batch's prefetch (`at` 0, [`CallReads::held_made_first`]): the report that a result of
+/// another database before the call makes at its arrival (deltablast's domain section with rounds,
+/// [`HeldCarry::made_first`]), whose writer writes it with this walk's answers; the call's own
+/// writer makes no report with them. Nothing is left to make at that arrival after it: a walk
+/// makes at most one report at an arrival.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldMade {
     pub at: usize,
@@ -9109,6 +9114,7 @@ pub struct HeldMade {
     pub answers: Vec<HitLoad>,
     pub thrown: Option<usize>,
     pub exception: Option<crate::ncbi_exception::NcbiException>,
+    pub made_first: bool,
 }
 
 impl HeldMade {
@@ -10064,7 +10070,8 @@ impl HitLoads {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
     /// NCBI makes the held report `pending` (`CallReads::held`) at the arrival of report `at`
     /// (after its batch's prefetch, `prefetched`; else as the walk enters its batch,
-    /// `CallReads::held_made_first`; for the number of the reports, the epilog): each `Hit` loads
+    /// `CallReads::held_made_first`, [`HeldMade::made_first`]; for the number of the reports, the
+    /// epilog): each `Hit` loads
     /// its subject ([`ScopeWalk::load`], in the scope of that arrival) until one throws, which the
     /// held report's `Hit` of the XML2 and JSON documents does not catch: no `Hit` after it loads,
     /// and where the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the run
@@ -10171,6 +10178,7 @@ impl HitLoads {
             answers,
             thrown,
             exception: thrown_exception,
+            made_first: !prefetched,
         });
     }
 
@@ -10324,13 +10332,18 @@ impl HitLoads {
         self.carried = vec![HitLoad::Refused(why); call.held_in.len()];
         let mut pending: Vec<HeldKey> = (0..call.held_in.len()).map(HeldKey::Carried).collect();
         for (report, (_, keys)) in reports.iter().enumerate() {
-            if call.arrival_makes_held(report) && !pending.is_empty() {
+            // Made as the walk enters the call's first batch where a result of another database
+            // made it before the call (`CallReads::held_made_first`, as `HitLoads::after`), else
+            // at the arrival.
+            let first = report == 0 && call.held_made_first;
+            if (first || call.arrival_makes_held(report)) && !pending.is_empty() {
                 self.made.push(HeldMade {
                     at: report,
                     hits: std::mem::take(&mut pending),
                     answers: Vec::new(),
                     thrown: None,
                     exception: None,
+                    made_first: first,
                 });
             }
             if let ReportKeys::Entries(subjects) = keys {
@@ -10344,6 +10357,7 @@ impl HitLoads {
                 answers: Vec::new(),
                 thrown: None,
                 exception: None,
+                made_first: false,
             }),
             HeldEnd::Later => self.held_out = pending,
             HeldEnd::Epilog | HeldEnd::Never => {}

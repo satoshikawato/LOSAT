@@ -77,7 +77,9 @@ pub(crate) struct BlastpXml<'a> {
     /// document keeps the results of a held report and writes it where NCBI makes it
     /// (`make_kept`), or hands them on (`hand_on_kept`); a report whose `Hit` that the calls
     /// before handed on threw there fails with its exception after its make
-    /// (`HeldMade::failure`, `StructuredXml::fail_held`).
+    /// (`HeldMade::failure`, `StructuredXml::fail_held`). A report that the walk made first for a
+    /// domain section before the call (`HeldMade::made_first`) is that section's: the call's
+    /// writer reads none of its answers (`own_made_at`).
     pub made: &'a [crate::report::db_subject::HeldMade],
     /// The database whose walk loads the call's `Hit`s of its held reports ([`HeldOf`]): `-db`'s,
     /// or the domain database's for a deltablast domain section; the answers of `made` are those
@@ -415,15 +417,15 @@ fn write_documents<W: StructuredXml>(
     // kept until NCBI makes the report (`make_kept`).
     let mut kept: Vec<KeptSearch<'_>> = Vec::new();
     // The failure of the held report made at the arrival of result `at` (the number of the
-    // results: the epilog), applied after its make (`HeldMade::failure`): of the call's walk, else
-    // of `-db`'s where a domain section makes the report (`BlastpXml::db_walk`: its `-db` `Hit`s
-    // come after the section's).
+    // results: the epilog), applied after its make (`HeldMade::failure`): of the call's walk
+    // (`own_made_at`), else of `-db`'s where a domain section makes the report
+    // (`BlastpXml::db_walk`: its `-db` `Hit`s come after the section's).
     let held_failure = |at: usize| {
-        std::iter::once(xml.made)
-            .chain(xml.db_walk.map(|(made, _)| made))
-            .find_map(|made| {
-                made.iter()
-                    .find(|made| made.at == at)
+        own_made_at(xml.made, at)
+            .and_then(HeldMade::failure)
+            .or_else(|| {
+                xml.db_walk
+                    .and_then(|(made, _)| made_at(made, at))
                     .and_then(HeldMade::failure)
             })
     };
@@ -1039,6 +1041,21 @@ fn made_at(made: &[HeldMade], at: usize) -> Option<&HeldMade> {
         .filter(|made| made.at == at)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+/// The report that the call's walk made at the arrival of result `at` whose answers its own writer
+/// reads there (`made`: `BlastpXml::made`): not one that the walk made first, before its batch's
+/// prefetch (`HeldMade::made_first`), which is the report that a result of another database
+/// before the call made at its own arrival (deltablast's domain section, whose writer reads it as
+/// its `-db` walk's, `BlastpXml::db_walk`). The call's own report there, if it makes one (its
+/// result does not join that section: the first query's round 1 after the sections of a batch of
+/// several queries), is the one held before it, of the last section's `Hit`s.
+fn own_made_at(made: &[HeldMade], at: usize) -> Option<&HeldMade> {
+    made[made.partition_point(|made| made.at < at)..]
+        .iter()
+        .take_while(|made| made.at == at)
+        .find(|made| !made.made_first)
+}
+
 /// The records that a walk made for the `Hit`s of its report at the arrival of result `at`
 /// (`records`: its records, `at` ascending, `BlastpXml::made_records`).
 fn records_at(records: &[MadeRecord], at: usize) -> &[MadeRecord] {
@@ -1120,12 +1137,14 @@ fn make_kept<W: StructuredXml>(
         answers: Vec::new(),
         thrown: None,
         exception: None,
+        made_first: false,
     };
     // A walk's made reports and records follow its arrivals, `at` ascending (`BlastpXml::made`,
     // `BlastpXml::made_records`): this report's are found by `at` (a `Hit` of the call's own may
     // be in reports made at several arrivals). The call's walk answers the `Search`es of its
-    // database; `-db`'s, where a domain section makes the report, its `-db` `Search`es.
-    let own = (xml.held_of, made_at(xml.made, at).unwrap_or(&none));
+    // database (`own_made_at`); `-db`'s, where a domain section makes the report, its `-db`
+    // `Search`es.
+    let own = (xml.held_of, own_made_at(xml.made, at).unwrap_or(&none));
     let db = xml
         .db_walk
         .and_then(|(made, _)| made_at(made, at))

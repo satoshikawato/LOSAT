@@ -2618,6 +2618,7 @@ fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_nam
                 crate::seqdb::GET_BIOSEQ_SITE,
                 crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
             )),
+            made_first: false,
         }])
     };
     let carried_first = made(vec![HeldKey::Carried(0), HeldKey::Key(1)]);

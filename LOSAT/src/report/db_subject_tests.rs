@@ -1444,6 +1444,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
             answers: vec![HitLoad::Throws],
             thrown: Some(0),
             exception: parsed[0].lookup_throws(),
+            made_first: false,
         }]
     );
     // A call's own `Hit` fails the report at its names' lookup: no failure after the make.
@@ -1528,6 +1529,9 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     let early = walk(vec![report(false, 1, &[2])], &first);
     assert_eq!(early.carried(0), HitLoad::Throws);
     assert_eq!(early.made()[0].at, 0);
+    // That result's writer makes it (`HeldMade::made_first`); one made at the arrival is the
+    // call's own.
+    assert!(early.made()[0].made_first && !loads.made()[0].made_first);
     assert!(!early.reaches(0) && !early.prefetches(0));
     assert_eq!(early.load(2), HitLoad::Unread);
     // The query whose arrival threw makes no PSSM.
@@ -1547,6 +1551,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
             answers: vec![HitLoad::Throws],
             thrown: Some(0),
             exception: parsed[0].lookup_throws(),
+            made_first: false,
         }]
     );
     assert_eq!(loads.load(3), HitLoad::Unread);
@@ -2344,6 +2349,25 @@ fn a_refused_run_checks_the_hits_handed_on_where_it_makes_their_report() {
     assert!(loads.made().is_empty());
     assert_eq!(loads.carried(0), refused);
     assert_eq!(loads.held_out(), &[HeldKey::Carried(0), HeldKey::Key(2)]);
+    // A result of another database made it before the call (deltablast's domain section with
+    // rounds, `CallReads::held_made_first`): made as the walk enters the call's batch, as an
+    // ordered walk makes it (`HeldMade::made_first`), whether or not the call's result joins it;
+    // the call's own `Hit`s are held on.
+    for joins in [false, true] {
+        let first = CallReads {
+            joins: vec![joins],
+            held_made_first: true,
+            ..joined.clone()
+        };
+        let loads = walk(&[2], &first);
+        assert_eq!(loads.made().len(), 1);
+        assert_eq!(loads.made()[0].hits, [HeldKey::Carried(0)]);
+        assert!(loads.made()[0].at == 0 && loads.made()[0].made_first);
+        assert_eq!(loads.held_out(), &[HeldKey::Key(2)]);
+    }
+    // Made at the arrival, it is the call's own.
+    let loads = walk(&[2], &next(vec![carried(&x, 1)]));
+    assert!(!loads.made()[0].made_first);
 }
 
 // PS15b-5 (fix 2): the call that hands a held report on writes the record that the `Hit`'s own

@@ -238,7 +238,7 @@ fn dropped_search() -> HeldSearch {
 
 /// The `Search` of round `joins` (the second where set) with S's `Hit` twice, as two rounds'
 /// `Hit`s of one subject are kept.
-fn search(joins: bool) -> HeldSearch {
+pub(crate) fn search(joins: bool) -> HeldSearch {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let hit = || HeldSearchHit {
         names: HitNames::Names(Box::new(own_names())),
@@ -363,6 +363,7 @@ fn held_bytes_in<R: HeldRecords<Search = HeldSearch>>(
         answers,
         thrown,
         exception: None,
+        made_first: false,
     };
     let mut out = Vec::new();
     write_held_report(
@@ -428,6 +429,7 @@ fn a_held_report_refuses_answers_that_do_not_cover_its_hits() {
         answers: vec![HitLoad::Loaded; 3],
         thrown: None,
         exception: None,
+        made_first: false,
     };
     let kept_fewer = write_held_report(
         (&mut writer(Xml2Kind::Single16), &run(&matrix)),
@@ -454,6 +456,7 @@ fn write_kept(
         answers: vec![HitLoad::Loaded; search.hits.len()],
         thrown: None,
         exception: None,
+        made_first: false,
     };
     write_held_report(
         (document, run),
@@ -590,6 +593,7 @@ fn a_kept_hit_writes_the_record_that_the_walk_made_where_the_report_is_made() {
             answers: vec![HitLoad::Loaded, HitLoad::Loaded],
             thrown: None,
             exception: None,
+            made_first: false,
         };
         let mut out = Vec::new();
         let mut taken = Vec::new();
@@ -682,6 +686,7 @@ fn a_domain_section_s_report_answers_its_db_hits_from_the_db_walk() {
         answers,
         thrown: None,
         exception: None,
+        made_first: false,
     };
     let domain_made = made_of(vec![HitLoad::Loaded, HitLoad::Loaded]);
     let db_made = made_of(vec![HitLoad::Loaded, HitLoad::Unread]);
@@ -883,6 +888,7 @@ fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_ke
         answers: vec![HitLoad::Loaded; search.hits.len()],
         thrown: None,
         exception: None,
+        made_first: false,
     };
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         // The keeping call's writer holds the report that it wrote until NCBI makes it.

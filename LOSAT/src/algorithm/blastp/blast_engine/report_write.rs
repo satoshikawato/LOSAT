@@ -1253,6 +1253,7 @@ pub(super) fn write_xml2_round_end(
             answers: Vec::new(),
             thrown: None,
             exception: None,
+            made_first: false,
         };
         let run = head.xml_run();
         let mut texts = Vec::new();

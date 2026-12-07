@@ -1208,6 +1208,30 @@ fn a_request_bioseq_s_heading_counts_the_gaps_of_its_delta() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:202-226,262-290
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2096,2578-2593,2646-2691
+// A Bioseq without annotations or an `AutodefOptions` descriptor whose sequence map is not made
+// of its letters alone takes the titles that makeblastdb makes with the feature index, which
+// reads that map: an untitled protein's organism through its CDS walks the map, which NCBI's
+// `CSeqMap` does not build of `seq-data` without the `inst` length, nor without `seq-data` of a
+// raw Bioseq of length 0; an untitled segmented Bioseq's title reads its unset `ext`. LOSAT's
+// makeblastdb ends at each, so the title is refused, as it is of that Bioseq in a database
+// (without the index, the first and the last would be `unnamed protein product [Homo sapiens]`
+// and the second `Unknown`).
+#[test]
+fn a_request_bioseq_whose_map_is_not_of_its_letters_takes_makeblastdb_s_titles() {
+    const REFUSED: &str = "whose title LOSAT's makeblastdb does not make either (it refuses that \
+                           Bioseq as an entry of its own, or ends there)";
+    let src = ", descr { source { org { taxname \"Homo sapiens\" } } }";
+    for (descr, inst) in [
+        (src, "repr raw, mol aa, seq-data ncbieaa \"MKLV\""),
+        ("", "repr seg, mol dna, length 4, seq-data iupacna \"ACGT\""),
+        (src, "repr raw, mol aa, length 0"),
+    ] {
+        assert_eq!(titles_with(descr, inst, ""), Err(REFUSED), "{inst}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390

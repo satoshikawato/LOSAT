@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "rB1",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "rB1.fa",
+  "number-of-letters": 160,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-07T01:03:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49667,
+  "bytes-to-cache": 258,
+  "files": [
+    "rB1.pdb",
+    "rB1.phr",
+    "rB1.pin",
+    "rB1.pog",
+    "rB1.pos",
+    "rB1.pot",
+    "rB1.psq",
+    "rB1.ptf",
+    "rB1.pto"
+  ]
+}

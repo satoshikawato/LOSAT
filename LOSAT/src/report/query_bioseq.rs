@@ -64,7 +64,7 @@ impl<'r> QueryRecordRef<'r> {
 
 /// The searched queries whose scopes find a database sequence (`FoundShown::by_ordinal`): one
 /// query without allocating, or a sorted set when several queries find the same sequence.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum FoundQueries {
     One(usize),
     Many(BTreeSet<usize>),
@@ -101,7 +101,7 @@ impl FoundQueries {
 /// The maps keyed by LOSAT's own numbers (searched queries, ordinal ids) hash with `FxHash`, as
 /// the other maps of LOSAT's numbers do: no iteration of them reaches a report, and a found-heavy
 /// run asks them for every reported pair (X7-2b P4-2: SipHash cost ~160 Ir per ask).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FoundShown {
     pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
     /// By the first searched query of a scope's span (`QueryScopes::span_of`): the searched

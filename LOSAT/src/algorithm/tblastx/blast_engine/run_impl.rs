@@ -2632,6 +2632,13 @@ fn write_tblastx_outputs(
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_tblastx_xml`).
     let xml_only_xml2 = !output_formats.contains(&report::TblastxOutputFormat::Xml);
+    // The formats mute the archive's handle in turn; their end, or an error that returns before
+    // it, drops the posts held for the archive that it did not reach (`SearchFormats`).
+    let search_formats = run
+        .args
+        .archive
+        .as_ref()
+        .map(crate::report::archive::ArchiveHandle::formats);
     for (format_index, (format, &output_format)) in
         outputs.formats.iter_mut().zip(&output_formats).enumerate()
     {
@@ -2640,7 +2647,9 @@ fn write_tblastx_outputs(
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes and a run of the archive alone writes too, which the
+        // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = &run.args.archive {
             handle.set_muted(output_format != report::TblastxOutputFormat::Archive);
         }
@@ -3103,8 +3112,8 @@ fn write_tblastx_outputs(
         // the formats after it are written then.
         format.refusal.check(written)?;
     }
-    if let Some(handle) = &run.args.archive {
-        handle.set_muted(false);
+    if let Some(formats) = search_formats {
+        formats.end();
     }
     // Without an output format the warnings are written all at once.
     if let Some(posts) = warning_lines {
@@ -4847,7 +4856,9 @@ fn run_batch_loop(
                             )?;
                         }
                         drop((reads, seen));
-                        warnings[start].append(&messages);
+                        // The prefetch follows the first format: its posts are the first
+                        // format's own (`Posts::first_format`).
+                        warnings[start].first_format(&messages);
                     }
                     if batch_read.one_by_one {
                         // Without `taxdb.bti` the reports' fetches look nothing up, but a lookup that
@@ -5041,13 +5052,15 @@ fn run_batch_loop(
                     &messages,
                 );
                 match result_warnings {
-                    true => warnings[index].lines(&text),
+                    true => warnings[index].first_format_lines(&text),
                     false => warnings[index].later(&text),
                 }
             }
         }
+        // The texts of the first format's fetches one by one are its own, as its result
+        // warnings (`Posts::first_format`).
         for (offset, messages) in query_fetches.into_iter().enumerate() {
-            warnings[start + offset].lines(&messages);
+            warnings[start + offset].first_format_lines(&messages);
         }
         if stream {
             // The batch's reports, written now, as NCBI's loop prints a batch's result sets

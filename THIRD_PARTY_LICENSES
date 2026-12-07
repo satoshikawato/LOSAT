@@ -190,7 +190,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-anyhow 1.0.104
+anyhow 1.0.105
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/dtolnay/anyhow
 Linked into: losat CLI (all 7 targets); pylosat wheel (all 5 targets); LOSAT Web (both reactors)
@@ -596,7 +596,7 @@ THE SOFTWARE.
 ~~~~
 
 ================================================================================
-clap 4.6.9
+clap 4.6.10
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/clap-rs/clap
 Linked into: losat CLI (WASI targets: WASI, WASI threads); LOSAT Web (both reactors)
@@ -624,7 +624,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-clap_builder 4.6.7
+clap_builder 4.6.10
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/clap-rs/clap
 Linked into: losat CLI (WASI targets: WASI, WASI threads); LOSAT Web (both reactors)

@@ -1584,7 +1584,14 @@ fn build_subject_names(
     }
     let (taxids, taxonomy, parsed_taxonomy, taxdb_notes) = if is_xml2 && !db_ordinals.is_empty() {
         let db = db.expect("database subjects have a database");
-        read_reported_taxonomy(db, taxdb, &db_ordinals, &db_reported, &db_parsed, PROGRAM)?
+        read_reported_taxonomy(
+            db,
+            taxdb,
+            &db_ordinals,
+            &db_reported,
+            &db_parsed,
+            (PROGRAM, true),
+        )?
     } else {
         (Vec::new(), Vec::new(), Vec::new(), TaxdbNotes::default())
     };

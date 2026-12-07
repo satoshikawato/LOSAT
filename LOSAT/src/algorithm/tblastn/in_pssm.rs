@@ -112,12 +112,6 @@ pub(super) fn check_limits(
     // run that NCBI stops before its search or whose search strategy's request NCBI's stream
     // throws in (`PsiSearch::searches`, which requires the query to join the scope).
     let searched = psi.searches(args.strategy.is_some(), args.db.is_some());
-    // The XML and JSON query definition of a query whose annotations NCBI reads for it
-    // (`in_pssm::refuse_annot_defline`): only the search's reports read it (line WQA DECISIONS
-    // 153, row 22), so it applies to a run that searches.
-    if searched {
-        crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(psi, outfmt, "TBLASTN")?;
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:159-164
     // NCBI's split by queries reads the query file, which a PSSM search has not opened: NCBI
     // BLAST+ 2.17.0 aborts (probe `ts1.mt1.n2.6`). With `-subject` it runs on one thread.

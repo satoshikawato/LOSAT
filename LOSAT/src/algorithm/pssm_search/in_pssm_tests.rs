@@ -330,8 +330,9 @@ fn the_query_entry_joins_the_scope_as_ncbis_object_manager_adds_it() {
     let pssm = crate::blastinput::pssm_text::read_pssm_with_parameters(go_on.as_bytes()).unwrap();
     // A PSSM with scores whose query's coding NCBI's query source does not convert (ncbi8aa):
     // NCBI's set-up error at the query set-up after round 1's `-out_pssm` (`Stage::Setup`, line
-    // WQA DECISIONS 157 (a), probe I-D48w6a2), and LOSAT's refusal of psiblast's ASCII PSSM of
-    // it (`ncbis_query_source_stops_the_representation_the_data_and_a_nucleotide_coding`).
+    // WQA DECISIONS 157 (a), probe I-D48w6a2), after psiblast's ASCII PSSM of it, whose codes
+    // NCBI converts (probe I-D48w6b1 `wa.8aa`,
+    // `ncbis_query_source_stops_the_representation_the_data_and_a_nucleotide_coding`).
     let (search, file) = psi_search_and_object(pssm, PssmReader::PSIBLAST).unwrap();
     assert_eq!(
         search.stop_before_search(false, true),
@@ -342,13 +343,7 @@ fn the_query_entry_joins_the_scope_as_ncbis_object_manager_adds_it() {
         ))
     );
     assert!(file.valid);
-    assert!(
-        file.ascii_refusal
-            .as_deref()
-            .is_some_and(|ascii| ascii.contains("whose Seq-data is ncbi8aa")),
-        "{:?}",
-        file.ascii_refusal
-    );
+    assert_eq!(file.ascii_refusal, None);
     // Two Seq-ids of one handle (GenBank and EMBL share an accession alone): NCBI's exception
     // with the spelling of the handle's first Seq-id (`r5/out_ids5/ncbi/ps.one_emb_gb`).
     let two = |ids: &str, database: bool| {
@@ -1276,8 +1271,10 @@ fn a_nucleotide_query_stops_at_its_set_up_before_the_refusals_of_its_values() {
 // whose PSSM engine sets the query up (`PssmQueryStop::Scores`, before round 1's files), for a
 // PSSM with scores at the query set-up after round 1's `-out_pssm` (`PssmQueryStop::Setup`).
 // psiblast's ASCII PSSM of round 1 reads the coding and the letters before that: LOSAT refuses
-// that file (`InPssmFile::ascii_refusal`). Empty letters and a `length` of 0 in a nucleotide
-// coding convert nothing in NCBI's set-up: LOSAT's refusal of the coding at the set-up.
+// that file (`InPssmFile::ascii_refusal`) but of ncbi8aa, whose codes NCBI converts (probe
+// I-D48w6b1 `wa.8aa`: the file, then the set-up's error). Empty letters and a `length` of 0 in
+// a nucleotide coding convert nothing in NCBI's set-up: LOSAT's refusal of the coding at the
+// set-up.
 #[test]
 fn ncbis_query_source_stops_the_representation_the_data_and_a_nucleotide_coding() {
     use crate::algorithm::pssm_search::PssmQueryStop;
@@ -1356,7 +1353,7 @@ fn ncbis_query_source_stops_the_representation_the_data_and_a_nucleotide_coding(
                 )))
             },
             unhandled_encoding_error(7),
-            Some("whose Seq-data is ncbi8aa"),
+            None,
         ),
         (
             |inst: &mut SeqInst| {

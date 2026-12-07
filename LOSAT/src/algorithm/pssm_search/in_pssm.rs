@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 use super::rows::QueryPssm;
 use super::{PsiSearch, PssmQueryRequest, PssmStats, StopError};
@@ -833,7 +833,10 @@ pub(crate) fn psi_search_and_object_of(
     // status 255: LOSAT refuses the file before any output, line WQA D48 review r4), for empty
     // letters or a `length` of 0 (NCBI converts nothing and goes on), and for psiblast's ASCII
     // PSSM of a coding that NCBI's query source does not convert at all (`SeqData::Other`, whose
-    // query NCBI's set-up stops, `query_error`).
+    // query NCBI's set-up stops, `query_error`), but ncbi8aa: the ASCII PSSM converts its codes
+    // (`SeqData::ncbi8aa`; NCBI BLAST+ 2.17.0, line WQA D48 probe I-D48w6b1 `wa.8aa`: the file,
+    // then the set-up's error) where ncbi8na, ncbipna and ncbipaa end in NCBI's own error and gap
+    // reads past NCBI's table (no ASCII PSSM of theirs).
     if let Some(
         data
         @ (SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_)),
@@ -843,7 +846,7 @@ pub(crate) fn psi_search_and_object_of(
         refuse_value(
             &mut scores_error,
             &mut setup_error,
-            true,
+            data.ncbi8aa().is_none(),
             format!(
                 "a PSSM query whose Seq-data is {name} (LOSAT's PSSM search reads iupacaa, ncbieaa and ncbistdaa)"
             ),
@@ -1313,7 +1316,8 @@ fn refuse_after_request(slot: &mut Option<StopError>, refusal: anyhow::Error) {
 /// definition) reads its annotations: a query without a title whose annotations hold a feature (a
 /// feature table, or a feature Seq-table, whose rows the lookup makes into features). NCBI BLAST+
 /// 2.17.0 then names the query after its `prot` feature (line RG D3-1 `om/` cases x01-x04, outfmt 5
-/// and 16); LOSAT does not port that lookup (`om/SPEC.md` §1.3) and refuses those reports.
+/// and 16); LOSAT does not port that lookup (`om/SPEC.md` §1.3) and refuses those reports after
+/// the search strategy's request and psiblast's round 1 files (`refuse_annot_defline`).
 fn defline_reads_annot(query: &crate::report::serial::pssm::PssmQuery) -> bool {
     use crate::report::serial::asn_types::{table::member, Value};
     use member::seq_annot::data::{FTABLE, SEQ_TABLE};
@@ -1343,15 +1347,24 @@ fn defline_reads_annot(query: &crate::report::serial::pssm::PssmQuery) -> bool {
     )
 }
 
-/// The refusal of a report whose query definition NCBI makes from the annotations of a PSSM's
-/// query (`PsiSearch::defline_reads_annot`): XML and JSON (`outfmt` 5, 13, 14, 15, 16).
-pub(crate) fn refuse_annot_defline(search: &PsiSearch, outfmt: i32, program: &str) -> Result<()> {
-    if search.defline_reads_annot && matches!(outfmt, 5 | 13..=16) {
-        bail!(
-            "output format {outfmt} with a PSSM query without a title whose annot holds features (NCBI BLAST+ names the query in XML and JSON from those features, which LOSAT does not yet) is not supported by LOSAT's {program}"
+/// Records LOSAT's refusal of a report whose query definition NCBI makes from the annotations
+/// of a PSSM's query (`PsiSearch::defline_reads_annot`): XML and JSON (`outfmt` 5, 13, 14, 15,
+/// 16) among the search's formats `outfmts`. NCBI's report reads that definition only after the
+/// search, so the refusal is the stop of the query set-up (`PsiSearch::setup_error`, after the
+/// search strategy's request and psiblast's round 1 files; line WQA DECISIONS 153, row 22), unless
+/// a stop is there already. NCBI's XML and JSON reports of psiblast with more than one round read
+/// it after the later rounds' files, which LOSAT does not write then. The refusal names no one
+/// format: psiblast's library API resolves each format of a search apart, and its search options
+/// (`PsiSearch` among them) must be one for all.
+pub(crate) fn refuse_annot_defline(search: &mut PsiSearch, outfmts: &[i32], program: &str) {
+    if search.defline_reads_annot && outfmts.iter().any(|outfmt| matches!(outfmt, 5 | 13..=16)) {
+        refuse_after_request(
+            &mut search.setup_error,
+            anyhow::anyhow!(
+                "XML and JSON output (formats 5 and 13 to 16) with a PSSM query without a title whose annot holds features (NCBI BLAST+ names the query in XML and JSON from those features, which LOSAT does not yet) is not supported by LOSAT's {program}"
+            ),
         );
     }
-    Ok(())
 }
 
 /// The scores and gapped Karlin-Altschul block that `CPsiBlastImpl`'s constructor computes for a

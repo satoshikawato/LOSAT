@@ -1958,8 +1958,8 @@ fn a_nucleotide_pssm_query_writes_round_1s_files_before_ncbis_set_up_error() {
 // coding that NCBI's query source does not convert (ncbi8na, ncbipna, ncbi8aa, ncbipaa, gap; its
 // message names NCBI's C++ constructor: LOSAT's words name the query's Seq-data). `CPsiBlastImpl`
 // reads no query value of a PSSM with scores, so NCBI writes the request and round 1's
-// `-out_pssm` (and `-out_ascii_pssm`, whose letters ncbistdaa gives), then its query set-up stops
-// the run with the engine error, status 3.
+// `-out_pssm` (and `-out_ascii_pssm`, whose letters ncbistdaa gives, or ncbi8aa's codes: probe
+// wa.8aa of I-D48w6b1), then its query set-up stops the run with the engine error, status 3.
 #[cfg(target_os = "linux")]
 #[test]
 fn ncbis_query_set_up_error_comes_after_round_1s_files_of_a_pssm_with_scores() {
@@ -1975,7 +1975,7 @@ fn ncbis_query_set_up_error_comes_after_round_1s_files_of_a_pssm_with_scores() {
         Option<&'static str>,
         bool,
     );
-    let rows: [Row; 16] = [
+    let rows: [Row; 17] = [
         (
             "w5_virtual",
             &[b2::VIRTUAL],
@@ -2026,6 +2026,7 @@ fn ncbis_query_set_up_error_comes_after_round_1s_files_of_a_pssm_with_scores() {
         ("8na", &[b2::NCBI8NA], "w6a2_8na", None, false),
         ("pna", &[b2::NCBIPNA], "w6a2_pna", None, false),
         ("8aa", &[b2::NCBI8AA], "w6a2_8aa", None, false),
+        ("8aa", &[b2::NCBI8AA], "w6a2_8aa", Some("w6b1_8aa"), true),
         ("paa", &[b2::NCBIPAA], "w6a2_paa", None, false),
         ("gap", &[b2::GAP], "w6a2_gap", None, false),
     ];
@@ -2253,4 +2254,56 @@ fn a_refused_score_or_id_comes_after_round_1s_files_and_their_posts() {
         }
         assert_eq!(names(&dir), files, "{row}");
     }
+}
+
+// NCBI 2.17.0 (probe d22.W of B-D48b2, line WQA D48, 2026-12-07; DECISIONS 153, row 22): the twin
+// of the `annot.xml` row of
+// `a_refused_query_value_ends_with_ncbis_exception_where_the_request_throws` whose request NCBI
+// writes whole (`ps9_xml_dl_base.xml` without the query's title, a `prot` feature in its
+// annotations; -outfmt 5). NCBI writes the request and round 1's `-out_pssm` and
+// `-out_ascii_pssm`, then searches and names the query after the feature in its XML report
+// (status 0); LOSAT writes the same files and ends with its refusal of that report there, status
+// 1, with nothing on the standard output.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refused_query_definition_comes_after_round_1s_files() {
+    let (base, dir, home) = scratch("b2_annot_twin");
+    let (file, asn, ascii) = (dir.join("s.asn"), dir.join("p.asn"), dir.join("a.txt"));
+    let input = pssm_variant(
+        &base.join("in"),
+        "annot.xml",
+        "ps9_xml_dl_base.xml",
+        &[b2::NO_TITLE, b2::PROT_FEATURE],
+    );
+    let output = losat_psiblast(&home)
+        .args(["-db", "tests/db_search/paja", "-in_pssm", path(&input)])
+        .args(["-num_threads", "1", "-export_search_strategy", path(&file)])
+        .args(["-out_pssm", path(&asn), "-out_ascii_pssm", path(&ascii)])
+        .args(["-outfmt", "5"])
+        .output()
+        .expect("run LOSAT CLI");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Error: XML and JSON output (formats 5 and 13 to 16) with a PSSM query without a title whose annot holds features (NCBI BLAST+ names the query in XML and JSON from those features, which LOSAT does not yet) is not supported by LOSAT's PSIBLAST\n"
+    );
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        ncbi_file("db.xml.ps.b2_annot_twin.strat.asn")
+    );
+    assert_eq!(
+        std::fs::read(&asn).unwrap(),
+        ncbi_file("db.xml.ps.b2_annot_twin.outpssm.asn")
+    );
+    assert_eq!(
+        std::fs::read(&ascii).unwrap(),
+        ncbi_file("db.xml.ps.b2_base.outascii.txt")
+    );
+    assert_eq!(names(&dir), ["a.txt", "p.asn", "s.asn"]);
 }

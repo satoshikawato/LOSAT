@@ -275,11 +275,20 @@ fn pssm_variant(dir: &Path, name: &str, base: &str, edits: &[(&str, &str)]) -> s
     file
 }
 
-/// A query Seq-inst of repr `virtual`, a nucleotide query (mol `dna`) and its Seq-data in iupacna:
-/// edits of the B-D48b2 probes; no Seq-data and its Seq-data in ncbi8aa: edits of the I-D48w6a
-/// and I-D48w6a2 probes (those of `psiblast_pssm_files.rs`'s `mod b2`).
+/// A query Seq-inst of repr `virtual`, a nucleotide query (mol `dna`), its Seq-data in iupacna and
+/// a query without its title whose annotations hold a `prot` feature: edits of the B-D48b2 probes;
+/// no Seq-data and its Seq-data in ncbi8aa: edits of the I-D48w6a and I-D48w6a2 probes (those of
+/// `psiblast_pssm_files.rs`'s `mod b2`).
 #[cfg(target_os = "linux")]
 mod b2 {
+    pub const NO_TITLE: (&str, &str) = (
+        "\n                  <Seqdesc>\n                    <Seqdesc_title>rnd random</Seqdesc_title>\n                  </Seqdesc>",
+        "",
+    );
+    pub const PROT_FEATURE: (&str, &str) = (
+        "</Bioseq_inst>",
+        "</Bioseq_inst>\n              <Bioseq_annot><Seq-annot><Seq-annot_data><Seq-annot_data_ftable><Seq-feat><Seq-feat_data><SeqFeatData><SeqFeatData_prot><Prot-ref><Prot-ref_name><Prot-ref_name_E>myprot</Prot-ref_name_E></Prot-ref_name></Prot-ref></SeqFeatData_prot></SeqFeatData></Seq-feat_data><Seq-feat_location><Seq-loc><Seq-loc_whole><Seq-id><Seq-id_local><Object-id><Object-id_str>Query_1</Object-id_str></Object-id></Seq-id_local></Seq-id></Seq-loc_whole></Seq-loc></Seq-feat_location></Seq-feat></Seq-annot_data_ftable></Seq-annot_data></Seq-annot></Bioseq_annot>",
+    );
     pub const VIRTUAL: (&str, &str) = (
         "<Seq-inst_repr value=\"raw\"/>",
         "<Seq-inst_repr value=\"virtual\"/>",
@@ -398,4 +407,45 @@ fn a_refused_or_nucleotide_pssm_query_ends_where_ncbis_request_or_set_up_stops()
         );
         assert_eq!(std::fs::read(&file).unwrap(), ncbi_file(request), "{name}");
     }
+}
+
+// NCBI 2.17.0 (probe t.d22 of I-D48w6b1, line WQA D48, 2026-12-07; DECISIONS 153, row 22): the
+// query of `ps9_xml_dl_base.xml` without its title, a `prot` feature in its annotations, with
+// -outfmt 5. NCBI writes the request, then searches and names the query after the feature in its
+// XML report (status 0); LOSAT writes the same request and ends with its refusal of that report,
+// status 1, with nothing on the standard output.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refused_query_definition_comes_after_the_request() {
+    let dir = temp_support::unique_dir("losat_tblastn_in_pssm_annot_twin");
+    let file = dir.join("s.asn");
+    let input = pssm_variant(
+        &dir.join("in"),
+        "annot.xml",
+        "ps9_xml_dl_base.xml",
+        &[b2::NO_TITLE, b2::PROT_FEATURE],
+    );
+    let output = losat_tblastn()
+        .args(["-db", "tests/db_search/tslice"])
+        .args(["-in_pssm", input.to_str().unwrap()])
+        .args(["-num_threads", "1", "-outfmt", "5"])
+        .arg("-export_search_strategy")
+        .arg(&file)
+        .output()
+        .expect("run LOSAT CLI");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Error: XML and JSON output (formats 5 and 13 to 16) with a PSSM query without a title whose annot holds features (NCBI BLAST+ names the query in XML and JSON from those features, which LOSAT does not yet) is not supported by LOSAT's TBLASTN\n"
+    );
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        ncbi_file("db.xml.tbn.w6b1_annot_twin.strat.asn")
+    );
 }

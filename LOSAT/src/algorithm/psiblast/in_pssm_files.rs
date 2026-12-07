@@ -113,7 +113,8 @@ fn written_back_refusal(file: &InPssmFile, request: &PssmRequest) -> Result<()> 
 /// `tk_low_iupac.files`), and to the capitals, `*` and `-` of ncbieaa; any other byte gives 0xff,
 /// whose `char` (-1) reads before `NCBISTDAA_TO_AMINOACID`, and an NCBIstdaa code of 28 or more
 /// reads past it (NCBI BLAST+ 2.17.0 printed a NUL byte, M4a-1c E probe
-/// `old_ps_bad_iupacaa.ps.files`).
+/// `old_ps_bad_iupacaa.ps.files`). The codes of ncbi8aa are copied as NCBIstdaa codes
+/// (`SeqData::ncbi8aa`).
 fn ascii_letters_defined(object: &PssmWithParameters) -> bool {
     match object
         .pssm
@@ -129,10 +130,10 @@ fn ascii_letters_defined(object: &PssmWithParameters) -> bool {
         Some(SeqData::Ncbieaa(text)) => text
             .iter()
             .all(|&c| c.is_ascii_uppercase() || c == b'*' || c == b'-'),
-        Some(
-            SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_),
-        )
-        | None => true,
+        Some(data @ SeqData::Other(_)) => data
+            .ncbi8aa()
+            .is_none_or(|codes| codes.iter().all(|&code| usize::from(code) < BLASTAA_SIZE)),
+        Some(SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_)) | None => true,
     }
 }
 
@@ -201,8 +202,8 @@ fn check_long_ascii(object: &PssmWithParameters) -> Result<()> {
 }
 
 /// The query's letters as NCBIstdaa codes (`CPssm::GetQuerySequenceData`, which converts an
-/// IUPACaa or NCBIeaa `Seq-data`, an IUPACaa letter in either case: `ascii_letters_defined`;
-/// `in_pssm` admits only letters of NCBIstdaa).
+/// IUPACaa or NCBIeaa `Seq-data`, an IUPACaa letter in either case, and copies ncbi8aa's codes:
+/// `ascii_letters_defined`; `in_pssm` admits only letters of NCBIstdaa).
 fn query_codes(object: &PssmWithParameters) -> Vec<u8> {
     const LETTERS: &[u8; BLASTAA_SIZE] =
         crate::algorithm::pssm_search::in_pssm::NCBISTDAA_TO_AMINOACID;
@@ -220,10 +221,8 @@ fn query_codes(object: &PssmWithParameters) -> Vec<u8> {
             .iter()
             .map(|letter| LETTERS.iter().position(|c| c == letter).unwrap_or(0) as u8)
             .collect(),
-        Some(
-            SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_),
-        )
-        | None => Vec::new(),
+        Some(data @ SeqData::Other(_)) => data.ncbi8aa().map(<[u8]>::to_vec).unwrap_or_default(),
+        Some(SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_)) | None => Vec::new(),
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:202, 253-258
     // NCBI reference (598d8ae6): c++/src/objects/scoremat/Pssm.cpp:61-74 (`CPssm::GetQueryLength`)

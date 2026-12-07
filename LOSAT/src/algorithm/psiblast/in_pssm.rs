@@ -105,12 +105,6 @@ pub(crate) fn check_in_pssm_options(
     if !psi.searches(args.strategy.is_some(), args.db.is_some()) {
         return Ok(());
     }
-    // The XML and JSON query definition of a query whose annotations NCBI reads for it
-    // (`in_pssm::refuse_annot_defline`): only the search's reports read it (line WQA DECISIONS
-    // 153, row 22), so it applies to a run that searches, for each requested format.
-    for &number in outfmts {
-        crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(psi, number, "PSIBLAST")?;
-    }
     // The archive's request holds the PSSM that the search holds (`PsiSearch::archive_pssm`):
     // `-in_pssm`'s object, whose delayed member of another format the archive's stream writes
     // through `Traced`, which ends with NCBI's exception where NCBI's read of it fails (line

@@ -13,10 +13,11 @@
   read. After the prolog and the request that `-export_search_strategy` asks for, `psiblast` refuses, for a PSSM of
   frequency ratios only, the query's Seq-data coding, Seq-inst, letters and sizes and a PSSM written by row or without
   scaled scores; after round 1's `-out_pssm` and `-out_ascii_pssm` files it refuses those query values of a PSSM with
-  scores, the query's Seq-ids and titles that NCBI's reports show differently, a score outside -32,768 to 32,767 and
-  column sums of 2^30 or more; `tblastn -in_pssm` writes the prolog and the request, then refuses. With
-  `-out_ascii_pssm`, `psiblast` refuses the Seq-data coding, letters or sizes of a PSSM with scores before any output
-  (NCBI's file reads them first). A query that NCBI's query set-up stops at ends with
+  scores, the query's Seq-ids and titles that NCBI's reports show differently, the XML and JSON reports' definition
+  line of an untitled query whose annotations hold features (refused before the request until now), a score outside
+  -32,768 to 32,767 and column sums of 2^30 or more; `tblastn -in_pssm` writes the prolog and the request, then
+  refuses. With `-out_ascii_pssm`, `psiblast` refuses the Seq-data coding, letters or sizes of a PSSM with scores
+  before any output (NCBI's file reads them first), and now writes that file of a query in ncbi8aa, as NCBI does. A query that NCBI's query set-up stops at ends with
   NCBI's error there instead (exit status 3): a nucleotide query, and now also a Seq-inst that is not `raw` and letters
   in a coding that NCBI does not convert to a protein one (iupacna, ncbi2na, ncbi4na, ncbi8na, ncbipna, ncbi8aa, ncbipaa, a gap),
   which LOSAT refused. A run whose search strategy's request NCBI's stream cannot write ends

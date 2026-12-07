@@ -1,3 +1,3 @@
-- `blast_formatter -archive` and the archive writers no longer rescan the bytes they hold: deep nested archives
-  (10,000+ levels) are written about 2 times faster (20,000 and 50,000 levels, `-outfmt 8` and `12`: 53 to 56 %
-  less time, 95 to 97 % fewer instructions); the output does not change.
+- `blast_formatter -archive` of deep nested archives (20,000 and 50,000 levels) is about 2 times faster
+  with `-outfmt 8`, `11` and `12` (53 to 56 % less time, 94 to 97 % fewer instructions); the `-outfmt 11` archive in
+  XML (`ARCHIVE_FORMAT=xml`) is about 1.3 times faster (25 % less time). The output does not change.

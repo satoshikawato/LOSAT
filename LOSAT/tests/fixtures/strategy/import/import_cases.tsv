@@ -827,3 +827,35 @@ S4.blastx.window_neg40.dbhard_ov.nt4	blastx	-import_search_strategy {ss}/s3.blas
 S3.a.blastn_WindowMaskerTaxId_0.f11	blastn	-import_search_strategy {ss}/s3a.blastn_WindowMaskerTaxId_0.ss -outfmt 11	0	8b4eae644302513a	c7d9e175b47ef7bc
 S1.blastn.useidx_force_noname	blastn	-import_search_strategy {ss}/blastn.useidx_force_noname.ss	0	18d4dad5d024ef63	e2db628c75015f11
 S1.blastn.useidx_force_noname.f11	blastn	-import_search_strategy {ss}/blastn.useidx_force_noname.ss -outfmt 11	0	9081646df545c6ae	e2db628c75015f11
+# D58 rows (line WQA-AR item D58, probe fix-d58/probe/gen.py of 2026-12-08): query sets nested in the query set, with
+# descriptors on the sets and on the queries (the generator reads a query's parents' descriptors).
+D58.n__own_est	blastn	-import_search_strategy {ss}/d58.n__own_est.ss	0	55aa4c27f554b59e	c7d9e175b47ef7bc
+D58.n__own_plasmid	blastn	-import_search_strategy {ss}/d58.n__own_plasmid.ss	0	ae0e47bf59870809	c7d9e175b47ef7bc
+D58.n__set_plasmid	blastn	-import_search_strategy {ss}/d58.n__set_plasmid.ss	0	18fdb5864f1e5f75	c7d9e175b47ef7bc
+D58.n__set_source	blastn	-import_search_strategy {ss}/d58.n__set_source.ss	0	88afd9d528bb594d	c7d9e175b47ef7bc
+D58.n__set_tsa	blastn	-import_search_strategy {ss}/d58.n__set_tsa.ss	0	e42a7b92f245fef0	c7d9e175b47ef7bc
+D58.d58__none	blastp	-import_search_strategy {ss}/d58.d58__none.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.d58__other	blastp	-import_search_strategy {ss}/d58.d58__other.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.d58__source	blastp	-import_search_strategy {ss}/d58.d58__source.ss	0	346efff6cc328cc8	1fc42b53917c7075
+D58.d58__title	blastp	-import_search_strategy {ss}/d58.d58__title.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.d58t__none	blastp	-import_search_strategy {ss}/d58.d58t__none.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.d58t__other	blastp	-import_search_strategy {ss}/d58.d58t__other.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.d58t__source	blastp	-import_search_strategy {ss}/d58.d58t__source.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.d58t__title	blastp	-import_search_strategy {ss}/d58.d58t__title.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.x__inner_source_first	blastp	-import_search_strategy {ss}/d58.x__inner_source_first.ss	0	346efff6cc328cc8	1fc42b53917c7075
+D58.x__own_autodef	blastp	-import_search_strategy {ss}/d58.x__own_autodef.ss	0	346efff6cc328cc8	1fc42b53917c7075
+D58.x__own_comment	blastp	-import_search_strategy {ss}/d58.x__own_comment.ss	0	b672f9247f70cc10	1fc42b53917c7075
+D58.x__own_embl_tpa	blastp	-import_search_strategy {ss}/d58.x__own_embl_tpa.ss	0	2e2cfd11fd347d1f	1fc42b53917c7075
+D58.x__own_gb_tpa	blastp	-import_search_strategy {ss}/d58.x__own_gb_tpa.ss	0	975d0e814be80d93	1fc42b53917c7075
+D58.x__own_other	blastp	-import_search_strategy {ss}/d58.x__own_other.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.x__own_pdb	blastp	-import_search_strategy {ss}/d58.x__own_pdb.ss	0	2d3d137199a371c8	1fc42b53917c7075
+D58.x__own_source	blastp	-import_search_strategy {ss}/d58.x__own_source.ss	0	346efff6cc328cc8	1fc42b53917c7075
+D58.x__own_title_set_source	blastp	-import_search_strategy {ss}/d58.x__own_title_set_source.ss	0	7b61cc5b0e486373	1fc42b53917c7075
+D58.x__own_unreviewed	blastp	-import_search_strategy {ss}/d58.x__own_unreviewed.ss	0	76ad4ba1236fd856	1fc42b53917c7075
+D58.x__own_unverified	blastp	-import_search_strategy {ss}/d58.x__own_unverified.ss	0	b84711fd1df8eff1	1fc42b53917c7075
+D58.x__own_user_other	blastp	-import_search_strategy {ss}/d58.x__own_user_other.ss	0	b03af155688350e0	1fc42b53917c7075
+D58.x__pdb_set_title	blastp	-import_search_strategy {ss}/d58.x__pdb_set_title.ss	0	04f30f85d4b6f781	1fc42b53917c7075
+D58.x__set_unverified	blastp	-import_search_strategy {ss}/d58.x__set_unverified.ss	0	b84711fd1df8eff1	1fc42b53917c7075
+D58.x__sibling_after_set	blastp	-import_search_strategy {ss}/d58.x__sibling_after_set.ss	0	a9423c869da4d4ad	1fc42b53917c7075
+D58.x__two_entries	blastp	-import_search_strategy {ss}/d58.x__two_entries.ss	0	6b112034afea72ad	1fc42b53917c7075
+D58.x__two_levels	blastp	-import_search_strategy {ss}/d58.x__two_levels.ss	0	40d64ab2053df53e	1fc42b53917c7075

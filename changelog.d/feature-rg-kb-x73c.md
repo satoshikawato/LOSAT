@@ -5,6 +5,6 @@
   accession without its version), or shows such an id in its description line; LOSAT refused
   these runs. The sequence shows the query's ids and length, and the alignment rows its letters,
   as under the query in NCBI's report; a description line that shows a query's id shows that
-  query's title. `blastx`, `tblastn`, `tblastx` and `rpstblastn`, BLAST XML and JSON, and a
-  generated id (`Query_N`) keep the refusal, as do the sections where NCBI aborts in its own
-  merge of the query's alignments.
+  query's title. `blastx`, `tblastn`, `tblastx` and `rpstblastn`, and a generated id (`Query_N`)
+  keep the refusal in these formats, as do the sections where NCBI aborts in its own merge of the
+  query's alignments.

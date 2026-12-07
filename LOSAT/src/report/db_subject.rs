@@ -2632,8 +2632,8 @@ impl ScopeRecord {
         found
     }
 
-    /// The sequences that `m_Ids` may hold now, by ordinal id, in order (tests).
-    #[cfg(test)]
+    /// The sequences that `m_Ids` may hold now, by ordinal id, in order
+    /// (`common::database::TaxdbRun::loaded`).
     pub fn registered_sequences(&self) -> Vec<u32> {
         let mut ordinals: Vec<u32> = self
             .ids
@@ -5073,6 +5073,44 @@ impl ParsedSubject {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
+    /// The subject of a Seq-align id `alignment_id` that no Bioseq of NCBI's scope holds and for
+    /// which NCBI asks no server (a local or SRA Seq-id that neither the request nor the database
+    /// holds, as in a database rebuilt without it after the search): the scope gets no Bioseq for
+    /// it (`scope_finds_none`), so the reports write what they write of an empty Bioseq handle
+    /// (`Unknown`, `no longer exists in database...alignment skipped`) from the Seq-align id
+    /// alone. Its one definition line holds that id and no title; it is no database sequence.
+    pub fn no_bioseq(alignment_id: ParsedSeqId) -> Self {
+        Self {
+            set: DeflineSet {
+                deflines: vec![BlastDefline {
+                    ids: vec![alignment_id.clone()],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            },
+            alignment_id,
+            target: 0,
+            described: 0,
+            described_other: None,
+            unfetchable: false,
+            resolution: ScopeResolution::default(),
+            scope_finds_none: true,
+            load_throws: false,
+            sequence: None,
+            show_gis: false,
+            source: SourceTaxname::Unnamed,
+            record: false,
+            local_record: false,
+            use_this_seqid: Vec::new(),
+            saccver: std::sync::OnceLock::new(),
+            reported_keys: std::sync::OnceLock::new(),
+            masks_id: None,
+            skipped_id: std::sync::OnceLock::new(),
+            titles: None,
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:482-498
     /// Whether the outfmt 0, XML and archive reports show this `-subject` record as one read
     /// without `-parse_deflines` (a local id `Subject_N`, `BelievedIds::subject_local`); its
@@ -5623,10 +5661,7 @@ impl ParsedSubject {
     /// Seq-align id but for a PDB `chain` that the handle normalizes
     /// (`seqid::mask_handle::pdb_handle_seq_id`).
     pub fn loader_id(&self) -> std::borrow::Cow<'_, ParsedSeqId> {
-        match handle_changes(&self.alignment_id) {
-            Some(handle) => std::borrow::Cow::Owned(handle),
-            None => std::borrow::Cow::Borrowed(&self.alignment_id),
-        }
+        loader_seq_id(&self.alignment_id)
     }
 
     /// What NCBI's lookup of the Seq-align id finds where that is not this sequence
@@ -7187,8 +7222,21 @@ impl ParsedSubject {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:389-411
+/// The Seq-id that NCBI's data loader looks the Seq-id `id` up as and compares with the ids of
+/// the sequence its lookup gives (`CSeq_id_Handle::GetSeqId` of the id's handle): `id` but for a
+/// PDB `chain` that the handle normalizes (`handle_changes`). The one form of a reported
+/// sequence's Seq-align id (`ParsedSubject::loader_id`) and of a dropped query's Seq-id
+/// (`report::query_bioseq::ScopeDatabase::serves`).
+pub(crate) fn loader_seq_id(id: &ParsedSeqId) -> std::borrow::Cow<'_, ParsedSeqId> {
+    match handle_changes(id) {
+        Some(handle) => std::borrow::Cow::Owned(handle),
+        None => std::borrow::Cow::Borrowed(id),
+    }
+}
+
 /// The Seq-id of the handle of the Seq-align id `id` where it is not `id` in a way that
-/// `compare` sees (`ParsedSubject::loader_id`): a PDB id whose `chain` the handle normalizes
+/// `compare` sees (`loader_seq_id`): a PDB id whose `chain` the handle normalizes
 /// (`seqid::mask_handle::pdb_handle_seq_id`). A branch on the decoded id: other ids cost nothing.
 fn handle_changes(id: &ParsedSeqId) -> Option<ParsedSeqId> {
     let ParsedSeqId::Pdb(pdb) = id else {

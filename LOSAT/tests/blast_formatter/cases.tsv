@@ -2187,6 +2187,158 @@ aff_txn4n_6pfs	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_txn4n.asn -outfmt '6 qseqi
 # Rows from of6_bx_empty_s0_seqs on (line DBID item hr2dl, review 4, 2026-11-30): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build, as the rows of6_bx on), every NCBI run under unshare -rn as tests/masker_fixtures.rs runs the row (of6_bx_empty, rerun with them, gave its frozen bytes). in/bx_empty_s0.asn and in/bx_empty_q0.asn: in/bx_empty.asn with the subject's (the query's) interval of its HSP of length 0 at position 0, from 0 to 4294967295 (the unsigned TSeqPos of from - 1): GetSeqString reads GetSeqData(0, 0), no letter (a saturating to + 1 had read the whole sequence).
 of6_bx_empty_s0_seqs	-archive in/bx_empty_s0.asn -outfmt '6 qseq sseq'
 of6_bx_empty_q0_seqs	-archive in/bx_empty_q0.asn -outfmt '6 qseq sseq'
+# Rows from pw0_disc on (line WQA item D43, ad-WQA-29, 2026-11-30): Seq-aligns of discontinuous segments (Disc-seg). NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build), every NCBI run under unshare -cn, twice with identical bytes, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/scripts/mkdisc.py: in/disc.asn is in/bn.asn with its Seq-align the one part of a Disc-seg that carries the same scores; in/disc_two.asn, in/bn.asn with one Disc-seg of two parts of its Seq-align (query letters 11-50 and 61-100) and no hsp_percent_coverage; in/disc_after.asn, in/bn.asn with its Seq-align, then the Disc-seg of in/disc.asn; in/disc_q2.asn, in/db.asn with the first Seq-align of its second query in a Disc-seg as in in/disc.asn. NCBI's GetDenseg() throws on a Disc-seg (an invalid archive): a tabular report ends at the row whose fields need the alignment's counts, a pairwise or query-anchored one after the Query= lines of the query whose description table, or sort of -sorthits or -sorthsps, reads it. refused_pw_disc_display (only NCBI's alignment display reads the Disc-seg) and refused_pw_disc_sort_past_table (a sort, and more subjects than -num_descriptions) are LOSAT's refusals; NCBI's bytes stay in ncbi/.
+pw0_disc	-archive in/disc.asn
+qa1_disc	-archive in/disc.asn -outfmt 1
+qa2_disc	-archive in/disc.asn -outfmt 2
+qa3_disc	-archive in/disc.asn -outfmt 3
+qa4_disc	-archive in/disc.asn -outfmt 4
+of6_disc	-archive in/disc.asn -outfmt 6
+of7_disc	-archive in/disc.asn -outfmt 7
+of10_disc	-archive in/disc.asn -outfmt 10
+of20_disc	-archive in/disc.asn -outfmt 20
+of6_disc_fields	-archive in/disc.asn -outfmt '6 qseqid sseqid evalue bitscore score qcovhsp'
+of7_disc_fields	-archive in/disc.asn -outfmt '7 qseqid sseqid evalue bitscore'
+of10_disc_fields	-archive in/disc.asn -outfmt '10 qseqid sseqid evalue qlen slen stitle'
+of20_disc_fields	-archive in/disc.asn -outfmt '20 qseqid sseqid evalue'
+of6_disc_qcovs	-archive in/disc.asn -outfmt '6 qseqid sseqid qcovs'
+of6_disc_qcovus	-archive in/disc.asn -outfmt '6 qseqid sseqid qcovus'
+of6_disc_two	-archive in/disc_two.asn -outfmt 6
+of6_disc_two_qcovhsp	-archive in/disc_two.asn -outfmt '6 qseqid sseqid qcovhsp evalue'
+pw0_disc_two	-archive in/disc_two.asn
+of6_disc_after	-archive in/disc_after.asn -outfmt 6
+of7_disc_after	-archive in/disc_after.asn -outfmt 7
+pw0_disc_after	-archive in/disc_after.asn
+qa3_disc_after	-archive in/disc_after.asn -outfmt 3
+of6_disc_q2	-archive in/disc_q2.asn -outfmt 6
+of7_disc_q2	-archive in/disc_q2.asn -outfmt 7
+of20_disc_q2	-archive in/disc_q2.asn -outfmt 20
+pw0_disc_q2	-archive in/disc_q2.asn
+qa1_disc_q2	-archive in/disc_q2.asn -outfmt 1
+pw0_disc_sorthits1	-archive in/disc.asn -sorthits 1
+pw0_disc_sorthsps1	-archive in/disc.asn -sorthsps 1
+pw0_disc_q2_sorthits3	-archive in/disc_q2.asn -sorthits 3
+pw0_disc_q2_sorthsps2	-archive in/disc_q2.asn -sorthsps 2
+refused_pw_disc_display	-archive in/disc.asn -num_descriptions 0
+refused_pw_disc_sort_past_table	-archive in/disc_q2.asn -sorthits 1 -num_descriptions 1
+# Rows from refused_pw_disc_matrix_only on (line WQA item D43, review r1's H1, H2 and L1, ad-WQA-30, 2026-12-01): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build), every NCBI run under timeout 60 unshare -cn prlimit, twice with identical bytes, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/scripts/mk_f.py: in/disc_rp0.asn is in/disc.asn with the algorithm options MatchReward 0 and MismatchPenalty 0 (blastn's matrix-only scoring: NCBI writes no description table); in/disc_global.asn, in/disc.asn with its Seq-align of type global (no description table either); in/disc_hspnum.asn, in/disc.asn with a score seq_hspnum 1 first in its Seq-align's scores (the description table takes the subject's values from the scores and reads no segments), in/disc_hspnum_real.asn the same with the real value 1 (NCBI's GetInt() throws: an invalid archive); in/disc_hspnum_s2.asn, in/db.asn with each Seq-align of its first query in a Disc-seg, the first with seq_hspnum 1 (the table reads the second's segments: an invalid archive); in/disc_ds_qcovus.asn, in/bn.asn with its Seq-align in a Disc-seg, then a Dense-seg of the same subject at subject letters 151-270 (qcovus maps the later Dense-seg as NCBI's GetUniqSeqCoverage does); in/ds_disc_qcovus.asn, the two the other way round, the later in a Disc-seg (GetDenseg() throws). The refused_* rows are LOSAT's refusals of a Disc-seg that only NCBI's alignment display reads (NCBI writes the report, rc 0); NCBI's bytes stay in ncbi/.
+refused_pw_disc_matrix_only	-archive in/disc_rp0.asn
+refused_pw_disc_matrix_only_sorthits1	-archive in/disc_rp0.asn -sorthits 1
+refused_qa1_disc_matrix_only	-archive in/disc_rp0.asn -outfmt 1
+refused_pw_disc_global	-archive in/disc_global.asn
+refused_pw_disc_global_sorthits1	-archive in/disc_global.asn -sorthits 1
+refused_pw_disc_hspnum	-archive in/disc_hspnum.asn
+refused_pw_disc_hspnum_sorthits1	-archive in/disc_hspnum.asn -sorthits 1
+pw0_disc_hspnum_real	-archive in/disc_hspnum_real.asn
+pw0_disc_hspnum_s2	-archive in/disc_hspnum_s2.asn
+of6_disc_ds_qcovus	-archive in/disc_ds_qcovus.asn -outfmt '6 qseqid sseqid qcovus'
+of6_ds_disc_qcovus	-archive in/ds_disc_qcovus.asn -outfmt '6 qseqid sseqid qcovus'
+# Rows from pw0_disc_hspnum_apart on (line WQA item D43, review r2's H1 and M1, ad-WQA-33, 2026-12-01): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build), every NCBI run under timeout 60 unshare -cn prlimit, twice with identical bytes, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/r2/mk3.py from in/db.asn's first query: in/disc_hspnum_apart.asn, its first Seq-align with a score seq_hspnum 1, its second (another subject), then the first in a Disc-seg (the first subject in two runs: -sorthits puts its hits next to each other, where the seq_hspnum may come first in the description table's run; with no sort of the hits the Disc-seg is a run of its own); in/disc_gi_before.asn, its first Seq-align with a score gi:abc (a gi: name that NCBI cannot convert), then the second in a Disc-seg (the table reads the first run's scores before the Disc-seg's run); in/disc_gi_in_run.asn, one run of the first Seq-align three times: as it is, with a score gi:abc, then in a Disc-seg (the table reads the scores of each Seq-align of the run). The refused_* rows: under -sorthits the sort's order decides whether the table reads the Disc-seg; NCBI's error on gi:abc names its source file (CStringException), which LOSAT refuses by name; NCBI's bytes stay in ncbi/.
+pw0_disc_hspnum_apart	-archive in/disc_hspnum_apart.asn
+refused_pw_disc_hspnum_apart_sorthits1	-archive in/disc_hspnum_apart.asn -sorthits 1
+refused_pw_disc_hspnum_apart_sorthits2	-archive in/disc_hspnum_apart.asn -sorthits 2
+refused_pw_disc_hspnum_apart_sorthits3	-archive in/disc_hspnum_apart.asn -sorthits 3
+refused_pw_disc_hspnum_apart_sorthits4	-archive in/disc_hspnum_apart.asn -sorthits 4
+pw0_disc_hspnum_apart_sorthsps1	-archive in/disc_hspnum_apart.asn -sorthsps 1
+pw0_disc_hspnum_apart_sorthsps2	-archive in/disc_hspnum_apart.asn -sorthsps 2
+pw0_disc_hspnum_apart_sorthsps3	-archive in/disc_hspnum_apart.asn -sorthsps 3
+pw0_disc_hspnum_apart_sorthsps4	-archive in/disc_hspnum_apart.asn -sorthsps 4
+refused_pw_disc_gi_before	-archive in/disc_gi_before.asn
+refused_pw_disc_gi_before_sorthits1	-archive in/disc_gi_before.asn -sorthits 1
+refused_pw_disc_gi_in_run	-archive in/disc_gi_in_run.asn
+refused_pw_disc_gi_in_run_sorthsps1	-archive in/disc_gi_in_run.asn -sorthsps 1
+# Rows from refused_pw_disc_gi_then_bad on (line WQA item D43, review r3's M1, ad-WQA-36, 2026-12-01): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/rr3/mk5.py and r3/mk4.py from in/db.asn's first query, each ending in a Seq-align whose Seq-ids do not read (one Seq-id): in/disc_gi_then_bad.asn, its first Seq-align with a score gi:abc, then the second in a Disc-seg, then that Seq-align; in/disc_real_then_bad.asn, the same with the first Seq-align's score as a real (NCBI's table reads it as an integer: invalid archive); in/gi_then_bad.asn, its first Seq-align with a score gi:abc, the second, then that Seq-align, with no Disc-seg. NCBI's table reads a run's values when it has read the Seq-ids of the next run's first Seq-align, before the Seq-align whose Seq-ids do not read. The refused_* rows: NCBI's error on gi:abc names its source file (CStringException), which LOSAT refuses by name.
+refused_pw_disc_gi_then_bad	-archive in/disc_gi_then_bad.asn
+pw0_disc_real_then_bad	-archive in/disc_real_then_bad.asn
+refused_pw_gi_then_bad	-archive in/gi_then_bad.asn
+# Rows from pw0_d43_mo_std on (line WQA item D43, ad-WQA-44, 2026-12-06): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/scripts/mk_mo.py from in/bn.asn with blastn's matrix-only scoring (MatchReward 0, MismatchPenalty 0: NCBI writes no description table): in/d43_mo_std.asn, its Seq-align's Dense-seg written as a Std-seg; in/d43_mo_std_broken.asn, that Std-seg doubled with the query id Query_9 (CreateDensegFromStdseg throws). With -sorthits or -sorthsps the sort reads no range of it and no table runs: only the alignment display converts it (its error after the query's Length= line; none with -num_alignments 0).
+pw0_d43_mo_std	-archive in/d43_mo_std.asn
+pw0_d43_mo_std_sorthits1	-archive in/d43_mo_std.asn -sorthits 1
+pw0_d43_mo_std_broken	-archive in/d43_mo_std_broken.asn
+pw0_d43_mo_std_broken_sorthits1	-archive in/d43_mo_std_broken.asn -sorthits 1
+pw0_d43_mo_std_broken_sorthsps1	-archive in/d43_mo_std_broken.asn -sorthsps 1
+pw0_d43_mo_std_broken_sorthits1_na0	-archive in/d43_mo_std_broken.asn -sorthits 1 -num_alignments 0
+# Rows from pw0_d43n_broken on (line WQA item D43, review r5's L1, ad-WQA-45, 2026-12-06): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/ws-w/make_archives.py from in/bx_subj.asn (Query_1's two Std-seg Seq-aligns of Subject_1, of Subject_2, then of Subject_3): in/d43n_broken.asn, Subject_3's first Seq-align with a second Std-seg whose query location names Query_9 (neither the range of its query row nor its conversion to a Dense-seg can be read); in/d43n_int.asn, the first Seq-align's bit_score an integer (NCBI reads it as a real: an invalid archive); in/d43n_int_broken_0.asn, both; in/d43n_int_broken_1.asn, both with Subject_3's run before Subject_2's (a run follows the broken one); in/d43n_hspnum_only.asn, Subject_3's first Seq-align with a first score seq_hspnum 1 (the description table takes the run's values from its seq_ scores, -1 where one is absent, and reads none of its segments), in/d43n_hspnum_only_1.asn the same with Subject_3's run before Subject_2's; in/d43n_hspnum_broken_0.asn and in/d43n_hspnum_broken_1.asn, those two with the broken Std-seg, which only the alignment display converts (its error after the alignments before it; with -outfmt 1 and 3 after the table, as their merge converts every shown Seq-align first; under -sorthits the table's row is that of the Seq-align first after the sort; with -num_alignments 2 the display ends before it and nothing reads it). By web-qa-20261119/fix-d43/ws-w/mk_m2.py: in/d43_seq_evalue_int.asn and in/d43_seq_hspnum_real.asn, in/bn.asn with a first score seq_evalue of an integer, or seq_hspnum of a real (the description table's read of a score of the other kind ends the report after the Query= lines with an invalid archive; with -num_descriptions 0 nothing reads it).
+pw0_d43n_broken	-archive in/d43n_broken.asn
+pw0_d43n_int	-archive in/d43n_int.asn
+qa1_d43n_int	-archive in/d43n_int.asn -outfmt 1
+qa3_d43n_int	-archive in/d43n_int.asn -outfmt 3
+of6_d43n_int	-archive in/d43n_int.asn -outfmt 6
+of7_d43n_int	-archive in/d43n_int.asn -outfmt 7
+pw0_d43n_int_broken_0	-archive in/d43n_int_broken_0.asn
+qa1_d43n_int_broken_0	-archive in/d43n_int_broken_0.asn -outfmt 1
+qa3_d43n_int_broken_0	-archive in/d43n_int_broken_0.asn -outfmt 3
+of6_d43n_int_broken_0	-archive in/d43n_int_broken_0.asn -outfmt 6
+of7_d43n_int_broken_0	-archive in/d43n_int_broken_0.asn -outfmt 7
+pw0_d43n_int_broken_1	-archive in/d43n_int_broken_1.asn
+qa1_d43n_int_broken_1	-archive in/d43n_int_broken_1.asn -outfmt 1
+qa3_d43n_int_broken_1	-archive in/d43n_int_broken_1.asn -outfmt 3
+of6_d43n_int_broken_1	-archive in/d43n_int_broken_1.asn -outfmt 6
+of7_d43n_int_broken_1	-archive in/d43n_int_broken_1.asn -outfmt 7
+pw0_d43n_hspnum_only	-archive in/d43n_hspnum_only.asn
+qa1_d43n_hspnum_only	-archive in/d43n_hspnum_only.asn -outfmt 1
+qa3_d43n_hspnum_only	-archive in/d43n_hspnum_only.asn -outfmt 3
+of6_d43n_hspnum_only	-archive in/d43n_hspnum_only.asn -outfmt 6
+of7_d43n_hspnum_only	-archive in/d43n_hspnum_only.asn -outfmt 7
+pw0_d43n_hspnum_only_1	-archive in/d43n_hspnum_only_1.asn
+pw0_d43n_hspnum_broken_0	-archive in/d43n_hspnum_broken_0.asn
+qa1_d43n_hspnum_broken_0	-archive in/d43n_hspnum_broken_0.asn -outfmt 1
+qa3_d43n_hspnum_broken_0	-archive in/d43n_hspnum_broken_0.asn -outfmt 3
+of6_d43n_hspnum_broken_0	-archive in/d43n_hspnum_broken_0.asn -outfmt 6
+of7_d43n_hspnum_broken_0	-archive in/d43n_hspnum_broken_0.asn -outfmt 7
+pw0_d43n_hspnum_broken_1	-archive in/d43n_hspnum_broken_1.asn
+qa1_d43n_hspnum_broken_1	-archive in/d43n_hspnum_broken_1.asn -outfmt 1
+qa3_d43n_hspnum_broken_1	-archive in/d43n_hspnum_broken_1.asn -outfmt 3
+of6_d43n_hspnum_broken_1	-archive in/d43n_hspnum_broken_1.asn -outfmt 6
+of7_d43n_hspnum_broken_1	-archive in/d43n_hspnum_broken_1.asn -outfmt 7
+pw0_d43n_hspnum_only_sorthits1	-archive in/d43n_hspnum_only.asn -sorthits 1
+pw0_d43n_hspnum_only_sorthsps1	-archive in/d43n_hspnum_only.asn -sorthsps 1
+pw0_d43n_hspnum_only_sorthits1_na2	-archive in/d43n_hspnum_only.asn -sorthits 1 -num_alignments 2
+pw0_d43n_hspnum_broken_0_sorthits1	-archive in/d43n_hspnum_broken_0.asn -sorthits 1
+pw0_d43n_hspnum_broken_0_sorthsps1	-archive in/d43n_hspnum_broken_0.asn -sorthsps 1
+pw0_d43n_hspnum_broken_0_sorthits1_na2	-archive in/d43n_hspnum_broken_0.asn -sorthits 1 -num_alignments 2
+pw0_d43_seq_evalue_int	-archive in/d43_seq_evalue_int.asn
+pw0_d43_seq_evalue_int_nd0	-archive in/d43_seq_evalue_int.asn -num_descriptions 0
+pw0_d43_seq_hspnum_real	-archive in/d43_seq_hspnum_real.asn
+pw0_d43_seq_hspnum_real_nd0	-archive in/d43_seq_hspnum_real.asn -num_descriptions 0
+# Rows from pw0_d43n_hspnum_broken_0_na2 on (line WQA item D43, review r6b's M1, ad-WQA-46, 2026-12-06): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs: in/d43n_hspnum_broken_0.asn, in/d43n_hspnum_broken_1.asn and in/d43_mo_std_broken.asn as above; in/d43n_hspnum_int_broken_0.asn by web-qa-20261119/fix-d43/x/mk_x.py (web-qa-20261119/fix-d43/ws-w/make_archives.py with that case added): in/d43n_hspnum_broken_0.asn with the bit_score of Subject_3's first Seq-align, the one with seq_hspnum 1, an integer. In each row the subject of the Std-seg whose range and conversion do not read lies past -num_alignments, where no part of NCBI's report reads it: NCBI writes, exit status 0, byte for byte the stdout of the same archive without that Std-seg (in/d43n_hspnum_only.asn, in/d43n_hspnum_only_1.asn, in/d43_mo_std.asn; for in/d43n_hspnum_int_broken_0.asn the same edit of in/d43n_hspnum_only.asn without it), with -outfmt 1 and 3 as with 0; the description table's row of Subject_3 takes its values from its first Seq-align's seq_ scores alone (the integer bit_score is not read).
+pw0_d43n_hspnum_broken_0_na2	-archive in/d43n_hspnum_broken_0.asn -num_alignments 2
+qa1_d43n_hspnum_broken_0_na2	-archive in/d43n_hspnum_broken_0.asn -outfmt 1 -num_alignments 2
+qa3_d43n_hspnum_broken_0_na2	-archive in/d43n_hspnum_broken_0.asn -outfmt 3 -num_alignments 2
+pw0_d43n_hspnum_broken_1_na1	-archive in/d43n_hspnum_broken_1.asn -num_alignments 1
+pw0_d43n_hspnum_int_broken_0_na2	-archive in/d43n_hspnum_int_broken_0.asn -num_alignments 2
+pw0_d43_mo_std_broken_na0	-archive in/d43_mo_std_broken.asn -num_alignments 0
+# Rows from pw0_d43_ps_h on (line WQA item D43, review r6a's M2 and M3, ad-WQA-46, 2026-12-06): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/y2/mk_y2.py: in/d43_ps_h.asn = in/ps.asn (psiblast, two rounds) with a `seq_hspnum` 1 in round 1's first Seq-align, in/d43_ps_h2.asn = in/ps.asn with a `seq_hspnum` 1 and a `seq_bit_score` in round 2's first Seq-align: a round of blast_formatter takes a subject's row from the `seq_` scores of its first Seq-align as its other reports do (a bit score of -1.0 and an E-value of 0.0 where they give none; NCBI's rows are those of the unedited in/ps.asn but that one). in/d43_gmix_ok.asn = in/d43n_hspnum_only.asn with Subject_1's second Seq-align `type global`, in/d43_gmix_brk.asn = in/d43n_hspnum_broken_0.asn without Subject_3's `seq_hspnum` and with that Seq-align `type global`: under a sort the description table runs where the Seq-align that the sort puts first is not `type global`, whatever the others are (its rows from the `seq_` scores; with the Std-seg whose rows do not read, NCBI's table ends the report after the `Query=` lines).
+pw0_d43_ps_h	-archive in/d43_ps_h.asn
+pw0_d43_ps_h_sh1	-archive in/d43_ps_h.asn -sorthits 1
+pw0_d43_ps_h2	-archive in/d43_ps_h2.asn
+pw0_d43_ps_h2_sh1	-archive in/d43_ps_h2.asn -sorthits 1
+pw0_d43_gmix_ok_sh1	-archive in/d43_gmix_ok.asn -sorthits 1
+pw0_d43_gmix_ok_sp1	-archive in/d43_gmix_ok.asn -sorthsps 1
+pw0_d43_gmix_brk_sh1	-archive in/d43_gmix_brk.asn -sorthits 1
+pw0_d43_gmix_brk_sp1	-archive in/d43_gmix_brk.asn -sorthsps 1
+# Rows from pw0_d43_cov1000_sh1 on (line WQA item D43, review r6a's M1, ad-WQA-46, 2026-12-07): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py (the pw0_ rows). Inputs by web-qa-20261119/fix-d43/y3/mk_y3.py: in/d43n_hspnum_only.asn with one `seq_percent_coverage` or `seq_percent_identity` score added to Subject_3's first Seq-align, whose row the -sorthits table takes from its `seq_` scores. NCBI writes a cover of at most 4 characters (1000, -999) and an identity of at most 9 characters as `(int)(0.5 + value)` (-1e8 shows -99999999, 2147483647 shows 99). A wider one (a cover of 10000 or -1000; an identity of -100000001, or outside `int`: 3e9 and NaN, which NCBI's build shows as -2147483648) pads its column with spaces without end (CAlignFormatUtil::AddSpace of a negative size_t): the rows refused_d43_* are LOSAT's refusal by name (REFUSED_ROWS, rule 3) and have no NCBI record, NCBI's run having no end (one run of each, cut at 200000 bytes, in web-qa-20261119/fix-d43/y3/).
+pw0_d43_cov1000_sh1	-archive in/d43_cov1000.asn -sorthits 1
+pw0_d43_covm999_sh1	-archive in/d43_covm999.asn -sorthits 1
+pw0_d43_idm1e8_sh1	-archive in/d43_idm1e8.asn -sorthits 1
+pw0_d43_id2147483647_sh1	-archive in/d43_id2147483647.asn -sorthits 1
+refused_d43_cov10000_sh1	-archive in/d43_cov10000.asn -sorthits 1
+refused_d43_covm1000_sh1	-archive in/d43_covm1000.asn -sorthits 1
+refused_d43_idm100000001_sh1	-archive in/d43_idm100000001.asn -sorthits 1
+refused_d43_id3e9_sh1	-archive in/d43_id3e9.asn -sorthits 1
+refused_d43_idnan_sh1	-archive in/d43_idnan.asn -sorthits 1
+# Rows from pw0_d43_ev2nd_s1_sp1 on (line WQA item D43, review r6a's L1, ad-WQA-47, 2026-12-07): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/z1/mk_z1.py: in/d43n_hspnum_only.asn with a first score `seq_evalue` of an integer (NCBI reads it as a real: its read throws) in the second Seq-align of Subject_1 (in/d43_ev2nd_s1.asn), of Subject_2 (in/d43_ev2nd_s2.asn) or of Subject_3 (in/d43_ev2nd_s3.asn). NCBI reads the seq_ scores of a hit's first Seq-align only (GetSeqAlignSetCalcParamsFromASN): the description table those of the first after the sort of each hit it shows, and -sorthits 3 (SortHitByPercentIdentityDescendingEx) those of the first of each of the two hits it compares, as they are then (once compared, a hit's Seq-aligns are in their order by percent identity). These rows end as without the score. In refused_d43_ev2nd_s2_sh3 the third hit is compared with the second after that order put the second's second Seq-align first: NCBI ends after the Query= lines with an invalid archive (exit status 1), LOSAT's refusal by name (REFUSED_ROWS).
+pw0_d43_ev2nd_s1_sp1	-archive in/d43_ev2nd_s1.asn -sorthsps 1
+pw0_d43_ev2nd_s1_sh1	-archive in/d43_ev2nd_s1.asn -sorthits 1
+pw0_d43_ev2nd_s2_sh1	-archive in/d43_ev2nd_s2.asn -sorthits 1
+pw0_d43_ev2nd_s1_sh3	-archive in/d43_ev2nd_s1.asn -sorthits 3
+pw0_d43_ev2nd_s3_sh3_sp1	-archive in/d43_ev2nd_s3.asn -sorthits 3 -sorthsps 1
+refused_d43_ev2nd_s2_sh3	-archive in/d43_ev2nd_s2.asn -sorthits 3
+# Rows from refused_d43_t231_ev_sh3 on (line WQA item D43, review r7b's L1 and L2, ad-WQA-49, 2026-12-07): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py (two runs identical). Inputs by web-qa-20261119/fix-d43/z2/mk_z2.py: in/d43_t231_ev.asn = in/t_full_dim_len_231.asn with `seq_evalue int 5` (NCBI reads it as a real: its read throws) first in the scores of the Seq-align of Subject_2 that -sorthits 3 compares as a hit's first (NCBI reads its seq_ scores in the comparison, before it converts the Std-seg: it ends after the first query's report with the header of the next, invalid archive, exit status 1; LOSAT's refusal, REFUSED_ROWS); in/d43_ev1st_s1.asn and in/d43_ev1st_s3.asn = in/d43n_hspnum_only.asn with the same score first in the first Seq-align of Subject_1 and of Subject_3: -sorthits 1 reads it for the description table of the hits it shows (NCBI: invalid archive after the Query= lines, exit status 1; LOSAT refuses), and for Subject_3 (sorted third by bit score) only with -num_descriptions 3; with -num_descriptions 2 NCBI ends as without the score (pw0_ row, equal to LOSAT).
+refused_d43_t231_ev_sh3	-archive in/d43_t231_ev.asn -sorthits 3
+refused_d43_ev1st_s1_sh1	-archive in/d43_ev1st_s1.asn -sorthits 1
+refused_d43_ev1st_s3_sh1_nd3	-archive in/d43_ev1st_s3.asn -sorthits 1 -num_descriptions 3
+pw0_d43_ev1st_s3_sh1_nd2	-archive in/d43_ev1st_s3.asn -sorthits 1 -num_descriptions 2
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html
@@ -3186,7 +3338,7 @@ r_ps_unr_4	-archive in/r_ps_unr.asn -outfmt 4
 r_ps_unr_log	-archive in/r_ps_unr.asn -outfmt 0 -logfile @OUT@/log.txt
 r_batch_ps_unr_0	-archive in/r_batch_ps_unr.asn -outfmt 0
 r_batch_ps_unr_3	-archive in/r_batch_ps_unr.asn -outfmt 3
-# Row of item 6e (line RG item F3 PR 6e, agent 6E14 of ad-RG-F3-40, review R-6e-1 M-2, 2026-12-04): NCBI BLAST+ 2.17.0 as the rows above, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_bn_subjlcl.asn (in/loc_bn.asn with the subject AB000012.1 of its second Seq-align set to the local id nowhere, which the database lacks) at -outfmt 6, where NCBI asks no server for the local id and throws a null-pointer exception whose stack trace differs from run to run (one run's record kept); LOSAT's refusal names the Seq-id and the database.
+# Row of item 6e (line RG item F3 PR 6e, agent 6E14 of ad-RG-F3-40, review R-6e-1 M-2, 2026-12-04): NCBI BLAST+ 2.17.0 as the rows above, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_bn_subjlcl.asn (in/loc_bn.asn with the subject AB000012.1 of its second Seq-align set to the local id nowhere, which the database lacks) at -outfmt 6, where NCBI asks no server for the local id and throws a null-pointer exception whose stack trace differs from run to run (one run's record kept); LOSAT refuses the table by name (the null pointer is at the subject's accession; since item 6h the other formats of such an archive are written as NCBI's, rows 6h_*).
 r_bn_subjlcl_6	-archive in/r_bn_subjlcl.asn -outfmt 6
 # Rows of item 6e, SRA Seq-ids (line RG item F3 PR 6e, agent 6E17 of ad-RG-F3-41, review R-6e-2 M-A, 2026-12-04): NCBI BLAST+ 2.17.0 as the rows above, every row run twice, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_ps_sra.asn (in/r_ps_unr.asn with the local id nowhere replaced by the general id gnl|SRA|nowhere, as a psiblast -parse_deflines search of a FASTA query with that id writes it), in/loc_sra_c.asn and in/loc_srl_c.asn (in/loc_lcl_c.asn with the location's id gnl|SRA|s1 and gnl|sra|s1). NCBI's GenBank loader asks no server for a general id of the database SRA in any case (dispatcher.cpp:261-266), so NCBI writes what it writes for a local id: the post of the query that it does not resolve at -outfmt 0 and 3 (exit status 255), the rows without the query's sequence at -outfmt 6 and 10 (byte-identical runs). Refused: in/loc_sra_c.asn at -outfmt 7 and 11 (NCBI follows the null Bioseq handle, a stack trace that differs from run to run), in/r_bn_subjsra.asn (in/r_bn_subjlcl.asn with the subject gnl|SRA|nowhere) at -outfmt 6 (as r_bn_subjlcl_6), in/r_ps_gnlx.asn (in/r_ps_unr.asn with the general id gnl|XYZ|nowhere) at -outfmt 0, where NCBI asks its servers; one run's record kept of each.
 r_ps_sra_0	-archive in/r_ps_sra.asn -outfmt 0
@@ -3201,6 +3353,50 @@ loc_sra_c_7	-archive in/loc_sra_c.asn -outfmt 7
 loc_sra_c_11	-archive in/loc_sra_c.asn -outfmt 11
 r_bn_subjsra_6	-archive in/r_bn_subjsra.asn -outfmt 6
 r_ps_gnlx_0	-archive in/r_ps_gnlx.asn -outfmt 0
+# Rows of item 6h (agent 6H-4 of ad-RG-F3-65, 2026-12-07; items/6h.md, review R-6e-1 M-2): a subject Seq-id that neither the request nor the database holds and that NCBI BLAST+ 2.17.0 resolves without a server (a local id, a general id of the database SRA, and the accession AB000012.1 of a protein database made with -parse_seqids, which the database stores as a local id; no 6h archive holds a gnl|BL_ORD_ID id, a missing one asks the servers). Archives in/6h_{bn,bp,tn,bpacc,bnt}.asn were written by NCBI's own searches (blastn, blastp, tblastn; twice, identical, rc 0) on in/db/6h_{n,p,pacc,t}, and the databases were then rebuilt (makeblastdb -parse_seqids; 6h_t with -taxid 9606) from the same FASTA without the hit subjects; no hand edit (tmp/6h3/tools/mk6h.py). NCBI's blast_formatter ran twice on each row with identical bytes and rc 0: its 'Sequence with id ... no longer exists in database...alignment skipped' report (-outfmt 0 to 4, 0 -html), the rows of the structured and organism formats without the hit. The tables (-outfmt 6, 7) of a row whose subject has no accession follow a null pointer at NCBI (a stack trace that differs from run to run, one run's record kept); LOSAT refuses them by name.
+6h_bn_0	-archive in/6h_bn.asn -outfmt 0
+6h_bn_0h	-archive in/6h_bn.asn -outfmt 0 -html
+6h_bn_1	-archive in/6h_bn.asn -outfmt 1
+6h_bn_3	-archive in/6h_bn.asn -outfmt 3
+6h_bn_5	-archive in/6h_bn.asn -outfmt 5
+6h_bn_13	-archive in/6h_bn.asn -outfmt 13 -out @OUT@/o.json
+6h_bn_15	-archive in/6h_bn.asn -outfmt 15
+6h_bn_16	-archive in/6h_bn.asn -outfmt 16
+6h_bn_17	-archive in/6h_bn.asn -outfmt 17
+6h_bn_18	-archive in/6h_bn.asn -outfmt 18
+6h_bp_0	-archive in/6h_bp.asn -outfmt 0
+6h_bp_0h	-archive in/6h_bp.asn -outfmt 0 -html
+6h_bp_1	-archive in/6h_bp.asn -outfmt 1
+6h_bp_3	-archive in/6h_bp.asn -outfmt 3
+6h_bp_5	-archive in/6h_bp.asn -outfmt 5
+6h_bp_13	-archive in/6h_bp.asn -outfmt 13 -out @OUT@/o.json
+6h_bp_15	-archive in/6h_bp.asn -outfmt 15
+6h_bp_16	-archive in/6h_bp.asn -outfmt 16
+6h_bp_18	-archive in/6h_bp.asn -outfmt 18
+6h_tn_0	-archive in/6h_tn.asn -outfmt 0
+6h_tn_0h	-archive in/6h_tn.asn -outfmt 0 -html
+6h_tn_1	-archive in/6h_tn.asn -outfmt 1
+6h_tn_3	-archive in/6h_tn.asn -outfmt 3
+6h_tn_5	-archive in/6h_tn.asn -outfmt 5
+6h_tn_13	-archive in/6h_tn.asn -outfmt 13 -out @OUT@/o.json
+6h_tn_15	-archive in/6h_tn.asn -outfmt 15
+6h_tn_16	-archive in/6h_tn.asn -outfmt 16
+6h_tn_18	-archive in/6h_tn.asn -outfmt 18
+6h_bpacc_0	-archive in/6h_bpacc.asn -outfmt 0
+6h_bpacc_5	-archive in/6h_bpacc.asn -outfmt 5
+6h_bnt_18	BLASTDB=../seqdb/taxdb/good -archive in/6h_bnt.asn -outfmt 18
+6h_bn_6	-archive in/6h_bn.asn -outfmt 6
+6h_bn_7	-archive in/6h_bn.asn -outfmt 7
+# Rows of item 6h, fix round 1 (agent 6H-5 of ad-RG-F3-66, 2026-12-08; review R-6H-1 H-1 to H-3): -sorthits 1, 3 and 4 and -sorthsps 4 read the length and the row ends of the Seq-align of a subject that no Bioseq holds (its 'Query cover' and 'Max ident' columns, its place in the sorts); with a database, such a subject's Seq-align of a minus query row over a plus subject row ends NCBI BLAST+ 2.17.0's prefetch after its loads, with the warning 'Error pre-fetching sequence data'. Archives in/6h_bnf.asn and in/6h_tx.asn were written by NCBI's own blastn and tblastx searches (twice, identical, rc 0) on in/db/6h_f, and the database was then rebuilt (makeblastdb -parse_seqids) from the same FASTA without the hit subjects; no hand edit (tmp/6h5/tools/mk6h5.py). NCBI's blast_formatter ran twice on each row with identical bytes and rc 0.
+6h_bnf_0	-archive in/6h_bnf.asn -outfmt 0
+6h_bnf_15	-archive in/6h_bnf.asn -outfmt 15
+6h_tx_sp4	-archive in/6h_tx.asn -outfmt 0 -sorthsps 4
+6h_bn_sh3	-archive in/6h_bn.asn -outfmt 0 -sorthits 3
+6h_bn_sh4	-archive in/6h_bn.asn -outfmt 0 -sorthits 4
+r_bn_subjlcl_sh1	-archive in/r_bn_subjlcl.asn -outfmt 0 -sorthits 1
+# Rows of item 6h, fix round 1 part B (agent 6H-8 of ad-RG-F3-66, 2026-12-08; review R-6H-1 H-4): `-show_gis` at -outfmt 0 and 3 of in/r_bn_subjlcl.asn, whose second Seq-align names a subject (local id nowhere) that neither the request nor the database in/db/s3gb holds. NCBI BLAST+ 2.17.0 (blast_formatter, run twice, identical, rc 0, by remaining-gaps-20261112/F/f3/tmp/6h8/tools/ncbi14.py) prints the GI of that subject's description line from a variable it never sets (the archive does not decide it: both runs of this blastn archive agree, while the same subject in blastp, tblastn and tblastx archives gives a number that differs from run to run); LOSAT refuses the two rows by name where a description table prints the line. The same archive with -num_descriptions 0, or with a sort that puts a held subject first, is written as NCBI's.
+r_bn_subjlcl_gis0	-archive in/r_bn_subjlcl.asn -outfmt 0 -show_gis
+r_bn_subjlcl_gis3	-archive in/r_bn_subjlcl.asn -outfmt 3 -show_gis
 # Rows from of5_bx on (line RG item F3 PR 5c, agents 5C-1 to 5C-4 of ad-RG-F3-34/37, 2026-12-04): the structured XML and JSON formats (5, 13-16) and the organism report (18) of translated-search archives (blastx, tblastn, tblastn -in_pssm, tblastx, rpstblastn; -db and -subject, genetic codes other than 1, minus strands, masks, ungapped, a batch, BL2SEQ_LEGACY=1 -subject archives, a blastx+tblastn archive whose report ends with NCBI's caught exceptions). NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every NCBI run under unshare -rn and prlimit with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, run twice with identical bytes (F3/tmp/5c/tools/probe5c.py, freeze5c.py). New archives (the official 2.17.0 search programs, local, unshare -rn): in/t5b_bx.asn = blastx -query ../db_search/ids/ndup.fna -db pmv, in/t5b_tn.asn = tblastn -query ../db_search/ids/pdup.faa -db nmv, in/t5b_tx.asn = tblastx -query ../db_search/ids/ndup.fna -db nmv -evalue 1e-20 -max_hsps 2 (BLASTDB=../db_search/t5b, -outfmt 11; formatted with the taxonomy database ../seqdb/taxdb/good), in/mix_bx_p.asn = in/bx.asn followed by in/bp_db.asn (a blastx object before a blastp one). The tblastn -in_pssm rows read in/ptn.asn and in/ptn_subj.asn, the hand-edited archives of the of6_ptn rows (in/tn.asn and in/tn_subj.asn with their service changed to psi, as NCBI's servers save PSI-TBLASTN results): NCBI BLAST+ 2.17.0's own tblastn -in_pssm -outfmt 11 writes no results (an error archive, exit status 255).
 of5_bx	-archive in/bx.asn -outfmt 5
 of13_bx	-archive in/bx.asn -outfmt 13 -out @OUT@/o.json

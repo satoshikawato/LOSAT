@@ -1,0 +1,383 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 368,
+          strand unknown,
+          id genbank {
+            accession "AB000001",
+            version 1
+          }
+        },
+        int {
+          from 0,
+          to 368,
+          strand unknown,
+          id other {
+            accession "NP_000001",
+            version 1
+          }
+        }
+      },
+      subject database "tests/db_search/x72c/rb_no",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 129792
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 379
+          },
+          {
+            id str "blast_score",
+            value int 379
+          },
+          {
+            id str "e_value",
+            value real { 16243788647838, 10, -59 }
+          },
+          {
+            id str "bit_score",
+            value real { 150598871552721, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 142
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 188
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 975189701897019, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 17,
+          ids {
+            genbank {
+              accession "AB000001",
+              version 1
+            },
+            genbank {
+              accession "OT000001",
+              version 1
+            }
+          },
+          starts {
+            9,
+            2,
+            -1,
+            48,
+            55,
+            52,
+            61,
+            -1,
+            63,
+            58,
+            -1,
+            114,
+            119,
+            115,
+            144,
+            -1,
+            146,
+            140,
+            -1,
+            192,
+            198,
+            193,
+            234,
+            -1,
+            235,
+            229,
+            259,
+            -1,
+            261,
+            253,
+            335,
+            -1,
+            337,
+            327
+          },
+          lens {
+            46,
+            4,
+            6,
+            2,
+            56,
+            1,
+            25,
+            2,
+            52,
+            1,
+            36,
+            1,
+            24,
+            2,
+            74,
+            2,
+            30
+          },
+          strands {
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 379
+          },
+          {
+            id str "blast_score",
+            value int 379
+          },
+          {
+            id str "e_value",
+            value real { 16243788647838, 10, -59 }
+          },
+          {
+            id str "bit_score",
+            value real { 150598871552721, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 142
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 188
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 975189701897019, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 17,
+          ids {
+            other {
+              accession "NP_000001",
+              version 1
+            },
+            genbank {
+              accession "OT000001",
+              version 1
+            }
+          },
+          starts {
+            9,
+            2,
+            -1,
+            48,
+            55,
+            52,
+            61,
+            -1,
+            63,
+            58,
+            -1,
+            114,
+            119,
+            115,
+            144,
+            -1,
+            146,
+            140,
+            -1,
+            192,
+            198,
+            193,
+            234,
+            -1,
+            235,
+            229,
+            259,
+            -1,
+            261,
+            253,
+            335,
+            -1,
+            337,
+            327
+          },
+          lens {
+            46,
+            4,
+            6,
+            2,
+            56,
+            1,
+            25,
+            2,
+            52,
+            1,
+            36,
+            1,
+            24,
+            2,
+            74,
+            2,
+            30
+          },
+          strands {
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown,
+            unknown
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 319227317582134, 10, -15 },
+        k { 137033508267569, 10, -15 },
+        h { 402186147695612, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 129792",
+      "Effective search space used: 129792",
+      "Length adjustment: 31"
+    }
+  }
+}

@@ -2673,6 +2673,7 @@ fn validate_object_hits<'r>(
             // its hit.
             let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
             if tblastn_db && matches!(sources[source_at], SubjectSource::Query(_)) {
+                hsp_scores(align, table_sink).map_err(table_err)?;
                 continue;
             }
             let source = &sources[source_at];
@@ -3065,7 +3066,7 @@ fn check_query_record_rows<'r>(
         // from their rows in `hits`, which holds the HSPs that `handed` does not, in order (every
         // HSP's under `own_record`).
         let scores = if sorts {
-            sort_values(handed_q, &hits, own_record, pq.aligns.len())
+            record_rule_scores(handed_q, &hits, own_record, pq.aligns.len())
         } else {
             Vec::new()
         };
@@ -3085,7 +3086,7 @@ fn check_query_record_rows<'r>(
 /// one's of `handed` (`validate_object_hits`) where it has them, else those of its row, which
 /// `rows` holds in the order of the HSPs that `handed` has not (`build_query_hits`); with
 /// `all_rows` the rows are every HSP's and `handed` is not read.
-fn sort_values(
+fn record_rule_scores(
     handed: &[Option<crate::report::hit_sort::HspScores>],
     rows: &[PairwiseHit],
     all_rows: bool,

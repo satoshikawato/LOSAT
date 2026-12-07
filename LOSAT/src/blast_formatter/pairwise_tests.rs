@@ -585,6 +585,7 @@ fn the_values_of_a_converted_hsp_are_its_rows() {
                 nucleotide,
                 translated,
                 [query_length, subject_length],
+                None,
                 &mut scratch,
             )
             .unwrap();
@@ -598,6 +599,7 @@ fn the_values_of_a_converted_hsp_are_its_rows() {
                 subject_length,
                 title: b"s1",
                 translated,
+                table: None,
             };
             let mut row =
                 pairwise_hit(&aligns[0], &ds, 0, 0, &context, None, &mut scratch).unwrap();
@@ -618,7 +620,7 @@ fn the_values_of_a_converted_hsp_are_its_rows() {
 // An HSP that `handed` has no values of takes the next row of `rows`, in order, and one with
 // values never reads a row; with `all_rows` every HSP reads its own row.
 #[test]
-fn sort_values_take_the_handed_values_and_the_rows_of_the_others_in_order() {
+fn record_rule_scores_take_the_handed_values_and_the_rows_of_the_others_in_order() {
     let row = |bits: f64| {
         let mut row = translated_query_hit("ACDE", (1, 12), 1);
         row.hit.bit_score = bits;
@@ -631,13 +633,21 @@ fn sort_values_take_the_handed_values_and_the_rows_of_the_others_in_order() {
     let rows = [row(2.0), row(4.0)];
     let partial = [handed(1.0), None, handed(3.0), None];
     assert_eq!(
-        bits(sort_values(&partial, &rows, false, 4)),
+        bits(record_rule_scores(&partial, &rows, false, 4)),
         vec![1.0, 2.0, 3.0, 4.0]
     );
     let all = [row(1.0), row(2.0), row(3.0)];
     assert_eq!(
-        bits(sort_values(&[handed(9.0), None, None], &all, true, 3)),
+        bits(record_rule_scores(
+            &[handed(9.0), None, None],
+            &all,
+            true,
+            3
+        )),
         vec![1.0, 2.0, 3.0]
     );
-    assert_eq!(bits(sort_values(&[], &all, false, 3)), vec![1.0, 2.0, 3.0]);
+    assert_eq!(
+        bits(record_rule_scores(&[], &all, false, 3)),
+        vec![1.0, 2.0, 3.0]
+    );
 }

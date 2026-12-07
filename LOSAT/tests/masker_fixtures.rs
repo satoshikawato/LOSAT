@@ -610,7 +610,7 @@ const MISSING_OIDLIST: &str = "/losat-oidlist-fixture-missing/none.msk";
 /// `-xmlhelp`'s version of the program, the prefixes). A row that LOSAT refuses by name has its
 /// message in `refused/<name>.err` (exit status 1; standard output: `refused/<name>.out`, else
 /// none), and a row of `REFUSED_ROWS` that says what NCBI's record of it must show; NCBI's bytes
-/// of that row stay in `ncbi/` as that record.
+/// of that row stay in `ncbi/` as that record (none where NCBI's run has no end, `WITHOUT_END`).
 fn expected_row(program: &str, name: &str) -> Streams {
     let refused_file = |extension: &str| {
         fs::read(
@@ -780,8 +780,13 @@ struct RefusedRow {
     losat_err: &'static str,
 }
 
+/// The `ncbi_status` of a row whose NCBI run has no end (`-sorthits` columns that NCBI pads with
+/// spaces without end, `SortColumn`): no record of it is frozen in `ncbi/` (one run of each, cut,
+/// is the line's evidence), so the row shows LOSAT's message alone, with nothing before it.
+const WITHOUT_END: i32 = -1;
+
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 124] = [
+const REFUSED_ROWS: [RefusedRow; 152] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1434,6 +1439,176 @@ const REFUSED_ROWS: [RefusedRow; 124] = [
         ncbi_err: "",
         losat_err: "under another of these three types",
     },
+    // A discontinuous Seq-align (Disc-seg) past the subjects of the description table
+    // (`-num_descriptions 0`): only NCBI's alignment display reads it, and shows it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_display",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    // A Disc-seg under `-sorthits 1` with more subjects than `-num_descriptions`: the sort's order
+    // decides whether NCBI's description table reads it (here it does: NCBI's error).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_sort_past_table",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "more subjects than -num_descriptions",
+    },
+    // A Disc-seg under blastn's matrix-only scoring (reward and penalty 0) or a first Seq-align of
+    // `type global`, where NCBI writes no description table, and one whose subject's first
+    // Seq-align has a `seq_hspnum` score other than 0, from which the table takes its values:
+    // only NCBI's alignment display reads it, and shows it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_matrix_only",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_matrix_only_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_qa1_disc_matrix_only",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_global",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_global_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    // The same under `-sorthits 1`: a sort may put a Seq-align whose scores give the table its
+    // values first.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "from which the table takes its values",
+    },
+    // A subject's Seq-align with a seq_hspnum score, another subject's, then the first subject's
+    // in a Disc-seg: `-sorthits` puts the first subject's hits next to each other, and the sort's
+    // order decides whether the seq_hspnum comes first in the table's run (NCBI writes the
+    // report) or the Disc-seg does (NCBI's invalid archive).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_apart_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "may put first in the description table's run of its subject",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_apart_sorthits2",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "may put first in the description table's run of its subject",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_apart_sorthits3",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "may put first in the description table's run of its subject",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_apart_sorthits4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "may put first in the description table's run of its subject",
+    },
+    // A gi: score that NCBI cannot convert, in a Seq-align that the description table reads
+    // before or with a Disc-seg: NCBI's exception names its own source file.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_before",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_before_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_in_run",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_in_run_sorthsps1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    // The same where the table reads the run when the Seq-ids of the next run's first Seq-align are
+    // read, before a Seq-align whose Seq-ids do not read (with and without a Disc-seg).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_then_bad",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_gi_then_bad",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
     // A database sequence whose display id names a query of the archive (line RG-KB X7-3 PR-A):
     // NCBI's description line takes the query's title `, ,`, which its definition line generator
     // reads past the end of, and crashes (SIGSEGV) in outfmt 0 to 4.
@@ -1479,6 +1654,87 @@ const REFUSED_ROWS: [RefusedRow; 124] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "GetMasks: a mask of a query after the last",
+    },
+    // A `-sorthits` row from `seq_` scores whose cover or identity is wider than its column
+    // (line WQA D43, review r6a M1): NCBI writes spaces without end, so no record of its run.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_cov10000_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the query cover of a subject of the description table",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_covm1000_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the query cover of a subject of the description table",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_idm100000001_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the max identity of a subject of the description table",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_id3e9_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the max identity of a subject of the description table",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_idnan_sh1",
+        kind: "SortColumn",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "the max identity of a subject of the description table",
+    },
+    // A `seq_` score that does not read in a Seq-align that `-sorthits 3` reads as its hit's first
+    // (line WQA D43, review r6a L1): NCBI ends with an invalid archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_ev2nd_s2_sh3",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // A `seq_` score that does not read in a Seq-align that `-sorthits 3` compares as its hit's first,
+    // before the Std-seg converts (review r7b L1): NCBI ends with an invalid archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_t231_ev_sh3",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // A `seq_` score that does not read in the first Seq-align of a hit the description table shows
+    // (review r7b L2): NCBI ends with an invalid archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_ev1st_s1_sh1",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // The same in a hit that `-num_descriptions 3` shows (with 2 it does not; the pw0_ row).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43_ev1st_s3_sh1_nd3",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
     },
     // An archive whose Seq-align's query id names a query sequence of the other molecule than
     // its subjects (line RG-F3 item L2Q, hand-made: a BLASTP Seq-align of a nucleotide query row
@@ -1867,8 +2123,9 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
     /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
-    /// sequence header, `ParsedHeader`, and the query-anchored merge's refusal of a query row of
-    /// the other molecule, `MergeQueryRow`), which no message of another kind has.
+    /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, and the query-anchored
+    /// merge's refusal of a query row of the other molecule, `MergeQueryRow`), which no message of
+    /// another kind has.
     fn kind_words(&self) -> (&'static str, &'static str) {
         match self.kind {
             "Database" => (
@@ -1903,6 +2160,10 @@ impl RefusedRow {
                  locations (seq-loc-list), ",
                 " is not supported by LOSAT's ",
             ),
+            "SortColumn" => (
+                "-sorthits: the ",
+                ", where NCBI BLAST+ 2.17.0 writes spaces without end",
+            ),
             "Undecided" => (
                 "a BLAST archive on which NCBI BLAST+ has no defined result (",
                 ") is not supported by LOSAT's ",
@@ -1915,17 +2176,10 @@ impl RefusedRow {
     /// Whether NCBI's frozen record of the row in `dir`, LOSAT's standard output `out` (NCBI's in
     /// LOSAT's words up to the refused site) and LOSAT's message `err` are those of the refusal:
     /// LOSAT's message is from its line of `Error: ` on, and the lines before it are the first
-    /// lines of NCBI's standard error, those NCBI writes before the refusal's place.
+    /// lines of NCBI's standard error, those NCBI writes before the refusal's place. A row whose
+    /// NCBI run has no end (`WITHOUT_END`) has no record: its message has nothing before it.
     fn fits(&self, dir: &Path, out: &[u8], err: &[u8]) -> bool {
-        let ncbi = |extension: &str| {
-            fs::read(dir.join("ncbi").join(format!("{}.{extension}", self.name))).unwrap()
-        };
-        let status: i32 = String::from_utf8(ncbi("rc"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
+        let record = |extension: &str| dir.join("ncbi").join(format!("{}.{extension}", self.name));
         let err = String::from_utf8_lossy(err);
         let (start, words) = self.kind_words();
         let at = match err.starts_with("Error: ") {
@@ -1935,14 +2189,29 @@ impl RefusedRow {
         let Some((before, message)) = at.map(|at| err.split_at(at)) else {
             return false;
         };
+        let message_fits = message
+            .strip_prefix("Error: ")
+            .is_some_and(|text| text.starts_with(start) && text.contains(words))
+            && message.contains(self.losat_err);
+        if self.ncbi_status == WITHOUT_END {
+            return message_fits
+                && before.is_empty()
+                && ["out", "err", "rc"]
+                    .iter()
+                    .all(|extension| !record(extension).exists());
+        }
+        let ncbi = |extension: &str| fs::read(record(extension)).unwrap();
+        let status: i32 = String::from_utf8(ncbi("rc"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         status == self.ncbi_status
             && map_output_with_files(&ncbi("out")).starts_with(out)
             && ncbi_err.contains(self.ncbi_err)
             && ncbi_err.starts_with(before)
-            && message
-                .strip_prefix("Error: ")
-                .is_some_and(|text| text.starts_with(start) && text.contains(words))
-            && message.contains(self.losat_err)
+            && message_fits
     }
 }
 

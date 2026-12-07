@@ -582,7 +582,7 @@ pub struct FormatOutput<'a> {
 /// that the mapper rewrites, `blastx::empty_rows::refuse_mapped_without_scores`), and every error
 /// that ends the format's report in its middle (LOSAT's refusals there, such as a tabular row at
 /// which NCBI stops, `report::tabular::row_stop_end`, every program, and the `-sorthits` total
-/// that NCBI pads without end, `report::pairwise::TotalScoreRefusal`, and NCBI's errors of the
+/// that NCBI pads without end, `report::pairwise::SortColumnRefusal::Total`, and NCBI's errors of the
 /// format alone, such as BLASTX's `Row is empty` in outfmt 0): each program passes the result of
 /// each format's report, of each query batch where it writes them batch by batch, to its format's
 /// `check`.

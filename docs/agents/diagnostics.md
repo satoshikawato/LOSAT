@@ -3423,7 +3423,7 @@ Rebuilding less:
   `run_collect` returns no report on either side. With a PSSM file the archive joins no search, so a call of two
   searches that writes one is refused, as before (`api::run`, `pssm_file_option`).
   Gain: a call at one round that asks the archive after format 0, 6 or 7 runs one search instead of two: about half
-  the instructions and wall time; the calls that do not join (more rounds, no archive) take dev's instructions (within
+  the instructions and wall time; the calls that do not join (more rounds, no archive) take dev's instructions:u (within
   0.005 %) and wall time (within 1 %). Memory: the copy of one round's lists, from its cut to the end of its reports;
   max RSS 100 % (1/1.0) of dev in every case measured (medians of 21 runs), the joined ones included, up to 995
   subjects (pdbaa with `-evalue 1000 -max_target_seqs 20000`): the copy does not raise the peak there; larger lists
@@ -3432,7 +3432,7 @@ Rebuilding less:
   in one tree path; psiblast with the formats 0, 6, 7 and 11, 1 thread; arms dev / head / head with `=0`. Every
   stream, stderr, exit code and written file equal in 39 cases of the serial build and 13 of the parallel build at 4
   threads. Callgrind Ir at one round: `prot_q.fa -db protdb` 1,626.9 M -> 864.5 M (x0.531), pdbaa 4,533.2 M ->
-  2,288.6 M (x0.505); at three rounds (no join) 15,103.9 M and 17,658.1 M on both (x1.000); `=0` within 0.04 % of dev.
+  2,288.6 M (x0.505); at three rounds (no join) 15,103.9 / 15,104.0 M and 17,658.1 / 17,657.8 M (x1.000); `=0` within 0.04 % of dev.
   Wall time on ws (one pinned core of node 0, median of 5 interleaved runs): 0.220 / 0.110 / 0.220 s and 0.450 / 0.230
   / 0.450 s; three rounds 1.680 / 1.670 / 1.680 s and 1.690 / 1.690 / 1.690 s. Max RSS: 19,456 / 19,456 / 19,456 KiB
   and 17,408 / 17,408 / 17,408 KiB; the 995 subjects 21,504 / 21,504 / 22,528 KiB at 1.460 / 0.740 / 1.450 s (one

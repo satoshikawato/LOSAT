@@ -1144,25 +1144,7 @@ pub(super) fn prefetch_reported_subjects(
     // that the cut reports left (`shared::XmlReportsBefore`, from the reads of the queries'
     // reports modelled here).
     let xml_first = first_report == Some(crate::blastinput::app::ReportFormat::Xml);
-    // The record that the report shows (`query_batch::xml_shown_record`).
-    let xml_cut = |query: usize| {
-        crate::blastinput::query_batch::xml_shown_record(
-            reports.query_scopes,
-            query,
-            query_records,
-            reports.all_searched_queries,
-        )
-        .is_some_and(|record| {
-            crate::report::blast_xml::names::iteration_cut_before_hits(
-                record.local_id.as_bytes(),
-                record.warning_id(),
-                record.believed(),
-                record.seq_loc_believed(),
-                &record.title,
-                true,
-            )
-        })
-    };
+    let xml_cut = |query: usize| xml_cut_before_hits(reports, query_records, query);
     let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:764-766 (cited at
     // `shared::batch_loads`)
@@ -1178,10 +1160,11 @@ pub(super) fn prefetch_reported_subjects(
     // outfmt 5 report that NCBI's XML stream cut, `xml_cuts`: review 6, H2), and the subjects
     // that psiblast's PSSM includes (`PssmReads::one_by_one`, where a PSSM is made). Made only
     // where the batch at `start` stops, and for the run's record of psiblast's rounds where a
-    // prefetch of the run can stop (`BlastpDatabase::note_call_loads`).
+    // prefetch of the run can stop (`BlastpDatabase::note_call_loads`); with `held_later`, also
+    // those that a held report's arrival makes after the call (`dropped_loads`).
     let hit_loads_ref = &hit_loads;
     let domain_ref = domain.as_ref();
-    let loaded = |start: usize| {
+    let loaded = |start: usize, held_later: bool| {
         crate::algorithm::common::database::LoadedBefore {
             hits: &hit_lists[..start],
             spans: batch_ranges,
@@ -1206,8 +1189,8 @@ pub(super) fn prefetch_reported_subjects(
                     // such a subject, nor one that the batch's scope finds as a query
                     // (`HitLoads::loaded_in`). A held report's loads are made at the next report's
                     // arrival (`held_reads`): before `start` where that report is of a batch
-                    // before it.
-                    let made = !held_reads || span.end < start;
+                    // before it, or after the call (`held_later`).
+                    let made = held_later || !held_reads || span.end < start;
                     let mut ranks: Vec<usize> = database::ListedTitles::fetched_ranks(hits, rows)
                         .filter(|&rank| made && hit_loads_ref.loaded_in(span.clone(), rank))
                         .collect();
@@ -1254,7 +1237,7 @@ pub(super) fn prefetch_reported_subjects(
             // No report's reads are modelled before it (`prefetch_taxids` is off).
             titles.batch_prefetch(
                 database,
-                loaded(span.start),
+                loaded(span.start, false),
                 (
                     database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     None,
@@ -1388,7 +1371,7 @@ pub(super) fn prefetch_reported_subjects(
                                 )?;
                                 titles.batch_prefetch(
                                     database,
-                                    loaded(batch.searched.start),
+                                    loaded(batch.searched.start, false),
                                     (traceback, Some(&prefetched)),
                                     &queries,
                                 )?
@@ -1407,7 +1390,7 @@ pub(super) fn prefetch_reported_subjects(
                                 }
                                 titles.batch_prefetch(
                                     database,
-                                    loaded(batch.searched.start),
+                                    loaded(batch.searched.start, false),
                                     (database::ListedTitles::reported_ranks(lists), None),
                                     &queries,
                                 )?
@@ -1568,7 +1551,10 @@ pub(super) fn prefetch_reported_subjects(
     record_call_loads(
         database.filter(|_| reports.psi_round.is_some()),
         (ranges.batch_base(), listed_titles.as_ref()),
-        (|| loaded(hit_lists.len()).map(|(_, rank)| rank), &arrived),
+        (
+            || loaded(hit_lists.len(), false).map(|(_, rank)| rank),
+            &arrived,
+        ),
         (&hit_loads, hit_lists.len(), walk),
     );
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
@@ -1699,13 +1685,14 @@ pub(super) fn prefetch_reported_subjects(
         ),
         _ => (prefetch_posts, Default::default()),
     };
-    // The loads of each dropped query's batch (review 37 of line RG item X7-2c, F1).
+    // The loads of each dropped query's batch (review 37 of line RG item X7-2c, F1): of every
+    // report of the call, also of a held one that a later arrival makes (`held_reads`).
     let dropped_loads = dropped_loads(
         (args.domain_formatter.is_none() && database.is_some()).then_some(&*args.dropped_queries),
         |span| reports.run_batch(ranges.searched_base, span),
         batch_ranges,
         || {
-            loaded(hit_lists.len())
+            loaded(hit_lists.len(), true)
                 .filter(|&(_, rank)| !domain_ref.is_some_and(|domain| domain.has(rank)))
                 .collect()
         },
@@ -1724,6 +1711,33 @@ pub(super) fn prefetch_reported_subjects(
         held_reads,
         domain,
         dropped_loads,
+    })
+}
+
+/// Whether NCBI's XML stream (outfmt 5) cuts the report of the call's query `query` before its
+/// hits: the record that the report shows (`query_batch::xml_shown_record`, of `query_records`
+/// and the run's searched queries) is one whose iteration
+/// `names::iteration_cut_before_hits` cuts (`prefetch_reported_subjects`'s `xml_cuts`).
+fn xml_cut_before_hits(
+    reports: &BlastpReports<'_>,
+    query_records: &[FastaRecord],
+    query: usize,
+) -> bool {
+    crate::blastinput::query_batch::xml_shown_record(
+        reports.query_scopes,
+        query,
+        query_records,
+        reports.all_searched_queries,
+    )
+    .is_some_and(|record| {
+        crate::report::blast_xml::names::iteration_cut_before_hits(
+            record.local_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            record.seq_loc_believed(),
+            &record.title,
+            true,
+        )
     })
 }
 

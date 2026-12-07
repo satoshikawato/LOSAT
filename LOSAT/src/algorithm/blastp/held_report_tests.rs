@@ -181,7 +181,7 @@ impl HeldRecords for Records {
         &self,
         _: &HeldSearchHit,
         answer: Option<HitLoad>,
-        _: Option<HeldKey>,
+        _: Option<MadeKey>,
     ) -> Result<HeldRecord> {
         Ok(answer.map_or(HeldRecord::Own, HeldRecord::written))
     }
@@ -368,7 +368,7 @@ fn held_bytes_in<R: HeldRecords<Search = HeldSearch>>(
     write_held_report(
         (&mut document, &run),
         (records, std::slice::from_ref(search)),
-        Some((HeldOf::Db, &made)),
+        &[(HeldOf::Db, &made)],
         (None, None),
         &mut out,
         |_, _, _| Ok(()),
@@ -432,7 +432,7 @@ fn a_held_report_refuses_answers_that_do_not_cover_its_hits() {
     let kept_fewer = write_held_report(
         (&mut writer(Xml2Kind::Single16), &run(&matrix)),
         (&Records::new(), &[search]),
-        Some((HeldOf::Db, &made)),
+        &[(HeldOf::Db, &made)],
         (None, None),
         &mut Vec::new(),
         |_, _, _| Ok(()),
@@ -458,7 +458,7 @@ fn write_kept(
     write_held_report(
         (document, run),
         (&Records::new(), std::slice::from_ref(search)),
-        Some((HeldOf::Db, &made)),
+        &[(HeldOf::Db, &made)],
         (None, None),
         out,
         |_, _, _| Ok(()),
@@ -538,7 +538,7 @@ fn a_kept_search_writes_its_hits_as_found_where_the_walk_made_no_other_record() 
             vec![HitLoad::Loaded, holder],
         ] {
             assert_eq!(
-                held_bytes_of(kind, &KeptRecords(&[]), &search, answers).unwrap(),
+                held_bytes_of(kind, &KeptRecords::of(HeldOf::Db, &[]), &search, answers).unwrap(),
                 round_bytes(kind, [own(), own()])
             );
         }
@@ -595,8 +595,11 @@ fn a_kept_hit_writes_the_record_that_the_walk_made_where_the_report_is_made() {
         let mut taken = Vec::new();
         write_held_report(
             (&mut document, &run),
-            (&KeptRecords(&made_records), std::slice::from_ref(&search)),
-            Some((HeldOf::Db, &made)),
+            (
+                &KeptRecords::of(HeldOf::Db, &made_records),
+                std::slice::from_ref(&search),
+            ),
+            &[(HeldOf::Db, &made)],
             (None, None),
             &mut out,
             |_, written, form| {
@@ -631,13 +634,25 @@ fn a_hit_that_writes_a_made_record_reads_none_of_its_own_names() {
     let answers = || vec![HitLoad::Loaded, HitLoad::Unread];
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let made = [holder_made(1)];
-        let written = held_bytes_of(kind, &KeptRecords(&made), &unread, answers()).unwrap();
-        let read = held_bytes_of(kind, &KeptRecords(&made), &dropped_search(), answers());
+        let written = held_bytes_of(
+            kind,
+            &KeptRecords::of(HeldOf::Db, &made),
+            &unread,
+            answers(),
+        )
+        .unwrap();
+        let read = held_bytes_of(
+            kind,
+            &KeptRecords::of(HeldOf::Db, &made),
+            &dropped_search(),
+            answers(),
+        );
         assert_eq!(written, read.unwrap());
         let own = (Records::own_hit(), &records.own[..]);
         let held = (Records::holder_hit(), &records.own[..]);
         assert_eq!(written, round_bytes(kind, [own, held]));
-        let guard = held_bytes_of(kind, &KeptRecords(&[]), &unread, answers()).unwrap_err();
+        let guard =
+            held_bytes_of(kind, &KeptRecords::of(HeldOf::Db, &[]), &unread, answers()).unwrap_err();
         assert!(format!("{guard:#}").contains("do not load"));
     }
 }
@@ -651,18 +666,24 @@ fn a_hit_that_writes_a_made_record_reads_none_of_its_own_names() {
 #[test]
 fn kept_records_give_a_carried_hit_the_record_that_its_walk_made() {
     let made = [holder_made(1)];
-    let records = KeptRecords(&made);
+    let records = KeptRecords::of(HeldOf::Db, &made);
     let dropped = dropped_search();
     let hit = &dropped.hits[1];
     let form = |search: &HeldSearch, key| records.form(search, hit, HeldRecord::Own, key);
-    let made_form = form(&dropped, Some(HeldKey::Carried(1))).unwrap().unwrap();
+    let made_form = form(&dropped, Some((HeldOf::Db, HeldKey::Carried(1))))
+        .unwrap()
+        .unwrap();
     assert_eq!(
         (made_form.names.id, made_form.len),
         (Records::holder_hit().id.to_vec(), 110)
     );
-    let record = records.record(hit, Some(HitLoad::Loaded), Some(HeldKey::Carried(1)));
+    let record = records.record(
+        hit,
+        Some(HitLoad::Loaded),
+        Some((HeldOf::Db, HeldKey::Carried(1))),
+    );
     assert_eq!(record.unwrap(), made[0].record);
-    let kept = form(&search(false), Some(HeldKey::Carried(1)))
+    let kept = form(&search(false), Some((HeldOf::Db, HeldKey::Carried(1))))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -673,13 +694,17 @@ fn kept_records_give_a_carried_hit_the_record_that_its_walk_made() {
         found: true,
         ..dropped_search()
     };
-    let refused = form(&found, Some(HeldKey::Carried(1)));
+    let refused = form(&found, Some((HeldOf::Db, HeldKey::Carried(1))));
     assert!(refused
         .err()
         .unwrap()
         .to_string()
         .contains("shows as a database sequence"));
-    for key in [Some(HeldKey::Carried(0)), Some(HeldKey::Key(1)), None] {
+    for key in [
+        Some((HeldOf::Db, HeldKey::Carried(0))),
+        Some((HeldOf::Db, HeldKey::Key(1))),
+        None,
+    ] {
         assert!(form(&dropped, key).unwrap().is_none());
     }
 }
@@ -727,8 +752,8 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
     assert!(found.names.accession.is_empty() && !found.names.defline_thrown);
     let made = [found];
     let dropped = dropped_search();
-    let records = KeptRecords(&made);
-    let key = Some(HeldKey::Carried(1));
+    let records = KeptRecords::of(HeldOf::Db, &made);
+    let key = Some((HeldOf::Db, HeldKey::Carried(1)));
     let hit = &dropped.hits[1];
     let record = records.record(hit, Some(HitLoad::Unread), key).unwrap();
     assert_eq!(record, HeldRecord::Found);
@@ -738,7 +763,7 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
         .record(
             &dropped.hits[0],
             Some(HitLoad::Loaded),
-            Some(HeldKey::Carried(0)),
+            Some((HeldOf::Db, HeldKey::Carried(0))),
         )
         .unwrap();
     assert_eq!(own, HeldRecord::Own);
@@ -814,8 +839,11 @@ fn a_kept_search_made_by_a_later_call_has_the_head_and_texts_of_the_call_that_ke
             with_head_params(&mut document, head, |document| {
                 write_held_report(
                     (document, &run),
-                    (&KeptRecords(&[]), std::slice::from_ref(&search)),
-                    Some((HeldOf::Db, &made)),
+                    (
+                        &KeptRecords::of(HeldOf::Db, &[]),
+                        std::slice::from_ref(&search),
+                    ),
+                    &[(HeldOf::Db, &made)],
                     (None, None),
                     &mut out,
                     |hit, _, _| {
@@ -860,11 +888,17 @@ fn a_kept_hit_of_a_dropped_query_keeps_only_what_the_made_report_writes() {
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
         let dropped = |search: &HeldSearch| {
             let document = Xml2Writer::new(kind, dropped_params());
-            held_bytes_in(document, &KeptRecords(&[]), search, answers()).unwrap()
+            held_bytes_in(
+                document,
+                &KeptRecords::of(HeldOf::Db, &[]),
+                search,
+                answers(),
+            )
+            .unwrap()
         };
         assert_eq!(dropped(&caught), dropped(&aligned));
         assert!(!dropped(&caught).is_empty());
-        let rows = held_bytes_thrown(kind, &KeptRecords(&[]), &caught, answers());
+        let rows = held_bytes_thrown(kind, &KeptRecords::of(HeldOf::Db, &[]), &caught, answers());
         assert!(rows.unwrap_err().to_string().contains("internal error"));
     }
     assert!(KeptHsps::of([hsp(1), hsp(1)].iter(), &records.own, true).is_err());
@@ -907,10 +941,16 @@ fn a_held_report_that_fails_where_it_is_made_asks_no_answer_and_writes_its_found
         assert_eq!(answered, round_bytes(kind, [held, own()]));
         let made = || (Records::holder_hit(), &records.own[..]);
         let answers = vec![HitLoad::Unread, HitLoad::Throws];
-        let failed = held_bytes_thrown(kind, &KeptRecords(&found), &unread, (answers, Some(1)));
+        let failed = held_bytes_thrown(
+            kind,
+            &KeptRecords::of(HeldOf::Db, &found),
+            &unread,
+            (answers, Some(1)),
+        );
         assert_eq!(failed.unwrap(), round_bytes(kind, [made(), own()]));
         let answers = vec![HitLoad::Unread, HitLoad::Loaded];
-        let written = held_bytes_of(kind, &KeptRecords(&found), &unread, answers).unwrap();
+        let written =
+            held_bytes_of(kind, &KeptRecords::of(HeldOf::Db, &found), &unread, answers).unwrap();
         assert_eq!(written, round_bytes(kind, [made(), own()]));
     }
 }

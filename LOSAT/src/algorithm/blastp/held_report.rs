@@ -420,18 +420,47 @@ impl MadeRecord {
     }
 }
 
+/// The place of a held report's `Hit` among those of the walk that made the report: the walk's
+/// database ([`HeldOf`]) and its key there (`HeldMade::hits`). The walks of the two databases
+/// number their `Hit`s each on its own (a `-db` `Carried(p)` and a domain `Carried(p)` are two
+/// `Hit`s).
+pub(crate) type MadeKey = (HeldOf, HeldKey);
+
 /// The [`HeldRecords`] of kept `Search`es ([`HeldSearch`]) where a call makes their report, with
-/// the records that its walk gave the report's `Hit`s, other than the ones that their calls wrote
+/// the records that the walk of each database gave the report's `Hit`s there (`db`: `-db`'s,
+/// `domain`: deltablast's domain database's, [`HeldOf`]), other than the ones that their calls wrote
 /// (`MadeRecord`, by `Hit`, of that report alone; `BlastpDatabase::check_held_in`, which refuses
 /// every other answer of a carried `Hit` that gives another record): such a `Hit` writes that
 /// record in its form ([`HeldForm`]); every other `Hit` its kept names and HSPs.
-pub(crate) struct KeptRecords<'h>(pub &'h [MadeRecord]);
+#[derive(Clone, Copy, Default)]
+pub(crate) struct KeptRecords<'h> {
+    pub db: &'h [MadeRecord],
+    pub domain: &'h [MadeRecord],
+}
 
-impl KeptRecords<'_> {
+impl<'h> KeptRecords<'h> {
+    /// The records `records` that the walk of database `of` made, with none of the other's.
+    pub(crate) fn of(of: HeldOf, records: &'h [MadeRecord]) -> Self {
+        Self::default().with(of, records)
+    }
+
+    /// These records with `records` as those that the walk of database `of` made.
+    pub(crate) fn with(mut self, of: HeldOf, records: &'h [MadeRecord]) -> Self {
+        match of {
+            HeldOf::Db => self.db = records,
+            HeldOf::Domain => self.domain = records,
+        }
+        self
+    }
+
     /// The record that the walk gave the `Hit` at `key` where it is not the kept one.
-    pub(crate) fn made(&self, key: Option<HeldKey>) -> Option<&MadeRecord> {
-        let key = key?;
-        self.0.iter().find(|made| made.hit == key)
+    pub(crate) fn made(&self, key: Option<MadeKey>) -> Option<&'h MadeRecord> {
+        let (of, key) = key?;
+        let records = match of {
+            HeldOf::Db => self.db,
+            HeldOf::Domain => self.domain,
+        };
+        records.iter().find(|made| made.hit == key)
     }
 }
 
@@ -486,7 +515,7 @@ impl HeldRecords for KeptRecords<'_> {
         &self,
         _: &HeldSearchHit,
         answer: Option<HitLoad>,
-        key: Option<HeldKey>,
+        key: Option<MadeKey>,
     ) -> Result<HeldRecord> {
         Ok(match self.made(key) {
             Some(made) => made.record,
@@ -501,7 +530,7 @@ impl HeldRecords for KeptRecords<'_> {
         search: &HeldSearch,
         _: &HeldSearchHit,
         _: HeldRecord,
-        key: Option<HeldKey>,
+        key: Option<MadeKey>,
     ) -> Result<Option<HeldForm>> {
         let Some(made) = self.made(key) else {
             return Ok(None);
@@ -548,7 +577,8 @@ pub(crate) trait HeldRecords {
     }
 
     /// The record that `hit` writes where NCBI makes the report, the `Hit` at `key` of the walk
-    /// that made it (`None`: no walk answered it there), whose load there gave `answer`
+    /// that made it (its database's, [`MadeKey`]; `None`: no walk answered it there), whose load
+    /// there gave `answer`
     /// (`HeldMade::answers`; `None` past the answers and in a report that fails): for a `Hit`
     /// whose Seq-align id the scope there finds as a query, the record that the walk made
     /// (`MadeRecord`: the found query's), else the answer's (`HeldRecord::written`).
@@ -556,7 +586,7 @@ pub(crate) trait HeldRecords {
         &self,
         hit: &Self::Hit,
         answer: Option<HitLoad>,
-        key: Option<HeldKey>,
+        key: Option<MadeKey>,
     ) -> Result<HeldRecord>;
 
     /// The form of `hit` of `search` with the record `record` where it is not the one that `hit`
@@ -568,7 +598,7 @@ pub(crate) trait HeldRecords {
         _search: &Self::Search,
         _hit: &Self::Hit,
         _record: HeldRecord,
-        _key: Option<HeldKey>,
+        _key: Option<MadeKey>,
     ) -> Result<Option<HeldForm>> {
         Ok(None)
     }
@@ -613,13 +643,15 @@ pub(crate) fn kept_hit_text(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
 /// Writes the held report `searches` (its rounds' `Search`es, in order) through `document` of the
-/// run `run` to `out` where NCBI makes it, with that point's answers `made` of the walk that
-/// made it there (`HitLoads::made` of database `of`, [`HeldOf`]: by place among the `Hit`s of the
-/// report's `Search`es of that database, in order; the other database's `Hit`s, and all of them
-/// where no walk made the report there (`None`: its `-db` part, after a domain section's `Hit`
-/// threw), have none, and their own walk refuses an answer that gives another record,
+/// run `run` to `out` where NCBI makes it, with that point's answers `made` of the walk of each
+/// database that loads `Hit`s of the report there (`HitLoads::made` of database `of`, [`HeldOf`]:
+/// by place among the `Hit`s of the report's `Search`es of that database, in order; deltablast's
+/// domain section makes a report of the domain database's `Hit`s and `-db`'s, each loaded by the
+/// walk of its own database). The `Hit`s of a database without a walk there, and all of them where
+/// no walk made the report there (its `-db` part, after a domain section's `Hit` threw), have
+/// none, and their own walk refuses an answer that gives another record,
 /// `BlastpDatabase::check_held_in`): each `Hit` the record that its answer gives
-/// ([`HeldRecords::record`]) as `records` reads it, its HSPs
+/// ([`HeldRecords::record`], at its [`MadeKey`]) as `records` reads it, its HSPs
 /// as a round's document writes them (`blast_xml::write_hsp`, with `flags`:
 /// `BlastpXml::query_other_coding` and `BlastpXml::program_type`), after `made_hit` took the `Hit`
 /// (the texts of its lookups, `StructuredXml::hold_hits`; with the names of its made form, where it
@@ -628,21 +660,23 @@ pub(crate) fn kept_hit_text(
 pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     (document, run): (&mut W, &XmlRun<'_>),
     (records, searches): (&R, &[R::Search]),
-    made: Option<(HeldOf, &HeldMade)>,
+    made: &[(HeldOf, &HeldMade)],
     flags: HspFlags,
     out: &mut Vec<u8>,
     mut made_hit: impl FnMut(&R::Hit, &XmlHit<'_>, Option<&SubjectNames>) -> Result<()>,
 ) -> Result<()> {
-    let answered = |search: &R::Search| made.is_some_and(|(of, _)| records.of(search) == of);
-    if let Some((_, made)) = made {
+    // The walk that answers the `Hit`s of `search`: its database's (its place in `made`).
+    let walk_of = |search: &R::Search| made.iter().position(|&(of, _)| records.of(search) == of);
+    for &(of, made) in made {
         let hits: usize = searches
             .iter()
-            .filter(|search| answered(search))
+            .filter(|search| records.of(search) == of)
             .map(|search| records.search(search).1.len())
             .sum();
-        // The walk answers each `Hit` of a report that does not fail (`HitLoads::make_held`) or
-        // none of them (`HitLoads::held_unordered`: each writes as kept); a failed report reads no
-        // answer. Answers that cover only some `Hit`s would write the others as kept.
+        // The walk answers each `Hit` of its database in a report that does not fail
+        // (`HitLoads::make_held`) or none of them (`HitLoads::held_unordered`: each writes as
+        // kept); a failed report reads no answer. Answers that cover only some `Hit`s would write
+        // the others as kept.
         let covered = made.thrown.is_some()
             || made.answers.is_empty()
             || made.answers.len() == made.hits.len();
@@ -654,29 +688,31 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
             );
         }
     }
-    // A report that fails where NCBI makes it (a `Hit`'s load throws there, `HeldMade::thrown`)
-    // writes no `Hit`: NCBI leaves it out with the exception's post (the document fails the report
-    // at the `Hit` that throws, `XmlHit::lookup_throws`, or after it is made, `HeldMade::failure`).
-    // No `Hit` of it asks for the record of its answer: each writes the one that its call wrote,
-    // but a `Hit` whose Seq-align id the scope there finds as a query, which loads nothing, writes
-    // that query's record (the `MadeRecord` at its key).
-    let fails = made.is_some_and(|(_, made)| made.thrown.is_some());
-    let mut answers = made
-        .map_or(&[][..], |(_, made)| made.answers.as_slice())
-        .iter()
-        .copied();
-    let mut keys = made
-        .map_or(&[][..], |(_, made)| made.hits.as_slice())
-        .iter()
-        .copied();
+    // A report that fails where NCBI makes it (a `Hit`'s load throws there, `HeldMade::thrown`, in
+    // the walk of either database) writes no `Hit`: NCBI leaves it out with the exception's post
+    // (the document fails the report at the `Hit` that throws, `XmlHit::lookup_throws`, or after
+    // it is made, `HeldMade::failure`). No `Hit` of it asks for the record of its answer: each
+    // writes the one that its call wrote, but a `Hit` whose Seq-align id the scope there finds as
+    // a query, which loads nothing, writes that query's record (the `MadeRecord` at its key).
+    let fails = made.iter().any(|(_, made)| made.thrown.is_some());
+    // The place of the next `Hit` of each walk among its `Hit`s.
+    let mut places = vec![0usize; made.len()];
     for search in searches {
         let (query, hits) = records.search(search);
-        let answered = answered(search);
+        let walk = walk_of(search);
         document.query(run, &query, out, |sink| {
             for hit in hits {
-                let (answer, key) = match answered {
-                    true => (answers.next().filter(|_| !fails), keys.next()),
-                    false => (None, None),
+                let (answer, key) = match walk {
+                    Some(walk) => {
+                        let (of, made) = made[walk];
+                        let place = places[walk];
+                        places[walk] += 1;
+                        (
+                            made.answers.get(place).copied().filter(|_| !fails),
+                            made.hits.get(place).map(|&key| (of, key)),
+                        )
+                    }
+                    None => (None, None),
                 };
                 let record = records.record(hit, answer, key)?;
                 let form = records.form(search, hit, record, key)?;

@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use super::held_report::{
     with_head_params, write_held_report, HeldForm, HeldOf, HeldRecord, HeldRecords, HeldRun,
-    HeldSearch, HeldSearchHit, KeptHsps, KeptRecords, MadeRecord,
+    HeldSearch, HeldSearchHit, KeptHsps, KeptRecords, MadeKey, MadeRecord,
 };
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::report::blast_xml::names;
@@ -30,7 +30,7 @@ use crate::report::blast_xml::{
     XmlQuery, XmlRun, XmlStats, XmlSubjects,
 };
 use crate::report::blast_xml2::HeldHitText;
-use crate::report::db_subject::{HeldKey, HeldMade, HitLoad};
+use crate::report::db_subject::{HeldMade, HitLoad};
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::QueryNames;
@@ -88,6 +88,13 @@ pub(crate) struct BlastpXml<'a> {
     /// own (`held_report::MadeRecord`, by `(at, HeldKey)`), in the order of `made`: `at`
     /// ascending, so that a report's records are one slice (`make_kept`).
     pub made_records: &'a [MadeRecord],
+    /// A deltablast domain section's (`held_of` `Domain`): the made reports and records of the
+    /// walk of `-db` that loads the `-db` `Hit`s of the report that the section's arrival makes
+    /// (`HitLoads::made` and `MadeRecord`s of the `-db` call of the section's query that joins the
+    /// section, `psi_round`), as `made` and `made_records` are the section's walk's: the writer
+    /// answers each kept `Search` from the walk of its own database (`make_kept`); `None`
+    /// elsewhere.
+    pub db_walk: Option<(&'a [crate::report::db_subject::HeldMade], &'a [MadeRecord])>,
     /// Whether the document ends with this call.
     pub epilog: bool,
     /// Whether the run stops after this call: no epilog and no later report call (the block
@@ -402,12 +409,17 @@ fn write_documents<W: StructuredXml>(
     // kept until NCBI makes the report (`make_kept`).
     let mut kept: Vec<KeptSearch<'_>> = Vec::new();
     // The failure of the held report made at the arrival of result `at` (the number of the
-    // results: the epilog), applied after its make (`HeldMade::failure`).
+    // results: the epilog), applied after its make (`HeldMade::failure`): of the call's walk, else
+    // of `-db`'s where a domain section makes the report (`BlastpXml::db_walk`: its `-db` `Hit`s
+    // come after the section's).
     let held_failure = |at: usize| {
-        xml.made
-            .iter()
-            .find(|made| made.at == at)
-            .and_then(HeldMade::failure)
+        std::iter::once(xml.made)
+            .chain(xml.db_walk.map(|(made, _)| made))
+            .find_map(|made| {
+                made.iter()
+                    .find(|made| made.at == at)
+                    .and_then(HeldMade::failure)
+            })
     };
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         // The query's warnings come before its document (`QueryWarnings`); those of the queries of
@@ -760,13 +772,13 @@ impl<'c> MadeSearch<'c> {
 
 /// What a held report reads where a call makes it (`BlastpXml::made`): the call's subjects and
 /// the names that it made of them before the first byte for the call's `Hit`s; for those that a
-/// call before kept, what they keep (`held_report::KeptRecords`, with the records that the call's
-/// walk made of the report's `Hit`s, `made_records`: the report's slice of
-/// `BlastpXml::made_records`).
+/// call before kept, what they keep (`held_report::KeptRecords`, with the records that the walks
+/// made of the report's `Hit`s, `records`: the report's slices of `BlastpXml::made_records` and of
+/// `BlastpXml::db_walk`'s).
 struct MadeRecords<'c> {
     subjects: &'c XmlSubjects<'c>,
     names: &'c SubjectNameCache<'c, 'c>,
-    made_records: &'c [MadeRecord],
+    records: KeptRecords<'c>,
     /// Whether the call's queries are dropped from the scope where the report is made
     /// (`Xml2Run::query_dropped` of the call's document): the form of a call's own `Hit` that
     /// writes a made record (`MadeRecord::form`).
@@ -877,13 +889,13 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         &self,
         hit: &MadeHit<'c>,
         answer: Option<HitLoad>,
-        key: Option<HeldKey>,
+        key: Option<MadeKey>,
     ) -> Result<HeldRecord> {
         let s_idx = match *hit {
             MadeHit::Call { s_idx, .. } => s_idx,
-            MadeHit::Kept(hit) => return KeptRecords(self.made_records).record(hit, answer, key),
+            MadeHit::Kept(hit) => return self.records.record(hit, answer, key),
         };
-        if let Some(made) = KeptRecords(self.made_records).made(key) {
+        if let Some(made) = self.records.made(key) {
             return Ok(made.record);
         }
         let written = match self.subjects {
@@ -907,16 +919,15 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         search: &MadeSearch<'c>,
         hit: &MadeHit<'c>,
         record: HeldRecord,
-        key: Option<HeldKey>,
+        key: Option<MadeKey>,
     ) -> Result<Option<HeldForm>> {
         match (hit, search.kept) {
-            (MadeHit::Call { .. }, _) => KeptRecords(self.made_records)
+            (MadeHit::Call { .. }, _) => self
+                .records
                 .made(key)
                 .map(|made| made.form(self.query_dropped, search.query.found))
                 .transpose(),
-            (MadeHit::Kept(hit), Some(kept)) => {
-                KeptRecords(self.made_records).form(kept, hit, record, key)
-            }
+            (MadeHit::Kept(hit), Some(kept)) => self.records.form(kept, hit, record, key),
             (MadeHit::Kept(_), None) => {
                 bail!("LOSAT internal error: a kept Hit of the held report is the call's own")
             }
@@ -947,9 +958,7 @@ impl<'c> HeldRecords for MadeRecords<'c> {
                 rows,
                 flags,
             ),
-            MadeHit::Kept(hit) => {
-                KeptRecords(self.made_records).write_hsps(hit, record, sink, flags)
-            }
+            MadeHit::Kept(hit) => self.records.write_hsps(hit, record, sink, flags),
         }
     }
 }
@@ -994,7 +1003,9 @@ fn call_hits<'c>(
 /// Makes the held database report of the `Search`es that the calls before handed on (`carried`,
 /// emptied) and the results `kept` (in order; emptied) into `document` where NCBI makes it, at
 /// the arrival of result `at` that does not join it (the number of the results: the epilog), by
-/// that point's answers (`BlastpXml::made`, `held_report::write_held_report`), with the head of
+/// that point's answers of the walk of each database (`BlastpXml::made`, and `-db`'s
+/// `BlastpXml::db_walk` where a domain section makes it; `held_report::write_held_report`), with
+/// the head of
 /// its first `Search`'s call (`held_report::with_head_params`), and the rows of the results' HSPs
 /// (asked of `rows` now, in order; those of a result that a later one joins are copied before the
 /// later one's are made), and hands the document the texts of its `Hit`s' lookups
@@ -1015,7 +1026,6 @@ fn make_kept<W: StructuredXml>(
         bool,
     ),
 ) -> Result<()> {
-    let made = xml.made;
     let carried = carried.map(std::mem::take).unwrap_or_default();
     let kept = std::mem::take(kept);
     if carried.is_empty() && kept.is_empty() {
@@ -1064,21 +1074,34 @@ fn make_kept<W: StructuredXml>(
         thrown: None,
         exception: None,
     };
-    // `made` and `made_records` follow the walk's made reports, `at` ascending (`BlastpXml::made`,
-    // `BlastpXml::made_records`): this report's are found by `at`.
-    let made = made
-        .get(made.partition_point(|made| made.at < at))
-        .filter(|made| made.at == at)
-        .unwrap_or(&none);
-    // The records that the walk made for this report's `Hit`s (a `Hit` of the call's own may be
-    // in reports made at several arrivals).
-    let made_records =
-        &xml.made_records[xml.made_records.partition_point(|record| record.at < at)..];
-    let made_records = &made_records[..made_records.partition_point(|record| record.at == at)];
+    // A walk's made reports and records follow its arrivals, `at` ascending (`BlastpXml::made`,
+    // `BlastpXml::made_records`): this report's are found by `at` (a `Hit` of the call's own may
+    // be in reports made at several arrivals). The call's walk answers the `Search`es of its
+    // database; `-db`'s, where a domain section makes the report, its `-db` `Search`es.
+    let made_at = |made: &'_ [HeldMade]| {
+        made.get(made.partition_point(|made| made.at < at))
+            .filter(|made| made.at == at)
+    };
+    let records_at = |records: &'_ [MadeRecord]| {
+        let records = &records[records.partition_point(|record| record.at < at)..];
+        &records[..records.partition_point(|record| record.at == at)]
+    };
+    let own = (xml.held_of, made_at(xml.made).unwrap_or(&none));
+    let db = xml
+        .db_walk
+        .and_then(|(made, _)| made_at(made))
+        .map(|made| [own, (HeldOf::Db, made)]);
+    let walks = db
+        .as_ref()
+        .map_or(std::slice::from_ref(&own), |both| &both[..]);
+    let mut made_records = KeptRecords::of(xml.held_of, records_at(xml.made_records));
+    if let Some((_, records)) = xml.db_walk {
+        made_records = made_records.with(HeldOf::Db, records_at(records));
+    }
     let records = MadeRecords {
         subjects: &xml.subjects,
         names,
-        made_records,
+        records: made_records,
         query_dropped: document
             .run_params()
             .is_some_and(|params| params.query_dropped),
@@ -1095,7 +1118,7 @@ fn make_kept<W: StructuredXml>(
         write_held_report(
             (document, &run),
             (&records, &searches),
-            Some((xml.held_of, made)),
+            walks,
             flags,
             buf,
             |hit, written, made| {
@@ -1148,7 +1171,7 @@ fn hand_on_kept<W: StructuredXml>(
     let records = MadeRecords {
         subjects: &xml.subjects,
         names,
-        made_records: xml.made_records,
+        records: KeptRecords::of(xml.held_of, xml.made_records),
         query_dropped: document
             .run_params()
             .is_some_and(|params| params.query_dropped),

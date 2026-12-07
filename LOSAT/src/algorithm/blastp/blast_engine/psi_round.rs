@@ -1276,6 +1276,40 @@ struct DomainCall<'d> {
     before_prefetch: bool,
 }
 
+/// The walk of `-db` where a domain section makes a held report (`DomainResults::db_walk`): the
+/// made reports of the walk and their records (`HitLoads::made`, `ReportedPrefetch::made_records`).
+type SectionDbWalk<'w> = (
+    &'w [crate::report::db_subject::HeldMade],
+    &'w [crate::algorithm::blastp::held_report::MadeRecord],
+);
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-375,405-417
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// The walk of `-db` that loads the `-db` `Hit`s of the report that the arrival of the domain
+/// section `section` makes (`DomainResults::db_walk`): that of the `-db` call that the run reports
+/// next (`next`, prefetched), where it is of the section's query. That call's result joins the
+/// section (`PsiRoundIo::follows_section`), so its writer makes no report at its arrival, and its
+/// walk's report there (at the arrival, after the batch's prefetch, with one round; before that
+/// prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
+/// `None` where the next call is another query's (a section of a batch of several queries with
+/// rounds, whose report holds no `-db` `Hit`s) or none follows.
+fn section_db_walk<'p>(
+    section: &DomainCall<'_>,
+    next: Option<&'p (
+        DeltaCall<'_>,
+        super::SearchedCall<'_>,
+        super::CallPrefetch<'_>,
+    )>,
+) -> Option<SectionDbWalk<'p>> {
+    next.filter(|(call, _, _)| call.query == section.query)
+        .map(|(_, _, done)| {
+            (
+                done.prefetched.hit_loads.made(),
+                done.prefetched.made_records.as_slice(),
+            )
+        })
+}
+
 impl DomainCall<'_> {
     /// The call's ranges (`BlastpRanges`), of its query's record in the run's `query_records`.
     fn ranges<'r>(&'r self, query_records: &'r [FastaRecord]) -> BlastpRanges<'r> {
@@ -1291,12 +1325,15 @@ impl DomainCall<'_> {
     }
 
     /// The call's reports (`BlastpReports`): a round's (`round_reports`) outside the rounds, with
-    /// the query's hit list of the domain search as the RPS step's results.
+    /// the query's hit list of the domain search as the RPS step's results, and where it writes,
+    /// the walk of `-db` that loads the `-db` `Hit`s of the report that its arrival makes
+    /// (`db_walk`, `section_db_walk`).
     fn reports<'r>(
         &'r self,
         batches: &'r QueryBatches,
         searched_queries: &'r [FastaRecord],
         scope_records: super::ScopeRecords<'r>,
+        db_walk: Option<SectionDbWalk<'r>>,
     ) -> BlastpReports<'r> {
         BlastpReports {
             reader_warnings: &[],
@@ -1326,6 +1363,7 @@ impl DomainCall<'_> {
                 gapped_k: self.gapped_k,
                 scope_next: self.scope_next,
                 before_prefetch: self.before_prefetch,
+                db_walk,
             }),
             record_hits: Some(self.record_hits),
             batch_pass: &[],
@@ -1696,7 +1734,7 @@ fn search_delta_batch(
                 pool,
                 None,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records),
+                &call.reports(batches, searched_queries, scope_records, None),
                 super::x_lookup_ahead::XAheadBlock::none(),
             );
             match searched {
@@ -1741,7 +1779,7 @@ fn search_delta_batch(
                     outputs,
                     pool,
                     &call.ranges(query_records),
-                    &call.reports(batches, searched_queries, scope_records),
+                    &call.reports(batches, searched_queries, scope_records, None),
                 );
                 match done {
                     Ok((searched, done)) => domain_prefetched.push((call, searched, done)),
@@ -1845,6 +1883,8 @@ fn search_delta_batch(
         for (call, searched, done) in domain_sections.by_ref() {
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
+            // The batch's round 1 follows its sections.
+            let db_walk = section_db_walk(&call, prefetched.first());
             let reported = report_call(
                 searched,
                 done,
@@ -1853,7 +1893,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records),
+                &call.reports(batches, searched_queries, scope_records, db_walk),
             );
             if let Err(error) = reported {
                 return Err(domain_call_error(error, domain, outputs)?);
@@ -1886,6 +1926,7 @@ fn search_delta_batch(
             let (call, searched, done) = domain_sections.next().expect("a domain section");
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
+            let db_walk = section_db_walk(&call, rounds.peek());
             let reported = report_call(
                 searched,
                 done,
@@ -1894,7 +1935,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records),
+                &call.reports(batches, searched_queries, scope_records, db_walk),
             );
             if let Err(error) = reported {
                 return Err(domain_call_error(error, domain, outputs)?);

@@ -811,6 +811,9 @@ fn write_xml_of<const PHI: bool>(
         made: hit_loads.made(),
         held_of: reports.held_of(),
         made_records,
+        // A domain section's report of the `-db` `Hit`s held before it is loaded by the walk of
+        // the `-db` call of its query that joins it (`DomainResults::db_walk`).
+        db_walk: reports.domain_results.and_then(|results| results.db_walk),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,
@@ -1258,15 +1261,20 @@ pub(super) fn write_xml2_round_end(
         // empty text on its place.
         let notes = crate::algorithm::common::database::TaxdbNotes::default();
         let mut printer = notes.printer();
+        // `-db`'s walk; none where a domain section's `Hit` threw (`failure` without `made`).
+        let walks = match made {
+            Some(made) => Some([(held_report::HeldOf::Db, made)]),
+            None if failure.is_some() => None,
+            None => Some([(held_report::HeldOf::Db, &none)]),
+        };
         held_report::with_head_params(&mut document, Some(head), |document| {
             held_report::write_held_report(
                 (document, &run),
-                (&held_report::KeptRecords(made_records), &kept),
-                match made {
-                    Some(made) => Some((held_report::HeldOf::Db, made)),
-                    None if failure.is_some() => None,
-                    None => Some((held_report::HeldOf::Db, &none)),
-                },
+                (
+                    &held_report::KeptRecords::of(held_report::HeldOf::Db, made_records),
+                    &kept,
+                ),
+                walks.as_ref().map_or(&[][..], |walks| &walks[..]),
                 head.flags,
                 &mut buf,
                 |hit, written, made| {

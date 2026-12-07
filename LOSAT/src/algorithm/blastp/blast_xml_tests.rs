@@ -98,7 +98,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
     let records = MadeRecords {
         subjects: &subjects,
         names: &names,
-        made_records: &[],
+        records: KeptRecords::default(),
         query_dropped: false,
     };
     let call = MadeSearch {
@@ -153,7 +153,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
             write_held_report(
                 (&mut document, &run),
                 (&records, std::slice::from_ref(search)),
-                Some((HeldOf::Db, &made)),
+                &[(HeldOf::Db, &made)],
                 (None, None),
                 &mut out,
                 |_, _, _| Ok(()),

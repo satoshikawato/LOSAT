@@ -17,10 +17,10 @@ mod temp_support;
 use temp_support::TempPath;
 
 use losat::api::{
-    describe, read_fasta, read_input_file, read_inputs, run, run_batches, run_blastdbcmd,
-    run_collect, run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex,
-    run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord, HspRecord, Inputs,
-    Outcome, Program, Role, Strand, ValueKind, API_OWNED,
+    describe, read_fasta, read_input_file, read_input_records, read_inputs, run, run_batches,
+    run_blastdbcmd, run_collect, run_convert2blastmask, run_dustmasker, run_makeblastdb,
+    run_makembindex, run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord,
+    HspRecord, Inputs, Outcome, Program, Role, Strand, ValueKind, API_OWNED,
 };
 
 /// One search: a program, two fixtures of `tests/fasta`, options and the formats to compare.
@@ -1156,6 +1156,101 @@ fn parsed_ids_show_as_on_the_command_line() {
         assert!(run_batches(&search, plain).is_err());
         let _ = std::fs::remove_file(&query_path);
         let _ = std::fs::remove_file(&subject_path);
+    }
+}
+
+/// Line RG-XT item X7-6: a `-parse_deflines` query whose Seq-id a subject record holds with other
+/// contents (the x76 fixtures: blastp's `lcl|kco1`, blastx's `lcl|kcd8`, which NCBI finds as the
+/// subject; rows `db.x76.blastp.own_lcl.p2.*` and `db.x76.blastx.disp.p1.f6`). The records of
+/// `read_input_records` keep the ids of their reading, and their search resolves the find as the
+/// command line does: its reports are the command line's. `read_inputs`, whose records leave
+/// those ids, refuses the query, and so does a search of `read_input_records`' fields without
+/// them, where their subjects find it; with subjects of another reading that do not, the search
+/// is the command line's of those subjects.
+#[test]
+fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    for (program, query, id, formats) in [
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "lcl|kco1",
+            &["6", "0"][..],
+        ),
+        (Program::Blastx, "qpn_disp_1.fna", "lcl|kcd8", &["6"][..]),
+    ] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let (query_path, subject_path) = (fixture(query), fixture("kcp.fa"));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(program, options).unwrap();
+        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        // (a) The records with the ids of their reading: the command line's reports, each format
+        // in a call of its own as each is a run of the command line (a call's reports check a
+        // find together: blastp's table beside its pairwise report keeps LOSAT's refusal).
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        for outfmt in formats {
+            let outcome = run_collect(&search, records.inputs().named(names.0, names.1), &[outfmt])
+                .unwrap_or_else(|error| panic!("{program} -outfmt {outfmt}: {error}"));
+            let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            assert!(
+                outcome.reports[0].bytes == bytes,
+                "{program} -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&outcome.reports[0].bytes),
+                String::from_utf8_lossy(&bytes)
+            );
+            assert!(!outcome.hsps.is_empty(), "{program} -outfmt {outfmt}");
+        }
+        // (b) `read_inputs` refuses the query, in the words of LOSAT's refusal.
+        let refused = read_inputs(&search, &query_bytes, &subject_bytes).unwrap_err();
+        assert!(matches!(refused, Error::Input(_)), "{program}: {refused}");
+        let words = format!("a query and a subject record have the Seq-id {id} under");
+        assert!(refused.to_string().contains(&words), "{program}: {refused}");
+        // (c) The fields of the records without their reading's ids: the same refusal, before
+        // any search.
+        let lost = Inputs::new(&records.query, &records.subject).named(names.0, names.1);
+        let error = run_collect(&search, lost, formats).unwrap_err();
+        assert!(matches!(error, Error::Input(_)), "{program}: {error}");
+        assert_eq!(error.to_string(), refused.to_string(), "{program}");
+        assert!(run_batches(&search, lost).is_err(), "{program}");
+        // (d) Subjects of another reading that do not find the query: no refusal, the command
+        // line's reports of those subjects.
+        let others: String = std::str::from_utf8(&subject_bytes)
+            .unwrap()
+            .split('>')
+            .skip(1)
+            .filter(|record| !record.lines().next().unwrap().contains(&id[4..]))
+            .map(|record| format!(">{record}"))
+            .collect();
+        assert!(others.len() < subject_bytes.len(), "{program}");
+        let others_path = temp_path("x76_others.fa");
+        std::fs::write(&others_path, &others).unwrap();
+        let (_, other_subjects) = read_inputs(&search, b"", others.as_bytes()).unwrap();
+        let mixed = Inputs::new(&records.query, &other_subjects)
+            .named(names.0, others_path.to_str().unwrap());
+        let outcome = run_collect(&search, mixed, &["6"])
+            .unwrap_or_else(|error| panic!("{program}: {error}"));
+        let (bytes, _) = cli(&case, &query_path, &others_path, "6");
+        assert!(
+            outcome.reports[0].bytes == bytes,
+            "{program} others\n--- api\n{}\n--- cli\n{}",
+            String::from_utf8_lossy(&outcome.reports[0].bytes),
+            String::from_utf8_lossy(&bytes)
+        );
+        let _ = std::fs::remove_file(&others_path);
     }
 }
 

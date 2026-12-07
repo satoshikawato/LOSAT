@@ -1046,9 +1046,11 @@ fn made_at(made: &[HeldMade], at: usize) -> Option<&HeldMade> {
 /// reads there (`made`: `BlastpXml::made`): not one that the walk made first, before its batch's
 /// prefetch (`HeldMade::made_first`), which is the report that a result of another database
 /// before the call made at its own arrival (deltablast's domain section, whose writer reads it as
-/// its `-db` walk's, `BlastpXml::db_walk`). The call's own report there, if it makes one (its
-/// result does not join that section: the first query's round 1 after the sections of a batch of
-/// several queries), is the one held before it, of the last section's `Hit`s.
+/// its `-db` walk's, `BlastpXml::db_walk`; in the domain database's walk of a later batch's first
+/// section, the batch before's last section, whose report that batch's first query's round 1
+/// made). The call's own report there, if it makes one, is the one held before it (of the last
+/// section's `Hit`s for the first query's round 1 after the sections of a batch of several
+/// queries; of the batch before's `-db` `Hit`s for that later batch's first section).
 fn own_made_at(made: &[HeldMade], at: usize) -> Option<&HeldMade> {
     made[made.partition_point(|made| made.at < at)..]
         .iter()

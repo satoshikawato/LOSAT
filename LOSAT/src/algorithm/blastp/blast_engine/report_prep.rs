@@ -988,7 +988,8 @@ pub(super) fn prefetch_reported_subjects(
     // come in a row before its round 1's prefetch, each making the report held before it, so that
     // the first makes the `-db` `Hit`s that the batch before held there, before that prefetch
     // (`HeldCarry::made_first`), and with several queries in the batch the first query's result
-    // of round 1 makes the last section's report).
+    // of round 1 makes the last section's report, whose domain `Hit`s the next batch's first
+    // section's walk, or the rounds' epilog, makes first, `psi_round::note_section_made`).
     let held_of = reports.held_of();
     let held_carry = reports.xml2_carries.filter(|_| held);
     // The `Hit`s of the held report that the calls before handed on, and where it is made.

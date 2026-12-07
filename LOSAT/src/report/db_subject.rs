@@ -9072,8 +9072,10 @@ impl HeldHit {
 /// whose lookup throws ([`FormatThrow`], the same for every call of the run).
 /// `made_first`: a result of another database made the report before the next call's prefetch
 /// (deltablast's domain section, which NCBI formats before its batch's round 1 is prefetched,
-/// `deltablast_app.cpp:405-417`): the next call loads the `Hit`s as its walk enters its first
-/// batch, before that prefetch ([`CallReads::held_made_first`]).
+/// `deltablast_app.cpp:405-417`, for the `-db` `Hit`s held before it; the first query's round 1
+/// after the sections of a batch of several queries, for the last section's domain `Hit`s): the
+/// next call loads the `Hit`s as its walk enters its first batch, before that prefetch
+/// ([`CallReads::held_made_first`]), and its writer reads none of them ([`HeldMade::made_first`]).
 #[derive(Clone, Debug, Default)]
 pub struct HeldCarry {
     pub hits: Vec<HeldHit>,
@@ -9103,10 +9105,12 @@ pub enum HeldKey {
 /// loaded, and the report fails there (outfmt 15 and 16 leave it out with the exception's post,
 /// 13 and 14 end the run). `made_first`: the walk made it as it entered its first batch, before
 /// that batch's prefetch (`at` 0, [`CallReads::held_made_first`]): the report that a result of
-/// another database before the call makes at its arrival (deltablast's domain section with rounds,
-/// [`HeldCarry::made_first`]), whose writer writes it with this walk's answers; the call's own
-/// writer makes no report with them. Nothing is left to make at that arrival after it: a walk
-/// makes at most one report at an arrival.
+/// another database before the call makes at its arrival ([`HeldCarry::made_first`]): with
+/// rounds, deltablast's domain section, whose writer writes it with this walk's answers (of
+/// `-db`'s walk), or the first query's round 1 after the sections of a batch of several queries,
+/// whose writer wrote the last section's report before (of the domain database's walk, at the
+/// next batch's first section); the call's own writer makes no report with them. Nothing is left
+/// to make at that arrival after it: a walk makes at most one report at an arrival.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldMade {
     pub at: usize,

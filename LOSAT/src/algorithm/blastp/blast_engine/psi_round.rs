@@ -1310,6 +1310,27 @@ fn section_db_walk<'p>(
         })
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// Notes on the run's carries that the arrival of the `-db` result of query `query`, reported
+/// after the result `before` (its query, and whether it was a domain section), makes the report of
+/// a domain section of another query (with rounds, the first query's round 1 after the sections of
+/// a batch of several queries makes the last section's report): the section's domain `Hit`s, which
+/// the walk of `-db` does not load, are that report's, made first by the next walk of the domain
+/// database (the next batch's first section, as it enters its batch; else the rounds' epilog), and
+/// the writer of that walk's call reads none of them as its own (`HeldCarry::made_first`,
+/// `HeldMade::made_first`), as a section's arrival before its batch's prefetch makes the `-db`
+/// `Hit`s of the report held before it (`report_prep`).
+fn note_section_made(
+    xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
+    before: Option<(usize, bool)>,
+    query: usize,
+) {
+    if before.is_some_and(|(before, section)| section && before != query) {
+        xml2_carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Domain);
+    }
+}
+
 impl DomainCall<'_> {
     /// The call's ranges (`BlastpRanges`), of its query's record in the run's `query_records`.
     fn ranges<'r>(&'r self, query_records: &'r [FastaRecord]) -> BlastpRanges<'r> {
@@ -1946,6 +1967,7 @@ fn search_delta_batch(
         let before = reported_query.replace((call.query, false));
         call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
         call.io.follows_section = before == Some((call.query, true));
+        note_section_made(xml2_carries, before, call.query);
         let record = std::slice::from_ref(&searched_queries[call.query]);
         let round_scope = round_one_scope(
             scope_records,
@@ -2842,11 +2864,17 @@ type EpilogLoads = (
 /// of the domain database's (deltablast's `-show_domain_hits`) and of `-db`'s. The `Hit`s whose
 /// Seq-align id the epilog's scope finds as a query (`HeldMaking::arrival`) load nothing
 /// (`CallReads::held_found`). `in_scope`: the epilog's scope is the last round's, which NCBI's
-/// formatter keeps (`CallReads::epilog_in_scope`).
+/// formatter keeps (`CallReads::epilog_in_scope`). `Hit`s that a result of the other database made
+/// first (`HeldCarry::made_first`: the last domain section's of a batch of several queries with
+/// rounds, whose report the first query's round 1 made) are not the epilog's report's: a load
+/// that throws among them is refused there (`program`, the one that LOSAT's refusal names), as in
+/// the walk of a later batch's first section (`BlastpDatabase::check_held_in`), and fails no
+/// report.
 fn epilog_held_loads(
     database: &super::database::BlastpDatabase,
     held: &crate::report::db_subject::HeldCarry,
     (making, in_scope): (Option<&super::database::HeldMaking<'_>>, bool),
+    program: &str,
 ) -> Result<EpilogLoads> {
     let call = crate::report::db_subject::CallReads {
         held: true,
@@ -2860,7 +2888,8 @@ fn epilog_held_loads(
     };
     // The epilog's loads go into no record: its walk's order is not kept.
     let (loads, _) = database.held_loads((0, None), 0, (held.run, &call));
-    let records = database.check_held_in(&call.held_in, &loads, None, making)?;
+    let others_made = held.made_first.then_some(program);
+    let records = database.check_held_in(&call.held_in, &loads, others_made, making)?;
     let failure = loads.held_failure().cloned();
     Ok((call, loads, failure, records))
 }
@@ -2875,7 +2904,7 @@ fn epilog_made_loads(
 ) -> Result<EpilogLoads> {
     let arrival = super::report_prep::epilog_finds(args.psi_search.as_deref(), &held.hits);
     let making = super::database::HeldMaking { arrival: &arrival };
-    epilog_held_loads(database, held, (Some(&making), in_scope))
+    epilog_held_loads(database, held, (Some(&making), in_scope), args.app.name())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
@@ -2927,9 +2956,11 @@ fn write_round_epilogs(
     // The domain section's `Hit`s of the report come first, in the domain database's walk; one
     // that throws fails the report there, and none of its `-db` `Hit`s loads. Their loads write
     // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
+    // Those of a report made before (`HeldCarry::made_first`) fail none (`epilog_held_loads`).
     let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
         Some(side) if !ends.domain_held.hits.is_empty() => {
-            epilog_held_loads(side.database(), ends.domain_held, (None, in_scope))?.2
+            let held = ends.domain_held;
+            epilog_held_loads(side.database(), held, (None, in_scope), args.app.name())?.2
         }
         _ => None,
     };

@@ -9306,22 +9306,9 @@ pub(crate) struct BioseqShape {
 }
 
 impl BioseqShape {
-    /// The shape of the `inst` value `inst` (`Seq-inst.mol`: 3 aa; 1 dna, 2 rna, 4 na), its
-    /// length `length` (`Seq-inst.length`, which the caller has read).
-    pub(crate) fn of_inst(inst: &Value, length: u64) -> Self {
-        let mol = match inst.member(member::seq_inst::MOL.index()) {
-            Some(Value::Enum(v)) => *v,
-            _ => 0,
-        };
-        let repr = match inst.member(member::seq_inst::REPR.index()) {
-            Some(Value::Enum(v)) => *v,
-            _ => 0,
-        };
-        Self::of_parts(mol, repr, length)
-    }
-
-    /// The shape of an `inst` whose `mol` is `mol`, `repr` `repr` (each 0 where unset) and
-    /// length `length` (`of_inst`).
+    /// The shape of an `inst` whose `mol` is `mol` (`Seq-inst.mol`: 3 aa; 1 dna, 2 rna, 4 na),
+    /// `repr` `repr` (each 0 where unset) and length `length` (`Seq-inst.length`, which the
+    /// caller has read).
     pub(crate) fn of_parts(mol: i32, repr: i32, length: u64) -> Self {
         BioseqShape {
             is_aa: mol == 3,

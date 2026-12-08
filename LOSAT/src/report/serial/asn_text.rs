@@ -308,7 +308,9 @@ impl Encoder for AsnTextEncoder<'_> {
 
     /// `WriteInt8`: the decimal digits, as `WriteInt4`.
     fn big_int(&mut self, value: i64) {
-        self.put(value.to_string().as_bytes());
+        let mut digits = itoa_i64(value);
+        let text = digits.text();
+        self.put(text);
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:113-127
@@ -554,15 +556,24 @@ impl AsnTextEncoder<'_> {
     }
 }
 
+/// Two-digit ASCII lookup table for base-10 integer formatting (`itoa_i32`, `itoa_i64`).
+const DEC_DIGITS_PAIR: &[u8; 200] = b"\
+0001020304050607080910111213141516171819\
+2021222324252627282930313233343536373839\
+4041424344454647484950515253545556575859\
+6061626364656667686970717273747576777879\
+8081828384858687888990919293949596979899";
+
 /// The decimal digits of an `Int4` (`COStreamBuffer::PutInt4`, NStr's `IntToString`).
 pub(crate) struct DecimalI32 {
     buffer: [u8; 11],
-    start: usize,
+    start: u8,
 }
 
 impl DecimalI32 {
+    #[inline(always)]
     pub(crate) fn text(&mut self) -> &[u8] {
-        &self.buffer[self.start..]
+        &self.buffer[usize::from(self.start)..]
     }
 }
 
@@ -570,21 +581,85 @@ impl DecimalI32 {
 /// `i32::MIN` is written as its digits. NCBI's `-n` overflows there and its build writes `-8`
 /// (the archive's `WordThreshold` of a `-threshold` past `Int4`, NCBI BLAST+ 2.17.0); LOSAT does
 /// not reproduce that overflow. Positions, lengths, counts and scores of BLAST do not reach it.
+#[inline(never)]
 pub(crate) fn itoa_i32(value: i32) -> DecimalI32 {
     let mut buffer = [0u8; 11];
     let mut pos = buffer.len();
     let mut n = value.unsigned_abs();
-    loop {
+    while n >= 100 {
+        let pair = ((n % 100) * 2) as usize;
+        n /= 100;
+        pos -= 2;
+        buffer[pos] = DEC_DIGITS_PAIR[pair];
+        buffer[pos + 1] = DEC_DIGITS_PAIR[pair + 1];
+    }
+    if n >= 10 {
+        let pair = (n * 2) as usize;
+        pos -= 2;
+        buffer[pos] = DEC_DIGITS_PAIR[pair];
+        buffer[pos + 1] = DEC_DIGITS_PAIR[pair + 1];
+    } else {
         pos -= 1;
-        buffer[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
+        buffer[pos] = b'0' + n as u8;
     }
     if value < 0 {
         pos -= 1;
         buffer[pos] = b'-';
     }
-    DecimalI32 { buffer, start: pos }
+    DecimalI32 {
+        buffer,
+        start: pos as u8,
+    }
+}
+
+/// The decimal digits of an `Int8`.
+pub(crate) struct DecimalI64 {
+    buffer: [u8; 20],
+    start: u8,
+}
+
+impl DecimalI64 {
+    #[inline(always)]
+    pub(crate) fn text(&mut self) -> &[u8] {
+        &self.buffer[usize::from(self.start)..]
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:951-975
+/// `COStreamBuffer::PutInt8`, NStr's `Int8ToString` (two decimal digits per division).
+#[inline(never)]
+pub(crate) fn format_i64(value: i64, buffer: &mut [u8; 20]) -> &[u8] {
+    let mut pos = buffer.len();
+    let mut n = value.unsigned_abs();
+    while n >= 100 {
+        let pair = ((n % 100) * 2) as usize;
+        n /= 100;
+        pos -= 2;
+        buffer[pos] = DEC_DIGITS_PAIR[pair];
+        buffer[pos + 1] = DEC_DIGITS_PAIR[pair + 1];
+    }
+    if n >= 10 {
+        let pair = (n * 2) as usize;
+        pos -= 2;
+        buffer[pos] = DEC_DIGITS_PAIR[pair];
+        buffer[pos + 1] = DEC_DIGITS_PAIR[pair + 1];
+    } else {
+        pos -= 1;
+        buffer[pos] = b'0' + n as u8;
+    }
+    if value < 0 {
+        pos -= 1;
+        buffer[pos] = b'-';
+    }
+    &buffer[pos..]
+}
+
+/// `COStreamBuffer::PutInt8`, NStr's `Int8ToString`.
+pub(crate) fn itoa_i64(value: i64) -> DecimalI64 {
+    let mut buffer = [0u8; 20];
+    let len = format_i64(value, &mut buffer).len();
+    DecimalI64 {
+        buffer,
+        start: (buffer.len() - len) as u8,
+    }
 }

@@ -1736,10 +1736,10 @@ impl<S: AsnSource> Reader<S> {
         self.error_at(NcbiThrow::Buffer(BAD_NUMBER), "bad number")
     }
 
-    /// `NumberOverflow` of the input buffer.
+    /// `NumberOverflow` of the input buffer (also a position that `Input::refuse_position` ends).
     #[cold]
     #[inline(never)]
-    fn number_overflow(&self) -> AsnTextError {
+    pub(crate) fn number_overflow(&self) -> AsnTextError {
         self.error_at(NcbiThrow::Buffer(NUMBER_OVERFLOW), "number overflow")
     }
 

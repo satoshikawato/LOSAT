@@ -22,7 +22,10 @@ use super::encoder::{Encoder, ReplacedChar, SerialError, StreamPosition, Traced}
 use super::{write_query, SerialFormat};
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp::{self, Del, Ins, Sub};
-use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
+use crate::core::subject_pos::SubjectPos;
+use crate::report::record::{
+    HspRecord, QueryRecord, RunRecord, StdSegNullb, SubjectRecord, NO_USE_THIS_SEQID,
+};
 use crate::report::seqid::SeqId;
 
 macro_rules! fixture {
@@ -39,7 +42,7 @@ macro_rules! fixture {
 #[allow(clippy::too_many_arguments)]
 fn hsp<'a>(
     subject: u32,
-    (q_offset, s_offset): (i32, i32),
+    (q_offset, s_offset): (i32, SubjectPos),
     frames: (i8, i8),
     score: i32,
     evalue: f64,
@@ -67,7 +70,7 @@ fn hsp<'a>(
         q_end: q_offset + q_len as i32,
         q_left_out: 0,
         s_offset,
-        s_end: s_offset + s_len as i32,
+        s_end: s_offset + SubjectPos::from(s_len),
         q_frame: frames.0,
         s_frame: frames.1,
         score,
@@ -90,12 +93,12 @@ fn query(id: &str, searched_length: i32) -> QueryRecord<'_> {
     }
 }
 
-fn subject(id: SeqId<'_>, searched_length: i32) -> SubjectRecord<'_> {
+fn subject(id: SeqId<'_>, searched_length: SubjectPos) -> SubjectRecord<'_> {
     SubjectRecord {
         id,
         searched_length,
         offset: 0,
-        use_this_seqid: &[],
+        use_this_seqid: &NO_USE_THIS_SEQID,
     }
 }
 
@@ -569,8 +572,8 @@ fn blastp_ungapped_documents(format: SerialFormat, db_title: Option<&[u8]>) -> V
                     q_offset: q_start,
                     q_end: q_start + len,
                     q_left_out: 0,
-                    s_offset: s_start,
-                    s_end: s_start + len,
+                    s_offset: i64::from(s_start),
+                    s_end: i64::from(s_start + len),
                     q_frame: 0,
                     s_frame: 0,
                     score,
@@ -740,8 +743,8 @@ fn blastn_ungapped_dendiag_documents_equal_ncbi() {
                 q_offset: q_start,
                 q_end: q_start + len,
                 q_left_out: 0,
-                s_offset: s_start,
-                s_end: s_start + len,
+                s_offset: i64::from(s_start),
+                s_end: i64::from(s_start + len),
                 q_frame: if minus { -1 } else { 1 },
                 s_frame: 1,
                 score,
@@ -1397,7 +1400,7 @@ fn ungapped_translated_hsps_are_diags_seq_aligns() {
 fn a_subject_with_strings_writes_the_use_this_seqid_ext() {
     const EXT: &str = "ext{{typestr\"use_this_seqid\",data{{labelstr\"SEQIDS\",num2,\
          datastrs{\"seqid:P69905.2\",\"seqid:P01942.2\"}}}}}";
-    let strings = [b"seqid:P69905.2".to_vec(), b"seqid:P01942.2".to_vec()];
+    let strings = vec![b"seqid:P69905.2".to_vec(), b"seqid:P01942.2".to_vec()];
     let ops = [Sub(30)];
     for gapped in [true, false] {
         let run = RunRecord {
@@ -1444,6 +1447,58 @@ fn a_subject_with_strings_writes_the_use_this_seqid_ext() {
         let named = document(0);
         assert!(named.contains(EXT), "{named}");
         assert!(!document(1).contains("use_this_seqid"));
+    }
+}
+
+/// The last Std-seg of a TBLASTN `-subject` alignment that the mapper truncated on its frame's
+/// NULLB (`StdSegNullb::last_seg_fuzz`, made by `tblastn::nullb_report`): the last query
+/// interval's `to` is 1 less when the trailing substitution has at least two residues (`true`)
+/// and the HSP's own when it has one (`false`); the last subject interval carries the alternative
+/// `fuzz-to`, shifted by the subject offset, in both.
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1538-1565
+#[test]
+fn a_nullb_last_std_seg_takes_its_query_to_decrement_from_the_flag() {
+    let ops = [Sub(5)];
+    let run = RunRecord {
+        program: Program::Tblastn,
+        db_title: None,
+        gapped: true,
+        program_type: None,
+    };
+    let subjects = [SubjectRecord {
+        offset: 100,
+        ..subject(SeqId::Local("Subject_1"), 60)
+    }];
+    let document = |decrement: Option<bool>| {
+        let hsps = [HspRecord {
+            std_seg_nullb: decrement.map(|decrement| StdSegNullb {
+                omit_scores: true,
+                last_seg_fuzz: Some((58, decrement)),
+            }),
+            ..hsp(0, (10, 14), (0, 1), 30, 1.0, 1.0, (5, 5, 0), &ops)
+        }];
+        let mut buf = Vec::new();
+        assert!(write_query(
+            SerialFormat::AsnText,
+            &run,
+            &query("Query_1", 100),
+            &subjects,
+            &hsps,
+            &mut buf,
+        )
+        .unwrap());
+        String::from_utf8(buf).unwrap().replace([' ', '\n'], "")
+    };
+    let plain = document(None);
+    let (one, two) = (document(Some(false)), document(Some(true)));
+    assert!(plain.contains("from10,to14"), "{plain}");
+    assert!(!plain.contains("fuzz-to"), "{plain}");
+    assert!(one.contains("from10,to14"), "{one}");
+    assert!(two.contains("from10,to13"), "{two}");
+    assert!(!two.contains("to14"), "{two}");
+    for text in [&one, &two] {
+        assert!(text.contains("fuzz-toalt{158}"), "{text}");
+        assert!(!text.contains("score{"), "{text}");
     }
 }
 
@@ -1500,7 +1555,7 @@ fn the_pieces_of_a_seq_annot_cover_it_and_both_json_models_agree() {
         .map(|i| {
             subject(
                 SeqId::BlOrdId(crate::seqdb::Oid::of_unrestricted(i)),
-                137 + i as i32,
+                137 + i as i64,
             )
         })
         .collect();
@@ -1508,7 +1563,7 @@ fn the_pieces_of_a_seq_annot_cover_it_and_both_json_models_agree() {
         .map(|i| {
             hsp(
                 i,
-                (i as i32, i as i32),
+                (i as i32, i as i64),
                 (0, 0),
                 652,
                 5.30325651018409e-94,
@@ -1758,7 +1813,11 @@ fn a_translated_row_past_its_records_end_keeps_the_seq_aligns_segments() {
         let mut segments = Segments::default();
         translated_row_segments(&hit, None, Some(subject), &mut segments);
         (
-            segments.starts().to_vec(),
+            segments
+                .stored_starts()
+                .pairs()
+                .flatten()
+                .collect::<Vec<_>>(),
             segments.lens().to_vec(),
             segments.strands().to_vec(),
         )
@@ -1829,6 +1888,113 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
         .contains("Alignment row stop: Invalid Dense-seg: Row 0 contains gaps only."));
 }
 
+/// `COStreamBuffer::PutInt8` (the `big_int` of the ASN.1 text and JSON writers).
+#[test]
+fn big_integers_are_decimal() {
+    for (value, text) in [
+        (0, "0"),
+        (-1, "-1"),
+        (1 << 31, "2147483648"),
+        ((1 << 32) - 1, "4294967295"),
+        (1 << 32, "4294967296"),
+        ((1 << 33) + 5, "8589934597"),
+        (i64::MAX, "9223372036854775807"),
+        (i64::MIN, "-9223372036854775808"),
+    ] {
+        let mut digits = super::asn_text::itoa_i64(value);
+        assert_eq!(digits.text(), text.as_bytes());
+    }
+}
+
+/// The BER bytes of an INTEGER (universal tag 2, the fewest two's complement bytes).
+fn ber_integer(value: i64) -> Vec<u8> {
+    let bytes = value.to_be_bytes();
+    let mut skip = 0;
+    while skip < 7
+        && ((bytes[skip] == 0 && bytes[skip + 1] < 0x80)
+            || (bytes[skip] == 0xff && bytes[skip + 1] >= 0x80))
+    {
+        skip += 1;
+    }
+    let mut out = vec![2, (8 - skip) as u8];
+    out.extend_from_slice(&bytes[skip..]);
+    out
+}
+
+/// Owner 2026-11-30 Q-LS-OUT=A: a subject start of 2^31 or more (a subject of that many letters)
+/// is written as its value in the Dense-seg (gapped) and the Dense-diag (ungapped) of every
+/// Seq-align format: the document of a start past `Int4` is the document of a short start with
+/// that start's digits (ASN.1 text, JSON) or INTEGER (BER) replaced.
+#[test]
+fn subject_starts_past_int4_are_written_as_their_values() {
+    const OPS: [GapEditOp; 1] = [Sub(12)];
+    const SHORT: SubjectPos = 7_654_321;
+    let document = |format, gapped, start: SubjectPos| {
+        let run = RunRecord {
+            program: Program::Blastn,
+            db_title: None,
+            gapped,
+            program_type: None,
+        };
+        let subjects = [subject(SeqId::Local("Subject_1"), start + 100)];
+        let hsps = [hsp(
+            0,
+            (30, start),
+            (1, 1),
+            24,
+            1e-5,
+            22.3,
+            (12, 0, 0),
+            &OPS,
+        )];
+        let mut buf = Vec::new();
+        assert_eq!(
+            write_query(
+                format,
+                &run,
+                &query("Query_1", 480),
+                &subjects,
+                &hsps,
+                &mut buf
+            ),
+            Ok(true)
+        );
+        buf
+    };
+    let replace = |document: &[u8], from: &[u8], to: &[u8]| {
+        let at: Vec<usize> = document
+            .windows(from.len())
+            .enumerate()
+            .filter(|(_, window)| *window == from)
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(at.len(), 1, "the short start is written once");
+        [&document[..at[0]], to, &document[at[0] + from.len()..]].concat()
+    };
+    for gapped in [true, false] {
+        for format in [
+            SerialFormat::AsnText,
+            SerialFormat::Json,
+            SerialFormat::AsnBinary,
+        ] {
+            let short = document(format, gapped, SHORT);
+            for start in [1 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+                let expected = match format {
+                    SerialFormat::AsnBinary => {
+                        replace(&short, &ber_integer(SHORT), &ber_integer(start))
+                    }
+                    _ => replace(
+                        &short,
+                        SHORT.to_string().as_bytes(),
+                        start.to_string().as_bytes(),
+                    ),
+                };
+                assert_same_bytes(&document(format, gapped, start), &expected);
+            }
+        }
+    }
+}
+
 /// Recording `ReportWrite` sink that captures every `write` call's length and bytes.
 #[derive(Default)]
 struct PieceSink {
@@ -1869,7 +2035,7 @@ fn spill_search() -> (
         .map(|i| {
             subject(
                 SeqId::BlOrdId(crate::seqdb::Oid::of_unrestricted(i)),
-                137 + i as i32,
+                137 + SubjectPos::from(i),
             )
         })
         .collect();
@@ -1877,7 +2043,7 @@ fn spill_search() -> (
         .map(|i| {
             hsp(
                 i,
-                (i as i32, i as i32),
+                (i as i32, SubjectPos::from(i)),
                 (0, 0),
                 652,
                 5.30325651018409e-94,

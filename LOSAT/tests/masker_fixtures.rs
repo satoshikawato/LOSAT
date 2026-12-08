@@ -1674,10 +1674,10 @@ const REFUSED_ROWS: [RefusedRow; 162] = [
         ncbi_err: "double free or corruption",
         losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
     },
-    // The same abort in a TBLASTN archive (line RG-KB item 12h): the query p6's own record is a
-    // database sequence (`-parse_seqids`, `-parse_deflines`) on one diagonal that SEG splits;
-    // NCBI's merge of the query-anchored section keeps that record's rows apart from the query's
-    // and aborts (SIGABRT) in outfmt 1 to 4.
+    // The same abort in a TBLASTN archive: the query p6's own record is a database sequence
+    // (`-parse_seqids`, `-parse_deflines`) on one diagonal that SEG splits; NCBI's merge of the
+    // query-anchored section keeps that record's rows apart from the query's and aborts (SIGABRT)
+    // in outfmt 1 to 4.
     RefusedRow {
         program: "blast_formatter",
         name: "kb12h_tn_q6_db_1",
@@ -1687,8 +1687,8 @@ const REFUSED_ROWS: [RefusedRow; 162] = [
         losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
     },
     // The same abort in p2's own section of TBLASTN archives whose database sequence p2 names the
-    // query p2's record (line RG-KB item 12h, review 1): HSPs wholly past the record's end
-    // (NCBI's crash there is a SIGSEGV) and minus-strand HSPs inside it.
+    // query p2's record: HSPs wholly past the record's end (NCBI's crash there is a SIGSEGV) and
+    // minus-strand HSPs inside it.
     RefusedRow {
         program: "blast_formatter",
         name: "kb12h_tn_a700_db_1",
@@ -1742,8 +1742,7 @@ const REFUSED_ROWS: [RefusedRow; 162] = [
     },
     // A TBLASTN archive whose second Seq-align's query row names another sequence than its
     // block's query (AB000011.2 in the block of AB000011.1, joined by an id without version; an
-    // edited archive; line RG-KB item X7-3 PR-D f1d, review D1 LOW-1, carried by item 12h as
-    // KB-F1-4): NCBI's alignment merge throws after the query's preamble (exit status 255),
+    // edited archive): NCBI's alignment merge throws after the query's preamble (exit status 255),
     // LOSAT refuses the query-anchored formats.
     RefusedRow {
         program: "blast_formatter",

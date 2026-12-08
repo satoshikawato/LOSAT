@@ -6114,6 +6114,48 @@ fn a_held_report_handed_on_leaves_out_the_hits_that_the_making_scope_finds() {
     assert_eq!(hand_on(&[]).load(1), HitLoad::Placed);
 }
 
+// Line PS, PS-DLTX: a query's held report has the `Hit` Q, whose Seq-align id the scope of the
+// query's batch finds as a query (the query's generated id, `CallReads::found`): the batch's
+// prefetch loads nothing of Q. The later call that makes the report after NCBI's loop drops the
+// batch (`CallReads::dropped`; deltablast's epilog) loads Q's database record there
+// (`HitLoads::hand_held_on`), whose taxids the report looks up (`HitLoads::loaded`); a making in
+// the batch's scope, or in a later scope that finds a query for Q's id
+// (`CallReads::later_found`), loads nothing of Q.
+#[test]
+fn a_found_hit_handed_on_after_its_batch_is_dropped_is_loaded() {
+    let q = sequence(vec![gb("QQ000001", 1)], 0);
+    let read = ReportRead {
+        one_by_one: false,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let loads = |dropped: bool, later_found: &[HeldKey]| {
+        let call = CallReads {
+            held: true,
+            later: true,
+            dropped,
+            found: [(0, 0)].into_iter().collect(),
+            later_found: later_found.iter().copied().collect(),
+            ..CallReads::default()
+        };
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(read, vec![Some(0)])],
+            |key: usize| (key == 0).then_some(&q),
+            |_: usize, _: usize| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let dropped = loads(true, &[]);
+    assert_eq!(dropped.held_out(), &[HeldKey::Key(0)]);
+    assert!(dropped.found(0, 0));
+    assert_eq!(dropped.load(0), HitLoad::Loaded);
+    assert!(dropped.loaded(0));
+    assert!(!loads(false, &[]).loaded(0));
+    assert!(!loads(true, &[HeldKey::Key(0)]).loaded(0));
+}
+
 #[test]
 fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alone() {
     // Review 1 of line DBID hr-3, M3 with the prefetch on (probe family `m3`, `q12.it2.6n.ne`): O

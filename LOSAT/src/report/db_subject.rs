@@ -9905,15 +9905,17 @@ impl HitLoads {
                         (&mut loaded, &mut passed),
                     );
                 }
-                // A later call (psiblast's next round or query) makes it.
+                // A later call (psiblast's next round or query) makes it; the subjects that its
+                // loads read after NCBI drops the call's batch are read, as the epilog's.
                 HeldEnd::Later => {
-                    loads.hand_held_on(
+                    let made = loads.hand_held_on(
                         &mut pending,
                         (run, call),
                         walk,
                         &parsed,
                         (&loaded, &mut passed),
                     );
+                    loaded.extend(made);
                 }
                 HeldEnd::Never => {}
             }
@@ -10241,6 +10243,12 @@ impl HitLoads {
     /// finds as a query loads nothing (`CallReads::later_found`, where the call knows that scope;
     /// as `make_held` there). The arrival's walk refuses a `Hit` for which it gives another
     /// sequence than written and fails the report at the first that throws there.
+    ///
+    /// Returns the call's subjects (with their copies) whose `Hit` that making loads as itself or
+    /// as another sequence after NCBI drops the call's batch (`CallReads::dropped`): read by the
+    /// call, as the epilog's loads (`make_held`) are, though the scope of the batch found them as
+    /// a query (`HitLoads::loaded`: NCBI loads the database record there and looks its taxids
+    /// up). A making in the batch's scope finds what the batch found, and reads none of them.
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,
@@ -10251,8 +10259,9 @@ impl HitLoads {
             &rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
         ),
-    ) {
+    ) -> rustc_hash::FxHashSet<usize> {
         let mut made = run.map(|_| walk.made_later(call.dropped));
+        let mut reads = rustc_hash::FxHashSet::default();
         let mut thrown = false;
         // A load of a subject here vetoes its `true` (`made_found`, as the walk's end does for
         // `loaded`); where the walk found no subject and this report finds none
@@ -10303,10 +10312,13 @@ impl HitLoads {
                 if let Some(exception) = exception {
                     self.throws.insert(key, exception);
                     passed.extend(keys.iter().copied().filter(|&other| other != key));
+                } else if call.dropped {
+                    reads.extend(keys.iter().copied());
                 }
             }
         }
         self.held_out = pending.drain(..).map(|(hit, _)| hit).collect();
+        reads
     }
 
     /// The reads after report `report` (`CallReads::after`, psiblast's PSSM), in the walk `walk`
@@ -10955,8 +10967,10 @@ impl HitLoads {
     /// `fetched`, would refuse it with the words of its lookup); nor a subject that only a batch's
     /// failed prefetch may have loaded, which no report reaches ([`HitLoads::reached`]): no row,
     /// `Hit` or name of it is written, so none looks it up; nor a subject that the scope of every
-    /// report that reaches it finds as a query and that nothing else loads ([`HitLoads::found`]):
-    /// its rows are the found query's, whose Bioseq has no taxid, so none looks a taxid up
+    /// report that reaches it finds as a query and that nothing else loads ([`HitLoads::found`];
+    /// the held report that a later call makes after NCBI drops the batch loads it,
+    /// `HitLoads::hand_held_on`): its rows are the found query's, whose Bioseq has no taxid, so
+    /// none looks a taxid up
     /// (NCBI's `x_SetTaxInfo` and `x_SetTaxInfoAll` return at no taxid, tabular.cpp:605-606,
     /// 671-672); one that deltablast's domain database gives ([`CallReads::domain`]) is loaded.
     /// A report's own question is [`HitLoads::loaded_in`].

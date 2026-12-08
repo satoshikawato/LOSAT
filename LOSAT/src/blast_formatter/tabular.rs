@@ -2398,7 +2398,7 @@ impl<'db> Subjects<'db> {
         ) = (&source, inputs.database)
         {
             let (_, _, walk) = self.readers(db)?;
-            if !matches!(walk.load(subject), HitLoad::Loaded) {
+            if !matches!(walk.load(subject), HitLoad::Loaded | HitLoad::Placed) {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
         }
@@ -2456,7 +2456,7 @@ impl<'db> Subjects<'db> {
             (order, answers) = walk.bulk_in_order(parsed);
             if answers
                 .values()
-                .any(|load| !matches!(load, HitLoad::Loaded))
+                .any(|load| !matches!(load, HitLoad::Loaded | HitLoad::Placed))
             {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
@@ -2611,7 +2611,7 @@ pub(super) fn load_located(
     let Some(subject) = &query.loaded else {
         return Ok(());
     };
-    if !matches!(walk.load(subject), HitLoad::Loaded) {
+    if !matches!(walk.load(subject), HitLoad::Loaded | HitLoad::Placed) {
         return Err(refused_in(
             format,
             "a query location whose database sequence NCBI BLAST+'s scope finds otherwise",

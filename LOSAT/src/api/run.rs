@@ -21,8 +21,8 @@ use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, HspIndex, OutFile, OutputSink, PostsFirst, ReportOutputs,
-    ReportedSubject,
+    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
+    ReportOutputs, ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -460,6 +460,10 @@ impl FormatObserver for RangeRecorder {
 
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
         self.parts.database_subjects(subjects);
+    }
+
+    fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        self.parts.found_subjects(subjects);
     }
 
     fn round_begin(&mut self, query: usize, round: u32) {
@@ -1311,7 +1315,9 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 
 /// The HSP records of the final hit list of a search of `inputs`. `qlen` is the record's length
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
-/// sequence's (`database_subjects`, which the hit list's subject numbers index).
+/// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
+/// scope finds the subject as a query (`found_subjects`), that query's, with its id, as the
+/// tables write them.
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
@@ -1321,7 +1327,7 @@ pub(super) fn records(
     hits: &[PairwiseHit],
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
-    database_subjects: Option<&[ReportedSubject]>,
+    (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
     query_base: usize,
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
@@ -1361,6 +1367,12 @@ pub(super) fn records(
                     }),
                     length(inputs.subject, s_idx),
                 ),
+            };
+            let (subject_id, subject_length) = match found_subjects
+                .and_then(|found| FoundSubject::of(found, hit.q_idx, hit.s_idx))
+            {
+                Some(found) => (found.id.clone(), found.length),
+                None => (subject_id, subject_length),
             };
             // The counts of the table (`-outfmt 6`): a Smith-Waterman alignment's end gaps in the
             // query's row are left out; `mismatch` stays.

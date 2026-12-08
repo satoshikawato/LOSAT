@@ -8136,6 +8136,37 @@ struct PreparedSubjects<'a> {
 }
 
 impl<'a> PreparedSubjects<'a> {
+    /// The subject set `subject_set` prepared once for the run's query batches (`run_in_pool`, at
+    /// its start): its metadata and, unless its letters are stored packed, the packed letters of
+    /// each record. `None` for a set without records, whose run writes no more.
+    fn prepare(subject_set: SubjectLetters<'a>) -> Option<Self> {
+        let subject_records = subject_set.records();
+        let metadata =
+            subject_metadata_from_records(subject_records, |index| subject_set.len(index));
+        if metadata.db_num_seqs == 0 {
+            return None;
+        }
+        // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
+        // (utils/xtiming.rs). No NCBI counterpart.
+        let t_encode = crate::utils::xtiming::clock();
+        // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
+        let packed = if subject_set.stores().is_some() {
+            Vec::new()
+        } else {
+            subject_records
+                .iter()
+                .map(|record| encode_subject_ncbi2na_packed(record.seq()))
+                .collect()
+        };
+        crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
+        Some(PreparedSubjects {
+            records: subject_records,
+            stores: subject_set.stores(),
+            packed,
+            metadata,
+        })
+    }
+
     /// The records and their letters.
     fn letters(&self) -> SubjectLetters<'a> {
         SubjectLetters::new(self.records, self.stores)
@@ -9330,6 +9361,87 @@ fn check_batch_subject_finds(
     Ok(())
 }
 
+/// The `-subject` records of a run that NCBI's scope finds as a query with other contents (line
+/// RG-XT item X7-6), for `run_in_pool`: their reports' parsed records (`parsed`, made once where a
+/// read met one) and the finds of the batch being searched (`finds`; none else).
+#[derive(Default)]
+struct SubjectFindRun {
+    parsed: std::cell::OnceCell<ParsedSubjectRecords>,
+    finds: crate::blastinput::query_batch::SubjectFinds,
+}
+
+impl SubjectFindRun {
+    /// Resolves the finds of the batch from its first searched query `start` once its queries are
+    /// in the scope (`resolve_subject_finds`), where the read of the `-subject` records `source`
+    /// met a record that the scope finds as a query with other contents (`IdScope::differs`). A
+    /// refusal stops the run where the read's refusal of such a record did.
+    #[inline]
+    fn resolve<'r>(
+        &mut self,
+        (source, query_scopes, args): (
+            SubjectSource<'_>,
+            Option<&crate::blastinput::query_batch::QueryScopes>,
+            &BlastnArgs,
+        ),
+        start: usize,
+        batch: (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
+        output_formats: &[BlastnOutputFormat],
+    ) -> Result<()> {
+        if let (SubjectSource::Prepared(prepared), Some(scopes), Some(scope)) = (
+            source,
+            query_scopes,
+            args.id_scope.as_deref().filter(|scope| scope.differs()),
+        ) {
+            self.finds = resolve_subject_finds(
+                scope,
+                scopes,
+                start,
+                (prepared.records, args.show_gis, &self.parsed),
+                batch,
+                output_formats,
+                args.app().name(),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Checks the reported pairs of the batch (its hit lists, records and searched lengths) and the
+    /// records found (`check_batch_subject_finds`), where the batch has a find.
+    #[inline]
+    fn check(
+        &self,
+        (batch_hit_lists, batch_records, batch_lengths): (
+            &[Option<BlastnHitList>],
+            &x_query_stream::BatchRecords<'_>,
+            &[usize],
+        ),
+        output_formats: &[BlastnOutputFormat],
+        queries: &x_query_stream::Queries<'_>,
+        (start, ranged): (usize, bool),
+        query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
+        query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
+        program: &str,
+    ) -> Result<()> {
+        match (query_scopes, self.parsed.get()) {
+            (Some(scopes), Some(parsed)) if !self.finds.finds().is_empty() => {
+                check_batch_subject_finds(
+                    (&self.finds, parsed),
+                    batch_hit_lists,
+                    output_formats,
+                    queries,
+                    batch_records,
+                    batch_lengths,
+                    (start, ranged),
+                    scopes,
+                    query_bioseqs,
+                    program,
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -9356,33 +9468,12 @@ fn run_in_pool(
     let prepared: PreparedSubjects<'_>;
     let source = match subjects {
         Subjects::Records(subject_set) => {
-            let subject_records = subject_set.records();
-            let metadata =
-                subject_metadata_from_records(subject_records, |index| subject_set.len(index));
-            if metadata.db_num_seqs == 0 {
+            let Some(prepared_set) = PreparedSubjects::prepare(subject_set) else {
                 // EXPERIMENT (LOSAT_X_QSTREAM): the records are read again for their warnings.
                 queries.write_input_warnings(outputs.diagnostics)?;
                 return Ok(());
-            }
-            // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
-            // (utils/xtiming.rs). No NCBI counterpart.
-            let t_encode = crate::utils::xtiming::clock();
-            // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
-            let packed = if subject_set.stores().is_some() {
-                Vec::new()
-            } else {
-                subject_records
-                    .iter()
-                    .map(|record| encode_subject_ncbi2na_packed(record.seq()))
-                    .collect()
             };
-            crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
-            prepared = PreparedSubjects {
-                records: subject_records,
-                stores: subject_set.stores(),
-                packed,
-                metadata,
-            };
+            prepared = prepared_set;
             SubjectSource::Prepared(&prepared)
         }
         // A database without sequences fails in the first searched batch
@@ -9609,9 +9700,8 @@ fn run_in_pool(
         args.html_links.is_some(),
     ));
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
-    // item X7-6): resolved at each batch once a read met one (`resolve_subject_finds`), none else.
-    let subject_parsed = std::cell::OnceCell::<ParsedSubjectRecords>::new();
-    let mut subject_finds = crate::blastinput::query_batch::SubjectFinds::default();
+    // item X7-6): resolved at each batch once a read met one (`SubjectFindRun`), none else.
+    let mut subject_finds = SubjectFindRun::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
     // error ends the reading there; that comes in the batch being read when the records
@@ -9776,32 +9866,18 @@ fn run_in_pool(
             args.strategy.is_some(),
         );
         // `-subject` records that NCBI's scope finds as a query of the run with other contents
-        // (line RG-XT item X7-6): resolved once the batch's queries are in the scope, where a
-        // read met such a record; a refusal stops the run where the read's refusal of such a
-        // record did (`batch_read_error` above).
-        if let (SubjectSource::Prepared(prepared), Some(scopes), Some(scope)) = (
-            source,
-            query_scopes.as_ref(),
-            args.id_scope.as_deref().filter(|scope| scope.differs()),
+        // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a
+        // record did (`batch_read_error` above), with no SAM bytes (`SamAtStop::Unwritten`).
+        if let Err(refusal) = subject_finds.resolve(
+            (source, query_scopes.as_ref(), &args),
+            start,
+            (batch_records.input(), input_start, queries),
+            &output_formats,
         ) {
-            match resolve_subject_finds(
-                scope,
-                scopes,
-                start,
-                (prepared.records, args.show_gis, &subject_parsed),
-                (batch_records.input(), input_start, queries),
-                &output_formats,
-                args.app().name(),
-            ) {
-                Ok(finds) => subject_finds = finds,
-                Err(refusal) => {
-                    // No SAM bytes (`SamAtStop::Unwritten`).
-                    stream.drop_sam();
-                    write_reports_before!(SamAtStop::Unwritten);
-                    batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
-                    return Err(refusal);
-                }
-            }
+            stream.drop_sam();
+            write_reports_before!(SamAtStop::Unwritten);
+            batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
+            return Err(refusal);
         }
         if let Some(refusal) = early_refusal(&mut scope_refusal, args.strategy.is_some()) {
             write_reports_before!();
@@ -10312,25 +10388,17 @@ fn run_in_pool(
         }
         // The reported pairs of the batch's queries and the `-subject` records that the scope finds
         // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
-        if let (Some(scopes), Some(parsed)) = (query_scopes.as_ref(), subject_parsed.get()) {
-            if !subject_finds.finds().is_empty() {
-                if let Err(error) = check_batch_subject_finds(
-                    (&subject_finds, parsed),
-                    &batch_hit_lists,
-                    &output_formats,
-                    &queries,
-                    &batch_records,
-                    &batch_lengths,
-                    (start, ranged),
-                    scopes,
-                    &mut query_bioseqs,
-                    args.app().name(),
-                ) {
-                    // As the check of a database's above.
-                    write_refusal_warnings!();
-                    return Err(error);
-                }
-            }
+        if let Err(error) = subject_finds.check(
+            (&batch_hit_lists, &batch_records, &batch_lengths),
+            &output_formats,
+            &queries,
+            (start, ranged),
+            query_scopes.as_ref(),
+            &mut query_bioseqs,
+            args.app().name(),
+        ) {
+            write_refusal_warnings!();
+            return Err(error);
         }
         if let SubjectSource::Database(database) = source {
             for hit_list in batch_hit_lists.iter_mut().flatten() {

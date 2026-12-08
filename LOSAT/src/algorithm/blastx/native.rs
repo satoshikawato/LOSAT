@@ -35,10 +35,11 @@ use std::{
 // The NCBI-style exit error is shared with the other programs' command lines.
 pub use crate::cli::{exit_on_native_error, NativeError};
 
-// Parts of `run_inner` (the set-up of the options, the read of the `-subject` file, the archive of
-// a query batch): a child module, so that it calls the private functions of this file.
+// Parts of `run_inner` (the set-up of the options, the read of the `-subject` file, the open of
+// `-db`, the archive of a query batch): a child module, so that it calls the private functions of
+// this file.
 mod run_parts;
-use run_parts::{read_subjects, ArchiveBatch, RunSetup, SubjectRead};
+use run_parts::{open_database, read_subjects, ArchiveBatch, RunSetup, SubjectRead};
 // The delivery of the reader batches to the loop (`BatchTake::deliver_views`): a child module, for
 // the parts of `BatchTake` it shares with the loop's take.
 mod batch_views;
@@ -396,68 +397,15 @@ fn run_inner(
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
     // The database of `-db` opens after the arguments (the query and output files) and the
     // options are processed and before the query is read, as NCBI's `InitializeSubject`.
-    let database = match args.database_name() {
-        Some(name) => {
-            let (keeps_scope, separate_xml2) =
-                crate::report::db_subject::FormatThrow::scope_flags(Some(outfmt_bytes.as_ref()));
-            let database = BlastxDatabase::open_restricted(
-                &name,
-                &settings,
-                list.as_ref(),
-                args.db_mask.option().as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive.as_ref()),
-                program,
-            )?
-            .showing_gis(args.show_gis)
-            .after_calls(args.first_query_ordinal > 0)
-            .keeping_scope(
-                keeps_scope,
-                separate_xml2,
-                crate::report::db_subject::FormatThrow::record_keeps_scope(std::iter::once(
-                    crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-                )),
-            );
-            // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's
-            // own (`BatchResults::request_space`), and its units read `-dbsize` themselves
-            // (`rps_search::volumes::RpsUnits`): no program of RPS-BLAST takes a list.
-            let rps = options.rpstblastn.is_some();
-            // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
-            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-            let mt_stop = !rps
-                && crate::algorithm::common::database::ncbi_mt_splits_db(
-                    options.num_threads.max(1) as usize,
-                    args.mt_mode,
-                    database.x_seqdb().total_length(),
-                    Some(args.query.as_path()),
-                    900_000_000,
-                    1_250_000,
-                );
-            let database = database.with_mt_stop_at_negative(mt_stop);
-            crate::algorithm::common::database::note_archive_database_filter(
-                archive.as_ref(),
-                strategy.as_ref(),
-                &args.db_filter,
-                database.list_gis(),
-                database.list_taxids(),
-                &database.statistics(),
-                false,
-                rps || args.searchsp.is_some_and(|space| space != 0),
-                !rps && args.dbsize.is_some_and(|size| size > 0),
-                program.refusal,
-            )?;
-            crate::algorithm::common::database::check_formats_report_sums(
-                || database.pairwise_database(),
-                // The command line's one format fails the call.
-                [(
-                    outfmt_bytes.as_ref(),
-                    &mut crate::api::local_blast::FormatRefusal::FailsCall,
-                )],
-                program.refusal,
-            )?;
-            Some(database)
-        }
-        None => None,
-    };
+    let database = open_database(
+        args,
+        &settings,
+        list.as_ref(),
+        (&mut *stderr, archive.as_ref(), strategy.as_ref()),
+        program,
+        &options,
+        &outfmt_bytes,
+    )?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
     options.filtered_empty = database
         .as_ref()

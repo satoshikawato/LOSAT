@@ -3154,3 +3154,28 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     assert!(!batches.rounds_join(0..1));
     assert!(!batches.rounds_join(1..2));
 }
+
+// Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, B2): deltablast's round 1 reports each
+// record of a `-subject` set as a call of its own, whose HSP lists name it as subject 0
+// (`psi_round::subject_results`): each call's finds are its record's alone, at index 0, so a
+// found record that is not the set's first is checked, and no other record's find is read for it.
+#[test]
+fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
+    use super::SubjectFinds;
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
+    let set = SubjectFinds {
+        finds: vec![1, 3],
+        named: vec![local("s1"), local("s3")],
+    };
+    let one = set.of_one(3);
+    assert_eq!(one.finds(), &[0]);
+    assert_eq!(one.named(0), Some(&local("s3")));
+    assert_eq!(one.named(3), None);
+    assert_eq!(set.of_one(1).named(0), Some(&local("s1")));
+    for subject in [0, 2, 4, usize::MAX] {
+        let none = set.of_one(subject);
+        assert!(none.finds().is_empty(), "{subject}");
+        assert_eq!(none.named(0), None, "{subject}");
+    }
+}

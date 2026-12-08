@@ -1310,6 +1310,22 @@ impl SubjectFinds {
         let at = self.finds.binary_search(&subject).ok()?;
         self.named.get(at)
     }
+
+    /// The finds of a set of the one record `subject` (its subject index here) alone, whose subject
+    /// index there is 0: deltablast's round 1 reports each record of a `-subject` set as a call of
+    /// its own, whose HSP lists name the record as subject 0 (`psi_round::subject_results`).
+    pub(crate) fn of_one(&self, subject: usize) -> Self {
+        let named = u32::try_from(subject)
+            .ok()
+            .and_then(|subject| self.named(subject));
+        match named {
+            Some(named) => Self {
+                finds: vec![0],
+                named: vec![named.clone()],
+            },
+            None => Self::default(),
+        }
+    }
 }
 
 /// LOSAT's refusal of a `-subject` record that a batch's scope finds as a query

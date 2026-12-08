@@ -652,10 +652,21 @@ fn subject_results(
         }
     }
     first.x_meta = None;
+    // The set's `-subject` finds (line RG-XT item X7-6), by the set's subject indices, which the
+    // reports check by each HSP list's subject (`check_subject_finds`): each call's are its
+    // subject's alone, as its subject 0 (`SubjectFinds::of_one`); none in an ordinary run.
+    let set_finds = first.args.subject_finds.take();
+    let finds_of = |subject: usize| {
+        set_finds
+            .as_deref()
+            .map(|finds| Arc::new(finds.of_one(subject)))
+    };
     let mut calls = Vec::with_capacity(results);
     for subject in (1..results).rev() {
+        let mut args = first.args.clone();
+        args.subject_finds = finds_of(subject);
         calls.push(super::SearchedCall {
-            args: first.args.clone(),
+            args,
             requested_formats: first.requested_formats.clone(),
             query_ids: first.query_ids.clone(),
             query_titles: first.query_titles.clone(),
@@ -691,6 +702,7 @@ fn subject_results(
         });
         debug_assert_eq!(subject_sets.len(), subject);
     }
+    first.args.subject_finds = finds_of(0);
     first.subject_set = subject_sets.pop().expect("the first subject's set");
     first.subject_titles = subject_titles.pop().expect("the first subject's titles");
     first.hit_lists = hit_lists.pop().expect("the first subject's hit lists");

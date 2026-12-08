@@ -141,7 +141,9 @@ pub struct ReplacedChar {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Replaced {
     pub byte: u8,
-    /// The position in the bytes that the encoder holds.
+    /// Where NCBI posts the byte: a line is the document's (1 + `Encoder::eols`, whether the
+    /// ends of line are held or handed on); a byte is in the bytes that the encoder holds
+    /// (`Traced` adds those it handed on).
     pub position: StreamPosition,
     /// Whether NCBI's message quotes the string (the text and binary streams, not XML).
     pub with_string: bool,
@@ -617,7 +619,7 @@ pub trait Encoder {
     }
     /// The ends of line that the encoder has written since it started and that NCBI's line
     /// count counts, as it writes them (each end of line, a wrap's, one inserted at a word end,
-    /// the document's last: `COStreamBuffer::PutEol` and `PutEolAtWordEnd`), whether held
+    /// the XML document's last: `COStreamBuffer::PutEol` and `PutEolAtWordEnd`), whether held
     /// (`held`) or dropped since (`drop_held`, `flush_to`): a line position (`position`,
     /// `take_replaced`) is 1 + this count when it is given, so that no byte is read for it.
     /// `None` for an encoder whose positions are not lines (the JSON and binary streams); the
@@ -629,13 +631,15 @@ pub trait Encoder {
         None
     }
     /// The ends of line that the encoder has written as bytes of a delay buffer (`delayed`,
-    /// `COStreamBuffer::Write`) or of a string (`PutChar`), which NCBI's line count does not
-    /// count (`eols`): with `eols`, every end of line of the bytes written (`Traced`'s debug
-    /// checks), and the ends of line before a byte block that a write fault's line leaves out
-    /// (`BufferPiece::raw_eols`). 0 by default.
+    /// `COStreamBuffer::Write`), of a string (`PutChar`) or of the ASN.1 text separator after
+    /// the document (`PutString`), which NCBI's line count does not count (`eols`): with
+    /// `eols`, every end of line of the bytes written (`Traced`'s debug checks), and the ends of
+    /// line before a byte block that a write fault's line leaves out (`BufferPiece::raw_eols`).
+    /// 0 by default.
     ///
-    /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:315-319
-    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1143-1161
+    /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:315-319, :329-338
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1164-1182
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
     fn raw_eols(&self) -> u64 {
         0
     }
@@ -674,8 +678,9 @@ pub trait Encoder {
     /// (empty for an anonymous type), which decides whether NCBI's XML stream has a frame for the
     /// element (`Traced::name_element`).
     fn null_element(&mut self, element_type: &str);
-    /// `GetPosition()` where the encoder stands, in the bytes it holds (`Traced` adds what it
-    /// handed on); `None` for an encoder whose position `Traced` does not report.
+    /// `GetPosition()` where the encoder stands: a line is the document's (1 + `eols`, whether
+    /// the ends of line are held or handed on); a byte is in the bytes it holds (`Traced` adds
+    /// those it handed on). `None` for an encoder whose position `Traced` does not report.
     fn position(&mut self) -> Option<StreamPosition> {
         None
     }

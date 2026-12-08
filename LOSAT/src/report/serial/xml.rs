@@ -1168,8 +1168,9 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// and the member's closing tag follows them (`CObjectOStream::WriteClassMember` of a buffer of
     /// its format: `Write` of the buffer's source writes no tag of its own).
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:919-933
-    // `COStreamBuffer::Write` counts none of the buffer's ends of line (`raw_eols`).
-    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1143-1161
+    // `COStreamBuffer::Write` of the buffer's reader counts none of its ends of line (`raw_eols`).
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1164-1182
     fn delayed(&mut self, bytes: &[u8]) {
         self.out.extend_from_slice(bytes);
         if OBJECT {

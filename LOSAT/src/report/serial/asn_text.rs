@@ -43,10 +43,11 @@ pub struct AsnTextEncoder<'b> {
     /// The bytes that `visible_str_replacing` replaced (`replace`).
     replaced: Vec<Replaced>,
     /// The ends of line that NCBI's line count counts (`Encoder::eols`): those of `eol`, the
-    /// wraps, `put_eol_at_word_end` and `end_document`.
+    /// wraps and `put_eol_at_word_end`.
     eols: u64,
-    /// The ends of line written as bytes of a delay buffer or of a UTF8String, which NCBI's
-    /// line count does not count (`Encoder::raw_eols`).
+    /// The ends of line written as bytes of a delay buffer, of a UTF8String or of the separator
+    /// after the document (`end_document`), which NCBI's line count does not count
+    /// (`Encoder::raw_eols`).
     raw_eols: u64,
     /// The bytes of the document after which NCBI's write to a failed stream threw
     /// (`failed_after`); `usize::MAX` for a stream that writes.
@@ -103,7 +104,8 @@ impl<'b> AsnTextEncoder<'b> {
     /// (`raw_eols`).
     ///
     /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:315-319, :366-379
-    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139-1161
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139, :1164-1182
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
     fn line(&self) -> u64 {
         1 + self.eols
     }
@@ -236,12 +238,15 @@ impl Encoder for AsnTextEncoder<'_> {
     }
 
     /// The separator `"\n"` that the auto separator writes after the object
-    /// (`CObjectOStream::Write`, objostr.cpp:623-624).
+    /// (`CObjectOStream::Write`, objostr.cpp:623-624), by `PutString`, which NCBI's line count
+    /// does not count (`raw_eols`; `EndOfWrite` writes no end of line of its own).
     ///
-    /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:941-945
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:70-71, :941-945
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:559-564
+    /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:329-338
     fn end_document(&mut self) {
         self.put(b"\n");
-        self.eols += 1;
+        self.raw_eols += 1;
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:669-672
@@ -381,6 +386,8 @@ impl Encoder for AsnTextEncoder<'_> {
     /// the line and none of its ends of line: `raw_eols`).
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:716-733
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1164-1182
     fn delayed(&mut self, text: &[u8]) {
         self.out.extend_from_slice(text);
         self.raw_eols += count_byte(text, b'\n') as u64;

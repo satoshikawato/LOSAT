@@ -295,10 +295,10 @@ fn streaming_traced_drops_handed_pieces_and_preserves_write_boundaries() {
 /// The ends of line that the ASN.1 text encoder and the XML object stream count as they write
 /// are those of the bytes they hold after every call: those that NCBI's line count counts
 /// (`Encoder::eols`: indented ends of line, the ends of line that a VisibleString's wrap inserts
-/// at a word end and at the line length, an OCTET STRING's wraps, the document's last) and the
-/// others (`raw_eols`: a UTF8String's own ends of line, which ASN.1 text writes as they are and
-/// XML as `&#xa;`, and a delay buffer's). The JSON and binary streams, whose positions are not
-/// lines, count none.
+/// at a word end and at the line length, an OCTET STRING's wraps, the XML document's last) and
+/// the others (`raw_eols`: a UTF8String's own ends of line, which ASN.1 text writes as they are
+/// and XML as `&#xa;`, a delay buffer's, and the separator that ASN.1 text writes after the
+/// document). The JSON and binary streams, whose positions are not lines, count none.
 #[test]
 fn each_encoder_counts_the_ends_of_line_it_writes() {
     use crate::report::serial::asn_ber::AsnBinaryEncoder;
@@ -314,8 +314,9 @@ fn each_encoder_counts_the_ends_of_line_it_writes() {
         );
     }
 
-    // `utf8_raw`: the ends of line that the stream writes as they are for the UTF8String's 3.
-    fn write_doc<E: Encoder>(enc: &mut E, delayed: &[u8], utf8_raw: u64, name: &str) {
+    // `utf8_raw`: the ends of line that the stream writes as they are for the UTF8String's 3;
+    // `end_raw`: those of `end_document` that NCBI's line count does not count.
+    fn write_doc<E: Encoder>(enc: &mut E, delayed: &[u8], utf8_raw: u64, end_raw: u64, name: &str) {
         let words: Vec<u8> = b"word ".iter().copied().cycle().take(400).collect();
         let unbroken = vec![b'x'; 300];
         let octets: Vec<u8> = (0..=255).collect();
@@ -358,6 +359,7 @@ fn each_encoder_counts_the_ends_of_line_it_writes() {
         enc.end_sequence();
         counts(enc, raw, name, "end_sequence");
         enc.end_document();
+        raw += end_raw;
         counts(enc, raw, name, "end_document");
     }
 
@@ -366,6 +368,7 @@ fn each_encoder_counts_the_ends_of_line_it_writes() {
         &mut AsnTextEncoder::new(&mut text),
         b"{\n    1,\n    2\n  }",
         3,
+        1,
         "asn_text",
     );
     assert!(text.windows(8).any(|w| w == b"one\ntwo\n"));
@@ -377,6 +380,7 @@ fn each_encoder_counts_the_ends_of_line_it_writes() {
     write_doc(
         &mut XmlEncoder::archive(&mut xml),
         b"\n    <x>1</x>\n    <x>2</x>\n  ",
+        0,
         0,
         "xml",
     );
@@ -706,7 +710,8 @@ fn encoders_drop_the_bytes_handed_on() {
 }
 
 // NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:315-319, :366-379
-// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139-1161
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139, :1164-1182
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
 /// NCBI's line count (`COStreamBuffer::m_Line`) counts the ends of line that its stream writes
 /// (`PutEol`, `PutEolAtWordEnd`), not those of a delay buffer's bytes (`Write`) or a UTF8String's
 /// own (`PutChar`): a byte replaced after a delay buffer of `k` lines and a UTF8String with `m`

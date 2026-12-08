@@ -2716,7 +2716,9 @@ fn an_xml2_report_in_parts_fails_at_the_device_where_the_report_written_whole_do
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139-1161
+// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:315-319
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1164-1182
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
 /// A write fault inside a byte block is posted at NCBI's line, which leaves out the ends of line
 /// before the block that its line count does not count (those of a delay buffer's or a string's
 /// bytes, `BufferPiece::raw_eols`).

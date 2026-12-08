@@ -1033,9 +1033,24 @@ fn x_block_stats<const BLOCK: usize>(
     if *ON.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some()) {
         let entries: usize = workers.iter().map(|w| w.targets.len()).sum();
         let max_entries = workers.iter().map(|w| w.targets.len()).max().unwrap_or(0);
+        // The partition's items (line RG-X 85): its runs and the largest run's entries.
+        let run_entries = |w: &XWorkerRecord<BLOCK>| {
+            w.runs
+                .iter()
+                .map(|run| {
+                    w.per_offset[run.offsets_start..run.offsets_end]
+                        .iter()
+                        .map(|&(_, appends)| appends as usize)
+                        .sum::<usize>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let runs: usize = workers.iter().map(|w| w.runs.len()).sum();
+        let max_run = workers.iter().flat_map(run_entries).max().unwrap_or(0);
         crate::report::ostream::diag_line!(
             "[X_STATS] BPCLUTBLOCK capped_fits={capped_fits} carried_in={carried_in} records={} \
-             entries={entries} max_entries={max_entries} carried={carried}",
+             entries={entries} max_entries={max_entries} carried={carried} runs={runs} \
+             max_run={max_run}",
             workers.len()
         );
     }

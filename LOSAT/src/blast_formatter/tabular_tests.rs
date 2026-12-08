@@ -1078,7 +1078,9 @@ fn titles_with(
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
     assert!(posts.is_empty(), "{posts:?}");
     let value = value.expect("a Bioseq");
-    bioseq_titles(Bioseq::of(V::new(named::BIOSEQ, &value)))
+    let bioseq = Bioseq::of(V::new(named::BIOSEQ, &value));
+    let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
+    bioseq_titles(bioseq, &ids)
 }
 
 /// The heading's and the description's titles (`BioseqTitles::get`) as text.
@@ -1441,7 +1443,7 @@ fn the_organism_report_refuses_a_protein_whose_title_losat_does_not_make() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-532
 // The titles of a request Bioseq are made only where the report may read them
-// (`BioseqRecords::of`'s `titled`), as NCBI makes a title only where its report reads it: one
+// (`BioseqRecords::of`'s `read`), as NCBI makes a title only where its report reads it: one
 // whose titles the report does not read has none, and no refusal where LOSAT does not make them.
 #[test]
 fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
@@ -1471,7 +1473,7 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
         .collect();
     let scope = ScopeBioseqs::new(&[], &subjects);
     let sources: Vec<SubjectSource> = (0..4).map(SubjectSource::Bioseq).collect();
-    let records_of = |titled: Option<&[bool]>| {
+    let records_of = |read: TitlesRead<'_>| {
         BioseqRecords::of(
             &sources,
             &scope,
@@ -1479,15 +1481,102 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
             false,
             false,
             super::super::refusals::TABULAR_FORMATS,
-            titled,
+            read,
         )
         .expect("records")
     };
-    let some = records_of(Some(&[true, false, true, false]));
-    let every = records_of(None);
+    let some = records_of(TitlesRead::Shown(&[true, false, true, false]));
+    let every = records_of(TitlesRead::Every);
     assert!(some.title_refusal(0).is_some() && every.title_refusal(0).is_some());
     assert_eq!(some.title_refusal(1), None);
     assert!(every.title_refusal(1).is_some());
     assert!(some.titles[2].is_some() && every.titles[2].is_some() && every.titles[3].is_some());
     assert!(some.titles[3].is_none());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,828-840
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+// The tabular rows read the generated title of a Bioseq that they print only through its subject
+// id (`TitlesRead::SubjectIds`): a `lcl|Subject_` id alone only where they print a field of
+// `SetSubjectId`; a `gnl|BL_ORD_ID` id among ids without a local one for every row (its parsed
+// subject's `tabular_ids` reads it), refused only where they print such a field. No other title
+// is made: not of an `sNNN` local id, an accession, or a Bioseq that the rows do not print.
+#[test]
+fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let refused =
+        "descr { source { org { taxname \"Homo sapiens\" } } }, inst { repr raw, mol aa, \
+                   length 0 }";
+    let titled = "descr { title \"x one\" }, inst { repr raw, mol dna, length 4 }";
+    let bl_ord = |n: u32| format!("general {{ db \"BL_ORD_ID\", tag id {n} }}");
+    let bioseqs = [
+        ("local str \"Subject_1\"".to_string(), titled),
+        ("local str \"s2\"".to_string(), titled),
+        ("local str \"Subject_3\"".to_string(), refused),
+        (bl_ord(4), titled),
+        (bl_ord(5), refused),
+        (
+            "genbank { accession \"AB000006\", version 1 }".to_string(),
+            titled,
+        ),
+    ];
+    let values: Vec<_> = bioseqs
+        .iter()
+        .map(|(id, rest)| {
+            let text = format!("Bioseq ::= {{ id {{ {id} }}, {rest} }}");
+            let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.expect("a Bioseq")
+        })
+        .collect();
+    let subjects: Vec<Bioseq<'_>> = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let scope = ScopeBioseqs::new(&[], &subjects);
+    let sources: Vec<SubjectSource> = (0..6).map(SubjectSource::Bioseq).collect();
+    // Whether each Bioseq has titles, and whether it is refused, by subject index.
+    let read = |titles_read: TitlesRead<'_>| {
+        let records = BioseqRecords::of(
+            &sources,
+            &scope,
+            true,
+            false,
+            false,
+            super::super::refusals::TABULAR_FORMATS,
+            titles_read,
+        )
+        .expect("records");
+        let made: Vec<bool> = (0..6).map(|at| records.titles_of(at).is_some()).collect();
+        let refused: Vec<bool> = (0..6)
+            .map(|at| records.title_refusal(at).is_some())
+            .collect();
+        (made, refused)
+    };
+    let rows = |printed: &[bool], subject_ids| {
+        read(TitlesRead::SubjectIds {
+            printed,
+            subject_ids,
+        })
+    };
+    let none = vec![false; 6];
+    let refused_ones = vec![false, false, true, false, true, false];
+    assert_eq!(
+        rows(&[true; 6], true),
+        (
+            vec![true, false, false, true, false, false],
+            refused_ones.clone()
+        )
+    );
+    assert_eq!(
+        rows(&[true; 6], false),
+        (vec![false, false, false, true, false, false], none.clone())
+    );
+    assert_eq!(rows(&[false; 6], true), (none.clone(), none));
+    // Where the report reads every title, each Bioseq has them or is refused.
+    assert_eq!(
+        read(TitlesRead::Every),
+        (vec![true, true, false, true, false, true], refused_ones)
+    );
 }

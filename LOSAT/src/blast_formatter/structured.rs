@@ -549,7 +549,8 @@ fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> String {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-596
 fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
-    let titles = super::tabular::bioseq_titles(bioseq)
+    let ids: Vec<_> = bioseq.ids().cloned().collect();
+    let titles = super::tabular::bioseq_titles(bioseq, &ids)
         .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
     match titles.get(false) {
         Ok(defline) => {
@@ -557,7 +558,7 @@ fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
                 return Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd
                     .error(PROGRAM, "a query title"));
             }
-            Ok((seq_id_string(bioseq.ids()).into_bytes(), defline.text))
+            Ok((seq_id_string(&ids).into_bytes(), defline.text))
         }
         Err(_) => {
             let mut fallback = Vec::new();
@@ -2015,10 +2016,10 @@ fn bioseq_subject_names(
     }
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     let title = bioseq.title().unwrap_or_default();
-    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-    let titles = super::tabular::bioseq_titles(bioseq)
+    let titles = super::tabular::bioseq_titles(bioseq, &ids)
         .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
-    let mut names = SubjectNames::of_bioseq(&believed, title, Some(&Arc::new(titles)), protein)
+    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
+    let mut names = SubjectNames::of_bioseq(&believed, title, Some(titles), protein)
         .map_err(|r| r.error(PROGRAM, "a subject title"))?;
     // A Bioseq without Blast-def-line-set (including a local-id self-hit query in a `-db`
     // archive) emits its own `HitDescr` with no `<accession>` when its best id is local.

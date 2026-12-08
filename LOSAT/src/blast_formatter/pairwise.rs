@@ -30,6 +30,7 @@ use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
     read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
     QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
+    TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -485,7 +486,7 @@ fn shown_sources(
         inputs.database.is_some(),
         false,
         inputs.formats(),
-        Some(&shown_subjects(planned, sources.len(), psi_task)),
+        TitlesRead::Shown(&shown_subjects(planned, sources.len(), psi_task)),
     )?;
     let mut shown: Vec<SourceShown> = Vec::with_capacity(sources.len());
     for (at, source) in sources.iter_mut().enumerate() {
@@ -4230,9 +4231,8 @@ fn source_shown(
         }
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
             let title = records.records[at].title.as_slice();
-            // A title that LOSAT does not make (`None`) is refused for a subject that the report
+            // A title that LOSAT does not make (none) is refused for a subject that the report
             // shows (`refuse_shown_titles`), not for every subject that the object aligns.
-            let titles = records.titles[at].clone();
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:891-905
             // A Bioseq of one local id (whose tabular rows show it as a record,
             // `BioseqRecords::ids`) shows the id before its title in the description line and
@@ -4258,8 +4258,9 @@ fn source_shown(
                         crate::report::archive::bioseq::SeqLocStrand::Unknown,
                     );
                     let subject = ParsedSubject::of_record(&ids, title).showing_gis(show_gis);
-                    Arc::new(match &titles {
-                        Some(titles) => subject.with_bioseq_titles(Arc::clone(titles)),
+                    // The subject takes the titles from the records (`titles_of`).
+                    Arc::new(match records.titles[at].take() {
+                        Some(titles) => subject.with_bioseq_titles(titles),
                         None => subject,
                     })
                 }
@@ -4267,9 +4268,9 @@ fn source_shown(
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
             // Only the titles that LOSAT made are judged: a subject that the report does not show
-            // has none (`BioseqRecords::of`'s `titled`), as NCBI makes no title of it, and its
+            // has none (`BioseqRecords::of`'s `read`), as NCBI makes no title of it, and its
             // title descriptor (the stand-in of `ParsedSubject::bioseq_title`) is not its title.
-            match (subject.shown_as_record(), &titles) {
+            match (subject.shown_as_record(), subject.bioseq_titles()) {
                 (false, Some(_)) => crate::report::db_subject::check_pairwise_records(
                     std::slice::from_ref(&Some(Arc::clone(&subject))),
                     protein,
@@ -4307,14 +4308,15 @@ fn described_by_query(
         Some(Finds::One(query)) => {
             let query = &scope.queries[query];
             let bioseq = query.bioseq().expect("a query Bioseq");
+            let ids: Vec<_> = bioseq.ids().cloned().collect();
+            let titles = super::tabular::bioseq_titles(bioseq, &ids)
+                .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
             let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-                bioseq.ids().cloned().collect(),
+                ids,
                 crate::report::archive::bioseq::SeqLocStrand::Unknown,
             );
-            let titles = super::tabular::bioseq_titles(bioseq)
-                .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
             let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default())
-                .with_bioseq_titles(Arc::new(titles));
+                .with_bioseq_titles(titles);
             Arc::make_mut(subject).set_described_as(record, !query.nucleotide);
             Ok(())
         }

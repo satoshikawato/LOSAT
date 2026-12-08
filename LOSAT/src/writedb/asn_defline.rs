@@ -9226,7 +9226,8 @@ pub(super) fn make_asn_bioseq_title(
     // The posts are written once the title is; a refusal writes none.
     let mut posts: Vec<Vec<u8>> = Vec::new();
     let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
-    let mut inp = match asn_defline_input(
+    let mut inp = DeflineInput::default();
+    match asn_defline_input(
         ids,
         bio_descr,
         ancestors,
@@ -9234,8 +9235,9 @@ pub(super) fn make_asn_bioseq_title(
         shape,
         may_have_autodef,
         &mut posts,
+        &mut inp,
     ) {
-        Ok(inp) => inp,
+        Ok(()) => {}
         Err(()) => {
             let muted = crate::ncbi_exception::main_diag_failbit();
             if muted {
@@ -9361,9 +9363,10 @@ impl BioseqShape {
     }
 }
 
-/// What `CDeflineGenerator::x_SetFlags` reads of a Bioseq: its Seq-ids `ids` (each warning of
-/// the accession guide in `posts`), its descriptors `bio_descr` and those of its sets
-/// `ancestors`, and its `inst`; `Err(())` where a descriptor is stated as NULL.
+/// What `CDeflineGenerator::x_SetFlags` reads of a Bioseq, written into the default input `inp`
+/// (in place: the input is large): its Seq-ids `ids` (each warning of the accession guide in
+/// `posts`), its descriptors `bio_descr` and those of its sets `ancestors`, and its `inst`;
+/// `Err(())` where a descriptor is stated as NULL.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1150
 fn asn_defline_input<'a>(
@@ -9374,7 +9377,8 @@ fn asn_defline_input<'a>(
     shape: BioseqShape,
     may_have_autodef: bool,
     posts: &mut Vec<Vec<u8>>,
-) -> Result<DeflineInput<'a>, ()> {
+    inp: &mut DeflineInput<'a>,
+) -> Result<(), ()> {
     let BioseqShape {
         is_aa,
         is_na,
@@ -9394,40 +9398,37 @@ fn asn_defline_input<'a>(
         post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec()));
     });
 
-    let mut inp = DeflineInput {
-        is_na,
-        is_aa,
-        topology: topo,
-        length,
-        is_seg,
-        is_delta,
-        is_virtual,
-        is_map,
-        is_nc: sid.is_nc,
-        is_nm: sid.is_nm,
-        is_nr: sid.is_nr,
-        is_nz: sid.is_nz,
-        is_wp: sid.is_wp,
-        third_party: sid.third_party,
-        wgs_master: sid.wgs_master,
-        tsa_master: sid.tsa_master,
-        general_str: sid.general_str,
-        general_id: sid.general_id,
-        is_pdb: sid.is_pdb,
-        pdb_chain_id: sid.pdb_chain_id,
-        pdb_chain: sid.pdb_chain,
-        is_patent: sid.is_patent,
-        patent_sequence: sid.patent_sequence,
-        patent_country: sid.patent_country,
-        patent_number: sid.patent_number,
-        ..DeflineInput::default()
-    };
+    inp.is_na = is_na;
+    inp.is_aa = is_aa;
+    inp.topology = topo;
+    inp.length = length;
+    inp.is_seg = is_seg;
+    inp.is_delta = is_delta;
+    inp.is_virtual = is_virtual;
+    inp.is_map = is_map;
+    inp.is_nc = sid.is_nc;
+    inp.is_nm = sid.is_nm;
+    inp.is_nr = sid.is_nr;
+    inp.is_nz = sid.is_nz;
+    inp.is_wp = sid.is_wp;
+    inp.third_party = sid.third_party;
+    inp.wgs_master = sid.wgs_master;
+    inp.tsa_master = sid.tsa_master;
+    inp.general_str = sid.general_str;
+    inp.general_id = sid.general_id;
+    inp.is_pdb = sid.is_pdb;
+    inp.pdb_chain_id = sid.pdb_chain_id;
+    inp.pdb_chain = sid.pdb_chain;
+    inp.is_patent = sid.is_patent;
+    inp.patent_sequence = sid.patent_sequence;
+    inp.patent_country = sid.patent_country;
+    inp.patent_number = sid.patent_number;
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
     // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
     // through its reference (its loop needs the comments, so it ends at the last): one stated as
     // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
-    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, &mut inp)?;
+    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, inp)?;
 
     if is_map {
         if let Some(enz) = extract_map_r_enzyme(inst) {
@@ -9439,16 +9440,16 @@ fn asn_defline_input<'a>(
     if is_delta {
         inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
     }
-    Ok(inp)
+    Ok(())
 }
 
 /// `CDeflineGenerator::GenerateDefline` of a Bioseq that its scope holds as a Seq-entry of its
 /// own (`asn_source::lone_bioseq_titles`), without a feature index: the flags 0 and
-/// `fLeavePrefixSuffix` of one input (`report::defline::BioseqTitles`). `Ok(None)` where the index
-/// can answer the titles (`index_answers`, given whether the Bioseq has an `AutodefOptions`
-/// descriptor): `make_asn_bioseq_title` makes them then. `Err(())` where a descriptor is stated
-/// as NULL. The accession guide's warnings are not written, as the formatters' other titles write
-/// none (`report::defline::bioseq_facts`).
+/// `fLeavePrefixSuffix` of one input in one pass (`report::defline::generate_defline_titles`).
+/// `Ok(None)` where the index can answer the titles (`index_answers`, given whether the Bioseq
+/// has an `AutodefOptions` descriptor): `make_asn_bioseq_title` makes them then. `Err(())` where
+/// a descriptor is stated as NULL. The accession guide's warnings are not written, as the
+/// formatters' other titles write none (`report::defline::bioseq_facts`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
 pub(super) fn lone_titles_without_index(
@@ -9459,17 +9460,12 @@ pub(super) fn lone_titles_without_index(
     index_answers: impl FnOnce(bool) -> bool,
 ) -> Result<Option<crate::report::defline::BioseqTitles>, ()> {
     let mut posts = Vec::new();
-    let mut inp = asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts)?;
+    let mut inp = DeflineInput::default();
+    asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts, &mut inp)?;
     if index_answers(inp.has_autodef) {
         return Ok(None);
     }
-    let heading = generate_defline_core(&inp, None);
-    inp.leave_prefix_suffix = true;
-    let description = generate_defline_core(&inp, None);
-    Ok(Some(crate::report::defline::BioseqTitles::new(
-        heading,
-        description,
-    )))
+    Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
 }
 
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning

@@ -16,7 +16,7 @@ use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
     BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, LOCAL_ELSEWHERE,
+    SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -338,7 +338,7 @@ pub(super) fn print_object(
         db.is_some(),
         false,
         inputs.formats(),
-        None,
+        TitlesRead::Every,
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
     for (at, source) in subjects.sources.iter().enumerate() {
@@ -428,7 +428,7 @@ pub(super) fn print_object(
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Bioseq {
             local_id: records.records[s].local_id.as_bytes(),
             title: &records.records[s].title,
-            titles: records.titles[s].as_deref().unwrap_or(&untitled),
+            titles: records.titles_of(s).unwrap_or(&untitled),
         },
         // No Bioseq to title: its parsed subject (above) gives its lines and its name.
         SubjectSource::NoBioseq(_) => TaxPlain::Record {

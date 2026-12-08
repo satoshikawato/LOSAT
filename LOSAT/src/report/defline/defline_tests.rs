@@ -10,7 +10,9 @@ fn title_before_decoding_of(
     ids: &BioseqFacts,
 ) -> Vec<u8> {
     let inp = ids.to_defline_input(title, protein, leave_prefix_suffix);
-    build_main_title_before_decoding(&inp, None).0.into_owned()
+    build_main_title_before_decoding(&inp, None)
+        .text
+        .into_owned()
 }
 
 fn source_title(protein: bool, ids: &BioseqFacts) -> Vec<u8> {
@@ -1107,5 +1109,67 @@ fn every_tpa_prefix_starts_with_m_t_or_u() {
             ),
             "{prefix}"
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
+// `generate_defline_titles` makes in one pass the titles that `generate_defline_core` makes with
+// the flags 0 and with `fLeavePrefixSuffix`, whatever the input's own flag: of a protein whose
+// organism suffix the flags 0 adjust, of a title whose TPA prefix they remove, of one they add a
+// suffix to, of a plain title and of one in no encoding that `CUtf8::GuessEncoding` recognises.
+#[test]
+fn the_titles_of_one_pass_are_those_of_each_flag() {
+    use super::flags::{mol_info, DeflineInput};
+    let protein = DeflineInput {
+        is_aa: true,
+        has_source: true,
+        taxname: b"Homo sapiens",
+        main_title: b"kinase [Homo sapiens].",
+        ..DeflineInput::default()
+    };
+    let nucleotide = |main_title: &'static [u8]| DeflineInput {
+        is_na: true,
+        main_title,
+        ..DeflineInput::default()
+    };
+    let cases = [
+        protein.clone(),
+        DeflineInput {
+            main_title: b"kinase [Homo sapiens]",
+            ..protein.clone()
+        },
+        DeflineInput {
+            main_title: b"kinase",
+            ..protein
+        },
+        nucleotide(b"TPA: abc"),
+        DeflineInput {
+            mi_tech: mol_info::TECH_EST,
+            ..nucleotide(b"abc")
+        },
+        nucleotide(b"abc"),
+        nucleotide(b"id \x81 &amp;"),
+    ];
+    for inp in cases {
+        let [heading, description] = [false, true].map(|leave_prefix_suffix| {
+            let inp = DeflineInput {
+                leave_prefix_suffix,
+                ..inp.clone()
+            };
+            generate_defline_core(&inp, None)
+        });
+        let titles = BioseqTitles::new(heading, description);
+        for leave_prefix_suffix in [false, true] {
+            let inp = DeflineInput {
+                leave_prefix_suffix,
+                ..inp.clone()
+            };
+            assert_eq!(
+                generate_defline_titles(&inp),
+                titles,
+                "{:?}",
+                String::from_utf8_lossy(inp.main_title)
+            );
+        }
     }
 }

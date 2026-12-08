@@ -546,7 +546,7 @@ fn the_titles_made_are_those_of_the_shown_hits_and_the_joined_bioseqs() {
 // A protein subject Bioseq whose title NCBI's `x_CleanAndCompress` reads past the end of is
 // refused where the report shows it (`source_shown` judges the titles made of it), and not where
 // the report does not show it: NCBI makes no title of that subject and LOSAT makes none
-// (`BioseqRecords::of`'s `titled`), so the stand-in of its title descriptor, which also reads past
+// (`BioseqRecords::of`'s `read`), so the stand-in of its title descriptor, which also reads past
 // the end, is not judged in their place (review r3 L1 of line WQA-AR item D59).
 #[test]
 fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
@@ -569,7 +569,7 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
             false,
             false,
             PAIRWISE_FORMATS,
-            Some(&[titled]),
+            TitlesRead::Shown(&[titled]),
         )
         .expect("records");
         source_shown(

@@ -269,7 +269,7 @@ impl SubjectNames {
     pub fn of_bioseq(
         ids: &crate::blastinput::fasta_reader::believed::BelievedIds,
         title: &[u8],
-        titles: Option<&Arc<crate::report::defline::BioseqTitles>>,
+        titles: Option<crate::report::defline::BioseqTitles>,
         protein: bool,
     ) -> Result<Self, Refusal> {
         if ids.subject_local() {
@@ -281,7 +281,7 @@ impl SubjectNames {
         }
         let mut subject = ParsedSubject::of_record(ids, title);
         if let Some(titles) = titles {
-            subject = subject.with_bioseq_titles(Arc::clone(titles));
+            subject = subject.with_bioseq_titles(titles);
         }
         Self::of_bioseq_record(&subject, protein)
     }

@@ -4783,19 +4783,29 @@ impl ListedTitles<'_> {
     /// loads (`loads`: one whose load throws, whose rows keep the taxonomy of the rows before, one
     /// that no report reaches, and one that the scope of each report finds as a query, whose rows
     /// are the query's; NCBI reads none of their definition lines and looks none of their taxids
-    /// up, `report::db_subject::HitLoads::loaded`). A header that does not decode is refused
+    /// up, `report::db_subject::HitLoads::loaded`). A subject for which the reports of some
+    /// query batches only write a holder's record (`scoped`, `ShownRecords::scoped`, line DBID
+    /// hlb) has its own record's taxonomy where a batch that writes that record loads it
+    /// (`own_record_loaded`): the rows of those batches read it here, those of the holder's
+    /// batches the holder's (`tabular::holder_values`). A header that does not decode is refused
     /// before the report, as BLASTN's (`common::tabular::tabular_taxonomy`).
     pub(super) fn tabular_taxonomy(
         &self,
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
-        loads: &HitLoads,
+        (loads, scoped): (
+            &HitLoads,
+            &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
+        ),
     ) -> Result<Vec<crate::report::tabular::TabularTaxonomy>> {
         use crate::report::tabular::TabularTaxonomy;
         let ranks = self.listed.ordinals.len();
         let mut taxonomy = vec![TabularTaxonomy::default(); ranks];
         for rank in Self::reported(hit_lists) {
-            if rank >= ranks || !loads.loaded(rank) {
+            if rank >= ranks
+                || !(loads.loaded(rank)
+                    || Self::own_record_loaded(hit_lists, (loads, scoped), rank))
+            {
                 continue;
             }
             if let Ok(index) = self
@@ -4817,6 +4827,36 @@ impl ListedTitles<'_> {
             };
         }
         Ok(taxonomy)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// Whether a report of a query batch that writes the own record of the subject of rank `rank`
+    /// loads it for its rows (`HitLoads::loaded_at`), where the reports of other batches write a
+    /// holder's record for it (`scoped`, `ShownRecords::scoped`; line DBID hlb): NCBI's formatter
+    /// empties its scope after each batch, so a batch without the holder loads the subject's own
+    /// Bioseq, whose taxids its rows write, though the call's answer (`HitLoads::loaded`), of
+    /// every batch's loads, does not load it. False at one test of `scoped` for every other
+    /// subject (none where the call's reports are of one batch).
+    fn own_record_loaded(
+        hit_lists: &[Option<BlastpHitList>],
+        (loads, scoped): (
+            &HitLoads,
+            &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
+        ),
+        rank: usize,
+    ) -> bool {
+        // Whether the reports of the scope `scope` write a holder's record for the subject.
+        let holder_in = |scope: u32| {
+            scoped
+                .iter()
+                .any(|(held, scopes, _)| *held == rank && scopes.contains(&scope))
+        };
+        scoped.iter().any(|(held, ..)| *held == rank)
+            && hit_lists.iter().enumerate().any(|(report, hit_list)| {
+                Self::reported_ranks(std::slice::from_ref(hit_list)).any(|listed| listed == rank)
+                    && !holder_in(loads.scope_of(report))
+                    && loads.loaded_at(report, rank)
+            })
     }
 
     /// The listed subjects as the library's records name them (`shared::library_subject`); a

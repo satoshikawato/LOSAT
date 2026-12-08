@@ -11399,11 +11399,30 @@ impl HitLoads {
     /// none looks a taxid up
     /// (NCBI's `x_SetTaxInfo` and `x_SetTaxInfoAll` return at no taxid, tabular.cpp:605-606,
     /// 671-672); one that deltablast's domain database gives ([`CallReads::domain`]) is loaded.
-    /// A report's own question is [`HitLoads::loaded_in`].
+    /// A report's own question is [`HitLoads::loaded_in`]; the question in the scope of a report
+    /// is [`HitLoads::loaded_at`].
     pub fn loaded(&self, key: usize) -> bool {
-        let loaded = match self.load(key) {
+        self.loads_for_rows(key, self.load(key), || self.writes_shown_records(key))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// [`HitLoads::loaded`] in the scope of report `report` ([`HitLoads::load_in`],
+    /// [`HitLoads::writes_shown_records_in`]): where the call's reports are of more than one
+    /// scope, a subject whose loads gave another sequence in some scopes and itself in others is
+    /// loaded as itself in the latter (line DBID hlb), which the call's answer, of every scope's
+    /// loads, does not tell. The call's answer where its reports are of one scope.
+    pub fn loaded_at(&self, report: usize, key: usize) -> bool {
+        self.loads_for_rows(key, self.load_in(report, key), || {
+            self.writes_shown_records_in(report, key)
+        })
+    }
+
+    /// [`HitLoads::loaded`] of the subject `key` whose load is `load` (`writes`: whether the
+    /// writers write the record of the other sequence that it gives).
+    fn loads_for_rows(&self, key: usize, load: HitLoad, writes: impl FnOnce() -> bool) -> bool {
+        let loaded = match load {
             HitLoad::Loaded | HitLoad::Placed | HitLoad::Refused(_) => true,
-            HitLoad::Shown(_) => self.writes_shown_records(key),
+            HitLoad::Shown(_) => writes(),
             HitLoad::Throws | HitLoad::Unread => false,
         };
         loaded

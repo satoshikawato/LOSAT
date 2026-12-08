@@ -13675,6 +13675,7 @@ fn report_call(
         engine_counts: &engine_counts,
         uncut: uncut.as_ref(),
         held: &held,
+        scoped_records: &prefetched.scoped_records,
         pairwise_hits: &pairwise_hits,
         psiblast_hits_found: &psiblast_hits_found,
         psi_found_before: &psi_found_before,

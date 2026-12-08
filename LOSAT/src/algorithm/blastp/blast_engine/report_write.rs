@@ -126,6 +126,10 @@ pub(super) struct ReportView<'a> {
     /// The letters and lengths of the holders whose records the reports write for subjects
     /// (`report_prep::HeldLetters`, line DBID hr-2).
     pub(super) held: &'a super::report_prep::HeldLetters,
+    /// The records that the reports of some query batches only write for subjects
+    /// (`ReportedPrefetch::scoped_records`, line DBID hlb), whose letters `held` holds by pair:
+    /// the tables' taxonomy of those subjects' own records (`ListedTitles::tabular_taxonomy`).
+    pub(super) scoped_records: &'a [(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
     pub(super) pairwise_hits: &'a Option<Arc<Vec<PairwiseHit>>>,
     pub(super) psiblast_hits_found: &'a Option<Vec<usize>>,
     pub(super) psi_found_before: &'a Option<psi_round::FoundBefore>,
@@ -2182,7 +2186,7 @@ pub(super) fn write_custom_tabular(
     // first byte, so that their refusals come before it).
     let taxonomy = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) if needs.taxonomy => {
-            titles.tabular_taxonomy(database, hit_lists, view.hit_loads)?
+            titles.tabular_taxonomy(database, hit_lists, (view.hit_loads, view.scoped_records))?
         }
         _ => Vec::new(),
     };

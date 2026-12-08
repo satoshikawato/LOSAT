@@ -408,7 +408,8 @@ fn gap_data_gives_no_letters() {
         filled(with_delta),
         Some((b"Query_1".to_vec(), 79, Vec::new()))
     );
-    // Literals of `gap` data in `ext delta`, without `seq-data`.
+    // Literals of `gap` data in `ext delta`, without `seq-data`: they set no kind, so the first
+    // literal with letters sets it, nucleotide or protein.
     let delta = |literals: Vec<(&'static str, Vec<u8>)>| Query {
         ids: vec![local("Query_1")],
         mol: 1,
@@ -429,6 +430,14 @@ fn gap_data_gives_no_letters() {
             ("iupacna", b"GT".to_vec()),
         ])),
         Some((b"Query_1".to_vec(), 9, b"ACGT".to_vec()))
+    );
+    assert_eq!(
+        filled(delta(vec![
+            ("gap", Vec::new()),
+            ("ncbieaa", b"MK".to_vec()),
+            ("iupacna", b"AC".to_vec()),
+        ])),
+        Some((b"Query_1".to_vec(), 9, b"MK".to_vec()))
     );
 }
 

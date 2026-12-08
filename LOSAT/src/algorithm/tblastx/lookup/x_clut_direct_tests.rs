@@ -802,7 +802,7 @@ fn x_read_run<const BLOCK: usize>(
     );
     let pool: XRecordPool<BLOCK> = Mutex::new(Vec::new());
     record
-        .run_ended()
+        .run_done()
         .then(|| x_read_record_end::<BLOCK, false>(record, &pool, usize::MAX))
         .flatten()
 }
@@ -882,7 +882,7 @@ fn the_record_read_by_runs_frees_each_block_but_the_first() {
         got.reverse();
         assert_eq!(got, made[*start..end], "run {r}");
         // No block is freed before the record's last run is read.
-        let last = read.run_ended();
+        let last = read.run_done();
         assert_eq!(last, r + 1 == runs.len());
         if !last {
             assert_eq!(x_record_blocks_freed(), freed_before, "run {r}");
@@ -951,7 +951,7 @@ fn the_partition_returns_the_pages_of_a_record_it_has_read() {
         assert!(unread.iter().copied().eq(0..left as u32));
     }
     assert_eq!(reader.finish(), 0);
-    assert!(record.run_ended());
+    assert!(record.run_done());
     read.reverse();
     assert!(read.iter().copied().eq(0..entries as u32));
 }
@@ -3093,7 +3093,7 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
     let mut run = read.run_read::<true>(200, x_read_page_bytes(), None);
     run.pop(200, |_| {});
     assert_eq!(run.finish(), 0);
-    assert!(read.run_ended());
+    assert!(read.run_done());
     assert!(x_read_record_end::<64, true>(&read, &pool, 0).is_none());
     assert!(
         !x_lock(&pool)[0].0.kept_blocks.is_empty(),

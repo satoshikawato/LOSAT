@@ -4250,7 +4250,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
             let read_to = read.finish();
             debug_assert_eq!(read_to, start, "a run reads its entries");
             drop(run);
-            if record.run_ended() {
+            if record.run_done() {
                 x_read_record_end::<BLOCK, KEEP>(record, record_pool, keep_first_max)
             } else {
                 None
@@ -4286,7 +4286,7 @@ struct XReadRecord<const BLOCK: usize> {
     /// The runs' offsets (address, length): the `Vec` in `owned`, whose buffer stays in place until
     /// the record ends.
     offsets: (usize, usize),
-    /// The runs not read yet: the item that reads the last ends the record (`run_ended`).
+    /// The runs not read yet: the item that reads the last ends the record (`run_done`).
     runs_left: std::sync::atomic::AtomicUsize,
     /// The lowest entry of the first block from which pages went back (`usize::MAX`: none).
     first_released: std::sync::atomic::AtomicUsize,
@@ -4353,7 +4353,7 @@ impl<const BLOCK: usize> XReadRecord<BLOCK> {
 
     /// Counts a run read (its `XRunRead::finish` done): whether it was the record's last, whose
     /// item ends the record (`x_read_record_end`).
-    fn run_ended(&self) -> bool {
+    fn run_done(&self) -> bool {
         self.runs_left.fetch_sub(1, Ordering::AcqRel) == 1
     }
 }

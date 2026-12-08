@@ -584,7 +584,7 @@ fn x_reuse<T: XZeroed + Default>(spare: Vec<T>, len: usize) -> Result<(Vec<T>, b
 /// The results of `item(scratch, i)` for i in 0..items, in order, made by up to `threads` tasks (at
 /// most one per item or extra task) in one `rayon::scope` of the current pool: the calling thread and
 /// the tasks it spawns each keep one `scratch` (`init`) and take the next index from one counter
-/// until none is left; the indices past the items run `extra(i - items)`, `extras` of them.
+/// until none is left; the first `extras` indices run `extra(i)`, the rest `item(i - extras)`.
 ///
 /// The calling thread then waits for the items the spawned tasks took (item SC9i of line NP), not in
 /// the scope's wait, which runs other jobs of the pool meanwhile: a job taken there (a subject of
@@ -643,11 +643,14 @@ fn x_one_latch_pass_into<S, R: Send + Sync>(
                 // Counts the item as ended also when it unwinds, so that the calling thread's wait
                 // ends and the scope passes the panic on.
                 let _ended = XItemEnded(ended);
-                if index < items {
+                // The extra tasks first (line RG-X 85): a short task taken last formed the pass's
+                // tail on one thread while the others waited at its end.
+                if index < extras {
+                    extra(index);
+                } else {
+                    let index = index - extras;
                     let stored = results[index].set(item(&mut scratch, index)).is_ok();
                     assert!(stored, "item {index} taken twice");
-                } else {
-                    extra(index - items);
                 }
             }
         };
@@ -913,8 +916,8 @@ impl XGang {
         self.pass_with(items, last, None, init, item)
     }
 
-    /// `pass` and then the `extra` tasks (if any), each once, as in `x_one_latch_pass`: a block's
-    /// Pass 1 runs the contexts' Karlin blocks in its batch 0 pass (`x_items_in_parts`).
+    /// `pass` with the `extra` tasks (if any) taken first, each once, as in `x_one_latch_pass`: a
+    /// block's Pass 1 runs the contexts' Karlin blocks in its batch 0 pass (`x_items_in_parts`).
     pub(super) fn pass_with<S, R: Send + Sync>(
         &self,
         items: usize,
@@ -939,7 +942,8 @@ impl XGang {
         item: impl Fn(&mut S, usize) -> R + Sync,
     ) {
         let items = results.len();
-        let total = items + extra.map_or(0, |extra| extra.count());
+        let extras = extra.map_or(0, |extra| extra.count());
+        let total = items + extras;
         if total > 0 {
             let next = AtomicUsize::new(0);
             let take_items = || {
@@ -952,11 +956,15 @@ impl XGang {
                     if index >= total {
                         break;
                     }
-                    if index < items {
+                    // The extra tasks first, as in `x_one_latch_pass_into`.
+                    if index < extras {
+                        if let Some(extra) = extra {
+                            extra.run(index);
+                        }
+                    } else {
+                        let index = index - extras;
                         let stored = results[index].set(item(&mut scratch, index)).is_ok();
                         assert!(stored, "item {index} taken twice");
-                    } else if let Some(extra) = extra {
-                        extra.run(index - items);
                     }
                 }
             };
@@ -1032,8 +1040,8 @@ pub(super) fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> 
 
 // No NCBI counterpart: scheduling only (line NP, SC9e).
 /// `items` on `threads` tasks of the current pool (the one-latch pass), each task with its own
-/// scratch from `init`, then the `extra` tasks (if any): the passes of the bucket fills in parts
-/// (`x_clut_direct.rs` `x_bx_buckets_with`, `x_buckets_with`). The results in item order.
+/// scratch from `init`, with the `extra` tasks (if any) taken first: the passes of the bucket fills
+/// in parts (`x_clut_direct.rs` `x_bx_buckets_with`, `x_buckets_with`). The results in item order.
 pub(super) fn x_items_in_parts<S, R: Send + Sync>(
     threads: usize,
     items: usize,

@@ -113,7 +113,7 @@ fn ncbi_archive_is_read() {
     assert_eq!(aligns[0].score, Some(337));
     assert_eq!(aligns[0].num_ident, Some(60));
     assert_eq!(aligns[0].e_value, Some(504742318164089.0 * 1e-57));
-    assert!(aligns[0].score_of_other_type.is_none());
+    assert!(aligns[0].score_problem.is_none());
     assert!(archive.results.masks.as_ref().unwrap().is_empty());
 }
 
@@ -1389,4 +1389,54 @@ fn a_null_optional_pointer_builds_its_type() {
     let (null_archives, null_posts) = read_with_posts(null.as_bytes());
     assert_eq!(null_archives.len(), archives.len());
     assert_eq!(null_posts, posts);
+}
+
+// `ParseAlignScores` (cited at `align_score`) reads a hit's score list in order and stops at the
+// first `NULL` `Score` (a NULL pointer stack trace) or at the first `score`, `num_ident`,
+// `e_value` or `bit_score` whose value is of the other variant (NCBI's choice exception): the
+// reader keeps that first one (`Align::score_problem`), whichever of the two it is; what comes
+// after it changes nothing, and scores of other names are not looked at.
+#[test]
+fn the_first_score_problem_is_kept_in_list_order() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let start = text.find("        score {\n").unwrap() + "        score {\n".len();
+    let end = start
+        + text[start..]
+            .find("\n        },\n        segs denseg {")
+            .unwrap();
+    let read = |items: &[&str]| -> Option<ScoreProblem> {
+        let scores = items
+            .iter()
+            .map(|item| format!("          {item}"))
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let input = format!("{}{scores}{}", &text[..start], &text[end..]);
+        let mut archives = read_all(input.as_bytes());
+        assert_eq!(archives.len(), 1, "{items:?}");
+        let archive = archives.remove(0).unwrap();
+        let aligns = archive.results.alignments.unwrap();
+        assert_eq!(aligns.len(), 1, "{items:?}");
+        aligns[0].score_problem
+    };
+    let score = "{ id str \"score\", value int 337 }";
+    let real_score = "{ id str \"score\", value real { 337, 10, 0 } }";
+    let int_e_value = "{ id str \"e_value\", value int 0 }";
+    let real_unread = "{ id str \"blast_score\", value real { 337, 10, 0 } }";
+    let (null, real_first) = (
+        Some(ScoreProblem::Null),
+        Some(ScoreProblem::OtherType("score")),
+    );
+
+    assert_eq!(read(&[score, real_unread]), None);
+    // Either order of a `NULL` and a score of the other variant: the first one is kept.
+    assert_eq!(read(&[real_score, "NULL"]), real_first);
+    assert_eq!(read(&["NULL", real_score]), null);
+    assert_eq!(read(&[score, real_unread, "NULL", real_score]), null);
+    assert_eq!(read(&[real_unread, real_score, "NULL"]), real_first);
+    // Two of a kind: the first one too.
+    assert_eq!(
+        read(&[score, int_e_value, real_score, "NULL"]),
+        Some(ScoreProblem::OtherType("e_value"))
+    );
+    assert_eq!(read(&["NULL", "NULL", int_e_value]), null);
 }

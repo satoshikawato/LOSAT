@@ -483,6 +483,34 @@ pub trait StructuredXml {
         let _ = arrival;
     }
 
+    /// Writes to `out` the held database report that the writer made where NCBI makes it (the
+    /// arrival of a result that does not join it, after `arrive`), as the arriving result's report
+    /// would write it (`blast_xml2::Xml2Document::write_held`). BLAST XML holds no report.
+    fn write_made(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        let _ = out;
+        Ok(())
+    }
+
+    /// The held report that the writer makes fails with `exception` where it is written: a `Hit`
+    /// of it threw where NCBI made it (`blast_xml2::Xml2Document::fail_held`). BLAST XML holds
+    /// no report.
+    fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
+        let _ = exception;
+    }
+
+    /// The parameters of the run that the writer writes in each report's head (XML2 and JSON:
+    /// `blast_xml2::Xml2Run`); `None` for BLAST XML, which writes them once.
+    fn run_params(&self) -> Option<&crate::report::blast_xml2::Xml2Run> {
+        None
+    }
+
+    /// Exchanges the writer's run parameters (`run_params`) with `params`: a held report's head is
+    /// written with those of the call that found its first `Search`
+    /// (`held_report::with_head_params`). Nothing for BLAST XML.
+    fn swap_params(&mut self, params: &mut crate::report::blast_xml2::Xml2Run) {
+        let _ = params;
+    }
+
     /// An empty buffer for a call's output (the `out` of the other methods): the one that
     /// `allocate` made, or that the call before kept (`keep_out`).
     fn take_out(&mut self) -> Vec<u8>;

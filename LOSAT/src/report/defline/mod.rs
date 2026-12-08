@@ -71,6 +71,15 @@ pub fn generate_defline(
     generate_bioseq_defline(title, protein, leave_prefix_suffix, &BioseqFacts::default())
 }
 
+/// Whether `generate_defline` of the alignment heading of a record from FASTA with the title
+/// `title` throws (`UnknownEncoding`), the title made only where it can: `html_decode` throws
+/// only on a main title whose encoding `guess_encoding` cannot guess, and the main title of a
+/// record without a source or ids is a part of its title or ASCII text
+/// (`build_main_title_before_decoding`), so only a title with a byte past ASCII can make it throw.
+pub fn generate_defline_throws(title: &[u8], protein: bool) -> bool {
+    !title.is_ascii() && generate_defline(title, protein, false).is_err()
+}
+
 /// What `CDeflineGenerator::x_SetFlags` takes from the Seq-ids and source of a database Bioseq
 /// (none for a record read from FASTA, whose id is local).
 ///

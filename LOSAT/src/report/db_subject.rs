@@ -6660,7 +6660,24 @@ impl ParsedSubject {
         if !title.iter().all(|byte| b".,;~ ".contains(byte)) {
             return false;
         }
-        if described
+        described.title_fields_past_ascii()
+    }
+
+    /// Whether the alignment heading's generated title of the subject Bioseq (`bioseq_title`
+    /// without `fLeavePrefixSuffix`, which can add the source's name to a protein title) can
+    /// throw: a byte past ASCII in its title or in another of its inputs
+    /// (`title_fields_past_ascii`), the only inputs for which `html_decode` can return
+    /// `UnknownEncoding` (`heading_skipped_id` makes the title only then).
+    fn heading_title_may_throw(&self) -> bool {
+        !self.target().title.as_deref().unwrap_or_default().is_ascii()
+            || self.title_fields_past_ascii()
+    }
+
+    /// Whether a byte past ASCII is in an input other than the title of a title that NCBI
+    /// generates of the subject Bioseq (`description_may_throw`, `heading_title_may_throw`): the
+    /// source's name, or the PDB or patent id fields that a title made without one reads.
+    fn title_fields_past_ascii(&self) -> bool {
+        if self
             .source
             .name()
             .ok()
@@ -6669,7 +6686,7 @@ impl ParsedSubject {
         {
             return true;
         }
-        described.target().ids.iter().any(|id| match id {
+        self.target().ids.iter().any(|id| match id {
             ParsedSeqId::Pdb(pdb) => pdb.chain_id.as_deref().is_some_and(|s| !s.is_ascii()),
             ParsedSeqId::Patent(patent) => {
                 let number = match &patent.cit.id {
@@ -6979,7 +6996,8 @@ impl ParsedSubject {
             (every_line || self.heading_shows(defline))
                 && self.heading_generates(defline.title.as_deref().unwrap_or_default())
         });
-        if !generated || self.bioseq_title(protein, false).is_ok() {
+        if !generated || !self.heading_title_may_throw() || self.bioseq_title(protein, false).is_ok()
+        {
             return None;
         }
         Some(self.skipped_id().to_vec())

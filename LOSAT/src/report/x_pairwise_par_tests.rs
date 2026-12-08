@@ -1095,12 +1095,15 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
         })
         .collect();
     let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
-    let of = |s: u32| match &parsed[s as usize] {
-        Some(id) => (AlignId::Parsed(id), starts[s as usize]),
-        None => (AlignId::Hidden, HeadingStarts::Never),
+    let of = |s: u32| {
+        let id = parsed[s as usize]
+            .as_ref()
+            .map_or(AlignId::Hidden, AlignId::Parsed);
+        let starts = starts[s as usize];
+        (id, move || starts)
     };
     (0..ids.len() as u32)
-        .map(|s| group.continues(s, of))
+        .map(|s| group.continues(s, &of))
         .collect()
 }
 

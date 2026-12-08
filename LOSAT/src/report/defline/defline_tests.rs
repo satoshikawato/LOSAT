@@ -487,6 +487,22 @@ fn numeric_references_are_written_without_a_check() {
     assert_eq!(html_decode(b"id \x81 &amp;"), Err(UnknownEncoding));
 }
 
+// Review 1 of #1995 (item 6h-D): the heading of a record whose title cannot be made throws for
+// each alignment; the title is made only where a byte past ASCII is in it.
+#[test]
+fn a_record_heading_throws_only_on_a_title_past_ascii() {
+    for protein in [false, true] {
+        for title in [&b""[..], b"  ", b"id x", b"a &amp; b", b"\xc3\xa9 x", b"id \x81 x"] {
+            assert_eq!(
+                generate_defline_throws(title, protein),
+                generate_defline(title, protein, false).is_err(),
+                "{title:?} {protein}"
+            );
+        }
+    }
+    assert!(generate_defline_throws(b"id \x81 x", true));
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:302-311 (signed `curr`, the
 // protein bracket rules); RP oracle cases u01-u03, u19, u20.
 #[test]

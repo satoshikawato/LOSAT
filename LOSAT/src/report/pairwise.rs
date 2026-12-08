@@ -1199,9 +1199,7 @@ impl SubjectHeading<'_> {
             SubjectHeading::Database(heading) => {
                 matches!(heading.skipped_id(protein, None), Ok(Some(_)))
             }
-            SubjectHeading::Record(title) => {
-                super::defline::generate_defline(title, protein, false).is_err()
-            }
+            SubjectHeading::Record(title) => super::defline::generate_defline_throws(title, protein),
         };
         if throws {
             HeadingStarts::EachAlignment
@@ -1356,7 +1354,7 @@ fn write_subject_part<'h, W: Write>(
     // of a subject whose load throws or whose scope gets no Bioseq (`DatabaseHeading::loaded`),
     // the subject's own where it is not its parsed subject's (`own_ids`,
     // `PairwiseConfig::own_alignment_ids`), `gnl|BL_ORD_ID|n` of a database sequence without
-    // parsed Seq-ids (its OID); with the headings the subject starts.
+    // parsed Seq-ids (its OID); with the headings the subject starts, made only where asked.
     let id_of = |subject: u32| {
         use super::x_pairwise_par::AlignId;
         let heading = heading_of(subject);
@@ -1365,7 +1363,7 @@ fn write_subject_part<'h, W: Write>(
             Ok(at) if !skipped => AlignId::Parsed(&own_ids[at].1),
             _ => own_id(heading, records, oids, subject),
         };
-        (id, heading.starts(protein))
+        (id, move || heading.starts(protein))
     };
     let (hits, indices) = (
         &group.subject_hits[&s_idx],
@@ -1383,7 +1381,7 @@ fn write_subject_part<'h, W: Write>(
             if group.continues(subject, id_of) {
                 super::x_pairwise_par::HeadingStarts::Never
             } else {
-                id_of(subject).1
+                id_of(subject).1()
             }
         }),
         posts: &posts,

@@ -216,15 +216,15 @@ impl<'h> QueryGroup<'h> {
     /// sort puts two hits of one id next to each other.
     /// `of(subject)`: the Seq-align id of the subject's alignments (`AlignId`, each subject's own:
     /// `blast_formatter`'s runs of one sequence under two ids are two) and how many headings it
-    /// starts where it does not follow such an alignment (`HeadingStarts`). Of a subject that
-    /// does not follow one, no alignment is shown where its heading starts for each alignment
-    /// (it throws each time); of any subject, none where each of its HSPs is skipped before the
-    /// heading (`PairwiseHit::skips_pairwise_hsp`): `previousId` then stays. Made once, at the
-    /// first call.
-    pub(crate) fn continues<'i>(
+    /// starts where it does not follow such an alignment (`HeadingStarts`), called only for a
+    /// subject that neither follows one nor has each HSP skipped. Of a subject that does not
+    /// follow one, no alignment is shown where its heading starts for each alignment (it throws
+    /// each time); of any subject, none where each of its HSPs is skipped before the heading
+    /// (`PairwiseHit::skips_pairwise_hsp`): `previousId` then stays. Made once, at the first call.
+    pub(crate) fn continues<'i, S: FnOnce() -> HeadingStarts>(
         &self,
         s_idx: u32,
-        of: impl Fn(u32) -> (AlignId<'i>, HeadingStarts),
+        of: impl Fn(u32) -> (AlignId<'i>, S),
     ) -> bool {
         let continued = self.continued.get_or_init(|| {
             let mut continued = HashSet::new();
@@ -238,10 +238,10 @@ impl<'h> QueryGroup<'h> {
                 if follows {
                     continued.insert(subject);
                 }
-                let shown = (follows || starts != HeadingStarts::EachAlignment)
-                    && self.subject_hits[&subject]
-                        .iter()
-                        .any(|hit| !hit.skips_pairwise_hsp());
+                let shown = self.subject_hits[&subject]
+                    .iter()
+                    .any(|hit| !hit.skips_pairwise_hsp())
+                    && (follows || starts() != HeadingStarts::EachAlignment);
                 if shown {
                     previous = id;
                 }

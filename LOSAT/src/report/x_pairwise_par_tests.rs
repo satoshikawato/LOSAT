@@ -1103,7 +1103,7 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
         (id, move || starts)
     };
     (0..ids.len() as u32)
-        .map(|s| group.continues(s, &of))
+        .map(|s| group.continues(s, of))
         .collect()
 }
 
@@ -1116,15 +1116,27 @@ fn a_subject_follows_a_shown_alignment_of_a_matching_own_id() {
     use HeadingStarts::Once;
     let skips = [false; 3];
     assert_eq!(
-        continued(&[Some("gb|AB000011.1|"), None, Some("gi|900011")], &[Once; 3], &skips),
+        continued(
+            &[Some("gb|AB000011.1|"), None, Some("gi|900011")],
+            &[Once; 3],
+            &skips
+        ),
         [false, false, false]
     );
     assert_eq!(
-        continued(&[Some("gb|AB000011.1|"), Some("gi|900011")], &[Once; 2], &skips),
+        continued(
+            &[Some("gb|AB000011.1|"), Some("gi|900011")],
+            &[Once; 2],
+            &skips
+        ),
         [false, false]
     );
     assert_eq!(
-        continued(&[Some("gb|AB000011.1|"), None, Some("gb|AB000011")], &[Once; 3], &skips),
+        continued(
+            &[Some("gb|AB000011.1|"), None, Some("gb|AB000011")],
+            &[Once; 3],
+            &skips
+        ),
         [false, false, true]
     );
 }
@@ -1139,7 +1151,11 @@ fn a_subject_not_shown_leaves_the_last_shown_id() {
     let (no_skip, a, b) = ([false; 3], Some("lcl|a"), Some("lcl|b"));
     // Every alignment of the first `a` throws: the second `a` does not follow it.
     assert_eq!(
-        continued(&[a, None, a], &[EachAlignment, Once, EachAlignment], &no_skip),
+        continued(
+            &[a, None, a],
+            &[EachAlignment, Once, EachAlignment],
+            &no_skip
+        ),
         [false, false, false]
     );
     // `b` throws: the second `a` follows the first.

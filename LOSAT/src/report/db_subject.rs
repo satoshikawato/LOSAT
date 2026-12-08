@@ -6669,7 +6669,12 @@ impl ParsedSubject {
     /// (`title_fields_past_ascii`), the only inputs for which `html_decode` can return
     /// `UnknownEncoding` (`heading_skipped_id` makes the title only then).
     fn heading_title_may_throw(&self) -> bool {
-        !self.target().title.as_deref().unwrap_or_default().is_ascii()
+        !self
+            .target()
+            .title
+            .as_deref()
+            .unwrap_or_default()
+            .is_ascii()
             || self.title_fields_past_ascii()
     }
 
@@ -6996,7 +7001,9 @@ impl ParsedSubject {
             (every_line || self.heading_shows(defline))
                 && self.heading_generates(defline.title.as_deref().unwrap_or_default())
         });
-        if !generated || !self.heading_title_may_throw() || self.bioseq_title(protein, false).is_ok()
+        if !generated
+            || !self.heading_title_may_throw()
+            || self.bioseq_title(protein, false).is_ok()
         {
             return None;
         }

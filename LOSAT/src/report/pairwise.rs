@@ -1199,7 +1199,9 @@ impl SubjectHeading<'_> {
             SubjectHeading::Database(heading) => {
                 matches!(heading.skipped_id(protein, None), Ok(Some(_)))
             }
-            SubjectHeading::Record(title) => super::defline::generate_defline_throws(title, protein),
+            SubjectHeading::Record(title) => {
+                super::defline::generate_defline_throws(title, protein)
+            }
         };
         if throws {
             HeadingStarts::EachAlignment
@@ -1358,7 +1360,10 @@ fn write_subject_part<'h, W: Write>(
     let id_of = |subject: u32| {
         use super::x_pairwise_par::AlignId;
         let heading = heading_of(subject);
-        let skipped = matches!(heading, SubjectHeading::Database(DatabaseHeading::Skipped(_)));
+        let skipped = matches!(
+            heading,
+            SubjectHeading::Database(DatabaseHeading::Skipped(_))
+        );
         let id = match own_ids.binary_search_by_key(&subject, |&(s_idx, _)| s_idx) {
             Ok(at) if !skipped => AlignId::Parsed(&own_ids[at].1),
             _ => own_id(heading, records, oids, subject),

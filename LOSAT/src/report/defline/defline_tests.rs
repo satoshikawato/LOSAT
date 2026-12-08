@@ -492,7 +492,14 @@ fn numeric_references_are_written_without_a_check() {
 #[test]
 fn a_record_heading_throws_only_on_a_title_past_ascii() {
     for protein in [false, true] {
-        for title in [&b""[..], b"  ", b"id x", b"a &amp; b", b"\xc3\xa9 x", b"id \x81 x"] {
+        for title in [
+            &b""[..],
+            b"  ",
+            b"id x",
+            b"a &amp; b",
+            b"\xc3\xa9 x",
+            b"id \x81 x",
+        ] {
             assert_eq!(
                 generate_defline_throws(title, protein),
                 generate_defline(title, protein, false).is_err(),

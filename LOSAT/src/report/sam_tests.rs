@@ -1389,6 +1389,8 @@ fn lengths_past_2_31_are_written_unsigned() {
 // `database_reference` keys a database sequence), named by `GetAccVer` of its Seq-align id: an
 // accession with a version is itself, the record's own SAM id (`own_number` its subject index);
 // else the found Bioseq's accession with a version, which is not (no `own_number`).
+// Under `-parse_deflines` a record with a generated id (`>` with no id, `lcl|Subject_1`) has it
+// as a shown id and is found as the query of that id, named by that id (X7-6 F2 item 12b).
 #[test]
 fn a_found_subject_record_is_the_found_bioseqs_reference() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -1434,10 +1436,40 @@ fn a_found_subject_record_is_the_found_bioseqs_reference() {
         assert_eq!(id, fasta_sam_id(record));
         assert!(matches!(key, SamKey::Own(own) if own == s_idx as u64));
     }
-    // Without `-parse_deflines` a find does not change it (only a record with ids is found).
+    // A record read without `-parse_deflines` (no shown ids) keeps its own name and key with a
+    // find; no find reaches one in a run (only a record with ids is found).
     let (id, key) = record_reference(&plain, Some(&found), 3);
     assert_eq!(id, fasta_sam_id(&plain));
     assert!(matches!(key, SamKey::Own(3)));
+    // Found by its generated id under `-parse_deflines` (`>` with no id, `lcl|Subject_1`, a shown
+    // id): the query `Subject_1`'s Bioseq is its reference, named by that id, its own SAM id.
+    let generated = read_all(
+        &mut FastaInputSource::from_bytes(b">\nACGTACGT\n", config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let queries = read_all(
+        &mut FastaInputSource::from_bytes(
+            b">Subject_1 a\nACGTACGTA\n",
+            ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true),
+        ),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    assert!(generated[0].seq_loc_believed().is_some());
+    let found_query = crate::report::shown_bioseq::FoundBioseq::of_query(
+        crate::report::query_bioseq::QueryRecordRef::of(&queries[0]),
+        false,
+    )
+    .expect("the found query's Bioseq");
+    let generated_address = std::ptr::from_ref(&found_query) as usize;
+    let (id, key) = record_reference(&generated[0], Some(&found_query), 0);
+    assert_eq!(name(id), "Subject_1");
+    assert_eq!(id, fasta_sam_id(&generated[0]));
+    assert!(matches!(
+        key,
+        SamKey::Found { bioseq, own_number: Some(0) } if bioseq == generated_address
+    ));
 
     // Found, by an accession with a version: its own id, the found Bioseq's reference.
     let (id, key) = record_reference(&records[0], Some(&found), 0);

@@ -20,7 +20,7 @@ use crate::report::diag_log::Posts;
 use crate::report::serial::asn_ber_reader::BerReader;
 use crate::report::serial::asn_input::{Names, TextInput, Utf8TagOnce};
 use crate::report::serial::asn_text_reader::StreamSource;
-use crate::report::serial::asn_types::read::{Built, ObjectStream, Post, ReadError};
+use crate::report::serial::asn_types::read::{Built, ClassSet, ObjectStream, Post, ReadError};
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
@@ -175,6 +175,10 @@ impl<'a> AsnStream<'a> {
             Err(ReadError::Std(what)) => return Err(WriteDbError::Std(what.to_string())),
             Err(ReadError::Unsupported(what)) => return Err(WriteDbError::Unsupported(what)),
         };
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:465-497
+        // The entry's `CTypeIterator`s walk the types under a Seq-entry (`MayContainType`), which
+        // builds each of their classes before the next entry is read (line WQA-AR item D60).
+        self.classes().note_set(&ClassSet::SEQ_ENTRY_WALK);
         SeqEntrySource::from_root(value, is_set, skip_unver, saw_autodef, warn).map(Some)
     }
 }

@@ -32,7 +32,7 @@ use crate::ncbi_app::files::ends_like_sigpipe;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::run_files::{MadeFolder, OpenFiles};
 use crate::report::serial::asn_input::{Names, Utf8TagOnce};
-use crate::report::serial::asn_types::read::Built;
+use crate::report::serial::asn_types::read::{Built, ClassSet};
 use crate::report::serial::asn_types::ReadError;
 use crate::seqdb::column::MASK_DATA_TITLE;
 use crate::seqdb::{SeqDbError, SeqType};
@@ -1158,6 +1158,10 @@ impl<'a> BuildDatabase<'a> {
             }
             let mut added = false;
             if bioseq.length != 0 {
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:469-505
+                // `x_EditAndAddBioseq` makes the sequence's definition lines
+                // (`ExtractBioseqDeflines`), which builds their classes (line WQA-AR item D60).
+                built.note_set(&ClassSet::DEFLINES);
                 let (mut headers, binary) =
                     self.extract_asn_deflines(&mut bioseq, built, scan_cfastareader, warn)?;
                 if !binary {

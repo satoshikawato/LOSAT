@@ -34,6 +34,8 @@ pub(crate) mod write;
 pub(crate) mod table;
 
 #[cfg(test)]
+mod built_sets_tests;
+#[cfg(test)]
 mod read_ber_tests;
 #[cfg(test)]
 mod read_pointer_tests;

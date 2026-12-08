@@ -727,7 +727,7 @@ fn next_request_matches_each_object_for_archive_databases() {
         let _ = each_object(&mut cursor, &mut |read, _| {
             let Some(search) = read.map_err(read_error)?.search.map_err(stop_error)? else {
                 out.push(None);
-                return Ok(());
+                return Ok(ClassSet::EMPTY);
             };
             let db_is_protein = search.request.db_is_protein();
             let db = match search.request.subject {
@@ -740,7 +740,7 @@ fn next_request_matches_each_object_for_archive_databases() {
                 db,
                 db_is_protein,
             )));
-            Ok(())
+            Ok(ClassSet::EMPTY)
         });
         out
     };
@@ -1321,5 +1321,52 @@ fn the_pruning_keeps_the_first_seq_aligns_and_hands_their_subject_ids() {
                 }
             }
         }
+    }
+}
+
+// Line WQA-AR item D60, stage B (decision 176 of the line; NCBI 2.17.0 blast_formatter, the
+// sweep of `fix-d60/b/sweep-b.tsv`): what the process builds while it formats an archive is in
+// NCBI's registry when the next archive is read. `:Seq-code-table` (a class of the genetic code
+// singleton, which no part of an archive holds) in archive 2 is read as that class after a
+// search object formatted, and is not found after an error archive, which builds nothing;
+// `:BlastOutput` is read as its class after an archive formatted as `-outfmt 5` only.
+#[test]
+fn the_classes_built_by_formatting_an_archive_are_in_the_registry_of_the_next() {
+    let error_archive =
+        "Blast4-archive ::= { request { body get-request-info { request-id \"Error\" } }, results { } }\n";
+    let second = |name: &str| {
+        format!(
+            "Blast4-archive ::= {{ request {{ body get-request-info {{ request-id \"Error\" }} }}, \
+             results {{ }}, messages {{ :{name} {{ }} }} }}\n"
+        )
+    };
+    let run = |first: &str, name: &str, outfmt: &str| {
+        let archive = [first, "\n", &second(name)].concat();
+        let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", outfmt]);
+        assert_ne!(status, 0, "{err}");
+        err
+    };
+    for (first, name, outfmt, expected) in [
+        (BN, "Seq-code-table", "0", "member code expected"),
+        (BN, "Seq-code-table", "5", "member code expected"),
+        (BN, "Seq-entry", "6", "choice variant id expected"),
+        (
+            error_archive,
+            "Seq-code-table",
+            "0",
+            "class not found: Seq-code-table",
+        ),
+        (
+            error_archive,
+            "Seq-entry",
+            "0",
+            "class not found: Seq-entry",
+        ),
+        (BN, "BlastOutput", "5", "member program expected"),
+        (BN, "BlastOutput", "0", "class not found: BlastOutput"),
+        (BN, "Blast-def-line", "0", "class not found: Blast-def-line"),
+    ] {
+        let err = run(first, name, outfmt);
+        assert!(err.contains(expected), "{name} after {outfmt}: {err}");
     }
 }

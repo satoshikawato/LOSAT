@@ -188,6 +188,17 @@ impl<R: Read> ArchiveReader<R> {
             ArchiveStream::Xml(objects) => next_request_from(objects),
         }
     }
+
+    /// NCBI's registry of classes that the stream reads with, kept from one object to the next:
+    /// what the program builds between two objects is noted there (blast_formatter's build point
+    /// after each archive it formats, `read::ClassSet`).
+    pub(crate) fn classes_mut(&mut self) -> &mut Built {
+        match &mut self.objects {
+            ArchiveStream::Text(objects) => objects.classes_mut(),
+            ArchiveStream::Binary(objects) => objects.classes_mut(),
+            ArchiveStream::Xml(objects) => objects.classes_mut(),
+        }
+    }
 }
 
 /// Reads the next `Blast4-archive` from `objects`, or returns `None` at `EndOfData`.

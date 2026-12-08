@@ -55,7 +55,7 @@ use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
-use crate::report::serial::asn_types::read::Built;
+use crate::report::serial::asn_types::read::{Built, ClassSet};
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessStop};
 use crate::report::serial::asn_types::table::member;
@@ -150,19 +150,39 @@ fn open_archive_reader(archive: &mut dyn Read) -> anyhow::Result<ArchiveReader<&
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
 /// The objects of the archive `archive` as `Run::objects` reads them, each given to `visit` with
 /// the messages that the reader posted while it read it, until the end of the data or the first
-/// error (`visit`'s, or that of an archive whose encoding is none that NCBI reads).
+/// error (`visit`'s, or that of an archive whose encoding is none that NCBI reads). The classes
+/// that `visit` gives back, those that the process built while it formatted the object
+/// ([`formatted_classes`]), are in NCBI's registry when the next object is read.
 fn each_object(
     archive: &mut dyn Read,
     visit: &mut dyn FnMut(
         Result<Archive, ReadError>,
         Vec<crate::report::serial::asn_types::Post>,
-    ) -> anyhow::Result<()>,
+    ) -> anyhow::Result<ClassSet>,
 ) -> anyhow::Result<()> {
     let mut reader = open_archive_reader(archive)?;
     while let Some((read, posts)) = reader.next_archive() {
-        visit(read, posts)?;
+        let built = visit(read, posts)?;
+        reader.classes_mut().note_set(&built);
     }
     Ok(())
+}
+
+/// The classes that blast_formatter's process has built once it has formatted a search object
+/// (its build point after each archive; line WQA-AR item D60, decision 176 of the line): those of
+/// every object formatted ([`ClassSet::ARCHIVE_FORMATTED`]), the definition lines' where the
+/// object's hits come from a database (`db_hits`: an object formatted against a database whose
+/// results hold a Seq-align), and those of the XML of `-outfmt 5` where the object was formatted
+/// in that document (`xml5`). An error archive builds none ([`ClassSet::EMPTY`]).
+fn formatted_classes(db_hits: bool, xml5: bool) -> ClassSet {
+    let mut built = ClassSet::ARCHIVE_FORMATTED;
+    if db_hits {
+        built = built.union(ClassSet::DEFLINES);
+    }
+    if xml5 {
+        built = built.union(ClassSet::BLAST_OUTPUT);
+    }
+    built
 }
 
 /// The databases that a blast_formatter run of an archive file opens, with what the options of
@@ -728,7 +748,8 @@ impl<'r, 'o> Run<'r, 'o> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1657-1665
     /// The `CRemoteBlast` made of a stream and the loop of `LoadFromArchive`: the encoding guessed
     /// (`CFormatGuess`, accepting ASN.1 text, ASN.1 binary and ASN.1-style XML), then each object
-    /// read, its messages posted and, unless it is the error archive, formatted.
+    /// read, its messages posted and, unless it is the error archive, formatted (and the classes
+    /// built by the formatting noted for the next object: `each_object`).
     fn objects(&mut self, archive: &mut dyn Read, diag: &mut Diag) -> anyhow::Result<()> {
         each_object(archive, &mut |read, posts| {
             for post in &posts {
@@ -742,18 +763,20 @@ impl<'r, 'o> Run<'r, 'o> {
     /// One object as `LoadFromArchive` reads it (its messages, then the request: `CImportStrategy`
     /// and, for the first search object, `GetSearchOptions`) and `PrintFormattedOutput` formats
     /// it. When a structured document (5, 13-16) is already open, every later object — including
-    /// Error objects (D3) — is formatted inside that document.
+    /// Error objects (D3) — is formatted inside that document. Gives the classes that the process
+    /// has built once the object is formatted (`formatted_classes`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1727-1739
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:453-490
-    fn object(&mut self, archive: Archive, diag: &mut Diag) -> anyhow::Result<()> {
+    fn object(&mut self, archive: Archive, diag: &mut Diag) -> anyhow::Result<ClassSet> {
         self.post_messages(&archive.messages, diag)?;
         if self.structured.is_some() {
             return self.structured_next(archive.search, diag);
         }
         let search = match archive.search.map_err(stop_error)? {
             Some(search) => search,
-            None => return Ok(()),
+            None => return Ok(ClassSet::EMPTY),
         };
+        let has_alignments = search.results.has_alignments();
         if let Subject::Database(name) = &search.request.subject {
             self.database = Some((name.clone(), search.request.db_is_protein()));
         }
@@ -766,11 +789,17 @@ impl<'r, 'o> Run<'r, 'o> {
             self.search_options = Some(options);
         }
         let printed = self.print(search, diag);
+        let built = formatted_classes(
+            self.database.is_some() && has_alignments,
+            self.structured
+                .as_ref()
+                .is_some_and(|document| document.is_xml5()),
+        );
         if self.structured.is_some() {
             // The document's formatter lives until the archive's end (`run_all`).
-            return printed;
+            return printed.map(|()| built);
         }
-        self.output.end_object(printed, diag)
+        self.output.end_object(printed, diag).map(|()| built)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:476-489
@@ -782,7 +811,7 @@ impl<'r, 'o> Run<'r, 'o> {
         &mut self,
         search: Result<Option<Search>, Stop>,
         diag: &mut Diag,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<ClassSet> {
         let mut document = self.structured.take().expect("an open structured document");
         let outcome = self.structured_object(&mut document, search, diag);
         self.structured = Some(document);
@@ -795,9 +824,11 @@ impl<'r, 'o> Run<'r, 'o> {
         document: &mut super::structured::Document,
         search: Result<Option<Search>, Stop>,
         diag: &mut Diag,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<ClassSet> {
         let Some(search) = search.map_err(stop_error)? else {
-            return document.error_object(&mut self.output, diag);
+            return document
+                .error_object(&mut self.output, diag)
+                .map(|()| ClassSet::EMPTY);
         };
         self.read_psi_step(&search.request);
         let search_options = self
@@ -817,6 +848,7 @@ impl<'r, 'o> Run<'r, 'o> {
             }
             None => None,
         };
+        let db_hits = database.is_some() && search.results.has_alignments();
         let request = &search.request;
         let sets = search
             .results
@@ -845,7 +877,8 @@ impl<'r, 'o> Run<'r, 'o> {
             iteration,
             subject_index: &self.subject_index,
         };
-        document.object(&args, None, &mut self.output, diag)
+        document.object(&args, None, &mut self.output, diag)?;
+        Ok(formatted_classes(db_hits, document.is_xml5()))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1733-1737

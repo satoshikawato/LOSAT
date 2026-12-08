@@ -26,3 +26,15 @@ compressed (`.gz`, `.bz2`, `.zst`), mask and taxid-map inputs supplementing the 
 `ncbi_2_17_0_manifest.tsv` records 143 runs with their exit codes, normalized standard output, unmodified raw NCBI
 standard error (mapped through `crate::wording::losat_bytes` by the test), and SHA-256 digests of every output
 database file after masking only the creation timestamp in `.nin`/`.pin` and `"last-updated"` in `.njs`/`.pjs`.
+
+`built_sets.tsv` (line WQA-AR, item D60 stage B): the classes of NCBI's registry of classes
+(`CClassTypeInfoBase::GetClassInfoByName`, which `:Name` of ASN.1 text looks in) at each point of the
+programs that LOSAT keeps it for, measured with NCBI BLAST+ 2.17.0 (official Linux x86-64 build) by a
+log of each `class not found` over a sweep of `:Name` values: one row per program, point and class
+(`(empty)` for a point with none). `start` / `import_start` / `in_pssm_start` are the classes built
+before the program reads its input; `after_entry` (makeblastdb) is what the registry held after the
+first entry; `after_archive` (blast_formatter) is what formatting one archive added, `after_archive_db_hits`
+what it added more when the hits came from a database, and `after_archive_outfmt5` what an `-outfmt 5`
+archive added. The probe directory is `web-qa-20261119/fix-d60/b` (`sweep-b.tsv`, generator
+`sets.py`; this file is its `sets.tsv` without the last column). Read by
+`src/report/serial/asn_types/built_sets_tests.rs`.

@@ -816,6 +816,11 @@ impl Document {
         }
     }
 
+    /// Whether this document is the XML of `-outfmt 5` (`BlastOutput`), not that of 13 to 16.
+    pub(super) fn is_xml5(&self) -> bool {
+        matches!(self.writer, DocWriter::Xml5(_))
+    }
+
     /// Database key `(name, protein)` from object 1 if this document is against a database.
     pub(super) fn database_key(&self) -> Option<(&[u8], bool)> {
         self.head

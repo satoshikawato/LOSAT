@@ -52,6 +52,7 @@
 use std::sync::Arc;
 
 use super::read_xml::{XmlInput, XmlStyle, MISSING_VALUE};
+use super::table::named;
 use super::typed::NestLevel;
 use super::Encoding;
 use super::{resolved, EnumValue, Kind, Member, Storage, Value, DELAYED};
@@ -854,7 +855,9 @@ impl Classes for Built {
 /// its process has built before it reads its input ([`starting`](Self::starting), the program's
 /// `Names::start`): none for rpsbproc, and, measured with NCBI 2.17.0, none for makeblastdb, the
 /// search strategy import and blast_formatter, the genetic code singleton's for the PSSM of
-/// `-in_pssm`.
+/// `-in_pssm`; between two objects, the classes that the program builds at once are noted there
+/// ([`note_set`](Self::note_set), [`ClassSet`]: makeblastdb's after each entry and each sequence
+/// it adds, blast_formatter's after each archive it formats).
 ///
 /// The hand grammar (`asn_text_reader::Reader`, `rpsbproc::archive`) knows the type of each value
 /// it reads where it reads it, so a value notes its own class as its read starts
@@ -1056,6 +1059,153 @@ impl Built {
             self.classes, self.shadow,
             "the classes noted at the values are those that NCBI's reader asks for"
         );
+    }
+
+    /// The classes of `set` built at once by the program between two objects, at one of its build
+    /// points ([`ClassSet`]): noted as NCBI's reader would note each (`resolve`), so that the
+    /// classes noted by a hand grammar and those noted where NCBI's reader asks stay equal.
+    pub(crate) fn note_set(&mut self, set: &ClassSet) {
+        for (word, built) in self.classes.iter_mut().zip(set.0) {
+            *word |= built;
+        }
+        #[cfg(debug_assertions)]
+        for (word, built) in self.shadow.iter_mut().zip(set.0) {
+            *word |= built;
+        }
+    }
+}
+
+/// Classes of the table that a program builds at once between the objects it reads (a build point
+/// of the program, [`Built::note_set`]), not where a reader asks for them: the classes that NCBI's
+/// walk of the types under a root builds ([`walk`](Self::walk)) and those whose type information a
+/// part of the program asks for ([`of`](Self::of)). Line WQA-AR item D60, stage B (decision 176 of
+/// the line): the sets of NCBI 2.17.0's registry, logged at each `class not found`, are
+/// `tests/fixtures/asn1/built_sets.tsv` (`built_sets_tests.rs` checks each set against them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClassSet([u64; BUILT_WORDS]);
+
+impl ClassSet {
+    /// No class (a build point that builds nothing: blast_formatter's error archive).
+    pub(crate) const EMPTY: ClassSet = ClassSet([0; BUILT_WORDS]);
+
+    /// The classes of the types under a Seq-entry: makeblastdb's walk of each entry it reads
+    /// (`CSeqEntrySource`, `writedb::asn_source`), the 176 named classes of the table that the walk
+    /// reaches, `Seq-entry` among them.
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:465-497
+    pub(crate) const SEQ_ENTRY_WALK: ClassSet = ClassSet::walk(named::SEQ_ENTRY);
+
+    /// The classes of the definition lines of a sequence that makeblastdb adds
+    /// (`ExtractBioseqDeflines` in `x_EditAndAddBioseq`, `writedb::build_db`), and that
+    /// blast_formatter builds where the hits of an object come from a database.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:469-505
+    pub(crate) const DEFLINES: ClassSet =
+        ClassSet::of(&[named::BLAST_DEF_LINE_SET, named::BLAST_DEF_LINE]);
+
+    /// The classes of the XML of `-outfmt 5` (`BlastOutput` and the classes it is written with),
+    /// built by blast_formatter once it has formatted an object of that format.
+    pub(crate) const BLAST_OUTPUT: ClassSet = ClassSet::of(&[
+        named::BLASTOUTPUT,
+        named::PARAMETERS,
+        named::ITERATION,
+        named::HIT,
+        named::HSP,
+        named::STATISTICS,
+    ]);
+
+    /// The classes that blast_formatter has built once it has formatted a search object, whatever
+    /// its format and subjects: the walk of a Seq-entry ([`SEQ_ENTRY_WALK`](Self::SEQ_ENTRY_WALK))
+    /// and the genetic code singleton's classes (`Names::PSSM`'s start, which every
+    /// `CBlastOptions` makes). Measured with NCBI 2.17.0 after a blastp archive with hits and one
+    /// without, a blastn archive and a bl2seq archive (`built_sets.tsv`): the registry held each of
+    /// them but 18, which the reading of the archive itself had built in each case, so that the
+    /// measure does not tell whether the formatting builds them too; the walk is one structure
+    /// for all.
+    pub(crate) const ARCHIVE_FORMATTED: ClassSet =
+        ClassSet::SEQ_ENTRY_WALK.union(ClassSet::of(Names::PSSM.start));
+
+    /// The classes that NCBI's `GetTypeInfo` of each type of `types` builds ([`Built::resolve`]).
+    pub(crate) const fn of(types: &[u16]) -> ClassSet {
+        let mut set = ClassSet::EMPTY;
+        let mut at = 0;
+        while at < types.len() {
+            set = set.with(super::class_of(types[at]));
+            at += 1;
+        }
+        set
+    }
+
+    /// The set and the class `class` ([`NO_TYPE`] adds none).
+    const fn with(mut self, class: u16) -> ClassSet {
+        let class = class as usize;
+        if class < TYPE_COUNT {
+            self.0[class / 64] |= 1 << (class % 64);
+        }
+        self
+    }
+
+    /// The classes of the set and of `other`.
+    pub(crate) const fn union(mut self, other: ClassSet) -> ClassSet {
+        let mut word = 0;
+        while word < BUILT_WORDS {
+            self.0[word] |= other.0[word];
+            word += 1;
+        }
+        self
+    }
+
+    /// Whether the set holds the class `class`.
+    #[cfg(test)]
+    pub(crate) fn contains(&self, class: u16) -> bool {
+        let class = usize::from(class);
+        class < TYPE_COUNT && self.0[class / 64] & (1 << (class % 64)) != 0
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:355-372
+    /// The classes that NCBI builds when a `CTypeIterator` asks whether a value of the type `root`
+    /// may contain the type it looks for (`MayContainType`): `CalcMayContainType` asks for the type
+    /// of each member and variant, and each of those types is asked in turn, as are the element
+    /// of a list and the target of an alias, so that every type reachable from `root` is built:
+    /// the class of each (`asn_types::class_of`), `root`'s own among them. Each type is walked
+    /// once, in a stack of the table's size.
+    const fn walk(root: u16) -> ClassSet {
+        let mut set = ClassSet::EMPTY;
+        let mut seen = [false; TYPE_COUNT];
+        let mut stack = [0u16; TYPE_COUNT];
+        let mut depth = 0;
+        push(&mut stack, &mut depth, &mut seen, root);
+        while depth > 0 {
+            depth -= 1;
+            let ty = stack[depth];
+            set = set.with(super::class_of(ty));
+            match super::table::TYPES[ty as usize].kind {
+                Kind::Alias(target) => push(&mut stack, &mut depth, &mut seen, target),
+                Kind::List { element, .. } => push(&mut stack, &mut depth, &mut seen, element),
+                Kind::Sequence(span) | Kind::Choice(span) => {
+                    let mut at = span.0 as usize;
+                    while at < span.0 as usize + span.1 as usize {
+                        let member = super::table::MEMBERS[at].ty;
+                        push(&mut stack, &mut depth, &mut seen, member);
+                        at += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        set
+    }
+}
+
+/// The type `ty` put on the stack of [`ClassSet::walk`] (`depth` deep) unless it was seen before.
+const fn push(
+    stack: &mut [u16; TYPE_COUNT],
+    depth: &mut usize,
+    seen: &mut [bool; TYPE_COUNT],
+    ty: u16,
+) {
+    if !seen[ty as usize] {
+        seen[ty as usize] = true;
+        stack[*depth] = ty;
+        *depth += 1;
     }
 }
 

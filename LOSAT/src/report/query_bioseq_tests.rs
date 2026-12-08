@@ -4858,3 +4858,98 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     );
 }
 
+// Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, F3): two queries with a `-subject`
+// record's id, in both orders. The scope keeps the first query's mark for the id
+// (`IdScope::add_record`): the record's contents first (G1, then a query that differs) is the
+// record's own query, no find, written as itself (NCBI's scope finds the first query, of the
+// record's contents); a query that differs first (G2) finds the record as several queries
+// (`Found::Several`), named by the first query, which `check` refuses in the read's words.
+#[test]
+fn two_queries_with_a_subject_records_id_follow_the_first_query() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::seqid::id_scope::{subject_find_refusal, IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let subject_record = believed("lcl|kco1");
+    let reported = ParsedSubject::of_record(&subject_record, b"subject");
+    let queries = [
+        (believed("lcl|kco1"), &b"first"[..], 3),
+        (believed("lcl|kco1"), &b"second"[..], 3),
+    ];
+    let record = records(&queries);
+    let index = crate::blastinput::query_batch::index_of_shown(
+        queries.iter().map(|(query, ..)| ("", Some(query))),
+    );
+    let writers = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Table(None)],
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+    };
+    let resolve = |letters: [&[u8]; 2]| {
+        let scope = IdScope::new();
+        scope.add_record(&subject_record.ids, mark(b"MKW"), "subject");
+        for ((query, ..), letters) in queries.iter().zip(letters) {
+            scope.add_record(&query.ids, mark(letters), "query");
+        }
+        assert!(scope.differs(), "{letters:?}");
+        let finds = SubjectFinds::resolve(
+            &scope,
+            crate::seqid::relation::QueryFinds::Index(&index),
+            0..queries.len(),
+            [(4, &reported)],
+            &record,
+            &writers,
+            "BLASTP",
+        )
+        .unwrap();
+        (finds.finds().to_vec(), finds.named(4).cloned())
+    };
+    // G1: the first query is the record's contents, the second differs.
+    assert_eq!(resolve([b"MKW", b"MKV"]), (Vec::new(), None));
+    // G2: the first query differs: a find of both, named by the first.
+    let named = id("lcl|kco1");
+    assert_eq!(resolve([b"MKV", b"MKW"]), (vec![4], Some(named.clone())));
+    // ... which `check` refuses: several queries hold the record's id.
+    let input = {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let fasta: &[u8] = b">lcl|kco1 first\nMKV\n>lcl|kco1 second\nMKW\n";
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    scopes.add_batch(&input, &[false; 2], 0).unwrap();
+    let run = SeenRun {
+        shows: true,
+        known: 0..usize::MAX,
+        record: &record,
+        protein: true,
+        writers: Some(&writers),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+    };
+    let mut seen = FoundShown::default();
+    let refusal = check(
+        &mut seen,
+        &reported,
+        Named::Record(&named),
+        (0, 4),
+        &ReportedHsps {
+            num_ident: 1,
+            ranges: &Vec::new,
+            minus: false,
+        },
+        &BatchQueries::Shown(&scopes),
+        &run,
+        "BLASTP",
+    )
+    .unwrap_err();
+    assert_eq!(
+        refusal.to_string(),
+        subject_find_refusal(&named, "BLASTP").to_string()
+    );
+    assert!(seen.is_empty());
+}

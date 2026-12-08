@@ -2272,7 +2272,8 @@ fn the_scope_tells_a_record_found_as_another_from_the_same_record() {
             .collect()
     };
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
-    // (subject, query, the query's collision, the subject's collision after the query).
+    // (subject, query, the query's collision); the subject's collision after the query is
+    // checked below each row.
     let rows = [
         ("lcl|kco1", "lcl|kco1", Collision::Differs { id: 0 }),
         (
@@ -2345,6 +2346,45 @@ fn the_scope_tells_a_record_found_as_another_from_the_same_record() {
         scope.collision(&ids("lcl|kco1"), "query"),
         Collision::Shared(super::id_scope::SharedRecord)
     );
+    // Two queries with the subject record's id (review R-a2 of #1991, F3): the scope keeps the
+    // first query's mark for the id, so the subject's side follows the first query. The record
+    // first (G1, then a query that differs): shared, no find, NCBI's scope finds the first query,
+    // of the record's contents. A query that differs first (G2): found as another, which the
+    // search resolves (`query_batch::SubjectFinds::resolve`: several queries, refused at
+    // `report::query_bioseq::check`).
+    for (letters, subject_side) in [
+        (
+            [b"MKW", b"MKV"],
+            Collision::Shared(super::id_scope::SharedRecord),
+        ),
+        ([b"MKV", b"MKW"], Collision::Differs { id: 0 }),
+    ] {
+        let scope = IdScope::new();
+        scope.add_record(&ids("lcl|kco1"), mark(b"MKW"), "subject");
+        let first = scope.add_record(&ids("lcl|kco1"), mark(letters[0]), "query");
+        let second = scope.add_record(&ids("lcl|kco1"), mark(letters[1]), "query");
+        assert_eq!(
+            (first, second),
+            if letters[0] == b"MKW" {
+                (
+                    Collision::Shared(super::id_scope::SharedRecord),
+                    Collision::Differs { id: 0 },
+                )
+            } else {
+                (
+                    Collision::Differs { id: 0 },
+                    Collision::Shared(super::id_scope::SharedRecord),
+                )
+            },
+            "{letters:?}"
+        );
+        assert!(scope.differs(), "{letters:?}");
+        assert_eq!(
+            scope.collision(&ids("lcl|kco1"), "subject"),
+            subject_side,
+            "{letters:?}"
+        );
+    }
     // A record of a role that the scope never read has no mark: found as another, if found.
     let scope = IdScope::new();
     assert_eq!(scope.collision(&ids("lcl|kco1"), "query"), Collision::None);

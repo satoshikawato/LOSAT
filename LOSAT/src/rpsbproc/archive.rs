@@ -178,8 +178,9 @@ pub(crate) struct Query {
     pub(crate) length: Option<u32>,
     /// `inst.seq-data`: its variant and its letters (or bytes).
     pub(crate) seq_data: Option<(&'static str, Vec<u8>)>,
-    /// The `seq-data` of the literals of `inst.ext delta`, in order (literals without data or
-    /// with `gap` data and `loc` items are left out, as `Get1LetterSeqData` skips them).
+    /// The `seq-data` of the literals of `inst.ext delta`, in order, `gap` data too (which
+    /// `query::one_letter_residues` skips, as `Get1LetterSeqData` does); literals without data
+    /// and `loc` items give no residues and are left out.
     pub(crate) delta_literals: Vec<(&'static str, Vec<u8>)>,
     /// A `NULL` `Seq-id` element in `Bioseq.id` (NCBI dereferences every one with a stack trace).
     pub(crate) null_element: Option<&'static str>,
@@ -1958,10 +1959,10 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:303-324
-    // `Get1LetterSeqData` reads the literals' data of a `delta` (`query::fill_sequence`); the
-    // other variants and the `loc` items give no residues and are read as values, and a
-    // literal of `gap` data is skipped (`SeqDataTo1LtrSeq` gives it no letters and -1, which
-    // `Get1LetterSeqData` does not append). The `length` of a literal is `TSeqPos` (unsigned,
+    // `Get1LetterSeqData` reads the literals' data of a `delta` (`query::one_letter_residues`,
+    // which skips a literal of `gap` data: `SeqDataTo1LtrSeq` gives it no letters and -1, which
+    // `Get1LetterSeqData` does not append); the other variants and the `loc` items give no
+    // residues and are read as values. The `length` of a literal is `TSeqPos` (unsigned,
     // seq.def:13-14).
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:151,193-194
     fn seq_ext(&mut self, at: &Frame<'_>, query: &mut Query) -> Result<()> {
@@ -1993,7 +1994,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     _ => {
                         let at = members.at();
                         if let Some(data) = self.pointer(named::SEQ_DATA, at, |s| s.seq_data(at))? {
-                            if data.0 != "gap" && !query.delta_null {
+                            if !query.delta_null {
                                 query.delta_literals.push(data);
                             }
                         }

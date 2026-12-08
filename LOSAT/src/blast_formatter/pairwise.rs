@@ -1192,8 +1192,10 @@ pub(super) fn print_object(
         };
         let ended = end.is_some();
         let hits = runs.len();
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
         // The hits of the subjects that a sequence holds: a subject that none holds
-        // (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows.
+        // (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored
+        // display mixes only the Seq-aligns whose subject a sequence holds), so it is not counted.
         let held = |source: u32| {
             !matches!(
                 subjects.sources.get(source as usize),
@@ -1206,8 +1208,7 @@ pub(super) fn print_object(
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits {
             catch_up_tables!(runs.len());
-            let apart_in_rows =
-                view != PairwiseView::Pairwise && anchored_bioseq_in_hits(&runs, &run_ids, held);
+            let apart_in_rows = view != PairwiseView::Pairwise;
             refuse_bioseq_in_hits(apart_in_rows, sort)?;
         } else if sort.sorts()
             && bioseq_in_hits(&runs)
@@ -2484,46 +2485,21 @@ fn bioseq_in_hits(hit_sources: &[u32]) -> bool {
     sources.windows(2).any(|pair| pair[0] == pair[1])
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
-/// Whether one Bioseq is the subject of several of a query's hits among the Seq-aligns that NCBI's
-/// query-anchored display mixes (`CAlnMix`), which takes only those whose subject a sequence
-/// holds (`held`, of the hits' sources `hit_sources`, with the Seq-id of each hit's first
-/// Seq-align `hit_ids`, `PlannedQuery::run_ids`): there a hit whose id matches that of the held
-/// hit before it, past the hits of subjects that no sequence holds, continues that hit (NCBI
-/// BLAST+ 2.17.0 on the hits AB000013, `lcl|nowhere`, AB000013 of a database, and S1,
-/// `lcl|nowhere`, S1 of a `-subject` Bioseq, shows the rows that LOSAT shows at -outfmt 1 to 4;
-/// review 15 B1 of line DBID ad-DBID-94).
-fn anchored_bioseq_in_hits(
-    hit_sources: &[u32],
-    hit_ids: &[&ParsedSeqId],
-    held: impl Fn(u32) -> bool,
-) -> bool {
-    let mut mixed: Vec<u32> = Vec::with_capacity(hit_sources.len());
-    let mut previous: Option<&ParsedSeqId> = None;
-    for (&source, &id) in hit_sources.iter().zip(hit_ids) {
-        if !held(source) {
-            continue;
-        }
-        if !matches!(previous, Some(before) if compare(before, id) == Sic::Yes) {
-            mixed.push(source);
-        }
-        previous = Some(id);
-    }
-    bioseq_in_hits(&mixed)
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:160-180
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
-/// Refuses the reports in which a query's hits of one Bioseq (ids of it that do not match,
-/// `PlannedQuery::hits_by_runs`) do not stay the hits that LOSAT shows: the query-anchored
-/// formats where those hits stay apart among the Seq-aligns that NCBI's `CAlnMix` takes
-/// (`apart_in_rows`, `anchored_bioseq_in_hits`), whose rows it makes per Bioseq
-/// (`x_IdentifyAlnMixSeq`: the rows of both hits together, before the hits between them; LOSAT's
-/// rows are per hit), and the sorts (`-sorthits`, `-sorthsps` 1 to 4, `ReportSort::sorts`),
-/// after which NCBI's description table and alignments join the Seq-aligns that follow each
-/// other where their ids match, which can make those hits one (NCBI BLAST+ 2.17.0 on an archive
-/// of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with `-sorthits 4`;
-/// review 3 S1 of line DBID s7wk-a11). The pairwise format unsorted shows each hit as NCBI does.
+/// Refuses the reports in which a query's hits of one Bioseq (ids of it that do not match, or
+/// other hits between them; `PlannedQuery::hits_by_runs`) do not stay the hits that LOSAT shows:
+/// the query-anchored formats (`apart_in_rows`, -outfmt 1 to 4), whose rows NCBI's `CAlnMix`
+/// makes per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits, whose first
+/// row takes the segment that its sort by length places first; LOSAT's rows are per hit, in the
+/// hits' order: NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`, AB000013 of a
+/// database, whose second AB000013 segment is the longer, shows it first; review 16 B1 of line
+/// DBID ad-DBID-96), and the sorts (`-sorthits`, `-sorthsps` 1 to 4, `ReportSort::sorts`), after
+/// which NCBI's description table and alignments join the Seq-aligns that follow each other where
+/// their ids match, which can make those hits one (NCBI BLAST+ 2.17.0 on an archive of the ids
+/// `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with `-sorthits 4`; review 3 S1 of
+/// line DBID s7wk-a11). The pairwise format unsorted shows each hit as NCBI does.
 fn refuse_bioseq_in_hits(
     apart_in_rows: bool,
     sort: crate::report::hit_sort::ReportSort,

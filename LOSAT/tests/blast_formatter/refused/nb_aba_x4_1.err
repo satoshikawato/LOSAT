@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a query with two hits of one subject Bioseq (ids of it that do not match), whose query-anchored rows NCBI BLAST+ makes per Bioseq are not supported by LOSAT's BLAST_FORMATTER

@@ -348,41 +348,6 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     assert!(refuse_bioseq_in_hits(false, sorted).is_err());
 }
 
-#[test]
-fn anchored_rows_leave_out_the_hits_of_subjects_that_no_sequence_holds() {
-    use crate::seqid::model::ObjectId;
-    let local = |name: &[u8]| ParsedSeqId::Local(ObjectId::Str(name.to_vec()));
-    let (held_a, other, nowhere) = (local(b"AB000013"), local(b"AB000011"), local(b"nowhere"));
-    // Sources 0 and 1 are held, 2 is not (`SubjectSource::NoBioseq`).
-    let held = |source: u32| source != 2;
-    // AB000013, nowhere, AB000013: one hit of CAlnMix's Seq-aligns, as LOSAT's rows.
-    assert!(!anchored_bioseq_in_hits(
-        &[1, 0, 2, 0],
-        &[&other, &held_a, &nowhere, &held_a],
-        held
-    ));
-    // A held hit between them keeps them apart.
-    assert!(anchored_bioseq_in_hits(
-        &[0, 1, 0],
-        &[&held_a, &other, &held_a],
-        held
-    ));
-    // Ids of one Bioseq that do not match stay two hits, next to each other or not.
-    let renamed = local(b"AB000013.1");
-    assert!(anchored_bioseq_in_hits(&[0, 0], &[&held_a, &renamed], held));
-    assert!(anchored_bioseq_in_hits(
-        &[0, 2, 0],
-        &[&held_a, &nowhere, &renamed],
-        held
-    ));
-    // The hits of a subject that no sequence holds make no rows.
-    assert!(!anchored_bioseq_in_hits(
-        &[2, 0, 2],
-        &[&nowhere, &held_a, &nowhere],
-        held
-    ));
-}
-
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {
     use crate::seqid::{model::ObjectId, BlastDefline, DeflineSet};
     let set = DeflineSet {

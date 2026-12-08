@@ -1271,6 +1271,28 @@ const REFUSED_ROWS: [RefusedRow; 159] = [
         ncbi_err: "",
         losat_err: "two hits of one subject that no sequence holds",
     },
+    // A held subject (AB000013) in two hits of a query with only a hit of a subject that no
+    // sequence holds (`nowhere`) between them, at -outfmt 1: NCBI's `CAlnMix` makes one sequence
+    // of both hits, whose first row takes the segment that its sort by length puts first, where
+    // LOSAT's rows are per hit. In nb_aba_x4_1 the later hit's segment is the longer (NCBI shows
+    // its row first; LOSAT's rows differed); in nb_aba_dbctl_1 the two are of one length, where
+    // they agree, refused all the same (line DBID #1936 fix 16, review 16 B1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_dbctl_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_x4_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
     RefusedRow {

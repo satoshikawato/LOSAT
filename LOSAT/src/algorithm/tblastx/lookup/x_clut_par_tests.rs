@@ -156,6 +156,188 @@ fn helpers_join_a_gangs_last_pass_while_it_is_open() {
     }
 }
 
+// No NCBI counterpart: line RG-X 85 (a block's Pass 1 in one gang: batch 0's pass runs the
+// contexts' Karlin blocks, `x_pass1_close_block`). A gang pass with extra tasks
+// (`XGang::pass_with`) runs every extra task and every item exactly once, in each of the gang's
+// passes, the results in item order, at any thread count; on one thread it runs the extra tasks
+// before any item, as a one-latch pass does (`x_one_latch_pass`), so that a short task taken last
+// never forms the pass's tail.
+#[test]
+fn gang_passes_run_each_extra_task_and_item_once_extras_first() {
+    /// Extra tasks that count their runs and log them, `(true, index)`, beside the items'
+    /// `(false, index)`.
+    struct Logged<'a>(Counted, &'a Mutex<Vec<(bool, usize)>>);
+    impl XExtraTasks for Logged<'_> {
+        fn count(&self) -> usize {
+            self.0.count()
+        }
+
+        fn run(&self, index: usize) {
+            self.0.run(index);
+            self.1.lock().unwrap().push((true, index));
+        }
+    }
+    let in_order = |items: usize, extras: usize| -> Vec<(bool, usize)> {
+        (0..extras)
+            .map(|index| (true, index))
+            .chain((0..items).map(|index| (false, index)))
+            .collect()
+    };
+    for threads in [1usize, 2, 3, 8] {
+        for (items, extras) in [(0usize, 3usize), (1, 1), (5, 3), (200, 17)] {
+            let what = format!("threads {threads}, items {items}, extras {extras}");
+            let logs = [Mutex::new(Vec::new()), Mutex::new(Vec::new())];
+            let extra = [
+                Logged(Counted::new(extras), &logs[0]),
+                Logged(Counted::new(extras + 1), &logs[1]),
+            ];
+            let made = in_pool(threads, || {
+                x_with_gang(threads, |gang| {
+                    (0..2)
+                        .map(|pass| {
+                            gang.pass_with(
+                                items + pass,
+                                pass == 1,
+                                Some(&extra[pass]),
+                                || 0usize,
+                                |taken, index| {
+                                    *taken += 1;
+                                    logs[pass].lock().unwrap().push((false, index));
+                                    index * 3 + pass
+                                },
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+            });
+            for (pass, made) in made.iter().enumerate() {
+                let what = format!("{what}, pass {pass}");
+                assert_eq!(
+                    *made,
+                    (0..items + pass)
+                        .map(|index| index * 3 + pass)
+                        .collect::<Vec<_>>(),
+                    "{what}"
+                );
+                extra[pass].0.assert_each_ran(1, &what);
+                let mut log = logs[pass].lock().unwrap().clone();
+                if threads == 1 {
+                    assert_eq!(log, in_order(items + pass, extras + pass), "{what}: order");
+                }
+                log.sort_unstable();
+                let mut want = in_order(items + pass, extras + pass);
+                want.sort_unstable();
+                assert_eq!(log, want, "{what}: each once");
+            }
+        }
+    }
+    // A one-latch pass on one thread: the extra tasks first too.
+    let log = Mutex::new(Vec::new());
+    let made = in_pool(1, || {
+        x_one_latch_pass(
+            1,
+            5,
+            3,
+            || (),
+            |_, index| {
+                log.lock().unwrap().push((false, index));
+                index
+            },
+            |index| log.lock().unwrap().push((true, index)),
+        )
+    });
+    assert_eq!(made, (0..5).collect::<Vec<_>>());
+    assert_eq!(log.into_inner().unwrap(), in_order(5, 3), "one-latch order");
+}
+
+// No NCBI counterpart: line RG item X 3a (hs 16 t). A gang's helper that joins its first pass
+// stays for each later pass; one that joins a later pass first (its thread was busy, as a thread
+// that takes a helper's task inside another job's wait is) serves that pass only and leaves
+// (`XGang::serve`), so that such a thread is held one pass at most. On a pool of 2 threads, the
+// caller's first item of a pass waits for an item made by the other thread: with the other thread
+// free from the start its helper makes items of all three passes; with it held by a job until the
+// first pass has ended, the helper makes items of the second pass and, in 2 s, none of the third.
+#[test]
+fn a_late_gang_helper_serves_one_pass_and_an_early_one_stays() {
+    // Whether `done` holds before `limit` has passed (yielding meanwhile).
+    fn holds_within(limit: std::time::Duration, done: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            if done() {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::yield_now();
+        }
+    }
+    let (long, short) = (
+        std::time::Duration::from_secs(30),
+        std::time::Duration::from_secs(2),
+    );
+    for late in [false, true] {
+        let others: [AtomicUsize; 3] = Default::default();
+        let (held, release) = (AtomicBool::new(false), AtomicBool::new(false));
+        let seen = in_pool(2, || {
+            let caller = std::thread::current().id();
+            rayon::scope(|scope| {
+                if late {
+                    // Holds the other thread (this one runs no job while it waits here).
+                    scope.spawn(|_| {
+                        held.store(true, Ordering::Release);
+                        let _ = holds_within(long, || release.load(Ordering::Acquire));
+                    });
+                    assert!(
+                        holds_within(long, || held.load(Ordering::Acquire)),
+                        "the other thread takes the job"
+                    );
+                }
+                let seen = x_with_gang(2, |gang| {
+                    (0..3)
+                        .map(|pass| {
+                            if late && pass == 1 {
+                                release.store(true, Ordering::Release);
+                            }
+                            // The pass the helper is expected in: none but its first late.
+                            let joins = !late || pass == 1;
+                            let made = gang.pass(
+                                16,
+                                pass == 2,
+                                || true,
+                                |first, index| {
+                                    if std::thread::current().id() != caller {
+                                        others[pass].fetch_add(1, Ordering::AcqRel);
+                                    } else if std::mem::take(first) && (pass > 0 || !late) {
+                                        let limit = if joins { long } else { short };
+                                        let _ = holds_within(limit, || {
+                                            others[pass].load(Ordering::Acquire) > 0
+                                        });
+                                    }
+                                    index
+                                },
+                            );
+                            assert_eq!(made, (0..16).collect::<Vec<_>>());
+                            others[pass].load(Ordering::Acquire) > 0
+                        })
+                        .collect::<Vec<_>>()
+                });
+                release.store(true, Ordering::Release);
+                seen
+            })
+        });
+        let want = if late {
+            [false, true, false]
+        } else {
+            [true, true, true]
+        };
+        assert_eq!(
+            seen, want,
+            "late {late}: the passes with an item made by the helper"
+        );
+    }
+}
+
 fn in_pool<R: Send>(threads: usize, work: impl FnOnce() -> R + Send) -> R {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)

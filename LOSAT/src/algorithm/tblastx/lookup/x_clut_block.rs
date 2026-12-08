@@ -1599,7 +1599,13 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
         "one-wave hits: no room for the partition"
     );
     let (filled, firsts) = {
-        // One-latch passes, as in `x_pass1_close_block`.
+        // Phase 2 runs one-latch passes, not a gang (line RG item X 3a, hs 16 t). It runs beside
+        // the search of the block before, whose jobs wait in rayon scopes (a subject run, a redo);
+        // a thread waiting there may take a helper's task of this build. A gang keeps the helpers
+        // of its first pass until it closes (`XGang`), so such a thread held the search's frames
+        // (its POST) across every pass of Phase 2; a one-latch pass's helpers leave once its items
+        // run out, so it is held one pass at most. Pass 1 keeps its gang (`x_pass1_close_block`),
+        // where a helper that joins after the first pass serves one pass (`XGang::serve`).
         let passes = XBucketPasses::latched(parts, None);
         let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
             res.workers,
@@ -1947,7 +1953,8 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
         Ok(())
     };
 
-    // One-latch passes, as in `x_pass1_close_block`.
+    // One-latch passes, not a gang, as in `x_finish_block_one_wave`: a thread that takes a helper's
+    // task inside a wait of the search beside this build is held one pass at most.
     let waved = run_waves(XBucketPasses::latched(parts, None));
     drop(record_pool);
     drop(fill_pool);
@@ -2374,7 +2381,7 @@ pub(crate) fn x_bp_compressed_block_finish(
         return Some(Err(NativeError::out_of_memory()));
     };
     // A waved build writes its hits over several partitions, the earlier ones keeping the records
-    // they read (`pop_back_with::<true>`): its partitions keep no account and return every page
+    // they read (`x_read_record_end::<_, true>`): its partitions keep no account and return every page
     // they read, as do builds with no lend (their debt is every hits page).
     let hits_debt = XHitsDebt::new(debt);
     let fill = XRecordFill {

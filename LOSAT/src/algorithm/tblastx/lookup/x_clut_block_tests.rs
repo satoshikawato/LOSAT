@@ -785,6 +785,131 @@ fn wave0_words<S: CompressedScores>(
         .collect()
 }
 
+// No NCBI counterpart: seven batches of one segment each over NCBIstdaa without S (17) and T (18),
+// whose word-size-6 Wave-0 words (BLOSUM62, threshold 1600) are few beside all waves' words
+// (`waved_cut_counts_all_waves_where_wave0_records_fit`).
+fn no_s_t_batches() -> (Vec<u8>, Vec<Vec<(i32, i32)>>) {
+    const NO_S_T: [u8; 18] = [
+        1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22,
+    ];
+    let mut rng = XorShift(0x7c7c_3456_2f2f_9999);
+    let mut query = vec![0u8];
+    let mut locs = Vec::new();
+    let mut batch_ends = Vec::new();
+    for len in [130usize, 120, 150, 140, 110, 160, 125] {
+        let start = query.len() as i32;
+        for _ in 0..len {
+            query.push(NO_S_T[rng.below(NO_S_T.len())]);
+        }
+        locs.push((start, (query.len() - 1) as i32));
+        query.push(0u8);
+        batch_ends.push(query.len() as i32);
+    }
+    let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+    (query, batch_locs)
+}
+
+// No NCBI counterpart: line RG-X 85 (a block's Pass 1 in one gang, batch 0's pass with the
+// contexts' Karlin blocks; Phase 2 in one-latch passes). Block builds in 2, 3 and 4 parts on a pool
+// of 4 threads give the blocks, the running largest batch and the tables that one part gives (each
+// table also that of a fresh build of its batches, `build_blocks_in_parts`), Pass 1's batch 0 and
+// batch loop and Phase 2 alike, at word size 5 (Phase 2 in one wave) and 6 (in waves); each
+// block's extra tasks run once where no record is carried in (batch 0's pass takes them), at most
+// once where one is, and never in one part (the build's caller runs them).
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn block_builds_in_parts_give_the_one_part_tables_and_run_each_extra_once() {
+    let mut inputs = Vec::new();
+    for (name, matrix, threshold, batch_lens, seed) in [
+        (
+            "word5-b62",
+            ScoringMatrix::Blosum62,
+            1500i32,
+            &[0usize, 120, 140, 0, 160, 110, 150, 90, 130][..],
+            0x1234_5678_9abc_def0u64,
+        ),
+        (
+            "word5-b45",
+            ScoringMatrix::Blosum45,
+            1400i32,
+            &[110usize, 130, 100, 120, 0, 140, 115][..],
+            0x2345_6789_abcd_ef01u64,
+        ),
+    ] {
+        let (query, locs, batch_ends) = make_query_and_batches(seed, batch_lens);
+        let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+        let total: usize = batch_words(matrix, 5, threshold, &query, &batch_locs)
+            .iter()
+            .sum();
+        inputs.push((
+            name,
+            5usize,
+            matrix,
+            threshold,
+            query,
+            batch_locs,
+            (total / 4).max(1),
+        ));
+    }
+    let (query, batch_locs) = no_s_t_batches();
+    let wave0: usize = wave0_words(ScoringMatrix::Blosum62, 6, 1600, &query, &batch_locs)
+        .iter()
+        .sum();
+    inputs.push((
+        "word6-noST",
+        6,
+        ScoringMatrix::Blosum62,
+        1600,
+        query,
+        batch_locs,
+        wave0.max(1),
+    ));
+    for (name, word_size, matrix, threshold, query, batch_locs, k_most) in &inputs {
+        let build = |parts: usize| {
+            build_blocks_in_parts(
+                name,
+                *matrix,
+                *word_size,
+                *threshold,
+                query,
+                batch_locs,
+                Some(*k_most),
+                4,
+                parts,
+                5,
+            )
+        };
+        let one = build(1);
+        assert!(one.len() >= 2, "{name}: {} blocks", one.len());
+        for parts in [2, 3, 4] {
+            let got = build(parts);
+            assert_eq!(got.len(), one.len(), "{name}, {parts} parts: blocks");
+            for (block, (got, one)) in got.iter().zip(&one).enumerate() {
+                let what = format!("{name}, {parts} parts vs 1, block {block}");
+                assert_eq!((&got.0, got.1), (&one.0, one.1), "{what}: batches, largest");
+                flat_table_eq(&got.2, &one.2, &what);
+            }
+        }
+    }
+}
+
+// No NCBI counterpart: extra tasks that count how often each one ran (a block's Karlin blocks,
+// `XRecordFill::extra`).
+struct XCountedTasks(Vec<AtomicUsize>);
+
+impl XExtraTasks for XCountedTasks {
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn run(&self, index: usize) {
+        self.0[index].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 // No NCBI counterpart: builds the blocks of `batch_locs` one after another as the search does
 // (`x_buckets_block_with`), checking each against a fresh build of its batches. Returns each
 // block's batch range, the running largest batch after it, and its table.
@@ -799,16 +924,41 @@ fn build_blocks(
     k_most: Option<usize>,
     threads: usize,
 ) -> Vec<(std::ops::Range<usize>, usize, XFlatCompressedLookup)> {
+    build_blocks_in_parts(
+        name, matrix, word_size, threshold, query, batch_locs, k_most, threads, threads, 0,
+    )
+}
+
+// No NCBI counterpart: `build_blocks` on a pool of `threads` in `parts` parts, each block with
+// `extras` extra tasks (`XRecordFill::extra`), checking that each block's extra tasks ran once
+// where no record was carried in (at more than one part), at most once where one was, never at one
+// part.
+#[allow(clippy::too_many_arguments)]
+fn build_blocks_in_parts(
+    name: &str,
+    matrix: ScoringMatrix,
+    word_size: usize,
+    threshold: i32,
+    query: &[u8],
+    batch_locs: &[Vec<(i32, i32)>],
+    k_most: Option<usize>,
+    threads: usize,
+    parts: usize,
+    extras: usize,
+) -> Vec<(std::ops::Range<usize>, usize, XFlatCompressedLookup)> {
     let mut out = Vec::new();
     let mut next_batch = 0usize;
     let mut max_batch = 0usize;
     let mut carry: Option<XBlockCarry<16>> = None;
     crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
         while next_batch < batch_locs.len() {
+            let tasks = XCountedTasks((0..extras).map(|_| AtomicUsize::new(0)).collect());
             let fill = XRecordFill {
-                parts: threads,
+                parts,
+                extra: (extras > 0).then_some(&tasks as &dyn XExtraTasks),
                 ..XRecordFill::default()
             };
+            let carried_in = carry.is_some();
             let (built, accepted, next_max, next_carry) = pool
                 .install(|| {
                     x_buckets_block_with::<_, 16, 8>(
@@ -828,6 +978,20 @@ fn build_blocks(
             let XFlatBuild::Table(table) = built else {
                 panic!("{name}: unexpected TooLarge");
             };
+            for (index, runs) in tasks.0.iter().enumerate() {
+                let runs = runs.load(Ordering::Relaxed);
+                let want = if parts <= 1 {
+                    0..=0
+                } else if carried_in {
+                    0..=1
+                } else {
+                    1..=1
+                };
+                assert!(
+                    want.contains(&runs),
+                    "{name} parts={parts} batch {next_batch}: extra task {index} ran {runs} times"
+                );
+            }
             let range = next_batch..next_batch + accepted;
             let slice_locs: Vec<(i32, i32)> = batch_locs[range.clone()]
                 .iter()
@@ -848,7 +1012,7 @@ fn build_blocks(
             flat_table_eq(
                 &table,
                 &fresh,
-                &format!("{name} t={threads} block={range:?}"),
+                &format!("{name} t={threads} parts={parts} block={range:?}"),
             );
             next_batch += accepted;
             max_batch = next_max;
@@ -884,26 +1048,9 @@ fn running_max_batch(counts: &[usize], want: &[std::ops::Range<usize>]) -> Vec<u
     ignore = "needs threads: a build without the parallel feature has none"
 )]
 fn waved_cut_counts_all_waves_where_wave0_records_fit() {
-    // NCBIstdaa without S (17) and T (18).
-    const NO_S_T: [u8; 18] = [
-        1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22,
-    ];
     let (name, word_size, matrix, threshold) =
         ("word6-noST", 6usize, ScoringMatrix::Blosum62, 1600);
-    let mut rng = XorShift(0x7c7c_3456_2f2f_9999);
-    let mut query = vec![0u8];
-    let mut locs = Vec::new();
-    let mut batch_ends = Vec::new();
-    for len in [130usize, 120, 150, 140, 110, 160, 125] {
-        let start = query.len() as i32;
-        for _ in 0..len {
-            query.push(NO_S_T[rng.below(NO_S_T.len())]);
-        }
-        locs.push((start, (query.len() - 1) as i32));
-        query.push(0u8);
-        batch_ends.push(query.len() as i32);
-    }
-    let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+    let (query, batch_locs) = no_s_t_batches();
     let wave0 = wave0_words(matrix, word_size, threshold, &query, &batch_locs);
     let all = batch_words(matrix, word_size, threshold, &query, &batch_locs);
     let k_most: usize = wave0.iter().sum::<usize>().max(1);

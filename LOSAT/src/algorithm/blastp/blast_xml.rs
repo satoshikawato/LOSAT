@@ -22,6 +22,7 @@ use super::held_report::{
     HeldSearch, HeldSearchHit, KeptHsps, KeptRecords, MadeKey, MadeRecord,
 };
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::subjects::{HitNames, SubjectNames};
 use crate::report::blast_xml::writer::HspSink;
@@ -805,7 +806,7 @@ impl MadeRecords<'_> {
         q_idx: usize,
         s_idx: usize,
         dropped: Option<&crate::report::query_bioseq::DroppedQuery>,
-    ) -> Result<(&HitNames, i32)> {
+    ) -> Result<(&HitNames, SubjectPos)> {
         self.names
             .held((!self.query_dropped).then_some(q_idx), dropped, s_idx)
     }
@@ -1389,8 +1390,8 @@ pub(crate) fn write_hsp(
         evalue: seqalign_evalue_read(hsp.e_value),
         query_from: hsp.q_start as i32,
         query_to: q_end as i32,
-        hit_from: hsp.s_start as i32,
-        hit_to: s_end as i32,
+        hit_from: hsp.s_start as i64,
+        hit_to: s_end as i64,
         query_frame: 0,
         hit_frame: 0,
         framed: [false, false],

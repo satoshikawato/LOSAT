@@ -289,9 +289,10 @@ fn the_root_type_name_is_checked() {
 }
 
 // `Seq-inst.ext`: the literals of a `delta` with their `seq-data` (review oracle R5:
-// `mfirst_delta.asn`, two NCBIeaa literals); a `loc` item, a literal without data or with `gap`
-// data and the other `Seq-ext` variants give none; a literal without its `length` ends the
-// input as NCBI's typed reader does.
+// `mfirst_delta.asn`, two NCBIeaa literals), `gap` data too (the query skips it:
+// `a_gap_literal_reaches_the_query`); a `loc` item, a literal without data and the other
+// `Seq-ext` variants give none; a literal without its `length` ends the input as NCBI's typed
+// reader does.
 #[test]
 fn delta_literals_are_read() {
     let delta: &[u8] = include_bytes!("../../tests/fixtures/rpsbproc/arch/mfirst_delta.asn");
@@ -325,7 +326,7 @@ fn delta_literals_are_read() {
     );
     assert_eq!(
         literals(edited.as_bytes()),
-        [("ncbieaa", 100), ("ncbieaa", 85)]
+        [("gap", 0), ("ncbieaa", 100), ("ncbieaa", 85)]
     );
     let start = text.find("ext delta {").unwrap();
     let end = text[start..].find("\n              }\n").unwrap() + start;
@@ -337,6 +338,52 @@ fn delta_literals_are_read() {
     assert!(literals(seg.as_bytes()).is_empty());
     let no_length = text.replacen("                  length 100,\n", "", 1);
     assert!(read_all(no_length.as_bytes()).is_empty());
+}
+
+// A literal of `gap` data reaches the query, which skips it as `Get1LetterSeqData` does
+// (biodata_core.cpp:199-253, cited at `query::one_letter_residues`): it gives no letters and
+// does not set the kind of the literals whose letters are kept (`litType`), so the first
+// literal with letters after it sets the kind: an IUPACna literal there keeps its letters and
+// the NCBIeaa literals, of the other kind, add none; with the gap alone before them, the
+// NCBIeaa literals keep all their letters.
+#[test]
+fn a_gap_literal_reaches_the_query() {
+    use crate::rpsbproc::data::CddData;
+    use crate::rpsbproc::query::process_blast_results;
+    let delta: &[u8] = include_bytes!("../../tests/fixtures/rpsbproc/arch/mfirst_delta.asn");
+    let text = String::from_utf8(delta.to_vec()).unwrap();
+    let first = "                literal {\n                  length 100,";
+    assert!(text.contains(first));
+    let gap = "                literal {\n                  length 5,\n                  seq-data gap {\n                    type unknown\n                  }\n                },\n";
+    let iupacna = "                literal {\n                  length 4,\n                  seq-data iupacna \"ACGT\"\n                },\n";
+    // The letters and length of the query with `literals` before its first NCBIeaa literal.
+    let query_of = |literals: &str| {
+        let edited = text.replacen(first, &format!("{literals}{first}"), 1);
+        let mut archives = read_all(edited.as_bytes());
+        assert_eq!(archives.len(), 1);
+        let RequestBody::QueueSearch(mut search) = archives.remove(0).unwrap().body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &mut search.queries else {
+            panic!("bioseq-set");
+        };
+        let SeqEntry::Seq(query) = &entries[0] else {
+            panic!("seq");
+        };
+        assert_eq!(query.delta_literals[0], ("gap", Vec::new()));
+        let queries = process_blast_results(entries, &[], &CddData::default()).unwrap();
+        assert_eq!(queries.len(), 1);
+        (queries[0].residues.clone(), queries[0].length)
+    };
+    assert_eq!(
+        query_of(&format!("{gap}{iupacna}")),
+        (b"ACGT".to_vec(), 185)
+    );
+    let ncbieaa = concat!(
+        "MNVIRTEIEDVLILEPRVFGDDRGFFYESFNQSAFEHILGYPVSFVQDNHSRSSKNVLRGLHFQRGEYAQDKLVRCTHGAVFDVAVDIRPNSVSFGKWVG",
+        "VLLSADNKQQLWIPKGFAHGFLVLSDIAEFQYKTTNYYHPESDCGICWNDERIAIDWPQTSGLILSPKDERLFTLDELIRLKLIA",
+    );
+    assert_eq!(query_of(gap), (ncbieaa.as_bytes().to_vec(), 185));
 }
 
 // The `Std-seg`s of an rpstblastn archive (seqalign.asn:236-241, seqloc.asn:79-107): ids,

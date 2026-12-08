@@ -84,7 +84,8 @@ pub(crate) struct DomQuery {
     /// `m_bIsNa`: `inst.mol` is not `aa`.
     pub(crate) is_na: bool,
     /// `m_strSeqData`: the residues (or bases) as one-letter codes (`Get1LetterSeqData`); empty
-    /// when the query has neither `seq-data` nor literals of `ext delta` with data.
+    /// when the query's `seq-data` is `gap`, or when it has no `seq-data` and no literal of
+    /// `ext delta` with letters.
     pub(crate) residues: Vec<u8>,
     pub(crate) aligns: Vec<DomAlign>,
     /// `m_dimSplitAligns`: the classification of the hits of each reading frame (index 0 only
@@ -232,16 +233,13 @@ fn null_reached(what: &str) -> ProcessError {
 // twice.
 fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), ProcessError> {
     // `SeqDataTo1LtrSeq` (biodata_core.cpp:149-197) converts the encodings with
-    // `CSeqportUtil::Convert`, which LOSAT ports for every encoding but `gap` data (refused,
-    // `one_letter`; NCBIpaa and NCBIpna throw NCBI's exception), for the `seq-data` and for each
-    // literal of `ext delta` (`Get1LetterSeqData` converts each, in order). The conversion comes
-    // first: its exception comes before those of the length, the title and the `DefLine`. `gap`
-    // data has no conversion and throws nothing (no letters, type -1), so NCBI goes on: LOSAT's
-    // refusal of it comes after every error that NCBI meets here.
-    let residues = match one_letter_residues(query) {
-        Err((_, UNCONVERTIBLE)) => return Err(ProcessError::Std(UNCONVERTIBLE.to_string())),
-        residues => residues,
-    };
+    // `CSeqportUtil::Convert` (`one_letter`; NCBIpaa and NCBIpna throw NCBI's exception), for the
+    // `seq-data` and for each literal of `ext delta` (`Get1LetterSeqData` converts each, in
+    // order). The conversion comes first: its exception comes before those of the length, the
+    // title and the `DefLine`. `gap` data has no conversion and throws nothing: it gives no
+    // letters, so a query whose `seq-data` is `gap` goes on as one without letters (its length is
+    // still `inst.length`).
+    let mut residues = one_letter_residues(query)?;
     if query.seq_data.is_none() && query.delta_null {
         return Err(ProcessError::Unsupported(
             "a query Bioseq without seq-data whose ext delta reaches a NULL Delta-seq (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
@@ -284,11 +282,6 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
             Some(DeflineError::NullSeqdesc) => return Err(null_reached(NULL_SEQDESC)),
         }
     }
-    let mut residues = residues.map_err(|(what, name)| {
-        ProcessError::Unsupported(format!(
-            "a query whose {what} is {name} is not supported by LOSAT's rpsbproc"
-        ))
-    })?;
     // `Get1LetterSeqData` cuts the letters to `inst.length` (`GetLength`).
     residues.truncate(length as usize);
     Ok((query_accession(query), title, length, residues))
@@ -298,9 +291,9 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
 /// nucleotide ones.
 type LetterType = u8;
 
-/// `SeqDataTo1LtrSeq`: the letters and their kind, or the name of an encoding that LOSAT does
-/// not convert. (`gap` data, type -1, is refused as a `seq-data`, as in PS16a: the reader does
-/// not check its grammar; the archive reader leaves the literals of `gap` data out.)
+/// `SeqDataTo1LtrSeq`: the letters and their kind; `None` for `gap` data, which has no
+/// conversion (its `default`: no letters, type -1); or NCBI's exception of an encoding that
+/// `CSeqportUtil` does not convert.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:149-197
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:367-374,651-658,777-784
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1504-1507
@@ -322,12 +315,14 @@ type LetterType = u8;
 // (`sm_BaseToIdx`, indexed as `unsigned char`) while its complement leaves it out.
 // NCBIpaa and NCBIpna have no conversion in `CSeqportUtil`: NCBI's `runtime_error`
 // (`UNCONVERTIBLE`).
-fn one_letter(data: (&'static str, Vec<u8>)) -> Result<(LetterType, Vec<u8>), &'static str> {
+fn one_letter(
+    data: (&'static str, Vec<u8>),
+) -> Result<Option<(LetterType, Vec<u8>)>, ProcessError> {
     const STDAA_TO_EAA: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
     const NA2: &[u8; 4] = b"ACGT";
     const NA4: &[u8; 16] = b"NACMGRSVTWYHKDBN";
     let (name, bytes) = data;
-    Ok(match name {
+    Ok(Some(match name {
         "ncbieaa" | "iupacaa" => (0, bytes),
         "ncbistdaa" | "ncbi8aa" => (
             0,
@@ -358,9 +353,10 @@ fn one_letter(data: (&'static str, Vec<u8>)) -> Result<(LetterType, Vec<u8>), &'
                 .map(|&b| if b < 16 { NA4[usize::from(b)] } else { 0xff })
                 .collect(),
         ),
-        "ncbipna" | "ncbipaa" => return Err(UNCONVERTIBLE),
-        _ => return Err(name),
-    })
+        "ncbipna" | "ncbipaa" => return Err(ProcessError::Std(UNCONVERTIBLE.to_string())),
+        // `gap`, the only other variant of `Seq-data`.
+        _ => return Ok(None),
+    }))
 }
 
 /// `CSeqportUtil`'s exception for an encoding without a conversion (NCBIpna, NCBIpaa): a
@@ -370,22 +366,25 @@ fn one_letter(data: (&'static str, Vec<u8>)) -> Result<(LetterType, Vec<u8>), &'
 // NCBI reference (598d8ae6): c++/src/objects/seq/seqport_util.cpp:1947-1959
 const UNCONVERTIBLE: &str = "Requested conversion not implemented";
 
-/// `Get1LetterSeqData` before its cut to `inst.length`: the `seq-data`, else the literals of
-/// `ext delta` of the kind of the first one with letters, one after another; or what to refuse
-/// (the place and the encoding).
+/// `Get1LetterSeqData` before its cut to `inst.length`: the letters of the `seq-data` (none for
+/// `gap` data), else those of the literals of `ext delta` of the kind of the first one with
+/// letters, one after another (`gap` data skipped); or NCBI's exception of the first encoding
+/// without a conversion.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:199-246
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:248-253
-fn one_letter_residues(query: &mut Query) -> Result<Vec<u8>, (&'static str, &'static str)> {
+// (A `seq-data` is converted whatever its kind, and `ext` is not read when it is set.)
+fn one_letter_residues(query: &mut Query) -> Result<Vec<u8>, ProcessError> {
     if let Some((name, bytes)) = &mut query.seq_data {
-        return Ok(one_letter((*name, std::mem::take(bytes)))
-            .map_err(|name| ("Seq-data", name))?
-            .1);
+        return Ok(one_letter((*name, std::mem::take(bytes)))?
+            .map(|(_, letters)| letters)
+            .unwrap_or_default());
     }
     let mut residues = Vec::new();
     let mut literal_type = None;
     for (name, bytes) in &mut query.delta_literals {
-        let (kind, letters) = one_letter((*name, std::mem::take(bytes)))
-            .map_err(|name| ("Seq-data of a delta literal", name))?;
+        let Some((kind, letters)) = one_letter((*name, std::mem::take(bytes)))? else {
+            continue;
+        };
         if *literal_type.get_or_insert(kind) == kind {
             residues.extend_from_slice(&letters);
         }

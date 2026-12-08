@@ -12,8 +12,9 @@ use crate::ncbi_exception::program_prefix;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
-    count_hsp, int_member, real_member, replaced_posts, report_part, string_member, BufferSizes,
-    DocumentPost, DocumentPosts, HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
+    count_hsp, int_member, real_member, replaced_posts, report_part, string_member,
+    subject_pos_member, BufferSizes, DocumentPost, DocumentPosts, HitSink, HitWrite, HspSink,
+    HspWrite, Scratch, StructuredXml,
 };
 use crate::report::serial::encoder::{Encoder, SerialError};
 use crate::report::serial::json::JsonEncoder;
@@ -692,7 +693,7 @@ impl<E: Xml2Encoder> HitWrite for Xml2Hits<'_, '_, E> {
         }
         enc.end_list();
         enc.end_member();
-        int_member(enc, "len", 2, hit.len);
+        subject_pos_member(enc, "len", 2, hit.len);
         enc.member("hsps", 3);
         enc.begin_list(false);
         {
@@ -811,8 +812,8 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
         if query_translated {
             int_member(enc, "query-frame", 12, hsp.query_frame);
         }
-        int_member(enc, "hit-from", 13, hsp.hit_from);
-        int_member(enc, "hit-to", 14, hsp.hit_to);
+        subject_pos_member(enc, "hit-from", 13, hsp.hit_from);
+        subject_pos_member(enc, "hit-to", 14, hsp.hit_to);
         if blastn {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:237-246
             let strand: &[u8] =

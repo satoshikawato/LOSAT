@@ -3209,6 +3209,15 @@ pub(super) fn print_object(
         crate::blastinput::app::Program::Blastp
     };
     let writer = TabularWriter::new(&spec, row_program, &version, matrix);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:915,1071-1085
+    // A Std-seg row's (`kTranslated`): TBLASTN's, whose minus-strand subject frame reads the
+    // subject's Bioseq handle (`GetFrame`), as for its look-ups (`lookups`).
+    let std_writer = TabularWriter::new(
+        &spec,
+        crate::blastinput::app::Program::Tblastn,
+        &version,
+        matrix,
+    );
     let database_text: &[u8] = match inputs.database {
         Some((name, _)) => name,
         None => b"User specified sequence set (Input: )",
@@ -3590,7 +3599,14 @@ pub(super) fn print_object(
             let (qcovs, qcovus) = plan.scores.get(n).copied().unwrap_or((-1, -1));
             let align = &plan.aligns[n];
             let query = checks.lookups.entry(&queries, q_idx);
-            let mut ctx = row_context(&spec, blastn, &codes, query, subjects.facts[s_idx]);
+            let mut ctx = row_context(
+                &spec,
+                blastn,
+                &codes,
+                query,
+                subjects.facts[s_idx],
+                &subjects.sources[s_idx],
+            );
             if let Some(length) = row.query_length {
                 ctx.query_length = i64::from(length);
             }
@@ -3599,7 +3615,8 @@ pub(super) fn print_object(
                 .map_err(read_stop)?;
             // The row's reads before its subject's (its scores, its query block) look nothing
             // of the database up, and the planning pass met none of their exceptions here.
-            let lookup = lookups[usize::from(align.variant() == "std")];
+            let std_row = align.variant() == "std";
+            let lookup = lookups[usize::from(std_row)];
             if !looked_up && planned.looks_up_subject(&spec, lookup) {
                 looked_up = true;
                 sink.lookup(&mut out)?;
@@ -3683,7 +3700,8 @@ pub(super) fn print_object(
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;
             // A row where NCBI has no result ends the run after the bytes before its stop
             // (`report::tabular::row_stop_end`).
-            if let Some(stop) = writer.row(
+            let row_writer = if std_row { &std_writer } else { &writer };
+            if let Some(stop) = row_writer.row(
                 &mut out,
                 &mut rows,
                 &shown_query,
@@ -4374,6 +4392,7 @@ impl<'p> PrePass<'p, '_, '_> {
             self.codes,
             query,
             subjects.facts[s_idx],
+            &subjects.sources[s_idx],
         );
         if let Some(length) = row.query_length {
             ctx.query_length = i64::from(length);
@@ -4535,14 +4554,15 @@ fn length_end(error: RenderError, key: BioseqKey, s_idx: usize) -> RowEnd {
     }
 }
 
-/// What the row of the query `query` and a subject of `facts` (`Subjects::facts`) reads besides
-/// its Seq-align (`RowContext`).
+/// What the row of the query `query` and a subject of `facts` (`Subjects::facts`) and of source
+/// `subject` reads besides its Seq-align (`RowContext`).
 fn row_context<'s>(
     spec: &'s TabularSpec,
     blastn: bool,
     codes: &'s GeneticCodes,
     query: &QueryEntry<'_>,
     (subject_nucleotide, subject_length): (bool, i64),
+    subject: &SubjectSource,
 ) -> RowContext<'s> {
     RowContext {
         spec,
@@ -4552,6 +4572,7 @@ fn row_context<'s>(
         nucleotide: [query.nucleotide, subject_nucleotide],
         codes,
         query_found: query.found(),
+        subject_found: !matches!(subject, SubjectSource::NoBioseq(_)),
     }
 }
 

@@ -52,6 +52,10 @@ pub(crate) struct RowContext<'s> {
     /// location of a local or SRA Seq-id that neither the database nor the subjects hold, whose
     /// query block catches (`RowPlan::leaves`).
     pub(crate) query_found: bool,
+    /// Whether NCBI's scope gives the subject's Bioseq for the row's subject id: not for a
+    /// subject that no Bioseq holds (an empty Bioseq handle), whose minus-strand frame NCBI
+    /// cannot read (`row_hsp`).
+    pub(crate) subject_found: bool,
 }
 
 /// Resolved display translation tables for a row's query (`[0]`) and subject (`[1]`), passed by
@@ -565,7 +569,14 @@ pub(crate) fn row_hsp<'r>(
             hsp.q_frame = frame(hsp.q_start - 1, ds.strands[0], ctx.query_length);
         }
         if spec.has_any(&[SubjectFrame, Frames]) {
-            hsp.s_frame = frame(hsp.s_start - 1, ds.strands[1], ctx.subject_length);
+            hsp.s_frame = match ds.strands[1] {
+                // `GetFrame` of a minus-strand row reads the length of the subject's Bioseq
+                // handle, where an empty one follows a null pointer: no frame, the minus
+                // strand's sign alone, at which the row stops (`TabularWriter::row`'s
+                // empty-handle stop).
+                Strand::Minus if !ctx.subject_found => -1,
+                strand => frame(hsp.s_start - 1, strand, ctx.subject_length),
+            };
         }
     } else if spec.has_any(&[SubjectFrame, Frames]) && hsp.s_start > hsp.s_end {
         hsp.s_frame = -1;

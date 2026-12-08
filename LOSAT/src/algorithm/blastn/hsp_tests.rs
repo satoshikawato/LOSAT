@@ -387,7 +387,8 @@ fn reads_letters_keeps_found_letters_only_for_sam_sequence_of_the_target() {
         assert!(sam("SQ SR").reads_letters(found_queries));
         assert!(BlastnOutputFormat::Xml.reads_letters(found_queries));
     }
-    // SAM's SEQ of the target is a found query's letters only where the database can hold one.
+    // SAM's SEQ of the target is a found query's letters only where the database or the
+    // `-subject` records read under `-parse_deflines` can hold one.
     assert!(!sam("SQ").reads_letters(false));
     assert!(sam("SQ").reads_letters(true));
 }

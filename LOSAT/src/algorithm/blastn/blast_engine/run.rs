@@ -7064,9 +7064,11 @@ fn search_cli(
         query_range: query_range.is_some(),
         hit_records: outputs.hits.is_some(),
         strategy: args.strategy.is_some(),
+        // A `-subject` record read under `-parse_deflines` can be found as a query too; its finds
+        // are resolved after the reading (`resolve_subject_finds`; line RG-XT item X7-6).
         found_queries: database
             .as_ref()
-            .is_some_and(database::BlastnDatabase::parsed_seqids),
+            .map_or(args.parse_deflines, database::BlastnDatabase::parsed_seqids),
     }
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;

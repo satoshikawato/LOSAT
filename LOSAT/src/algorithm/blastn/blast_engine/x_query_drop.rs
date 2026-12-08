@@ -32,8 +32,9 @@
 //! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
 //! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
 //! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
-//! (`Rule::found_queries`), whose SEQ of a subject that NCBI finds as a query is that query's
-//! letters, line RG item X7-2b) and no caller takes the hits' records
+//! or `-subject` records read under `-parse_deflines` (`Rule::found_queries`), whose SEQ of a
+//! subject that NCBI finds as a query is that query's letters, line RG item X7-2b and line RG-XT
+//! item X7-6) and no caller takes the hits' records
 //! (their query rows), without `-query_loc` (its input records keep their letters), and for the
 //! records read before the search only (not a streamed search, and not `run_local`, whose caller
 //! holds its records).
@@ -138,6 +139,9 @@ pub(super) struct Rule<'a> {
     /// RG item X7-2b: SAM's SEQ of the found query). A sequence with such an id in a volume whose
     /// first header has none finds no letters kept, and LOSAT refuses it there
     /// (`report::query_bioseq::compare_found`).
+    /// Or the run reads `-subject` records under `-parse_deflines`: NCBI's scope finds such a
+    /// record as a query of its id (line RG-XT item X7-6, `query_batch::SubjectFinds`), resolved
+    /// after the reading, so the option decides.
     pub found_queries: bool,
 }
 

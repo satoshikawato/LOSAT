@@ -1094,17 +1094,22 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
             })
         })
         .collect();
-    let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
     let of = |s: u32| {
-        let id = parsed[s as usize]
-            .as_ref()
-            .map_or(AlignId::Hidden, AlignId::Parsed);
+        let id = parsed[s as usize].as_ref().map(AlignId::Parsed)?;
         let starts = starts[s as usize];
-        (id, move || starts)
+        Some((move || id, move || starts))
     };
-    (0..ids.len() as u32)
-        .map(|s| group.continues(s, of))
-        .collect()
+    // `plain` tells a heading that starts once without `of`, or tells none: the same subjects
+    // follow.
+    let plain = |s: u32| ids[s as usize].is_some() && starts[s as usize] == HeadingStarts::Once;
+    let [told, untold] = [true, false].map(|tell| {
+        let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
+        (0..ids.len() as u32)
+            .map(|s| group.continues(s, |s| tell && plain(s), of))
+            .collect::<Vec<bool>>()
+    });
+    assert_eq!(told, untold);
+    told
 }
 
 // Review 1 of item 6h-D, H-1 (showalign.cpp:1971-1972): NCBI compares each Seq-align's own id
@@ -1138,6 +1143,24 @@ fn a_subject_follows_a_shown_alignment_of_a_matching_own_id() {
             &skips
         ),
         [false, false, true]
+    ); // Two subjects next to each other in the report's order never have matching Seq-aligns
+       // (they are one subject's hit): the second does not follow the first, where no HSP of the
+       // first is skipped (`QueryGroup::after_previous`).
+    assert_eq!(
+        continued(
+            &[Some("gb|AB000011.1|"), Some("gb|AB000011")],
+            &[Once; 2],
+            &skips
+        ),
+        [false, false]
+    );
+    assert_eq!(
+        continued(
+            &[Some("gb|AB000011.1|"), Some("gb|AB000011")],
+            &[Once; 2],
+            &[true, false]
+        ),
+        [false, false]
     );
 }
 

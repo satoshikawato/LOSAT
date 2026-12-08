@@ -66,7 +66,7 @@
 //! every row (the Web adapter; `algorithm::blastn::blast_engine::run`,
 //! `algorithm::tblastx::blast_engine::run_impl::rows_up_front`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, OnceLock};
 
@@ -108,6 +108,7 @@ pub(crate) fn pool<'p, 'q>(pool: &'p SearchPool<'q>) -> Option<&'p SearchPool<'q
 
 /// The subject Seq-id of a subject's alignments as NCBI's display compares it with the last shown
 /// alignment's (`previousId`, `QueryGroup::continues`).
+#[derive(Clone, Copy)]
 pub(crate) enum AlignId<'i> {
     /// NCBI shows none of the subject's alignments (its heading `HeadingStarts::Never`).
     Hidden,
@@ -157,8 +158,20 @@ pub(crate) struct QueryGroup<'h> {
     /// heading of the query.
     heading_ranks: std::sync::OnceLock<HashMap<u32, usize>>,
     /// The subjects whose alignments follow an alignment of their Seq-align id without a heading
-    /// (`continues`), made at the query's first alignment.
-    continued: std::sync::OnceLock<HashSet<u32>>,
+    /// (`continues`), in increasing order (none in most reports), made at the query's first
+    /// alignment.
+    continued: std::sync::OnceLock<Box<[u32]>>,
+    /// Whether no hit of the query is skipped before its heading
+    /// (`PairwiseHit::skips_pairwise_hsp`).
+    hsps_shown: bool,
+    /// Whether each subject's title is ASCII text (`titles_ascii`).
+    titles_ascii: bool,
+    /// Whether no subject's title is empty (`titles_filled`).
+    titles_filled: bool,
+    /// After a sort that moves the subjects (`sort`), a bit for each position whose subject came
+    /// right after the subject before it in the order of `new` (`after_previous`); `None`: each
+    /// position's does.
+    unmoved: Option<Box<[u64]>>,
 }
 
 impl<'h> QueryGroup<'h> {
@@ -176,8 +189,10 @@ impl<'h> QueryGroup<'h> {
         let mut subject_hits: HashMap<u32, Vec<&PairwiseHit>> = HashMap::new();
         let mut subject_hit_indices: HashMap<u32, Vec<HspIndex>> = HashMap::new();
         let mut subject_order: Vec<u32> = Vec::new();
+        let mut hsps_shown = true;
         let shown = shown_subjects(query_hits.iter().map(|(_, hit)| hit.hit.s_idx), joins);
         for (&(hsp_index, hit), shown) in query_hits.iter().zip(shown) {
+            hsps_shown &= !hit.skips_pairwise_hsp();
             if !subject_hits.contains_key(&shown) {
                 subject_order.push(shown);
             }
@@ -187,12 +202,15 @@ impl<'h> QueryGroup<'h> {
                 .or_default()
                 .push(hsp_index);
         }
+        let (mut titles_ascii, mut titles_filled) = (true, true);
         let subject_titles: HashMap<u32, Vec<u8>> = subject_order
             .iter()
             .map(|&s_idx| {
                 let title = subject_titles
                     .get(s_idx as usize)
                     .map_or(&b""[..], |title| title.as_ref());
+                titles_ascii &= title.is_ascii();
+                titles_filled &= !title.is_empty();
                 (s_idx, title.to_vec())
             })
             .collect();
@@ -203,6 +221,10 @@ impl<'h> QueryGroup<'h> {
             subject_titles,
             heading_ranks: std::sync::OnceLock::new(),
             continued: std::sync::OnceLock::new(),
+            hsps_shown,
+            titles_ascii,
+            titles_filled,
+            unmoved: None,
         })
     }
 
@@ -214,41 +236,82 @@ impl<'h> QueryGroup<'h> {
     /// that it skips before the heading `continue`s before it). Only such subjects lie between
     /// two hits of one id in the input order (`PlannedQuery::runs` of `blast_formatter`), else a
     /// sort puts two hits of one id next to each other.
-    /// `of(subject)`: the Seq-align id of the subject's alignments (`AlignId`, each subject's own:
-    /// `blast_formatter`'s runs of one sequence under two ids are two) and how many headings it
-    /// starts where it does not follow such an alignment (`HeadingStarts`), called only for a
-    /// subject that neither follows one nor has each HSP skipped. Of a subject that does not
-    /// follow one, no alignment is shown where its heading starts for each alignment (it throws
-    /// each time); of any subject, none where each of its HSPs is skipped before the heading
-    /// (`PairwiseHit::skips_pairwise_hsp`): `previousId` then stays. Made once, at the first call.
-    pub(crate) fn continues<'i, S: FnOnce() -> HeadingStarts>(
+    /// `of(subject)`: `None` for a subject none of whose alignments NCBI shows (`AlignId::Hidden`,
+    /// the heading `HeadingStarts::Never`), else the Seq-align id of the subject's alignments
+    /// (`AlignId`, each subject's own: `blast_formatter`'s runs of one sequence under two ids are
+    /// two) and how many headings it starts where it does not follow such an alignment
+    /// (`HeadingStarts`), each made only where asked. Of a subject that does not follow one, no
+    /// alignment is shown where its heading starts for each alignment (it throws each time); of
+    /// any subject, none where each of its HSPs is skipped before the heading
+    /// (`PairwiseHit::skips_pairwise_hsp`): `previousId` then stays. `plain(subject)`: whether
+    /// the subject's heading certainly starts once (`HeadingStarts::Once`), told without `of`.
+    /// A subject right after a shown one in the order of `new` does not follow it where no HSP
+    /// is skipped (`after_previous`), so the ids are compared only past a subject not shown or
+    /// across a sort. Made once, at the first call.
+    pub(crate) fn continues<'i, I, S>(
         &self,
         s_idx: u32,
-        of: impl Fn(u32) -> (AlignId<'i>, S),
-    ) -> bool {
+        plain: impl Fn(u32) -> bool,
+        of: impl Fn(u32) -> Option<(I, S)>,
+    ) -> bool
+    where
+        I: FnOnce() -> AlignId<'i>,
+        S: FnOnce() -> HeadingStarts,
+    {
         let continued = self.continued.get_or_init(|| {
-            let mut continued = HashSet::new();
-            let mut previous = AlignId::Unknown;
-            for &subject in &self.subject_order {
-                let (id, starts) = of(subject);
-                if matches!(id, AlignId::Hidden) {
+            let mut continued = Vec::new();
+            // The position, subject and (once compared) Seq-align id of the last shown subject.
+            let mut last: Option<(usize, u32, Option<AlignId<'i>>)> = None;
+            for (at, &subject) in self.subject_order.iter().enumerate() {
+                let after_last = self.hsps_shown
+                    && matches!(last, Some((before, ..)) if before + 1 == at)
+                    && self.after_previous(at);
+                if after_last && plain(subject) {
+                    last = Some((at, subject, None));
                     continue;
                 }
-                let follows = previous.matches(&id);
+                let Some((id, starts)) = of(subject) else {
+                    continue;
+                };
+                let (follows, id) = match &mut last {
+                    Some((_, before, before_id)) if !after_last => {
+                        let before_id = *before_id.get_or_insert_with(|| {
+                            of(*before).map_or(AlignId::Unknown, |(id, _)| id())
+                        });
+                        let id = id();
+                        (before_id.matches(&id), Some(id))
+                    }
+                    _ => (false, None),
+                };
                 if follows {
-                    continued.insert(subject);
+                    continued.push(subject);
                 }
-                let shown = self.subject_hits[&subject]
-                    .iter()
-                    .any(|hit| !hit.skips_pairwise_hsp())
+                let shown = (self.hsps_shown
+                    || self.subject_hits[&subject]
+                        .iter()
+                        .any(|hit| !hit.skips_pairwise_hsp()))
                     && (follows || starts() != HeadingStarts::EachAlignment);
                 if shown {
-                    previous = id;
+                    last = Some((at, subject, id));
                 }
             }
-            continued
+            continued.sort_unstable();
+            continued.into_boxed_slice()
         });
-        continued.contains(&s_idx)
+        !continued.is_empty() && continued.binary_search(&s_idx).is_ok()
+    }
+
+    /// Whether the subject at position `at` of the order came right after the subject before it
+    /// in the order of `new` (each hit of a subject follows the hits of the one before it): none
+    /// of NCBI's Seq-aligns of the two subjects match there (`PlannedQuery::runs` of
+    /// `blast_formatter` starts a subject where its Seq-align id does not match the one before,
+    /// a search shows the hits of a matching subject in the hit before it, `QuerySections::joins`,
+    /// or refuses them), so where each alignment of the subject before is shown, the subject does
+    /// not follow it (`continues`).
+    fn after_previous(&self, at: usize) -> bool {
+        self.unmoved
+            .as_ref()
+            .is_none_or(|bits| bits[at / 64] >> (at % 64) & 1 == 1)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1955-1981, 2307
@@ -359,6 +422,27 @@ impl<'h> QueryGroup<'h> {
             .iter()
             .map(|&hit| self.subject_order[hit])
             .collect();
+        if sorted.hits.windows(2).any(|pair| pair[1] != pair[0] + 1) {
+            let mut unmoved = vec![0u64; sorted.hits.len().div_ceil(64)].into_boxed_slice();
+            for (at, pair) in sorted.hits.windows(2).enumerate() {
+                if pair[1] == pair[0] + 1 {
+                    unmoved[(at + 1) / 64] |= 1 << ((at + 1) % 64);
+                }
+            }
+            self.unmoved = Some(unmoved);
+        }
+    }
+
+    /// Whether each subject's title (`subject_titles`) is ASCII text, so that no `-subject`
+    /// record's heading throws (`generate_defline_throws`, `QueryGroup::continues`).
+    pub(crate) fn titles_ascii(&self) -> bool {
+        self.titles_ascii
+    }
+
+    /// Whether no subject's title (`subject_titles`) is empty, so that no database sequence's
+    /// stored title is made of its source's name (`QueryGroup::continues`).
+    pub(crate) fn titles_filled(&self) -> bool {
+        self.titles_filled
     }
 
     /// The number of the hits of subject `s_idx` that are its own, not those of the subjects

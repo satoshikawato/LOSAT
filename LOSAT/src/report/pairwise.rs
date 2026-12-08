@@ -1328,6 +1328,26 @@ fn group_heading<'g>(
     }
 }
 
+/// Whether the heading of subject `s_idx` of `group` (`group_heading`) certainly starts once
+/// (`SubjectHeading::starts` is `HeadingStarts::Once`), told without making it
+/// (`QueryGroup::continues`): one with parsed Seq-ids whose load does not throw (`thrown`) and
+/// whose heading is plain (`ParsedSubject::heading_is_plain`), a database sequence's stored title
+/// where no title of the group is empty (an empty one can be made of an undecodable name), a
+/// `-subject` record's where each title of the group is ASCII text (`generate_defline_throws`).
+fn group_heading_plain(
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    database: bool,
+    thrown: impl FnOnce() -> bool,
+    s_idx: u32,
+) -> bool {
+    match parsed_subject(parsed, s_idx) {
+        Some(subject) => subject.heading_is_plain() && !thrown(),
+        None if database => group.titles_filled(),
+        None => group.titles_ascii(),
+    }
+}
+
 /// The alignments of the HSPs `part` of subject `s_idx` of `group` (its heading with the first):
 /// the subject's heading is `heading_of(s_idx)` (a database heading or a `-subject` record's,
 /// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
@@ -1335,7 +1355,7 @@ fn group_heading<'g>(
 /// report's links) the heading's rank counts the headings of the subjects before it
 /// (`QueryGroup::heading_rank` with `heading_of`), made only then. A subject whose alignments
 /// follow a shown alignment of a matching Seq-align id has no heading (`QueryGroup::continues`,
-/// `write_continued_part`).
+/// `write_continued_part`; `plain_of`: `group_heading_plain`).
 #[allow(clippy::too_many_arguments)]
 fn write_subject_part<'h, W: Write>(
     writer: &mut W,
@@ -1347,7 +1367,7 @@ fn write_subject_part<'h, W: Write>(
     html: Option<&super::html_ids::HtmlReport>,
     records: &'h [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (oids, own_ids): (Option<&[u32]>, &'h [(u32, crate::seqid::ParsedSeqId)]),
-    heading_of: impl Fn(u32) -> SubjectHeading<'h>,
+    (heading_of, plain_of): (impl Fn(u32) -> SubjectHeading<'h>, impl Fn(u32) -> bool),
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -1360,21 +1380,20 @@ fn write_subject_part<'h, W: Write>(
     let id_of = |subject: u32| {
         use super::x_pairwise_par::AlignId;
         let heading = heading_of(subject);
-        let skipped = matches!(
-            heading,
-            SubjectHeading::Database(DatabaseHeading::Skipped(_))
-        );
-        let id = match own_ids.binary_search_by_key(&subject, |&(s_idx, _)| s_idx) {
-            Ok(at) if !skipped => AlignId::Parsed(&own_ids[at].1),
-            _ => own_id(heading, records, oids, subject),
+        if let SubjectHeading::Database(DatabaseHeading::Skipped(_)) = heading {
+            return None;
+        }
+        let id = move || match own_ids.binary_search_by_key(&subject, |&(s_idx, _)| s_idx) {
+            Ok(at) => AlignId::Parsed(&own_ids[at].1),
+            Err(_) => own_id(heading, records, oids, subject),
         };
-        (id, move || heading.starts(protein))
+        Some((id, move || heading.starts(protein)))
     };
     let (hits, indices) = (
         &group.subject_hits[&s_idx],
         &group.subject_hit_indices[&s_idx],
     );
-    if group.continues(s_idx, id_of) {
+    if group.continues(s_idx, &plain_of, id_of) {
         let skip_id = || heading_of(s_idx).skip_id(records, oids, s_idx);
         return write_continued_part(writer, probe, skip_id, hits, indices, part, write_hsp);
     }
@@ -1383,10 +1402,13 @@ fn write_subject_part<'h, W: Write>(
         report,
         s_idx,
         rank: group.heading_rank(s_idx, |subject| {
-            if group.continues(subject, id_of) {
+            if group.continues(subject, &plain_of, id_of) {
                 super::x_pairwise_par::HeadingStarts::Never
             } else {
-                id_of(subject).1()
+                id_of(subject).map_or(
+                    super::x_pairwise_par::HeadingStarts::Never,
+                    |(_, starts)| starts(),
+                )
             }
         }),
         posts: &posts,
@@ -1533,17 +1555,28 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         config.html.as_ref(),
         parsed_subjects,
         (None, &config.own_alignment_ids),
-        |subject| {
-            group_heading(
-                group,
-                parsed_subjects,
-                subject_sources,
-                database,
-                true,
-                thrown_load(loads, parsed_subjects, subject).is_some(),
-                subject,
-            )
-        },
+        (
+            |subject| {
+                group_heading(
+                    group,
+                    parsed_subjects,
+                    subject_sources,
+                    database,
+                    true,
+                    thrown_load(loads, parsed_subjects, subject).is_some(),
+                    subject,
+                )
+            },
+            |subject| {
+                group_heading_plain(
+                    group,
+                    parsed_subjects,
+                    database,
+                    || thrown_load(loads, parsed_subjects, subject).is_some(),
+                    subject,
+                )
+            },
+        ),
         place,
         |writer, hit, hsp_index| {
             write_hsp_info(writer, hit, config)?;
@@ -6556,17 +6589,28 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             config.html.as_ref(),
             parsed,
             (report.subject_oids.as_deref(), &config.own_alignment_ids),
-            |subject| {
-                group_heading(
-                    group,
-                    parsed,
-                    sources,
-                    database,
-                    gapped,
-                    self.thrown(subject).is_some(),
-                    subject,
-                )
-            },
+            (
+                |subject| {
+                    group_heading(
+                        group,
+                        parsed,
+                        sources,
+                        database,
+                        gapped,
+                        self.thrown(subject).is_some(),
+                        subject,
+                    )
+                },
+                |subject| {
+                    group_heading_plain(
+                        group,
+                        parsed,
+                        database,
+                        || self.thrown(subject).is_some(),
+                        subject,
+                    )
+                },
+            ),
             place,
             |writer, hit, hsp_index| {
                 hsp_info(writer, hit, config)?;
@@ -7284,17 +7328,28 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             config.html.as_ref(),
             parsed,
             (None, &config.own_alignment_ids),
-            |subject| {
-                group_heading(
-                    group,
-                    parsed,
-                    sources,
-                    database,
-                    false,
-                    self.thrown(subject).is_some(),
-                    subject,
-                )
-            },
+            (
+                |subject| {
+                    group_heading(
+                        group,
+                        parsed,
+                        sources,
+                        database,
+                        false,
+                        self.thrown(subject).is_some(),
+                        subject,
+                    )
+                },
+                |subject| {
+                    group_heading_plain(
+                        group,
+                        parsed,
+                        database,
+                        || self.thrown(subject).is_some(),
+                        subject,
+                    )
+                },
+            ),
             place,
             write_hsp,
         )
@@ -7697,6 +7752,15 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 subject,
             )
         };
+        let plain = |subject| {
+            group_heading_plain(
+                group,
+                parsed,
+                database,
+                || self.thrown(subject).is_some(),
+                subject,
+            )
+        };
         if !written.is_empty() {
             write_subject_part(
                 writer,
@@ -7708,7 +7772,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 config.html.as_ref(),
                 parsed,
                 (self.subject_oids, &config.own_alignment_ids),
-                heading,
+                (heading, plain),
                 place,
                 write_hsp,
             )?;
@@ -8175,6 +8239,24 @@ impl BlastxSections<'_> {
                 ),
             }
         };
+        // `group_heading_plain` of the headings of `heading_of`.
+        let plain_of = |s_idx: u32| {
+            let parsed = match self.database {
+                Some((_, _, parsed, _)) => parsed_subject(parsed, s_idx),
+                None => parsed_subject(self.records_parsed, s_idx),
+            };
+            match (parsed, self.database) {
+                (Some(subject), _) => {
+                    subject.heading_is_plain()
+                        && super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_none()
+                }
+                (None, Some((_, titles, _, _))) => !titles[s_idx as usize].is_empty(),
+                (None, None) => self
+                    .record_titles
+                    .get(s_idx as usize)
+                    .is_none_or(|title| title.is_ascii()),
+            }
+        };
         write_subject_part(
             writer,
             probe,
@@ -8185,7 +8267,7 @@ impl BlastxSections<'_> {
             config.html.as_ref(),
             self.records_parsed,
             (None, &config.own_alignment_ids),
-            heading_of,
+            (heading_of, plain_of),
             place,
             write_hsp,
         )

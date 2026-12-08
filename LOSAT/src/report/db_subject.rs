@@ -7040,6 +7040,14 @@ impl ParsedSubject {
     // probe `T/t5/sub`, `AB999999` for `gb|AB999999.1|`): no heading and no alignment are written,
     // the message instead, for each Seq-align of the subject (`previousId` is not set, so the
     // next one throws too).
+    /// Whether the alignment heading of the subject is made and shown (`heading_skipped_id` is
+    /// `None` with either `every_line`), told without making its title: the scope gets its Bioseq
+    /// (`scope_finds_none`), each definition line has a Seq-id (`has_lineless_line`) and no input
+    /// of its generated title has a byte past ASCII (`heading_title_may_throw`).
+    pub fn heading_is_plain(&self) -> bool {
+        !self.scope_finds_none && !self.has_lineless_line() && !self.heading_title_may_throw()
+    }
+
     /// The Seq-id text (`CSeq_id::GetSeqIdString` of the Seq-align id) that outfmt 0 writes in
     /// place of the alignments of a subject whose heading (`heading`, with `every_line`) shows the
     /// generated title and NCBI cannot make it (`UnknownEncoding`), or that has a definition line

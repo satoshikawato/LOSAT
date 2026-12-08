@@ -6585,7 +6585,12 @@ fn write_tblastx_hsp_info<W: Write>(
     // Both frames when neither is 0, else the one that is not 0 (a row past the end of its
     // record, `shown_frame`), and no line without one.
     match (
-        shown_frame(hit.query_frame.unwrap_or(1), h.q_start, h.q_end, Some(query_length)),
+        shown_frame(
+            hit.query_frame.unwrap_or(1),
+            h.q_start,
+            h.q_end,
+            Some(query_length),
+        ),
         shown_frame(
             hit.subject_frame.unwrap_or(1),
             h.s_start,

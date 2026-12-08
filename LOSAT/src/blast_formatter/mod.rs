@@ -133,18 +133,15 @@ pub(crate) use formatting::{formats_before_database, reads_subject_sequences};
 // No NCBI counterpart: the `-logfile` check (`report::log_inputs::db_use`, line WQA D35, WQA
 // DECISIONS 62) reads what the run's formats look up in the taxonomy name database, as the native
 // open trace shows it.
-/// What blast_formatter's `-outfmt` `value` makes the run look up in NCBI's taxonomy name database:
-/// `(database, every_taxid)`, whether its report of a search object of a database looks the
-/// database's subjects up (the tabular and pairwise reports, `TaxdbRun::found`; not the formats 8,
-/// 9, 11 and 12), and whether its report looks every taxid of a `-subject` object up
-/// (`TabularSpec::looks_up_every_taxid`: the plural names). `None` for a value that does not parse,
-/// which the run refuses.
-pub(crate) fn outfmt_taxonomy(value: &[u8]) -> Option<(bool, bool)> {
-    let choice = crate::blastinput::app::parse_formatting_string(value).ok()?;
-    let tabular = crate::report::tabular::TabularSpec::of_formatter(&choice);
-    let report = tabular.is_some() || archive::is_pairwise(choice.number);
-    let every_taxid = tabular.is_some_and(|spec| spec.looks_up_every_taxid());
-    Some((report, every_taxid))
+/// Whether blast_formatter's `-outfmt` `value` makes its report look every taxid of a `-subject`
+/// search object up in NCBI's taxonomy name database (`TabularSpec::looks_up_every_taxid`: the
+/// plural names). The reports that read a database's subjects look their names up as they read
+/// them (`seqdb::DbUse` of [`reads_subject_sequences`]).
+pub(crate) fn outfmt_looks_up_every_taxid(value: &[u8]) -> bool {
+    crate::blastinput::app::parse_formatting_string(value).is_ok_and(|choice| {
+        crate::report::tabular::TabularSpec::of_formatter(&choice)
+            .is_some_and(|spec| spec.looks_up_every_taxid())
+    })
 }
 
 // No NCBI counterpart: LOSAT Web checks `-logfile` against the input names the run opens for

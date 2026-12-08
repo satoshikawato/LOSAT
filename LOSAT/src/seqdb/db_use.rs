@@ -3,9 +3,9 @@
 //! (line WQA D35).
 //!
 //! No NCBI counterpart: `-logfile` must not name a file that the run reads
-//! ([`SeqDb::read_paths`](super::SeqDb::read_paths), [`taxdb::read_paths`](super::taxdb::read_paths)),
-//! and which of a database's files a run can
-//! open depends on what it is asked to do and on what the database holds. Every run that opens a
+//! ([`SeqDb::read_paths`](super::SeqDb::read_paths),
+//! [`taxdb::read_paths`](super::taxdb::read_paths)), and which of a database's files a run can open
+//! depends on what it is asked to do and on what the database holds. Every run that opens a
 //! database opens its alias files, the index file of each volume and the LMDB file of a version 5
 //! volume. A search also opens the sequence and header files. An id index of a volume (the string
 //! index, the GI index, the trace-id index: two files each) is opened by a run that looks an id
@@ -389,8 +389,9 @@ pub(crate) struct DbUse {
     /// say (the native open trace): a search's subjects (`-db`, BLASTN's `-filtering_db`, a
     /// strategy's database; `SeqDb::taxdb_found`, whatever its report), a tool that reads the
     /// sequences in OID order (their definition lines), `blastdbcmd` and `blastdbcheck`; not
-    /// `deltablast`'s domain database, makeblastdb's copy, `blastdb_aliastool` nor
-    /// `blast_formatter`'s formats 8, 9, 11 and 12.
+    /// `deltablast`'s domain database, makeblastdb's copy, `blastdb_aliastool` nor a
+    /// `blast_formatter` report that does not read the subjects' definition lines (the formats 8,
+    /// 9, 11 and 12, `blast_formatter::reads_subject_sequences`).
     taxonomy: bool,
     /// The run looks NCBI's taxonomy name database up even without a database: a report of the
     /// search looks every taxid of its subjects up, those of `-subject` too (the plural names and
@@ -585,6 +586,9 @@ impl DbUse {
                     self.opens = crate::blast_formatter::formats_before_database(outfmt);
                     self.headers = shows;
                     self.letters = shows;
+                    // The reports that read the subjects' definition lines look their names up
+                    // in the taxonomy name database (line WQA D35, the native open trace).
+                    self.taxonomy = shows;
                     self.string_index = lookups;
                     self.gi_index = lookups;
                     self.trace_index = lookups;
@@ -635,13 +639,6 @@ impl DbUse {
     /// taxonomy name database (`TabularSpec::looks_up_every_taxid` of an `-outfmt`).
     pub(crate) fn note_every_taxid(&mut self) {
         self.looks_up_taxonomy = true;
-    }
-
-    /// Takes in that the run's report does not look the subjects of its databases up in NCBI's
-    /// taxonomy name database (blast_formatter's formats 8, 9, 11 and 12,
-    /// `blast_formatter::outfmt_taxonomy`).
-    pub(crate) fn note_report_without_taxonomy(&mut self) {
-        self.taxonomy = false;
     }
 
     /// Takes in what the options of a blast_formatter archive's first search object ask

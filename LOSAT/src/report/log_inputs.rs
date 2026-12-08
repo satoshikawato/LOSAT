@@ -191,9 +191,9 @@ pub(crate) fn db_use<S: AsRef<OsStr>>(program: &str, words: &[S]) -> DbUse {
 /// (line WQA D35, the native open trace): a search's report that looks every taxid of its
 /// subjects up, `-subject` too ([`DbUse::note_every_taxid`],
 /// `common::database::outfmts_need_subject_taxdb`: the plural names, the organism report), and
-/// blast_formatter's reports (`blast_formatter::outfmt_taxonomy`: every taxid of a `-subject`
-/// object, and no lookup of a database's subjects in the formats 8, 9, 11 and 12,
-/// [`DbUse::note_report_without_taxonomy`]).
+/// blast_formatter's reports of a `-subject` object that look every taxid up
+/// (`blast_formatter::outfmt_looks_up_every_taxid`). Whether a report of blast_formatter looks a
+/// database's subjects up is `DbUse::note_option`'s, with what it reads of them.
 fn note_outfmt(db_use: &mut DbUse, program: &str, value: &OsStr) {
     use crate::report::archive::options::RequestKind;
     let value = value.as_encoded_bytes();
@@ -208,13 +208,8 @@ fn note_outfmt(db_use: &mut DbUse, program: &str, value: &OsStr) {
         "rpstblastn" => RequestKind::Rpstblastn,
         "deltablast" => RequestKind::Deltablast,
         "blast_formatter" => {
-            if let Some((database, every_taxid)) = crate::blast_formatter::outfmt_taxonomy(value) {
-                if !database {
-                    db_use.note_report_without_taxonomy();
-                }
-                if every_taxid {
-                    db_use.note_every_taxid();
-                }
+            if crate::blast_formatter::outfmt_looks_up_every_taxid(value) {
+                db_use.note_every_taxid();
             }
             return;
         }

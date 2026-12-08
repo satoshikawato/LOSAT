@@ -535,7 +535,7 @@ impl SearchPath {
     /// found last: `(checked, found)` (`taxdb::read_paths`).
     pub(super) fn resolve_file_checking(&self, filename: &[u8]) -> (Vec<Vec<u8>>, Option<Vec<u8>>) {
         let mut checked = Vec::new();
-        let found = self.find_recording(filename, None, Some(&mut checked));
+        let found = self.find_recording(filename, None, Some(&mut checked), None);
         (checked, found)
     }
 

@@ -989,15 +989,15 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     let mut every_taxid = DbUse::of_program("blastp");
     every_taxid.note_every_taxid();
     let mut filtered = DbUse::of_program("blastp");
-    filtered.note_option("taxids");
+    filtered.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
     let mut kept = filtered;
-    kept.note_option("no_taxid_expansion");
+    kept.note_option("no_taxid_expansion", None);
     // The taxids of an imported strategy are kept as they are; `blastdbcmd` widens its own
     // `-taxids` only.
     let mut strategy = DbUse::of_program("blastp");
-    strategy.note_option("import_search_strategy");
+    strategy.note_option("import_search_strategy", None);
     let mut tool_taxids = DbUse::TOOL;
-    tool_taxids.note_option("taxids");
+    tool_taxids.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
 
     // No taxonomy file anywhere: a search of a database looks in every directory, whatever its
     // report; a `-subject` search only for a report that looks every taxid up.

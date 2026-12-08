@@ -394,7 +394,7 @@ pub(super) fn read_delayed(
 
 /// [`read_delayed`] of the stream `inp`.
 fn update<I: Input>(inp: I, class: u16, member: &'static Member) -> Read<Value> {
-    let mut reader = TypedReader::new(inp, Names::DELAYED, Vec::new());
+    let mut reader: TypedReader<I> = TypedReader::new(inp, Names::DELAYED, Vec::new());
     // The read that kept the bytes met their UTF8String tags (and posted for the first).
     reader.utf8_once = Utf8TagOnce::POSTED;
     reader.start_object();
@@ -409,8 +409,8 @@ fn update<I: Input>(inp: I, class: u16, member: &'static Member) -> Read<Value> 
 /// strbuffer.cpp:125-139): its line count or its byte count and data limits start again, and its
 /// frames and posts are its own. Its posts go to `P` as they are made (`PostSink`): a list that
 /// each read hands back with the object, by default.
-pub(crate) struct ObjectStream<I: Input, P: PostSink = Vec<Post>> {
-    reader: TypedReader<I, P>,
+pub(crate) struct ObjectStream<I: Input, P: PostSink = Vec<Post>, C: Classes = NoClasses> {
+    reader: TypedReader<I, P, C>,
     /// A read failed: NCBI's stream has its fail flags set, and its `EndOfData` is true from
     /// then on.
     failed: bool,
@@ -423,7 +423,7 @@ impl<S: AsnSource> ObjectStream<TextInput<S>> {
     }
 }
 
-impl<S: AsnSource, P: PostSink> ObjectStream<TextInput<S>, P> {
+impl<S: AsnSource, P: PostSink, C: Classes> ObjectStream<TextInput<S>, P, C> {
     /// [`text`](ObjectStream::text) with the posts given to `posts` as they are made.
     pub(crate) fn text_posting(src: S, names: Names, posts: P) -> Self {
         ObjectStream {
@@ -446,8 +446,27 @@ impl<S: AsnSource, P: PostSink> ObjectStream<TextInput<S>, P> {
     /// below the object's root `root` and the steps to the pointer (`steps`, made only for
     /// them, `read_typed_member`): `@n` is NCBI's error, and a value of another type is read as
     /// NCBI reads it, or refused (`TypedReader::other_type`).
+    /// The value itself, the form of nearly every pointer, is told by the byte that its reader
+    /// checks first anyway (`TextInput::pointer_is_value`); the other forms are read apart.
     #[inline]
     pub(crate) fn pointer(
+        &mut self,
+        declared: u16,
+        root: u16,
+        steps: impl FnOnce() -> Vec<StackStep<'static>>,
+    ) -> std::result::Result<bool, ReadError> {
+        match self.reader.inp.pointer_is_value() {
+            Ok(true) => Ok(true),
+            Ok(false) => self.pointer_forms(declared, root, steps),
+            Err(fail) => Err(ReadError::from(fail)),
+        }
+    }
+
+    /// [`pointer`](Self::pointer) at a byte that may start `NULL`, `@n` or `:Type`
+    /// (`ReadPointerType`).
+    #[cold]
+    #[inline(never)]
+    fn pointer_forms(
         &mut self,
         declared: u16,
         root: u16,
@@ -495,7 +514,7 @@ impl<S: AsnSource, P: PostSink> ObjectStream<TextInput<S>, P> {
             steps,
         } = other;
         let read = self.read_typed_member(root, steps, |r| {
-            if r.names.registry.is_some() {
+            if C::KEPT {
                 return r.registered_other(&name, false).map(drop);
             }
             Err::<(), _>(r.other_type(&name, super::type_info(declared).name(), false))
@@ -596,7 +615,7 @@ impl<I: Input> ObjectStream<I> {
     }
 }
 
-impl<I: Input, P: PostSink> ObjectStream<I, P> {
+impl<I: Input, P: PostSink, C: Classes> ObjectStream<I, P, C> {
     /// One value of the type `ty` at the stream's position, inside an object that a hand grammar
     /// reads over the same input (rpsbproc's archive reader, `rpsbproc::archive`), which does not
     /// use it. NCBI reads the whole object with its typed reader; the value is read as that
@@ -639,7 +658,7 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
         &mut self,
         root: u16,
         steps: Vec<StackStep<'static>>,
-        read: impl FnOnce(&mut TypedReader<I, P>) -> R<T>,
+        read: impl FnOnce(&mut TypedReader<I, P, C>) -> R<T>,
     ) -> std::result::Result<T, ReadError> {
         let reader = &mut self.reader;
         reader.frames.clear();
@@ -662,7 +681,7 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
     /// The primitives of the stream, where the posts go and NCBI's registry of classes that the
     /// reader keeps (`Built`), for a hand grammar that reads around `read_value` and posts and
     /// asks for types as the reader does.
-    pub(crate) fn hand_parts(&mut self) -> (&mut I, &mut P, &mut Built) {
+    pub(crate) fn hand_parts(&mut self) -> (&mut I, &mut P, &mut C) {
         let reader = &mut self.reader;
         (&mut reader.inp, &mut reader.posts.sink, &mut reader.built)
     }
@@ -681,7 +700,7 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
 
 /// The object stack of one `CObjectIStream` over the primitives `I`: its frames, what it posted,
 /// and the values the generic reader is reading.
-pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
+pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = NoClasses> {
     pub(super) inp: I,
     frames: Vec<Frame>,
     /// Where the posts go when they are made (`Posts`).
@@ -728,9 +747,64 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     held_elements: Vec<Value>,
     /// The last two Seq-ids kept in the object being read, the newest first (`shared_id`).
     recent_ids: [Option<Arc<ParsedSeqId>>; 2],
-    /// The classes that NCBI's process has built so far (`Built`), kept where the program has a
-    /// starting set (`Names::registry`).
-    built: Built,
+    /// The classes that NCBI's process has built so far (`Built`), where the program keeps them
+    /// (`Classes`).
+    built: C,
+}
+
+/// Whether a program's reader keeps NCBI's registry of classes ([`Built`]) or none
+/// ([`NoClasses`]), as a type of the reader, so that a reader that keeps none does no work for it
+/// per value read. A program keeps it where what NCBI does with a value of another type than the
+/// declared one (`:OtherType`) depends on the classes its process has built (rpsbproc, which
+/// reads it as NCBI does: `TypedReader::registered_other`); a reader that keeps none refuses such
+/// a value where NCBI's result depends on them (`TypedReader::other_type`).
+pub(crate) trait Classes: Default {
+    /// Whether the registry is kept.
+    const KEPT: bool;
+    /// [`Built::resolve`].
+    fn resolve(&mut self, ty: u16);
+    /// [`Built::value`].
+    fn value(&mut self, ty: u16);
+    /// [`Built::missing`].
+    fn missing(&mut self, member: &Member);
+    /// [`Built::class_named`].
+    fn class_named(&self, name: &[u8]) -> Option<u16>;
+}
+
+/// The registry of a reader that keeps none ([`Classes`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NoClasses;
+
+impl Classes for NoClasses {
+    const KEPT: bool = false;
+    #[inline(always)]
+    fn resolve(&mut self, _: u16) {}
+    #[inline(always)]
+    fn value(&mut self, _: u16) {}
+    #[inline(always)]
+    fn missing(&mut self, _: &Member) {}
+    fn class_named(&self, _: &[u8]) -> Option<u16> {
+        None
+    }
+}
+
+impl Classes for Built {
+    const KEPT: bool = true;
+    #[inline(always)]
+    fn resolve(&mut self, ty: u16) {
+        Built::resolve(self, ty);
+    }
+    #[inline(always)]
+    fn value(&mut self, ty: u16) {
+        Built::value(self, ty);
+    }
+    #[inline(always)]
+    fn missing(&mut self, member: &Member) {
+        Built::missing(self, member);
+    }
+    fn class_named(&self, name: &[u8]) -> Option<u16> {
+        Built::class_named(self, name)
+    }
 }
 
 /// NCBI's process-wide registry of classes (`CClassTypeInfoBase::GetClassInfoByName`), in which
@@ -744,8 +818,19 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
 /// the root of each object. A `CRef<>`'s type information is built on the type it points to
 /// (`CRefTypeInfo::GetTypeInfo`), so the member, variant or list element that holds a pointer has
 /// built the pointer's type before `ReadPointer` is given it (`GetPointedType`), and reading the
-/// pointer builds nothing more. What a program builds before its first read is its starting set
-/// (`Names::registry`).
+/// pointer builds nothing more. rpsbproc, the program that keeps it (`Classes`), builds no class
+/// before it reads its input: its registry starts empty.
+///
+/// The hand grammar (`asn_text_reader::Reader`, `rpsbproc::archive`) knows the type of each value
+/// it reads where it reads it, so a value notes its own class as its read starts
+/// ([`begin`](Self::begin), [`begin_elements`](Self::begin_elements), a constant of the program:
+/// no walk of the table per value), where NCBI's reader asks for it as the member, variant or
+/// element that holds it is read; a pointer notes its declared type before it reads `:name` (its
+/// value's reader notes it before its first byte, where the pointer's other forms start), and a
+/// value that the typed reader reads notes its type first ([`ahead`](Self::ahead)), so the
+/// registry holds the same classes whenever `:name` looks in it. A debug build also keeps the
+/// classes noted where NCBI's reader asks (`shadow`) and checks the two equal wherever the
+/// registry is read ([`class_named`](Self::class_named), [`check`](Self::check)).
 // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:132-136
 // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-263
 // NCBI reference (598d8ae6): c++/include/serial/serialimpl.hpp:287-309
@@ -756,62 +841,86 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
 // NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:210-227
 // NCBI reference (598d8ae6): c++/include/serial/impl/stltypes.hpp:98-108
 #[derive(Clone, Debug)]
-pub(crate) struct Built([u64; BUILT_WORDS]);
+pub(crate) struct Built {
+    /// The classes built (bit `ty` of the table).
+    classes: [u64; BUILT_WORDS],
+    /// Per SEQUENCE of the table, the first of its trailing members that its reads have passed at
+    /// its end, each OPTIONAL and its type asked for ([`missing`](Self::missing)): an end after
+    /// it passes nothing new (`asn_text_reader::Reader::next_member`).
+    passed: [u8; TYPE_COUNT],
+    /// The classes noted where NCBI's reader asks for them (debug builds).
+    #[cfg(debug_assertions)]
+    shadow: [u64; BUILT_WORDS],
+}
 
-const BUILT_WORDS: usize = super::table::TYPES.len().div_ceil(64);
+const TYPE_COUNT: usize = super::table::TYPES.len();
+
+const BUILT_WORDS: usize = TYPE_COUNT.div_ceil(64);
+
+/// The members of each type of the table (`Built::passed` before any end is read).
+const MEMBER_COUNTS: [u8; TYPE_COUNT] = {
+    let mut counts = [0; TYPE_COUNT];
+    let mut ty = 0;
+    while ty < TYPE_COUNT {
+        let count = super::member_count(ty as u16);
+        assert!(count <= u8::MAX as usize);
+        counts[ty] = count as u8;
+        ty += 1;
+    }
+    counts
+};
 
 impl Default for Built {
     fn default() -> Self {
-        Built([0; BUILT_WORDS])
+        Built {
+            classes: [0; BUILT_WORDS],
+            passed: MEMBER_COUNTS,
+            #[cfg(debug_assertions)]
+            shadow: [0; BUILT_WORDS],
+        }
+    }
+}
+
+/// Bit `class` of `words` ([`NO_TYPE`] sets none).
+#[inline(always)]
+fn set(words: &mut [u64; BUILT_WORDS], class: u16) {
+    let class = usize::from(class);
+    if let Some(word) = words.get_mut(class / 64) {
+        *word |= 1 << (class % 64);
     }
 }
 
 impl Built {
-    #[inline(always)]
-    fn note(&mut self, ty: u16) {
-        let ty = usize::from(ty);
-        if let Some(word) = self.0.get_mut(ty / 64) {
-            *word |= 1 << (ty % 64);
-        }
-    }
-
     fn has(&self, ty: u16) -> bool {
         let ty = usize::from(ty);
-        self.0
+        self.classes
             .get(ty / 64)
             .is_some_and(|word| word & (1 << (ty % 64)) != 0)
+    }
+
+    /// The class `class` built, where NCBI's reader asks for it.
+    #[inline(always)]
+    fn note(&mut self, class: u16) {
+        set(&mut self.classes, class);
+        #[cfg(debug_assertions)]
+        set(&mut self.shadow, class);
     }
 
     /// NCBI's `GetTypeInfo` of the type `ty` (none for [`NO_TYPE`]): the class it is, the class
     /// that its aliases lead to, or the class of the elements of an anonymous list (the list's
     /// type information is built on its element's, as a `CRef<>`'s on the type it points to) is
-    /// built; a type of another kind builds no class.
-    pub(crate) fn resolve(&mut self, mut ty: u16) {
-        while let Some(info) = super::table::TYPES.get(usize::from(ty)) {
-            match info.kind {
-                Kind::Alias(target) => ty = target,
-                Kind::List { element, .. } if info.name().is_empty() => ty = element,
-                Kind::Sequence(_) | Kind::Choice(_) | Kind::List { .. } => return self.note(ty),
-                _ => return,
-            }
-        }
+    /// built; a type of another kind builds no class (`asn_types::class_of`).
+    pub(crate) fn resolve(&mut self, ty: u16) {
+        self.note(super::class_of(ty));
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/classinfo.cpp:289-306
     // NCBI reference (598d8ae6): c++/src/serial/classinfo.cpp:428-440
     /// A value of the type `ty` read or skipped: a named list (NCBI's implicit class) reads or
     /// skips its list as the class's one member (`ReadImplicitMember`, `SkipImplicitMember`), whose
-    /// type is the list of its elements.
+    /// type is the list of its elements (`asn_types::element_class_of`).
     pub(crate) fn value(&mut self, ty: u16) {
-        if usize::from(ty) >= super::table::TYPES.len() {
-            return;
-        }
-        let info = super::type_info(alias_target(ty));
-        if let Kind::List { element, .. } = info.kind {
-            if !info.name().is_empty() {
-                self.resolve(element);
-            }
-        }
+        self.note(super::element_class_of(ty));
     }
 
     /// The member `member` absent where a read passes it (`ReadMissingMember`): an OPTIONAL
@@ -825,10 +934,82 @@ impl Built {
 
     /// The class of the registry named `name` (`GetClassInfoByName`).
     pub(crate) fn class_named(&self, name: &[u8]) -> Option<u16> {
-        (0..super::table::TYPES.len() as u16).find(|&ty| {
+        self.check();
+        (0..TYPE_COUNT as u16).find(|&ty| {
             let info = super::type_info(ty);
             self.has(ty) && !info.name().is_empty() && info.name().as_bytes() == name
         })
+    }
+
+    /// The start of a value of the type `TY` that a hand grammar reads: [`resolve`](Self::resolve)
+    /// of `TY`, a constant (NCBI's reader asked for it where the value's member, variant or
+    /// element was read: `shadow_resolve`).
+    #[inline(always)]
+    pub(crate) fn begin<const TY: u16>(&mut self) {
+        let class = const { super::class_of(TY) };
+        if class != NO_TYPE {
+            set(&mut self.classes, class);
+        }
+    }
+
+    /// The elements of a list of the type `TY` that a hand grammar reads, once its `{` is read
+    /// (after [`begin`](Self::begin) of `TY`): [`value`](Self::value) of `TY` (`shadow_value`).
+    #[inline(always)]
+    pub(crate) fn begin_elements<const TY: u16>(&mut self) {
+        let class = const { super::element_class_of(TY) };
+        if class != NO_TYPE {
+            set(&mut self.classes, class);
+        }
+    }
+
+    /// [`resolve`](Self::resolve) of the type `ty` of a value that the typed reader is given, or
+    /// of a pointer's declared type not known before it is read, by the hand grammar at the value
+    /// (NCBI's reader asked for it where its member, variant or element was read).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn ahead(&mut self, ty: u16) {
+        set(&mut self.classes, super::class_of(ty));
+    }
+
+    /// The first trailing member of the SEQUENCE `ty` that its reads have passed at its end (0 for
+    /// [`NO_TYPE`], whose members are not known).
+    #[inline(always)]
+    pub(crate) fn passed(&self, ty: u16) -> usize {
+        self.passed
+            .get(usize::from(ty))
+            .map_or(0, |&at| usize::from(at))
+    }
+
+    /// The trailing members of the SEQUENCE `ty` from `from` passed at its end.
+    pub(crate) fn pass(&mut self, ty: u16, from: usize) {
+        if let Some(at) = self.passed.get_mut(usize::from(ty)) {
+            *at = (*at).min(from as u8);
+        }
+    }
+
+    /// [`resolve`](Self::resolve) where NCBI's reader asks for it and the hand grammar notes it
+    /// elsewhere (debug builds).
+    #[cfg(debug_assertions)]
+    pub(crate) fn shadow_resolve(&mut self, ty: u16) {
+        set(&mut self.shadow, super::class_of(ty));
+    }
+
+    /// [`value`](Self::value) where NCBI's reader asks for it and the hand grammar notes it
+    /// elsewhere (debug builds).
+    #[cfg(debug_assertions)]
+    pub(crate) fn shadow_value(&mut self, ty: u16) {
+        set(&mut self.shadow, super::element_class_of(ty));
+    }
+
+    /// That the classes noted by the hand grammar are those noted where NCBI's reader asks for
+    /// them (debug builds; at each `:name` and at the end of each object of the hand grammar).
+    #[inline(always)]
+    pub(crate) fn check(&self) {
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            self.classes, self.shadow,
+            "the classes noted at the values are those that NCBI's reader asks for"
+        );
     }
 }
 
@@ -948,9 +1129,9 @@ pub(super) fn set_flag_error(fail: Fail, member: &Member) -> Fail {
     }
 }
 
-impl<I: Input, P: PostSink> TypedReader<I, P> {
+impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     fn new(inp: I, names: Names, posts: P) -> Self {
-        let mut reader = TypedReader {
+        TypedReader {
             inp,
             frames: Vec::new(),
             posts: Posts {
@@ -971,28 +1152,20 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             held_members: Vec::new(),
             held_elements: Vec::new(),
             recent_ids: [None, None],
-            built: Built::default(),
-        };
-        for &ty in names.registry.unwrap_or_default() {
-            reader.built.resolve(ty);
+            built: C::default(),
         }
-        reader
     }
 
-    /// [`Built::resolve`] of `ty`, where the program keeps NCBI's registry (`Names::registry`).
+    /// [`Built::resolve`] of `ty`, where the program keeps NCBI's registry (`Classes`).
     #[inline(always)]
     pub(super) fn note_resolved(&mut self, ty: u16) {
-        if self.names.registry.is_some() {
-            self.built.resolve(ty);
-        }
+        self.built.resolve(ty);
     }
 
     /// [`Built::value`] of `ty`, where the program keeps NCBI's registry.
     #[inline(always)]
     pub(super) fn note_value(&mut self, ty: u16) {
-        if self.names.registry.is_some() {
-            self.built.value(ty);
-        }
+        self.built.value(ty);
     }
 
     /// The member `member`, absent where the class's members are read (`skip` false) or skipped:
@@ -1001,7 +1174,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     #[inline(always)]
     pub(super) fn missing_member(&mut self, member: &Member, skip: bool) -> R<()> {
         self.expected_member(member)?;
-        if !skip && self.names.registry.is_some() {
+        if !skip {
             self.built.missing(member);
         }
         Ok(())
@@ -1314,7 +1487,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 let name = self.inp.read_other_pointer()?;
                 let declared_name = super::type_info(declared).name();
                 if name != declared_name.as_bytes() {
-                    if self.names.registry.is_some() {
+                    if C::KEPT {
                         return self.registered_other(&name, skip);
                     }
                     return Err(self.other_type(&name, declared_name, skip));
@@ -1352,7 +1525,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// (`SkipPointer` skips a class it knows and stops at another) and the other streams
     /// (makeblastdb and search-strategy import print the exception's own text, so
     /// `own_serial_message` is false there) are LOSAT's refusal. A program that keeps NCBI's
-    /// registry (`Names::registry`) reads it as NCBI does instead (`registered_other`).
+    /// registry (`Classes`) reads it as NCBI does instead (`registered_other`).
     #[cold]
     #[inline(never)]
     fn other_type(&mut self, name: &[u8], declared: &str, skip: bool) -> Fail {
@@ -1384,7 +1557,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     }
 
     /// `:name` where another type belongs, in a program that keeps NCBI's registry
-    /// (`Names::registry`, `Built`): `MapType` finds the class of that name there or throws
+    /// (`Classes`, `Built`): `MapType` finds the class of that name there or throws
     /// "class not found"; `ReadPointer` reads the value as that class and throws "incompatible
     /// member type" after it, or the first error inside it; `SkipPointer` (`skip`) skips it with
     /// no check of its type and goes on, as after `NULL` (NCBI rpsbproc 0.5.1: a `:Seq-id` value

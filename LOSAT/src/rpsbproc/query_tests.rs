@@ -76,8 +76,7 @@ fn refusals_of_translated_hits() {
                 e_value: Some(1e-5),
                 bit_score: Some(40.5),
                 num_ident: None,
-                score_of_other_type: None,
-                null_score: false,
+                score_problem: None,
             };
             match process_blast_results(&mut entries(), &[align], &data) {
                 Ok(queries) => Ok(queries[0]
@@ -150,8 +149,7 @@ fn dense_align(ids: Vec<ParsedSeqId>, null_id: Option<usize>) -> Align {
         e_value: Some(5e-57),
         bit_score: Some(133.9),
         num_ident: Some(60),
-        score_of_other_type: None,
-        null_score: false,
+        score_problem: None,
     }
 }
 
@@ -191,7 +189,7 @@ fn a_dense_seg_without_ids_throws_ncbis_exception() {
     assert_eq!(hits_or_error(query(), &[no_ids()]), thrown);
     assert_eq!(hits_or_error(query(), &[hit(), no_ids()]), thrown);
     let mut other_type = hit();
-    other_type.score_of_other_type = Some("score");
+    other_type.score_problem = Some(ScoreProblem::OtherType("score"));
     assert_eq!(hits_or_error(query(), &[other_type, no_ids()]), thrown);
     assert_eq!(
         hits_or_error(protein_query(Vec::new()), &[no_ids()]),
@@ -226,17 +224,17 @@ fn a_dense_seg_without_ids_throws_ncbis_exception() {
 }
 
 // `ParseAlignScores` (biodata_blast.cpp:214-262, cited at `process_cd_query`): the first of the
-// four scores whose value is of the other variant (`archive::Align::score_of_other_type`) throws
-// NCBI's `CInvalidChoiceSelection` (`GetInt` of `score` and `num_ident`, `GetReal` of `e_value`
-// and `bit_score`), on a kept hit only: a hit whose PSSM-ID is 0 is dropped unread, and a subject
-// id that is not `general` throws first. A list with a `NULL` `Score` is refused.
+// four scores whose value is of the other variant, when it comes before any `NULL` `Score`
+// (`archive::Align::score_problem`), throws NCBI's `CInvalidChoiceSelection` (`GetInt` of `score`
+// and `num_ident`, `GetReal` of `e_value` and `bit_score`), on a kept hit only: a hit whose
+// PSSM-ID is 0 is dropped unread, and a subject id that is not `general` throws first. A `NULL`
+// `Score` first is refused.
 #[test]
 fn a_score_of_the_other_value_type_throws_ncbis_exception() {
     let query = || protein_query(vec![local("Query_1")]);
-    let with = |tag: ParsedSeqId, name: &'static str, null_score: bool| {
+    let with = |tag: ParsedSeqId, problem: ScoreProblem| {
         let mut align = dense_align(vec![local("Query_1"), tag], None);
-        align.score_of_other_type = Some(name);
-        align.null_score = null_score;
+        align.score_problem = Some(problem);
         align
     };
     for (name, getter, held) in [
@@ -246,7 +244,7 @@ fn a_score_of_the_other_value_type_throws_ncbis_exception() {
         ("bit_score", "Real", "int"),
     ] {
         assert_eq!(
-            hits_or_error(query(), &[with(cdd_id(488084), name, false)]),
+            hits_or_error(query(), &[with(cdd_id(488084), ScoreProblem::OtherType(name))]),
             Err((
                 "CInvalidChoiceSelection::eFail",
                 format!(
@@ -257,11 +255,17 @@ fn a_score_of_the_other_value_type_throws_ncbis_exception() {
         );
     }
     assert_eq!(
-        hits_or_error(query(), &[with(cdd_id(0), "score", false)]),
+        hits_or_error(
+            query(),
+            &[with(cdd_id(0), ScoreProblem::OtherType("score"))]
+        ),
         Ok(vec![0])
     );
     assert_eq!(
-        hits_or_error(query(), &[with(local("x"), "score", false)]),
+        hits_or_error(
+            query(),
+            &[with(local("x"), ScoreProblem::OtherType("score"))]
+        ),
         Err((
             "CInvalidChoiceSelection::eFail",
             "CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local"
@@ -269,7 +273,7 @@ fn a_score_of_the_other_value_type_throws_ncbis_exception() {
         ))
     );
     assert_eq!(
-        hits_or_error(query(), &[with(cdd_id(488084), "score", true)]),
+        hits_or_error(query(), &[with(cdd_id(488084), ScoreProblem::Null)]),
         Err((
             "refused",
             "a Seq-align whose score list reaches a NULL Score (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string()

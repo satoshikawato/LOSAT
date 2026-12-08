@@ -722,7 +722,7 @@ impl<S: AsnSource> XmlInput<S> {
     fn file_header(&mut self) -> R<Option<Vec<u8>>> {
         if self.style == XmlStyle::Std {
             return Err(Fail::unsupported(
-                "standard XML (SetEnforcedStdXml) is not read by LOSAT's XML reader".into(),
+                "standard XML is not read by LOSAT's XML reader".into(),
             ));
         }
         self.x.reset_state();

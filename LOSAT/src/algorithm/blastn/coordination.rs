@@ -921,6 +921,49 @@ pub(crate) enum MaskError {
     Repeats(super::repeat_filter::RepeatError),
 }
 
+// No NCBI counterpart: reads the switch once (LOSAT_X_ARCHDUST is a strict-set switch: on unless
+// it is `0`). It chooses between two LOSAT code paths with the same masks and changes no value
+// NCBI computes.
+/// EXPERIMENT (LOSAT_X_ARCHDUST): whether the BLAST archive (outfmt 11) reads the masks that the
+/// search made (`query_masks`) where they give its DUST masks' `LCaseMask`
+/// (`archive::search_masks_serve`), and runs DUST again only for the other queries
+/// (`archive::dust_again`), instead of running DUST again on every query (`=0`). Read only where
+/// the archive is written.
+pub(crate) fn x_archive_dust() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_ARCHDUST"))
+}
+
+// No NCBI counterpart: counters (with the `xstats` feature) of the queries whose archive masks the
+// reports took from the search (`x_archive_dust_count`), and of those among them whose DUST masks
+// the reports made again (`archive::dust_again`), for the line at exit; they change no value.
+static X_ARCHDUST_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_ARCHDUST_AGAIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// EXPERIMENT (LOSAT_X_ARCHDUST): counts (with the `xstats` feature) a report call whose BLAST
+/// archive reads the masks of its `queries` queries that the search made, `again` of them DUST
+/// masks that the reports made again (`archive::dust_again`).
+// No NCBI counterpart: adds to counters; it does not change any value NCBI computes.
+pub(crate) fn x_archive_dust_count(queries: usize, again: usize) {
+    crate::utils::xstats::add(&X_ARCHDUST_QUERIES, queries as u64);
+    crate::utils::xstats::add(&X_ARCHDUST_AGAIN, again as u64);
+}
+
+/// LOSAT_X_ARCHDUST: with LOSAT_X_STATS, the `[X_STATS] ARCHDUST queries=N again=M` line at exit
+/// (only when N is not zero): the queries whose archive masks the search made, and those among
+/// them whose DUST masks the reports made again; none with `LOSAT_X_ARCHDUST=0`.
+// No NCBI counterpart: prints counters; it does not change any value NCBI computes.
+pub(crate) fn x_archive_dust_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let queries = X_ARCHDUST_QUERIES.load(std::sync::atomic::Ordering::Relaxed);
+    let again = X_ARCHDUST_AGAIN.load(std::sync::atomic::Ordering::Relaxed);
+    if queries > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] ARCHDUST queries={queries} again={again}");
+    }
+}
+
 /// The masks of the queries: their DUST masks and, with `-lcase_masking`, their lower-case
 /// letters, then with `-filtering_db` the hits of the repeat search (`repeat_filter`); with
 /// `-window_masker_db` the masks of WindowMasker, which replace DUST's and the lower case

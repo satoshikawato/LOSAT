@@ -113,7 +113,11 @@ ruzstd = "0.9"
 # the C library), and the read-only mappings of the RPS-BLAST profile files
 # (`utils::mapped_file`, as NCBI's `CMemoryFile`), and `fs` for the write-permission
 # test of makeblastdb's output directory (`access`, which NCBI's `euidaccess` calls,
-# `writedb::build_db::check_access_write`). `try_close` reports the error of the
+# `writedb::build_db::check_access_write`) and for the -logfile check's question whether an
+# output file that the argument reader opens would open (`access`, and `open` without creating
+# or emptying, `report::run_files::disk_can_create`), and `process` for the user ID that Linux's
+# rule of sticky folders compares with a FIFO's owner in that question (`geteuid`,
+# `report::run_files::sticky_folder_can_create_fifo`). `try_close` reports the error of the
 # `close` system call that the output files of makeblastdb can have (`writedb::ofstream`), and
 # `termios` queries stdout's terminal column width (`tcgetwinsize`) for
 # `cleanup-blastdb-volumes.py`'s `argparse` wrapping. No BLAST behavior, foreign algorithm, NCBI runtime/build
@@ -122,7 +126,7 @@ ruzstd = "0.9"
 # requirement like every other dependency: Cargo.lock fixes the exact version for every build
 # from this repository (CI and the release with --locked), and Dependabot moves it.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["std", "param", "mm", "fs", "stdio", "termios", "try_close"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "param", "mm", "fs", "process", "stdio", "termios", "try_close"] }
 # The one direct libc call of LOSAT: `cleanup-blastdb-volumes.py` sets SIGXFSZ to "ignore" when it
 # starts, as Python's interpreter does (`cleanup_blastdb_volumes::run`;
 # PD-PURE-RUST-RUNTIME-AUTHORITY approved exception 1, Owner 2026-11-30 20:55 JST `Q-D2-XFSZ=A`). The

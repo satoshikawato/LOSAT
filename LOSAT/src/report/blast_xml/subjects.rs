@@ -47,7 +47,20 @@ pub enum XmlSubjects<'a> {
         /// What the reports do at the `Hit` of each sequence by rank (`db_subject::HitLoads`: one
         /// whose `Hit` throws, one that no report loads), for `hit_names`.
         loads: &'a crate::report::db_subject::HitLoads,
+        /// The queries that NCBI's scopes find for the sequences (`XmlSubjects::found`).
+        found: FoundHits<'a>,
     },
+}
+
+/// The query Bioseqs that the `Hit`s of a database search show in the place of the sequences
+/// whose Seq-align ids NCBI's scope finds as queries (line RG item X7-2c): by the call's query
+/// and the sequence's ordinal id (`report::query_bioseq::FoundFrom`; the default finds none),
+/// proteins where `protein`. Their `Hit_id`, `Hit_def`, `Hit_accession`, XML2's `HitDescr` and
+/// `Hit_len` are the query record's ([`SubjectNames::of_bioseq_record`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FoundHits<'a> {
+    pub query_bioseqs: crate::report::query_bioseq::FoundFrom<'a>,
+    pub protein: bool,
 }
 
 /// The stored titles of a database's sequences by rank.
@@ -238,27 +251,39 @@ impl SubjectNames {
         if ids.subject_local() {
             return Self::of_record(ids.bare_id().as_bytes(), title, protein);
         }
-        let subject = ParsedSubject::of_record(ids, title);
+        Self::of_bioseq_record(&ParsedSubject::of_record(ids, title), protein)
+    }
+
+    /// The names of a record that NCBI's scope holds as a Bioseq of its ids without a
+    /// Blast-def-line (`ParsedSubject::of_record`): a `-subject` record read with
+    /// `-parse_deflines` (`of_believed`), and a query that the scope finds for a database
+    /// sequence (`report::shown_bioseq::FoundBioseq`, line RG item X7-2c; a generated id
+    /// `lcl|Query_N` is a local id, written `Query_N`): its id list, its generated title and the
+    /// accession of its best id, where `GenerateDefline` throws the `catch`'s (`of_unknown` of
+    /// the Seq-align id).
+    pub fn of_bioseq_record(subject: &ParsedSubject, protein: bool) -> Result<Self, Refusal> {
         let (id, accession) = subject.record_xml_ids();
         let Ok(title) = subject.bioseq_title(protein, false) else {
-            return Ok(Self::of_unknown(names::fasta_id(b"", Some(ids))));
+            return Ok(Self::of_unknown(subject.alignment_fasta()));
         };
         if title.reads_past_end {
             return Err(Refusal::ReadsPastEnd);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
-        // The XML2 `HitDescr` of a record whose best id is not local has its accession too.
-        let descriptions = if subject.has_local_best_id() {
-            Vec::new()
-        } else {
-            vec![HitDescription {
-                id: id.clone(),
-                accession: accession.clone(),
-                title: Some(title.text.clone()),
-                taxid: 0,
-                taxonomy: HitTaxonomy::Unnamed,
-            }]
-        };
+        // The one XML2 `HitDescr` of a Bioseq without a Blast-def-line has the accession of its
+        // best id where that is not local (a database search's `Hit` writes the accession of its
+        // names where it has no `HitDescr`, `blast_xml2::writer`).
+        let descriptions = vec![HitDescription {
+            id: id.clone(),
+            accession: if subject.has_local_best_id() {
+                Vec::new()
+            } else {
+                accession.clone()
+            },
+            title: Some(title.text.clone()),
+            taxid: 0,
+            taxonomy: HitTaxonomy::Unnamed,
+        }];
         Ok(SubjectNames {
             id,
             title: title.text,
@@ -490,6 +515,27 @@ impl XmlSubjects<'_> {
         }
     }
 
+    /// The query Bioseq that the scope of the call's query `q_idx` finds for subject `s_idx`
+    /// ([`FoundHits`]; none for a `-subject` set, whose ids `IdScope` checks apart). One test on
+    /// a search where no scope finds one.
+    pub fn found(
+        &self,
+        q_idx: usize,
+        s_idx: usize,
+    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
+        match self {
+            XmlSubjects::Records { .. } => None,
+            XmlSubjects::Database {
+                ordinals, found, ..
+            } => {
+                if !found.query_bioseqs.any() {
+                    return None;
+                }
+                found.query_bioseqs.of(q_idx, *ordinals.get(s_idx)?)
+            }
+        }
+    }
+
     /// `names` of subject `s_idx` as its `Hit` shows them (`HitNames::of`, by the database's
     /// `loads`; the records of a subject set are always loaded).
     pub fn hit_names(&self, s_idx: usize, program: &str) -> Result<HitNames> {
@@ -569,6 +615,12 @@ pub fn hit_ranges<T>(
 pub struct SubjectNameCache<'s, 'a> {
     subjects: &'s XmlSubjects<'a>,
     names: Vec<Option<HitNames>>,
+    /// The names of the found queries' `Hit`s by (call's query, subject), made at their first
+    /// use (`hit`).
+    found: std::collections::HashMap<(usize, usize), SubjectNames>,
+    /// The catch's names of the subjects that a dropped query's report ties to it, by subject,
+    /// made at their first use (`dropped_hit`).
+    caught: std::collections::HashMap<usize, SubjectNames>,
 }
 
 /// The names that a `SubjectNameCache` made (`SubjectNameCache::into_made`), for the cache of a
@@ -595,7 +647,85 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         };
         debug_assert!(names.is_empty() || names.len() == subjects.count());
         names.resize_with(subjects.count(), || None);
-        Self { subjects, names }
+        Self {
+            subjects,
+            names,
+            found: std::collections::HashMap::new(),
+            caught: std::collections::HashMap::new(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The names and `Hit_len` of subject `s_idx`'s `Hit` in the report of the call's query
+    /// `q_idx` (`XmlHit::of`'s): the query record's and its length where NCBI's scope finds a
+    /// query for it (`XmlSubjects::found`, line RG item X7-2c: NCBI loads nothing of the
+    /// sequence), else `get`'s names and `XmlSubjects::length`. `q_idx` is `None` for a report
+    /// that NCBI's formatter makes after it dropped the queries from its scope
+    /// (`blast_xml2::Xml2Run::query_dropped`, `StructuredXml::drops_queries`): no query is found
+    /// there, the `Hit` shows the database's sequence (probes `m.psiblast.weak_*.f13`-`f16` of
+    /// line RG item X7-2c, NCBI BLAST+ 2.17.0).
+    pub fn hit(
+        &mut self,
+        q_idx: Option<usize>,
+        s_idx: usize,
+        program: &str,
+    ) -> Result<(&SubjectNames, i32)> {
+        if let Some((q_idx, bioseq)) =
+            q_idx.and_then(|q_idx| Some((q_idx, self.subjects.found(q_idx, s_idx)?)))
+        {
+            let XmlSubjects::Database { found, .. } = self.subjects else {
+                unreachable!("only a database search finds a query for a subject")
+            };
+            let names = match self.found.entry((q_idx, s_idx)) {
+                std::collections::hash_map::Entry::Occupied(names) => names.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => slot.insert(
+                    SubjectNames::of_bioseq_record(&bioseq.record, found.protein)
+                        .map_err(|refusal| refusal.error(program, "a query title"))?,
+                ),
+            };
+            return Ok((names, bioseq.length() as i32));
+        }
+        let length = self.subjects.length(s_idx);
+        Ok((self.get(s_idx, program)?.names()?, length))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
+    /// [`hit`](Self::hit) of subject `s_idx` in a report that NCBI's formatter makes after it
+    /// dropped the queries from its scope, as `dropped` shows it
+    /// (`report::query_bioseq::DroppedReport::hit` of the subject's definition lines): the
+    /// database's names (`hit` of no query), or the catch's names of its Seq-align id
+    /// (`of_unknown`) with `XmlSubjects::length` where the scope's handle of the query's id ties
+    /// the sequence to the query (line RG item X7-2c); LOSAT's refusal of what the report cannot
+    /// show (`DroppedHit::refuse`).
+    pub(crate) fn dropped_hit(
+        &mut self,
+        dropped: &crate::report::query_bioseq::DroppedReport<'_>,
+        s_idx: usize,
+        program: &str,
+    ) -> Result<(&SubjectNames, i32)> {
+        use crate::report::query_bioseq::DroppedHit;
+        let subjects = self.subjects;
+        if let XmlSubjects::Database {
+            parsed,
+            ordinals,
+            oids,
+            ..
+        } = subjects
+        {
+            if let Some(subject) = parsed.get(s_idx).and_then(Option::as_deref) {
+                let hit = dropped.hit(subject);
+                hit.refuse(subject, || oids.oid(ordinals[s_idx]), program)?;
+                if hit == DroppedHit::Caught {
+                    let names = self
+                        .caught
+                        .entry(s_idx)
+                        .or_insert_with(|| SubjectNames::of_unknown(subject.alignment_fasta()));
+                    return Ok((names, subjects.length(s_idx)));
+                }
+            }
+        }
+        self.hit(None, s_idx, program)
     }
 
     /// The names made so far, for the cache of the run's next report call (`resume`).

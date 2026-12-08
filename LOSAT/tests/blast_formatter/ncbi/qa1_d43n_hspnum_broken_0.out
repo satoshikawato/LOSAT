@@ -1,0 +1,26 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 100 total letters
+
+
+
+Query= qx1 blastx query one
+
+Length=293
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p1 subject one                                                        83.2    5e-28
+sp|P0E1A1.1|E1A1_TEST subject two                                     53.9    2e-16
+p3                                                                    -1.0    0.0  
+
+

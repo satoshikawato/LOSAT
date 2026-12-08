@@ -42,20 +42,28 @@ pub use crate::ncbi_app::args::{genetic_codes, string_values};
 /// (`CallerStart::target`: the file of `-logfile`, which the run hands over with
 /// `CallerStart::finish`), and the error's report is what the command line writes to its standard
 /// error then: NCBI's usage, its line that points to the error logs, the line of `=`. Without a
-/// start (an argv read on its own: `None`) the posts are the report's, as without `-logfile`.
+/// start (an argv read on its own: `None`) the posts are the report's, as without `-logfile`. The
+/// reader takes the start's reading of the arguments, which its `-logfile` check made
+/// (`CallerStart::take_reading`), so that a run reads them once, as on the command line.
 ///
 /// Only `Cli`: the adapter parses nothing else, so the façade does not offer the parser for any
 /// other type.
-pub fn try_parse_cli<I, S>(argv: I, started: Option<&CallerStart>) -> Result<Cli, ArgvError>
+pub fn try_parse_cli<I, S>(argv: I, started: Option<&mut CallerStart>) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    let target = started.map_or(
-        &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
-        CallerStart::target,
-    );
-    crate::cli::try_parse_with_printing_start(argv, target)
+    match started {
+        Some(started) => {
+            let checked = started.take_reading();
+            crate::cli::try_parse_with_printing_start(argv, started.target(), checked)
+        }
+        None => crate::cli::try_parse_with_printing_start(
+            argv,
+            &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
+            None,
+        ),
+    }
 }
 
 /// The message of an argv that the reader or LOSAT's refusals end (`try_parse_cli`), as LOSAT Web
@@ -220,8 +228,8 @@ pub fn search_database_read_files(
 /// strategies (`import::imports_strategies`), where the `-logfile` of `arguments` (the words after
 /// the program's name) names no file (`special_log_target`: none, `-`, empty, `/dev/null`), so
 /// that a run without one reads nothing more, as on the command line
-/// (`report::log_inputs::check_disk_logfile`), and for bytes that do not read as a strategy (the
-/// run's import reports them).
+/// (`report::log_inputs::check_disk_logfile_with`), and for bytes that do not read as a strategy
+/// (the run's import reports them).
 pub fn strategy_reads(
     program: &str,
     arguments: &[&str],
@@ -879,10 +887,12 @@ pub fn refuse_psiblast_phi_pattern(
     Ok(())
 }
 
-/// How `psiblast`'s formatter of `outfmt` cuts hit lists (`BlastpApp::Psiblast.list_cut`), used
-/// by `web/adapter` to group formats into searches.
-pub fn psiblast_list_cut(outfmt: i32) -> ListCut {
-    crate::algorithm::blastp::args::BlastpApp::Psiblast.list_cut(outfmt)
+/// The cuts by which `psiblast`'s output formats `numbers` (in the order in which the run's
+/// searches write them) are searched with others, with the options of `command`
+/// (`BlastpApp::search_cuts`, the library's `api::run` grouping), used by `web/adapter` to group
+/// formats into searches.
+pub fn psiblast_search_cuts(command: &Commands, numbers: &[i32]) -> Vec<ListCut> {
+    crate::api::search_cuts(command, numbers)
 }
 
 // The searches: each program's `run_local` over records in memory and its `run_local_database`

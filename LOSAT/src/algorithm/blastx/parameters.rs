@@ -640,7 +640,7 @@ fn context_cutoffs(
         }
         let ka = if options.gapped { gapped } else { p.ungapped };
         p.hit_cutoff_max = if let Some(gbp) = gumbel {
-            blast_spouge_etos(prelim_evalue, &ka, gbp, c.length as i32, n)
+            blast_spouge_etos(prelim_evalue, &ka, gbp, c.length as i32, i64::from(n))
         } else {
             cutoff_score(options.evalue, &ka, p.search_space, None)
         };

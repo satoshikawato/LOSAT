@@ -129,10 +129,11 @@
 //! - `TooLarge` when the appends of the waves so far pass the bound (`appended` across the waves):
 //!   the build's appends pass it exactly when the serial build's do.
 //! - with more than one wave the passes after the first (each wave's stripes and the next wave's
-//!   appends) run on one gang of the pool's threads per build (`XGang`): helpers spawned once take
-//!   each pass's items and wait between passes, so that a pass does not wake the pool's idle threads
-//!   again (scheduling only: each item is made once, by the same call). A build of one wave has one
-//!   pass after its first (its stripes), a one-latch pass of its own (`XPasses::latched`).
+//!   appends) run on one gang of the pool's threads per build (`XGang`): helpers take each pass's
+//!   items and wait between passes, each posting its seat again on its own thread's queue after a
+//!   pass, so that a pass does not wake the pool's idle threads again (scheduling only: each item is
+//!   made once, by the same call). A build of one wave has one pass after its first (its stripes), a
+//!   one-latch pass of its own (`XPasses::latched`).
 //! - the PV array is set by the stripes only with one wave (its stripes are whole PV words from cell
 //!   0); otherwise it is made from the starts as above.
 //!
@@ -746,7 +747,7 @@ const X_GANG_SPINS: u32 = 1 << 10;
 // No NCBI counterpart: scheduling only (item SC9i of line NP). Each item is made once, by the same
 // call, and its result stored at its index, as in `x_one_latch_pass`.
 /// The helpers of a build's passes after its first (`x_flat_stripes_on`: each wave's stripes and the
-/// next wave's appends): `threads - 1` tasks of the current pool spawned once, in one `rayon::scope`
+/// next wave's appends): `threads - 1` seats, tasks of the current pool in one `rayon::scope`
 /// (`x_with_gang`), that take the items of each pass the calling thread posts (`XGang::pass`) and
 /// between passes wait for the next one (a short spin, then `posted`) until the build closes the
 /// gang. A pass in a scope of its own (`x_one_latch_pass`) woke the pool's idle threads each time
@@ -761,11 +762,14 @@ const X_GANG_SPINS: u32 = 1 << 10;
 /// pool and depends only on its inputs, and a helper waits for nothing but the caller's next pass or
 /// the end; a helper that starts after the end does nothing.
 ///
-/// Only the helpers that join the gang's first pass stay for the next ones. A helper that joins a
-/// later pass first serves that one pass and ends (line RG item X 3a, hs 16 t): a thread can take a
-/// helper's task while it waits inside another job (a subject run of a search beside the build, in
-/// `rayon::scope`'s wait), and that job's end then waited for the gang's close, a block's Pass 1 of
-/// many passes; so such a thread is held one pass at most, as by a one-latch pass.
+/// A helper serves one pass, then posts its seat again (a task of the scope, on its own thread's
+/// queue) for the passes after it, and ends (line RG item X 3a, hs 16 t and S.6). A thread can take a
+/// seat while it waits inside another job (a subject run of a search beside the build, in
+/// `rayon::scope`'s wait): after each pass it is back in that wait, which goes on with its job once
+/// the job can (rayon tests the job's latch before it takes a task of its own queue), so such a
+/// thread is held one pass at most, as by a one-latch pass; an idle thread takes its seat back at
+/// once, without a search of the other threads' queues, and so serves every pass after the one it
+/// joined, whether or not it came in time for the gang's first.
 pub(super) struct XGang {
     threads: usize,
     slot: Mutex<XGangSlot>,
@@ -844,9 +848,10 @@ impl XGang {
         }
     }
 
-    /// A helper: joins each pass posted until the gang is closed, or where the first pass it joins
-    /// is not the gang's first, that pass only.
-    fn serve(&self) {
+    /// A helper's seat: serves the first pass posted after generation `served` (or the last pass,
+    /// while it is open), then, unless that pass was the last, posts the seat again for the passes
+    /// after it (`scope`) and ends.
+    fn serve<'s>(&'s self, scope: &rayon::Scope<'s>, served: usize) {
         {
             // After the end, or after the last pass has closed; a helper that comes while the last
             // pass is open joins it.
@@ -857,48 +862,45 @@ impl XGang {
             self.alive.fetch_add(1, Ordering::AcqRel);
         }
         let _ended = XGangLeave(self, &self.alive);
-        let mut seen = 0usize;
-        // Whether the first pass this helper joined was the gang's first (generation 1).
-        let mut stays = None;
-        loop {
+        let mut seen = served;
+        let (take, last) = loop {
             for _ in 0..X_GANG_SPINS {
                 if self.generation.load(Ordering::Acquire) != seen {
                     break;
                 }
                 std::hint::spin_loop();
             }
-            let take = {
-                let mut slot = self.lock();
-                while slot.generation == seen && !slot.closed {
-                    slot = self
-                        .posted
-                        .wait(slot)
-                        .unwrap_or_else(PoisonError::into_inner);
-                }
-                seen = slot.generation;
-                match slot.take {
-                    Some(take) => {
-                        self.inside.fetch_add(1, Ordering::AcqRel);
-                        let stays = *stays.get_or_insert(seen == 1);
-                        (take, slot.closed || !stays)
-                    }
-                    // The pass closed before this helper came.
-                    None if slot.closed => return,
-                    None => continue,
-                }
-            };
-            let (take, last) = take;
-            {
-                // Leaves the pass also when an item unwinds, so that the caller's wait ends and the
-                // scope passes the panic on.
-                let _left = XGangLeave(self, &self.inside);
-                // SAFETY: the helper joined the pass while it was open (above, under the lock), and
-                // `XGang::pass` keeps the loop alive until `inside` is 0.
-                unsafe { (*take.0)() };
+            let mut slot = self.lock();
+            while slot.generation == seen && !slot.closed {
+                slot = self
+                    .posted
+                    .wait(slot)
+                    .unwrap_or_else(PoisonError::into_inner);
             }
-            if last {
-                return;
+            seen = slot.generation;
+            match slot.take {
+                Some(take) => {
+                    self.inside.fetch_add(1, Ordering::AcqRel);
+                    break (take, slot.closed);
+                }
+                // The pass closed before this helper came.
+                None if slot.closed => return,
+                None => {}
             }
+        };
+        {
+            // Leaves the pass also when an item unwinds, so that the caller's wait ends and the
+            // scope passes the panic on (no seat is posted again then).
+            let _left = XGangLeave(self, &self.inside);
+            // SAFETY: the helper joined the pass while it was open (above, under the lock), and
+            // `XGang::pass` keeps the loop alive until `inside` is 0.
+            unsafe { (*take.0)() };
+        }
+        if !last {
+            // On this thread's own queue: an idle thread pops it next, a thread inside another
+            // job's wait only once that job cannot go on yet. A seat that starts after the end
+            // does nothing, so the seats end with the gang.
+            scope.spawn(move |scope| self.serve(scope, seen));
         }
     }
 
@@ -1031,7 +1033,7 @@ pub(super) fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> 
     let gang = &gang;
     rayon::scope(move |scope| {
         for _ in 1..gang.threads {
-            scope.spawn(move |_| gang.serve());
+            scope.spawn(move |scope| gang.serve(scope, 0));
         }
         let _close = XGangClose(gang);
         body(gang)

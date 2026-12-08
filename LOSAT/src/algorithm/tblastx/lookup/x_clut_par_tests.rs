@@ -250,32 +250,31 @@ fn gang_passes_run_each_extra_task_and_item_once_extras_first() {
     assert_eq!(log.into_inner().unwrap(), in_order(5, 3), "one-latch order");
 }
 
-// No NCBI counterpart: line RG item X 3a (hs 16 t). A gang's helper that joins its first pass
-// stays for each later pass; one that joins a later pass first (its thread was busy, as a thread
-// that takes a helper's task inside another job's wait is) serves that pass only and leaves
-// (`XGang::serve`), so that such a thread is held one pass at most. On a pool of 2 threads, the
-// caller's first item of a pass waits for an item made by the other thread: with the other thread
-// free from the start its helper makes items of all three passes; with it held by a job until the
-// first pass has ended, the helper makes items of the second pass and, in 2 s, none of the third.
-#[test]
-fn a_late_gang_helper_serves_one_pass_and_an_early_one_stays() {
-    // Whether `done` holds before `limit` has passed (yielding meanwhile).
-    fn holds_within(limit: std::time::Duration, done: impl Fn() -> bool) -> bool {
-        let deadline = std::time::Instant::now() + limit;
-        loop {
-            if done() {
-                return true;
-            }
-            if std::time::Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::yield_now();
+// Whether `done` holds before `limit` has passed (yielding meanwhile, running no job of the pool).
+fn holds_within(limit: std::time::Duration, done: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        if done() {
+            return true;
         }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::yield_now();
     }
-    let (long, short) = (
-        std::time::Duration::from_secs(30),
-        std::time::Duration::from_secs(2),
-    );
+}
+
+/// The cap on the waits for an event that happens in a few milliseconds.
+const X_LONG_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+// No NCBI counterpart: line RG item X 3a (S.6 4 t). Every pass of a gang gets the helpers that are
+// free, also where they came after its first pass (the first was short, or their threads were busy):
+// a helper serves one pass and posts its seat again, which its thread, idle, takes back for the next
+// pass (`XGang::serve`). On a pool of 2 threads, the caller's first item of a pass waits for an item
+// made by the other thread: with the other thread free from the start its helper makes items of all
+// three passes; with it held by a job until the first pass has ended, of the second and the third.
+#[test]
+fn a_gang_helper_that_comes_after_the_first_pass_serves_each_later_pass() {
     for late in [false, true] {
         let others: [AtomicUsize; 3] = Default::default();
         let (held, release) = (AtomicBool::new(false), AtomicBool::new(false));
@@ -286,10 +285,10 @@ fn a_late_gang_helper_serves_one_pass_and_an_early_one_stays() {
                     // Holds the other thread (this one runs no job while it waits here).
                     scope.spawn(|_| {
                         held.store(true, Ordering::Release);
-                        let _ = holds_within(long, || release.load(Ordering::Acquire));
+                        let _ = holds_within(X_LONG_WAIT, || release.load(Ordering::Acquire));
                     });
                     assert!(
-                        holds_within(long, || held.load(Ordering::Acquire)),
+                        holds_within(X_LONG_WAIT, || held.load(Ordering::Acquire)),
                         "the other thread takes the job"
                     );
                 }
@@ -299,8 +298,6 @@ fn a_late_gang_helper_serves_one_pass_and_an_early_one_stays() {
                             if late && pass == 1 {
                                 release.store(true, Ordering::Release);
                             }
-                            // The pass the helper is expected in: none but its first late.
-                            let joins = !late || pass == 1;
                             let made = gang.pass(
                                 16,
                                 pass == 2,
@@ -309,8 +306,7 @@ fn a_late_gang_helper_serves_one_pass_and_an_early_one_stays() {
                                     if std::thread::current().id() != caller {
                                         others[pass].fetch_add(1, Ordering::AcqRel);
                                     } else if std::mem::take(first) && (pass > 0 || !late) {
-                                        let limit = if joins { long } else { short };
-                                        let _ = holds_within(limit, || {
+                                        let _ = holds_within(X_LONG_WAIT, || {
                                             others[pass].load(Ordering::Acquire) > 0
                                         });
                                     }
@@ -327,7 +323,7 @@ fn a_late_gang_helper_serves_one_pass_and_an_early_one_stays() {
             })
         });
         let want = if late {
-            [false, true, false]
+            [false, true, true]
         } else {
             [true, true, true]
         };
@@ -336,6 +332,84 @@ fn a_late_gang_helper_serves_one_pass_and_an_early_one_stays() {
             "late {late}: the passes with an item made by the helper"
         );
     }
+}
+
+// No NCBI counterpart: line RG item X 3a (hs 16 t). A thread that takes a gang's seat while it
+// waits inside another job (a search's `rayon::scope` beside the build) goes on with that job after
+// a pass once the job can, while the gang is still open (`XGang::serve`). On a pool of 3 threads: a
+// job on a second thread joins with a half that the third thread takes and holds, so the second
+// thread waits in the join and takes a seat of the gang; the caller's first item of the first pass
+// waits for an item made by it. The half is let go after that pass, and the caller posts passes until
+// it sees the job ended (30 s at most), then the last one.
+#[test]
+fn a_thread_that_takes_a_seat_inside_another_job_goes_on_with_it_after_a_pass() {
+    let (stolen, release, job_done) = (
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+    );
+    let made_by_others = AtomicUsize::new(0);
+    let ended_while_open = in_pool(3, || {
+        let caller = std::thread::current().id();
+        rayon::scope(|scope| {
+            scope.spawn(|_| {
+                rayon::join(
+                    // Ends once the other half is taken by the third thread, so that this thread
+                    // then waits for it in the join.
+                    || holds_within(X_LONG_WAIT, || stolen.load(Ordering::Acquire)),
+                    || {
+                        stolen.store(true, Ordering::Release);
+                        holds_within(X_LONG_WAIT, || release.load(Ordering::Acquire))
+                    },
+                );
+                job_done.store(true, Ordering::Release);
+            });
+            assert!(
+                holds_within(X_LONG_WAIT, || stolen.load(Ordering::Acquire)),
+                "the third thread takes the join's other half"
+            );
+            let ended_while_open = x_with_gang(3, |gang| {
+                let deadline = std::time::Instant::now() + X_LONG_WAIT;
+                let mut pass = 0usize;
+                loop {
+                    let ended = job_done.load(Ordering::Acquire);
+                    let last = ended || std::time::Instant::now() >= deadline;
+                    let made = gang.pass(
+                        16,
+                        last,
+                        || true,
+                        |first, index| {
+                            if std::thread::current().id() != caller {
+                                made_by_others.fetch_add(1, Ordering::AcqRel);
+                            } else if std::mem::take(first) && pass == 0 {
+                                assert!(
+                                    holds_within(X_LONG_WAIT, || {
+                                        made_by_others.load(Ordering::Acquire) > 0
+                                    }),
+                                    "the waiting thread takes a seat"
+                                );
+                            }
+                            index
+                        },
+                    );
+                    assert_eq!(made, (0..16).collect::<Vec<_>>());
+                    release.store(true, Ordering::Release);
+                    if last {
+                        break ended;
+                    }
+                    pass += 1;
+                    std::thread::yield_now();
+                }
+            });
+            release.store(true, Ordering::Release);
+            ended_while_open
+        })
+    });
+    assert!(job_done.load(Ordering::Acquire), "the job ends");
+    assert!(
+        ended_while_open,
+        "the job ended while the gang was open (its thread left the gang after a pass)"
+    );
 }
 
 fn in_pool<R: Send>(threads: usize, work: impl FnOnce() -> R + Send) -> R {

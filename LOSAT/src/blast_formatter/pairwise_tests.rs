@@ -362,6 +362,49 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     };
     assert!(sorted.sorts());
     assert!(refuse_bioseq_in_hits(false, sorted).is_err());
+    // `hits_of_one_subject`: the joined Bioseq's two hits refuse the query-anchored formats and the
+    // sorts, not the pairwise format unsorted. A subject that no sequence holds (source 0) in two
+    // hits is not counted; under a sort the sort's join (asked only then) decides.
+    let anchored = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let unsorted = ReportSort::default();
+    let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], shown, join| {
+        hits_of_one_subject((runs, joined), sources, shown, || join)
+    };
+    let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted), false);
+    assert!(held && refusal.is_err());
+    let (held, refusal) = of(
+        &runs,
+        &joined,
+        &[],
+        (PairwiseView::Pairwise, unsorted),
+        false,
+    );
+    assert!(held && refusal.is_ok());
+    let (held, refusal) = of(&runs, &joined, &[], (PairwiseView::Pairwise, sorted), false);
+    assert!(held && refusal.is_err());
+    let none = JoinedBioseqs::default();
+    let nowhere = [SubjectSource::NoBioseq(kcd8_gi_subject())];
+    let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, (anchored, unsorted), true);
+    assert!(!held && refusal.is_ok());
+    let (held, refusal) = of(
+        &[0, 1, 0],
+        &none,
+        &nowhere,
+        (PairwiseView::Pairwise, sorted),
+        true,
+    );
+    assert!(!held && refusal.is_err());
+    let (held, refusal) = of(
+        &[0, 1, 0],
+        &none,
+        &nowhere,
+        (PairwiseView::Pairwise, sorted),
+        false,
+    );
+    assert!(!held && refusal.is_ok());
 }
 
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {

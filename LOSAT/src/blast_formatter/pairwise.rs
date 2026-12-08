@@ -1198,50 +1198,21 @@ pub(super) fn print_object(
         };
         let ended = end.is_some();
         let hits = runs.len();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
-        // The hits of the subjects that a sequence holds: a subject that none holds
-        // (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored
-        // display mixes only the Seq-aligns whose subject a sequence holds), so it is not counted.
-        let held = |source: u32| {
-            !matches!(
-                subjects.sources.get(source as usize),
-                Some(SubjectSource::NoBioseq(_))
-            )
-        };
-        // Each hit's sources: its first Seq-align's and the `-subject` Bioseqs shown in it
-        // (`JoinedBioseqs`), as `CAlnMix` makes one sequence per Bioseq whichever hit shows it
-        // (NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose ids match and the
-        // first of a later hit: its longer segment's row first; review 17 B1 of line DBID).
-        let held_in_hits = bioseq_in_hits(
-            runs.iter()
-                .copied()
-                .enumerate()
-                .chain(joined.hit_sources())
-                .filter(|&(_, source)| held(source)),
-        );
+        let (held_in_hits, refusal) =
+            hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
+                sorted_hits_join(
+                    (&aligns, &align_s_idx),
+                    (&sorted_failures, &range_failures),
+                    &sorted_unsupported,
+                    sort,
+                    translated == Some(Translated::Tblastx),
+                )
+            });
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
-        if held_in_hits {
+        if held_in_hits || refusal.is_err() {
             catch_up_tables!(runs.len());
-            let apart_in_rows = view != PairwiseView::Pairwise;
-            refuse_bioseq_in_hits(apart_in_rows, sort)?;
-        } else if sort.sorts()
-            && bioseq_in_hits(runs.iter().copied().enumerate())
-            && sorted_hits_join(
-                (&aligns, &align_s_idx),
-                (&sorted_failures, &range_failures),
-                &sorted_unsupported,
-                sort,
-                translated == Some(Translated::Tblastx),
-            )
-        {
-            catch_up_tables!(runs.len());
-            return Err(refused(
-                "a query in which a subject that no sequence holds (a local or SRA Seq-id) is in \
-                 two hits, with two hits of matching subject ids that the sort of -sorthits or \
-                 -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
-                 hit",
-            ));
+            refusal?;
         }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
         let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
@@ -2491,6 +2462,55 @@ fn write_query_range(
         crate::report::pairwise::FoundRecords::default(),
     )?;
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
+/// Whether a subject that a sequence holds is in two of a query's hits (`runs`, the hits' first
+/// sources, and the `-subject` Bioseqs `joined` shown in them, as `CAlnMix` makes one sequence per
+/// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
+/// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
+/// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
+/// `sort` if so, else, under a sort and with a subject in two hits, the join of two hits that
+/// `sorted_join` finds (`sorted_hits_join`). A subject that no sequence holds
+/// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
+/// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
+fn hits_of_one_subject(
+    (runs, joined): (&[u32], &JoinedBioseqs<'_>),
+    sources: &[SubjectSource],
+    (view, sort): (PairwiseView, crate::report::hit_sort::ReportSort),
+    sorted_join: impl FnOnce() -> bool,
+) -> (bool, Result<()>) {
+    let held = |source: u32| {
+        !matches!(
+            sources.get(source as usize),
+            Some(SubjectSource::NoBioseq(_))
+        )
+    };
+    let held_in_hits = bioseq_in_hits(
+        runs.iter()
+            .copied()
+            .enumerate()
+            .chain(joined.hit_sources())
+            .filter(|&(_, source)| held(source)),
+    );
+    if held_in_hits {
+        return (
+            true,
+            refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort),
+        );
+    }
+    if sort.sorts() && bioseq_in_hits(runs.iter().copied().enumerate()) && sorted_join() {
+        return (
+            false,
+            Err(refused(
+                "a query in which a subject that no sequence holds (a local or SRA Seq-id) is in \
+                 two hits, with two hits of matching subject ids that the sort of -sorthits or \
+                 -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
+                 hit",
+            )),
+        );
+    }
+    (false, Ok(()))
 }
 
 /// Whether one subject is in several of a query's hits: `hit_sources` gives (hit, source) pairs,

@@ -6240,6 +6240,128 @@ fn both_walks_read_a_found_hit_where_its_held_report_is_made() {
     }
 }
 
+// Line PS, PS-DLTX-N3: the calls of `both_walks_read_a_found_hit_where_its_held_report_is_made`
+// with a found `Hit` Q whose Bioseq's build throws (a PDB Seq-align id whose handle changes the
+// chain, `ParsedSubject::bioseq_load_throws`; a query read with -parse_deflines that holds the
+// id). Where the making of the held report loads Q (`CallReads::making_reads`), that load asks
+// the database's loader, which the scope's find does not spare (`HitLoads::seen_by_scope`): the
+// walk of a run of one format (outfmt 15 alone) gives NCBI's catch, and a call whose formats
+// refuse a throw (`ThrowRefusal::Mixed`: a library call of psiblast that writes outfmt 15 and 6)
+// refuses Q before any byte, with the words of every other subject whose Bioseq load throws in
+// such a call. Where no making loads Q (a later call that makes the report in the batch's scope,
+// a scope that finds Q, no making), nothing throws and the find spares Q its lookup.
+#[test]
+fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught_or_refused() {
+    let q = sequence(
+        vec![
+            pdb_id("1AB1", Some(321), None),
+            pdb_id("1AB1", Some(65), None),
+        ],
+        0,
+    );
+    assert!(q.bioseq_load_throws());
+    let read = |batch: usize| ReportRead {
+        one_by_one: false,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    let held = CallReads {
+        held: true,
+        found: [(0, 0)].into_iter().collect(),
+        ..CallReads::default()
+    };
+    let epilog = CallReads {
+        epilog: true,
+        ..held.clone()
+    };
+    let later = CallReads {
+        later: true,
+        dropped: true,
+        ..held.clone()
+    };
+    // (case, the call, whether report 1 (batch 1, no `Hit`) arrives and makes the report, whether
+    // a making loads Q).
+    let cases = [
+        ("epilog", epilog.clone(), false, true),
+        ("later, after the drop", later.clone(), false, true),
+        (
+            "later, in the batch",
+            CallReads {
+                dropped: false,
+                ..later.clone()
+            },
+            false,
+            false,
+        ),
+        (
+            "later, found there",
+            CallReads {
+                later_found: [HeldKey::Key(0)].into_iter().collect(),
+                ..later
+            },
+            false,
+            false,
+        ),
+        ("never", held, false, false),
+        ("arrival", epilog.clone(), true, true),
+        (
+            "arrival, found there",
+            CallReads {
+                held_found: [(1, HeldKey::Key(0))].into_iter().collect(),
+                ..epilog
+            },
+            true,
+            false,
+        ),
+    ];
+    let exception = crate::ncbi_exception::NcbiException::new(
+        crate::seqdb::GET_BIOSEQ_SITE,
+        crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
+    );
+    let reads = BioseqReads {
+        taxonomy: false,
+        empty_handle: true,
+    };
+    let ordered = FormatThrow::from(Some(RunThrow::every_row(AfterThrow::EndsReport)));
+    let mut wrong = Vec::new();
+    for (case, call, arrives, loads_q) in cases {
+        let mut reports = vec![(read(0), vec![Some(0)])];
+        if arrives {
+            reports.push((read(1), Vec::new()));
+        }
+        for run in [ordered, FormatThrow::Refused(ThrowRefusal::Mixed)] {
+            let loads = HitLoads::of_call(
+                LoadsBefore::none(),
+                run,
+                reports.clone(),
+                |key: usize| (key == 0).then_some(&q),
+                |_: usize, _: usize| 0,
+                (&call, NO_HOLDER_LINES),
+            );
+            let refuses = matches!(run, FormatThrow::Refused(_));
+            // The ordered walk's making catches Q's throw; the unordered one loads it refused.
+            let thrown = (loads_q && !refuses).then_some(&exception);
+            if loads.thrown(0) != thrown || (loads.load(0) == HitLoad::Throws) != thrown.is_some() {
+                wrong.push(format!(
+                    "{case} {run:?}: {:?} {:?}",
+                    loads.load(0),
+                    loads.thrown(0)
+                ));
+            }
+            let seen = true;
+            let check = q.fetched_with_scope(reads, loads.load_seen(0, seen), seen);
+            let refused = check.as_ref().err().is_some_and(|words| {
+                words.contains(ThrowRefusal::Mixed.words())
+                    && words.contains("whose Bioseq load in the database throws")
+            });
+            if refused != (loads_q && refuses) || (check.is_err() && !refused) {
+                wrong.push(format!("{case} {run:?}: {check:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alone() {
     // Review 1 of line DBID hr-3, M3 with the prefetch on (probe family `m3`, `q12.it2.6n.ne`): O

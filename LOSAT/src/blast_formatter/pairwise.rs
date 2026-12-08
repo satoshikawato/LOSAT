@@ -4516,17 +4516,17 @@ fn hsp_core<'s>(
                 // whole from the record's end (`(length - last).rem_euclid(3)`), with which the
                 // writers rebuild the row (`seqalign::translated_row_segments`); `GetFrame`'s
                 // truncating `%` gives the same frame for a row inside its record, and the frame
-                // the report shows of a row past the end (`report::pairwise::shown_frame`).
-                let frame = if ds.strands[row] == Strand::Minus {
-                    // `GetBioseqLength` cast to an `int`, as `tabular_seqalign::frame`.
-                    let length = i64::from(lengths[row] as u32 as i32);
-                    -((length - last as i64).rem_euclid(3) + 1) as i32
+                // the report shows of a row past the end (`report::pairwise::shown_frame`): 0 or
+                // +1 there, the kept frame plus 3.
+                let frame = crate::report::tabular_seqalign::frame(
+                    start.0 as i64 - 1,
+                    ds.strands[row],
+                    lengths[row] as i64,
+                );
+                let frame = if ds.strands[row] == Strand::Minus && frame >= 0 {
+                    frame - 3
                 } else {
-                    crate::report::tabular_seqalign::frame(
-                        start.0 as i64 - 1,
-                        ds.strands[row],
-                        lengths[row] as i64,
-                    )
+                    frame
                 };
                 frames[row] = Some(frame as i8);
                 rows[row] = start;

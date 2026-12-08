@@ -4,5 +4,6 @@
   lists) now give NCBI BLAST+'s output, the ids, titles, lengths and taxids of each batch's record,
   instead of refusing; tables with taxonomy name fields (`sscinames`, `scomnames`, `sblastnames`,
   `sskingdoms` and their single forms), outfmt 18, BLAST XML, XML2 and JSON (outfmt 5, 13 to 16),
-  the Seq-align formats and the archive (outfmt 8, 9, 11 and 12) still refuse those subjects (line
-  DBID hlb).
+  the Seq-align formats and the archive (outfmt 8, 9, 11 and 12) still refuse those subjects (frozen
+  NCBI BLAST+ 2.17.0 rows `db.hlb.ps.o2.q12.6`, `db.hlb.ps.o2.q12.c6`, `db.hlb.bp.o2.b1q21.6` and
+  `db.hlb.bp.o2.b1q21.7`) (line DBID hlb).

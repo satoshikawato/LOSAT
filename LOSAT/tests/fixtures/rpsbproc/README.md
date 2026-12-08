@@ -46,7 +46,7 @@ Inputs and frozen NCBI outputs for `losat rpsbproc` (NCBI rpsbproc 0.5.1, the 20
 
 ## CASES.tsv
 
-`case`, `use` (`compare`: LOSAT must give the same stdout, stderr and exit code; `linux`: the same, on Linux only; `device`: the same on Linux with a stream on a device that fails, the mode the case's first word (`full`, `closed`, `errclosed`, `errfull`, `merged`; `tests/rpsbproc_fixtures.rs`, `rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams`), where NCBI's process is ended by SIGPIPE (`rc` `-13`) and LOSAT's exits with 0 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10); `refuse`: LOSAT refuses, exit 1, with
+`case`, `use` (`compare`: LOSAT must give the same stdout, stderr and exit code; `linux`: the same, on Linux only; `device`: the same on Linux with a stream on a device that fails, the mode the case's first word (`full`, `closed`, `errclosed`, `errfull`, `merged`; `tests/rpsbproc_fixtures.rs`, `rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams`); where NCBI's run ends with exit status 0 after a failed write of the report (the `linux` rows `full_o_*`, the `device` mode `full`) or NCBI's process is ended by SIGPIPE (`rc` `-13`), LOSAT's ends with `BLAST failed to write output` on standard error (not where standard error is the closed pipe) and exit status 6, and the rest is compared (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10); `refuse`: LOSAT refuses, exit 1, with
 the bytes of `refused/<case>.{out,err,rc}`: the refusals of PS16b, PS16c and PS16d below; `widened` and `tied`: LOSAT's
 bytes of `widened/` and `tied/`, below), `stdin` (`-` = empty), `setup`
 (`data-without:<file>`: a directory `data_missing/` holding the data files except that one; `data-with:<dir>`: a
@@ -54,6 +54,10 @@ directory `<dir>/` holding the data files with those of `data_with/<dir>/` in th
 same with those of `data_with/<a>/` first, then those of `data_with/<dir>/`), `arguments` (split on
 spaces). PS16a's cases of `-t feats`, `-t both` and the default `-t` (named `refuse_*` until PS16b) are `t_feats`,
 `t_both` and `t_default`.
+
+Every file of `oracle/`, `refused/`, `tied/` and `widened/` is `<case>.<suffix>` of a row whose `use` reads it there, or
+one of the tables `tied/CLASSES.tsv` and `widened/PAIRS.tsv`: the test `every_frozen_file_belongs_to_a_row` names each file
+that no row reads, so a removed row's files go with it.
 
 ## Sites and motifs (PS16b)
 

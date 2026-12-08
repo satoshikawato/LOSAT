@@ -367,10 +367,11 @@ impl RunLog {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 impl RunLog {
     /// The log of a run whose start's post to the file of `-logfile` failed (`start_failed`; a
-    /// malformed `.ncbirc`'s post to `/dev/full`), for the tests of the batches' end.
+    /// malformed `.ncbirc`'s post to `/dev/full`), for the tests of the batches' end (Linux only:
+    /// `/dev/full`).
     pub(super) fn start_failed_for_tests() -> RunLog {
         RunLog {
             target: None,

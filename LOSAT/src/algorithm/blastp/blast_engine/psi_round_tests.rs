@@ -243,7 +243,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
 #[test]
 fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
     let carries = crate::algorithm::blastp::held_report::HeldCarries::default();
-    let record_hits = std::sync::Mutex::new(crate::report::db_subject::RecordHits::default());
+    let record_hits = super::super::RunRecords::default();
     let section = DomainCall {
         query: 0,
         ordinal: 0,

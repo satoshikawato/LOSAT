@@ -3374,7 +3374,7 @@ r_ps_unr_4	-archive in/r_ps_unr.asn -outfmt 4
 r_ps_unr_log	-archive in/r_ps_unr.asn -outfmt 0 -logfile @OUT@/log.txt
 r_batch_ps_unr_0	-archive in/r_batch_ps_unr.asn -outfmt 0
 r_batch_ps_unr_3	-archive in/r_batch_ps_unr.asn -outfmt 3
-# Row of item 6e (line RG item F3 PR 6e, agent 6E14 of ad-RG-F3-40, review R-6e-1 M-2, 2026-12-04): NCBI BLAST+ 2.17.0 as the rows above, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_bn_subjlcl.asn (in/loc_bn.asn with the subject AB000012.1 of its second Seq-align set to the local id nowhere, which the database lacks) at -outfmt 6, where NCBI asks no server for the local id and throws a null-pointer exception whose stack trace differs from run to run (one run's record kept); LOSAT's refusal names the Seq-id and the database.
+# Row of item 6e (line RG item F3 PR 6e, agent 6E14 of ad-RG-F3-40, review R-6e-1 M-2, 2026-12-04): NCBI BLAST+ 2.17.0 as the rows above, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_bn_subjlcl.asn (in/loc_bn.asn with the subject AB000012.1 of its second Seq-align set to the local id nowhere, which the database lacks) at -outfmt 6, where NCBI asks no server for the local id and throws a null-pointer exception whose stack trace differs from run to run (one run's record kept); LOSAT refuses the table by name (the null pointer is at the subject's accession; since item 6h the other formats of such an archive are written as NCBI's, rows 6h_*).
 r_bn_subjlcl_6	-archive in/r_bn_subjlcl.asn -outfmt 6
 # Rows of item 6e, SRA Seq-ids (line RG item F3 PR 6e, agent 6E17 of ad-RG-F3-41, review R-6e-2 M-A, 2026-12-04): NCBI BLAST+ 2.17.0 as the rows above, every row run twice, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_ps_sra.asn (in/r_ps_unr.asn with the local id nowhere replaced by the general id gnl|SRA|nowhere, as a psiblast -parse_deflines search of a FASTA query with that id writes it), in/loc_sra_c.asn and in/loc_srl_c.asn (in/loc_lcl_c.asn with the location's id gnl|SRA|s1 and gnl|sra|s1). NCBI's GenBank loader asks no server for a general id of the database SRA in any case (dispatcher.cpp:261-266), so NCBI writes what it writes for a local id: the post of the query that it does not resolve at -outfmt 0 and 3 (exit status 255), the rows without the query's sequence at -outfmt 6 and 10 (byte-identical runs). Refused: in/loc_sra_c.asn at -outfmt 7 and 11 (NCBI follows the null Bioseq handle, a stack trace that differs from run to run), in/r_bn_subjsra.asn (in/r_bn_subjlcl.asn with the subject gnl|SRA|nowhere) at -outfmt 6 (as r_bn_subjlcl_6), in/r_ps_gnlx.asn (in/r_ps_unr.asn with the general id gnl|XYZ|nowhere) at -outfmt 0, where NCBI asks its servers; one run's record kept of each.
 r_ps_sra_0	-archive in/r_ps_sra.asn -outfmt 0
@@ -3389,6 +3389,50 @@ loc_sra_c_7	-archive in/loc_sra_c.asn -outfmt 7
 loc_sra_c_11	-archive in/loc_sra_c.asn -outfmt 11
 r_bn_subjsra_6	-archive in/r_bn_subjsra.asn -outfmt 6
 r_ps_gnlx_0	-archive in/r_ps_gnlx.asn -outfmt 0
+# Rows of item 6h (agent 6H-4 of ad-RG-F3-65, 2026-12-07; items/6h.md, review R-6e-1 M-2): a subject Seq-id that neither the request nor the database holds and that NCBI BLAST+ 2.17.0 resolves without a server (a local id, a general id of the database SRA, and the accession AB000012.1 of a protein database made with -parse_seqids, which the database stores as a local id; no 6h archive holds a gnl|BL_ORD_ID id, a missing one asks the servers). Archives in/6h_{bn,bp,tn,bpacc,bnt}.asn were written by NCBI's own searches (blastn, blastp, tblastn; twice, identical, rc 0) on in/db/6h_{n,p,pacc,t}, and the databases were then rebuilt (makeblastdb -parse_seqids; 6h_t with -taxid 9606) from the same FASTA without the hit subjects; no hand edit (tmp/6h3/tools/mk6h.py). NCBI's blast_formatter ran twice on each row with identical bytes and rc 0: its 'Sequence with id ... no longer exists in database...alignment skipped' report (-outfmt 0 to 4, 0 -html), the rows of the structured and organism formats without the hit. The tables (-outfmt 6, 7) of a row whose subject has no accession follow a null pointer at NCBI (a stack trace that differs from run to run, one run's record kept); LOSAT refuses them by name.
+6h_bn_0	-archive in/6h_bn.asn -outfmt 0
+6h_bn_0h	-archive in/6h_bn.asn -outfmt 0 -html
+6h_bn_1	-archive in/6h_bn.asn -outfmt 1
+6h_bn_3	-archive in/6h_bn.asn -outfmt 3
+6h_bn_5	-archive in/6h_bn.asn -outfmt 5
+6h_bn_13	-archive in/6h_bn.asn -outfmt 13 -out @OUT@/o.json
+6h_bn_15	-archive in/6h_bn.asn -outfmt 15
+6h_bn_16	-archive in/6h_bn.asn -outfmt 16
+6h_bn_17	-archive in/6h_bn.asn -outfmt 17
+6h_bn_18	-archive in/6h_bn.asn -outfmt 18
+6h_bp_0	-archive in/6h_bp.asn -outfmt 0
+6h_bp_0h	-archive in/6h_bp.asn -outfmt 0 -html
+6h_bp_1	-archive in/6h_bp.asn -outfmt 1
+6h_bp_3	-archive in/6h_bp.asn -outfmt 3
+6h_bp_5	-archive in/6h_bp.asn -outfmt 5
+6h_bp_13	-archive in/6h_bp.asn -outfmt 13 -out @OUT@/o.json
+6h_bp_15	-archive in/6h_bp.asn -outfmt 15
+6h_bp_16	-archive in/6h_bp.asn -outfmt 16
+6h_bp_18	-archive in/6h_bp.asn -outfmt 18
+6h_tn_0	-archive in/6h_tn.asn -outfmt 0
+6h_tn_0h	-archive in/6h_tn.asn -outfmt 0 -html
+6h_tn_1	-archive in/6h_tn.asn -outfmt 1
+6h_tn_3	-archive in/6h_tn.asn -outfmt 3
+6h_tn_5	-archive in/6h_tn.asn -outfmt 5
+6h_tn_13	-archive in/6h_tn.asn -outfmt 13 -out @OUT@/o.json
+6h_tn_15	-archive in/6h_tn.asn -outfmt 15
+6h_tn_16	-archive in/6h_tn.asn -outfmt 16
+6h_tn_18	-archive in/6h_tn.asn -outfmt 18
+6h_bpacc_0	-archive in/6h_bpacc.asn -outfmt 0
+6h_bpacc_5	-archive in/6h_bpacc.asn -outfmt 5
+6h_bnt_18	BLASTDB=../seqdb/taxdb/good -archive in/6h_bnt.asn -outfmt 18
+6h_bn_6	-archive in/6h_bn.asn -outfmt 6
+6h_bn_7	-archive in/6h_bn.asn -outfmt 7
+# Rows of item 6h, fix round 1 (agent 6H-5 of ad-RG-F3-66, 2026-12-08; review R-6H-1 H-1 to H-3): -sorthits 1, 3 and 4 and -sorthsps 4 read the length and the row ends of the Seq-align of a subject that no Bioseq holds (its 'Query cover' and 'Max ident' columns, its place in the sorts); with a database, such a subject's Seq-align of a minus query row over a plus subject row ends NCBI BLAST+ 2.17.0's prefetch after its loads, with the warning 'Error pre-fetching sequence data'. Archives in/6h_bnf.asn and in/6h_tx.asn were written by NCBI's own blastn and tblastx searches (twice, identical, rc 0) on in/db/6h_f, and the database was then rebuilt (makeblastdb -parse_seqids) from the same FASTA without the hit subjects; no hand edit (tmp/6h5/tools/mk6h5.py). NCBI's blast_formatter ran twice on each row with identical bytes and rc 0.
+6h_bnf_0	-archive in/6h_bnf.asn -outfmt 0
+6h_bnf_15	-archive in/6h_bnf.asn -outfmt 15
+6h_tx_sp4	-archive in/6h_tx.asn -outfmt 0 -sorthsps 4
+6h_bn_sh3	-archive in/6h_bn.asn -outfmt 0 -sorthits 3
+6h_bn_sh4	-archive in/6h_bn.asn -outfmt 0 -sorthits 4
+r_bn_subjlcl_sh1	-archive in/r_bn_subjlcl.asn -outfmt 0 -sorthits 1
+# Rows of item 6h, fix round 1 part B (agent 6H-8 of ad-RG-F3-66, 2026-12-08; review R-6H-1 H-4): `-show_gis` at -outfmt 0 and 3 of in/r_bn_subjlcl.asn, whose second Seq-align names a subject (local id nowhere) that neither the request nor the database in/db/s3gb holds. NCBI BLAST+ 2.17.0 (blast_formatter, run twice, identical, rc 0, by remaining-gaps-20261112/F/f3/tmp/6h8/tools/ncbi14.py) prints the GI of that subject's description line from a variable it never sets (the archive does not decide it: both runs of this blastn archive agree, while the same subject in blastp, tblastn and tblastx archives gives a number that differs from run to run); LOSAT refuses the two rows by name where a description table prints the line. The same archive with -num_descriptions 0, or with a sort that puts a held subject first, is written as NCBI's.
+r_bn_subjlcl_gis0	-archive in/r_bn_subjlcl.asn -outfmt 0 -show_gis
+r_bn_subjlcl_gis3	-archive in/r_bn_subjlcl.asn -outfmt 3 -show_gis
 # Rows from of5_bx on (line RG item F3 PR 5c, agents 5C-1 to 5C-4 of ad-RG-F3-34/37, 2026-12-04): the structured XML and JSON formats (5, 13-16) and the organism report (18) of translated-search archives (blastx, tblastn, tblastn -in_pssm, tblastx, rpstblastn; -db and -subject, genetic codes other than 1, minus strands, masks, ungapped, a batch, BL2SEQ_LEGACY=1 -subject archives, a blastx+tblastn archive whose report ends with NCBI's caught exceptions). NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every NCBI run under unshare -rn and prlimit with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, run twice with identical bytes (F3/tmp/5c/tools/probe5c.py, freeze5c.py). New archives (the official 2.17.0 search programs, local, unshare -rn): in/t5b_bx.asn = blastx -query ../db_search/ids/ndup.fna -db pmv, in/t5b_tn.asn = tblastn -query ../db_search/ids/pdup.faa -db nmv, in/t5b_tx.asn = tblastx -query ../db_search/ids/ndup.fna -db nmv -evalue 1e-20 -max_hsps 2 (BLASTDB=../db_search/t5b, -outfmt 11; formatted with the taxonomy database ../seqdb/taxdb/good), in/mix_bx_p.asn = in/bx.asn followed by in/bp_db.asn (a blastx object before a blastp one). The tblastn -in_pssm rows read in/ptn.asn and in/ptn_subj.asn, the hand-edited archives of the of6_ptn rows (in/tn.asn and in/tn_subj.asn with their service changed to psi, as NCBI's servers save PSI-TBLASTN results): NCBI BLAST+ 2.17.0's own tblastn -in_pssm -outfmt 11 writes no results (an error archive, exit status 255).
 of5_bx	-archive in/bx.asn -outfmt 5
 of13_bx	-archive in/bx.asn -outfmt 13 -out @OUT@/o.json

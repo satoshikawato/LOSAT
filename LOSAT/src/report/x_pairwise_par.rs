@@ -193,11 +193,12 @@ impl<'h> QueryGroup<'h> {
                 .map(|&subject| {
                     let rank = started + 1;
                     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982,3965-3972
-                    // An HSP whose query row starts left of its record throws in `x_PrepareRowData`
-                    // before `x_PrintDefLine`, so it neither starts a heading nor increments `m_cur_align`.
+                    // An HSP that throws in `x_PrepareRowData` (`PairwiseHit::skips_pairwise_hsp`:
+                    // its query row starts left of its record, a translated row does not read)
+                    // before `x_PrintDefLine` neither starts a heading nor increments `m_cur_align`.
                     let shown_hsps = self.subject_hits[&subject]
                         .iter()
-                        .filter(|hit| !hit.query_left_of_record())
+                        .filter(|hit| !hit.skips_pairwise_hsp())
                         .count();
                     started += if shown_hsps == 0 {
                         0

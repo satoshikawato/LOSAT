@@ -6348,7 +6348,7 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught_or_refu
                     loads.thrown(0)
                 ));
             }
-            let seen = true;
+            let seen = loads.seen_by_scope(0, true);
             let check = q.fetched_with_scope(reads, loads.load_seen(0, seen), seen);
             let refused = check.as_ref().err().is_some_and(|words| {
                 words.contains(ThrowRefusal::Mixed.words())

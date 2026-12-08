@@ -4905,7 +4905,9 @@ impl ListedTitles<'_> {
                             }),
                         ordinal,
                     );
-                    let seen_by_scope = finds.every;
+                    // Not where a held report's making loads the subject: that load asks the
+                    // database's loader (`HitLoads::seen_by_scope`).
+                    let seen_by_scope = loads.seen_by_scope(rank, finds.every);
                     let domain_record = domain
                         .binary_search_by_key(&rank, |&(shown, _)| shown)
                         .ok()

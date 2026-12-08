@@ -1599,14 +1599,17 @@ async function checkLogfileRunFiles(engine, native, scratch) {
     { id: "s-wmdb-self", program: "blastn", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, counts: { "wm/c.obinary": COUNTS }, extra: ["-window_masker_db", "wm/c.obinary"], logfile: "wm/c.obinary", expect: "refusal", cliRefuses: "wm/c.obinary" },
     // D19b: `-db` missing alias file `.nal` refused at validate and run (CLI creates and reads it back).
     { id: "s2-db-nal", program: "blastn", query: ["q.fa", Q], db: "db/wm", work: { "db/wm.nin": Buffer.from("") }, logfile: "db/wm.nal", expect: "refusal", cliRefuses: "db/wm.nal" },
+    // D41: a run opens an id index only where the other file of its pair exists and it looks that kind of id up; the
+    // headers of `x` hold no string id (`BL_ORD_ID` only), so the run reads neither file of its string-index pair and the
+    // CLI appends the log to `x.nsd` (as NCBI BLAST+ 2.17.0); LOSAT Web refuses it as an existing file of the run's
+    // directory, which it writes none of (as `s2-other`).
+    { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliAppends: "db/x.nsd" },
     // D26: the files of a `-db` that the run checks or opens, missing ones too, are refused by LOSAT Web and the CLI
-    // alike (one producer): the string index of a pair whose two files exist (part 2, with D41's rule: a run opens an id index
-    // only where the other file of its pair exists and it looks that kind of id up), the group alias file, a lookup candidate of a database that does not resolve, with a mask option
+    // alike (one producer): the group alias file, a lookup candidate of a database that does not resolve, with a mask option
     // the columns of a database without GI masks, and the GI-mask index of the alias file's MASKLIST and the GI of
     // each OID (`.nog`) of a database with GI masks. A file of the database that this run cannot open (an id index
     // that the volume does not have, the `.nog` and the GI-mask files without a mask option) or of the database's
     // folder that the run does not read is the run's log (round 1: only the files that the run opens).
-    { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliRefuses: "db/x.nsd" },
     { id: "s0-db-component-absent", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/x.nsd" },
     { id: "s2-db-group-alias", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/index.alx", expect: "refusal", cliRefuses: "db/index.alx" },
     { id: "s2-db-unresolved", program: "blastn", query: ["q.fa", Q], db: "db/none", work: DBX, logfile: "db/none.nal", expect: "refusal", cliRefuses: "db/none.nal" },
@@ -1691,7 +1694,9 @@ async function checkLogfileRunFiles(engine, native, scratch) {
               afterBytes.length > beforeBytes.length && afterBytes.subarray(0, beforeBytes.length).equals(beforeBytes),
               `${label}: native CLI appends to ${targetRel}`,
             );
-            assert.equal(cli.stderr.toString(), "", `${label}: native CLI stderr empty`);
+            // `-max_target_seqs 1` (T) warns: TBLASTX sends it to the log, the other programs to standard error.
+            const cliWarning = c.program === "tblastx" ? "" : `Warning: [${c.program}] Examining 5 or more matches is recommended\n`;
+            assert.equal(cli.stderr.toString(), cliWarning, `${label}: native CLI stderr`);
           }
         }
       } else {

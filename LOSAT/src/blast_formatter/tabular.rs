@@ -1609,6 +1609,9 @@ impl LoaderState {
 #[derive(Default)]
 pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
+    /// Whether the current object's table read a subject's Bioseq from its database
+    /// ([`Self::subjects_read`]).
+    subjects_read: std::cell::Cell<bool>,
 }
 
 impl LoaderRun {
@@ -1617,6 +1620,17 @@ impl LoaderRun {
     /// handle's).
     pub(super) fn next_object(&self) {
         self.state.borrow_mut().flush_pending();
+        self.subjects_read.set(false);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-752
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
+    /// Whether the tabular report of the current object read a subject's Bioseq from its database
+    /// (`print_object`): its prefetch loaded the subjects, or a row read its subject's Bioseq
+    /// (`TabularSpec::subject_fetch`; `slen` reads the length alone), which builds the classes of
+    /// the subject's definition lines (`archive::Run::read_subjects`).
+    pub(super) fn subjects_read(&self) -> bool {
+        self.subjects_read.get()
     }
 
     /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
@@ -3515,7 +3529,10 @@ pub(super) fn print_object(
     let mut looked_up = prefetched;
     let lookups = [row_program, crate::blastinput::app::Program::Tblastn]
         .map(|program| spec.subject_lookup(program));
+    let fetches = [row_program, crate::blastinput::app::Program::Tblastn]
+        .map(|program| spec.subject_fetch(program));
     if prefetched {
+        inputs.loaders.subjects_read.set(true);
         sink.lookup(&mut Vec::new())?;
     }
     sink.post(&load_texts);
@@ -3580,10 +3597,13 @@ pub(super) fn print_object(
                 .map_err(read_stop)?;
             // The row's reads before its subject's (its scores, its query block) look nothing
             // of the database up, and the planning pass met none of their exceptions here.
-            let lookup = lookups[usize::from(align.variant() == "std")];
-            if !looked_up && planned.looks_up_subject(&spec, lookup) {
+            let std = usize::from(align.variant() == "std");
+            if !looked_up && planned.looks_up_subject(&spec, lookups[std]) {
                 looked_up = true;
                 sink.lookup(&mut out)?;
+            }
+            if planned.looks_up_subject(&spec, fetches[std]) {
+                inputs.loaders.subjects_read.set(true);
             }
             let hsp = if row.length_throws {
                 caught_hsp(&planned)

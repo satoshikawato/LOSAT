@@ -1150,15 +1150,67 @@ impl ClassSet {
     pub(crate) const BLAST_OUTPUT_HITS: ClassSet = ClassSet::of(&[named::HIT, named::HSP]);
 
     /// The classes that blast_formatter has built once it has formatted a search object, whatever
-    /// its format and subjects: the walk of a Seq-entry ([`SEQ_ENTRY_WALK`](Self::SEQ_ENTRY_WALK))
-    /// and the genetic code singleton's classes (`Names::PSSM`'s start, which every
-    /// `CBlastOptions` makes). Measured with NCBI 2.17.0 after a blastp archive with hits and one
-    /// without, a blastn archive and a bl2seq archive (`built_sets.tsv`): the registry held each of
-    /// them but 18, which the reading of the archive itself had built in each case, so that the
-    /// measure does not tell whether the formatting builds them too; the walk is one structure
-    /// for all.
-    pub(crate) const ARCHIVE_FORMATTED: ClassSet =
-        ClassSet::SEQ_ENTRY_WALK.union(ClassSet::of(Names::PSSM.start));
+    /// its queries, format and subjects: the genetic code singleton's classes (`Names::PSSM`'s
+    /// start), which every `CBlastOptions` makes. Measured with NCBI 2.17.0 after archives whose
+    /// queries are a Bioseq-set, a PSSM and a Seq-loc-list, at every format (probe P-D60m1).
+    pub(crate) const OPTIONS: ClassSet = ClassSet::of(Names::PSSM.start);
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:199-220
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2096-2111
+    /// The classes that blast_formatter builds where the queries of the object it formats are a
+    /// Bioseq-set (`CTypeConstIterator<CBioseq>` over its Seq-entry): the walk of a Seq-entry
+    /// ([`SEQ_ENTRY_WALK`](Self::SEQ_ENTRY_WALK)), measured with NCBI 2.17.0 after a blastp
+    /// archive with hits and one without, a blastn archive and a bl2seq archive (`built_sets.tsv`,
+    /// whose 18 classes of the walk that the measure left out the reading of the archive had built
+    /// before). A PSSM's queries (`x_BuildQueryFromPssm`) and a Seq-loc-list's walk nothing.
+    pub(crate) const BIOSEQ_SET_QUERIES: ClassSet = ClassSet::SEQ_ENTRY_WALK;
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1850-1851
+    /// The classes that the pairwise report (`-outfmt` 0 to 4) builds for each alignment it shows
+    /// (`CTypeConstIterator<CDense_seg>` over a Seq-align, [`search`](Self::search)).
+    pub(crate) const PAIRWISE: ClassSet = ClassSet::search(named::SEQ_ALIGN, named::DENSE_SEG);
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2054-2058
+    /// The classes that the query-anchored reports (`-outfmt` 1 to 4) build for their alignments:
+    /// `CTypeConstIterator<CSeq_align>` over each Seq-align-set they show, which enters each
+    /// Seq-align, and the pairwise report's ([`PAIRWISE`](Self::PAIRWISE)) for each of them.
+    pub(crate) const QUERY_ANCHORED: ClassSet =
+        ClassSet::search(named::SEQ_ALIGN_SET, named::SEQ_ALIGN)
+            .union(ClassSet::search(named::SEQ_ALIGN, named::SEQ_ALIGN))
+            .union(ClassSet::PAIRWISE);
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:665-707
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-375
+    /// The classes that the Seq-annot of `-outfmt` 8, 9 and 12 is written with
+    /// (`x_WrapAlignmentInSeqAnnot`: the Seq-annot, its descriptors, and the User-objects of the
+    /// search's description), measured with NCBI 2.17.0 (probe P-D60m1); written only for a query
+    /// with alignments.
+    pub(crate) const SEQ_ANNOT: ClassSet = ClassSet::of(&[
+        named::SEQ_ANNOT,
+        named::ANNOT_DESCR,
+        named::ANNOTDESC,
+        named::USER_OBJECT,
+        named::USER_FIELD,
+    ]);
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-82
+    /// The class that the SAM report (`-outfmt 17`, `CBlast_SAM_Formatter` of the shared SAM
+    /// formatter) builds for the alignments it writes, measured with NCBI 2.17.0 (probe P-D60m1).
+    pub(crate) const SAM: ClassSet = ClassSet::of(&[named::USER_OBJECT]);
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:432-437
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1120-1130
+    /// The classes that the archive of a PSSM's object (`-outfmt 11`, `BlastBuildArchive` of the
+    /// PSSM) builds, with or without hits, measured with NCBI 2.17.0 (probe P-D60m1).
+    pub(crate) const PSSM_ARCHIVE: ClassSet =
+        ClassSet::of(&[named::BIOSEQ_SET, named::DATE, named::DBTAG]);
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:201-209
+    /// The class that blast_formatter builds where the queries of the object are a Seq-loc-list,
+    /// whose sequences its scope fetches from the database: their data, at every format, with or
+    /// without hits, measured with NCBI 2.17.0 (probe P-D60m1); their definition lines'
+    /// ([`DEFLINES`](Self::DEFLINES)) at every format but the Seq-annots.
+    pub(crate) const LOCATED_QUERIES: ClassSet = ClassSet::of(&[named::SEQ_DATA]);
 
     /// The classes that NCBI's `GetTypeInfo` of each type of `types` builds ([`Built::resolve`]).
     pub(crate) const fn of(types: &[u16]) -> ClassSet {
@@ -1197,13 +1249,77 @@ impl ClassSet {
         class < TYPE_COUNT && self.0[class / 64] & (1 << (class % 64)) != 0
     }
 
+    // NCBI reference (598d8ae6): c++/include/serial/iterator.hpp:540-544
+    // NCBI reference (598d8ae6): c++/include/serial/impl/typeinfo.inl:53-58
+    // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:306-372
+    // NCBI reference (598d8ae6): c++/src/serial/continfo.cpp:201-205
+    // NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:129-133
+    /// The classes that NCBI builds when a `CTypeConstIterator` of the type `target` enters a value
+    /// of the class `root` (`CanEnter`, `MayContainType`): `CalcMayContainType` builds the type of
+    /// each member and variant of a class in order (`GetTypeInfo`) and asks it whether it is
+    /// `target` or may contain it (`IsOrMayContainType`: a list asks its element, a pointer or an
+    /// alias the type it leads to, a class its own members in turn), until the first that answers
+    /// yes, which ends the loop of the class and of each class that asks it, up to `root`. A class
+    /// asked again gives the answer it kept (`m_ContainedTypes`); one being asked answers
+    /// `recursion`, which is not yes, and a class whose loop ends with a `recursion` keeps no
+    /// answer (it is asked again where another member leads to it), `root` aside, which keeps no.
+    /// Unlike [`walk`](Self::walk), the members after a yes are not built.
+    pub(crate) const fn search(root: u16, target: u16) -> ClassSet {
+        // The answers kept: none, being asked, no (a yes ends the search).
+        const NONE: u8 = 0;
+        const ASKING: u8 = 1;
+        const NO: u8 = 2;
+        let mut set = ClassSet::EMPTY.with(super::class_of(root));
+        let mut kept = [NONE; TYPE_COUNT];
+        // The classes being asked, `root` first: each with its next member and whether a member
+        // answered `recursion`.
+        let mut asking = [(0u16, 0usize, false); TYPE_COUNT];
+        asking[0] = (root, 0, false);
+        kept[root as usize] = ASKING;
+        let mut depth = 1;
+        while depth > 0 {
+            let (class, at, recursion) = asking[depth - 1];
+            if at == item_count(class) {
+                depth -= 1;
+                kept[class as usize] = if recursion && depth > 0 { NONE } else { NO };
+                if depth > 0 {
+                    asking[depth - 1].2 |= recursion;
+                }
+                continue;
+            }
+            asking[depth - 1].1 = at + 1;
+            // The class that the member's type is or leads to (an alias's target, an anonymous
+            // list's element; `NO_TYPE` for another type).
+            let ty = super::class_of(item(class, at));
+            set = set.with(ty);
+            if ty == target {
+                return set;
+            }
+            if ty != NO_TYPE {
+                match kept[ty as usize] {
+                    NONE => {
+                        kept[ty as usize] = ASKING;
+                        asking[depth] = (ty, 0, false);
+                        depth += 1;
+                    }
+                    ASKING => asking[depth - 1].2 = true,
+                    _ => {}
+                }
+            }
+        }
+        set
+    }
+
     // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:355-372
     /// The classes that NCBI builds when a `CTypeIterator` asks whether a value of the type `root`
     /// may contain the type it looks for (`MayContainType`): `CalcMayContainType` asks for the type
     /// of each member and variant, and each of those types is asked in turn, as are the element
     /// of a list and the target of an alias, so that every type reachable from `root` is built:
     /// the class of each (`asn_types::class_of`), `root`'s own among them. Each type is walked
-    /// once, in a stack of the table's size.
+    /// once, in a stack of the table's size. NCBI's loop stops at the first member that may
+    /// contain the type looked for ([`search`](Self::search)); every type under a Seq-entry is
+    /// built where a Bioseq-set's queries are walked, as measured
+    /// ([`BIOSEQ_SET_QUERIES`](Self::BIOSEQ_SET_QUERIES)), the walk's one use in blast_formatter.
     const fn walk(root: u16) -> ClassSet {
         let mut set = ClassSet::EMPTY;
         let mut seen = [false; TYPE_COUNT];
@@ -1229,6 +1345,25 @@ impl ClassSet {
             }
         }
         set
+    }
+}
+
+/// The members and variants of the class `class` that [`ClassSet::search`] asks: a named list's
+/// one member is its list of elements.
+const fn item_count(class: u16) -> usize {
+    match super::table::TYPES[class as usize].kind {
+        Kind::Sequence(span) | Kind::Choice(span) => span.1 as usize,
+        Kind::List { .. } => 1,
+        _ => 0,
+    }
+}
+
+/// The type of the member `at` of the class `class` ([`item_count`]).
+const fn item(class: u16, at: usize) -> u16 {
+    match super::table::TYPES[class as usize].kind {
+        Kind::Sequence(span) | Kind::Choice(span) => super::table::MEMBERS[span.0 as usize + at].ty,
+        Kind::List { element, .. } => element,
+        _ => NO_TYPE,
     }
 }
 

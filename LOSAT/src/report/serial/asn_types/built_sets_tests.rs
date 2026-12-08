@@ -158,14 +158,15 @@ fn makeblastdb_builds_the_walk_of_an_entry_and_the_classes_of_its_definition_lin
     assert_eq!(&found(&built), after_entry);
 }
 
-// blast_formatter, after each archive it formats: the walk of a Seq-entry's types and the genetic
-// code singleton's classes; the definition lines' where the hits come from a database; the XML's
-// after an archive of `-outfmt 5`, its hits' only where the archive holds a Seq-align. The measure holds all of the first set but the 18 classes that
-// the reading of each archive probed had built before it was formatted.
+// blast_formatter, after each archive whose queries are a Bioseq-set it formats: the walk of a
+// Seq-entry's types and the genetic code singleton's classes; the definition lines' where the hits
+// come from a database; the XML's after an archive of `-outfmt 5`, its hits' only where the
+// archive holds a Seq-align. The measure holds all of the first set except the 18 classes that the
+// reading of each archive probed had built before it was formatted.
 #[test]
 fn blast_formatter_builds_the_walk_and_the_genetic_code_after_each_archive_it_formats() {
     let sets = measured();
-    let formatted = names(&ClassSet::ARCHIVE_FORMATTED);
+    let formatted = names(&ClassSet::OPTIONS.union(ClassSet::BIOSEQ_SET_QUERIES));
     let after_archive = &sets[&("blast_formatter", "after_archive")];
     assert_eq!(
         formatted,

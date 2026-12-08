@@ -1228,7 +1228,12 @@ impl<'a> ReportOutputs<'a> {
                 Some(handle) => outputs.with_archive_diagnostics(handle.clone(), run),
                 None => run(outputs),
             };
-            let result = crate::report::archive::strategy::end_run(strategy, result);
+            let result = crate::report::archive::strategy::end_run(
+                strategy,
+                &mut *outputs.diagnostics,
+                archive,
+                result,
+            );
             match archive {
                 Some(handle) => outputs.finish_archive(handle, no_query, result),
                 None => result,

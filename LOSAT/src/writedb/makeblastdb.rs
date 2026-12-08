@@ -576,7 +576,7 @@ fn read_taxids(
 
 /// The value of `-max_file_sz`, read where makeblastdb reads it: after the constructor of
 /// `CBuildDatabase` (the checks of the output directory, then the head of the log and the
-/// removal of an existing database of the same name, build_db.cpp:1165-1177), before the log
+/// removal of an existing database of the same name, build_db.cpp:1102-1114), before the log
 /// line "Maximum file size".
 fn max_file_size(args: &MakedbArgs) -> Result<u64, MakedbError> {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1267-1272
@@ -1136,6 +1136,12 @@ fn copy_input_databases(
     cerr: &mut Option<&mut dyn Write>,
 ) -> Result<(), MakedbError> {
     let seqtype = seq_type(is_protein);
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114,1133
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:640-646
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+    // The reader of the input makes its search path when it opens the input, after
+    // `BuildDatabase::new` has removed the old database: a link on the path or the current
+    // directory that the removal deletes is no longer followed (`normalize_path`).
     let search = SearchPath::from_environment(registry_blastdb);
     for &name in names {
         let mut lines = Vec::new();
@@ -1442,7 +1448,9 @@ fn open_new_database(
     let seqtype = seq_type(is_protein);
     // `CSeqDB` names its search path in the message of a database that is not there: the
     // current directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` (`registry_blastdb`,
-    // of the application settings that the callers of `run_with` read before the build).
+    // of the application settings that the callers of `run_in` read before the build: the
+    // command line through `run_with`, the library's `run_makeblastdb` and LOSAT Web through
+    // `api::tools::makeblastdb_call`).
     let search = SearchPath::from_environment(registry_blastdb);
     let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, &search) {
         Ok(located) => located,

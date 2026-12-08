@@ -6,7 +6,7 @@
 
 use super::html_ids::HtmlHeading;
 use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
-use super::serial::asn_text::itoa_i32;
+use super::serial::asn_text::format_i64;
 use super::serial::seqalign::{AlignRow, RowRangeError};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::common::{GapEditOp, Hit};
@@ -683,7 +683,7 @@ impl std::error::Error for EmptyRowsRefusal {}
 /// reads it (`Mix::fill_unaligned_regions`). PD-LOSAT-NCBI-DEFECTS rule 3. `app` is the running
 /// application (`Program::name`: BLASTX, or TBLASTX where it runs a BLASTX strategy).
 pub(crate) fn unported_anchored_free(app: &str) -> String {
-    format!("{app} -ungapped -window_size 0 with -outfmt 1 to 4: a one-hit ungapped alignment of length 0 among the alignments shown where NCBI BLAST+'s merge of the query-anchored alignments frees memory that it still reads (it crashed in our runs): one whose query row starts at the first nucleotide of a codon of an alignment in the query's reading frame +1, whose segment the merge splits at a length of 0, or one followed on its query row by unaligned letters, whose segment of length 0 the merge's FillUnalignedRegions replaces, unless it is the last segment the merge made, which LOSAT does not support")
+    format!("{app} -ungapped -window_size 0 with -outfmt 1 to 4: a one-hit ungapped alignment of length 0 among the alignments shown where NCBI BLAST+'s merge of the query-anchored alignments frees memory that it still reads (it crashed in our runs): one whose query row starts at the first nucleotide of a codon of an alignment in the query's reading frame +1, whose segment the merge splits at a length of 0, or one followed on its query row by unaligned letters, whose segment of length 0 the merge replaces where it fills in the unaligned letters, unless it is the last segment the merge made, which LOSAT does not support")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
@@ -2385,7 +2385,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
         let strands = segments_of(segments);
         let widths = if strands.no_widths { [1, 1] } else { widths };
         rows.set(
-            segments.starts(),
+            segments.stored_starts(),
             segments.lens(),
             segments.strands(),
             widths,
@@ -2409,7 +2409,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                 [&padded[0], &padded[1]]
             }
         };
-        let mut prev_stop = [0i32; 2];
+        let mut prev_stop = [0i64; 2];
         for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
             let line = aln_start..(aln_start + line_length).min(aln_len);
             let cur_range = (aln_start as i64, line.end as i64 - 1);
@@ -2429,7 +2429,8 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                         )?;
                     }
                 }
-                let (start, end) = (left.wrapping_add(1) as i32, right.wrapping_add(1) as i32);
+                let kind = AlignRow::of(row);
+                let (start, end) = (kind.one_based(left), kind.one_based(right));
                 write_sequence_row(
                     writer,
                     label,
@@ -2542,19 +2543,23 @@ fn write_feature_row<W: Write, D: RowDecoration>(
 fn write_sequence_row<W: Write>(
     writer: &mut W,
     label: &str,
-    start: i32,
-    end: i32,
+    start: i64,
+    end: i64,
     j: usize,
-    prev_stop: i32,
+    prev_stop: i64,
     width: usize,
     write_letters: impl FnOnce(&mut W) -> io::Result<()>,
 ) -> io::Result<()> {
     let empty = (j > 0 && end == prev_stop) || (j == 0 && start == 1 && end == 1);
-    let (mut start_text, mut end_text) = (itoa_i32(start), itoa_i32(end));
+    let mut start_buf = [0u8; 20];
+    let mut end_buf = [0u8; 20];
     let (start_text, end_text): (&[u8], &[u8]) = if empty {
         (b"", b"")
     } else {
-        (start_text.text(), end_text.text())
+        (
+            format_i64(start, &mut start_buf),
+            format_i64(end, &mut end_buf),
+        )
     };
     // `startLen`: the length of the start's text (the size of `NStr::IntToString` of `start`), 0 without.
     write_joined(
@@ -3931,7 +3936,7 @@ fn section_hsps_of(
             hsps.push_dense_seg(
                 query,
                 row,
-                segments.starts(),
+                segments.stored_starts(),
                 segments.lens(),
                 0,
                 0,
@@ -5157,18 +5162,17 @@ impl std::fmt::Display for SortColumnRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Total => f.write_str(
-                "-sorthits: the total score of the description table's last subject is wider than its column (more than 99999 bits)",
-            )?,
+                "-sorthits: the total score of the description table's last subject is wider than its column (more than 99999 bits), where NCBI BLAST+ 2.17.0 writes spaces without end (it pads the column with a negative width); run without -sorthits",
+            ),
             Self::QueryCover(value) => write!(
                 f,
-                "-sorthits: the query cover of a subject of the description table is wider than its column (seq_percent_coverage {value} of the BLAST archive: more than 4 characters)"
-            )?,
+                "-sorthits: the query cover of a subject of the description table is wider than its column (seq_percent_coverage {value} of the BLAST archive: more than 4 characters), where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits"
+            ),
             Self::MaxIdent(value) => write!(
                 f,
-                "-sorthits: the max identity of a subject of the description table is wider than its column (seq_percent_identity {value} of the BLAST archive: more than 9 characters as an int)"
-            )?,
+                "-sorthits: the max identity of a subject of the description table is wider than its column (seq_percent_identity {value} of the BLAST archive: more than 9 characters as an int), where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits"
+            ),
         }
-        f.write_str(", where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits")
     }
 }
 

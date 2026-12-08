@@ -611,14 +611,15 @@ pub fn has_file_query(words: &[&str]) -> bool {
     query_file(words).is_some()
 }
 
-/// The normalized PSSM output host names (`-out_pssm`, `-out_ascii_pssm`) and `-save_each_pssm`
-/// of a `psiblast` argv, for `start_json`.
+/// The normalized PSSM output host names (`-out_pssm`, `-out_ascii_pssm`; `/dev/stdout` and
+/// `/dev/stderr` for the standard streams, `RunFiles::pssm_host_name`) and `-save_each_pssm` of a
+/// `psiblast` argv, for `start_json`.
 fn pssm_output_files(words: &[&str]) -> (Option<String>, Option<String>, bool) {
     let Ok((_, Commands::Psiblast(args))) = parse_words(words) else {
         return (None, None, false);
     };
     let host_name = |raw: Option<&std::path::Path>| {
-        raw.and_then(|name| RunFiles::output_host_name(name.as_os_str()))
+        raw.and_then(|name| RunFiles::pssm_host_name(name.as_os_str()))
             .and_then(|bytes| String::from_utf8(bytes).ok())
     };
     (
@@ -1569,11 +1570,13 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 }
 
 /// The searches of a run: the output formats grouped by hit list size (and, for `psiblast`, by
-/// `losat::web_adapter::psiblast_list_cut` so formats with different preliminary list cuts stay
-/// separate), the group of the tabular formats first. One group is one `run_local` call, and every
-/// format of it is written from that search, as the CLI writes it alone: the CLI's search depends
-/// on the hit list size, which `-num_descriptions` and `-num_alignments` (without
-/// `-max_target_seqs`) can make differ between the pairwise format 0 and the tabular formats.
+/// `losat::web_adapter::psiblast_search_cuts` so formats with different preliminary list cuts stay
+/// separate, the archive after a format that cuts after the round's PSSM sharing its search
+/// where the options allow it, LOSAT_X_PSIARCH), the group of the tabular formats first. One
+/// group is one `run_local` call, and every format of it is written from that search, as the CLI
+/// writes it alone: the CLI's search depends on the hit list size, which `-num_descriptions` and
+/// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise format 0
+/// and the tabular formats.
 /// Without those options (and with the same `ListCut` for `psiblast`) the keys are equal and the
 /// run is one search of every format. The output of the argv's `-outfmt` has the hit list size of
 /// its number's formats (that of the tabular formats above 4, that of format 0 for 1 to 4), so it
@@ -1590,16 +1593,48 @@ pub fn hit_list_size(command: &Commands, format: u32) -> usize {
 pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>> {
     type GroupKey = (usize, Option<losat::web_adapter::ListCut>);
     let [_, descriptions, alignments] = count_options(command);
-    let is_psiblast = matches!(command, Commands::Psiblast(_));
     let mut ordered: Vec<Output> = formats.to_vec();
     ordered.sort_by_key(|format| format.number <= 4);
+    let sizes: Vec<usize> = ordered
+        .iter()
+        .map(
+            |format| match descriptions.is_none() && alignments.is_none() {
+                true => 0,
+                false => hit_list_size(command, format.number),
+            },
+        )
+        .collect();
+    // `psiblast`'s cuts, of the formats of each hit list size in the order in which their
+    // searches write them (the argv's own first, below), so that the archive joins a search only
+    // after a format of that search that cuts the lists after the round's PSSM (the engine
+    // checks the cuts of a search's formats in that order).
+    let mut cuts: Vec<Option<losat::web_adapter::ListCut>> = vec![None; ordered.len()];
+    if matches!(command, Commands::Psiblast(_)) {
+        let mut written: Vec<usize> = (0..ordered.len()).collect();
+        written.sort_by_key(|&position| !ordered[position].requested);
+        let mut seen: Vec<usize> = Vec::new();
+        for &size in &sizes {
+            if seen.contains(&size) {
+                continue;
+            }
+            seen.push(size);
+            let searched: Vec<usize> = written
+                .iter()
+                .copied()
+                .filter(|&position| sizes[position] == size)
+                .collect();
+            let numbers: Vec<i32> = searched
+                .iter()
+                .map(|&position| ordered[position].number as i32)
+                .collect();
+            let searched_cuts = losat::web_adapter::psiblast_search_cuts(command, &numbers);
+            for (position, cut) in searched.into_iter().zip(searched_cuts) {
+                cuts[position] = Some(cut);
+            }
+        }
+    }
     let mut groups: Vec<(GroupKey, Vec<Output>)> = Vec::new();
-    for format in ordered {
-        let size = match descriptions.is_none() && alignments.is_none() {
-            true => 0,
-            false => hit_list_size(command, format.number),
-        };
-        let cut = is_psiblast.then(|| losat::web_adapter::psiblast_list_cut(format.number as i32));
+    for ((format, cut), size) in ordered.into_iter().zip(cuts).zip(sizes) {
         let key = (size, cut);
         match groups.iter_mut().find(|(group, _)| *group == key) {
             Some((_, group)) => group.push(format),

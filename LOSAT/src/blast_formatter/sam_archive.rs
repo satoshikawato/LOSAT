@@ -10,16 +10,17 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
-    load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in, LetterEnd,
-    LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource,
-    Subjects, LOCAL_ELSEWHERE,
+    load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in, BioseqKey,
+    LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
+    SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
+use crate::core::subject_pos::{SubjectLengths, SubjectPos};
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
-use crate::report::record::{QueryRecord, SubjectRecord};
+use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::sam::{
     SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
 };
@@ -61,13 +62,14 @@ struct ReadRecord {
 }
 
 /// The subjects' names of the object: one slot per distinct Seq-align subject id, its name
-/// (`forced_accession` of the id and its Bioseq's ids, owned), its subject index and its length.
+/// (`forced_accession` of the id and its Bioseq's ids, owned), its subject index and its length
+/// (`subject_reference_length`).
 #[derive(Default)]
 struct Slots<'a> {
     of_id: BTreeMap<&'a ParsedSeqId, usize>,
     names: Vec<ParsedSeqId>,
     sources: Vec<usize>,
-    lengths: Vec<u32>,
+    lengths: SubjectLengths,
     /// By subject index, its first slot.
     first_of_source: Vec<Option<usize>>,
 }
@@ -110,8 +112,10 @@ pub(super) fn print_object(
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     let prefetches = prefetches(prefetch_limit, sets);
-    let prefetched =
-        prefetches && prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None)?;
+    let prefetch = prefetches
+        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+        .transpose()?
+        .unwrap_or_default();
     let prefetched_subjects = subjects.sources.len();
 
     let spec = SamSpec::parse(&inputs.choice.spec);
@@ -221,7 +225,7 @@ pub(super) fn print_object(
             scope.accver_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?
         };
         let entry = lookups.entry(&queries, named);
-        let length = reference_length(entry.length)?;
+        let length = query_reference_length(entry.length)?;
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
                 id: SeqId::Db(forced_accession(query_id, entry.scope_ids())),
@@ -233,7 +237,7 @@ pub(super) fn print_object(
             }),
             key: SamKey::Own(named as u64),
             index: named,
-            length,
+            length: SubjectPos::from(length),
         };
         local_of.resize(slots.names.len(), usize::MAX);
         local_slots.clear();
@@ -245,26 +249,13 @@ pub(super) fn print_object(
         }
         let local: Vec<SamSequence<'_>> = local_slots
             .iter()
-            .map(|&slot| SamSequence {
-                record: SamId::Subject(SubjectRecord {
-                    id: SeqId::Db(&slots.names[slot]),
-                    // Unread, as the query's above.
-                    searched_length: i32::try_from(slots.lengths[slot]).unwrap_or(i32::MAX),
-                    offset: 0,
-                    use_this_seqid: &[],
-                }),
-                key: SamKey::Own(slot as u64),
-                index: slots.sources[slot],
-                length: slots.lengths[slot],
-            })
+            .map(|&slot| slots.reference(slot))
             .collect();
         let aligns: Vec<SamAlign<'_>> = records
             .iter()
             .map(|record| SamAlign {
                 subject: local_of[record.slot],
-                starts: &record.dense_seg.starts,
-                lens: &record.dense_seg.lens,
-                strands: record.dense_seg.strands,
+                dense_seg: &record.dense_seg,
                 scores: record.scores,
                 sort_evalue: record.sort_evalue,
             })
@@ -299,23 +290,23 @@ pub(super) fn print_object(
         }
     }
 
-    // The texts of the loads of the database subjects: the prefetch's, then those of the reads of
-    // the subjects that it does not load (all of them where it is off), all before the records,
-    // which the formatter writes at its end (NCBI BLAST+ 2.17.0 with `PRE_FETCH_SEQS_LIMIT=1`).
+    // The texts of the loads of the database subjects: the prefetch's (then its warning), then
+    // those of the reads of the subjects that it does not load (all of them where it is off), all
+    // before the records, which the formatter writes at its end (NCBI BLAST+ 2.17.0 with
+    // `PRE_FETCH_SEQS_LIMIT=1`).
     let mut load_texts = load_texts_of(
         inputs,
         &subjects.sources[..prefetched_subjects],
         LoadsAt::Prefetch,
     )?;
+    if prefetch.threw {
+        load_texts.extend(prefetch_warning_of(None));
+    }
     load_texts.extend(load_texts_of(
         inputs,
         &subjects.sources[prefetched_subjects..],
         LoadsAt::Reads,
     )?);
-
-    if prefetches && !prefetched {
-        sink.post(&prefetch_warning_of(None));
-    }
     sink.post(&load_texts);
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:313-316
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
@@ -330,14 +321,33 @@ pub(super) fn print_object(
     }
 }
 
-/// `GetBioseqLength` of a reference as the records take it (`SamSequence::length`, NCBI's
-/// `TSeqPos`). A Bioseq declaring 4294967295 letters is refused: NCBI takes the length of one
+/// The refusal of a Bioseq of the request declaring 4294967295 letters, whose length NCBI takes
 /// from its sequence map where its scope made one (`tabular::read_bioseq_map`).
-fn reference_length(length: i64) -> Result<u32> {
+const DECLARES_INVALID: &str = "a Bioseq declaring 4294967295 letters";
+
+/// `GetBioseqLength` of a query as the records take it (`SamSequence::length`): NCBI's `TSeqPos`,
+/// as every query position. A length that it does not hold, or 4294967295, is refused
+/// (`DECLARES_INVALID`).
+fn query_reference_length(length: i64) -> Result<u32> {
     u32::try_from(length)
         .ok()
         .filter(|&length| length != u32::MAX)
-        .ok_or_else(|| refused("a Bioseq declaring 4294967295 letters"))
+        .ok_or_else(|| refused(DECLARES_INVALID))
+}
+
+/// `GetBioseqLength` of the subject `source` of the length `length` (`Subjects::facts`) as the
+/// records take it (`SamSequence::length`): its true length, 2^32 letters or more too, as the
+/// search's SAM and the archive's other formats write a subject's (`SubjectPos`; Owner
+/// 2026-11-30 Q-LS-OUT=A). A Bioseq of the request declaring 4294967295 letters is refused as a
+/// query's is (`DECLARES_INVALID`); a database sequence's length is its own, 4294967295 too, as
+/// in the other formats, whose limit is the database reader's alone (`Subjects::facts`). (The
+/// archive's reader holds a Bioseq's declared length to NCBI's `TSeqPos`: only a database
+/// sequence has 2^32 letters or more.)
+fn subject_reference_length(source: &SubjectSource, length: SubjectPos) -> Result<SubjectPos> {
+    if length == SubjectPos::from(u32::MAX) && BioseqKey::of_subject(source).is_some() {
+        return Err(refused(DECLARES_INVALID));
+    }
+    Ok(length)
 }
 
 impl<'a> Slots<'a> {
@@ -373,6 +383,8 @@ impl<'a> Slots<'a> {
                 }
                 ReportedHeader::Stored(_) => id.clone(),
             },
+            // No Bioseq (length 0: the record has no clip after its alignment).
+            SubjectSource::NoBioseq(_) => id.clone(),
             SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
             SubjectSource::Query(at) => {
                 let bioseq = scope.queries[*at]
@@ -385,10 +397,30 @@ impl<'a> Slots<'a> {
         self.of_id.insert(id, slot);
         self.names.push(name);
         self.sources.push(source);
-        self.lengths
-            .push(reference_length(subjects.facts[source].1)?);
+        self.lengths.push(subject_reference_length(
+            &subjects.sources[source],
+            subjects.facts[source].1,
+        )?);
         self.first_of_source[source].get_or_insert(slot);
         Ok(slot)
+    }
+
+    /// The reference of the slot `slot` as the records read it: its name, its subject index and
+    /// its length (`subject_reference_length`).
+    fn reference(&self, slot: usize) -> SamSequence<'_> {
+        let length = self.lengths.get(slot);
+        SamSequence {
+            record: SamId::Subject(SubjectRecord {
+                id: SeqId::Db(&self.names[slot]),
+                // Unread, as the query's (`print_object`).
+                searched_length: length,
+                offset: 0,
+                use_this_seqid: &NO_USE_THIS_SEQID,
+            }),
+            key: SamKey::Own(slot as u64),
+            index: self.sources[slot],
+            length,
+        }
     }
 }
 
@@ -510,6 +542,8 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
                 SubjectSource::Database { ordinal, .. } => {
                     self.database_letters(ordinal, from, to, out)
                 }
+                // Length 0: no range of it is read (`report::sam`).
+                SubjectSource::NoBioseq(_) => Ok(()),
             },
         }
     }

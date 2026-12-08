@@ -1078,10 +1078,19 @@ impl<'a> GeneratedQueries<'a> {
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
     ) -> Option<crate::seqid::relation::Found> {
+        Self::found_by(|| self.scope(), subject)
+    }
+
+    /// The query or queries that the scope `scope` finds for `subject` as `found` does: the
+    /// lookup of a scope that the caller keeps (`MakingScope` of the held reports' making).
+    pub(crate) fn found_by<'s>(
+        scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<crate::seqid::relation::Found> {
         if !subject.alignment_id_is_local() {
             return None;
         }
-        self.scope().found(subject.reported_keys())
+        scope().found(subject.reported_keys())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-460
@@ -3356,20 +3365,6 @@ impl QueryBatches {
         self.stop = Some((warnings, error));
     }
 
-    /// The input records of the batch of the searched query `query`, by index in the run: those
-    /// that NCBI's reader added to its scope for the batch (the records that `-query_loc` drops
-    /// included).
-    pub(crate) fn input_span(&self, query: usize) -> std::ops::Range<usize> {
-        let after = self
-            .starts
-            .partition_point(|&(_, searched)| searched <= query);
-        let end = self
-            .starts
-            .get(after)
-            .map_or(self.input_done, |&(input, _)| input);
-        self.start_of(query).0..end
-    }
-
     /// The searched queries before this one that IDENTITY's reset of the composition mode warns
     /// (`reset`): the first batch's (`searched_done` with one batch or none), as NCBI resets the
     /// options that every batch reuses at the first batch; none without the reset.
@@ -3392,6 +3387,19 @@ impl QueryBatches {
             .get(after)
             .map_or(self.searched_done, |&(_, searched)| searched);
         self.start_of(query).1..end
+    }
+
+    /// The input records of the batch of the searched query `query` (those that NCBI's reader
+    /// adds to the scope with it, `searched_span`'s batch).
+    pub(crate) fn input_span(&self, query: usize) -> std::ops::Range<usize> {
+        let after = self
+            .starts
+            .partition_point(|&(_, searched)| searched <= query);
+        let end = self
+            .starts
+            .get(after)
+            .map_or(self.input_done, |&(input, _)| input);
+        self.start_of(query).0..end
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394

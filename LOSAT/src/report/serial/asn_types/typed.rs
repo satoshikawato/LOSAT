@@ -15,7 +15,8 @@
 //! of the generic reader.
 
 use super::read::{
-    alias_target, is_missing_value, set_flag_error, Pointee, PostSink, TypedReader, NO_TYPE,
+    alias_target, is_missing_value, set_flag_error, Classes, Pointee, PostSink, TypedReader,
+    NO_TYPE,
 };
 use super::{resolved, type_info, Kind, Member, Value, DELAYED};
 use crate::report::serial::asn_input::{Input, R};
@@ -74,7 +75,7 @@ macro_rules! in_names {
     };
 }
 
-impl<I: Input, P: PostSink> TypedReader<I, P> {
+impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     // NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:1380-1397 (`ReadClassSequential`;
     // the binary stream's, objistrasnb.cpp:1210-1233, is the same with its own `BeginClass`)
     // NCBI reference (598d8ae6): c++/include/serial/impl/objistrimpl.hpp:84-109
@@ -121,7 +122,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         let read = self.class_members(members, read);
         let pos = self.pop(read)?;
         for member in &members[pos..] {
-            self.expected_member(member)?;
+            self.missing_member(member, false)?;
         }
         self.inp.end_class()
     }
@@ -135,7 +136,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         read: &mut impl FnMut(&mut Self, usize, u16) -> R<()>,
     ) -> R<usize> {
         let mut pos = 0;
-        while let Some(index) = self.member_begin(members, pos)? {
+        while let Some(index) = self.member_begin(members, pos, false)? {
             let member = &members[index];
             debug_assert!(
                 member.flags & DELAYED == 0,
@@ -219,6 +220,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         match self.inp.begin_variant(variants) {
             Ok(index) => {
                 self.set_member(&variants[index]);
+                self.note_resolved(variants[index].ty);
                 Ok(index)
             }
             Err(fail) => {
@@ -264,6 +266,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         let Kind::List { element, set, refs } = type_info(ty).kind else {
             unreachable!("{} is a SEQUENCE OF or SET OF", type_info(ty).name())
         };
+        self.note_value(ty);
         self.list_begin(element, set)?;
         let result = self.elements(element, refs, read);
         self.list_end(element, result)
@@ -408,6 +411,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         }
         let list_names = self.names_begin(variants[index].ty)?;
         let (element, set, _) = Self::nest_list(ty, variants, index);
+        self.note_value(variants[index].ty);
         self.list_begin(element, set)?;
         self.nest.push(NestLevel {
             variant: index as u16,
@@ -514,7 +518,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         result
     }
 
-    /// An INTEGER of the type `ty`, read as the C++ storage of its member (`ReadStd`).
+    /// An INTEGER of the type `ty`, read as the C++ storage of its member (`ReadStd`; the typed
+    /// readers read no position of a Seq-align's subject row, `read::wide_interval`).
     #[inline(always)]
     pub(crate) fn integer(&mut self, ty: u16) -> R<i64> {
         let Kind::Integer(storage) = resolved(ty).kind else {

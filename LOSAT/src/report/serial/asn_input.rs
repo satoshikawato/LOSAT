@@ -583,6 +583,37 @@ pub(crate) trait Input {
     fn read_i32(&mut self) -> R<i32>;
     fn read_i64(&mut self) -> R<i64>;
     fn read_u32(&mut self) -> R<u32>;
+    /// A position read to 2^63 - 1, with no check of NCBI's storage: a Dense-seg start
+    /// (`signed`: `Storage::Position`, `TSignedSeqPos`, `ReadInt4`'s form) or a `TSeqPos`
+    /// (`Storage::UnsignedPosition`: `ReadUint4`'s form, no `-`). Every number that `read_i32`
+    /// (`signed`) or `read_u32` takes reads the same, and a binary INTEGER that is no such wider
+    /// number throws as theirs does. A number past their storage is kept only in a subject row of
+    /// a Seq-align of a BLAST archive's results (`read::wide_interval`, `read::wide_start`);
+    /// any other ends with [`refuse_position`](Self::refuse_position).
+    fn read_position(&mut self, signed: bool) -> R<i64>;
+    /// Where the next number starts, for [`refuse_position`](Self::refuse_position) (the text
+    /// and XML streams refuse a number where it ends: no mark).
+    #[inline(always)]
+    fn number_mark(&self) -> usize {
+        0
+    }
+    /// The end of the read of a position from `mark` ([`read_position`](Self::read_position))
+    /// that `ReadInt4` (`signed`; a negative one too) or `ReadUint4` does not take and that is
+    /// not a subject row's: the read ends as theirs ends on the same input (their overflow
+    /// exception, at its byte or line).
+    fn refuse_position(&mut self, mark: usize, signed: bool) -> R<i64>;
+    /// A `TSeqPos` (`Storage::UnsignedPosition`, a Seq-interval's `from` or `to`):
+    /// [`read_position`](Self::read_position), where a number past 2^32 - 1 is asked of `wide`
+    /// (whether it is a subject row's, `read::wide_interval`) and refused if not.
+    #[inline(always)]
+    fn read_unsigned_position(&mut self, wide: impl FnOnce() -> bool) -> R<i64> {
+        let mark = self.number_mark();
+        let n = self.read_position(false)?;
+        if n > i64::from(u32::MAX) && !wide() {
+            return self.refuse_position(mark, false);
+        }
+        Ok(n)
+    }
     /// `SkipSNumber` (`signed`) / `SkipUNumber`.
     fn skip_number(&mut self, signed: bool) -> R<()>;
     fn read_bool(&mut self) -> R<bool>;
@@ -965,6 +996,21 @@ impl<S: AsnSource> Input for TextInput<S> {
     #[inline]
     fn read_u32(&mut self) -> R<u32> {
         self.r.uint4().map_err(|e| self.fail(e))
+    }
+
+    /// `ReadInt4`'s (`signed`) or `ReadUint4`'s form read to 2^63 - 1 (`get_number`).
+    #[inline]
+    fn read_position(&mut self, signed: bool) -> R<i64> {
+        let n = self.r.get_number(i64::MAX as u64, signed);
+        n.map_err(|e| self.fail(e))
+    }
+
+    /// `ReadInt4`'s or `ReadUint4`'s overflow, which names only the number's line (the line of
+    /// its digits, where the read stopped).
+    #[cold]
+    #[inline(never)]
+    fn refuse_position(&mut self, _mark: usize, _signed: bool) -> R<i64> {
+        Err(self.fail(self.r.number_overflow()))
     }
 
     /// `SkipSNumber` (`signed`) and `SkipUNumber`: an optional sign (`+` only for the unsigned)

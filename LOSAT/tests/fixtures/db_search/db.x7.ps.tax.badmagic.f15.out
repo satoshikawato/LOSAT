@@ -1,0 +1,73 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/x7r/ptax"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "sub",
+              "query_len": 148,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "lcl|Query_1"
+                    }
+                  ],
+                  "len": 148,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 224.942,
+                      "score": 572,
+                      "evalue": 9.59127e-82,
+                      "identity": 148,
+                      "positive": 148,
+                      "query_from": 1,
+                      "query_to": 148,
+                      "hit_from": 1,
+                      "hit_to": 148,
+                      "align_len": 148,
+                      "gaps": 0,
+                      "qseq": "HMFCNFFFWYNCCPHPWHFYWCPNHNFYHFQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQAQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQKEEIIQGTSGASRKKQKSSKRAGRKVSREKRSQIQVRR",
+                      "hseq": "HMFCNFFFWYNCCPHPWHFYWCPNHNFYHFQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQAQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQKEEIIQGTSGASRKKQKSSKRAGRKVSREKRSQIQVRR",
+                      "midline": "HMFCNFFFWYNCCPHPWHFYWCPNHNFYHFQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQAQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQKEEIIQGTSGASRKKQKSSKRAGRKVSREKRSQIQVRR"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 1,
+                "db_len": 148,
+                "hsp_len": 16,
+                "eff_space": 17424,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

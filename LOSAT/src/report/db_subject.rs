@@ -10269,8 +10269,9 @@ impl HitLoads {
     /// report's later `Hit`s load nothing; a `Hit` whose Seq-align id the scope of that arrival
     /// finds as a query loads nothing (`CallReads::later_found`, where the call knows that scope;
     /// as `make_held` there), nor a found one (`CallReads::found`) where the later call makes the
-    /// report in the batch's scope (not `CallReads::dropped`), which finds what the batch found. The arrival's walk refuses a `Hit` for which it gives another
-    /// sequence than written and fails the report at the first that throws there.
+    /// report in the batch's scope (not `CallReads::dropped`), which finds what the batch found.
+    /// The arrival's walk refuses a `Hit` for which it gives another sequence than written and
+    /// fails the report at the first that throws there.
     ///
     /// Returns the call's subjects (with their copies) whose `Hit` that making loads as itself or
     /// as another sequence after NCBI drops the call's batch (`CallReads::making_reads`): read by

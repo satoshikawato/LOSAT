@@ -328,6 +328,35 @@ fn the_query_row_keeps_ncbis_tseqpos_and_its_guards() {
     }
 }
 
+/// A Std-seg's segments and rows are checked as a Dense-seg's (`check_pair`, on the cells its
+/// Dense-seg is made of): a segment length of 2^31 - 1 is refused also where only the lengths
+/// are read (`std_alignment_length`), a row without letters only where the Dense-seg is. (A
+/// query start past 2^31 - 1 is refused before, in its interval; a subject start whose letters
+/// end past 2^63 - 1 is a BLAST archive's: `archive/read/read_tests.rs`.)
+#[test]
+fn a_std_segs_lengths_and_letters_are_checked_as_a_dense_segs() {
+    const LENGTH: &str = "a segment length outside 0 to 2^31 - 2";
+    let length = std_align(
+        "{ dim 2, loc { int { from 0, to 2147483646, id local str \"q1\" }, int { from 0, to \
+         2147483646, id local str \"s1\" } } }",
+    );
+    let letters = std_align(
+        "{ dim 2, loc { empty local str \"q1\", int { from 0, to 2, id local str \"s1\" } } }",
+    );
+    for (align, refused, alignment_length) in [
+        (length, LENGTH, Err(LENGTH)),
+        (letters, "an alignment row without letters", Ok(3)),
+    ] {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        assert_eq!(refusal(read[0].dense_seg(false).unwrap_err()), refused);
+        assert_eq!(
+            read[0].std_alignment_length().map_err(refusal),
+            alignment_length,
+            "{refused}"
+        );
+    }
+}
+
 /// Discontinuous segments of the Seq-aligns `aligns` (each `{ ... }`).
 fn disc_align(aligns: &str) -> Value {
     value(&format!(

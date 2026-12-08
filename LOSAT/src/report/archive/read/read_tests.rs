@@ -1866,6 +1866,39 @@ fn a_std_seg_interval_that_runs_backwards_past_uint4_is_refused() {
     assert_eq!(refusal(&mixed, "mixed"), REFUSAL);
 }
 
+/// A Std-seg's subject interval from 2^63 - 16 to 2^63 - 1, whose 16 residues end (start +
+/// length) past 2^63 - 1: the archive reads it and writes it back, and the alignment reader
+/// refuses the Std-seg's Dense-seg as a Dense-seg's (`check_pair`, on the cells it is made of);
+/// the interval from 2^63 - 17, whose residues end at 2^63 - 1, is taken.
+#[test]
+fn a_std_seg_interval_whose_letters_end_past_int8_is_refused() {
+    use crate::report::serial::seqalign_read::ReadStop;
+    let text = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
+    let interval = |from: i64| {
+        format!(
+            "from {from},\n                to {},\n                strand unknown",
+            from + 15
+        )
+    };
+    assert!(text.contains(&interval(135)));
+    let subject_start = |from: i64| {
+        let edited = text.replacen(&interval(135), &interval(from), 1);
+        let read = round_trips(&edited, &from.to_string());
+        let aligns = search_of(&read[0]).results.alignments();
+        read_set(&aligns[..1], false)[0]
+            .dense_seg(false)
+            .map(|ds| ds.start(1))
+    };
+    assert_eq!(subject_start(i64::MAX - 16).unwrap(), i64::MAX - 16);
+    match subject_start(i64::MAX - 15) {
+        Err(ReadStop::Unsupported(what)) => assert_eq!(
+            what,
+            "a segment start below -1 or whose letters end past 2^63 - 1"
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// `blastn_multi.asn` with its first Seq-align's Dense-seg made a Dense-diag (its starts
 /// `{ 0, 50 }`), as the writer writes it.
 fn dense_diag_archive() -> String {

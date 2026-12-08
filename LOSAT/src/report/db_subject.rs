@@ -106,8 +106,11 @@ pub struct ParsedSubject {
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
 /// sequence without them has a `general` id of `BL_ORD_ID`, which is neither a text Seq-id nor a
 /// GI (`ParsedSubject::under_positive_list`).
-pub fn use_this_seqid(subject: Option<&ParsedSubject>) -> &[Vec<u8>] {
-    subject.map_or(&[], ParsedSubject::use_this_seqid)
+pub fn use_this_seqid(subject: Option<&ParsedSubject>) -> &Vec<Vec<u8>> {
+    subject.map_or(
+        &crate::report::record::NO_USE_THIS_SEQID,
+        ParsedSubject::use_this_seqid,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2743-2747
@@ -5776,7 +5779,7 @@ impl ParsedSubject {
     }
 
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`).
-    pub fn use_this_seqid(&self) -> &[Vec<u8>] {
+    pub fn use_this_seqid(&self) -> &Vec<Vec<u8>> {
         &self.use_this_seqid
     }
 

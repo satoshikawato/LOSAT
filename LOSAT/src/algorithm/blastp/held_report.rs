@@ -20,6 +20,7 @@ use anyhow::{bail, Context, Result};
 
 use super::blast_xml::{write_hsps, CaughtHsp, HspFlags, ROWS_END};
 use super::hsp::BlastpHsp;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::subjects::{HitNames, SubjectNames};
 use crate::report::blast_xml::writer::HspSink;
@@ -166,7 +167,7 @@ pub(crate) fn with_head_params<W: StructuredXml, T>(
 /// it writes that record in the form that the walk made ([`MadeRecord`]).
 pub(crate) struct HeldSearchHit {
     pub names: HitNames,
-    pub len: i32,
+    pub len: SubjectPos,
     pub hsps: KeptHsps,
     pub text: Option<HeldHitText>,
 }
@@ -728,7 +729,7 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
                 // its own are not read (one whose Seq-align id the scope there finds as a query
                 // loads nothing, `HitNames::Unread`).
                 let written = match form.as_ref() {
-                    Some(form) => XmlHit::of(&form.names, form.len),
+                    Some(form) => XmlHit::of(&form.names, SubjectPos::from(form.len)),
                     None => records.hit(hit, record)?,
                 };
                 made_hit(hit, &written, form.as_ref().map(|form| &form.names))?;

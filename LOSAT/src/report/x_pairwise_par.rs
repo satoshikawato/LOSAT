@@ -210,24 +210,41 @@ impl<'h> QueryGroup<'h> {
     /// Whether NCBI's display shows subject `s_idx`'s alignments without a heading: the Seq-align
     /// id of its first alignment matches the subject id of the last alignment shown before it
     /// (`previousId`, which NCBI sets only after an alignment is shown: the `catch` of an alignment
-    /// whose load throws or whose subject the scope does not give `continue`s before it). Only such
-    /// subjects lie between two hits of one id in the input order (`PlannedQuery::runs` of
-    /// `blast_formatter`), else a sort puts two hits of one id next to each other.
-    /// `id_of(subject)`: the Seq-align id of the subject's alignments (`AlignId`). Made once, at
-    /// the first call.
-    pub(crate) fn continues<'i>(&self, s_idx: u32, id_of: impl Fn(u32) -> AlignId<'i>) -> bool {
+    /// whose load throws, whose subject the scope does not give, whose heading cannot be made or
+    /// that it skips before the heading `continue`s before it). Only such subjects lie between
+    /// two hits of one id in the input order (`PlannedQuery::runs` of `blast_formatter`), else a
+    /// sort puts two hits of one id next to each other.
+    /// `of(subject)`: the Seq-align id of the subject's alignments (`AlignId`, each subject's own:
+    /// `blast_formatter`'s runs of one sequence under two ids are two) and how many headings it
+    /// starts where it does not follow such an alignment (`HeadingStarts`). Of a subject that
+    /// does not follow one, no alignment is shown where its heading starts for each alignment
+    /// (it throws each time); of any subject, none where each of its HSPs is skipped before the
+    /// heading (`PairwiseHit::skips_pairwise_hsp`): `previousId` then stays. Made once, at the
+    /// first call.
+    pub(crate) fn continues<'i>(
+        &self,
+        s_idx: u32,
+        of: impl Fn(u32) -> (AlignId<'i>, HeadingStarts),
+    ) -> bool {
         let continued = self.continued.get_or_init(|| {
             let mut continued = HashSet::new();
             let mut previous = AlignId::Unknown;
             for &subject in &self.subject_order {
-                let id = id_of(subject);
+                let (id, starts) = of(subject);
                 if matches!(id, AlignId::Hidden) {
                     continue;
                 }
-                if previous.matches(&id) {
+                let follows = previous.matches(&id);
+                if follows {
                     continued.insert(subject);
                 }
-                previous = id;
+                let shown = (follows || starts != HeadingStarts::EachAlignment)
+                    && self.subject_hits[&subject]
+                        .iter()
+                        .any(|hit| !hit.skips_pairwise_hsp());
+                if shown {
+                    previous = id;
+                }
             }
             continued
         });

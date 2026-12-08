@@ -2143,3 +2143,88 @@ fn a_length_that_throws_writes_the_subject_s_own_ids() {
     assert_eq!(first("std sacc"), None, "m_SubjectId is the subject's");
     assert!(first("qseqid staxid").is_some(), "an uninitialised staxid");
 }
+
+// `sstart`, `send` and `slen` of outfmt 6, 7 and 10 are their values past 2^31 (NCBI's `int`
+// columns; line RG-D2 item ls widens a subject's positions and length for subjects of 2^31
+// letters or more, Owner 2026-11-30 Q-LS-OUT=A): a plus and a minus HSP of 6 letters at the end
+// of a subject of 2^31, 2^32 - 1, 2^32 and 2^33 + 5 letters, written as their digits.
+#[test]
+fn subject_columns_past_int4_are_their_values() {
+    let taxonomy = TabularTaxonomy::default();
+    for (format, number, delimiter) in [
+        (ReportFormat::Tabular, 6, "\t"),
+        (ReportFormat::TabularWithComments, 7, "\t"),
+        (ReportFormat::CommaSeparatedValues, 10, ","),
+    ] {
+        let spec = blastp_spec(
+            format,
+            &FormatChoice {
+                number,
+                spec: b"qseqid sseqid sstart send slen".to_vec(),
+                delimiter: Vec::new(),
+            },
+        )
+        .unwrap();
+        let writer = TabularWriter::new(
+            &spec,
+            crate::blastinput::app::Program::Blastn,
+            "BLASTN 2.17.0+",
+            None,
+        );
+        for length in [1u64 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+            let subject = TabularSubject {
+                id: b"Subject_1",
+                accession: b"Subject_1",
+                accession_version: b"Subject_1",
+                gi: 0,
+                all_ids: &[],
+                length: usize::try_from(length).unwrap(),
+                titles: None,
+                taxonomy: &taxonomy,
+                names: None,
+                nucleotide: true,
+                qcovs: -1,
+                qcovus: -1,
+                lookup: SubjectLookup::Found,
+                index: 0,
+            };
+            let last = i64::try_from(length).unwrap();
+            for (s_start, s_end, s_frame) in [(last - 5, last, 1), (last, last - 5, -1)] {
+                let hsp = TabularHsp {
+                    q_start: 1,
+                    q_end: 6,
+                    s_start,
+                    s_end,
+                    evalue: 1e-5,
+                    bit_score: 20.0,
+                    score: 10,
+                    length: 6,
+                    gap_opens: 0,
+                    gaps: 0,
+                    num_ident: 6,
+                    q_frame: 1,
+                    s_frame,
+                    rows: None,
+                    ops: &[],
+                    qcovhsp: 100,
+                };
+                let mut out = Vec::new();
+                let stop = writer.row(
+                    &mut out,
+                    &mut TabularRows::default(),
+                    &TabularQuery::local(b"q1", 6),
+                    &subject,
+                    None,
+                    &hsp,
+                );
+                assert_eq!(stop, None);
+                let d = delimiter;
+                assert_eq!(
+                    String::from_utf8(out).unwrap(),
+                    format!("q1{d}Subject_1{d}{s_start}{d}{s_end}{d}{length}\n"),
+                    "outfmt {number}"
+                );
+            }
+        }
+    }
+}

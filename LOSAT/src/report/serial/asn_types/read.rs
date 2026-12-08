@@ -51,6 +51,7 @@
 use std::sync::Arc;
 
 use super::read_xml::{XmlInput, XmlStyle, MISSING_VALUE};
+use super::table::named;
 use super::typed::NestLevel;
 use super::Encoding;
 use super::{resolved, EnumValue, Kind, Member, Storage, Value, DELAYED};
@@ -266,9 +267,14 @@ pub(crate) struct Frame {
     ty: u16,
     /// The member or variant (`SetTopMemberId`) of a member or variant frame.
     member: Option<&'static Member>,
-    /// A `Seq-table` class frame's `num-rows` once read (the object's `GetNum_rows()`, an `int`:
-    /// the member's Int4 storage).
-    num_rows: Option<i32>,
+    /// An integer of the frame's value that a later read of it asks, once read; it leaves with
+    /// the frame. A `Seq-table` class frame's `num-rows` (the object's `GetNum_rows()`, an `int`:
+    /// the member's Int4 storage; `hooks::pre_read_variant`), and, in a BLAST archive read that
+    /// keeps no values, what the reading of a subject row's positions reads that such a read
+    /// holds nowhere else: a Dense-seg's, Dense-diag's or Std-seg's class frame's `dim` (Int4
+    /// storage, `TypedReader::hold_dim`) and a Std-seg's member frame's count of its locations
+    /// read (`TypedReader::count_place`).
+    held: Option<i32>,
 }
 
 impl Frame {
@@ -285,9 +291,9 @@ impl Frame {
         }
     }
 
-    /// A `Seq-table` class frame's `num-rows`, once read.
+    /// A `Seq-table` class frame's `num-rows`, once read (`held`).
     pub(super) fn num_rows(&self) -> Option<i32> {
-        self.num_rows
+        self.held
     }
 
     /// The type the frame names (`Object type= `): the named, class and choice frames' type, the
@@ -708,7 +714,8 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
     /// Whether the values read are kept: not in a value that a hand grammar does not use
     /// (`ObjectStream::read_value`), except those that a hook reads (`hooks::reads_its_value`),
     /// which are read whole. A value that is not kept is still read as NCBI reads it: its posts,
-    /// its errors and its frames are the same.
+    /// its errors and its frames are the same; in a BLAST archive its frames hold what the reading
+    /// of a subject row's positions reads (`hold_dim`, `count_place`).
     keep: bool,
     /// The bytes of the string being read where the values are not kept (`string`).
     unkept: Vec<u8>,
@@ -1052,6 +1059,252 @@ enum Open {
     Named { count: u8 },
 }
 
+/// The rows of a Seq-align that the starts being read (`Storage::Position`,
+/// `Storage::UnsignedPosition`) belong to, where the Seq-align is one of a BLAST archive's results
+/// of two rows, a query's (row 0) and a subject's (row 1) (`walk_position_rows`): which of them
+/// are the subject's, read to 2^63 - 1 (a subject of 2^31 letters or more, which LOSAT's search
+/// programs write at its true positions: Owner 2026-11-30 Q-LS-OUT=A); every other position, and
+/// every position of a Seq-align of another dimension, is read as NCBI's storage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PositionRows {
+    /// No subject row of a two-row Seq-align of the results (a query's location or mask, a
+    /// Seq-align of another dimension, or anything else).
+    Other,
+    /// A Dense-seg's starts, `dim` 2: the start `i` is row `i % 2`'s.
+    DenseSeg,
+    /// A Dense-diag's starts, `dim` 2: the start `i` is row `i`'s.
+    DenseDiag,
+}
+
+impl Open {
+    /// Whether this is a SEQUENCE reading `member`.
+    fn reads(&self, member: super::M) -> bool {
+        matches!(self, Open::Sequence { ty, reading, .. }
+            if *ty == member.of && *reading == member.index())
+    }
+
+    /// Whether this is a CHOICE reading the variant at `variant`'s place (the CHOICE's type is
+    /// the one its holder reads).
+    fn is_choice(&self, variant: super::M) -> bool {
+        matches!(self, Open::Choice { index } if usize::from(*index) == variant.index())
+    }
+
+    /// Whether `held` is a CHOICE reading the variant at `variant`'s place (`is_choice`).
+    fn is_variant(held: Option<&Open>, variant: super::M) -> bool {
+        held.is_some_and(|held| held.is_choice(variant))
+    }
+
+    /// Whether this is a SEQUENCE of two rows (a Seq-align's segments): its member `dim`, read
+    /// before its rows (DEFAULT 2), is absent or 2. The `dim` is kept in `held_members`, or,
+    /// where the values are not kept, held in the SEQUENCE's class frame (`frames`, below its
+    /// member frame: `TypedReader::hold_dim`).
+    fn two_rows(&self, dim: super::M, held_members: &[(u16, Value)], frames: &[Frame]) -> bool {
+        let Open::Sequence {
+            base, held, depth, ..
+        } = *self
+        else {
+            return false;
+        };
+        match held_members[base..held.0]
+            .iter()
+            .find(|(at, _)| usize::from(*at) == dim.index())
+        {
+            None => frames[depth - 2].held.is_none_or(|dim| dim == 2),
+            Some((_, value)) => matches!(value, Value::Int(2)),
+        }
+    }
+
+    /// Whether `held` is a list (`Open::List`).
+    fn is_list(held: Option<&Open>) -> bool {
+        matches!(held, Some(Open::List { .. }))
+    }
+
+    /// The place of the element that `list`, the innermost open list, held by this SEQUENCE's
+    /// member, is reading, or `None` where `list` is not a list. The elements before it are kept
+    /// in `held_elements` from the list's `base`, or, where the values are not kept, counted in
+    /// this SEQUENCE's member frame (`frames`: a BLAST archive's Std-seg locations,
+    /// `TypedReader::count_place`; none counted before the first).
+    fn element(
+        &self,
+        list: Option<&Open>,
+        held_elements: &[Value],
+        frames: &[Frame],
+    ) -> Option<usize> {
+        let (Some(Open::List { base, .. }), Open::Sequence { depth, .. }) = (list, self) else {
+            return None;
+        };
+        let counted = frames[depth - 1].held;
+        Some(counted.map_or(held_elements.len() - base, |count| count as usize))
+    }
+}
+
+/// Steps backwards in `open` to the next `Sequence`, `Choice`, or `List` frame.
+#[inline(always)]
+fn prev_held<'a>(open: &'a [Open], cursor: &mut usize) -> Option<&'a Open> {
+    while *cursor > 0 {
+        *cursor -= 1;
+        let frame = &open[*cursor];
+        if matches!(
+            frame,
+            Open::Sequence { .. } | Open::Choice { .. } | Open::List { .. }
+        ) {
+            return Some(frame);
+        }
+    }
+    None
+}
+
+/// Whether the remaining frames above `cursor` form the `alignments` of a
+/// `Blast4-get-search-results-reply` (or a `disc` Seq-align-set inside it at any depth): in a
+/// BLAST archive, the document's root that the caller asks first, that reply is the archive's
+/// `results`, the only member of its type. The walk ends at the reply, so it is the same whether
+/// the archive itself is a value being read (`ObjectStream::read_object`) or the class that a
+/// hand grammar reads around the reply (`ArchiveReader::next_request`: `typed::class`, which
+/// opens no `Open`).
+fn in_archive_alignments(open: &[Open], mut cursor: usize) -> bool {
+    use super::table::member::blast4_get_search_results_reply as reply;
+    use super::table::member::{seq_align, seq_align::segs};
+    loop {
+        let in_set = prev_held(open, &mut cursor).is_some_and(|align| align.reads(seq_align::SEGS))
+            && Open::is_list(prev_held(open, &mut cursor));
+        if !in_set {
+            return false;
+        }
+        match prev_held(open, &mut cursor) {
+            Some(disc) if disc.is_choice(segs::DISC) => continue,
+            Some(results) => return results.reads(reply::ALIGNMENTS),
+            None => return false,
+        }
+    }
+}
+
+/// Whether the `from` or `to` being read (`Storage::UnsignedPosition` past 2^32 - 1) is a
+/// subject row's: its Seq-interval is the location of row 1 of a two-row `Std-seg` (its `dim`,
+/// read before its locations, DEFAULT 2, is 2) of a Seq-align of a BLAST archive's results
+/// (`in_archive_alignments`). Walked only for a number past NCBI's storage (`Input` asks it), so
+/// every other INTEGER pays nothing for it.
+#[cold]
+#[inline(never)]
+fn wide_interval(
+    open: &[Open],
+    frames: &[Frame],
+    held_members: &[(u16, Value)],
+    held_elements: &[Value],
+) -> bool {
+    use super::table::member::{seq_align::segs, seq_interval, seq_loc, std_seg};
+    let mut cursor = open.len();
+    let subject_row = prev_held(open, &mut cursor).is_some_and(|interval| {
+        interval.reads(seq_interval::FROM) || interval.reads(seq_interval::TO)
+    }) && Open::is_variant(prev_held(open, &mut cursor), seq_loc::INT)
+        && {
+            let locations = prev_held(open, &mut cursor);
+            prev_held(open, &mut cursor).is_some_and(|seg| {
+                seg.reads(std_seg::LOC)
+                    && seg.element(locations, held_elements, frames) == Some(1)
+                    && seg.two_rows(std_seg::DIM, held_members, frames)
+            })
+        }
+        && Open::is_list(prev_held(open, &mut cursor))
+        && Open::is_variant(prev_held(open, &mut cursor), segs::STD);
+    subject_row && in_archive_alignments(open, cursor)
+}
+
+/// Whether the start at `index` of the starts list being read (a number past NCBI's storage,
+/// `TypedReader::position_past`) is a subject row's: of a two-row Dense-seg (row `index % 2`) or
+/// Dense-diag (row `index`) of a Seq-align of a BLAST archive's results (`walk_position_rows`).
+#[cold]
+#[inline(never)]
+fn wide_start(
+    open: &[Open],
+    frames: &[Frame],
+    held_members: &[(u16, Value)],
+    index: usize,
+) -> bool {
+    match walk_position_rows(open, frames, held_members) {
+        PositionRows::DenseSeg => index % 2 == 1,
+        PositionRows::DenseDiag => index == 1,
+        PositionRows::Other => false,
+    }
+}
+
+/// The Dense-seg starts `starts` read so far as numbers, then `value`, the first start past
+/// `Int4`'s (`TypedReader::widened_starts`): the list from there on.
+#[cold]
+#[inline(never)]
+fn widened(starts: &mut Vec<i32>, value: i64) -> Vec<i64> {
+    let mut wide: Vec<i64> = starts.drain(..).map(i64::from).collect();
+    wide.push(value);
+    wide
+}
+
+/// The rows of a Seq-align of a BLAST archive's results (`Blast4-archive.results.alignments`,
+/// or the Seq-aligns of a `disc` there at any depth) that the starts list being read belongs to,
+/// by the values being read (`open`, innermost first): a Dense-seg's or a Dense-diag's starts in
+/// a Seq-align of two rows (the `dim` read before them, DEFAULT 2, is 2: `Open::two_rows`). Any
+/// other list is `PositionRows::Other`, read as NCBI's storage.
+fn walk_position_rows(
+    open: &[Open],
+    frames: &[Frame],
+    held_members: &[(u16, Value)],
+) -> PositionRows {
+    use super::table::member::{dense_diag, dense_seg, seq_align::segs};
+    let mut cursor = open.len();
+    let rows = match prev_held(open, &mut cursor) {
+        Some(starts) if starts.reads(dense_seg::STARTS) => {
+            if !starts.two_rows(dense_seg::DIM, held_members, frames)
+                || !Open::is_variant(prev_held(open, &mut cursor), segs::DENSEG)
+            {
+                return PositionRows::Other;
+            }
+            PositionRows::DenseSeg
+        }
+        Some(starts) if starts.reads(dense_diag::STARTS) => {
+            if !starts.two_rows(dense_diag::DIM, held_members, frames)
+                || !Open::is_list(prev_held(open, &mut cursor))
+                || !Open::is_variant(prev_held(open, &mut cursor), segs::DENDIAG)
+            {
+                return PositionRows::Other;
+            }
+            PositionRows::DenseDiag
+        }
+        _ => return PositionRows::Other,
+    };
+    if in_archive_alignments(open, cursor) {
+        rows
+    } else {
+        PositionRows::Other
+    }
+}
+
+/// Whether the SEQUENCE `ty` is one whose `dim`, its first member, the reading of a subject
+/// row's positions reads (`Open::two_rows`): a Dense-seg, a Dense-diag or a Std-seg.
+#[inline(always)]
+fn rows_type(ty: u16) -> bool {
+    use super::table::member::{dense_diag, dense_seg, std_seg};
+    [dense_seg::DIM, dense_diag::DIM, std_seg::DIM]
+        .into_iter()
+        .any(|dim| dim.of == ty)
+}
+
+// The `dim` of each type of `rows_type` is its first member (`TypedReader::hold_dim`).
+const _: () = {
+    use super::table::member::{dense_diag, dense_seg, std_seg};
+    assert!(dense_seg::DIM.at == 0 && dense_diag::DIM.at == 0 && std_seg::DIM.at == 0);
+};
+
+/// The member frame (its place in the frames) of the Std-seg whose locations are the list
+/// being read, held by the value on top of `open`, whose places `wide_interval` reads
+/// (`Open::element`: the subject row's is the second); `None` for any other list.
+#[inline(never)]
+fn std_seg_locations(open: &[Open]) -> Option<usize> {
+    use super::table::member::std_seg;
+    let mut cursor = open.len();
+    match prev_held(open, &mut cursor) {
+        Some(seg @ Open::Sequence { depth, .. }) if seg.reads(std_seg::LOC) => Some(depth - 1),
+        _ => None,
+    }
+}
+
 /// What the reader does next: read a value of a type (`skip`), or give a value read to the one
 /// that holds it.
 enum Step {
@@ -1206,7 +1459,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
             end: FrameEnd::Stream,
             ty,
             member: None,
-            num_rows: None,
+            held: None,
         });
         self.inp.frame_pushed(kind, ty, self.frames.len());
     }
@@ -1858,7 +2111,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
                 skip,
                 base,
             } => {
-                self.element_read(refs, skip, value)?;
+                self.element_read(element, refs, skip, value)?;
                 self.next_element(element, refs, skip, base)
             }
             Open::Delayed { start } => Ok(Step::Done(Value::Delayed {
@@ -1891,14 +2144,54 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
             if ty == super::table::named::SEQ_TABLE && members[reading].name() == "num-rows" {
                 let at = self.frames.len() - 2;
                 if let Value::Int(rows) = &value {
-                    self.frames[at].num_rows = Some(*rows as i32);
+                    self.frames[at].held = Some(*rows as i32);
                 }
             }
             if self.keep {
                 self.held_members.push((reading as u16, value));
+            } else if reading == 0 {
+                self.hold_dim(ty, &value);
             }
         }
         Ok(())
+    }
+
+    /// Holds, in a read that keeps no values (`keep`), the first member of the SEQUENCE `ty`
+    /// read, `value`, in the SEQUENCE's class frame, below the member's (`Frame::held`, which
+    /// leaves with it), where it is a `dim` that the reading of a subject row's positions reads
+    /// (`rows_type`), in a BLAST archive, the only root under which it is asked
+    /// (`position_past`, `read_integer`), so that the read takes and refuses the positions that
+    /// a read that keeps the values does.
+    ///
+    /// Out of line: inlined in `next_member`'s member loop, where `ty` does not change, the
+    /// test `rows_type(ty)` was computed once at `next_member`'s entry, for every SEQUENCE of
+    /// every read, those that keep the values too (+9 instructions a call); a call that the
+    /// compiler cannot move keeps the test on this path.
+    #[cold]
+    #[inline(never)]
+    fn hold_dim(&mut self, ty: u16, value: &Value) {
+        if rows_type(ty) && self.root == super::table::named::BLAST4_ARCHIVE {
+            if let Value::Int(dim) = value {
+                let at = self.frames.len() - 2;
+                self.frames[at].held = Some(*dim as i32);
+            }
+        }
+    }
+
+    /// Counts, in a read that keeps no values (`keep`), an element, of the type `element`, of
+    /// the list being read where it is one of a Std-seg's locations (`std_seg_locations`) in a
+    /// BLAST archive, as `hold_dim`: in the Std-seg's member frame (`Frame::held`, which leaves
+    /// with it), whose count `Open::element` reads.
+    #[inline(always)]
+    fn count_place(&mut self, element: u16) {
+        if element == super::table::named::SEQ_LOC
+            && self.root == super::table::named::BLAST4_ARCHIVE
+        {
+            if let Some(at) = std_seg_locations(&self.open) {
+                let count = &mut self.frames[at].held;
+                *count = Some(count.map_or(1, |count| count.saturating_add(1)));
+            }
+        }
     }
 
     /// The value of the variant `index` of the CHOICE being read: the ends of the variant and
@@ -1915,14 +2208,18 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         Ok(Value::Choice(index, Box::new(value)))
     }
 
-    /// The value of an element of the SEQUENCE OF or SET OF being read: `EndArrayElement`, and
-    /// the value kept in `held_elements`.
+    /// The value of an element, of the type `element`, of the SEQUENCE OF or SET OF being read:
+    /// `EndArrayElement`, and the value kept in `held_elements` (or counted, `count_place`).
     #[inline(always)]
-    fn element_read(&mut self, refs: bool, skip: bool, value: Value) -> R<()> {
+    fn element_read(&mut self, element: u16, refs: bool, skip: bool, value: Value) -> R<()> {
         self.inp.end_element()?;
-        if !skip && self.keep {
-            self.null_element |= refs && matches!(value, Value::Null);
-            self.held_elements.push(value);
+        if !skip {
+            if self.keep {
+                self.null_element |= refs && matches!(value, Value::Null);
+                self.held_elements.push(value);
+            } else {
+                self.count_place(element);
+            }
         }
         Ok(())
     }
@@ -2123,12 +2420,32 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         let numbers = match resolved(element).kind {
             // The elements of an INTEGER or REAL list are read as the numbers themselves (no
             // `Value` each: a PSSM holds thousands); they have no hook.
-            Kind::Integer(storage @ (Storage::Int2 | Storage::Int4)) => {
-                // `integer` checked the storage's range.
-                Value::Int4s(self.integers(element, storage, skip, |value| value as i32)?)
+            // Each storage has its own loop (`integers`), which reads its elements with no
+            // dispatch on the storage; `integer` checked the storage's range.
+            Kind::Integer(Storage::Int4) => {
+                Value::Int4s(self.integers(element, skip, |r, skip| {
+                    Ok(r.integer_number(Storage::Int4, skip)?
+                        .map(|value| value as i32))
+                })?)
             }
-            Kind::Integer(storage) => {
-                Value::Ints(self.integers(element, storage, skip, |value| value)?)
+            Kind::Integer(Storage::Int2) => {
+                Value::Int4s(self.integers(element, skip, |r, skip| {
+                    Ok(r.integer_number(Storage::Int2, skip)?
+                        .map(|value| value as i32))
+                })?)
+            }
+            Kind::Integer(Storage::Uint4) => {
+                Value::Ints(self.integers(element, skip, |r, skip| {
+                    r.integer_number(Storage::Uint4, skip)
+                })?)
+            }
+            Kind::Integer(Storage::Int8) => {
+                Value::Ints(self.integers(element, skip, |r, skip| {
+                    r.integer_number(Storage::Int8, skip)
+                })?)
+            }
+            Kind::Integer(storage @ (Storage::Position | Storage::UnsignedPosition)) => {
+                self.positions(element, storage == Storage::Position, skip)?
             }
             Kind::Real => Value::Reals(self.reals(element, skip)?),
             _ => {
@@ -2171,6 +2488,8 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
                     self.null_element = true;
                     if self.keep {
                         self.held_elements.push(Value::Null);
+                    } else {
+                        self.count_place(element);
                     }
                 }
                 self.inp.end_element()?;
@@ -2195,22 +2514,22 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
             let Some(Open::List { .. }) = self.open.pop() else {
                 unreachable!("the element's list")
             };
-            self.element_read(refs, skip, value)?;
+            self.element_read(element, refs, skip, value)?;
         }
         self.end_list(element)?;
         Ok(Step::Done(Value::List(self.held_elements.split_off(base))))
     }
 
-    /// The elements of an INTEGER list of the type `element`, each `store`d as the list keeps
-    /// it (none when the values are not kept, `keep`). Not inlined, as `reals`: the loop over a PSSM's scores keeps its own registers, which
-    /// the walk of `start` around it would share (line RG-F3, PR 2: callgrind of `-in_pssm` text).
+    /// The elements of an INTEGER list of the type `element`, each read by `number` (one
+    /// storage's `integer_number`: none when skipped) and kept when the values are (`keep`).
+    /// Not inlined, as `reals`: the loop over a PSSM's scores keeps its own registers, which the
+    /// walk of `start` around it would share (line RG-F3, PR 2: callgrind of `-in_pssm` text).
     #[inline(never)]
     fn integers<T>(
         &mut self,
         element: u16,
-        storage: Storage,
         skip: bool,
-        store: impl Fn(i64) -> T,
+        number: impl Fn(&mut Self, bool) -> R<Option<T>>,
     ) -> R<Vec<T>> {
         // Read directly into the target list and shrink in place at the end rather than holding a
         // reader-owned buffer (a large PSSM's `scores` list holds over a million numbers, where a
@@ -2219,20 +2538,188 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         while self.inp.begin_element()? {
             let number = if I::NAMED_TYPES {
                 let count = self.begin_names(element, skip)?;
-                let number = self.integer_number(storage, skip);
+                let number = number(self, skip);
                 self.end_names(count, number)?
             } else {
-                self.integer_number(storage, skip)?
+                number(self, skip)?
             };
             if let Some(value) = number {
                 if keep {
-                    values.push(store(value));
+                    values.push(value);
                 }
             }
             self.inp.end_element()?;
         }
         values.shrink_to_fit();
         Ok(values)
+    }
+
+    /// The elements of a list of positions (`Storage::Position`, `signed`: a Dense-seg's starts;
+    /// `Storage::UnsignedPosition`: a Dense-diag's), each read as NCBI's `Int4` or `Uint4` except
+    /// a subject row's of a two-row Seq-align of a BLAST archive's results, which reads to
+    /// 2^63 - 1 (`position_past`, asked only of a number past NCBI's storage: Owner 2026-11-30
+    /// Q-LS-OUT=A). A Dense-seg's starts are kept as `Int4`s, as NCBI's storage holds them,
+    /// until a start past it (from there on the list is kept as numbers, `Value::Ints`:
+    /// `widened_starts`); a Dense-diag's as numbers, as every `Uint4` list (`position_numbers`).
+    /// A list that is skipped or not kept is `unkept_positions`. Not inlined, as `integers`: the
+    /// loop over the starts reads, checks against `Int4` once and keeps each start; whatever a
+    /// start past `Int4`'s needs is in the cold functions it calls.
+    #[inline(never)]
+    fn positions(&mut self, element: u16, signed: bool, skip: bool) -> R<Value> {
+        if skip || !self.keep {
+            self.unkept_positions(element, signed, skip)?;
+            return Ok(if signed {
+                Value::Int4s(Vec::new())
+            } else {
+                Value::Ints(Vec::new())
+            });
+        }
+        if !signed {
+            return Ok(Value::Ints(self.position_numbers(
+                element,
+                false,
+                Vec::new(),
+            )?));
+        }
+        let mut starts = Vec::<i32>::new();
+        while self.inp.begin_element()? {
+            // (Each start is kept: the start's index is the count kept before it.)
+            let index = starts.len();
+            let start =
+                self.position_element(element, true, |r, n, mark| match i32::try_from(n) {
+                    Ok(start) => Ok(Ok(start)),
+                    Err(_) => r.position_past(n, mark, index, true).map(Err),
+                })?;
+            match start {
+                Ok(start) => starts.push(start),
+                Err(wide) => return self.widened_starts(element, starts, wide),
+            }
+            self.inp.end_element()?;
+        }
+        starts.shrink_to_fit();
+        Ok(Value::Int4s(starts))
+    }
+
+    /// The element of a list of positions (`positions`) that is read: its number to 2^63 - 1
+    /// (`Input::read_position`) given to `check` with where it starts (`Input::number_mark`),
+    /// inside the frames of its type's names (`begin_names`), which a refusal of `check` ends as
+    /// a refusal of the read does.
+    #[inline(always)]
+    fn position_element<T>(
+        &mut self,
+        element: u16,
+        signed: bool,
+        check: impl FnOnce(&mut Self, i64, usize) -> R<T>,
+    ) -> R<T> {
+        let count = if I::NAMED_TYPES {
+            self.begin_names(element, false)?
+        } else {
+            0
+        };
+        let mark = self.inp.number_mark();
+        let read = match self.inp.read_position(signed) {
+            Ok(n) => check(self, n, mark),
+            Err(fail) => Err(fail),
+        };
+        if I::NAMED_TYPES {
+            self.end_names(count, read)
+        } else {
+            read
+        }
+    }
+
+    /// `n`, a position at `index` of a list of positions (`positions`) read from `mark`, when
+    /// NCBI's `Int4` (`signed`) or `Uint4` holds it; else `position_past`.
+    #[inline(always)]
+    fn position_number(&mut self, n: i64, mark: usize, index: usize, signed: bool) -> R<i64> {
+        let held = if signed {
+            i32::try_from(n).is_ok()
+        } else {
+            u32::try_from(n).is_ok()
+        };
+        if held {
+            Ok(n)
+        } else {
+            self.position_past(n, mark, index, signed)
+        }
+    }
+
+    /// A position `n` at `index` of a list of positions (`positions`), read from `mark`, that
+    /// NCBI's `Int4` (`signed`) or `Uint4` does not hold: one past it in a subject row of a
+    /// two-row Seq-align of a BLAST archive's results (`wide_start`) is kept; any other (a
+    /// negative one too: below `Int4`'s) ends as NCBI's reading ends (`Input::refuse_position`).
+    #[cold]
+    #[inline(never)]
+    fn position_past(&mut self, n: i64, mark: usize, index: usize, signed: bool) -> R<i64> {
+        if n >= 0
+            && self.root == named::BLAST4_ARCHIVE
+            && wide_start(&self.open, &self.frames, &self.held_members, index)
+        {
+            return Ok(n);
+        }
+        self.inp.refuse_position(mark, signed)
+    }
+
+    /// The Dense-seg starts `starts` read so far, then `first`, the first start past `Int4`'s,
+    /// which a subject row keeps (`positions`): the element ended, the list from there on as
+    /// numbers (`Value::Ints`).
+    #[cold]
+    #[inline(never)]
+    fn widened_starts(&mut self, element: u16, mut starts: Vec<i32>, first: i64) -> R<Value> {
+        let values = widened(&mut starts, first);
+        self.inp.end_element()?;
+        Ok(Value::Ints(self.position_numbers(element, true, values)?))
+    }
+
+    /// The elements of a kept list of positions as numbers, after `values` (`positions`): a
+    /// Dense-diag's starts, or (`signed`) a Dense-seg's from its first start past `Int4`'s on.
+    #[inline(never)]
+    fn position_numbers(
+        &mut self,
+        element: u16,
+        signed: bool,
+        mut values: Vec<i64>,
+    ) -> R<Vec<i64>> {
+        while self.inp.begin_element()? {
+            let index = values.len();
+            let value = self.position_element(element, signed, |r, n, mark| {
+                r.position_number(n, mark, index, signed)
+            })?;
+            values.push(value);
+            self.inp.end_element()?;
+        }
+        values.shrink_to_fit();
+        Ok(values)
+    }
+
+    /// A list of positions that is skipped (`skip`: `SkipSNumber` or `SkipUNumber` of each
+    /// element, with no range) or read and not kept (`keep`: each element read and refused as a
+    /// kept list's, at its index).
+    #[inline(never)]
+    fn unkept_positions(&mut self, element: u16, signed: bool, skip: bool) -> R<()> {
+        let mut index = 0usize;
+        while self.inp.begin_element()? {
+            if skip {
+                let count = if I::NAMED_TYPES {
+                    self.begin_names(element, true)?
+                } else {
+                    0
+                };
+                let skipped = self.inp.skip_number(signed);
+                if I::NAMED_TYPES {
+                    self.end_names(count, skipped)?;
+                } else {
+                    skipped?;
+                }
+            } else {
+                self.position_element(element, signed, |r, n, mark| {
+                    r.position_number(n, mark, index, signed)
+                })?;
+            }
+            index += 1;
+            self.inp.end_element()?;
+        }
+        Ok(())
     }
 
     /// The elements of a REAL list of the type `element` (not inlined, as `integers`).
@@ -2274,18 +2761,33 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     #[inline(always)]
     fn integer_number(&mut self, storage: Storage, skip: bool) -> R<Option<i64>> {
         if skip {
-            self.inp.skip_number(storage != Storage::Uint4)?;
+            let unsigned = matches!(storage, Storage::Uint4 | Storage::UnsignedPosition);
+            self.inp.skip_number(!unsigned)?;
             return Ok(None);
         }
         self.read_integer(storage).map(Some)
     }
 
-    /// `ReadStd` of an INTEGER of storage `storage`.
+    /// `ReadStd` of an INTEGER of storage `storage`. A position (`Storage::UnsignedPosition`: a
+    /// Seq-interval's `from` or `to`) past 2^32 - 1 reads only in a subject row of a Std-seg of a
+    /// BLAST archive's results (`wide_interval`); a Dense-seg's or Dense-diag's starts are lists
+    /// (`positions`).
     #[inline(always)]
     pub(super) fn read_integer(&mut self, storage: Storage) -> R<i64> {
         let value = match storage {
-            Storage::Int4 => i64::from(self.inp.read_i32()?),
+            Storage::Int4 | Storage::Position => i64::from(self.inp.read_i32()?),
             Storage::Uint4 => i64::from(self.inp.read_u32()?),
+            Storage::UnsignedPosition => {
+                let (open, frames, held, root) = (
+                    &self.open,
+                    &self.frames,
+                    (&self.held_members, &self.held_elements),
+                    self.root,
+                );
+                let wide =
+                    || root == named::BLAST4_ARCHIVE && wide_interval(open, frames, held.0, held.1);
+                self.inp.read_unsigned_position(wide)?
+            }
             Storage::Int8 => self.inp.read_i64()?,
             Storage::Int2 => {
                 let value = self.inp.read_i32()?;

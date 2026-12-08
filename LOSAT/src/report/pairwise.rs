@@ -6,7 +6,7 @@
 
 use super::html_ids::HtmlHeading;
 use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
-use super::serial::asn_text::itoa_i32;
+use super::serial::asn_text::format_i64;
 use super::serial::seqalign::{AlignRow, RowRangeError};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::common::{GapEditOp, Hit};
@@ -2385,7 +2385,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
         let strands = segments_of(segments);
         let widths = if strands.no_widths { [1, 1] } else { widths };
         rows.set(
-            segments.starts(),
+            segments.stored_starts(),
             segments.lens(),
             segments.strands(),
             widths,
@@ -2409,7 +2409,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                 [&padded[0], &padded[1]]
             }
         };
-        let mut prev_stop = [0i32; 2];
+        let mut prev_stop = [0i64; 2];
         for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
             let line = aln_start..(aln_start + line_length).min(aln_len);
             let cur_range = (aln_start as i64, line.end as i64 - 1);
@@ -2429,7 +2429,8 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                         )?;
                     }
                 }
-                let (start, end) = (left.wrapping_add(1) as i32, right.wrapping_add(1) as i32);
+                let kind = AlignRow::of(row);
+                let (start, end) = (kind.one_based(left), kind.one_based(right));
                 write_sequence_row(
                     writer,
                     label,
@@ -2542,19 +2543,23 @@ fn write_feature_row<W: Write, D: RowDecoration>(
 fn write_sequence_row<W: Write>(
     writer: &mut W,
     label: &str,
-    start: i32,
-    end: i32,
+    start: i64,
+    end: i64,
     j: usize,
-    prev_stop: i32,
+    prev_stop: i64,
     width: usize,
     write_letters: impl FnOnce(&mut W) -> io::Result<()>,
 ) -> io::Result<()> {
     let empty = (j > 0 && end == prev_stop) || (j == 0 && start == 1 && end == 1);
-    let (mut start_text, mut end_text) = (itoa_i32(start), itoa_i32(end));
+    let mut start_buf = [0u8; 20];
+    let mut end_buf = [0u8; 20];
     let (start_text, end_text): (&[u8], &[u8]) = if empty {
         (b"", b"")
     } else {
-        (start_text.text(), end_text.text())
+        (
+            format_i64(start, &mut start_buf),
+            format_i64(end, &mut end_buf),
+        )
     };
     // `startLen`: the length of the start's text (the size of `NStr::IntToString` of `start`), 0 without.
     write_joined(
@@ -3931,7 +3936,7 @@ fn section_hsps_of(
             hsps.push_dense_seg(
                 query,
                 row,
-                segments.starts(),
+                segments.stored_starts(),
                 segments.lens(),
                 0,
                 0,

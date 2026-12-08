@@ -686,6 +686,7 @@ fn advance_tblastx_diag_offset(
 use crate::core::blast_hits::{
     merge_subject_chunk_hsps_with_sort, ChunkMergeHsp, ChunkMergeUndefined,
 };
+use crate::core::subject_pos::{merged_bound_i32, ChunkOrigin, SubjectPos};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1464-1537,2857-3035
 impl ChunkMergeHsp for UngappedHit {
@@ -701,11 +702,11 @@ impl ChunkMergeHsp for UngappedHit {
     fn merge_q_end(&self) -> i32 {
         self.q_end_int4()
     }
-    fn merge_s_start(&self) -> i32 {
-        self.s_start_int4()
+    fn merge_s_start(&self) -> SubjectPos {
+        SubjectPos::from(self.s_start_int4())
     }
-    fn merge_s_end(&self) -> i32 {
-        self.s_end_int4()
+    fn merge_s_end(&self) -> SubjectPos {
+        SubjectPos::from(self.s_end_int4())
     }
     fn merge_score(&self) -> i32 {
         self.raw_score
@@ -713,17 +714,23 @@ impl ChunkMergeHsp for UngappedHit {
     fn merge_q_gapped_start(&self) -> i32 {
         self.q_seed_off as i32
     }
-    fn merge_s_gapped_start(&self) -> i32 {
-        self.s_seed_int4()
+    fn merge_s_gapped_start(&self) -> SubjectPos {
+        SubjectPos::from(self.s_seed_int4())
     }
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: SubjectPos,
+        s_end: SubjectPos,
+    ) {
         self.q_aa_start = q_start as u32;
-        self.s_aa_start = s_start as u32;
-        self.set_int4_ends(q_end, s_end);
+        self.s_aa_start = merged_bound_i32(s_start) as u32;
+        self.set_int4_ends(q_end, merged_bound_i32(s_end));
     }
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: SubjectPos) {
         self.q_seed_off = q_gapped_start as u32;
-        self.s_seed_off = s_gapped_start as u32;
+        self.s_seed_off = merged_bound_i32(s_gapped_start) as u32;
     }
     fn set_merge_score(&mut self, score: i32) {
         self.raw_score = score;
@@ -749,8 +756,7 @@ fn merge_tblastx_subject_chunk_hits(
     split_offset: usize,
     chunk_overlap_size: usize,
 ) -> Result<(), ChunkMergeUndefined> {
-    let split = i32::try_from(split_offset)
-        .expect("a subject chunk's offset fits i32 (NCBI's split offset is Int4)");
+    let split = ChunkOrigin::from_index(split_offset);
     let overlap = i32::try_from(chunk_overlap_size)
         .expect("the chunk overlap fits i32 (NCBI's overlap is Int4)");
     merge_subject_chunk_hsps_with_sort(

@@ -34,6 +34,7 @@ use std::io::Write;
 
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp;
+use crate::core::subject_pos::{StoredStarts, SubjectPos, WidePositions, NARROW_NONE};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::options::RequestKind;
 use crate::report::archive::writer::FLUSH_BYTES;
@@ -41,6 +42,7 @@ use crate::report::ostream::{HeldPieces, ReportWrite, Site};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::seqid::SeqId;
+use crate::report::serial::seqalign_read::PairDenseg;
 
 use super::asn_ber::AsnBinaryEncoder;
 use super::asn_text::AsnTextEncoder;
@@ -174,11 +176,11 @@ pub(crate) fn read_num_ident(
     seq_align_num_ident(num_ident, program_type).unwrap_or(-1)
 }
 
-pub(crate) const GAP_VALUE: i32 = -1;
+pub(crate) const GAP_VALUE: SubjectPos = -1;
 const BLAST_ALIGNMENT_DIM: i32 = 2;
 
 /// `CODON_LENGTH` (include/algo/blast/core/blast_def.h:62-63: `#define CODON_LENGTH 3`).
-const CODON_LENGTH: i32 = 3;
+const CODON_LENGTH: SubjectPos = 3;
 
 /// The values of `Na-strand` that BLAST writes.
 ///
@@ -237,17 +239,60 @@ impl Strand {
 /// `write_dense_seg` adds). Kept from HSP to HSP to reuse the vectors.
 #[derive(Default)]
 pub struct Segments {
-    starts: Vec<i32>,
+    /// The starts, cell `2 * segment + row`, each in 4 bytes as dev's `i32` starts by the one
+    /// owner [`subject_pos::narrow`](crate::core::subject_pos::narrow) (a start of 2^32 - 2 or
+    /// more, or below -1, in `wide`): a reused scratch keeps the capacity of the longest HSP it
+    /// held, 4 bytes a start.
+    starts: Vec<u32>,
+    /// The starts of `starts` that 32 bits do not hold, by cell: empty for every ordinary input,
+    /// cleared with the cells.
+    wide: WidePositions,
     lens: Vec<i32>,
     strands: Vec<Strand>,
 }
 
 impl Segments {
-    /// The numbers of the segments' rows: `starts` (2 per segment, query then subject,
-    /// `GAP_VALUE` for a gap; in the searched letters, before the remaps of the query's and
-    /// the subject's ranges), `lens` and `strands` (2 per segment).
-    pub(crate) fn starts(&self) -> &[i32] {
-        &self.starts
+    /// The starts (2 per segment, query then subject, `GAP_VALUE` for a gap; in the searched
+    /// letters, before the remaps of the query's and the subject's ranges) in their cells with
+    /// their side list (`subject_pos::StoredStarts`): what a report's Dense-seg copies
+    /// (`query_anchored::HspAlnVec::set`) and compares with an archive's, and what the Dense-seg
+    /// writer and the query-anchored HSPs read by segment (`StoredStarts::pairs`).
+    #[inline(always)]
+    pub(crate) fn stored_starts(&self) -> StoredStarts<'_> {
+        StoredStarts {
+            cells: &self.starts,
+            wide: &self.wide,
+        }
+    }
+
+    /// The start of cell `cell` (`2 * segment + row`; `GAP_VALUE` for a gap).
+    #[inline]
+    pub(crate) fn start(&self, cell: usize) -> SubjectPos {
+        self.wide.decode(cell, self.starts[cell]) as SubjectPos
+    }
+
+    /// Whether cell `cell` is a gap (its start `GAP_VALUE`, which `narrow` stores as
+    /// `NARROW_NONE`).
+    #[inline]
+    pub(crate) fn is_gap(&self, cell: usize) -> bool {
+        self.starts[cell] == NARROW_NONE
+    }
+
+    /// Empties the segments (their vectors kept).
+    fn clear(&mut self) {
+        self.starts.clear();
+        self.wide.clear();
+        self.lens.clear();
+        self.strands.clear();
+    }
+
+    /// Appends the starts of one segment, the query's and the subject's.
+    #[inline]
+    fn push_starts(&mut self, pair: [SubjectPos; 2]) {
+        for start in pair {
+            let stored = self.wide.encode(self.starts.len(), start as u64);
+            self.starts.push(stored);
+        }
     }
 
     pub(crate) fn lens(&self) -> &[i32] {
@@ -258,18 +303,18 @@ impl Segments {
         &self.strands
     }
 
-    /// The segments of a Dense-seg of two rows read from a BLAST archive
-    /// (`seqalign_read::PairDenseg`): `starts` (2 per segment), `lens` (each below 2^31) and the
-    /// rows' strands in the first segment, which every segment takes (the SAM formatter reads
-    /// the first segment's).
-    pub(crate) fn set_dense_seg(&mut self, starts: &[i32], lens: &[u32], strands: [Strand; 2]) {
-        self.starts.clear();
-        self.starts.extend_from_slice(starts);
-        self.lens.clear();
-        self.lens.extend(lens.iter().map(|&len| len as i32));
-        self.strands.clear();
-        for _ in lens {
-            self.strands.extend(strands);
+    /// The segments of a Dense-seg of two rows read from a BLAST archive (`ds`): its starts (2
+    /// per segment), its lengths (each below 2^31) and the rows' strands in the first segment,
+    /// which every segment takes (the SAM formatter reads the first segment's).
+    pub(crate) fn set_dense_seg(&mut self, ds: &PairDenseg) {
+        self.clear();
+        // The same cells and side list as `push_starts` of each start (both by
+        // `subject_pos::narrow`, cell by cell): a slice copy.
+        ds.stored_starts()
+            .copy_into(&mut self.starts, &mut self.wide);
+        self.lens.extend(ds.lens().iter().map(|&len| len as i32));
+        for _ in ds.lens() {
+            self.strands.extend(ds.strands);
         }
     }
 }
@@ -290,7 +335,7 @@ pub(crate) fn gapped_segments(
     let translate2 = subject_is_translated(run.program);
     collect_seq_align_data(
         hsp,
-        query.searched_length,
+        query.searched_length.into(),
         subject.searched_length,
         translate1,
         translate2,
@@ -313,8 +358,8 @@ pub(crate) fn protein_row_segments(hit: &crate::common::Hit, segments: &mut Segm
         q_offset: hit.q_start as i32 - 1,
         q_end: hit.q_end as i32,
         q_left_out: 0,
-        s_offset: hit.s_start as i32 - 1,
-        s_end: hit.s_end as i32,
+        s_offset: hit.s_start as SubjectPos - 1,
+        s_end: hit.s_end as SubjectPos,
         q_frame: 0,
         s_frame: 0,
         score: hit.raw_score,
@@ -350,7 +395,7 @@ fn append_trailing_both_gap_segment(hit: &crate::common::Hit, segments: &mut Seg
     let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
     let extra = hit.length.saturating_sub(ops_len);
     if extra > 0 {
-        segments.starts.extend([-1, -1]);
+        segments.push_starts([GAP_VALUE, GAP_VALUE]);
         segments.lens.push(extra as i32);
         segments.strands.extend([Strand::Unknown, Strand::Unknown]);
     }
@@ -368,11 +413,9 @@ pub(crate) fn nucleotide_left_of_record_segments(
     segments: &mut Segments,
 ) -> crate::report::query_anchored::HspStrands {
     let minus = hit.query_frame < 0;
-    let s_low = hit.s_start.min(hit.s_end) as i32 - 1;
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
-    segments.starts.extend([query_start, s_low]);
+    let s_low = hit.s_start.min(hit.s_end) as SubjectPos - 1;
+    segments.clear();
+    segments.push_starts([SubjectPos::from(query_start), s_low]);
     segments.lens.push(query_len as i32);
     segments.strands.extend([
         if minus { Strand::Minus } else { Strand::Plus },
@@ -401,9 +444,16 @@ pub(crate) fn nucleotide_row_segments(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:114-140
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1520-1534
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1541-1547
+    // (The query row of an archive may end at 2^31 or past it, `blast_formatter`: its end is then
+    // NCBI's `int`, wrapped (`AlignRow`), whose difference with the start `collect_seq_align_data`
+    // takes in `int`; a minus row's starts count from that end, its 64-bit value.)
     let minus = hit.query_frame < 0;
     let (q_offset, q_end, query_length) = if minus {
-        (0, (hit.q_end + 1 - hit.q_start) as i32, hit.q_end as i32)
+        (
+            0,
+            (hit.q_end + 1 - hit.q_start) as i32,
+            hit.q_end as SubjectPos,
+        )
     } else {
         (hit.q_start as i32 - 1, hit.q_end as i32, 0)
     };
@@ -413,8 +463,8 @@ pub(crate) fn nucleotide_row_segments(
         q_offset,
         q_end,
         q_left_out: 0,
-        s_offset: s_low as i32 - 1,
-        s_end: s_high as i32,
+        s_offset: s_low as SubjectPos - 1,
+        s_end: s_high as SubjectPos,
         q_frame: if minus { -1 } else { 1 },
         s_frame: 1,
         score: hit.raw_score,
@@ -462,10 +512,10 @@ pub(crate) fn translated_row_segments(
     // the minus strand, where `length - 3 * offset + frame + 1` is its end; an untranslated row's
     // positions are its residues.
     let row = |start: usize, end: usize, translated: Option<(i8, usize)>| {
-        let (low, high) = (start.min(end) as i32, start.max(end) as i32);
+        let (low, high) = (start.min(end) as SubjectPos, start.max(end) as SubjectPos);
         match translated {
             Some((frame, length)) => {
-                let (frame, length) = (i32::from(frame), length as i32);
+                let (frame, length) = (SubjectPos::from(frame), length as SubjectPos);
                 let offset = if frame > 0 {
                     (low - 1 - (frame - 1)) / CODON_LENGTH
                 } else {
@@ -483,10 +533,11 @@ pub(crate) fn translated_row_segments(
     };
     let (q_offset, q_end, q_frame, query_length) = row(hit.q_start, hit.q_end, query);
     let (s_offset, s_end, s_frame, subject_length) = row(hit.s_start, hit.s_end, subject);
+    // A query's positions are below 2^31 (`HspRecord::q_offset`).
     let record = HspRecord {
         subject: 0,
-        q_offset,
-        q_end,
+        q_offset: q_offset as i32,
+        q_end: q_end as i32,
         q_left_out: 0,
         s_offset,
         s_end,
@@ -565,10 +616,8 @@ pub(crate) fn empty_row_segments(
 ) -> crate::report::query_anchored::HspStrands {
     let q_from = hit.q_start.min(hit.q_end);
     let s_from = hit.s_start.min(hit.s_end);
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
-    segments.starts.extend([q_from as i32, s_from as i32]);
+    segments.clear();
+    segments.push_starts([q_from as SubjectPos, s_from as SubjectPos]);
     segments.lens.push(0);
     segments
         .strands
@@ -593,10 +642,8 @@ pub(crate) fn empty_subject_row_segments(
 ) -> crate::report::query_anchored::HspStrands {
     let q_from = hit.q_start.min(hit.q_end).saturating_sub(1) as i32;
     let len = (hit.q_end.abs_diff(hit.q_start) + 1) as i32;
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
-    segments.starts.extend([q_from, -1]);
+    segments.clear();
+    segments.push_starts([SubjectPos::from(q_from), GAP_VALUE]);
     segments.lens.push(len);
     segments.strands.extend([Strand::Unknown, Strand::Unknown]);
     crate::report::query_anchored::HspStrands {
@@ -608,7 +655,7 @@ pub(crate) fn empty_subject_row_segments(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:89-100
-fn get_curr_pos(pos: &mut i32, pos2advance: i32) -> i32 {
+fn get_curr_pos(pos: &mut SubjectPos, pos2advance: SubjectPos) -> SubjectPos {
     let retval = if *pos < 0 {
         -(*pos + pos2advance - 1)
     } else {
@@ -622,15 +669,15 @@ fn get_curr_pos(pos: &mut i32, pos2advance: i32) -> i32 {
 /// (The result, a `TSeqPos`, is stored in a `TSignedSeqPos`; it is not negative.)
 #[allow(clippy::too_many_arguments)]
 fn get_alignment_start(
-    curr_pos: &mut i32,
-    num: i32,
+    curr_pos: &mut SubjectPos,
+    num: SubjectPos,
     strand: Strand,
     translate: bool,
-    length: i32,
-    original_length: i32,
+    length: SubjectPos,
+    original_length: SubjectPos,
     frame: i8,
-) -> i32 {
-    let frame = i32::from(frame);
+) -> SubjectPos {
+    let frame = SubjectPos::from(frame);
     if strand == Strand::Minus {
         if translate {
             original_length - CODON_LENGTH * (get_curr_pos(curr_pos, num) + num) + frame + 1
@@ -645,8 +692,8 @@ fn get_alignment_start(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:147-151
-fn get_protein_frame_length(nuc_length: i32, frame: i8) -> i32 {
-    (nuc_length - (i32::from(frame).abs() - 1) % CODON_LENGTH) / CODON_LENGTH
+fn get_protein_frame_length(nuc_length: SubjectPos, frame: i8) -> SubjectPos {
+    (nuc_length - (SubjectPos::from(frame).abs() - 1) % CODON_LENGTH) / CODON_LENGTH
 }
 
 /// The segments of `hsp` (`s_CollectSeqAlignData` over the whole edit script): one per
@@ -657,16 +704,14 @@ fn get_protein_frame_length(nuc_length: i32, frame: i8) -> i32 {
 /// substitution over the query's extent (`HspRecord::ops`).
 fn collect_seq_align_data(
     hsp: &HspRecord<'_>,
-    query_length: i32,
-    subject_length: i32,
+    query_length: SubjectPos,
+    subject_length: SubjectPos,
     translate1: bool,
     translate2: bool,
     segments: &mut Segments,
 ) {
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
-    let mut start1 = hsp.q_offset;
+    segments.clear();
+    let mut start1 = SubjectPos::from(hsp.q_offset);
     let mut start2 = hsp.s_offset;
     let mut length1 = query_length;
     let mut length2 = subject_length;
@@ -678,14 +723,16 @@ fn collect_seq_align_data(
     }
     let m_strand = Strand::of_frame(hsp.q_frame);
     let s_strand = Strand::of_frame(hsp.s_frame);
-    let whole = [GapEditOp::Sub((hsp.q_end - hsp.q_offset) as u32)];
+    // (In `int`: the end of an archive's query row past 2^31 is wrapped,
+    // `nucleotide_row_segments`.)
+    let whole = [GapEditOp::Sub(hsp.q_end.wrapping_sub(hsp.q_offset) as u32)];
     let ops = if hsp.ops.is_empty() {
         &whole[..]
     } else {
         hsp.ops
     };
     for (esp_index, op) in ops.iter().enumerate() {
-        let num = op.num() as i32;
+        let num = SubjectPos::from(op.num() as i32);
         match *op {
             GapEditOp::Sub(_) => {
                 let m_start = get_alignment_start(
@@ -707,7 +754,7 @@ fn collect_seq_align_data(
                     hsp.s_frame,
                 );
                 segments.strands.extend([m_strand, s_strand]);
-                segments.starts.extend([m_start, s_start]);
+                segments.push_starts([m_start, s_start]);
             }
             GapEditOp::Ins(_) => {
                 let m_start = get_alignment_start(
@@ -727,7 +774,7 @@ fn collect_seq_align_data(
                         s_strand
                     },
                 ]);
-                segments.starts.extend([m_start, GAP_VALUE]);
+                segments.push_starts([m_start, GAP_VALUE]);
             }
             GapEditOp::Del(_) => {
                 let s_start = get_alignment_start(
@@ -747,10 +794,10 @@ fn collect_seq_align_data(
                     },
                     s_strand,
                 ]);
-                segments.starts.extend([GAP_VALUE, s_start]);
+                segments.push_starts([GAP_VALUE, s_start]);
             }
         }
-        segments.lens.push(num);
+        segments.lens.push(num as i32);
     }
 }
 
@@ -1084,7 +1131,7 @@ fn write_dense_seg<E: Encoder>(
     query_id: &SeqId<'_>,
     subject_id: &SeqId<'_>,
     segments: &Segments,
-    offsets: [i32; 2],
+    offsets: [SubjectPos; 2],
 ) {
     enc.begin_sequence("Dense-seg");
     enc.member("dim", 0);
@@ -1103,10 +1150,15 @@ fn write_dense_seg<E: Encoder>(
     enc.end_member();
     enc.member("starts", 3);
     enc.begin_list(false);
-    for (index, &start) in segments.starts.iter().enumerate() {
+    // Query starts (even indices) are NCBI's 32-bit `TSignedSeqPos`; subject starts (odd
+    // indices) use `big_int` so positions >= 2^31 are written as their values.
+    let q_off = offsets[0];
+    let s_off = offsets[1];
+    for [q, s] in segments.stored_starts().pairs() {
         enc.element();
-        let offset = offsets[index % 2];
-        enc.int(if start >= 0 { start + offset } else { start });
+        enc.int(if q >= 0 { (q + q_off) as i32 } else { q as i32 });
+        enc.element();
+        enc.big_int(if s >= 0 { s + s_off } else { s });
     }
     enc.end_list();
     enc.end_member();
@@ -1148,7 +1200,7 @@ fn remap_strands(segments: &mut Segments) {
     let numseg = segments.lens.len();
     let mut known = [Strand::Plus; 2];
     for (row, known) in known.iter_mut().enumerate() {
-        if let Some(seg) = (0..numseg).find(|&seg| segments.starts[2 * seg + row] != GAP_VALUE) {
+        if let Some(seg) = (0..numseg).find(|&seg| !segments.is_gap(2 * seg + row)) {
             let strand = segments.strands[2 * seg + row];
             *known = if strand == Strand::Unknown {
                 Strand::Plus
@@ -1157,12 +1209,13 @@ fn remap_strands(segments: &mut Segments) {
             };
         }
     }
-    for (index, strand) in segments.strands.iter_mut().enumerate() {
-        *strand = if segments.starts[index] != GAP_VALUE {
-            if *strand == Strand::Unknown {
+    for index in 0..segments.strands.len() {
+        let strand = segments.strands[index];
+        segments.strands[index] = if !segments.is_gap(index) {
+            if strand == Strand::Unknown {
                 Strand::Plus
             } else {
-                *strand
+                strand
             }
         } else {
             known[index % 2]
@@ -1174,14 +1227,20 @@ fn remap_strands(segments: &mut Segments) {
 /// of every interval it makes, `unknown` included, so it is always written).
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/seqloc.asn:79-99
-fn write_seq_interval<E: Encoder>(enc: &mut E, id: &SeqId<'_>, from: i32, to: i32, strand: Strand) {
+fn write_seq_interval<E: Encoder>(
+    enc: &mut E,
+    id: &SeqId<'_>,
+    from: SubjectPos,
+    to: SubjectPos,
+    strand: Strand,
+) {
     enc.variant("Seq-loc", "int", 3);
     enc.begin_sequence("Seq-interval");
     enc.member("from", 0);
-    enc.int(from);
+    enc.big_int(from);
     enc.end_member();
     enc.member("to", 1);
-    enc.int(to);
+    enc.big_int(to);
     enc.end_member();
     enc.member("strand", 2);
     enc.begin_named("Na-strand");
@@ -1324,8 +1383,8 @@ fn write_std_segs<E: Encoder>(
     subject_id: &SeqId<'_>,
     segments: &Segments,
     translate: [bool; 2],
-    offsets: [i32; 2],
-    last_seg_fuzz: Option<(u32, i32)>,
+    offsets: [SubjectPos; 2],
+    last_seg_fuzz: Option<(u32, bool)>,
 ) {
     let numseg = segments.lens.len();
     let ids = [query_id, subject_id];
@@ -1335,11 +1394,11 @@ fn write_std_segs<E: Encoder>(
         begin_std_seg(enc, query_id, subject_id);
         for row in 0..2 {
             enc.element();
-            let start = segments.starts[2 * seg + row];
+            let start = segments.start(2 * seg + row);
             if start == GAP_VALUE {
                 write_seq_loc_empty(enc, ids[row]);
             } else {
-                let len = segments.lens[seg];
+                let len = SubjectPos::from(segments.lens[seg]);
                 let mut stop = if translate[row] {
                     start + CODON_LENGTH * len - 1
                 } else {
@@ -1348,7 +1407,7 @@ fn write_std_segs<E: Encoder>(
                 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1538-1565
                 if is_last && row == 0 {
                     if let Some((_, query_to_sub)) = last_seg_fuzz {
-                        stop -= query_to_sub;
+                        stop -= SubjectPos::from(query_to_sub);
                     }
                 }
                 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1538-1565
@@ -1392,8 +1451,13 @@ fn write_std_segs<E: Encoder>(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1348-1361
 /// (The subject's interval, :1363-1377, is the same with `subject_length`.)
-pub(crate) fn ungapped_interval(offset: i32, end: i32, frame: i8, length: i32) -> (i32, i32) {
-    let frame = i32::from(frame);
+pub(crate) fn ungapped_interval(
+    offset: SubjectPos,
+    end: SubjectPos,
+    frame: i8,
+    length: SubjectPos,
+) -> (SubjectPos, SubjectPos) {
+    let frame = SubjectPos::from(frame);
     if frame == 0 {
         (offset, end - 1)
     } else if frame > 0 {
@@ -1422,12 +1486,10 @@ pub(crate) fn ungapped_rows_empty(offset: i64, end: i64) -> bool {
     end == offset
 }
 
-/// A row of a pairwise Seq-align (`CSeq_align::TDim`): the query's, 0, and the subject's, 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AlignRow {
-    Query,
-    Subject,
-}
+/// A row of a pairwise Seq-align (`CSeq_align::TDim`): the query's, 0, and the subject's, 1;
+/// its owner, which also owns how the formatters hold the rows' positions, is
+/// `core::subject_pos`.
+pub(crate) use crate::core::subject_pos::AlignRow;
 
 /// Why `CSeq_align::GetSeqRange` throws on a row of a translated search's Seq-align (`segs std`,
 /// one Std-seg per segment of an HSP's edit script, `write_std_segs`): the exceptions of
@@ -1938,8 +2000,12 @@ fn write_seq_align_diags<E: Encoder>(
     enc.begin_list(false);
     let remaps = mapper_rewrites_empty_rows(remaps, hsps.iter().map(HspRecord::rows_empty));
     for hsp in hsps {
-        let (q_from, q_to) =
-            ungapped_interval(hsp.q_offset, hsp.q_end, hsp.q_frame, query.searched_length);
+        let (q_from, q_to) = ungapped_interval(
+            hsp.q_offset.into(),
+            hsp.q_end.into(),
+            hsp.q_frame,
+            query.searched_length.into(),
+        );
         let (s_from, s_to) = ungapped_interval(
             hsp.s_offset,
             hsp.s_end,
@@ -1954,15 +2020,18 @@ fn write_seq_align_diags<E: Encoder>(
                 subject,
                 hsp,
                 remaps,
-                (q_from + query.offset, s_from + subject.offset),
+                (
+                    q_from + SubjectPos::from(query.offset),
+                    s_from + subject.offset,
+                ),
             );
         } else {
             enc.element();
             write_seq_interval(
                 enc,
                 &query.id,
-                q_from + query.offset,
-                q_to + query.offset,
+                q_from + SubjectPos::from(query.offset),
+                q_to + SubjectPos::from(query.offset),
                 Strand::of_frame(hsp.q_frame),
             );
             enc.element();
@@ -2048,23 +2117,17 @@ fn write_seq_align_dendiag<E: Encoder>(
         enc.end_member();
         enc.member("starts", 2);
         enc.begin_list(false);
-        enc.element();
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/seqalign.asn:51-59
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_diag.cpp:72-90
         // `Dense-diag.starts` stores unsigned `TSeqPos` (`u32`): a start below 0 after
-        // `OffsetRow` wraps modulo 2^32.
-        let q_pos = q_start.wrapping_add(query.offset);
-        if q_pos < 0 {
-            enc.big_int(i64::from(q_pos as u32));
-        } else {
-            enc.int(q_pos);
-        }
-        enc.element();
-        let s_pos = s_start.wrapping_add(subject.offset);
-        if s_pos < 0 {
-            enc.big_int(i64::from(s_pos as u32));
-        } else {
-            enc.int(s_pos);
+        // `OffsetRow` wraps modulo 2^32. A start of 2^32 or more (a subject that long) is
+        // written as it is (Owner 2026-11-30 Q-LS-OUT=A: every output gives the real value).
+        for pos in [
+            q_start + SubjectPos::from(query.offset),
+            s_start + subject.offset,
+        ] {
+            enc.element();
+            enc.big_int(if pos < 0 { i64::from(pos as u32) } else { pos });
         }
         enc.end_list();
         enc.end_member();
@@ -2104,7 +2167,7 @@ fn write_seq_align_dendiag<E: Encoder>(
 struct DendiagSegment {
     /// Query, subject: in the searched letters, minus the range starts that the caller adds
     /// (`QueryRecord::offset`, `SubjectRecord::offset`).
-    starts: [i32; 2],
+    starts: [SubjectPos; 2],
     len: i32,
     /// Query, subject.
     strands: [Strand; 2],
@@ -2122,11 +2185,11 @@ fn dendiag_segment(
     subject: &SubjectRecord<'_>,
     hsp: &HspRecord<'_>,
 ) -> DendiagSegment {
-    let q_start = if hsp.q_frame >= 0 {
+    let q_start = SubjectPos::from(if hsp.q_frame >= 0 {
         hsp.q_offset
     } else {
         query.searched_length - hsp.q_end
-    };
+    });
     let s_start = if hsp.s_frame >= 0 {
         hsp.s_offset
     } else {
@@ -2152,12 +2215,10 @@ pub(crate) fn ungapped_segments(
     hsps: &[HspRecord<'_>],
     segments: &mut Segments,
 ) {
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
+    segments.clear();
     for hsp in hsps {
         let segment = dendiag_segment(query, subject, hsp);
-        segments.starts.extend(segment.starts);
+        segments.push_starts(segment.starts);
         segments.lens.push(segment.len);
         segments.strands.extend(segment.strands);
     }
@@ -2186,13 +2247,15 @@ pub(crate) fn translated_segments(
     hsps: &[HspRecord<'_>],
     segments: &mut Segments,
 ) -> Result<(), InconsistentStrands> {
-    segments.starts.clear();
-    segments.lens.clear();
-    segments.strands.clear();
+    segments.clear();
     let mut row_strands = [Strand::Unknown; 2];
     for (seg, hsp) in hsps.iter().enumerate() {
-        let (q_from, q_to) =
-            ungapped_interval(hsp.q_offset, hsp.q_end, hsp.q_frame, query.searched_length);
+        let (q_from, q_to) = ungapped_interval(
+            hsp.q_offset.into(),
+            hsp.q_end.into(),
+            hsp.q_frame,
+            query.searched_length.into(),
+        );
         let (s_from, _) = ungapped_interval(
             hsp.s_offset,
             hsp.s_end,
@@ -2207,8 +2270,8 @@ pub(crate) fn translated_segments(
                 return Err(InconsistentStrands);
             }
         }
-        segments.starts.extend([q_from, s_from]);
-        segments.lens.push(q_to - q_from + 1);
+        segments.push_starts([q_from, s_from]);
+        segments.lens.push((q_to - q_from + 1) as i32);
     }
     for _ in hsps {
         segments.strands.extend(row_strands);
@@ -2236,7 +2299,7 @@ fn write_empty_rows<E: Encoder>(
     subject: &SubjectRecord<'_>,
     hsp: &HspRecord<'_>,
     remaps: bool,
-    (q_from, s_from): (i32, i32),
+    (q_from, s_from): (SubjectPos, SubjectPos),
 ) {
     let q_strand = Strand::of_frame(hsp.q_frame);
     let q_from = q_from as u32;
@@ -2372,7 +2435,7 @@ fn write_seq_align_gapped<E: Encoder>(
     let translate2 = subject_is_translated(run.program);
     collect_seq_align_data(
         hsp,
-        query.searched_length,
+        query.searched_length.into(),
         subject.searched_length,
         translate1,
         translate2,
@@ -2417,7 +2480,7 @@ fn write_seq_align_gapped<E: Encoder>(
             &subject.id,
             segments,
             [translate1, translate2],
-            [query.offset, subject.offset],
+            [query.offset.into(), subject.offset],
             nullb.and_then(|n| n.last_seg_fuzz),
         );
     } else {
@@ -2427,7 +2490,7 @@ fn write_seq_align_gapped<E: Encoder>(
             &query.id,
             &subject.id,
             segments,
-            [query.offset, subject.offset],
+            [query.offset.into(), subject.offset],
         );
     }
     enc.end_variant();
@@ -3168,3 +3231,7 @@ pub(crate) fn write_hit_list_seqaligns<'a, L>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "seqalign_segments_tests.rs"]
+mod segments_tests;

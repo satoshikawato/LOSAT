@@ -178,8 +178,10 @@ pub(crate) struct Query {
     pub(crate) length: Option<u32>,
     /// `inst.seq-data`: its variant and its letters (or bytes).
     pub(crate) seq_data: Option<(&'static str, Vec<u8>)>,
-    /// The `seq-data` of the literals of `inst.ext delta`, in order (literals without data or
-    /// with `gap` data and `loc` items are left out, as `Get1LetterSeqData` skips them).
+    /// The `seq-data` of the literals of `inst.ext delta` before any `NULL` `Delta-seq`
+    /// (`delta_null`), in order, `gap` data too (which `query::one_letter_residues` skips, as
+    /// `Get1LetterSeqData` does); literals without data and `loc` items give no residues and are
+    /// left out.
     pub(crate) delta_literals: Vec<(&'static str, Vec<u8>)>,
     /// A `NULL` `Seq-id` element in `Bioseq.id` (NCBI dereferences every one with a stack trace).
     pub(crate) null_element: Option<&'static str>,
@@ -213,12 +215,19 @@ pub(crate) struct Align {
     pub(crate) e_value: Option<f64>,
     pub(crate) bit_score: Option<f64>,
     pub(crate) num_ident: Option<i32>,
-    /// The first of those scores whose value is not of the type rpsbproc asks for
-    /// (`CScore::C_Value::GetInt` or `GetReal` would throw).
-    pub(crate) score_of_other_type: Option<&'static str>,
-    /// A `NULL` `Score` element in `Seq-align.score` (NCBI's `ParseAlignScores` dereferences it
-    /// with a stack trace).
-    pub(crate) null_score: bool,
+    /// The first element of `Seq-align.score`, in list order, at which `ParseAlignScores` stops:
+    /// a `NULL` `Score` or one of those scores whose value is not of the type rpsbproc asks for.
+    pub(crate) score_problem: Option<ScoreProblem>,
+}
+
+/// Where `ParseAlignScores` stops in a score list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScoreProblem {
+    /// A `NULL` `Score` element (NCBI dereferences it with a stack trace).
+    Null,
+    /// A `score`, `num_ident`, `e_value` or `bit_score`, by name, whose value is of the other
+    /// variant (`CScore::C_Value::GetInt` or `GetReal` throws).
+    OtherType(&'static str),
 }
 
 impl Align {
@@ -229,8 +238,7 @@ impl Align {
             e_value: None,
             bit_score: None,
             num_ident: None,
-            score_of_other_type: None,
-            null_score: false,
+            score_problem: None,
         }
     }
 }
@@ -1952,10 +1960,10 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:303-324
-    // `Get1LetterSeqData` reads the literals' data of a `delta` (`query::fill_sequence`); the
-    // other variants and the `loc` items give no residues and are read as values, and a
-    // literal of `gap` data is skipped (`SeqDataTo1LtrSeq` gives it no letters and -1, which
-    // `Get1LetterSeqData` does not append). The `length` of a literal is `TSeqPos` (unsigned,
+    // `Get1LetterSeqData` reads the literals' data of a `delta` (`query::one_letter_residues`,
+    // which skips a literal of `gap` data: `SeqDataTo1LtrSeq` gives it no letters and -1, which
+    // `Get1LetterSeqData` does not append); the other variants and the `loc` items give no
+    // residues and are read as values. The `length` of a literal is `TSeqPos` (unsigned,
     // seq.def:13-14).
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:151,193-194
     fn seq_ext(&mut self, at: &Frame<'_>, query: &mut Query) -> Result<()> {
@@ -1987,7 +1995,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     _ => {
                         let at = members.at();
                         if let Some(data) = self.pointer(named::SEQ_DATA, at, |s| s.seq_data(at))? {
-                            if data.0 != "gap" && !query.delta_null {
+                            if !query.delta_null {
                                 query.delta_literals.push(data);
                             }
                         }
@@ -2039,11 +2047,12 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     while self.r().next_item(&mut items)? {
                         let at = items.at();
                         // `pointer` of each Score, its value read in place (no `Option` per
-                        // Score): the pointer's other forms only where the value fails.
+                        // Score): the pointer's other forms only where the value fails. A
+                        // problem is kept only when it is the list's first (`get_or_insert`).
                         if let Err(error) = self.align_score(at, &mut align) {
                             let score = |s: &mut Self| s.align_score(at, &mut align);
                             if self.pointer_form(error, named::SCORE, at, score)?.is_none() {
-                                align.null_score = true;
+                                align.score_problem.get_or_insert(ScoreProblem::Null);
                             }
                         }
                     }
@@ -2140,9 +2149,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     } else {
                         self.r().int4()?;
                     }
-                    if align.score_of_other_type.is_none() {
-                        align.score_of_other_type = Some(name);
-                    }
+                    align
+                        .score_problem
+                        .get_or_insert(ScoreProblem::OtherType(name));
                 }
             }
         }

@@ -19,7 +19,7 @@
 //! letters deleted or inserted, and pieces of it), whose `-outfmt 1` NCBI answered (exit status 0),
 //! ended with the merge's exception (255) or with SIGSEGV (139).
 
-use super::tests::push_btop;
+use super::tests::{push_btop, Stored};
 use super::*;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 
@@ -125,7 +125,15 @@ fn line_feed() -> Result<Vec<u8>, MergeFailure> {
 
 /// `hsps` with one HSP of query row `query` and subject 0 (one segment of 10).
 fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
-    hsps.push_dense_seg(query, 0, &[0, 0], &[10], 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        query,
+        0,
+        Stored::of(&[0, 0]).view(),
+        &[10],
+        0,
+        0,
+        HspStrands::default(),
+    );
     hsps
 }
 
@@ -198,7 +206,7 @@ fn widths_of_a_nucleotide_query_row_in_a_blastp_section() {
 struct Unread;
 
 impl Sequences for Unread {
-    fn letters(&self, _seq: SeqKey, _from: u32, _to: u32, _out: &mut Vec<u8>) {
+    fn letters(&self, _seq: SeqKey, _from: u64, _to: u64, _out: &mut Vec<u8>) {
         unreachable!("a section whose merge fails reads no letters")
     }
 
@@ -269,7 +277,15 @@ fn the_abort_check_of_a_failed_other_row_merge_gives_the_writers_refusal() {
     let row = SeqKey::Row(1);
     let mut hsps = Hsps::default();
     let starts = [0, 0, 10, -1, 11, 10];
-    hsps.push_dense_seg(row, 0, &starts, &[10, 1, 10], 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        row,
+        0,
+        Stored::of(&starts).view(),
+        &[10, 1, 10],
+        0,
+        0,
+        HspStrands::default(),
+    );
     hsps.set_query_bioseq(0);
     hsps.set_other_query_row(row, false);
     let early = merge_stop(&hsps).unwrap_err();

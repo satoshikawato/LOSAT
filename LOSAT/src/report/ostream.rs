@@ -3785,8 +3785,8 @@ impl<W: std::io::Write> SideFileWriter<W> {
     }
 
     /// The writer whose failed file ends `report`'s run as a failed write (`open` takes the run's
-    /// report stream, `TIED_REPORT`).
-    #[cfg(test)]
+    /// report stream, `TIED_REPORT`). Its tests are those of a Unix file (`ostream_tests`).
+    #[cfg(all(test, unix))]
     pub(crate) fn noting(mut self, report: &ReportStream) -> Self {
         self.report = Some(std::sync::Arc::downgrade(&report.0));
         self

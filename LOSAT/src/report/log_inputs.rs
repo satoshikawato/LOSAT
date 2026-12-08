@@ -37,7 +37,7 @@ use crate::report::run_files::OpenFiles;
 use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
-use crate::utils::same_file::same_file_target;
+use crate::utils::same_file::LogTarget;
 use crate::writedb::alias_file;
 
 /// Data files that `rpsbproc` reads from its `-d` directory (default `data`).
@@ -69,8 +69,19 @@ pub(crate) struct RunInputs {
     pub(crate) dbtype: Option<SeqType>,
     /// What the run can open of the files of its databases ([`db_use`]).
     pub(crate) db_use: DbUse,
+    /// The file of `blastdbcmd -entry_batch`, which the check reads only where `-logfile` names a
+    /// file that its ids decide (`seqdb::PendingRead::EntryBatch`, `seqdb::PendingRead::GiMiss`).
+    entry_batch: Option<OsString>,
+    /// The ids of `blastdbcmd -entry`, whose bare numbers the check looks up as GIs only where
+    /// `-logfile` names a file of a string index (`seqdb::PendingRead::GiMiss`).
+    entry: Option<OsString>,
     /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
     new_alias: Option<NewAlias>,
+    /// Output database paths (`(db_base, seqtype)`) whose files `DeleteBlastDb` (`makeblastdb`,
+    /// `makeprofiledb`) looks for or reads: the directory's group alias file, the alias file,
+    /// the index file and what an existing alias file names. makeblastdb's is the absolute name
+    /// that its build makes of `-out`, makeprofiledb's the name as given.
+    output_dbs: Vec<(Vec<u8>, SeqType)>,
     /// The walk of a directory for the databases in it that the run makes ([`DirWalk`]).
     pub(crate) walk: Option<DirWalk>,
     /// The reading of the run's arguments that the check made (`None` where the check read none:
@@ -97,7 +108,8 @@ pub(crate) struct DirWalk {
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
-/// `-filtering_db` (nucleotide, the program's use without the options, which filter `-db` alone),
+/// `-filtering_db` (nucleotide, the reads of its sequences alone, `DbUse::SEQUENCES`: its repeat
+/// search looks up no Seq-id of its hits, and the options filter `-db` alone),
 /// `deltablast`'s `-rpsdb` (protein, RPS + CDD delta), the databases of an imported search
 /// strategy (`import::StrategyReads`, the strategy's program's molecule) and those of
 /// `blast_formatter`'s archive (each request's).
@@ -134,7 +146,10 @@ impl RunInputs {
             mb_index: None,
             dbtype: None,
             db_use,
+            entry_batch: None,
+            entry: None,
             new_alias: None,
+            output_dbs: Vec::new(),
             walk: None,
             reading: None,
         }
@@ -213,7 +228,11 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     let Some(raw_name) = disk_log_name(log_name) else {
         return Ok(None);
     };
-    let candidates = disk_log_candidates(program, raw_name);
+    // Each file is read once for all the inputs that it is compared with (`LogTarget`).
+    let candidates: Vec<LogTarget> = disk_log_candidates(program, raw_name)
+        .into_iter()
+        .map(LogTarget::new)
+        .collect();
     if candidates.is_empty() {
         return Ok(None);
     }
@@ -331,6 +350,10 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         if program == "blastdb_aliastool" {
             inputs.new_alias = NewAlias::of(words, inputs.dbtype);
         }
+        if program == "blastdbcmd" {
+            inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
+            inputs.entry = args.os_value("entry").map(OsStr::to_os_string);
+        }
     }
     inputs.reading = Some(reading);
     inputs
@@ -416,10 +439,12 @@ fn collect_windowmasker_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInp
 }
 
 /// Collects input files for `makeblastdb`: `-in` (quoted-space split or BLAST DB when
-/// `-input_type blastdb`), `-taxid_map`, and comma-separated `-mask_data`.
+/// `-input_type blastdb`), `-taxid_map`, comma-separated `-mask_data`, and the output database
+/// path whose alias files `delete_blast_db` and the post-build metadata open check.
 fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInputs) {
     let mut input_type_blastdb = false;
     let mut raw_in: Vec<OsString> = Vec::new();
+    let mut out_val: Option<OsString> = None;
     scan_argv_kinds("makeblastdb", words, |name, _, value| {
         let Some(value) = value else {
             return;
@@ -428,6 +453,7 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
             "input_type" => input_type_blastdb = value == "blastdb",
             "dbtype" => inputs.set_dbtype(value),
             "in" => raw_in.push(value.to_os_string()),
+            "out" => out_val = Some(value.to_os_string()),
             "taxid_map" => push_non_stdin_file(&mut inputs.files, value),
             "mask_data" => {
                 for part in split_os_byte(value, b',') {
@@ -438,12 +464,43 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
             _ => {}
         }
     });
+    let last_in = raw_in.last().cloned();
     for val in raw_in {
         if input_type_blastdb {
             inputs.add_db(&val);
         } else {
             for part in split_quoted_os(&val) {
                 inputs.add_non_stdin(&part);
+            }
+        }
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114,1133
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1300
+    // `makeblastdb` removes any existing database at `-out` (defaulting to `-in`) before writing,
+    // and resolves the newly built database afterward for metadata, both under the absolute name
+    // that `CBuildDatabase` makes of it (`m_OutputDbName`; LOSAT's build too,
+    // `writedb::build_db::create_absolute_path`). Every directory of the search path joined with
+    // an absolute name gives that name, so a relative `-out` is looked for in the current
+    // directory only: a database of the same name under `BLASTDB` or the registry's directory is
+    // not read (makeblastdb 2.17.0, probe of 2026-12-08, line WQA-LOG: `-out nr -logfile
+    // $BLASTDB/nr.pin` appends the log to that file and ends with exit status 0).
+    if let Some(seqtype) = inputs.dbtype {
+        let target = out_val.as_deref().or(last_in.as_deref()).map(os_str_bytes);
+        if let Some(dbname) = target {
+            let same_as_blastdb_in = input_type_blastdb
+                && last_in
+                    .as_deref()
+                    .is_some_and(|in_val| os_str_bytes(in_val).as_ref() == dbname.as_ref());
+            if !dbname.is_empty()
+                && dbname.as_ref() != b"-"
+                && !dbname.contains(&b' ')
+                && !same_as_blastdb_in
+            {
+                inputs.output_dbs.push((
+                    crate::writedb::build_db::create_absolute_path(&dbname),
+                    seqtype,
+                ));
             }
         }
     }
@@ -628,6 +685,7 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
         return Vec::new();
     }
     let blastdb = run_blastdb(program, words);
+    let log = crate::blastinput::ncbi_environment::log_file(words).map(OsStr::as_encoded_bytes);
     databases
         .iter()
         .flat_map(|(name, seqtype)| {
@@ -636,6 +694,7 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
                 *seqtype,
                 blastdb.as_deref(),
                 use_of_run,
+                log,
             )
         })
         .filter(|path| !path.is_empty())
@@ -659,6 +718,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
 ) {
     let is_blastn = program == "blastn";
     let is_deltablast = program == "deltablast";
+    let is_makeprofiledb = program == "makeprofiledb";
     let CommandLine {
         strategy: strategy_run,
         mb_index,
@@ -666,6 +726,8 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         db_given,
     } = CommandLine::of(program, words, supplied);
     let mut reads_formatter_rc = false;
+    let mut mp_in: Option<OsString> = None;
+    let mut mp_out: Option<OsString> = None;
     let mut kept_dbs: Vec<OsString> = Vec::new();
     // `blastdb_aliastool -seqid_db`: opened as `-seqid_dbtype` says, as both types without it
     // (`convert_seqid_file`), once the scan has read it.
@@ -684,6 +746,10 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             return;
         };
         if name == "conffile" || name == "logfile" {
+            return;
+        }
+        if is_makeprofiledb && name == "out" {
+            mp_out = Some(value.to_os_string());
             return;
         }
         if name == "outfmt" {
@@ -705,6 +771,9 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             }
         }
         if kind == Kind::InputFile {
+            if is_makeprofiledb && name == "in" {
+                mp_in = Some(value.to_os_string());
+            }
             push_non_stdin_file(&mut inputs.files, value);
             if name == "archive"
                 && program == "blast_formatter"
@@ -763,11 +832,14 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                 );
             }
             "filtering_db" if is_blastn => {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
+                // The repeat search runs without formatting hits or looking up subject Seq-ids.
                 push_named_database(
                     &mut inputs.named_databases,
                     value,
                     &[SeqType::Nucleotide],
-                    DbUse::of_program(program),
+                    DbUse::SEQUENCES,
                 );
             }
             _ => {}
@@ -794,6 +866,22 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             seqid_db_types,
             inputs.db_use,
         );
+    }
+    if is_makeprofiledb {
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:515-518
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1330-1331
+        // `makeprofiledb` calls `DeleteBlastDb` on `-out` (defaulting to `-in`) as a protein DB,
+        // with the name as given: a relative one is looked for along the whole search path
+        // (makeblastdb's is made absolute first, above).
+        if let Some(target) = mp_out.as_deref().or(mp_in.as_deref()) {
+            let bytes = os_str_bytes(target);
+            if !bytes.is_empty() {
+                inputs
+                    .output_dbs
+                    .push((bytes.into_owned(), SeqType::Protein));
+            }
+        }
     }
     if let Some(run) = strategy_run {
         let reads = supplied.strategy.cloned().or_else(|| {
@@ -881,12 +969,16 @@ impl DirWalk {
     /// (`Found::run_walk`).
     fn reads_any(
         &self,
-        candidates: &[PathBuf],
+        candidates: &[LogTarget],
         db_use: DbUse,
         search_path: &LazyCell<SearchPath, impl FnOnce() -> SearchPath>,
         walked: &mut Option<Found>,
     ) -> bool {
-        let created: Vec<PathBuf> = candidates.iter().chain(&self.run_made).cloned().collect();
+        let created: Vec<PathBuf> = candidates
+            .iter()
+            .map(|candidate| candidate.path().to_path_buf())
+            .chain(self.run_made.iter().cloned())
+            .collect();
         let found = walked.insert(find(&self.dir, &self.dbtype, self.recursive, &created));
         // The walk's list is read where the run reads a file of it: the alias files of
         // `-remove_redundant_dbs`, the files of the databases that the run opens.
@@ -895,7 +987,7 @@ impl DirWalk {
         if !self.remove_redundant && !opens {
             return false;
         }
-        let walk = found.walk(self.remove_redundant, candidates);
+        let walk = found.walk(self.remove_redundant, &created[..candidates.len()]);
         if walk
             .alias_reads
             .iter()
@@ -906,11 +998,9 @@ impl DirWalk {
         opens
             && walk.dbs.iter().any(|db| {
                 let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
-                let (files, _) =
-                    database_read_paths(&name, seqtype_slice(db.seqtype), search_path, db_use);
-                files
-                    .iter()
-                    .any(|file| matches_bytes_path(candidates, file))
+                let seqtypes = seqtype_slice(db.seqtype);
+                let entry = EntryArgs::default();
+                database_reads_named(&name, seqtypes, search_path, db_use, candidates, entry).0
             })
     }
 }
@@ -1282,17 +1372,13 @@ fn opens_to_read(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
 /// `walked`.
 fn matches_any_input(
     program: &str,
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     inputs: &RunInputs,
     start: &ApplicationStart,
     walked: &mut Option<Found>,
 ) -> bool {
     for candidate in candidates {
-        if inputs
-            .files
-            .iter()
-            .any(|input| same_file_target(candidate, input))
-        {
+        if inputs.files.iter().any(|input| candidate.same_file(input)) {
             return true;
         }
     }
@@ -1300,16 +1386,27 @@ fn matches_any_input(
         && inputs.named_databases.is_empty()
         && inputs.mb_index.is_none()
         && inputs.new_alias.is_none()
+        && inputs.output_dbs.is_empty()
         && inputs.walk.is_none()
     {
         return false;
     }
-    // Made where a file of a database is looked for along it: a walk whose run opens none of the
-    // databases it finds (`-list_outfmt %f`) reads no file there.
+    // Made where a file of a database is looked for along it (the output database of makeblastdb
+    // and makeprofiledb too, `output_dbs`): a walk whose run opens none of the databases it finds
+    // (`-list_outfmt %f`) reads no file there. The run makes its own: makeblastdb's build makes it
+    // after it has removed the old database (`writedb::makeblastdb::copy_input_databases`).
     let search_path = LazyCell::new(|| {
         let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
         SearchPath::from_environment(registry_blastdb.as_deref())
     });
+    for (db_base, seqtype) in &inputs.output_dbs {
+        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, &search_path)
+            .iter()
+            .any(|file| matches_bytes_path(candidates, file))
+        {
+            return true;
+        }
+    }
     let seqtypes = db_seqtypes(program, inputs.dbtype);
     let databases = inputs
         .databases
@@ -1322,12 +1419,14 @@ fn matches_any_input(
                 .map(|db| (db.name.as_os_str(), db.seqtypes, db.db_use)),
         );
     let mut volumes_of: Vec<(&OsStr, Vec<Vec<u8>>)> = Vec::new();
+    let entry = EntryArgs {
+        entry: inputs.entry.as_deref(),
+        batch: inputs.entry_batch.as_deref(),
+    };
     for (db, seqtypes, db_use) in databases {
-        let (files, volumes) = database_read_paths(db, seqtypes, &search_path, db_use);
-        if files
-            .iter()
-            .any(|file| matches_bytes_path(candidates, file))
-        {
+        let (named, volumes) =
+            database_reads_named(db, seqtypes, &search_path, db_use, candidates, entry);
+        if named {
             return true;
         }
         volumes_of.push((db, volumes));
@@ -1370,37 +1469,96 @@ fn db_seqtypes(program: &str, dbtype: Option<SeqType>) -> &'static [SeqType] {
     }
 }
 
-/// The files that reading BLAST database `db_name` checks or opens (`SeqDb::read_paths`) for each
-/// of `seqtypes` that the run tries, in the order and with the rule of `SeqDb::open_guessing`,
-/// and the volumes of the type that opens: `(files, volumes)`. A database that does not resolve
-/// gives the files that its resolution checked, which `-logfile` would create and the run then
-/// read.
-fn database_read_paths(
+/// The ids that a `blastdbcmd` run looks up: its `-entry` (`entry`) and the file of its
+/// `-entry_batch` (`batch`), which the check reads only where `-logfile` names a file that they
+/// decide (`seqdb::PendingRead`).
+#[derive(Clone, Copy, Default)]
+struct EntryArgs<'a> {
+    entry: Option<&'a OsStr>,
+    batch: Option<&'a OsStr>,
+}
+
+/// Whether one of `candidates` (the files of `-logfile`) names a file that reading BLAST database
+/// `db_name` checks or opens (`SeqDb::read_paths`) for each of `seqtypes` that the run tries, in
+/// the order and with the rule of `SeqDb::open_guessing`, and the volumes of the type that opens:
+/// `(named, volumes)`. A database that does not resolve gives the files that its resolution
+/// checked, which `-logfile` would create and the run then read. A file that the run reads only
+/// if its volume's headers, its `-entry_batch` or the GIs of its bare numbers (`entry`) say so
+/// (`seqdb::PendingRead`, line WQA D41) is decided, and those read, only where a candidate names
+/// it.
+fn database_reads_named(
     db_name: &OsStr,
     seqtypes: &[SeqType],
     search_path: &SearchPath,
     db_use: DbUse,
-) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    candidates: &[LogTarget],
+    entry: EntryArgs<'_>,
+) -> (bool, Vec<Vec<u8>>) {
     let db_bytes = crate::utils::os_bytes::os_str_bytes(db_name);
     let mut files = Vec::new();
+    let mut pending = Vec::new();
     let volumes = SeqDb::open_guessing(seqtypes, |seqtype| {
         let read = SeqDb::read_paths(db_bytes.as_ref(), seqtype, search_path, db_use);
         files.extend(read.files);
+        pending.extend(read.pending);
         match read.error {
             None => Ok(read.volumes),
             Some(error) => Err(error),
         }
     })
     .unwrap_or_default();
-    (files, volumes)
+    // A file of a complete id-index pair is one of `files`, taken out for the headers to decide
+    // where a candidate names it (`PendingRead::in_files`).
+    let decided: std::collections::HashSet<&[u8]> = pending
+        .iter()
+        .filter(|read| read.in_files())
+        .map(crate::seqdb::PendingRead::file)
+        .collect();
+    let named = files
+        .iter()
+        .filter(|file| !decided.contains(file.as_slice()))
+        .any(|file| matches_bytes_path(candidates, file))
+        || pending
+            .iter()
+            .filter(|read| matches_bytes_path(candidates, read.file()))
+            .any(|read| {
+                read.read(
+                    || {
+                        let kinds = entry.batch.map_or(
+                            crate::blastdbcmd::EntryKinds::ALL,
+                            crate::blastdbcmd::entry_batch_kinds,
+                        );
+                        let exact = db_use.with_entry_batch(kinds);
+                        database_reads_named(
+                            db_name,
+                            seqtypes,
+                            search_path,
+                            exact,
+                            candidates,
+                            entry,
+                        )
+                        .0
+                    },
+                    |seqtype| {
+                        crate::blastdbcmd::bare_number_misses_gis(
+                            db_bytes.as_ref(),
+                            seqtype,
+                            search_path,
+                            entry.entry,
+                            entry.batch,
+                        )
+                    },
+                )
+            });
+    (named, volumes)
 }
 
 /// Whether any candidate `-logfile` path matches a file of the MegaBLAST index that the loader
 /// looks for (`index`): the old-style index volumes of each name, or the new-style index of the
-/// volumes of each `-db` value (`volumes_of`, from `database_read_paths`) and then its
+/// volumes of each `-db` value (`volumes_of`, from `database_reads_named`) and then its
 /// old-style index volumes.
 fn matches_mb_index(
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     index: &MbIndexNames,
     volumes_of: &[(&OsStr, Vec<Vec<u8>>)],
     search_path: &SearchPath,
@@ -1429,7 +1587,7 @@ fn matches_mb_index(
 /// needs the volume's own index file, and the check does not read it; and the old-style names of
 /// the `-db` value that [`matches_mb_index`] adds are read only after the new style fails.
 fn matches_new_style_index(
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     volumes: &[Vec<u8>],
     search_path: &SearchPath,
 ) -> bool {
@@ -1459,7 +1617,7 @@ fn matches_new_style_index(
 /// volume of each name's range, `<base>.NN.idx`, 00 to 99 by default); the loader refuses a range
 /// that it never finishes before it looks for that name's volumes.
 fn matches_old_style_index(
-    candidates: &[PathBuf],
+    candidates: &[LogTarget],
     index_name: &OsStr,
     search_path: &SearchPath,
 ) -> bool {
@@ -1478,15 +1636,15 @@ fn matches_old_style_index(
     false
 }
 
-fn matches_bytes_path(candidates: &[PathBuf], path: &[u8]) -> bool {
+fn matches_bytes_path(candidates: &[LogTarget], path: &[u8]) -> bool {
     let path = crate::utils::os_bytes::path_of_bytes(path);
     matches_candidate(candidates, &path)
 }
 
-fn matches_candidate(candidates: &[PathBuf], target: &Path) -> bool {
+fn matches_candidate(candidates: &[LogTarget], target: &Path) -> bool {
     candidates
         .iter()
-        .any(|candidate| same_file_target(candidate, target))
+        .any(|candidate| candidate.same_file(target))
 }
 
 impl RunInputs {
@@ -1524,9 +1682,10 @@ impl RunInputs {
     }
 
     /// The names that an imported strategy makes the run read (`reads`): its database as the type
-    /// of its program's subjects, the repeat filter's database (with the program's use alone, as
-    /// `-filtering_db`) and the window masker's database or counts of its taxid. Its MegaBLAST
-    /// index is the run's unless the command line names one (`add_run_index`).
+    /// of its program's subjects, the repeat filter's database (with the reads of its sequences
+    /// alone, `DbUse::SEQUENCES`, as `-filtering_db`) and the window masker's database or counts of
+    /// its taxid. Its MegaBLAST index is the run's unless the command line names one
+    /// (`add_run_index`).
     fn add_strategy(&mut self, reads: &StrategyReads, start: &ApplicationStart) {
         if let Some(database) = &reads.database {
             push_named_database(
@@ -1541,7 +1700,7 @@ impl RunInputs {
                 &mut self.named_databases,
                 OsStr::new(database),
                 &[SeqType::Nucleotide],
-                DbUse::of_program("blastn"),
+                DbUse::SEQUENCES,
             );
         }
         if let Some(taxid) = reads.window_masker_taxid {

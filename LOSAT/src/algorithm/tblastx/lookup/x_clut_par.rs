@@ -757,6 +757,12 @@ const X_GANG_SPINS: u32 = 1 << 10;
 /// caller's stack, outlives every call of it. The waits cannot deadlock: an item runs no job of the
 /// pool and depends only on its inputs, and a helper waits for nothing but the caller's next pass or
 /// the end; a helper that starts after the end does nothing.
+///
+/// Only the helpers that join the gang's first pass stay for the next ones. A helper that joins a
+/// later pass first serves that one pass and ends (line RG item X 3a, hs 16 t): a thread can take a
+/// helper's task while it waits inside another job (a subject run of a search beside the build, in
+/// `rayon::scope`'s wait), and that job's end then waited for the gang's close, a block's Pass 1 of
+/// many passes; so such a thread is held one pass at most, as by a one-latch pass.
 pub(super) struct XGang {
     threads: usize,
     slot: Mutex<XGangSlot>,
@@ -835,7 +841,8 @@ impl XGang {
         }
     }
 
-    /// A helper: joins each pass posted until the gang is closed.
+    /// A helper: joins each pass posted until the gang is closed, or where the first pass it joins
+    /// is not the gang's first, that pass only.
     fn serve(&self) {
         {
             // After the end, or after the last pass has closed; a helper that comes while the last
@@ -848,6 +855,8 @@ impl XGang {
         }
         let _ended = XGangLeave(self, &self.alive);
         let mut seen = 0usize;
+        // Whether the first pass this helper joined was the gang's first (generation 1).
+        let mut stays = None;
         loop {
             for _ in 0..X_GANG_SPINS {
                 if self.generation.load(Ordering::Acquire) != seen {
@@ -867,7 +876,8 @@ impl XGang {
                 match slot.take {
                     Some(take) => {
                         self.inside.fetch_add(1, Ordering::AcqRel);
-                        (take, slot.closed)
+                        let stays = *stays.get_or_insert(seen == 1);
+                        (take, slot.closed || !stays)
                     }
                     // The pass closed before this helper came.
                     None if slot.closed => return,
@@ -900,35 +910,54 @@ impl XGang {
         init: impl Fn() -> S + Sync,
         item: impl Fn(&mut S, usize) -> R + Sync,
     ) -> Vec<R> {
+        self.pass_with(items, last, None, init, item)
+    }
+
+    /// `pass` and then the `extra` tasks (if any), each once, as in `x_one_latch_pass`: a block's
+    /// Pass 1 runs the contexts' Karlin blocks in its batch 0 pass (`x_items_in_parts`).
+    pub(super) fn pass_with<S, R: Send + Sync>(
+        &self,
+        items: usize,
+        last: bool,
+        extra: Option<&dyn XExtraTasks>,
+        init: impl Fn() -> S + Sync,
+        item: impl Fn(&mut S, usize) -> R + Sync,
+    ) -> Vec<R> {
         let results: Vec<OnceLock<R>> = (0..items).map(|_| OnceLock::new()).collect();
-        self.pass_into(&results, last, init, item);
+        self.pass_into(&results, last, extra, init, item);
         x_pass_results(results)
     }
 
-    /// `pass` with the result of item i stored in `results[i]` (one slot per item, the caller's
-    /// room: `x_try_pass_room` where the items are the query's chunks).
+    /// `pass_with` with the result of item i stored in `results[i]` (one slot per item, the
+    /// caller's room: `x_try_pass_room` where the items are the query's chunks).
     fn pass_into<S, R: Send + Sync>(
         &self,
         results: &[OnceLock<R>],
         last: bool,
+        extra: Option<&dyn XExtraTasks>,
         init: impl Fn() -> S + Sync,
         item: impl Fn(&mut S, usize) -> R + Sync,
     ) {
         let items = results.len();
-        if items > 0 {
+        let total = items + extra.map_or(0, |extra| extra.count());
+        if total > 0 {
             let next = AtomicUsize::new(0);
             let take_items = || {
-                if next.load(Ordering::Relaxed) >= items {
+                if next.load(Ordering::Relaxed) >= total {
                     return;
                 }
                 let mut scratch = init();
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= items {
+                    if index >= total {
                         break;
                     }
-                    let stored = results[index].set(item(&mut scratch, index)).is_ok();
-                    assert!(stored, "item {index} taken twice");
+                    if index < items {
+                        let stored = results[index].set(item(&mut scratch, index)).is_ok();
+                        assert!(stored, "item {index} taken twice");
+                    } else if let Some(extra) = extra {
+                        extra.run(index - items);
+                    }
                 }
             };
             let take: *const (dyn Fn() + Sync + '_) = &take_items;
@@ -1942,6 +1971,7 @@ fn x_wave_appends(
         XPasses::Gang(gang) => gang.pass_into(
             &chunk_list,
             false,
+            None,
             || XAppendsScratch::new(&registry, appends_segment, segments),
             chunk_appends,
         ),

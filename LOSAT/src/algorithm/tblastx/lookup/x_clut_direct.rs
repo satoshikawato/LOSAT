@@ -3571,7 +3571,7 @@ mod x_bucket_passes {
     pub(super) enum XBucketPasses<'a> {
         Single,
         Latched(usize, Option<&'a dyn XExtraTasks>),
-        Gang(&'a x_clut_par::XGang),
+        Gang(&'a x_clut_par::XGang, Option<&'a dyn XExtraTasks>),
     }
 
     impl<'a> XBucketPasses<'a> {
@@ -3580,6 +3580,17 @@ mod x_bucket_passes {
                 Self::Latched(threads, extra)
             } else {
                 Self::Single
+            }
+        }
+
+        /// These passes with `extra` as the extra tasks of each pass run (`run`): a block's Pass 1
+        /// gives its batch 0 pass the contexts' Karlin blocks (`x_pass1_close_block`). A pass on
+        /// this thread alone runs none (the build's caller runs those the build did not run).
+        pub(super) fn with_extra(self, extra: Option<&'a dyn XExtraTasks>) -> Self {
+            match self {
+                Self::Single => Self::Single,
+                Self::Latched(threads, _) => Self::Latched(threads, extra),
+                Self::Gang(gang, _) => Self::Gang(gang, extra),
             }
         }
 
@@ -3598,7 +3609,7 @@ mod x_bucket_passes {
                 Self::Latched(threads, extra) => {
                     x_clut_par::x_items_in_parts(threads, items, extra, init, item)
                 }
-                Self::Gang(gang) => gang.pass(items, last, init, item),
+                Self::Gang(gang, extra) => gang.pass_with(items, last, extra, init, item),
             }
         }
 
@@ -3607,7 +3618,7 @@ mod x_bucket_passes {
             body: impl FnOnce(XBucketPasses<'_>) -> R + Send,
         ) -> R {
             if parts > 1 {
-                x_clut_par::x_with_gang(parts, |gang| body(XBucketPasses::Gang(gang)))
+                x_clut_par::x_with_gang(parts, |gang| body(XBucketPasses::Gang(gang, None)))
             } else {
                 body(XBucketPasses::Single)
             }
@@ -3628,6 +3639,10 @@ mod x_bucket_passes {
     impl<'a> XBucketPasses<'a> {
         pub(super) fn latched(_threads: usize, _extra: Option<&'a dyn XExtraTasks>) -> Self {
             Self(std::marker::PhantomData)
+        }
+
+        pub(super) fn with_extra(self, _extra: Option<&'a dyn XExtraTasks>) -> Self {
+            self
         }
 
         pub(super) fn run<T, R: Send + Sync>(

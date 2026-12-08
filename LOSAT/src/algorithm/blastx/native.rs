@@ -565,9 +565,12 @@ fn run_inner(
     // `-subject` under `-parse_deflines`: the records that the scope finds as a query of a batch
     // (line RG-XT item X7-6), resolved where the read before the search and the loop read the
     // batch (`SubjectRecords::resolve`).
-    let subject_records = id_scope
+    let subject_formats = id_scope
         .as_ref()
-        .map(|_| SubjectRecords::new(&subjects, &options, args.show_gis));
+        .map(|_| [super::report::FoundFormat::of(&options)]);
+    let subject_records = subject_formats.as_ref().map(|formats| {
+        SubjectRecords::new(&subjects, formats, options.program().refusal, args.show_gis)
+    });
     if let Some(held) = reads_ahead {
         // A query that cannot be read a second time (a pipe, `<(...)`, `/dev/stdin` from a pipe,
         // a FIFO, `-query -` from one) is read into an unnamed temporary file first and read from
@@ -1067,7 +1070,7 @@ fn run_inner(
                     .map(|scopes| scopes.numbered_from(queries_before));
                 let found = check_subject_finds(
                     &subject_finds,
-                    &records_parsed.subjects,
+                    (&records_parsed.subjects, subject_records.as_ref()),
                     results,
                     queries,
                     numbered_scopes,
@@ -1480,11 +1483,15 @@ pub(super) fn batch_titles(
 /// `results` (its records `queries`, in the scopes `scopes` numbered from the batch's first
 /// searched query) whose record the scope finds as a query (`finds`, `SubjectRecords::resolve`;
 /// `parsed`: the records' Seq-ids, `report::RecordsParsed`), as a database sequence's is
-/// (`report::query_bioseq::check` with `Named::Record`): the finds that the reports write
-/// (`FoundShown`, empty in a batch without one), else LOSAT's refusal.
+/// (`report::query_bioseq::check` with `Named::Record`), for the reports of every format of the
+/// run (`records`, `SubjectRecords::writers`; `options`: the search's): the finds that the
+/// reports write (`FoundShown`, empty in a batch without one), else LOSAT's refusal.
 pub(super) fn check_subject_finds(
     finds: &crate::blastinput::query_batch::SubjectFinds,
-    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, records): (
+        &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+        Option<&SubjectRecords<'_>>,
+    ),
     results: &[BatchResults],
     queries: &[FastaRecord],
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
@@ -1492,7 +1499,8 @@ pub(super) fn check_subject_finds(
 ) -> Result<crate::report::query_bioseq::FoundShown> {
     use crate::report::query_bioseq::{check, Named, QueryRecordRef, ReportedHsps, SeenRun};
     let mut seen = crate::report::query_bioseq::FoundShown::default();
-    let Some(scopes) = scopes.filter(|_| !finds.finds().is_empty()) else {
+    let (Some(scopes), Some(records)) = (scopes.filter(|_| !finds.finds().is_empty()), records)
+    else {
         return Ok(seen);
     };
     let first = scopes.first();
@@ -1506,16 +1514,16 @@ pub(super) fn check_subject_finds(
             letters: &record.sequence,
         })
     };
-    let writers = super::report::subject_found_writers(options);
+    let (writers, shows) = records.writers();
     let run = SeenRun {
-        shows: super::report::shows_query_bioseqs(options),
+        shows: *shows,
         known: first..match scopes.run().span_of(first).end {
             usize::MAX => usize::MAX,
             _ => first + queries.len(),
         },
         record: &record,
         protein: false,
-        writers: Some(&writers),
+        writers: Some(writers),
         taxdb: false,
         // No record is loaded.
         loads_found: false,
@@ -2327,26 +2335,43 @@ pub(super) struct SubjectRecords<'a> {
     show_gis: bool,
     parsed:
         std::cell::OnceCell<Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>>,
-    /// The run's reports (`report::subject_found_writers`).
-    writers: crate::report::query_bioseq::FoundWriters<'static>,
+    /// The formats of the run: the command line's one, every format of a library call (R-c F1 of
+    /// #1991: a format that writes no find must not let another write the record as itself).
+    formats: &'a [super::report::FoundFormat],
+    /// The run's reports of every format (`report::subject_found_writers`) and whether together
+    /// they show a find's Bioseq (`report::shows_query_bioseqs_of`), made where a read first
+    /// finds a record as a query with other contents (`IdScope::differs`).
+    writers: std::cell::OnceCell<(crate::report::query_bioseq::FoundWriters<'static>, bool)>,
     program: &'static str,
 }
 
 impl<'a> SubjectRecords<'a> {
-    /// The records `records` of the run of `options` (`show_gis`: `-show_gis`, as the reports
-    /// parse them, `report::RecordsParsed`).
+    /// The records `records` of the run of `program` (its refusals' name) and of the formats
+    /// `formats` (`show_gis`: `-show_gis`, as the reports parse them, `report::RecordsParsed`).
     pub(super) fn new(
         records: &'a [FastaRecord],
-        options: &super::args::ResolvedOptions,
+        formats: &'a [super::report::FoundFormat],
+        program: &'static str,
         show_gis: bool,
     ) -> Self {
         Self {
             records,
             show_gis,
             parsed: std::cell::OnceCell::new(),
-            writers: super::report::subject_found_writers(options),
-            program: options.program().refusal,
+            formats,
+            writers: std::cell::OnceCell::new(),
+            program,
         }
+    }
+
+    /// The run's reports of every format and whether together they show a find's Bioseq.
+    fn writers(&self) -> &(crate::report::query_bioseq::FoundWriters<'static>, bool) {
+        self.writers.get_or_init(|| {
+            (
+                super::report::subject_found_writers(self.formats),
+                super::report::shows_query_bioseqs_of(self.formats),
+            )
+        })
     }
 
     /// The finds of the records in the batch `queries` (the run's searched queries from
@@ -2388,7 +2413,7 @@ impl<'a> SubjectRecords<'a> {
                 Some((u32::try_from(index).ok()?, subject.as_deref()?))
             }),
             &record,
-            &self.writers,
+            &self.writers().0,
             self.program,
         )
         .map_err(|refused| refused.error)

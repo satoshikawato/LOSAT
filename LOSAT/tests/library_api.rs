@@ -1254,6 +1254,56 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
     }
 }
 
+/// Line RG-XT item X7-6, fix round F2 of #1991 (review R-c, FINDING 1): a call of several formats
+/// checks a `-subject` find with the reports of every format of the call, as the command line
+/// checks it with its one format's. BLASTX's `lcl|kcd8` (row `db.x76.blastx.disp.p1.f6`), which
+/// its table writes and its pairwise report refuses (the command line's `-outfmt 0`), is refused
+/// in a call of the formats 6 and 0 in either order, in the words of that refusal: the table
+/// first never lets the pairwise report write the subject's own record.
+#[test]
+fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    let (query_path, subject_path) = (fixture("qpn_disp_1.fna"), fixture("kcp.fa"));
+    let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+    let cli = cli_output(
+        "blastx",
+        &[
+            &["-query", names.0, "-subject", names.1],
+            options,
+            &["-outfmt", "0"],
+        ]
+        .concat(),
+    );
+    assert!(
+        !cli.status.success(),
+        "blastx -outfmt 0: {}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let search = validate(Program::Blastx, options).unwrap();
+    let records = read_input_records(
+        &search,
+        &std::fs::read(&query_path).unwrap(),
+        &std::fs::read(&subject_path).unwrap(),
+    )
+    .unwrap();
+    for formats in [&["6", "0"][..], &["0", "6"][..]] {
+        let error = run_collect(&search, records.inputs().named(names.0, names.1), formats)
+            .err()
+            .unwrap_or_else(|| panic!("blastx {formats:?}: written"));
+        assert!(
+            cli.stderr
+                .ends_with(&[b"Error: ", error.message(), b"\n"].concat()),
+            "blastx {formats:?}\n--- api\n{error}\n--- cli\n{}",
+            String::from_utf8_lossy(&cli.stderr)
+        );
+    }
+}
+
 /// The variable that runs [`run_batches_later_batch_finds_child`] in its child process.
 const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 

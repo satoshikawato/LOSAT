@@ -676,18 +676,18 @@ pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
         .sum()
 }
 
-/// What LOSAT's refusal at a tabular row where NCBI has no result (`report::tabular::RowStop`)
-/// says of its subject `oid`: a database sequence (`failed_database_subject`) or a `-subject`
+/// How the end of the run at a tabular row where NCBI has no result (`report::tabular::RowStop`)
+/// names its subject `oid` (`report::tabular::StoppedSubject`): a database sequence (`failed_database_subject`) or a `-subject`
 /// record (`failed_record_title`).
 pub(super) fn stopped_subject(
     shown: &ShownSubjects<'_>,
     subjects: &[FastaRecord],
     oid: usize,
     lineless: bool,
-) -> String {
+) -> crate::report::tabular::StoppedSubject {
     match shown {
         ShownSubjects::Database { reported, .. } => {
-            crate::report::tabular::failed_database_subject(
+            crate::report::tabular::StoppedSubject::database(
                 reported.oid(oid),
                 reported.loads().thrown(oid),
                 reported.parsed_subject(oid),
@@ -695,7 +695,7 @@ pub(super) fn stopped_subject(
             )
         }
         ShownSubjects::Fasta { .. } => {
-            crate::report::tabular::failed_record_title(oid, subjects[oid].shown_id())
+            crate::report::tabular::StoppedSubject::record(oid, subjects[oid].shown_id())
         }
     }
 }

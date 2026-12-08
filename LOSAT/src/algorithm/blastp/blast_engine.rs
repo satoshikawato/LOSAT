@@ -2807,7 +2807,10 @@ fn write_blastp_tabular_hit_lists(
     queries_before: usize,
     iteration: Option<u32>,
     query_other_coding: Option<i32>,
-    (stopped, application): (&dyn Fn(usize) -> String, &str),
+    (stopped, application): (
+        &dyn Fn(usize) -> crate::report::tabular::StoppedSubject,
+        &str,
+    ),
 ) -> Result<()> {
     // The query Bioseqs that NCBI's scope finds for reported subjects (line RG item X7-2b);
     // none in an ordinary run, which specializes with `HAS_FOUND = false` so the hot loop pays
@@ -2879,7 +2882,10 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
     queries_before: usize,
     iteration: Option<u32>,
     query_other_coding: Option<i32>,
-    (stopped, application): (&dyn Fn(usize) -> String, &str),
+    (stopped, application): (
+        &dyn Fn(usize) -> crate::report::tabular::StoppedSubject,
+        &str,
+    ),
 ) -> Result<()> {
     let config = OutputConfig::ncbi_compat();
     // Index of the next HSP in the final hit list (collect_hits_from_hit_lists order).

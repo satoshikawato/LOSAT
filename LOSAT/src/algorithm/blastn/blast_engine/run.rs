@@ -5531,20 +5531,23 @@ fn tabular_subject_ids(
         .collect()
 }
 
-/// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-/// (`report::tabular::RowStop`, the default fields' rows) says of it: a database sequence and the
-/// load that throws (`report::tabular::failed_database_subject`), or a `-subject` record's title
+/// How the end of the run at a row of subject `s_idx` where NCBI has no result
+/// (`report::tabular::RowStop`, the default fields' rows) names it
+/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
-fn stopped_subject(report: &BlastnReportInputs<'_>, s_idx: usize) -> String {
+fn stopped_subject(
+    report: &BlastnReportInputs<'_>,
+    s_idx: usize,
+) -> crate::report::tabular::StoppedSubject {
     match report.database_ordinals.zip(report.database_reader) {
-        Some((ordinals, reader)) => crate::report::tabular::failed_database_subject(
+        Some((ordinals, reader)) => crate::report::tabular::StoppedSubject::database(
             reader.oid_map().oid(ordinals[s_idx]),
             report.database_loads.thrown(s_idx),
             report.database_parsed.get(s_idx).and_then(Option::as_deref),
             false,
         ),
-        None => crate::report::tabular::failed_record_title(
+        None => crate::report::tabular::StoppedSubject::record(
             s_idx,
             report.subjects.records()[s_idx].shown_id(),
         ),

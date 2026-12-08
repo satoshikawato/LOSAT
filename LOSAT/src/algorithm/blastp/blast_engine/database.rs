@@ -4706,14 +4706,18 @@ impl ListedTitles<'_> {
         Vec<crate::algorithm::common::tabular::SubjectId>,
         Vec<Option<[Arc<[u8]>; 2]>>,
     )> {
-        for (rank, _, bioseq) in scoped {
-            super::super::tabular::parsed_tabular_ids(&bioseq.record, reads).map_err(|problem| {
+        // The tabular ids of the record `subject` in rank `rank`'s place, refused as the subject's.
+        let parsed_ids = |rank: usize, subject: &ParsedSubject| {
+            super::super::tabular::parsed_tabular_ids(subject, reads).map_err(|problem| {
                 shared::parsed_refusal(
-                    self.oids.oid(self.listed.ordinals[*rank]),
+                    self.oids.oid(self.listed.ordinals[rank]),
                     &format!("has {problem}"),
                     self.program,
                 )
-            })?;
+            })
+        };
+        for (rank, _, bioseq) in scoped {
+            parsed_ids(*rank, &bioseq.record)?;
         }
         let reported = Self::reported(hit_lists);
         let ranks = self.listed.ordinals.len();
@@ -4733,14 +4737,7 @@ impl ListedTitles<'_> {
             }
             let ordinal = self.listed.ordinals[rank];
             if let Some(subject) = self.parsed_subject(rank) {
-                let found =
-                    super::super::tabular::parsed_tabular_ids(subject, reads).map_err(|problem| {
-                        shared::parsed_refusal(
-                            self.oids.oid(ordinal),
-                            &format!("has {problem}"),
-                            self.program,
-                        )
-                    })?;
+                let found = parsed_ids(rank, subject)?;
                 ids.push(found.as_ref().map(|[id, _, _]| Arc::from(id.as_slice())));
                 if accessions.is_empty() {
                     accessions = vec![None; ranks];

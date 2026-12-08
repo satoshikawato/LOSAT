@@ -2197,8 +2197,7 @@ pub(super) fn write_custom_tabular(
     };
     // The holders that the reports of some query batches only write for a subject, by the pair
     // of a query of those batches and the subject (line DBID hlb).
-    let batch_length =
-        |q_idx: usize, s_idx: usize| Some(view.held.batch_holder(q_idx, s_idx)?.1);
+    let batch_length = |q_idx: usize, s_idx: usize| Some(view.held.batch_holder(q_idx, s_idx)?.1);
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
             ids: subject_ids,

@@ -138,7 +138,7 @@ pub(super) enum TabularSubjects<'a> {
         /// the call's query and rank (`blast_engine::report_prep::HeldLetters::batch_holder`,
         /// line DBID hlb): their records (`HeldLetters::found_records`) and the lengths of the
         /// pairs whose letters the reports read (`None` for the other pairs); such a row shows the
-        /// holder's (`TabularSubjects::holder_values`). `None` where the reports read no pair.
+        /// holder's (`holder_values`). `None` where the reports read no pair.
         held: Option<(
             crate::report::pairwise::FoundRecords<'a>,
             &'a dyn Fn(usize, usize) -> Option<usize>,
@@ -148,7 +148,7 @@ pub(super) enum TabularSubjects<'a> {
 
 /// The values of one subject that its rows show (`TabularSubject` without the coverages).
 struct SubjectValues<'a> {
-    /// A batch holder's are its record's own (`TabularSubjects::holder_values`), else borrowed.
+    /// A batch holder's are its record's own (`holder_values`), else borrowed.
     id: Cow<'a, [u8]>,
     accession: Cow<'a, [u8]>,
     accession_version: Cow<'a, [u8]>,
@@ -374,75 +374,24 @@ impl<'a> TabularSubjects<'a> {
                 spec.needs().all_deflines,
             ));
         }
-        if let TabularSubjects::Database {
-            held: Some((records, length)),
-            ..
-        } = *self
-        {
-            if let (Some(length), Some(holder)) = (
-                length(q_idx, s_idx),
-                records.record(q_idx, s_idx as u32),
-            ) {
-                return self.holder_values(s_idx, holder, length, spec, app);
-            }
-        }
-        self.values(s_idx, spec, app)
+        let holder = match *self {
+            TabularSubjects::Database {
+                held: Some((records, length)),
+                ..
+            } => length(q_idx, s_idx)
+                .zip(records.record(q_idx, s_idx as u32).map(|record| &**record)),
+            _ => None,
+        };
+        self.values(s_idx, holder, spec, app)
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-    /// The values of subject `s_idx` in the rows of a query whose batch's scope loads the holder
-    /// `holder` (of `length` letters) for its Seq-align id (line DBID hlb): NCBI's formatter empties
-    /// its scope after each query batch, so those rows show the holder's ids, titles, length and
-    /// taxonomy, as the rows of every batch show a holder's that every batch loads
-    /// (`ListedTitles::show_holders`): `values` with the holder's record in the subject's place.
-    #[cold]
-    #[inline(never)]
-    fn holder_values(
-        &self,
-        s_idx: usize,
-        holder: &'a ParsedSubject,
-        length: usize,
-        spec: &TabularSpec,
-        app: BlastpApp,
-    ) -> Result<SubjectValues<'a>> {
-        let TabularSubjects::Database {
-            ordinals,
-            oids,
-            loads,
-            ..
-        } = *self
-        else {
-            return self.values(s_idx, spec, app);
-        };
-        if loads.thrown(s_idx).is_some() {
-            return self.values(s_idx, spec, app);
-        }
-        // Refused before the reports where a table reads them
-        // (`ListedTitles::tabular_subject_ids`).
-        let found = parsed_tabular_ids(holder, false).unwrap_or_default();
-        let ids = found.map(|[id, accession, version]| {
-            [Cow::Owned(id), Cow::Owned(accession), Cow::Owned(version)]
-        });
-        let taxonomy = if spec.needs().taxonomy {
-            TabularTaxonomy::of_deflines(holder.deflines())
-        } else {
-            TabularTaxonomy::default()
-        };
-        parsed_values(
-            holder,
-            ids,
-            Cow::Owned(taxonomy),
-            length,
-            oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
-            spec,
-            app,
-        )
-    }
-
-    /// The values of subject `s_idx` that the fields of `spec` show.
+    /// The values of subject `s_idx` that the fields of `spec` show, with the record of the holder
+    /// `holder` (and its length) in a database sequence's place where the reports of the rows'
+    /// query's batch only write that holder for it (`values_for`, `holder_values`).
     fn values(
         &self,
         s_idx: usize,
+        holder: Option<(usize, &'a ParsedSubject)>,
         spec: &TabularSpec,
         app: BlastpApp,
     ) -> Result<SubjectValues<'a>> {
@@ -548,6 +497,15 @@ impl<'a> TabularSubjects<'a> {
                     let slen = if shows_length { length(s_idx) } else { 0 };
                     return Ok(SubjectValues::thrown(subject, exception, slen));
                 }
+                if let Some((length, holder)) = holder {
+                    return holder_values(
+                        holder,
+                        length,
+                        oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
+                        spec,
+                        app,
+                    );
+                }
                 // `None`: the lookup throws (`common::tabular::SubjectId`).
                 let found = ids.get(s_idx).and_then(Option::as_deref);
                 let id: &[u8] = found.unwrap_or_default();
@@ -609,6 +567,35 @@ impl<'a> TabularSubjects<'a> {
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// The values of a database sequence (OID `oid`) in the rows of a query whose batch's scope loads
+/// the holder `holder` (of `length` letters) for its Seq-align id (line DBID hlb): NCBI's formatter
+/// empties its scope after each query batch, so those rows show the holder's ids, titles, length
+/// and taxonomy, as the rows of every batch show a holder's that every batch loads
+/// (`ListedTitles::show_holders`): `parsed_values` with the holder's record in the subject's place.
+#[cold]
+#[inline(never)]
+fn holder_values<'a>(
+    holder: &'a ParsedSubject,
+    length: usize,
+    oid: crate::seqdb::Oid,
+    spec: &TabularSpec,
+    app: BlastpApp,
+) -> Result<SubjectValues<'a>> {
+    // Refused before the reports where a table reads them
+    // (`ListedTitles::tabular_subject_ids`).
+    let found = parsed_tabular_ids(holder, false).unwrap_or_default();
+    let ids = found.map(|[id, accession, version]| {
+        [Cow::Owned(id), Cow::Owned(accession), Cow::Owned(version)]
+    });
+    let taxonomy = if spec.needs().taxonomy {
+        TabularTaxonomy::of_deflines(holder.deflines())
+    } else {
+        TabularTaxonomy::default()
+    };
+    parsed_values(holder, ids, Cow::Owned(taxonomy), length, oid, spec, app)
 }
 
 /// The values that the fields of `spec` show of a database sequence with parsed Seq-ids whose

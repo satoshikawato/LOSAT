@@ -2471,20 +2471,18 @@ pub(super) fn refuse_scoped_records(
 /// Whether a format of `format_plans` reads a subject's record by rank for the whole call
 /// (`refuse_scoped_records`): every one but the pairwise report, the query-anchored formats
 /// (outfmt 0 to 4) and the tables (outfmt 6, 7, 10 and the custom ones) whose fields look no
-/// taxonomy name up. Those are looked up before the report from each rank's taxids
-/// (`database::BlastpDatabase::tabular_names` of `ListedTitles::tabular_taxonomy`), and the
-/// organism report (outfmt 18, `tax_report::report_batch`) reads the subjects' records by rank.
-/// BLAST XML2 and JSON (13 to 16) read the names of each rank (`SubjectNameCache`), and the
-/// Seq-align formats and the archive (8 to 11) each rank's record in the subject's place
+/// taxonomy name up (`TabularNeeds::taxonomy_names`). Those are looked up before the report from
+/// each rank's taxids (`database::BlastpDatabase::tabular_names` of
+/// `ListedTitles::tabular_taxonomy`), and the organism report (outfmt 18, whose needs name them,
+/// `tax_report::report_batch`) reads the subjects' records by rank. BLAST XML (5), XML2 and JSON
+/// (13 to 16) read the names of each rank (`SubjectNameCache`), and the Seq-align formats and the
+/// archive (8, 9, 11 and 12) each rank's record in the subject's place
 /// (`report::record::SubjectNames::record`: `use_this_seqid`, the Seq-align id).
 pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
     format_plans.iter().any(|outfmt| match outfmt {
         BlastpReport::Pairwise(_)
         | BlastpReport::Text(OutputFormat::Tabular | OutputFormat::TabularWithComments) => false,
-        BlastpReport::CustomTabular(spec) => {
-            spec.kind == crate::report::tabular::TabularKind::TaxReport
-                || spec.needs().taxonomy_names
-        }
+        BlastpReport::CustomTabular(spec) => spec.needs().taxonomy_names,
         _ => true,
     })
 }
@@ -3518,6 +3516,24 @@ impl HeldLetters {
         }
     }
 
+    /// The letters and records of the pairs `found` and `found_records` (ascending, as
+    /// `join_batch_pairs` leaves them) as `recounted` keeps them: the unit tests of the tables'
+    /// reads of a batch holder (`batch_holder`, line DBID hlb).
+    #[cfg(test)]
+    #[allow(clippy::type_complexity)]
+    pub(super) fn of_pairs(
+        (found, found_records): (
+            Vec<((u32, u32), EncodedProtein)>,
+            Vec<crate::report::pairwise::FoundRecord>,
+        ),
+    ) -> Self {
+        Self {
+            found,
+            found_records,
+            ..Self::default()
+        }
+    }
+
     /// The HSP lists of the hits `hit_list` of the call's query `query` whose subject's Bioseq
     /// the scope of that query finds as a query (`found(query, rank)`,
     /// `database::ListedTitles::found_at`), with the subject's rank, that Bioseq and whether it is
@@ -3698,7 +3714,10 @@ impl HeldLetters {
         &self,
         q_idx: usize,
         s_idx: usize,
-    ) -> Option<(&std::sync::Arc<crate::report::db_subject::ParsedSubject>, usize)> {
+    ) -> Option<(
+        &std::sync::Arc<crate::report::db_subject::ParsedSubject>,
+        usize,
+    )> {
         if self.found.is_empty() {
             return None;
         }

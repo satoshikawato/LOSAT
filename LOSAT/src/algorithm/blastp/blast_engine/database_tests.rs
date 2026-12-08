@@ -2767,6 +2767,23 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     };
     refuse(&pairwise).unwrap();
     refuse(&[]).unwrap();
+    // So do the tables of ids, titles and lengths (line DBID hlb step 2c); a table of a taxonomy
+    // name reads it by rank.
+    let custom = |outfmt: &str| {
+        BlastpReport::CustomTabular(
+            crate::algorithm::blastp::tabular::custom_tabular_spec(
+                outfmt,
+                crate::algorithm::blastp::args::BlastpApp::Blastp,
+            )
+            .unwrap(),
+        )
+    };
+    refuse(&[
+        BlastpReport::Text(crate::report::outfmt6::OutputFormat::Tabular),
+        custom("10 sseqid stitle slen staxids"),
+    ])
+    .unwrap();
+    assert!(refuse(&[custom("6 sseqid sscinames")]).is_err());
     let error = refuse(&[
         BlastpReport::Pairwise(PairwiseView::Pairwise),
         BlastpReport::Xml,
@@ -2786,4 +2803,71 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
         "BLASTP",
     )
     .unwrap();
+}
+
+// Line DBID hlb step 2c: the tables of a batch's queries read the ids of the holder that the
+// reports of that batch only write for a subject (`report_prep::HeldLetters::batch_holder`), so
+// one whose ids LOSAT cannot write as NCBI is refused before any format is written, with a rank's
+// own refusal of the subject (`ListedTitles::tabular_subject_ids`), where a table reads the
+// subject; a holder whose ids LOSAT writes changes none of the ranks' ids.
+#[test]
+fn a_batch_holder_whose_tabular_ids_throw_is_refused_as_a_ranks_own() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    let db = open("prot_v4");
+    let mut first = BlastpHitList::new(10);
+    first.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![test_hsp(0, 60)],
+        best_evalue: 1e-5,
+    });
+    let mut hit_lists = vec![Some(first)];
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let holder = |record: ParsedSubject| crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(record),
+        source: crate::seqdb::DbSequence::of_unrestricted(1),
+    };
+    // A source that LOSAT refuses refuses the first word of the title made from it, the id.
+    let failed = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()))],
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+    .with_source(true, |_| {
+        crate::report::defline::SourceTaxname::Refused("a failed lookup")
+    });
+    let thrown = [(0, vec![1], holder(failed))];
+    let error = titles
+        .tabular_subject_ids(&hit_lists, true, &thrown)
+        .unwrap_err();
+    let own = crate::algorithm::common::database::parsed_refusal(
+        crate::seqdb::Oid::of_unrestricted(0),
+        "has a failed lookup",
+        "BLASTP",
+    );
+    assert_eq!(format!("{error:#}"), format!("{own:#}"));
+    let ids = titles.tabular_subject_ids(&hit_lists, true, &[]).unwrap();
+    assert_eq!(
+        titles
+            .tabular_subject_ids(&hit_lists, false, &thrown)
+            .unwrap(),
+        titles.tabular_subject_ids(&hit_lists, false, &[]).unwrap()
+    );
+    let written = [(
+        0,
+        vec![1],
+        holder(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
+    )];
+    assert_eq!(
+        titles
+            .tabular_subject_ids(&hit_lists, true, &written)
+            .unwrap(),
+        ids
+    );
 }

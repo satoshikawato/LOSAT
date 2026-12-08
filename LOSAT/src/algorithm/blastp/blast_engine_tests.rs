@@ -3893,13 +3893,10 @@ fn prot_v4_shown(oid: u32) -> crate::report::shown_bioseq::ShownBioseq {
     }
 }
 
-// A holder's record that the reports of some query batches only write for a subject (line DBID
-// hlb step 2b-2, `report_prep::HeldLetters::batch_pairs`) is read by the pair of each query of
-// those batches whose list reports the subject, with the holder's letters up to the end of that
-// pair's HSPs; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
-// description's record of its pair and leaves the found queries' alone.
-#[test]
-fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
+// The hit lists of the call's queries of two query batches (line DBID hlb): query 0 (scope 0)
+// reports subjects 2 and 5 (to residues 4 and 3), queries 1 and 2 (scope 1) subject 2 (to 6 and
+// 7); query 3 (scope 1) reports none.
+fn two_batch_hit_lists() -> Vec<Option<BlastpHitList>> {
     let hsp_list = |q_idx: usize, s_idx: usize, s_end: usize| BlastpHspList {
         oid: s_idx as _,
         query_index: q_idx as _,
@@ -3937,14 +3934,22 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
         }
         Some(hit_list)
     };
-    // Query 0 (scope 0) reports subjects 2 and 5, queries 1 and 2 (scope 1) subject 2; query 3
-    // (scope 1) reports none.
-    let hit_lists = vec![
+    vec![
         list(vec![hsp_list(0, 2, 4), hsp_list(0, 5, 3)]),
         list(vec![hsp_list(1, 2, 6)]),
         list(vec![hsp_list(2, 2, 7)]),
         None,
-    ];
+    ]
+}
+
+// A holder's record that the reports of some query batches only write for a subject (line DBID
+// hlb step 2b-2, `report_prep::HeldLetters::batch_pairs`) is read by the pair of each query of
+// those batches whose list reports the subject, with the holder's letters up to the end of that
+// pair's HSPs; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
+// description's record of its pair and leaves the found queries' alone.
+#[test]
+fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
+    let hit_lists = two_batch_hit_lists();
     let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
     let scoped = [(2, vec![1], a.clone()), (5, vec![0], b.clone())];
     let scope_reports = |scope: u32| if scope == 0 { 0..1 } else { 1..4 };
@@ -4002,6 +4007,51 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     );
 }
 
+// The tables read the record and length of a holder that the reports of some query batches only
+// write for a subject (line DBID hlb step 2c, `report_prep::HeldLetters::batch_holder`) by the
+// pair of each query of those batches whose list reports the subject, and a found query's pair
+// its found query's (asked first); a description's record of a pair without letters (line RG item
+// X7-3) and a pair without a holder answer none, and so does every pair of a call whose reports
+// read no pair (`reads_pairs`).
+#[test]
+fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
+    use std::sync::Arc;
+    let hit_lists = two_batch_hit_lists();
+    let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
+    let scoped = [(2, vec![1], a.clone()), (5, vec![0], b.clone())];
+    let scope_reports = |scope: u32| if scope == 0 { 0..1 } else { 1..4 };
+    let pairs = report_prep::HeldLetters::batch_pairs(
+        &hit_lists,
+        (&scoped, &scope_reports),
+        |_, _, end| Ok(encode_protein_sequence(&vec![b'A'; end])),
+    )
+    .unwrap();
+    // A found query's pair (0, 2) and a description's record of the pair (3, 2).
+    let (found_record, described) = (prot_v4_shown(2).record, prot_v4_shown(3).record);
+    let mut found = vec![((0, 2), encode_protein_sequence(b"KV"))];
+    let mut found_records = vec![
+        ((0, 2), Arc::clone(&found_record)),
+        ((3, 2), Arc::clone(&described)),
+    ];
+    report_prep::HeldLetters::join_batch_pairs((&mut found, &mut found_records), pairs);
+    let held = report_prep::HeldLetters::of_pairs((found, found_records));
+    assert!(held.reads_pairs());
+    let holder = |q_idx, s_idx| {
+        held.batch_holder(q_idx, s_idx)
+            .map(|(record, length)| (Arc::as_ptr(record), length))
+    };
+    assert_eq!(holder(1, 2), Some((Arc::as_ptr(&a.record), 6)));
+    assert_eq!(holder(2, 2), Some((Arc::as_ptr(&a.record), 7)));
+    assert_eq!(holder(0, 5), Some((Arc::as_ptr(&b.record), 3)));
+    assert_eq!(holder(0, 2), Some((Arc::as_ptr(&found_record), 2)));
+    assert_eq!(holder(3, 2), None);
+    assert_eq!(holder(1, 5), None);
+    assert_eq!(holder(0, 3), None);
+    let none = report_prep::HeldLetters::of_holders(vec![(2, encode_protein_sequence(b"KVL"))]);
+    assert!(!none.reads_pairs());
+    assert!(none.batch_holder(1, 2).is_none());
+}
+
 // The refusals of display ids (`report_prep::held_records`, line DBID hlb step 2b-2) read the
 // call's holders, then the call's with each record of some query batches only in its subject's
 // place (by rank, ascending, as `refuse_display_ids_of_queries` searches them).
@@ -4019,27 +4069,71 @@ fn the_display_id_refusals_read_each_batch_holder_with_the_calls_holders() {
     assert_eq!(second[1], (3, b));
 }
 
-// Only the pairwise report and the query-anchored formats (outfmt 0 to 4) read a subject's
-// record by the pair of a query and the subject (line DBID hlb step 2b-2): with any other format
-// the records of some query batches only are refused (`report_prep::refuse_scoped_records`).
+// The pairwise report and the query-anchored formats (outfmt 0 to 4; line DBID hlb step 2b-2)
+// and the tables whose fields look no taxonomy name up (outfmt 6, 7, 10 and the custom ones; step
+// 2c) read a subject's record by the pair of a query and the subject: with any other format the
+// records of some query batches only are refused (`report_prep::refuse_scoped_records`): the
+// organism report (18), a table of a taxonomy name, BLAST XML (5), XML2 and JSON (13 to 16), the
+// Seq-align formats and the archive (8, 9, 11 and 12).
 #[test]
 fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_rank() {
+    use crate::algorithm::blastp::tabular::custom_tabular_spec;
+    use crate::report::blast_xml2::Xml2Kind;
     use crate::report::pairwise::PairwiseView;
+    use crate::report::serial::SerialFormat;
     use report_prep::reads_records_by_rank;
     let anchored = PairwiseView::QueryAnchored {
         identity: true,
         anchored: false,
+    };
+    let custom = |outfmt: &str, app| {
+        BlastpReport::CustomTabular(custom_tabular_spec(outfmt, app).expect("a field list"))
     };
     assert!(!reads_records_by_rank(&[]));
     assert!(!reads_records_by_rank(&[
         BlastpReport::Pairwise(PairwiseView::Pairwise),
         BlastpReport::Pairwise(anchored),
     ]));
-    assert!(reads_records_by_rank(&[
-        BlastpReport::Pairwise(PairwiseView::Pairwise),
+    for app in [BlastpApp::Blastp, BlastpApp::Psiblast] {
+        assert!(!reads_records_by_rank(&[
+            BlastpReport::Pairwise(PairwiseView::Pairwise),
+            BlastpReport::Text(OutputFormat::Tabular),
+            BlastpReport::Text(OutputFormat::TabularWithComments),
+            custom("10", app),
+            custom(
+                "6 qseqid sseqid sacc saccver sallseqid stitle salltitles slen sgi staxid staxids",
+                app,
+            ),
+        ]));
+        for names in [
+            "18",
+            "6 sseqid sscinames",
+            "7 scomname",
+            "10 sblastnames",
+            "6 sskingdoms",
+        ] {
+            assert!(
+                reads_records_by_rank(&[
+                    BlastpReport::Text(OutputFormat::Tabular),
+                    custom(names, app)
+                ]),
+                "{names}"
+            );
+        }
+    }
+    for by_rank in [
         BlastpReport::Xml,
-    ]));
-    assert!(reads_records_by_rank(&[BlastpReport::Archive]));
+        BlastpReport::Xml2(Xml2Kind::Single16),
+        BlastpReport::Xml2(Xml2Kind::Files13),
+        BlastpReport::Seqalign(SerialFormat::AsnText),
+        BlastpReport::Seqalign(SerialFormat::Json),
+        BlastpReport::Archive,
+    ] {
+        assert!(
+            reads_records_by_rank(&[BlastpReport::Pairwise(PairwiseView::Pairwise), by_rank]),
+            "{by_rank:?}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463

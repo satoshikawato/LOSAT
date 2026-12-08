@@ -2964,7 +2964,9 @@ for 321 and -191, 127 for 383), and serves no sequence where no stored id `Match
 report is empty for 321, -191 and 383 (`ParsedSubject::scope_finds_none`): outfmt 0 `Unknown` without links and `no
 longer exists in database...alignment skipped`, outfmt 1 to 4 without those subjects, XML the `Hit` and `Hsp` of the
 `catch`, the tabular rows of a failed lookup (`sacc`, `saccver` and the default fields: NCBI's null pointer, LOSAT's
-refusal), no outfmt 18 row; `-show_gis` prints a GI that NCBI never set in a description line (refused where a line
+refusal; the sequence-reading fields without a subject-block field, such as `sseq`, `qseq`, `btop`, `positive` and
+`pident`: NCBI's alignment exception, which LOSAT writes after the rows before it, exit status 255: rows
+`db.pdbchain.only.blastp.6sseq`, `.7qseq`, `.10btop` and the other programs' `6sseq` rows), no outfmt 18 row; `-show_gis` prints a GI that NCBI never set in a description line (refused where a line
 of such a subject is printed: row `db.pdbchain.only.blastp.0gs`; `-num_descriptions 0` prints none, `.0g`).
 `pdbchain/pdbnorm` (line RG-KB item 12, review 1; rows `db.pdbchain.norm.*`) holds six records whose only Seq-id is a pdb
 one written whole (molecule, chain, release date `rel` as a Date-std, chain-id), each with a taxid of `-taxid_map`

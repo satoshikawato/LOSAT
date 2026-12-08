@@ -271,7 +271,7 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
 /// nucleotide query row whose merge NCBI cannot finish (archive `bu5`, F3/tmp/rl2q4/a/probe: a
 /// nucleotide row against its protein query as the subject, starts 0,0 10,-1 11,10; NCBI BLAST+
 /// 2.17.0 crashes at -outfmt 1 to 4) gets the writer's refusal from the check before the
-/// object's first byte (`ncbi_aborts`), not an internal error.
+/// object's first byte (`merge_stop`), not an internal error.
 #[test]
 fn the_abort_check_of_a_failed_other_row_merge_gives_the_writers_refusal() {
     let row = SeqKey::Row(1);
@@ -288,7 +288,7 @@ fn the_abort_check_of_a_failed_other_row_merge_gives_the_writers_refusal() {
     );
     hsps.set_query_bioseq(0);
     hsps.set_other_query_row(row, false);
-    let early = ncbi_aborts(&hsps).unwrap_err();
+    let early = merge_stop(&hsps).unwrap_err();
     let refusal = early
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())

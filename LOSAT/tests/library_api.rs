@@ -1254,6 +1254,133 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
     }
 }
 
+/// Line RG-XT item X7-6, fix round F2 of #1991 (review R-c2, F1): the HSP records of a `-subject`
+/// record found as a query hold what the table's columns print for its rows, the found query's
+/// length, identities and letters, as the command line's (rows `db.x76.blastp.own_lcl.p2.f*`,
+/// `db.x76.blastp.weak_unver.p2.f6`, `db.x76.blastn.own_lcl.p2.f*`, `db.x76.tblastx.own_lcl.p2.f*`),
+/// and so do those of a database sequence found as a query (rows `db.x72.bp.own_lcl.*`,
+/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`).
+#[test]
+fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    for (program, query, subject) in [
+        (Program::Blastp, "qpp_own_lcl_2.faa", "kcp.fa"),
+        (Program::Blastp, "qpp_weak_unver_2.faa", "kcp.fa"),
+        (Program::Blastn, "qnn_own_lcl_2.fna", "kcn.fa"),
+        (Program::Tblastx, "qnn_own_lcl_2.fna", "kcn.fa"),
+    ] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let context = format!("{program} {query}");
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(program, options).unwrap();
+        let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let inputs = records
+            .inputs()
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let collect = |formats: &[&str]| {
+            run_collect(&search, inputs, formats)
+                .unwrap_or_else(|error| panic!("{context}: {error}"))
+        };
+        check_found_records(&context, collect, |outfmt| {
+            cli(&case, &query_path, &subject_path, outfmt).0
+        });
+    }
+    for (program, query, db) in [
+        (
+            Program::Blastp,
+            "db_search/kb12c/qpp_own_lcl_2.faa",
+            "db_search/kb12c/kcp",
+        ),
+        (
+            Program::Blastn,
+            "db_search/kb12c/qnn_own_lcl_2.fna",
+            "db_search/kb12c/kcn",
+        ),
+        (
+            Program::Tblastx,
+            "db_search/kb12c/qnn_own_lcl_2.fna",
+            "db_search/kb12c/kcn",
+        ),
+    ] {
+        let case = DatabaseCase {
+            program,
+            query,
+            db,
+            options,
+        };
+        let context = format!("{program} {query} -db {db}");
+        let (_, records, search) = case.read();
+        let db = engine_tests(case.db);
+        let query_name = engine_tests(case.query);
+        let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
+        let collect = |formats: &[&str]| {
+            run_collect(&search, inputs, formats)
+                .unwrap_or_else(|error| panic!("{context}: {error}"))
+        };
+        check_found_records(&context, collect, |outfmt| case.cli(outfmt));
+    }
+}
+
+/// The reports of a call of `COLUMNS` and `6 sseq` (`collect`) are the command line's (`cli`),
+/// and its records are their rows, also those of a call of the default table alone, which reads
+/// no letters (`the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows`).
+fn check_found_records(
+    context: &str,
+    collect: impl Fn(&[&str]) -> Outcome,
+    cli: impl Fn(&str) -> Vec<u8>,
+) {
+    let outcome = collect(&[COLUMNS, "6 sseq"]);
+    assert!(
+        collect(&["6"]).hsps == outcome.hsps,
+        "{context}: the records of -outfmt 6 alone"
+    );
+    for (at, outfmt) in [COLUMNS, "6 sseq"].into_iter().enumerate() {
+        let bytes = cli(outfmt);
+        assert!(
+            outcome.reports[at].bytes == bytes,
+            "{context} -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+            String::from_utf8_lossy(&outcome.reports[at].bytes),
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    assert!(!outcome.hsps.is_empty(), "{context}");
+    for hsp in &outcome.hsps {
+        let row = |at: usize| {
+            let report = &outcome.reports[at];
+            let span = report.spans[hsp.index]
+                .clone()
+                .unwrap_or_else(|| panic!("{context}: HSP {} has no row", hsp.index));
+            &report.bytes[span]
+        };
+        check_columns(context, hsp, row(0));
+        let shown = std::str::from_utf8(row(1)).unwrap().trim_end();
+        let aligned = hsp
+            .subject_aligned
+            .as_deref()
+            .unwrap_or_else(|| panic!("{context}: HSP {} has no subject row", hsp.index));
+        assert!(
+            aligned.eq_ignore_ascii_case(shown),
+            "{context}: sseq of HSP {}\n{aligned}\n{shown}",
+            hsp.index
+        );
+    }
+}
+
 /// Line RG-XT item X7-6, fix round F2 of #1991 (review R-c, FINDING 1): a call of several formats
 /// checks a `-subject` find with the reports of every format of the call, as the command line
 /// checks it with its one format's. BLASTX's `lcl|kcd8` (row `db.x76.blastx.disp.p1.f6`), which

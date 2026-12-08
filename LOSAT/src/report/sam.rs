@@ -82,7 +82,11 @@ pub fn fasta_sam_id(record: &crate::blastinput::fasta_reader::FastaRecord) -> Se
 /// FoundShown` by the subject index, line RG-XT item X7-6), the Seq-id that `GetAccVer` gives from
 /// that Seq-align id and the found Bioseq's ids, listed by that Bioseq (`SamKey::Found`), as
 /// [`database_reference`] names a database sequence; `own_number` is the index where that Seq-id
-/// is the record's own SAM id. Only a record read with `-parse_deflines` is found as a query.
+/// is the record's own SAM id.
+/// Only a record read with `-parse_deflines` is found as a query. Its ids are shown
+/// (`seq_loc_believed`), a generated `lcl|Subject_N` too (`>` with no id): such a record found as
+/// the query of that id is the found Bioseq's reference, named by its own id (`own_number` its
+/// index).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132, :179-187, :445-452
 pub fn record_reference<'a>(

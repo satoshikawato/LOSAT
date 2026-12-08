@@ -13061,13 +13061,7 @@ fn prefetch_call<'a>(
     }
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Search, t_search);
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints.
     let pairwise_hits = pairwise_hits.map(std::sync::Arc::new);
-    if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
-    {
-        hits_sink(std::sync::Arc::clone(pairwise_hits));
-    }
     // The library's records name a database's sequences through this event.
     if let (Some(titles), Some(database), true, Some(observer)) = (
         listed_titles.as_ref(),
@@ -13351,6 +13345,22 @@ fn prefetch_call<'a>(
         })),
         rows => rows,
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
+    // The caller receives the same final result that every formatter prints: the rows of a
+    // subject that the scope finds as a query read that query's letters (`held`), and its id and
+    // length are the query's (`FormatObserver::found_subjects`).
+    if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
+    {
+        hits_sink(std::sync::Arc::clone(pairwise_hits));
+        if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
+            let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
+                found(q, s).map(|(bioseq, _)| bioseq)
+            });
+            if !subjects.is_empty() {
+                observer.found_subjects(subjects);
+            }
+        }
+    }
     // The subject IDs of the tabular formats, checked for the subjects with rows before any
     // format is written (`tabular_subject_ids`). EXPERIMENT (LOSAT_X_BPQBLOCK): the block
     // search's IDs made once for all blocks (`x_subject_meta`).

@@ -5884,9 +5884,22 @@ fn post_process_hits_and_write(
         None
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints.
+    // The caller receives the same final result that every formatter prints: a subject that the
+    // scope finds as a query has that query's id and length (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref()) {
         hits_sink(Arc::clone(hits));
+        if let (true, Some(rows), Some(observer)) = (
+            report.database_seen.any(),
+            rows.as_ref(),
+            outputs.observer.as_deref_mut(),
+        ) {
+            let subjects = crate::api::local_blast::FoundSubject::of_hits(hits, |q, s| {
+                rows.found_at(q, s as u32).map(|(bioseq, _)| bioseq)
+            });
+            if !subjects.is_empty() {
+                observer.found_subjects(subjects);
+            }
+        }
     }
     // Built before any format is written, so that a report that cannot be made fails the
     // run without output.
@@ -7064,9 +7077,11 @@ fn search_cli(
         query_range: query_range.is_some(),
         hit_records: outputs.hits.is_some(),
         strategy: args.strategy.is_some(),
+        // A `-subject` record read under `-parse_deflines` can be found as a query too; its finds
+        // are resolved after the reading (`resolve_subject_finds`; line RG-XT item X7-6).
         found_queries: database
             .as_ref()
-            .is_some_and(database::BlastnDatabase::parsed_seqids),
+            .map_or(args.parse_deflines, database::BlastnDatabase::parsed_seqids),
     }
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
@@ -9011,6 +9026,7 @@ fn check_batch_found_queries(
     titles: &database::DatabaseTitles,
     batch_hit_lists: &[Option<BlastnHitList>],
     output_formats: &[BlastnOutputFormat],
+    hits_collected: bool,
     parsed: crate::algorithm::common::database::ParsedShown,
     queries: &x_query_stream::Queries<'_>,
     batch_records: &x_query_stream::BatchRecords<'_>,
@@ -9026,13 +9042,15 @@ fn check_batch_found_queries(
     program: &str,
 ) -> Result<Option<anyhow::Error>> {
     let searched = batch_records.searched();
-    // The found queries' letters where a report reads them, none else (the one rule of
-    // the kept letters, `BlastnOutputFormat::reads_letters`; X7-2b P4-2): their Bioseqs
-    // then hold none (`FoundBioseq::letters`), also where the records keep theirs
-    // (`-query_loc`, `LOSAT_X_BNQPACK=0`).
-    let found_letters = output_formats
-        .iter()
-        .any(|format| format.reads_letters(true));
+    // The found queries' letters where a report or the caller's hit records
+    // (`hits_collected`, whose rows read them) read them, none else (the one rule of the kept
+    // letters, `BlastnOutputFormat::reads_letters`; X7-2b P4-2): their Bioseqs then hold none
+    // (`FoundBioseq::letters`), also where the records keep theirs (`-query_loc`,
+    // `LOSAT_X_BNQPACK=0`).
+    let found_letters = hits_collected
+        || output_formats
+            .iter()
+            .any(|format| format.reads_letters(true));
     fn query_ref(
         record: &FastaRecord,
         length: usize,
@@ -9262,6 +9280,7 @@ fn check_batch_subject_finds(
     ),
     batch_hit_lists: &[Option<BlastnHitList>],
     output_formats: &[BlastnOutputFormat],
+    hits_collected: bool,
     queries: &x_query_stream::Queries<'_>,
     batch_records: &x_query_stream::BatchRecords<'_>,
     batch_lengths: &[usize],
@@ -9271,11 +9290,12 @@ fn check_batch_subject_finds(
     program: &str,
 ) -> Result<()> {
     let searched = batch_records.searched();
-    // The found queries' letters where a report reads them, none else (as
-    // `check_batch_found_queries`).
-    let found_letters = output_formats
-        .iter()
-        .any(|format| format.reads_letters(true));
+    // The found queries' letters where a report or the caller's hit records read them, none
+    // else (as `check_batch_found_queries`).
+    let found_letters = hits_collected
+        || output_formats
+            .iter()
+            .any(|format| format.reads_letters(true));
     fn query_ref(
         record: &FastaRecord,
         length: usize,
@@ -9404,7 +9424,8 @@ impl SubjectFindRun {
     }
 
     /// Checks the reported pairs of the batch (its hit lists, records and searched lengths) and the
-    /// records found (`check_batch_subject_finds`), where the batch has a find.
+    /// records found (`check_batch_subject_finds`, with the formats and whether the caller
+    /// collects the hit records), where the batch has a find.
     #[inline]
     fn check(
         &self,
@@ -9413,7 +9434,7 @@ impl SubjectFindRun {
             &x_query_stream::BatchRecords<'_>,
             &[usize],
         ),
-        output_formats: &[BlastnOutputFormat],
+        (output_formats, hits_collected): (&[BlastnOutputFormat], bool),
         queries: &x_query_stream::Queries<'_>,
         (start, ranged): (usize, bool),
         query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
@@ -9426,6 +9447,7 @@ impl SubjectFindRun {
                     (&self.finds, parsed),
                     batch_hit_lists,
                     output_formats,
+                    hits_collected,
                     queries,
                     batch_records,
                     batch_lengths,
@@ -10359,6 +10381,7 @@ fn run_in_pool(
                 &titles,
                 &batch_hit_lists,
                 &output_formats,
+                outputs.hits.is_some(),
                 parsed_shown,
                 &queries,
                 &batch_records,
@@ -10388,7 +10411,7 @@ fn run_in_pool(
         // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
         if let Err(error) = subject_finds.check(
             (&batch_hit_lists, &batch_records, &batch_lengths),
-            &output_formats,
+            (&output_formats, outputs.hits.is_some()),
             &queries,
             (start, ranged),
             query_scopes.as_ref(),

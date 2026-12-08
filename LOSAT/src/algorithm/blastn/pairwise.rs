@@ -582,6 +582,11 @@ impl Rows<'_> {
                     .sum()
             });
             let mut hit = hsp.clone().into_hit();
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+            // And the mismatches are the columns that the rows count neither identical nor gaps,
+            // as the tables write them (`length - nident - gaps`): a found query's letters
+            // (`found`) change both.
+            hit.mismatch += hit.num_ident as i64 - displayed_ident as i64;
             hit.num_ident = displayed_ident;
             hits.push(PairwiseHit {
                 hit,

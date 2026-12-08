@@ -4714,13 +4714,12 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         let scope = IdScope::new();
         let subject_record = believed(subject_ids);
         scope.add_record(&subject_record.ids, mark(b"MKW"), "subject");
-        // The queries, separated by a space; those after a ` / ` are a later batch's.
+        // The queries, separated by a space; those after a `/` are a later batch's (a leading `/`:
+        // a call after others of one run, which holds none of the run's first batch).
         let first = query_ids
-            .split(" / ")
-            .next()
-            .unwrap_or_default()
             .split(' ')
-            .count();
+            .position(|ids| ids == "/")
+            .unwrap_or_else(|| query_ids.split(' ').count());
         let queries: Vec<_> = query_ids
             .split(' ')
             .filter(|ids| *ids != "/")
@@ -4838,9 +4837,15 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     );
     // A query of a later batch than the run's first is refused, own or display, in a report that
     // writes finds; a find of the first batch's query stays (review R-b of #1991, FINDING 1).
+    // So is a weak find there, and any find of a call after others of one run.
     for (pair, named) in [
         (("lcl|kco1", "lcl|qa / lcl|kco1"), "lcl|kco1"),
         (("gi|91008|lcl|kcd8", "lcl|qa / lcl|kcd8"), "lcl|kcd8"),
+        (
+            ("gb|KCW91004|", "lcl|qa / gb|KCW91004.1|"),
+            "gb|KCW91004.1|",
+        ),
+        (("lcl|kco1", "/ lcl|kco1"), "lcl|kco1"),
     ] {
         assert_eq!(
             resolve(pair, vec![FoundWriter::Table(None)], blastp),
@@ -4855,6 +4860,16 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             blastp
         ),
         Ok((vec![4], Some(id("lcl|kco1")), None))
+    );
+    // Several queries of a later batch found: as in the first batch, the find names the first
+    // query read that the scope finds as the record, and `check` refuses it.
+    assert_eq!(
+        resolve(
+            ("gb|KCW91004|", "lcl|qa / gb|KCW91004.1| gb|KCW91004.2|"),
+            vec![FoundWriter::Table(None)],
+            blastp
+        ),
+        Ok((vec![4], Some(id("gb|KCW91004.1|")), None))
     );
 }
 

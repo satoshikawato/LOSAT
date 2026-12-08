@@ -3210,15 +3210,11 @@ pub(super) fn print_object(
         crate::blastinput::app::Program::Blastp
     };
     let writer = TabularWriter::new(&spec, row_program, &version, matrix);
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:915,1071-1085
-    // A Std-seg row's (`kTranslated`): TBLASTN's, whose minus-strand subject frame reads the
-    // subject's Bioseq handle (`GetFrame`), as for its look-ups (`lookups`).
-    let std_writer = TabularWriter::new(
-        &spec,
-        crate::blastinput::app::Program::Tblastn,
-        &version,
-        matrix,
-    );
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:757,915,978-980,1071-1085
+    // A Std-seg row's (`kTranslated`): the report's program decides its letters (`GetNoFetch`,
+    // BLASTN's fetches none for the identities), the row's form its minus-strand subject frame,
+    // which reads the subject's Bioseq handle (`GetFrame`), as for its look-ups (`lookups`).
+    let std_writer = TabularWriter::new(&spec, row_program, &version, matrix).translated_rows();
     let database_text: &[u8] = match inputs.database {
         Some((name, _)) => name,
         None => b"User specified sequence set (Input: )",
@@ -3539,11 +3535,11 @@ pub(super) fn print_object(
     // of a database whose constructor did not (probe O4-20, rows `aff_g4n_*`); where the
     // prefetch does not run, the first row that looks its subject up makes it (below), and a
     // table whose rows look up none writes no line (`6 qseqid evalue`). Which rows do is the
-    // field list's rule for a Dense-seg row (BLASTN's without fetches) and for a Std-seg row (a
-    // translated search's, whose counts' block also looks the subject up for its frame).
+    // field list's rule for the report's program (BLASTN's without fetches) for a Dense-seg row
+    // and for a Std-seg row (`kTranslated`, whose counts' block also looks the subject up for its
+    // frame).
     let mut looked_up = prefetched;
-    let lookups = [row_program, crate::blastinput::app::Program::Tblastn]
-        .map(|program| spec.subject_lookup(program));
+    let lookups = [false, true].map(|std_seg| spec.subject_lookup_rows(row_program, std_seg));
     if prefetched {
         sink.lookup(&mut Vec::new())?;
     }

@@ -720,6 +720,19 @@ impl TabularSpec {
     /// `num_ident` above 0): where no other field enters it, only those rows read the subject,
     /// for the letters of `nident` and the frames ([`SubjectFetch::WithIdentities`]).
     pub fn subject_fetch(&self, program: crate::blastinput::app::Program) -> SubjectFetch {
+        self.subject_fetch_rows(program, std_seg_rows(program))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:757,915,978-980
+    /// [`TabularSpec::subject_fetch`] of `program`'s report for rows that are translated
+    /// alignments (Std-segs, `kTranslated`) where `translated`, whatever the program: the report's
+    /// program decides whether the formatter fetches the identities' letters (`GetNoFetch`), the
+    /// row's form whether its frames read the subject (blast_formatter's rows of either form).
+    pub fn subject_fetch_rows(
+        &self,
+        program: crate::blastinput::app::Program,
+        translated: bool,
+    ) -> SubjectFetch {
         use crate::blastinput::app::Program;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1000
         // The organism report reads the Bioseq of each HSP that it does not skip.
@@ -727,10 +740,6 @@ impl TabularSpec {
             return SubjectFetch::Every;
         }
         let no_fetch = program == Program::Blastn;
-        let translated = matches!(
-            program,
-            Program::Blastx | Program::Tblastn | Program::Tblastx
-        );
         // The fields that enter the block on every row, and whether the block reads the subject
         // through `nident` or the frames.
         let block = self.has_any(&[
@@ -809,10 +818,20 @@ impl TabularSpec {
     /// such row builds the OID list of a database whose constructor did not (blast_formatter's
     /// tabular report, `RowPlan::looks_up_subject`).
     pub fn subject_lookup(&self, program: crate::blastinput::app::Program) -> SubjectFetch {
+        self.subject_lookup_rows(program, std_seg_rows(program))
+    }
+
+    /// [`TabularSpec::subject_lookup`] of rows that are Std-segs where `translated`, whatever
+    /// `program` ([`TabularSpec::subject_fetch_rows`]).
+    pub fn subject_lookup_rows(
+        &self,
+        program: crate::blastinput::app::Program,
+        translated: bool,
+    ) -> SubjectFetch {
         if self.has(SubjectLength) {
             SubjectFetch::Every
         } else {
-            self.subject_fetch(program)
+            self.subject_fetch_rows(program, translated)
         }
     }
 
@@ -1060,26 +1079,27 @@ impl TabularSpec {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiobj.cpp:1002-1014
     /// Whether a minus-strand subject row whose subject has an empty Bioseq handle
-    /// (`LookupFailure::empty_handle`) throws `CCoreException::eNullPtr` in `program` inside
-    /// `CAlignFormatUtil::GetFrame` (`handle.GetBioseqLength()`): in TBLASTN and TBLASTX, when no
-    /// field of the subject block (`reads_subject_bioseq`) is requested, `SetFields` enters the
-    /// alignment block (`opens_counts`) and calls `GetFrame` for `sframe` or `frames`. Plus-strand
-    /// rows compute `(start % 3) + 1` without touching the handle.
-    pub fn empty_handle_reads_minus_frame(&self, program: crate::blastinput::app::Program) -> bool {
-        use crate::blastinput::app::Program;
+    /// (`LookupFailure::empty_handle`) throws `CCoreException::eNullPtr` inside
+    /// `CAlignFormatUtil::GetFrame` (`handle.GetBioseqLength()`) where the row is `translated` (a
+    /// Std-seg, `kTranslated`: TBLASTN's and TBLASTX's rows, `translated_subject`, and any
+    /// Std-seg row that blast_formatter reads, whatever the archive's program): when no field of
+    /// the subject block (`reads_subject_bioseq`) is requested, `SetFields` enters the alignment
+    /// block (`opens_counts`) and calls `GetFrame` for `sframe` or `frames`. Plus-strand rows
+    /// compute `(start % 3) + 1` without touching the handle. The row's form decides this, the
+    /// report's program the letters (`empty_handle_reads_letters`).
+    pub fn empty_handle_reads_minus_frame(&self, translated: bool) -> bool {
         if !self.writes_rows() || self.reads_subject_bioseq() {
             return false;
         }
-        matches!(program, Program::Tblastn | Program::Tblastx)
-            && self.opens_counts(&1)
-            && self.has_any(&[SubjectFrame, Frames])
+        translated && self.opens_counts(&1) && self.has_any(&[SubjectFrame, Frames])
     }
 
     /// Whether a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`) can
     /// throw in `program` (`empty_handle_reads_letters` or, for a minus-strand subject row,
     /// `empty_handle_reads_minus_frame`).
     pub fn empty_handle_throws(&self, program: crate::blastinput::app::Program) -> bool {
-        self.empty_handle_reads_letters(program) || self.empty_handle_reads_minus_frame(program)
+        self.empty_handle_reads_letters(program)
+            || self.empty_handle_reads_minus_frame(translated_subject(program))
     }
 
     /// Whether the report looks every taxid of its subjects up in the taxonomy database, 0 too:
@@ -1103,6 +1123,23 @@ impl TabularSpec {
     fn is_csv(&self) -> bool {
         self.delimiter == b","
     }
+}
+
+/// Whether the rows of `program`'s search are translated alignments (Std-segs, `kTranslated`:
+/// BLASTX's, TBLASTN's and TBLASTX's), a search's fact for `subject_fetch_rows`.
+fn std_seg_rows(program: crate::blastinput::app::Program) -> bool {
+    use crate::blastinput::app::Program;
+    matches!(
+        program,
+        Program::Blastx | Program::Tblastn | Program::Tblastx
+    )
+}
+
+/// Whether the rows of `program`'s search are translated alignments whose subject has a frame
+/// (TBLASTN's and TBLASTX's Std-segs): a search's fact for `empty_handle_reads_minus_frame`.
+fn translated_subject(program: crate::blastinput::app::Program) -> bool {
+    use crate::blastinput::app::Program;
+    matches!(program, Program::Tblastn | Program::Tblastx)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:174-185
@@ -1170,7 +1207,9 @@ pub fn failed_lookup_stop_for(
             if spec.empty_handle_reads_letters(program) {
                 return Some(FAILED_LOOKUP_EMPTY_HANDLE_SEQ);
             }
-            if minus_subject_frame && spec.empty_handle_reads_minus_frame(program) {
+            if minus_subject_frame
+                && spec.empty_handle_reads_minus_frame(translated_subject(program))
+            {
                 return Some(FAILED_LOOKUP_EMPTY_HANDLE_FRAME);
             }
         }
@@ -2198,9 +2237,13 @@ pub fn write_field_names(
 /// The writer of a tabular report (`TabularWriter::new`).
 pub struct TabularWriter<'a> {
     spec: &'a TabularSpec,
-    /// The program of the report, used for program-specific empty-handle stops
-    /// (`empty_handle_stop`).
+    /// The program of the report, whose rules decide where an empty Bioseq handle's row reads
+    /// letters (`empty_handle_stop`, `empty_handle_reads_letters`).
     program: crate::blastinput::app::Program,
+    /// Whether the rows are translated alignments (Std-segs), whose minus-strand subject frame
+    /// reads the handle (`empty_handle_stop`, `empty_handle_reads_minus_frame`): the search's
+    /// (`translated_subject`) or, for blast_formatter's Std-seg rows, `translated_rows`.
+    translated: bool,
     /// The `# BLASTN 2.17.0+` line's program and version.
     program_version: &'a str,
     /// The matrix that scores the rows' pairs of letters for the positives, where the report
@@ -2231,8 +2274,21 @@ impl<'a> TabularWriter<'a> {
         Self {
             spec,
             program,
+            translated: translated_subject(program),
             program_version,
             matrix: matrix.filter(|_| spec.has_any(&[Positives, PercentPositives])),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:757,915,978-980,1071-1085
+    /// The same report's writer for rows that are translated alignments (Std-segs, `kTranslated`)
+    /// whatever its program: blast_formatter's Std-seg rows, whose letters follow the report's
+    /// program (`GetNoFetch`, `empty_handle_reads_letters`) and whose minus-strand subject frame
+    /// the row's form (`GetFrame`, `empty_handle_reads_minus_frame`).
+    pub fn translated_rows(self) -> Self {
+        Self {
+            translated: true,
+            ..self
         }
     }
 
@@ -2452,7 +2508,7 @@ impl<'a> TabularWriter<'a> {
     fn empty_handle_stop(&self, minus_subject_frame: bool) -> Option<&'static str> {
         if self.spec.empty_handle_reads_letters(self.program) {
             Some(FAILED_LOOKUP_EMPTY_HANDLE_SEQ)
-        } else if minus_subject_frame && self.spec.empty_handle_reads_minus_frame(self.program) {
+        } else if minus_subject_frame && self.spec.empty_handle_reads_minus_frame(self.translated) {
             Some(FAILED_LOOKUP_EMPTY_HANDLE_FRAME)
         } else {
             None

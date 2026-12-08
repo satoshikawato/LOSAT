@@ -1911,11 +1911,14 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     // translated-subject minus-strand HSPs only; plus-strand HSPs do not stop.
     for fields in ["qseqid qstart sframe", "qseqid length frames"] {
         let s = spec(fields);
-        assert!(s.empty_handle_reads_minus_frame(Program::Tblastn));
-        assert!(s.empty_handle_reads_minus_frame(Program::Tblastx));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastp));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastn));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastx));
+        assert!(s.empty_handle_reads_minus_frame(true));
+        assert!(!s.empty_handle_reads_minus_frame(false));
+        for program in [Program::Blastp, Program::Blastn, Program::Blastx] {
+            assert!(
+                failed_lookup_stop_for(Some(&s), empty, false, program, true).is_none(),
+                "{fields} {program:?}"
+            );
+        }
         for program in [Program::Tblastn, Program::Tblastx] {
             assert!(
                 failed_lookup_stop_for(Some(&s), empty, true, program, false).is_none(),
@@ -1986,6 +1989,34 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     let stop = write_row(&mut buf, &hsp).unwrap();
     assert_eq!(buf, first_row);
     assert!(stop.reason.contains("null pointer exception"), "{stop:?}");
+    // blast_formatter's Std-seg rows of a BLASTN report (`translated_rows`): the letters follow
+    // BLASTN (`mismatch` fetches none, tabular.cpp:978-980), the minus-strand frame the row's
+    // form (tabular.cpp:1071-1085).
+    let mismatch_spec = spec("qseqid mismatch");
+    let std_rows = [&mismatch_spec, &frame_spec]
+        .map(|s| TabularWriter::new(s, Program::Blastn, "BLASTN 2.17.0+", None).translated_rows());
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    assert!(std_rows[0]
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\n");
+    let stop = std_rows[1]
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .unwrap();
+    assert!(stop.reason.contains("null pointer exception"), "{stop:?}");
+    assert_eq!(
+        mismatch_spec.subject_fetch_rows(Program::Blastn, true),
+        SubjectFetch::Never
+    );
+    assert_eq!(
+        mismatch_spec.subject_fetch_rows(Program::Blastp, true),
+        mismatch_spec.subject_fetch(Program::Tblastn)
+    );
+    assert_eq!(
+        frame_spec.subject_fetch_rows(Program::Blastn, true),
+        frame_spec.subject_fetch(Program::Tblastn)
+    );
     // Standalone `sframe`/`frames` never open the alignment block.
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastx));
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastn));

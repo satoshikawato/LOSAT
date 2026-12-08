@@ -28,11 +28,12 @@
 //! options open what their options ask for, as traced (`blastdbcmd`: its mode and its `-outfmt`,
 //! read by its own reader `blastdbcmd::OutputReads`; `blastdb_aliastool`: its id lists;
 //! `blastdbcheck`: the sequences and the lookups of their ids; `blast_formatter`: the sequences
-//! for the formats that show them, `blast_formatter::reads_subject_sequences`, and what the
-//! archive's options ask, `blast_formatter::ArchiveDatabases`); any other tool may open every
-//! file. A run that opens no database (`blastdbcmd`'s discovery options, a blast_formatter
-//! `-outfmt` that the formatter refuses first) counts none of its files. A name that the run
-//! cannot open is not a file it reads, so it is not refused (it is the run's log).
+//! for every report that shows them (all but `-outfmt` 8, 9, 11 and 12, and 13 and 14 on the
+//! standard output, `blast_formatter::reads_subject_sequences`), and what the archive's options
+//! ask, `blast_formatter::ArchiveDatabases`); any other tool may open every file. A run that opens
+//! no database (`blastdbcmd`'s discovery options, a blast_formatter `-outfmt` that the formatter
+//! refuses first) counts none of its files. A name that the run cannot open is not a file it
+//! reads, so it is not refused (it is the run's log).
 //!
 //! The taxonomy files are looked for along the search path, the working directory first: NCBI's
 //! taxonomy name database (`taxdb.bti`, then the `taxdb.btd` beside the one found) by every run
@@ -117,10 +118,38 @@ enum Reader {
     AliasTool,
     /// `blastdbcheck`.
     BlastDbCheck,
-    /// `blast_formatter`.
-    BlastFormatter,
+    /// `blast_formatter`, with what its report reads ([`FormatterReport`]).
+    BlastFormatter(FormatterReport),
     /// Any other tool that is not a search: every file of the database.
     Tool,
+}
+
+/// Whether blast_formatter's report reads the subjects of the archive's database
+/// (`blast_formatter::reads_subject_sequences` of its `-outfmt`, with its `-out`): the answers for
+/// an `-out` that names a file and for the standard output (its default), and which one the run
+/// has, as its last `-outfmt` and `-out` say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FormatterReport {
+    to_file: bool,
+    to_stdout: bool,
+    out_names_a_file: bool,
+}
+
+impl FormatterReport {
+    /// The pairwise report (`-outfmt 0`, the default), which reads the subjects.
+    const PAIRWISE: Self = Self {
+        to_file: true,
+        to_stdout: true,
+        out_names_a_file: false,
+    };
+
+    fn reads_subjects(self) -> bool {
+        if self.out_names_a_file {
+            self.to_file
+        } else {
+            self.to_stdout
+        }
+    }
 }
 
 /// The id kinds that the sequences of a volume hold, read from its headers
@@ -391,7 +420,8 @@ pub(crate) struct DbUse {
     /// sequences in OID order (their definition lines), `blastdbcmd` and `blastdbcheck`; not
     /// `deltablast`'s domain database, makeblastdb's copy, `blastdb_aliastool` nor a
     /// `blast_formatter` report that does not read the subjects' definition lines (the formats 8,
-    /// 9, 11 and 12, `blast_formatter::reads_subject_sequences`).
+    /// 9, 11 and 12, and 13 and 14 on the standard output,
+    /// `blast_formatter::reads_subject_sequences`).
     taxonomy: bool,
     /// The run looks NCBI's taxonomy name database up even without a database: a report of the
     /// search looks every taxid of its subjects up, those of `-subject` too (the plural names and
@@ -515,7 +545,7 @@ impl DbUse {
                 ..Self::SEARCH
             },
             "blast_formatter" => Self {
-                reader: Reader::BlastFormatter,
+                reader: Reader::BlastFormatter(FormatterReport::PAIRWISE),
                 ..Self::SEARCH
             },
             "blastdbcmd" => Self {
@@ -574,25 +604,33 @@ impl DbUse {
                 }
                 _ => {}
             },
-            Reader::BlastFormatter => {
-                if name == "outfmt" {
-                    let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
-                    let shows = crate::blast_formatter::reads_subject_sequences(outfmt);
-                    let lookups = if shows {
-                        IdLookups::Held
-                    } else {
-                        IdLookups::None
-                    };
-                    self.opens = crate::blast_formatter::formats_before_database(outfmt);
-                    self.headers = shows;
-                    self.letters = shows;
-                    // The reports that read the subjects' definition lines look their names up
-                    // in the taxonomy name database (line WQA D35, the native open trace).
-                    self.taxonomy = shows;
-                    self.string_index = lookups;
-                    self.gi_index = lookups;
-                    self.trace_index = lookups;
+            Reader::BlastFormatter(report) => {
+                match name {
+                    "outfmt" => {
+                        let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
+                        let reads = crate::blast_formatter::reads_subject_sequences;
+                        report.to_file = reads(outfmt, true);
+                        report.to_stdout = reads(outfmt, false);
+                        self.opens = crate::blast_formatter::formats_before_database(outfmt);
+                    }
+                    // `-out -` is the standard output, as NCBI's `xinclude_check` reads it.
+                    "out" => report.out_names_a_file = value.is_some_and(|out| out != "-"),
+                    _ => return,
                 }
+                let shows = report.reads_subjects();
+                let lookups = if shows {
+                    IdLookups::Held
+                } else {
+                    IdLookups::None
+                };
+                self.headers = shows;
+                self.letters = shows;
+                // The reports that read the subjects' definition lines look their names up in the
+                // taxonomy name database (line WQA D35, the native open trace).
+                self.taxonomy = shows;
+                self.string_index = lookups;
+                self.gi_index = lookups;
+                self.trace_index = lookups;
             }
             Reader::Search | Reader::Tool => self.note_search_option(name, value),
         }

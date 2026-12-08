@@ -1153,11 +1153,18 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
         }
         assert_eq!(outs[0], outs[1], "{label}");
     };
+    // Every report of a database object but 8, 9, 11 and 12 (WQA DECISIONS 186).
     for (archive, fmt, refuses) in [
         ("db.asn", "0", true),
+        ("db.asn", "5", true),
         ("db.asn", "6", true),
         ("db.asn", "7", true),
         ("db.asn", "6 std sscinames", true),
+        ("db.asn", "13", true),
+        ("db.asn", "14", true),
+        ("db.asn", "15", true),
+        ("db.asn", "16", true),
+        ("db.asn", "18", true),
         ("db.asn", "8", false),
         ("db.asn", "11", false),
         ("db.asn", "12", false),
@@ -1166,7 +1173,11 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
         ("sub.asn", "6", false),
         ("sub.asn", "11", false),
     ] {
-        let args = ["blast_formatter", "-archive", archive, "-outfmt", fmt];
+        let mut args = vec!["blast_formatter", "-archive", archive, "-outfmt", fmt];
+        // JSON and XML2 (13, 14) write their reports beside the `-out` file.
+        if matches!(fmt, "13" | "14") {
+            args.extend(["-out", "multi"]);
+        }
         let label = format!("blast_formatter {archive} outfmt {fmt}");
         if refuses {
             refused(&args, &label);

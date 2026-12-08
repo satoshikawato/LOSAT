@@ -2,13 +2,15 @@
   in LOSAT Web, before the file is made: `taxdb.bti` (and the `taxdb.btd` beside the one found) for
   every search of a database (also one named in an imported search strategy), for a `-subject`
   search with `sscinames`-like fields or `-outfmt 18`, for `blast_formatter` writing a report of a
-  database search (not `-outfmt 8`, `9`, `11` or `12`), and for `dustmasker`, `segmasker`,
-  `windowmasker`, `makembindex`, `blastdbcmd` and `blastdbcheck` with a database;
-  `taxonomy4blast.sqlite3` with `-taxids` or `-taxidlist`. `deltablast -subject` still runs with
-  them unless its format asks for the names of every taxid: its domain database (`-rpsdb`) is not
-  looked up there. The run looks for these names in its
-  working directory first, so it used to find its own empty log there instead of your taxonomy
-  files and lost the names. LOSAT Web now refuses the same names, also where it let them run before
-  (`-subject -outfmt 18`; `-db` with `-outfmt 5`, `8`, `11` or `"6 qseqid pident"`, or with no
-  taxonomy file on the search path); `-subject` with other formats still runs with them, as on the
-  command line.
+  database search (not `-outfmt 8`, `9`, `11` or `12`, nor `13` or `14` without a file `-out`), and
+  for `dustmasker`, `segmasker`, `windowmasker`, `makembindex`, `blastdbcmd` and `blastdbcheck` with
+  a database; `taxonomy4blast.sqlite3` with `-taxids` or `-taxidlist`. `deltablast -subject` still
+  runs with them unless its format asks for the names of every taxid: its domain database (`-rpsdb`)
+  is not looked up there. The run looks for these names in its working directory first, so it used
+  to find its own empty log there instead of your taxonomy files and lost the names. LOSAT Web now
+  refuses the same names, also where it let them run before (`-subject -outfmt 18`; `-db` with
+  `-outfmt 5`, `8`, `11` or `"6 qseqid pident"`, or with no taxonomy file on the search path);
+  `-subject` with other formats still runs with them, as on the command line. `blast_formatter` with
+  `-outfmt 5` or `13` to `18` (`13` and `14` with a file `-out`) also refuses a `-logfile` named
+  like a header or sequence file of the archive's database (`.phr`, `.psq`, `.nhr`, `.nsq`), which
+  these reports read as the other reports do.

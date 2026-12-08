@@ -1319,10 +1319,25 @@ fn each_tool_reads_what_its_options_ask_for() {
         &[&ids[..], &columns].concat(),
     );
 
-    // blast_formatter: the sequences and their lookups for the formats that show them, and what
-    // the archive's options ask (a taxid list, the filtering algorithm's descriptions).
+    // blast_formatter: the sequences and their lookups for the formats that show them (every
+    // report but 8, 9, 11 and 12, JSON and XML2 only to a file; WQA DECISIONS 186), and what the
+    // archive's options ask (a taxid list, the filtering algorithm's descriptions).
     let sequences = [&ids[..], &["v.nhr", "v.nsq"]].concat();
-    for outfmt in ["0", "4", "6", "7 qseqid", "10", "20"] {
+    for outfmt in [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7 qseqid",
+        "10",
+        "13 -out x",
+        "14 -out x",
+        "15",
+        "16",
+        "17",
+        "18",
+        "20",
+    ] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1331,7 +1346,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             &columns,
         );
     }
-    for outfmt in ["5", "8", "11", "12", "15"] {
+    for outfmt in ["8", "9", "11", "12", "13", "14 -out -"] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1340,6 +1355,14 @@ fn each_tool_reads_what_its_options_ask_for() {
             &sequences,
         );
     }
+    // `-out` before `-outfmt` counts as after it.
+    check(
+        "blast_formatter",
+        "-out x -outfmt 14",
+        "v",
+        &sequences,
+        &columns,
+    );
     // A format of another program (`-outfmt 19`, igblastn's AIRR format) ends the run before the
     // database opens (`formats_before_database`).
     check(

@@ -9,7 +9,7 @@
 
 use crate::blastinput::app::{
     formatting_handler_check_with, options_error, output_format, parse_formatting_string,
-    FormatChoice,
+    xinclude_check, FormatChoice,
 };
 use crate::blastinput::report_counts::{
     kept_hitlist_counts, report_counts_from, FormattingArgs, ReportCounts,
@@ -100,27 +100,32 @@ pub(crate) fn extract_formatting(
     })
 }
 
-/// Whether a run of the `-outfmt` value `outfmt` reads the definition lines and the letters of
-/// the database's subjects (no NCBI counterpart: line WQA D26, the files of `-logfile` that the
-/// run reads, `seqdb::DbUse`; traced): the pairwise reports (0-4) and the tabular ones (6, 7,
-/// 10, 20) do; the Seq-align reports (8, 9, 12), the archive (11) and the formats LOSAT refuses
-/// open the database without them, and a value that reads as no format
-/// (`parse_formatting_string`) ends the run before.
-pub(crate) fn reads_subject_sequences(outfmt: &[u8]) -> bool {
+/// Whether a run of the `-outfmt` value `outfmt`, with an `-out` that names a file
+/// (`out_names_a_file`) or the standard output (`-`, its default), reads the definition lines and
+/// the letters of the database's subjects (no NCBI counterpart: line WQA D26 and D35, WQA
+/// DECISIONS 186, the files of `-logfile` that the run reads, `seqdb::DbUse`; traced): every
+/// report that shows the subjects does (0-7, 10, 13-18 and 20); the Seq-align reports (8, 9, 12)
+/// and the archive (11) open the database without them, and so does JSON or XML2 (13, 14) on the
+/// standard output, which ends with NCBI's error after the database opens (`xinclude_check`);
+/// the formats of other programs (19, 21) end the run before it opens the database
+/// (`formats_before_database`), and so does a value that reads as no format
+/// (`parse_formatting_string`). Two reads depend on the archive's program, which the options do
+/// not show, so they count for every archive: the organism report (18) of a protein search reads
+/// the subjects' definition lines without their letters, and SAM (17) of a search that is not
+/// blastn ends the run before it opens the database ([`sam_check`]).
+pub(crate) fn reads_subject_sequences(outfmt: &[u8], out_names_a_file: bool) -> bool {
     use output_format::{
-        COMMA_SEPARATED_VALUES, COMMA_SEPARATED_VALUES_WITH_HEADER,
-        FLAT_QUERY_ANCHORED_NO_IDENTITIES, PAIRWISE, TABULAR, TABULAR_WITH_COMMENTS,
+        ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, COMMA_SEPARATED_VALUES_WITH_HEADER, JSON_SEQALIGN,
+        PAIRWISE, TAX_FORMAT,
     };
     parse_formatting_string(outfmt).is_ok_and(|choice| {
         matches!(
             choice.number,
-            PAIRWISE
-                ..=FLAT_QUERY_ANCHORED_NO_IDENTITIES
-                    | TABULAR
-                    | TABULAR_WITH_COMMENTS
-                    | COMMA_SEPARATED_VALUES
-                    | COMMA_SEPARATED_VALUES_WITH_HEADER
-        )
+            PAIRWISE..=TAX_FORMAT | COMMA_SEPARATED_VALUES_WITH_HEADER
+        ) && !matches!(
+            choice.number,
+            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
+        ) && (out_names_a_file || xinclude_check(&choice).is_ok())
     })
 }
 

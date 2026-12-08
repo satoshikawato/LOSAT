@@ -102,7 +102,8 @@ fn guess_format(bytes: &[u8]) -> PssmFileFormat {
     match guessed.format {
         Format::TextAsn | Format::BinaryAsn if guessed.fasta_undecided => PssmFileFormat::Refused {
             what: UNDECIDED_GUESS,
-            detail: "TestFormatFasta searches for '|' past a buffer of 10 bytes or fewer",
+            detail:
+                "NCBI's test for a FASTA file searches for '|' past a buffer of 10 bytes or fewer",
         },
         Format::TextAsn => PssmFileFormat::TextAsn {
             start: guessed.stream_pos,

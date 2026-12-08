@@ -124,6 +124,48 @@ impl BlastpApp {
         }
     }
 
+    /// The cut by which each format of `numbers` (a call's `-outfmt` numbers in the order of its
+    /// searches' formats) is searched with others: formats of one value share one search
+    /// (`api::run::search_groups`, the Web adapter's `search_groups`, the engine's check in
+    /// `resolve_for_formats`). It is the format's `list_cut`, except that the archive (outfmt 11)
+    /// joins the formats that cut a copy of the lists after the round's PSSM where one of them
+    /// comes before it and `joins` says so of the first of them (`BlastpArgs::archive_joins`,
+    /// LOSAT_X_PSIARCH; asked once, and only there): such a search keeps the lists before the cut
+    /// for the archive (`report_prep::report_values`). The first of them is the search's first
+    /// format, which decides its reads of the subjects and its warnings, so an archive that comes
+    /// first keeps its own search; and the archive does not join where the organism report
+    /// (outfmt 18) is asked, whose search keeps the lists as the archive's does (the two stay one
+    /// search, which keeps no copy). `joins` false gives each format's `list_cut`.
+    pub fn search_cuts(self, numbers: &[i32], joins: impl FnOnce(i32) -> bool) -> Vec<ListCut> {
+        use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TAX_FORMAT};
+        let organism_report = numbers.contains(&TAX_FORMAT);
+        let mut joins = Some(joins);
+        let mut joined: Option<bool> = None;
+        let mut first_after_pssm: Option<i32> = None;
+        numbers
+            .iter()
+            .map(|&number| {
+                let cut = self.list_cut(number);
+                if cut == ListCut::AfterPssm {
+                    first_after_pssm.get_or_insert(number);
+                }
+                match (cut, first_after_pssm) {
+                    (ListCut::Uncut, Some(first))
+                        if number == ARCHIVE_FORMAT && !organism_report =>
+                    {
+                        let joined = *joined
+                            .get_or_insert_with(|| joins.take().is_some_and(|joins| joins(first)));
+                        match joined {
+                            true => ListCut::AfterPssm,
+                            false => ListCut::Uncut,
+                        }
+                    }
+                    (cut, _) => cut,
+                }
+            })
+            .collect()
+    }
+
     /// The name in LOSAT's rejections ("... is not supported by LOSAT's PSIBLAST").
     pub fn name(self) -> &'static str {
         match self {
@@ -1013,6 +1055,57 @@ impl ResolvedBlastpArgs {
 }
 
 impl BlastpArgs {
+    // No NCBI counterpart: NCBI's psiblast writes one format per run; LOSAT's library writes
+    // several from one call (`api::run`).
+    /// Whether the archive (outfmt 11) joins the search whose first format is `first`, one that
+    /// cuts a copy of the lists after the round's PSSM (`BlastpApp::search_cuts`, which asks this
+    /// only where the archive follows such a format): the one owner of the rule under which that
+    /// search writes the bytes of the archive's own search (LOSAT_X_PSIARCH; psiblast only).
+    /// The search's first format decides the reads of its subjects and the formatting handler's
+    /// lines, so the archive joins where neither can change what it writes:
+    /// - one round (`-num_iterations 1`) that writes no PSSM file (`writes_files`: `-out_pssm` or
+    ///   `-out_ascii_pssm` writes one at one round only with `-save_pssm_after_last_round`, or
+    ///   with `-in_pssm` or `-in_msa`, whose PSSM is written before the round) and no
+    ///   `-phi_pattern`: the PSSM of a next round or of a file is made of the reads of the
+    ///   database's subjects that the first format's prefetch and reports leave (the holders of a
+    ///   Seq-align id, the taxonomy texts of the PSSM's loads), as NCBI's own runs of each format
+    ///   make them, so the rounds after the first can differ from the archive's own run; a
+    ///   PHI-BLAST round is written of the lists that the first format reads;
+    /// - not `-subject` with `-in_pssm` or `-in_msa`: the archive of a PSSM search without a
+    ///   database is an error, which in the joined search would stop the other formats;
+    /// - a first format above 4, where `-num_descriptions`, `-line_length`, `-sorthits` or
+    ///   `-sorthsps` is given: the handler's warnings of those options for formats 0 to 4 are not
+    ///   the archive's.
+    ///
+    /// Records the side taken while the switch is on (`x_reach!`).
+    pub fn archive_joins(&self, first: i32) -> bool {
+        if self.app != BlastpApp::Psiblast || !crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
+            return false;
+        }
+        let joins = self.archive_join_rule(first);
+        crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", joins);
+        joins
+    }
+
+    /// The rule of `archive_joins` for a psiblast search whose first format is `first`.
+    fn archive_join_rule(&self, first: i32) -> bool {
+        use crate::blastinput::app::output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES;
+        let one_round = self.psiblast_pssm.as_ref().is_some_and(|pssm| {
+            pssm.rounds.is_none()
+                && !pssm.writes_files()
+                && pssm.phi_pattern.is_none()
+                && pssm.phi_pattern_bytes.is_none()
+                && !(self.subject.is_some() && (pssm.in_pssm.is_some() || pssm.in_msa.is_some()))
+        });
+        let formatting = &self.formatting;
+        let handler_lines = first > FLAT_QUERY_ANCHORED_NO_IDENTITIES
+            || (self.num_descriptions.is_none()
+                && formatting.line_length.is_none()
+                && formatting.sort_hits.is_none()
+                && formatting.sort_hsps.is_none());
+        one_round && handler_lines
+    }
+
     /// `-culling_limit`, 0 (no culling) when it is not given. The BLAST archive records
     /// whether it was given (`culling_limit`).
     pub fn culling_limit_value(&self) -> i32 {

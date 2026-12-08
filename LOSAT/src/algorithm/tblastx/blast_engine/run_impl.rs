@@ -2766,6 +2766,7 @@ fn write_tblastx_outputs(
                             Some(database) => database.reported.sources.clone(),
                             None => Vec::new(),
                         },
+                        subject_oids: None,
                         sum_stats: args.sum_stats(),
                     };
                     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:166-168

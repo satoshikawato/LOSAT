@@ -1237,17 +1237,21 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
         // (cited at this function)
         // A row that `x_PrepareRowData` cannot translate (`aln_vec::UnknownGeneticCode`) throws
         // inside the `try` of the group, after its heading and before any line of it: NCBI
-        // writes nothing more of the group.
+        // writes nothing more of the group. So does an insertion of the anchored view whose
+        // letters end in part of a codon (`do_fills`, a row past the end of a record shorter now
+        // than the archive's), read in `x_DisplayRowData`, which writes each block of lines once
+        // it is whole: the blocks before it stay (`display_rows`).
+        let thrown = |error: &io::Error| {
+            aln_vec::UnknownGeneticCode::is(error) || aln_vec::TranslateNaToAa::is(error)
+        };
         let rows = match prepare_rows(&map, line_length, query_frame, sequences) {
-            Err(error)
-                if aln_vec::UnknownGeneticCode::is(&error)
-                    || aln_vec::TranslateNaToAa::is(&error) =>
-            {
-                continue
-            }
+            Err(error) if thrown(&error) => continue,
             rows => rows?,
         };
-        display_rows(writer, &map, view, line_length, rows, sequences, decoration)?;
+        match display_rows(writer, &map, view, line_length, rows, sequences, decoration) {
+            Err(error) if thrown(&error) => continue,
+            done => done?,
+        }
     }
     Ok(())
 }

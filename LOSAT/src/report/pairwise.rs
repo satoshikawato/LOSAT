@@ -449,6 +449,8 @@ pub(crate) enum PairwiseEdge {
     /// TBLASTN `-in_pssm -window_size 0`, positive frame, `rem in {1, 2}`, `-db` or (`-subject`
     /// with `k == 1`): `CAlnVec::TranslateNAToAA` throws inside outfmt 0's per-HSP `try` block,
     /// writing `alignment skipped` with `subject_skipped_id` without emitting the heading yet.
+    /// `blast_formatter` marks so too an HSP whose translated row ends in part of a codon (a row
+    /// past the end of a record shorter now than the archive's).
     NullbSkipTranslate,
     /// TBLASTN `-in_pssm -window_size 0` `-db`, negative frame, every subject residue in the
     /// trailing `Sub` segment (`NullbReport::subject_row_empty`): `GetSeqRange` on row 1 throws
@@ -505,7 +507,7 @@ impl PairwiseHit {
     /// (`PairwiseEdge::QueryLeftOfRecord` for BLASTN class N, or `PairwiseEdge::NullbSkipTranslate`
     /// / `PairwiseEdge::NullbEmptySubjectRow` for TBLASTN `-in_pssm -window_size 0`).
     #[inline]
-    fn skips_pairwise_hsp(&self) -> bool {
+    pub(crate) fn skips_pairwise_hsp(&self) -> bool {
         matches!(
             self.edge,
             PairwiseEdge::QueryLeftOfRecord
@@ -6506,6 +6508,10 @@ pub struct TblastxPairwiseReport {
     /// The sources of the others' Bioseqs by subject index, as BLASTN's
     /// (`BlastnPairwiseReport::subject_sources`).
     pub subject_sources: Vec<super::defline::SourceTaxname>,
+    /// The OIDs of a database's listed subjects by subject index, as BLASTN's
+    /// (`BlastnPairwiseReport::subject_oids`): `blast_formatter`'s, whose rows can skip an HSP
+    /// (`PairwiseEdge::NullbSkipTranslate`); `None` for the search, which skips none.
+    pub subject_oids: Option<Arc<[u32]>>,
     /// Whether the search linked its HSPs with sum statistics (`-sum_stats`, true by default):
     /// the description table then has its `N` column (`TblastxSections::head`).
     pub sum_stats: bool,
@@ -6544,7 +6550,11 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 // (blast_seqalign.cpp:1180-1183); without it the display's `sum_n` is -1, which prints no
 // count. The counts are those of the displayed rows (`x_FillIdentityInfo`), which the
 // caller puts in the record; a TBLASTX HSP has no gaps.
-fn write_tblastx_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Result<()> {
+fn write_tblastx_hsp_info<W: Write>(
+    writer: &mut W,
+    hit: &PairwiseHit,
+    query_length: usize,
+) -> io::Result<()> {
     let h = &hit.hit;
     let bits = format_bitscore_ncbi(h.bit_score);
     let evalue = format_evalue_ncbi(h.e_value);
@@ -6571,13 +6581,48 @@ fn write_tblastx_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Re
             frame.to_string()
         }
     };
-    writeln!(
-        writer,
-        " Frame = {}/{}",
-        frame(hit.query_frame.unwrap_or(1)),
-        frame(hit.subject_frame.unwrap_or(1))
-    )?;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332
+    // Both frames when neither is 0, else the one that is not 0 (a row past the end of its
+    // record, `shown_frame`), and no line without one.
+    match (
+        shown_frame(
+            hit.query_frame.unwrap_or(1),
+            h.q_start,
+            h.q_end,
+            Some(query_length),
+        ),
+        shown_frame(
+            hit.subject_frame.unwrap_or(1),
+            h.s_start,
+            h.s_end,
+            hit.subject_length,
+        ),
+    ) {
+        (0, 0) => {}
+        (shown, 0) | (0, shown) => writeln!(writer, " Frame = {}", frame(shown))?,
+        (query, subject) => writeln!(writer, " Frame = {}/{}", frame(query), frame(subject))?,
+    }
     writeln!(writer)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-423
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1273-1279
+/// The frame that the report shows of a translated row in the hit's frame `frame` from `start` to
+/// `end` (the record's nucleotides) of a record of `length` nucleotides (`None`: not known): the
+/// hit's frame, except on a minus row whose high end passes the record's end (an archive read
+/// with a record shorter than the one searched, `blast_formatter`), where `s_GetFrame`'s
+/// truncating `%` of a negative distance gives -1, 0 or +1 (`tabular_seqalign::frame`); the
+/// hit keeps the frame of whole residues from the end, with which the writers rebuild the row.
+fn shown_frame(frame: i8, start: usize, end: usize, length: Option<usize>) -> i8 {
+    let high = start.max(end);
+    match length {
+        Some(length) if frame < 0 && high > length => super::tabular_seqalign::frame(
+            high as i64 - 1,
+            super::serial::seqalign::Strand::Minus,
+            length as i64,
+        ) as i8,
+        _ => frame,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1598-1626
@@ -7007,7 +7052,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // group are its hits (`x_pairwise_par::write` groups them by `Hit::q_idx`).
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
             let query_length = self.queries[hit.hit.q_idx as usize].query_length;
-            write_tblastx_hsp_info(writer, hit)?;
+            write_tblastx_hsp_info(writer, hit, query_length)?;
             let masks = self.row_masks.of(hsp_index);
             write_tblastx_alignment(writer, hit, masks, query_length, config)?;
             writeln!(writer)
@@ -7029,7 +7074,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             false,
             config.html.as_ref(),
             parsed,
-            None,
+            self.report.subject_oids.as_deref(),
             |subject| {
                 group_heading(
                     group,
@@ -7653,12 +7698,24 @@ fn write_tblastn_hsp_info<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
     // The frames come from the alignment's rows: an HSP with empty rows (BLASTX's ungapped HSPs
-    // of length 0 with `-db`, `PairwiseHit::rows_empty`) has none, and no `Frame` line.
-    if let Some(frame) = hit
-        .query_frame
-        .or(hit.subject_frame)
-        .filter(|_| !hit.rows_empty())
-    {
+    // of length 0 with `-db`, `PairwiseHit::rows_empty`) has none, and no `Frame` line; nor has a
+    // row whose shown frame is 0 (past the end of its record, `shown_frame`).
+    let shown = match (hit.query_frame, hit.subject_frame) {
+        (Some(frame), _) => Some(shown_frame(
+            frame,
+            hit.hit.q_start,
+            hit.hit.q_end,
+            Some(hit.hit.query_length),
+        )),
+        (None, Some(frame)) => Some(shown_frame(
+            frame,
+            hit.hit.s_start,
+            hit.hit.s_end,
+            hit.subject_length,
+        )),
+        (None, None) => None,
+    };
+    if let Some(frame) = shown.filter(|&frame| frame != 0 && !hit.rows_empty()) {
         if frame > 0 {
             writeln!(writer, " Frame = +{frame}")?;
         } else {

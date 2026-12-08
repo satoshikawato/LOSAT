@@ -62,7 +62,7 @@ use crate::report::pairwise::{
     PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView,
     TblastxPairwiseQuery, TblastxPairwiseReport,
 };
-use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
+use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
@@ -658,6 +658,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
         epilog: false,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
         sum_stats: values.sum_statistics,
     });
     let tblastx_queries: Vec<TblastxPairwiseQuery> = if tblastx_report.is_some() {
@@ -1519,6 +1520,9 @@ pub(super) fn print_object(
         // `blastn_report` solely for the BLASTN epilog and read `q_run_parsed`/`q_subject_sources`).
         let swap_blastn = !matches!(rows, Some(Translated::Blastx | Translated::Tblastn));
         if let Some(report) = blastn_report.as_mut().filter(|_| swap_blastn) {
+            report.subject_oids = subject_oids.clone();
+        }
+        if let Some(report) = tblastx_report.as_mut() {
             report.subject_oids = subject_oids.clone();
         }
         swap_run_values(
@@ -2852,8 +2856,14 @@ fn validate_object_hits<'r>(
                         (row, lookups.entry(queries, row)),
                     )
                     .map_err(unread_letters)?;
+                // The rows are read in order up to the one that throws (`read_aln_row`).
                 for row in [0usize, 1] {
-                    read_aln_row(&core.aln, row, &row_letters).map_err(read_stop)?;
+                    if read_aln_row(&core.aln, row, &row_letters)
+                        .map_err(read_stop)?
+                        .is_none()
+                    {
+                        break;
+                    }
                 }
             }
             if core.length == 0 {
@@ -4365,16 +4375,25 @@ struct HspCore<'s> {
     frames: [Option<i8>; 2],
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
 /// Decodes one row of `aln` as `CAlnVec::GetWholeAlnSeqString` (a translated row in the
 /// archive's genetic codes, `RowLetters::codes`), refusing a row whose letters do not read.
+/// `None` for a translated row whose letters end in part of a codon (`TranslateNaToAa`: a row
+/// past the end of a record shorter now than the archive's): NCBI's `TranslateNAToAA` throws in
+/// the HSP's `try`, and outfmt 0 skips the HSP (`PairwiseEdge::NullbSkipTranslate`), outfmt 1 to
+/// 4 the HSP's group (`query_anchored::write_section`).
 fn read_aln_row(
     aln: &AlnMap<'_>,
     row: usize,
     letters: &RowLetters<'_>,
-) -> std::result::Result<Vec<u8>, ReadStop> {
-    aln.whole_aln_seq_string(row, 0, letters)
-        .map(|string| string.buffer)
-        .map_err(|_| ReadStop::Unsupported("an alignment row whose letters do not read"))
+) -> std::result::Result<Option<Vec<u8>>, ReadStop> {
+    match aln.whole_aln_seq_string(row, 0, letters) {
+        Ok(string) => Ok(Some(string.buffer)),
+        Err(error) if TranslateNaToAa::is(&error) => Ok(None),
+        Err(_) => Err(ReadStop::Unsupported(
+            "an alignment row whose letters do not read",
+        )),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
@@ -4486,21 +4505,29 @@ fn hsp_core<'s>(
                     rows[row] = (first, last);
                     continue;
                 }
-                if last > lengths[row] {
-                    return Err(ReadStop::Unsupported(
-                        "a translated row past the end of its sequence",
-                    ));
-                }
                 let start = if ds.strands[row] == Strand::Minus {
                     (last, first)
                 } else {
                     (first, last)
                 };
+                // A row can pass the end of its record when the archive's record is longer than
+                // the one read now (a rebuilt `-db`): NCBI shows its letters up to the end and
+                // gaps after it. The frame kept for a minus row is the one whose residues are
+                // whole from the record's end (`(length - last).rem_euclid(3)`), with which the
+                // writers rebuild the row (`seqalign::translated_row_segments`); `GetFrame`'s
+                // truncating `%` gives the same frame for a row inside its record, and the frame
+                // the report shows of a row past the end (`report::pairwise::shown_frame`): 0 or
+                // +1 there, the kept frame plus 3.
                 let frame = crate::report::tabular_seqalign::frame(
                     start.0 as i64 - 1,
                     ds.strands[row],
                     lengths[row] as i64,
                 );
+                let frame = if ds.strands[row] == Strand::Minus && frame >= 0 {
+                    frame - 3
+                } else {
+                    frame
+                };
                 frames[row] = Some(frame as i8);
                 rows[row] = start;
             }
@@ -5178,6 +5205,22 @@ fn pairwise_hit(
         context.table,
         scratch,
     )?;
+    // A row whose letters end in part of a codon skips the HSP (`read_aln_row`): its hit is made
+    // as one whose rows are not read, with the edge of the skip.
+    let rows = match letters {
+        Some(letters) => match read_aln_row(&core.aln, 0, letters)? {
+            Some(query_row) => {
+                read_aln_row(&core.aln, 1, letters)?.map(|subject_row| (query_row, subject_row))
+            }
+            None => None,
+        },
+        None => None,
+    };
+    let edge = if letters.is_some() && rows.is_none() {
+        PairwiseEdge::NullbSkipTranslate
+    } else {
+        PairwiseEdge::Normal
+    };
     let (
         num_ident,
         query_case,
@@ -5186,11 +5229,7 @@ fn pairwise_hit(
         subject_stored_gaps,
         query_seq,
         subject_seq,
-    ) = if let Some(letters) = letters {
-        let (query_row, subject_row) = (
-            read_aln_row(&core.aln, 0, letters)?,
-            read_aln_row(&core.aln, 1, letters)?,
-        );
+    ) = if let Some((query_row, subject_row)) = rows {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
         // The identities of the rows' letters as the Bioseqs give them.
         let num_ident = query_row
@@ -5310,7 +5349,7 @@ fn pairwise_hit(
         query_stored_gaps,
         query_case,
         seqalign_num_ident: scores.num_ident,
-        edge: PairwiseEdge::Normal,
+        edge,
     })
 }
 

@@ -465,7 +465,15 @@ pub(crate) fn translated_row_segments(
         let (low, high) = (start.min(end) as i32, start.max(end) as i32);
         match translated {
             Some((frame, length)) => {
-                let (frame, length) = (i32::from(frame), length as i32);
+                let (frame, mut length) = (i32::from(frame), length as i32);
+                // A minus row past the end of its record (an archive read with a record shorter
+                // than the one searched, `blast_formatter`), whose frame is that of whole
+                // residues from the end: counted from an end moved past its high end by whole
+                // codons, which gives the same nucleotides and an offset that is not negative
+                // (`get_curr_pos` reads a negative one as another position).
+                if frame < 0 && high > length {
+                    length += (high - length + 2) / CODON_LENGTH * CODON_LENGTH;
+                }
                 let offset = if frame > 0 {
                     (low - 1 - (frame - 1)) / CODON_LENGTH
                 } else {

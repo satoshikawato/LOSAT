@@ -293,6 +293,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         epilog: true,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
         sum_stats: true,
     };
     // The prolog, which the search writes before the first query batch (`run_impl`'s
@@ -404,16 +405,37 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
 #[test]
 fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(4)).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(4), 1000).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         " Score = 120 bits (255),  Expect(4) = 2e-30\n Identities = 60/61 (98%), Positives = 60/61 (98%), Gaps = 0/61 (0%)\n Frame = -2/+3\n\n"
     );
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(1)).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(1), 1000).unwrap();
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect = 2e-30\n"));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332 and 411-423: a
+// minus row past the end of its record (an archive read with a shorter record) shows `s_GetFrame`'s
+// truncating frame, -1, 0 or +1; a frame 0 leaves the other frame alone on the line.
+#[test]
+fn tblastx_hsp_info_shows_the_frames_of_a_row_past_the_record_end() {
+    let frame_line = |query_length: usize| {
+        let mut out = Vec::new();
+        write_tblastx_hsp_info(&mut out, &tblastx_hit(4), query_length).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        out.lines()
+            .find(|line| line.starts_with(" Frame"))
+            .unwrap_or("")
+            .to_string()
+    };
+    // The query row's high end is 200.
+    assert_eq!(frame_line(200), " Frame = -2/+3");
+    assert_eq!(frame_line(199), " Frame = +3");
+    assert_eq!(frame_line(198), " Frame = +1/+3");
+    assert_eq!(frame_line(197), " Frame = -1/+3");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:230,305,358 and c++/src/objtools/align_format/showalign.cpp:1598-1626: 60

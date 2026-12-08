@@ -3691,3 +3691,17 @@ setsrc_inner_18_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt 18
 setsrc_inner_6tax_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames'
 setsrc_inner_18_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt 18 -parse_deflines
 setsrc_inner_6tax_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames' -parse_deflines
+# Rows of item 6i (agent 6I-4 of ad-RG-F3-71, 2026-12-08; remaining-gaps-20261112/F/f3/impl_6i.md): tblastn and tblastx archives whose database was rebuilt so that an OID now holds a shorter sequence than the one the search aligned. The archives in/6i_{tn150,tn151,tnc,tnd,tng,txg,tx150}.asn are NCBI BLAST+ 2.17.0's own searches (tblastn, tblastx; -outfmt 11, twice, identical, rc 0) with the database name of the search (db/n) renamed to the rebuilt database in/db/6i_{t150,t151,c400,d150,g396} (its only edit); each database was made by NCBI's makeblastdb (6i_d150 with -parse_seqids) from the search's FASTA with the hit subject of OID 2 cut to 150, 151, 400, 150 and 396 nt (remaining-gaps-20261112/F/f3/tmp/6i1/tools/gen6i.py and tmp/6i4/tools/mk6i.py). NCBI's blast_formatter (the official release build on the local machine, under unshare -rn) ran twice on each row with identical bytes and rc 0, and the bytes equal those of the same cells of the investigation (tmp/6i1/ncbi) but for the database's posted date: a translated row read past the current end shows '-' for the letters it does not reach, its frame from the current length (no Frame line for frame 0); a row whose read ends inside a codon is the 'Sequence with id ... no longer exists in database...alignment skipped' line at -outfmt 0 and drops its reading-frame group at -outfmt 1 to 4.
+6i_tn150_0	-archive in/6i_tn150.asn -outfmt 0
+6i_tn150_0h	-archive in/6i_tn150.asn -outfmt 0 -html
+6i_tn150_1	-archive in/6i_tn150.asn -outfmt 1
+6i_tn151_0	-archive in/6i_tn151.asn -outfmt 0
+6i_tn151_1	-archive in/6i_tn151.asn -outfmt 1
+6i_tnc_0	-archive in/6i_tnc.asn -outfmt 0
+6i_tnc_0s2	-archive in/6i_tnc.asn -outfmt 0 -sorthsps 2
+6i_tnd_0	-archive in/6i_tnd.asn -outfmt 0
+6i_tng_0	-archive in/6i_tng.asn -outfmt 0
+6i_txg_0	-archive in/6i_txg.asn -outfmt 0
+6i_txg_1	-archive in/6i_txg.asn -outfmt 1
+6i_tx150_0	-archive in/6i_tx150.asn -outfmt 0
+6i_tx150_1	-archive in/6i_tx150.asn -outfmt 1

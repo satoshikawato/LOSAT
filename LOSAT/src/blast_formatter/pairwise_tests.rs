@@ -540,3 +540,60 @@ fn the_titles_made_are_those_of_the_shown_hits_and_the_joined_bioseqs() {
         [true, true, true, true, true, false]
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
+// A protein subject Bioseq whose title NCBI's `x_CleanAndCompress` reads past the end of is
+// refused where the report shows it (`source_shown` judges the titles made of it), and not where
+// the report does not show it: NCBI makes no title of that subject and LOSAT makes none
+// (`BioseqRecords::of`'s `titled`), so the stand-in of its title descriptor, which also reads past
+// the end, is not judged in their place (review r3 L1 of line WQA-AR item D59).
+#[test]
+fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
+    use crate::report::archive::read::request::Bioseq;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    let text = "Bioseq ::= { id { local str \"s1\" }, descr { title \", ,\" }, inst { repr raw, \
+                mol aa, length 4, seq-data iupacaa \"ACDE\" } }";
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Bioseq");
+    let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
+    let scope = ScopeBioseqs::new(&[], &subjects);
+    let mut sources = [SubjectSource::Bioseq(0)];
+    let mut shown = |titled: bool| {
+        let mut records = BioseqRecords::of(
+            &sources,
+            &scope,
+            false,
+            false,
+            false,
+            PAIRWISE_FORMATS,
+            Some(&[titled]),
+        )
+        .expect("records");
+        source_shown(
+            &mut sources[0],
+            0,
+            &mut records,
+            &scope,
+            None,
+            true,
+            false,
+            false,
+        )
+    };
+    let Err(err) = shown(true) else {
+        panic!("a shown subject whose title reads past the end is refused");
+    };
+    assert!(
+        format!("{err:#}").contains(crate::report::defline::punctuation_title!(
+            "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+        )),
+        "{err:#}"
+    );
+    let unshown = shown(false).expect("an unshown subject's title is not made");
+    let subject = unshown.parsed.expect("a record subject");
+    assert!(!subject.shown_as_record());
+    assert!(subject.description(true).1.reads_past_end);
+}

@@ -4264,17 +4264,19 @@ fn source_shown(
                     })
                 }
             };
-            match subject.shown_as_record() {
-                false => crate::report::db_subject::check_pairwise_records(
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
+            // Only the titles that LOSAT made are judged: a subject that the report does not show
+            // has none (`BioseqRecords::of`'s `titled`), as NCBI makes no title of it, and its
+            // title descriptor (the stand-in of `ParsedSubject::bioseq_title`) is not its title.
+            match (subject.shown_as_record(), &titles) {
+                (false, Some(_)) => crate::report::db_subject::check_pairwise_records(
                     std::slice::from_ref(&Some(Arc::clone(&subject))),
                     protein,
                     PROGRAM,
                 )?,
-                true => {
-                    if let Some(titles) = &titles {
-                        check_bioseq_record_title(titles, protein)?;
-                    }
-                }
+                (true, Some(titles)) => check_bioseq_record_title(titles, protein)?,
+                (_, None) => {}
             }
             Ok(SourceShown {
                 title: Arc::from(title),

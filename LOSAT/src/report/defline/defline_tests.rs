@@ -1115,7 +1115,8 @@ fn every_tpa_prefix_starts_with_m_t_or_u() {
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
 // `generate_defline_titles` makes in one pass the titles that `generate_defline_core` makes with
 // the flags 0 and with `fLeavePrefixSuffix`, whatever the input's own flag: of a protein whose
-// organism suffix the flags 0 adjust, of a title whose TPA prefix they remove, of one they add a
+// organism suffix the flags 0 adjust (with `, partial` of a partial one, or without its
+// organelle), of a title whose TPA prefix they remove, of one they add a
 // suffix to, of a plain title and of one in no encoding that `CUtf8::GuessEncoding` recognises.
 #[test]
 fn the_titles_of_one_pass_are_those_of_each_flag() {
@@ -1140,6 +1141,15 @@ fn the_titles_of_one_pass_are_those_of_each_flag() {
         },
         DeflineInput {
             main_title: b"kinase",
+            ..protein.clone()
+        },
+        DeflineInput {
+            mi_completeness: mol_info::COMPLETENESS_PARTIAL,
+            main_title: b"kinase [Homo sapiens]",
+            ..protein.clone()
+        },
+        DeflineInput {
+            main_title: b"kinase (mitochondrion) [Homo sapiens]",
             ..protein
         },
         nucleotide(b"TPA: abc"),

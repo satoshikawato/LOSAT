@@ -178,9 +178,10 @@ pub(crate) struct Query {
     pub(crate) length: Option<u32>,
     /// `inst.seq-data`: its variant and its letters (or bytes).
     pub(crate) seq_data: Option<(&'static str, Vec<u8>)>,
-    /// The `seq-data` of the literals of `inst.ext delta`, in order, `gap` data too (which
-    /// `query::one_letter_residues` skips, as `Get1LetterSeqData` does); literals without data
-    /// and `loc` items give no residues and are left out.
+    /// The `seq-data` of the literals of `inst.ext delta` before any `NULL` `Delta-seq`
+    /// (`delta_null`), in order, `gap` data too (which `query::one_letter_residues` skips, as
+    /// `Get1LetterSeqData` does); literals without data and `loc` items give no residues and are
+    /// left out.
     pub(crate) delta_literals: Vec<(&'static str, Vec<u8>)>,
     /// A `NULL` `Seq-id` element in `Bioseq.id` (NCBI dereferences every one with a stack trace).
     pub(crate) null_element: Option<&'static str>,

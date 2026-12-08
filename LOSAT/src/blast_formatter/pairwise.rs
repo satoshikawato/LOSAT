@@ -2887,16 +2887,9 @@ fn validate_object_hits<'r>(
                 usize::try_from(lookups.entry(queries, row).length).unwrap_or(0),
                 shown[source_at].length,
             ];
-            let core = hsp_core(
-                align,
-                &ds,
-                rows_nucleotide,
-                translated,
-                lengths,
-                table_sink,
-                scratch,
-            )
-            .map_err(table_err)?;
+            let read = hsp_scores(align, table_sink).map_err(table_err)?;
+            let core = hsp_core(&ds, rows_nucleotide, translated, lengths, read, scratch)
+                .map_err(table_err)?;
             if let Some(slot) = kept.as_mut().and_then(|slots| slots.get_mut(i)) {
                 *slot = Some(core.sort_scores());
             }
@@ -2959,8 +2952,6 @@ fn validate_object_hits<'r>(
             &read_scores,
         )?;
     }
-    // Read by `check_query_record_rows` only: not kept through the query-anchored pass below.
-    drop((handed, read_scores));
 
     if view != PairwiseView::Pairwise {
         // Query-anchored reports read every query Bioseq's letters (including queries without
@@ -3266,9 +3257,8 @@ fn record_rule_scores(
 /// (`PlannedQuery::table_rows`; under a sort every Seq-align, `PlannedQuery::sorted_table`) is
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
-/// `read`: the scores that `validate_object_hits` read of some of the query's HSPs that it builds
-/// ((query, HSP index, scores), by HSP index), which it does not read again
-/// (`check_query_record_rows`, whose `given` is `None`); empty for every other caller.
+/// `read`: the scores that `validate_object_hits` read of some of the HSPs it builds (HSP index,
+/// scores; by index), which it does not read again (`check_query_record_rows`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     pq: &PlannedQuery<'_>,
@@ -3341,7 +3331,7 @@ fn build_query_hits<'r>(
             read: u32::try_from(i)
                 .ok()
                 .and_then(|i| read.binary_search_by_key(&i, |e| e.1).ok())
-                .map(|at| &read[at].2),
+                .map(|at| read[at].2),
         };
         // The Seq-aligns that the report never converts (`PlannedQuery::never_converted`,
         // `unread_from`).
@@ -4623,19 +4613,15 @@ struct HitContext<'c> {
     /// read with the table's (`hsp_scores`).
     table: Option<TableSink<'c>>,
     /// The Seq-align's scores where `validate_object_hits` read them (`build_query_hits`'s
-    /// `read`): not read again. Only with no `table` (`check_query_record_rows`' `given` is
-    /// `None`), whose values that read gave.
-    read: Option<&'c HspRead>,
+    /// `read`): not read again.
+    read: Option<HspRead>,
 }
 
 impl HitContext<'_> {
     /// The Seq-align's scores: those read before (`read`), else `hsp_scores`'s with `table`.
     fn scores(&self, align: &ReadAlign<'_>) -> std::result::Result<HspRead, ReadStop> {
         match self.read {
-            Some(read) => {
-                debug_assert!(self.table.is_none());
-                Ok(*read)
-            }
+            Some(read) => Ok(read),
             None => hsp_scores(align, self.table),
         }
     }
@@ -4814,42 +4800,13 @@ fn hsp_scores(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862
-/// Validates one Seq-align's scores, strands, Dense-seg `AlnMap`, edit script (`scratch.ops`),
-/// and edit-script roundtrip (`nucleotide_row_segments` / `protein_row_segments`, a translated
-/// program's `translated_row_segments`) in one shared path used by both `validate_object_hits`
-/// and `pairwise_hit`. `lengths`: the query's and the subject's record lengths (a translated
-/// row's frame and its minus-strand coordinates); `table`: as `hsp_scores` reads the scores.
+/// Validates one Seq-align's scores (`read`), strands, Dense-seg `AlnMap`, edit script
+/// (`scratch.ops`), and edit-script roundtrip (`nucleotide_row_segments` / `protein_row_segments`,
+/// a translated program's `translated_row_segments`) in one shared path used by both
+/// `validate_object_hits` and `pairwise_hit`. `lengths`: the query's and the subject's record
+/// lengths (a translated row's frame and its minus-strand coordinates); `read`: its scores, as
+/// `hsp_scores` reads them.
 fn hsp_core<'s>(
-    align: &ReadAlign<'_>,
-    ds: &PairDenseg,
-    nucleotide: bool,
-    translated: Option<Translated>,
-    lengths: [usize; 2],
-    table: Option<TableSink<'_>>,
-    scratch: &'s mut HspScratch,
-) -> std::result::Result<HspCore<'s>, ReadStop> {
-    let read = hsp_scores(align, table)?;
-    hsp_checks(ds, nucleotide, translated, lengths, read, scratch)
-}
-
-/// `hsp_core` of a Seq-align whose scores `validate_object_hits` read (`HitContext::read`), which
-/// it does not read again: the same checks, in the same order after the scores.
-#[inline(never)]
-fn hsp_core_read<'s>(
-    ds: &PairDenseg,
-    nucleotide: bool,
-    translated: Option<Translated>,
-    lengths: [usize; 2],
-    read: &HspRead,
-    scratch: &'s mut HspScratch,
-) -> std::result::Result<HspCore<'s>, ReadStop> {
-    hsp_checks(ds, nucleotide, translated, lengths, *read, scratch)
-}
-
-/// The checks of `hsp_core` past the scores (`read`, as `hsp_scores` reads them), inlined into
-/// `hsp_core` and `hsp_core_read`: the scores stay where `hsp_core` reads them.
-#[inline(always)]
-fn hsp_checks<'s>(
     ds: &PairDenseg,
     nucleotide: bool,
     translated: Option<Translated>,
@@ -5586,29 +5543,14 @@ fn pairwise_hit(
     letters: Option<&RowLetters<'_>>,
     scratch: &mut HspScratch,
 ) -> std::result::Result<PairwiseHit, ReadStop> {
-    let lengths = [context.query_length, context.subject_length];
-    let core = match context.read {
-        Some(read) => {
-            debug_assert!(context.table.is_none());
-            hsp_core_read(
-                ds,
-                context.rows_nucleotide,
-                context.translated,
-                lengths,
-                read,
-                scratch,
-            )?
-        }
-        None => hsp_core(
-            align,
-            ds,
-            context.rows_nucleotide,
-            context.translated,
-            lengths,
-            context.table,
-            scratch,
-        )?,
-    };
+    let core = hsp_core(
+        ds,
+        context.rows_nucleotide,
+        context.translated,
+        [context.query_length, context.subject_length],
+        context.scores(align)?,
+        scratch,
+    )?;
     let (
         num_ident,
         query_case,

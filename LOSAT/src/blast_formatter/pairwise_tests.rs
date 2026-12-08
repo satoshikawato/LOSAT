@@ -580,12 +580,11 @@ fn the_values_of_a_converted_hsp_are_its_rows() {
             let ds = aligns[0].dense_seg(false).unwrap();
             let mut scratch = HspScratch::new();
             let core = hsp_core(
-                &aligns[0],
                 &ds,
                 nucleotide,
                 translated,
                 [query_length, subject_length],
-                None,
+                hsp_scores(&aligns[0], None).unwrap(),
                 &mut scratch,
             )
             .unwrap();

@@ -552,7 +552,7 @@ fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
     let ids: Vec<_> = bioseq.ids().cloned().collect();
     let titles = super::tabular::bioseq_titles(bioseq, &ids)
         .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
-    match titles.get(false) {
+    match titles.into_title(false) {
         Ok(defline) => {
             if defline.reads_past_end {
                 return Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd

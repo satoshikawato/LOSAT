@@ -103,9 +103,9 @@ pub struct ParsedSubject {
     skipped_id: std::sync::OnceLock<Vec<u8>>,
     /// The titles that NCBI generates of a Bioseq of the request from the whole Bioseq (its own
     /// descriptors: `with_bioseq_titles`); `None` for a database sequence and a record from
-    /// FASTA, whose titles `bioseq_title` makes of the line's title. Boxed: a database sequence's
-    /// record holds none.
-    titles: Option<Box<crate::report::defline::BioseqTitles>>,
+    /// FASTA, whose titles `bioseq_title` makes of the line's title. One allocation of both texts
+    /// (no box of its own): a database sequence's record holds none.
+    titles: Option<crate::report::defline::BioseqTitles>,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -5043,14 +5043,14 @@ impl ParsedSubject {
     /// This record of a Bioseq of a request (`of_record`) with the titles that NCBI generates of
     /// the whole Bioseq (`titles`), which `bioseq_title` gives.
     pub fn with_bioseq_titles(mut self, titles: crate::report::defline::BioseqTitles) -> Self {
-        self.titles = Some(Box::new(titles));
+        self.titles = Some(titles);
         self
     }
 
     /// The titles that NCBI generates of the whole Bioseq of this record (`with_bioseq_titles`);
     /// `None` for a database sequence and a record from FASTA.
     pub fn bioseq_titles(&self) -> Option<&crate::report::defline::BioseqTitles> {
-        self.titles.as_deref()
+        self.titles.as_ref()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:458-466

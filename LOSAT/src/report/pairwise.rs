@@ -16,6 +16,7 @@ use crate::stats::{BlastGumbelBlk, KarlinParams};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use crate::report::ostream::ReportWrite;
 use crate::utils::matrix::protein_display_score;
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -1087,7 +1088,7 @@ fn write_subject_alignments_part<W: Write>(
                     probe.subject_begin(first_index);
                 }
                 if let Ok(heading) = &heading {
-                    write_subject_header(writer, &heading.text, None, hits[0].subject_length)?;
+                    write_subject_header(writer, heading, None, hits[0].subject_length)?;
                 }
                 if let Some(probe) = probe.as_mut() {
                     writer.flush()?;
@@ -1153,7 +1154,7 @@ fn later_part_posts<W: Write>(
 /// HTML heading lines of a `-subject` record without parsed Seq-ids, or the Seq-id text of NCBI's
 /// `alignment skipped` line when the heading's title or HTML link throws.
 fn record_html_lines(
-    heading: &Result<super::defline::Defline, super::defline::UnknownEncoding>,
+    heading: &Result<Cow<'_, [u8]>, super::defline::UnknownEncoding>,
     html: HtmlHeading<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
@@ -1164,7 +1165,7 @@ fn record_html_lines(
     }
     Ok(match heading {
         Ok(heading) => {
-            super::db_subject::wrap_title(&super::html::html_encode(&heading.text), &mut lines);
+            super::db_subject::wrap_title(&super::html::html_encode(heading), &mut lines);
             lines.push(b'\n');
             Ok(lines)
         }
@@ -1209,29 +1210,29 @@ impl<'a> RecordTitle<'a> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498
     /// `GenerateDefline` of the record: for the alignment heading (`leave_prefix_suffix` false,
     /// flags 0) or for the description table (true, `fLeavePrefixSuffix`), a FASTA title's with
-    /// the facts of its source `facts`.
+    /// the facts of its source `facts`; a Bioseq's titles are borrowed.
     fn defline(
         self,
         protein: bool,
         leave_prefix_suffix: bool,
         facts: &super::defline::BioseqFacts,
-    ) -> Result<super::defline::Defline, super::defline::UnknownEncoding> {
+    ) -> Result<Cow<'a, [u8]>, super::defline::UnknownEncoding> {
         match self.bioseq {
-            Some(titles) => titles.get(leave_prefix_suffix),
+            Some(titles) => titles
+                .title(leave_prefix_suffix)
+                .map(|title| Cow::Borrowed(title.text)),
             None => super::defline::generate_bioseq_defline(
                 self.title,
                 protein,
                 leave_prefix_suffix,
                 facts,
-            ),
+            )
+            .map(|defline| Cow::Owned(defline.text)),
         }
     }
 
     /// The record's title in its alignment heading.
-    fn heading(
-        self,
-        protein: bool,
-    ) -> Result<super::defline::Defline, super::defline::UnknownEncoding> {
+    fn heading(self, protein: bool) -> Result<Cow<'a, [u8]>, super::defline::UnknownEncoding> {
         self.defline(protein, false, &super::defline::BioseqFacts::default())
     }
 }
@@ -1308,7 +1309,7 @@ impl SubjectHeading<'_> {
                     }
                     None => match defline {
                         Ok(defline) => {
-                            write_subject_header(writer, &defline.text, None, subject_length)?;
+                            write_subject_header(writer, &defline, None, subject_length)?;
                             Ok(None)
                         }
                         Err(super::defline::UnknownEncoding) => {
@@ -5827,7 +5828,7 @@ fn subject_description_label(
     }
     let facts = super::defline::BioseqFacts::of_source(source.name().ok().flatten());
     match record.defline(protein, true, &facts) {
-        Ok(defline) => DescriptionLabel::title_only(defline.text),
+        Ok(defline) => DescriptionLabel::title_only(defline.into_owned()),
         Err(super::defline::UnknownEncoding) => DescriptionLabel {
             id: Vec::new(),
             title: b"Unknown".to_vec(),

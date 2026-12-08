@@ -1170,6 +1170,7 @@ fn the_titles_of_one_pass_are_those_of_each_flag() {
         nucleotide(b"abc"),
         nucleotide(b"id \x81 &amp;"),
     ];
+    let mut shared = [0; 2];
     for inp in cases {
         let [heading, description] = [false, true].map(|leave_prefix_suffix| {
             let inp = DeflineInput {
@@ -1178,7 +1179,21 @@ fn the_titles_of_one_pass_are_those_of_each_flag() {
             };
             generate_defline_core(&inp, None)
         });
-        let titles = BioseqTitles::new(heading, description);
+        let titles = BioseqTitles::new(heading.clone(), description.clone());
+        // One text where both flags give the same title, two where they differ.
+        let text =
+            |title: &Result<Defline, UnknownEncoding>| title.as_ref().map_or(0, |d| d.text.len());
+        let own = if heading == description {
+            0
+        } else {
+            text(&description)
+        };
+        assert_eq!(titles.packed.len(), text(&heading) + own + LENGTH + 1);
+        shared[usize::from(heading == description)] += 1;
+        for (leave_prefix_suffix, made) in [(false, &heading), (true, &description)] {
+            assert_eq!(&titles.get(leave_prefix_suffix), made);
+            assert_eq!(&titles.clone().into_title(leave_prefix_suffix), made);
+        }
         for leave_prefix_suffix in [false, true] {
             let inp = DeflineInput {
                 leave_prefix_suffix,
@@ -1191,5 +1206,41 @@ fn the_titles_of_one_pass_are_those_of_each_flag() {
                 String::from_utf8_lossy(inp.main_title)
             );
         }
+    }
+    // Both kinds: equal flags (no affix) and unequal ones (TPA, protein suffix, affixes).
+    assert!(shared.iter().all(|&count| count > 0), "{shared:?}");
+}
+
+#[test]
+fn bioseq_titles_keep_each_flags_title() {
+    let made = |text: &[u8], reads_past_end| {
+        Ok(Defline {
+            text: text.to_vec(),
+            reads_past_end,
+        })
+    };
+    let cases = [
+        (made(b"a", true), Err(UnknownEncoding)),
+        (Err(UnknownEncoding), made(b"b", false)),
+        (made(b"x", false), made(b"x", true)),
+        (made(b"TPA: x", false), made(b"x", false)),
+        (made(b"", false), made(b"", false)),
+        (Err(UnknownEncoding), Err(UnknownEncoding)),
+    ];
+    for (heading, description) in cases {
+        let titles = BioseqTitles::new(heading.clone(), description.clone());
+        for (leave_prefix_suffix, title) in [(false, &heading), (true, &description)] {
+            assert_eq!(&titles.get(leave_prefix_suffix), title);
+            assert_eq!(&titles.clone().into_title(leave_prefix_suffix), title);
+            let borrowed = titles.title(leave_prefix_suffix).map(|title| Defline {
+                text: title.text.to_vec(),
+                reads_past_end: title.reads_past_end,
+            });
+            assert_eq!(&borrowed, title);
+        }
+        let past_end = [&heading, &description]
+            .into_iter()
+            .any(|title| title.as_ref().is_ok_and(|title| title.reads_past_end));
+        assert_eq!(titles.reads_past_end(), past_end);
     }
 }

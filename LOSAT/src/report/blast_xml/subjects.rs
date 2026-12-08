@@ -275,7 +275,7 @@ impl SubjectNames {
     ) -> Result<Self, Refusal> {
         if ids.subject_local() {
             let defline = match titles {
-                Some(titles) => titles.get(false),
+                Some(titles) => titles.into_title(false),
                 None => crate::report::defline::generate_defline(title, protein, false),
             };
             return Self::of_generated(ids.bare_id().as_bytes(), defline);

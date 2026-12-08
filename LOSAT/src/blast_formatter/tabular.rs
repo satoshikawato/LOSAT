@@ -48,7 +48,7 @@ use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
-use crate::report::defline::{BioseqTitles, Defline};
+use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::AlnMap;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
@@ -3024,15 +3024,17 @@ impl BioseqRecords {
         read: TitlesRead<'_>,
     ) -> Result<Self> {
         let refused = |what: &str| refused_in(formats, what);
+        // One entry of each list per source.
+        let count = sources.len();
         let mut records = BioseqRecords {
-            ids: Vec::new(),
-            lengths: Vec::new(),
-            parsed: Vec::new(),
-            replaced: Vec::new(),
-            records: Vec::new(),
+            ids: Vec::with_capacity(count),
+            lengths: Vec::with_capacity(count),
+            parsed: Vec::with_capacity(count),
+            replaced: Vec::with_capacity(count),
+            records: Vec::with_capacity(count),
             length_of: Box::new(|_| 0),
-            protein: Vec::new(),
-            titles: Vec::new(),
+            protein: Vec::with_capacity(count),
+            titles: Vec::with_capacity(count),
             title_refusals: Vec::new(),
         };
         for source in sources {
@@ -3112,11 +3114,10 @@ impl BioseqRecords {
                             titles = Some(bioseq_titles(bioseq, &ids));
                         }
                         match &titles {
-                            Some(Ok(titles)) => titles.get(false),
-                            Some(Err(_)) | None => Ok(Defline {
-                                text: Vec::new(),
-                                reads_past_end: false,
+                            Some(Ok(titles)) => titles.title(false).map(|title| {
+                                crate::report::defline::first_word(title.text).to_vec()
                             }),
+                            Some(Err(_)) | None => Ok(Vec::new()),
                         }
                     })
                     .ok()

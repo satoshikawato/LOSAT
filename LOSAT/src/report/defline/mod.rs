@@ -67,12 +67,34 @@ pub struct Defline {
 /// for the description table (`fLeavePrefixSuffix`). A record from FASTA is such a Bioseq with a
 /// title descriptor alone, whose titles `generate_defline` makes.
 ///
+/// One allocation holds both (`packed`): the heading's text, the description's where it is not
+/// the heading's (one text where both flags give the same title), the heading's length and the
+/// flags of each title (`UNKNOWN`, `PAST_END`, `SHARED`).
+///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BioseqTitles {
-    heading: Result<Defline, UnknownEncoding>,
-    description: Result<Defline, UnknownEncoding>,
+    packed: Box<[u8]>,
+}
+
+/// A title's flag in `BioseqTitles::packed` (the heading's in bits 0-1, the description's in
+/// bits 2-3): `UnknownEncoding`.
+const UNKNOWN: u8 = 1;
+/// A title's flag in `BioseqTitles::packed`: `Defline::reads_past_end`.
+const PAST_END: u8 = 2;
+/// The flag of `BioseqTitles::packed` where the description is the heading.
+const SHARED: u8 = 16;
+/// The bytes of the heading's length in `BioseqTitles::packed`.
+const LENGTH: usize = std::mem::size_of::<usize>();
+
+/// A title of `BioseqTitles` (`BioseqTitles::title`), borrowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeflineText<'a> {
+    /// The bytes NCBI writes (`Defline::text`).
+    pub text: &'a [u8],
+    /// `Defline::reads_past_end`.
+    pub reads_past_end: bool,
 }
 
 impl BioseqTitles {
@@ -81,27 +103,99 @@ impl BioseqTitles {
         heading: Result<Defline, UnknownEncoding>,
         description: Result<Defline, UnknownEncoding>,
     ) -> Self {
+        let shared = heading == description;
+        Self::pack(&heading, (!shared).then_some(&description))
+    }
+
+    /// The titles where both flags give `title`.
+    fn one(title: &Result<Defline, UnknownEncoding>) -> Self {
+        Self::pack(title, None)
+    }
+
+    /// `packed` of the heading `heading` and the description `description` (`None` where it
+    /// is the heading).
+    fn pack(
+        heading: &Result<Defline, UnknownEncoding>,
+        description: Option<&Result<Defline, UnknownEncoding>>,
+    ) -> Self {
+        fn text(title: &Result<Defline, UnknownEncoding>) -> &[u8] {
+            match title {
+                Ok(defline) => &defline.text,
+                Err(UnknownEncoding) => &[],
+            }
+        }
+        fn flags(title: &Result<Defline, UnknownEncoding>) -> u8 {
+            match title {
+                Ok(defline) if defline.reads_past_end => PAST_END,
+                Ok(_) => 0,
+                Err(UnknownEncoding) => UNKNOWN,
+            }
+        }
+        let (headed, described) = (text(heading), description.map_or(&[][..], text));
+        let mut packed = Vec::with_capacity(headed.len() + described.len() + LENGTH + 1);
+        packed.extend_from_slice(headed);
+        packed.extend_from_slice(described);
+        packed.extend_from_slice(&headed.len().to_ne_bytes());
+        packed.push(flags(heading) | description.map_or(SHARED, |title| flags(title) << 2));
         BioseqTitles {
-            heading,
-            description,
+            packed: packed.into_boxed_slice(),
+        }
+    }
+
+    /// Where the title for `leave_prefix_suffix` lies in `packed`, and its flags.
+    fn slot(&self, leave_prefix_suffix: bool) -> (std::ops::Range<usize>, u8) {
+        let end = self.packed.len() - LENGTH - 1;
+        let mut length = [0; LENGTH];
+        length.copy_from_slice(&self.packed[end..end + LENGTH]);
+        let headed = usize::from_ne_bytes(length);
+        let flags = self.packed[end + LENGTH];
+        if leave_prefix_suffix && flags & SHARED == 0 {
+            (headed..end, flags >> 2)
+        } else {
+            (0..headed, flags)
         }
     }
 
     /// The title for the alignment heading (`leave_prefix_suffix` false) or for the description
-    /// table (true), as `generate_defline` gives a record's.
-    pub fn get(&self, leave_prefix_suffix: bool) -> Result<Defline, UnknownEncoding> {
-        if leave_prefix_suffix {
-            self.description.clone()
-        } else {
-            self.heading.clone()
+    /// table (true), as `generate_defline` gives a record's, borrowed.
+    pub fn title(&self, leave_prefix_suffix: bool) -> Result<DeflineText<'_>, UnknownEncoding> {
+        let (at, flags) = self.slot(leave_prefix_suffix);
+        if flags & UNKNOWN != 0 {
+            return Err(UnknownEncoding);
         }
+        Ok(DeflineText {
+            text: &self.packed[at],
+            reads_past_end: flags & PAST_END != 0,
+        })
+    }
+
+    /// `title`, copied.
+    pub fn get(&self, leave_prefix_suffix: bool) -> Result<Defline, UnknownEncoding> {
+        self.title(leave_prefix_suffix).map(|title| Defline {
+            text: title.text.to_vec(),
+            reads_past_end: title.reads_past_end,
+        })
+    }
+
+    /// `title`, in the allocation of the titles (no copy where it is the heading).
+    pub fn into_title(self, leave_prefix_suffix: bool) -> Result<Defline, UnknownEncoding> {
+        let reads_past_end = self.title(leave_prefix_suffix)?.reads_past_end;
+        let (at, _) = self.slot(leave_prefix_suffix);
+        let mut text = self.packed.into_vec();
+        text.truncate(at.end);
+        text.drain(..at.start);
+        Ok(Defline {
+            text,
+            reads_past_end,
+        })
     }
 
     /// Whether NCBI's `x_CleanAndCompress` reads past the end of either title (`Defline`).
     pub fn reads_past_end(&self) -> bool {
-        [&self.heading, &self.description]
-            .into_iter()
-            .any(|title| title.as_ref().is_ok_and(|defline| defline.reads_past_end))
+        [false, true].into_iter().any(|leave_prefix_suffix| {
+            self.title(leave_prefix_suffix)
+                .is_ok_and(|title| title.reads_past_end)
+        })
     }
 }
 
@@ -754,10 +848,9 @@ pub(crate) fn generate_defline_titles(inp: &DeflineInput<'_>) -> BioseqTitles {
         let mut headed = Cow::Borrowed(&*title.text);
         remove_tpa_prefixes(&mut headed, false);
         if headed == described && Affixes::of(inp, None, &headed, title.facts).is_empty() {
-            description.clone()
-        } else {
-            finish_defline(inp, None, &headed, title.facts, false)
+            return BioseqTitles::one(&description);
         }
+        finish_defline(inp, None, &headed, title.facts, false)
     };
     BioseqTitles::new(heading, description)
 }
@@ -808,7 +901,7 @@ pub fn tabular_subject_id(
     protein: bool,
 ) -> Result<Vec<u8>, UnknownEncoding> {
     listed_subject_id(replaced_local_text(local_id, title, false), || {
-        generate_defline(title, protein, false)
+        generate_defline(title, protein, false).map(|defline| first_word(&defline.text).to_vec())
     })
 }
 
@@ -828,17 +921,17 @@ pub fn replaced_local_text<'a>(local_id: &'a [u8], title: &'a [u8], keep: bool) 
 /// The subject ID of the tabular formats of a subject whose local ID `s_ReplaceLocalId` made
 /// `replaced` (`tabular_subject_id`; blast_formatter's `-parse_deflines` keeps the local ID's
 /// text): `GetSeqIdList`'s first word of the title that `GenerateDefline` makes of the subject
-/// Bioseq (`generated`, flags 0) where `replaced` names a local `Subject_` ID, else `replaced`.
+/// Bioseq (`generated`: that word, `first_word` of the title of the flags 0) where `replaced`
+/// names a local `Subject_` ID, else `replaced`.
 #[inline]
 pub fn listed_subject_id(
     replaced: &[u8],
-    generated: impl FnOnce() -> Result<Defline, UnknownEncoding>,
+    generated: impl FnOnce() -> Result<Vec<u8>, UnknownEncoding>,
 ) -> Result<Vec<u8>, UnknownEncoding> {
     if replaced.starts_with(b"Subject_") || contains_bytes(replaced, b"lcl|Subject_") {
-        let defline = generated()?.text;
-        let token = first_word(&defline);
+        let token = generated()?;
         if !token.is_empty() {
-            return Ok(token.to_vec());
+            return Ok(token);
         }
     }
     Ok(replaced.to_vec())
@@ -892,7 +985,8 @@ pub enum SubjectWord {
     Unknown,
 }
 
-fn first_word(text: &[u8]) -> &[u8] {
+/// The first word of `text` (`GetSeqIdList`'s token of a title).
+pub(crate) fn first_word(text: &[u8]) -> &[u8] {
     let end = text
         .iter()
         .position(|&byte| byte == b' ')

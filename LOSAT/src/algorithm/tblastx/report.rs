@@ -10,6 +10,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::{record_frame, Placements};
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
 use crate::report::pairwise::PairwiseHit;
 use crate::report::shown_bioseq::FoundBioseq;
@@ -923,7 +924,14 @@ pub(crate) fn query_row_masks(
     subject: Option<SubjectRow<'_>>,
     row_masks: &mut crate::report::query_anchored::HspMasks,
 ) -> bool {
-    let also = subject.map(|subject| (subject.low, subject.high));
+    // The query's masks lie at a query's positions (`i32`, `FrameMasks`): a subject's row past
+    // them meets none, and one that ends past them meets those that it meets up to there.
+    let also = subject.and_then(|subject| {
+        Some((
+            i32::try_from(subject.low).ok()?,
+            i32::try_from(subject.high).unwrap_or(i32::MAX),
+        ))
+    });
     for frame_masks in masks.iter().filter(|masks| masks.frame == frame) {
         row_masks.add_meeting(&frame_masks.seek, low, high, also, |from, to| {
             (from.max(0) as u32, to.max(0) as u32, frame)
@@ -937,14 +945,14 @@ pub(crate) fn query_row_masks(
         crate::report::query_anchored::LocRow {
             letters: row,
             residue,
-            seq_range: (low.max(0) as u32, high.max(0) as u32),
+            seq_range: (low.max(0) as u64, high.max(0) as u64),
             plus: frame > 0,
             width: 3,
         },
         subject.map(|subject| crate::report::query_anchored::LocRow {
             letters: subject.letters,
             residue,
-            seq_range: (subject.low.max(0) as u32, subject.high.max(0) as u32),
+            seq_range: (subject.low.max(0) as u64, subject.high.max(0) as u64),
             plus: subject.plus,
             width: 3,
         }),
@@ -1093,8 +1101,8 @@ pub(crate) fn row_pairs(
 #[derive(Clone, Copy)]
 pub(crate) struct SubjectRow<'a> {
     letters: &'a [u8],
-    low: i32,
-    high: i32,
+    low: SubjectPos,
+    high: SubjectPos,
     plus: bool,
 }
 
@@ -1103,7 +1111,7 @@ impl<'a> SubjectRow<'a> {
     /// of the plus strand (`plus`) or the minus strand.
     #[inline(always)]
     pub(crate) fn new(letters: &'a [u8], ends: (usize, usize), plus: bool) -> Self {
-        let (start, end) = (ends.0 as i32, ends.1 as i32);
+        let (start, end) = (ends.0 as SubjectPos, ends.1 as SubjectPos);
         Self {
             letters,
             low: start.min(end) - 1,

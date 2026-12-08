@@ -567,7 +567,7 @@ fn holder_made(place: usize) -> MadeRecord {
         ordinal: 1,
         record: HeldRecord::Holder(DbSequence::of_unrestricted(0), 0),
         names: holder_names(),
-        len: Records::holder_hit().len,
+        len: i32::try_from(Records::holder_hit().len).expect("a query's length"),
     }
 }
 
@@ -1058,4 +1058,16 @@ fn a_made_form_with_a_taxid_posts_its_own_lookups_where_the_report_is_made() {
     assert_eq!(kept_posts.unwrap(), Some(call.clone()));
     let unposted = kept_hit_text(Some(&call), (&written, Some(&made)), (&mut printer, false));
     assert_eq!(unposted.unwrap(), None);
+}
+
+// A kept `Hit` of a held XML2/JSON report (`HeldSearchHit`, one per `Hit` of a kept `Search`)
+// keeps dev's size, 96 bytes at dev 7d76627c67: its `len` (`Hit_len`, `SubjectPos`) takes the
+// padding after dev's `i32` (the other fields are 8-byte multiples, 88 bytes; dev's `i32` after
+// them rounds to 96, as the `SubjectPos` here does). A made record's `len` (`MadeRecord`) stays
+// dev's `i32`: it is the length of a query that the scope finds, which `MadeRecord::of_found`
+// refuses at 2^31 letters, as a query's own length is an `i32` (`XmlQuery::len`).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_held_search_hit_keeps_dev_size() {
+    assert_eq!(std::mem::size_of::<HeldSearchHit>(), 96);
 }

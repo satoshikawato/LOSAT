@@ -4,6 +4,7 @@
 
 use super::matrix::FormattingMatrix;
 use super::*;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::serial::encoder::Encoder;
 use crate::report::serial::xml::XmlEncoder;
 
@@ -813,6 +814,85 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
             .unwrap_err();
         let caught = error.downcast::<CaughtException>().unwrap();
         assert_eq!(caught.0, exception);
+    }
+}
+
+/// The outfmt 5 document of one hit of `len` letters with one HSP at `hit_from..=hit_from + 5`.
+fn long_hit_document(len: SubjectPos, hit_from: SubjectPos) -> String {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let query = XmlQuery {
+        id: b"Query_2",
+        title: b"qp2",
+        len: 45,
+        stats: STATS,
+        message: None,
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let mut out = Vec::new();
+    let mut writer = BlastXmlWriter::new(0);
+    writer
+        .query(&run, &query, &mut out, |sink| {
+            sink.hit(
+                &XmlHit {
+                    id: b"sp1",
+                    title: b"sp1",
+                    accession: b"Subject_1",
+                    len,
+                    taxid: 0,
+                    taxonomy: crate::report::blast_xml::records::UNNAMED,
+                    descriptions: &[],
+                    defline_thrown: false,
+                    unloaded: false,
+                    lookup_throws: None,
+                },
+                |hsps| {
+                    hsps.hsp(&XmlHsp {
+                        score: 21,
+                        bit_score: 12.697412345,
+                        evalue: 1.515236,
+                        query_from: 33,
+                        query_to: 38,
+                        hit_from,
+                        hit_to: hit_from + 5,
+                        query_frame: 0,
+                        hit_frame: 0,
+                        framed: [false, false],
+                        qrow: b"WCNYFW",
+                        srow: b"WENYCW",
+                        ops: None,
+                        query_first: 32,
+                        query_step: 1,
+                        blastn: false,
+                        alignment_identities: 0,
+                    })
+                },
+            )
+        })
+        .unwrap();
+    writer.finish(&mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+/// Owner 2026-11-30 Q-LS-OUT=A: `Hit_len`, `Hsp_hit-from` and `Hsp_hit-to` of a subject of 2^31
+/// letters or more are written as their values (NCBI's `Int4` members): the document is the one
+/// of a short subject with those numbers' digits replaced.
+#[test]
+fn a_hit_past_int4_is_written_with_its_values() {
+    let short = long_hit_document(7_654_321, 1_234_560);
+    for text in ["<Hit_len>7654321<", ">1234560<", ">1234565<"] {
+        assert_eq!(short.matches(text).count(), 1, "{text}");
+    }
+    for len in [1 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+        let from = len - 6;
+        let expected = short
+            .replace("<Hit_len>7654321<", &format!("<Hit_len>{len}<"))
+            .replace(">1234560<", &format!(">{from}<"))
+            .replace(">1234565<", &format!(">{}<", from + 5));
+        assert_eq!(long_hit_document(len, from), expected);
     }
 }
 

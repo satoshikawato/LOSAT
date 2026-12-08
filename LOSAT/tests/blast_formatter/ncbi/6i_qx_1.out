@@ -1,0 +1,93 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n.fa
+           5 sequences; 1,000 total letters
+
+
+
+Query= AB000012.1 accession hit
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+AB000012.1 accession hit                                              427     4e-124  1
+SRA:srahit sra hit                                                    239     2e-67   1
+nowhere plain hit                                                     237     5e-67   1
+subjA local hit                                                       235     3e-66   1
+fill1 filler one                                                      16.2    2.7     1
+
+
+
+For reading frame +1 of query sequence:
+
+AB000012.1  500  ------------------------------------------------------------  321
+srahit      401                                   ---------------------------  321
+nowhere     407                                 -----------------------------  321
+subjA       425                           -----------------------------------  321
+
+AB000012.1  320  ------------------------------------------------------------  141
+srahit      320  ------------------------------------------------------------  141
+nowhere     320  ------------------------------------------------------------  141
+subjA       320  ------------------------------------------------------------  141
+
+AB000012.1  140  -------------CSGACFQGAVGPQSFNEPEECCQGTAMIAALQT  3
+srahit      140  -------------                                   102
+nowhere     140  -------------S.                                 96
+subjA       140  -------------FN.S                               90
+
+For reading frame +2 of query sequence:
+
+For reading frame +3 of query sequence:
+
+For reading frame -1 of query sequence:
+
+AB000012.1  498  ------------------------------------------------------------  319
+srahit      399                                   ---------------------------  319
+nowhere     399                                   ---------------------------  319
+subjA       399                                   ---------------------------  319
+
+AB000012.1  318  ------------------------------------------------------------  139
+srahit      318  ------------------------------------------------------------  139
+nowhere     318  ------------------------------------------------------------  139
+subjA       318  ------------------------------------------------------------  139
+
+AB000012.1  138  -------------LRCVLSGSRWTPIV**ARGVLSRYRNDSGTANF  1
+srahit      138  -------------V.                                 94
+nowhere     138  -------------                                   100
+subjA       138  -------------*.                                 94
+
+For reading frame -2 of query sequence:
+
+AB000012.1  128  NVAPFSCETCS  96
+fill1       327  D.VRA..DN..  295
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 102200
+
+
+  Database: n.fa
+    Posted date:  Dec 8, 2026  12:01 PM
+  Number of letters in database: 1,000
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

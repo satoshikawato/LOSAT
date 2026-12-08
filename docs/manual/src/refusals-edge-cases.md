@@ -49,6 +49,7 @@ Two queries or two subjects with one id (`-parse_deflines`):
 - With `-in_pssm` (`psiblast` and `tblastn`), a subject or database sequence whose id is the local id of the PSSM query (`lcl|Query_1`) is refused (a database sequence in the formats of the generated ids above), even the PSSM query's own record.
 - A PSSM query whose ids are not one local id is shown with its ids even without `-parse_deflines`. A database sequence with one of them (`sp|P69905.2|` against a PSSM of `swissprot P69905.2`) is refused with or without the option, because NCBI shows the PSSM query for it.
 - A `-subject` record with one of those ids is refused under `-parse_deflines`, because NCBI's `tblastn` fails there.
+- In the library, the queries and the subjects of two `read_inputs` calls (or the records of `read_input_records` passed to `Inputs::new`) are refused under `-parse_deflines` where a subject record has the id of a query and is not the same record, as one `read_inputs` call of both refuses them: without the ids of one reading, LOSAT cannot show the query in the subject's place. `InputRecords::inputs` keeps those ids and writes NCBI's output.
 
 Database header records (the definition lines of a sequence):
 

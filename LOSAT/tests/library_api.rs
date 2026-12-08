@@ -4673,3 +4673,118 @@ fn a_query_row_that_starts_with_gaps_counts_as_the_table() {
         check(&context, &outcome, case.cli(COLUMNS));
     }
 }
+
+/// Line RG-XT item X7-6, fix round F2 of #1991 (review R-c2, F2): the queries and the subjects of
+/// two `read_inputs` calls, one of each, carry no mark of a find (neither reading had records of
+/// the other role), and their search is refused where the subjects find a query as a record with
+/// other contents, in the words of `read_inputs`' refusal of one reading of both (before: the
+/// reports showed the subject's own record where NCBI shows the query). Subjects of another
+/// reading that find no query, and a query of a subject's defline and letters (one record with
+/// it, as in one reading), are the command line's reports.
+#[test]
+fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    for (program, query, id, formats) in [
+        (
+            Program::Blastp,
+            "qpp_own_lcl_2.faa",
+            "lcl|kco1",
+            &["6", "0"][..],
+        ),
+        (Program::Blastx, "qpn_disp_1.fna", "lcl|kcd8", &["6"][..]),
+    ] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let (query_path, subject_path) = (fixture(query), fixture("kcp.fa"));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(program, options).unwrap();
+        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let refused = read_inputs(&search, &query_bytes, &subject_bytes).unwrap_err();
+        let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
+        let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
+        let error = match run_collect(&search, two, formats) {
+            Ok(outcome) => panic!(
+                "{program}: no refusal of {id}; the reports:\n{}",
+                String::from_utf8_lossy(&outcome.reports[0].bytes)
+            ),
+            Err(error) => error,
+        };
+        assert!(matches!(error, Error::Input(_)), "{program}: {error}");
+        assert_eq!(error.to_string(), refused.to_string(), "{program}");
+        let words = format!("a query and a subject record have the Seq-id {id} under");
+        assert!(error.to_string().contains(&words), "{program}: {error}");
+        assert!(run_batches(&search, two).is_err(), "{program}");
+        // Subjects of another reading with other ids: the command line's reports.
+        let records: Vec<String> = std::str::from_utf8(&subject_bytes)
+            .unwrap()
+            .split('>')
+            .skip(1)
+            .map(|record| format!(">{record}"))
+            .collect();
+        let holds_id = |record: &String| record.lines().next().unwrap().contains(&id[4..]);
+        let others: String = records
+            .iter()
+            .filter(|record| !holds_id(record))
+            .cloned()
+            .collect();
+        let others_path = temp_path("x76_two_others.fa");
+        std::fs::write(&others_path, &others).unwrap();
+        let (_, other_subjects) = read_inputs(&search, b"", others.as_bytes()).unwrap();
+        let distinct =
+            Inputs::new(&queries, &other_subjects).named(names.0, others_path.to_str().unwrap());
+        let outcome = run_collect(&search, distinct, &["6"])
+            .unwrap_or_else(|error| panic!("{program} others: {error}"));
+        let (bytes, _) = cli(&case, &query_path, &others_path, "6");
+        assert!(
+            outcome.reports[0].bytes == bytes,
+            "{program} others\n--- api\n{}\n--- cli\n{}",
+            String::from_utf8_lossy(&outcome.reports[0].bytes),
+            String::from_utf8_lossy(&bytes)
+        );
+        // BLASTX's query finds no other subject at this e-value; BLASTP's does.
+        let none = matches!(program, Program::Blastx);
+        assert_eq!(outcome.hsps.is_empty(), none, "{program} others");
+        let _ = std::fs::remove_file(&others_path);
+        // BLASTP's query of the subject's own defline and letters: one record with it, the
+        // command line's reports (BLASTX's query is of the other molecule type).
+        if !matches!(program, Program::Blastp) {
+            continue;
+        }
+        let same: String = records
+            .iter()
+            .filter(|record| holds_id(record))
+            .cloned()
+            .collect();
+        let same_path = temp_path("x76_two_same.faa");
+        std::fs::write(&same_path, &same).unwrap();
+        let (same_queries, _) = read_inputs(&search, same.as_bytes(), b"").unwrap();
+        let one = Inputs::new(&same_queries, &subjects).named(same_path.to_str().unwrap(), names.1);
+        for outfmt in formats {
+            let outcome = run_collect(&search, one, &[outfmt])
+                .unwrap_or_else(|error| panic!("{program} same -outfmt {outfmt}: {error}"));
+            let (bytes, _) = cli(&case, &same_path, &subject_path, outfmt);
+            assert!(
+                outcome.reports[0].bytes == bytes,
+                "{program} same -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&outcome.reports[0].bytes),
+                String::from_utf8_lossy(&bytes)
+            );
+            assert!(!outcome.hsps.is_empty(), "{program} same -outfmt {outfmt}");
+        }
+        let _ = std::fs::remove_file(&same_path);
+    }
+}

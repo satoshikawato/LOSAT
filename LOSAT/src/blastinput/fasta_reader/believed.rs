@@ -65,11 +65,6 @@ pub struct BelievedIds {
     /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
     /// in the existing trailing padding of `BelievedIds`.
     pub written_ids: bool,
-    /// Whether the scope of the reading found the record as a record of the other role with other
-    /// contents (`crate::seqid::id_scope::Collision::Differs`): a search of the record without that
-    /// scope cannot resolve the find, and refuses it (`api::run::check_inputs`). Fits in the
-    /// existing trailing padding of `BelievedIds`, as `written_ids`.
-    pub found_as_other: bool,
 }
 
 impl BelievedIds {
@@ -125,7 +120,6 @@ impl BelievedIds {
             shown: true,
             named_molecule: None,
             written_ids: false,
-            found_as_other: false,
         }
     }
 

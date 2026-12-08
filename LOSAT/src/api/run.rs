@@ -949,16 +949,13 @@ pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Er
         ));
     }
     // Records that left the ids of their reading (`Inputs::new` from the fields of
-    // `InputRecords`): a query that the reading found as a subject record with other contents
-    // cannot be resolved without them, and is refused as `read_inputs` refuses it.
+    // `InputRecords`, or from the records of two readings, one of the queries and one of the
+    // subjects): a query that the subjects find as a record with other contents cannot be
+    // resolved without the ids of one reading, and is refused as `read_inputs` refuses it.
     if search.parse_deflines()
         && !inputs.database
         && inputs.id_scope.is_none()
-        && inputs.query.iter().any(|record| {
-            record
-                .believed()
-                .is_some_and(|believed| believed.found_as_other)
-        })
+        && !inputs.subject.is_empty()
     {
         if let Some(refusal) = subject_find_refusal(search, inputs) {
             return Err(refusal);
@@ -970,28 +967,70 @@ pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Er
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
 /// `read_inputs`' refusal (`id_scope::subject_find_refusal`, the search's program's words) of the
-/// first query of `inputs` that its reading found as a subject record with other contents
-/// (`BelievedIds::found_as_other`), searched without the ids of that reading (`check_inputs`),
-/// where the ids of the subjects of `inputs` find it (`pssm_search::scope_of_subjects`; the
-/// refusal names the query's id that they find); none where they do not (subjects of another
-/// reading). Rare: an ordinary call never comes here.
-#[cold]
+/// first query of `inputs`, searched without the ids of a reading (`check_inputs`), that the
+/// subjects of `inputs` find as a record with other contents (`subject_find`); none where the ids
+/// of the subjects find no query (`pssm_search::scope_of_subjects`): the ordinary call ends there.
 #[inline(never)]
 fn subject_find_refusal(search: &Search, inputs: Inputs<'_>) -> Option<Error> {
     use crate::seqid::id_scope::Collision;
-    let scope = crate::algorithm::pssm_search::scope_of_subjects(true, inputs.subject);
-    let scope = scope?;
-    let id = inputs
+    let scope = crate::algorithm::pssm_search::scope_of_subjects(true, inputs.subject)?;
+    let found = inputs
         .query
         .iter()
-        .filter_map(crate::api::FastaRecord::believed)
-        .filter(|believed| believed.found_as_other)
-        .find_map(|believed| match scope.collision(&believed.ids, "query") {
-            Collision::Differs { id } => believed.ids.get(id),
-            Collision::None | Collision::Shared(_) => None,
-        })?;
+        .filter_map(FastaRecord::believed)
+        .any(|believed| !matches!(scope.collision(&believed.ids, "query"), Collision::None));
+    if !found {
+        return None;
+    }
+    let id = subject_find(search.program(), inputs)?;
     let refusal = crate::seqid::id_scope::subject_find_refusal(id, search.program().reader_name());
     Some(Error::Input(refusal.to_string().into_bytes()))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+/// The Seq-id that LOSAT's refusal names (`subject_find_refusal`) of the first query of `inputs`
+/// that the subjects of `inputs` find as a record with other contents, as `read_inputs` finds it
+/// in one reading of them (`refuse_subject_finds`): the scope of the subjects' ids, then the
+/// queries', each record with its mark (`RecordMark`: the defline that `read_inputs` keeps, the
+/// letters in upper case; none for ids not written on the defline), so a query of a subject's
+/// defline and letters is one record with it (`Collision::Shared`), and so is a later query of
+/// that query's ids. Rare: a call comes here only where the subjects find a query.
+#[cold]
+#[inline(never)]
+fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::seqid::ParsedSeqId> {
+    use crate::seqid::id_scope::{Collision, IdScope, RecordMark};
+    let scope = IdScope::new();
+    for (role, records, name) in [
+        (Role::Subject, inputs.subject, "subject"),
+        (Role::Query, inputs.query, "query"),
+    ] {
+        for record in records {
+            let Some(believed) = record.believed() else {
+                continue;
+            };
+            let defline = record
+                .source
+                .as_deref()
+                .map_or(&[][..], |source| &source.defline);
+            let mark = (believed.written_ids && !defline.is_empty()).then(|| {
+                let letters = record.sequence.to_ascii_uppercase();
+                RecordMark::new(
+                    defline,
+                    is_protein(program, role),
+                    &letters,
+                    std::iter::empty(),
+                )
+            });
+            scope.add_record(&believed.ids, mark, name);
+        }
+    }
+    inputs.query.iter().find_map(|record| {
+        let believed = record.believed()?;
+        match scope.collision(&believed.ids, "query") {
+            Collision::Differs { id } => believed.ids.get(id),
+            Collision::None | Collision::Shared(_) => None,
+        }
+    })
 }
 
 /// The searches of a call: `formats` grouped by hit list size and cut (`search_groups`), and the

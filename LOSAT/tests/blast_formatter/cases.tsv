@@ -3691,3 +3691,7 @@ setsrc_inner_18_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt 18
 setsrc_inner_6tax_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames'
 setsrc_inner_18_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt 18 -parse_deflines
 setsrc_inner_6tax_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames' -parse_deflines
+# Rows from prefetch_0_6e_def_line on (2026-12-08): whether a table of a database archive leaves the class of definition lines in NCBI's registry, read back by the next archive's message (NCBI's text reader posts the bad bytes of a value, 803.7, only of a class it holds). NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New input: in/db_def_line.asn (in/db.asn, then an archive of no results whose message is `:Blast-def-line { title "é" }`). Without the prefetch (PRE_FETCH_SEQS_LIMIT=0) a table whose fields read no subject (`6 qseqid evalue`) loads no definition lines and the message's class is unknown (prefetch_0_6e_def_line); one that shows the subject's id loads them (prefetch_0_6_def_line); with the prefetch (the limit unset) the first table loads them too (prefetch_6e_def_line).
+prefetch_0_6e_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt '6 qseqid evalue'
+prefetch_0_6_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 6
+prefetch_6e_def_line	-archive in/db_def_line.asn -outfmt '6 qseqid evalue'

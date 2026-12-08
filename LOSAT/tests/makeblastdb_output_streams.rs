@@ -495,7 +495,7 @@ fn makeblastdb_output_files_on_a_full_device_end_as_makeblastdb_ends() {
     check(FULL_CASES);
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114,1133
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:640-646
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
 /// `-input_type blastdb` with `BLASTDB` through a link named as a file of the output database

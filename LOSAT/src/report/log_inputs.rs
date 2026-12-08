@@ -475,7 +475,7 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
         }
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114,1133
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1300
     // `makeblastdb` removes any existing database at `-out` (defaulting to `-in`) before writing,
     // and resolves the newly built database afterward for metadata, both under the absolute name

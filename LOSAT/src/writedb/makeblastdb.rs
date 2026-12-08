@@ -1136,7 +1136,7 @@ fn copy_input_databases(
     cerr: &mut Option<&mut dyn Write>,
 ) -> Result<(), MakedbError> {
     let seqtype = seq_type(is_protein);
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114,1133
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:640-646
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
     // The reader of the input makes its search path when it opens the input, after

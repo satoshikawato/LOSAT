@@ -129,14 +129,13 @@ impl Hsp<'_> {
     }
 }
 
-/// Per-HSP header stored in [`Hsps::hsps`]: its subject key, end index in `segments`, its
-/// strands and whether its subject's Bioseq is a protein (`Hsp::subject_protein`).
+/// Per-HSP header stored in [`Hsps::hsps`]: its subject key, end index in `segments` and its
+/// strands (16 bytes; a subject's molecule is the section's, `Hsps::subject_proteins`).
 #[derive(Clone, Copy)]
 struct HspMeta {
     subject: u32,
     end: usize,
     strands: HspStrands,
-    subject_protein: bool,
 }
 
 /// The HSPs of one query's section in the order of its Seq-align set after the sort and the
@@ -146,8 +145,7 @@ pub(crate) struct Hsps {
     /// The subject starts of `segments` that 32 bits do not hold, by segment index (empty for
     /// every ordinary input).
     wide_subjects: WidePositions,
-    /// Each HSP's subject, the end of its segments in `segments`, `Hsp::strands` and
-    /// `Hsp::subject_protein`.
+    /// Each HSP's subject, the end of its segments in `segments` and `Hsp::strands`.
     hsps: Vec<HspMeta>,
     /// Each HSP's `Hsp::query` once one is not `SeqKey::Query` (`push_dense_seg`); empty while
     /// every HSP's query row is the section's query (the search programs').
@@ -167,12 +165,14 @@ pub(crate) struct Hsps {
     /// Whether the query's Bioseq is a protein (`IsProtein`, `CAlnMixSeq::m_IsAA`): the
     /// program's query's. A query row of `other_queries` has its own (`Hsps::hsp`).
     query_protein: bool,
-    /// Whether the subjects' Bioseqs are proteins as the program's are, which each HSP takes
-    /// (`push_dense_seg`) unless NCBI's scope finds another's (`set_subject_proteins`).
+    /// Whether the subjects' Bioseqs are proteins as the program's are: each HSP's
+    /// `Hsp::subject_protein` unless NCBI's scope finds another's (`subject_proteins`).
     subject_protein: bool,
-    /// The molecules that `set_subject_proteins` read, by subject index, kept only where a query
-    /// row is a subject's Bioseq (`query_rows`), whose `Hsp::query_protein` they give.
-    query_row_proteins: Vec<bool>,
+    /// Whether NCBI's scope finds each subject's Bioseq a protein, by subject index
+    /// (`set_subject_proteins`; empty where none was read, and a subject past it has
+    /// `subject_protein`): its HSPs' `Hsp::subject_protein`, and the `Hsp::query_protein` of a
+    /// query row that is a subject's Bioseq (`query_rows`).
+    subject_proteins: Vec<bool>,
     /// The query rows (by `Hsp::query`) whose Bioseqs are not of the molecule of the program's
     /// query rows, each with whether it is a protein: a PSSM query of the molecule `other`
     /// (`pairwise::UnreadableQuery`, `set_query_not_protein`), a protein query Bioseq that a
@@ -196,7 +196,7 @@ impl Default for Hsps {
             translate_nuc_to_nuc: false,
             query_protein: true,
             subject_protein: true,
-            query_row_proteins: Vec::new(),
+            subject_proteins: Vec::new(),
             other_queries: Vec::new(),
         }
     }
@@ -289,7 +289,6 @@ impl Hsps {
             subject,
             end: self.segments.len(),
             strands,
-            subject_protein: self.subject_protein,
         });
     }
 
@@ -355,24 +354,24 @@ impl Hsps {
         keys
     }
 
-    /// Sets each HSP's `Hsp::subject_protein` to whether NCBI's scope finds its subject's Bioseq a
-    /// protein (`found`, by subject index: `ReportSequences::subject_proteins`; a subject past it
-    /// keeps the program's). A Bioseq the scope finds for a subject's id (`blast_formatter`'s
+    /// Sets each HSP's `Hsp::subject_protein` (and the `Hsp::query_protein` of a query row that is
+    /// a subject's Bioseq) to whether NCBI's scope finds its subject's Bioseq a protein (`found`,
+    /// by subject index: `ReportSequences::subject_proteins`; a subject past it keeps the
+    /// program's). A Bioseq the scope finds for a subject's id (`blast_formatter`'s
     /// archive: a database's or a Bioseq record's of another molecule than the program's) gives
     /// its own molecule to `CAlnMixSeq::m_IsAA`.
     pub(crate) fn set_subject_proteins(&mut self, found: &[bool]) {
-        for hsp in &mut self.hsps {
-            if let Some(&protein) = found.get(hsp.subject as usize) {
-                hsp.subject_protein = protein;
-            }
-        }
-        if self
-            .query_rows
-            .iter()
-            .any(|query| matches!(query, SeqKey::Subject(_)))
-        {
-            self.query_row_proteins = found.to_vec();
-        }
+        self.subject_proteins.clear();
+        self.subject_proteins.extend_from_slice(found);
+    }
+
+    /// Whether NCBI's scope finds subject `subject`'s Bioseq a protein (`subject_proteins`).
+    #[inline]
+    fn subject_is_protein(&self, subject: u32) -> bool {
+        self.subject_proteins
+            .get(subject as usize)
+            .copied()
+            .unwrap_or(self.subject_protein)
     }
 
     /// HSP `index`.
@@ -390,11 +389,7 @@ impl Hsps {
         let query_protein = match (other, query) {
             (Some(protein), _) => protein,
             (None, SeqKey::Query | SeqKey::Row(_)) => self.query_protein,
-            (None, SeqKey::Subject(run)) => self
-                .query_row_proteins
-                .get(run as usize)
-                .copied()
-                .unwrap_or(self.subject_protein),
+            (None, SeqKey::Subject(run)) => self.subject_is_protein(run),
         };
         Hsp {
             query,
@@ -404,7 +399,7 @@ impl Hsps {
             segments: &self.segments[start..meta.end],
             wide_subjects: &self.wide_subjects,
             strands: meta.strands,
-            subject_protein: meta.subject_protein,
+            subject_protein: self.subject_is_protein(meta.subject),
         }
     }
 

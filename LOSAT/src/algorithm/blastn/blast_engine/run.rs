@@ -9163,7 +9163,9 @@ type ParsedSubjectRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubj
 /// The `-subject` records (`records`, their reports' parsed records made once in `parsed`) that
 /// NCBI's scope finds as a query of the run read so far with other contents
 /// (`query_batch::SubjectFinds::resolve`, against the batch's scope at its first searched query
-/// `start`; `record`: the input record of each number of that scope), for the run's reports.
+/// `start`), for the run's reports. The scope's numbers are the run's input records, skipped ones
+/// too (review R-b of #1991, FINDING 3): the batch's `input` records from `input_start`, and the
+/// run's records before them where the search read them before it (`x_query_stream::Queries`).
 /// Called only where a read met such a record (`IdScope::differs`); a refusal stops the run at the
 /// batch, as the read's refusal of such a record did (line RG-XT item X7-6).
 #[cold]
@@ -9177,10 +9179,18 @@ fn resolve_subject_finds<'r>(
         bool,
         &std::cell::OnceCell<ParsedSubjectRecords>,
     ),
-    record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
+    (input, input_start, queries): (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
     output_formats: &[BlastnOutputFormat],
     program: &str,
 ) -> Result<crate::blastinput::query_batch::SubjectFinds> {
+    let record = |item: usize| {
+        let record = match (item.checked_sub(input_start), queries) {
+            (Some(at), _) => input.get(at)?,
+            (None, x_query_stream::Queries::Records { input: run, .. }) => run.get(item)?,
+            (None, _) => return None,
+        };
+        Some(crate::report::query_bioseq::QueryRecordRef::of(record))
+    };
     let parsed = parsed.get_or_init(|| {
         crate::report::db_subject::parsed_records(
             records
@@ -9197,7 +9207,7 @@ fn resolve_subject_finds<'r>(
             .iter()
             .enumerate()
             .filter_map(|(index, subject)| Some((u32::try_from(index).ok()?, subject.as_deref()?))),
-        record,
+        &record,
         &found_writers(output_formats, true),
         program,
     )
@@ -9678,7 +9688,10 @@ fn run_in_pool(
         // The reports of the batches before a batch at which the run stops (for the first batch,
         // the prologs that come with them), before the batch's messages and its error.
         macro_rules! write_reports_before {
-            () => {{
+            () => {
+                write_reports_before!(SamAtStop::Written)
+            };
+            ($sam:expr) => {{
                 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the loop builds no table after this, so its keep
                 // frees the `qs` it holds before the reports are written (`Keep::close_qs`;
                 // nothing with the switch off). No NCBI counterpart (memory only).
@@ -9695,6 +9708,7 @@ fn run_in_pool(
                         &report_ranges,
                         outputs,
                         &output_formats,
+                        $sam,
                         BatchResults {
                             hit_lists,
                             warnings: &warnings[..start],
@@ -9768,29 +9782,20 @@ fn run_in_pool(
             query_scopes.as_ref(),
             args.id_scope.as_deref().filter(|scope| scope.differs()),
         ) {
-            // The scope's numbers are the run's input records, skipped ones too (review R-b of
-            // #1991, FINDING 3).
-            let input = batch_records.input();
-            let record = |item: usize| {
-                let record = match (item.checked_sub(input_start), &queries) {
-                    (Some(at), _) => input.get(at)?,
-                    (None, x_query_stream::Queries::Records { input: run, .. }) => run.get(item)?,
-                    (None, _) => return None,
-                };
-                Some(crate::report::query_bioseq::QueryRecordRef::of(record))
-            };
             match resolve_subject_finds(
                 scope,
                 scopes,
                 start,
                 (prepared.records, args.show_gis, &subject_parsed),
-                &record,
+                (batch_records.input(), input_start, queries),
                 &output_formats,
                 args.app().name(),
             ) {
                 Ok(finds) => subject_finds = finds,
                 Err(refusal) => {
-                    write_reports_before!();
+                    // No SAM bytes (`SamAtStop::Unwritten`).
+                    stream.drop_sam();
+                    write_reports_before!(SamAtStop::Unwritten);
                     batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
                     return Err(refusal);
                 }
@@ -11026,9 +11031,9 @@ struct BatchResults<'a> {
 }
 
 /// Writes what NCBI has written when a query batch fails, before its error: the reports of
-/// the batches before (`before`, the queries searched so far; without the epilog), or, for
-/// the first batch, the outfmt 0 prolog of the sinks that write it with the reports (the
-/// others wrote it before the search, `write_pairwise_prologs`).
+/// the batches before (`before`, the queries searched so far; without the epilog; the SAM
+/// documents as `sam` says), or, for the first batch, the outfmt 0 prolog of the sinks that write
+/// it with the reports (the others wrote it before the search, `write_pairwise_prologs`).
 #[allow(clippy::too_many_arguments)]
 fn write_before_failed_batch(
     args: &BlastnArgs,
@@ -11037,6 +11042,7 @@ fn write_before_failed_batch(
     ranges: &ReportRanges<'_>,
     outputs: &mut ReportOutputs<'_>,
     output_formats: &[BlastnOutputFormat],
+    sam: SamAtStop,
     results: BatchResults<'_>,
 ) -> Result<()> {
     if before.searched.is_empty() {
@@ -11048,7 +11054,7 @@ fn write_before_failed_batch(
             false,
         )
     } else {
-        write_batch_reports(
+        write_reports(
             args,
             before,
             subjects,
@@ -11057,9 +11063,30 @@ fn write_before_failed_batch(
             output_formats,
             results,
             false,
+            x_rpt_stream::Written {
+                sam_unwritten: sam == SamAtStop::Unwritten,
+                ..x_rpt_stream::Written::default()
+            },
             None,
         )
     }
+}
+
+/// What the reports written before a batch at which the run stops (`write_before_failed_batch`,
+/// `x_rpt_stream::Stream::finish_sam`) do with the run's SAM documents (outfmt 17), whose records
+/// NCBI holds until the end of the run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SamAtStop {
+    /// Written: an NCBI error destroys the formatter, which writes the records of the batches
+    /// before (`blastn_app.cpp:186-327`).
+    Written,
+    /// Not written (no SAM bytes): the run stops at a batch's refusal of a `-subject` find
+    /// (`resolve_subject_finds`; line RG-XT item X7-6), such as a query of a later batch that
+    /// NCBI's scope finds for a `-subject` record. Where NCBI goes on, its document names every
+    /// query of the run in its header; where it exits 3 (`CSeqVector_CI`), it writes the records
+    /// of the batches before: no bytes are a prefix of both. (A refusal at the first batch
+    /// writes no SAM bytes either way.)
+    Unwritten,
 }
 
 /// The subjects as the reports read them: what the batches searched, how the reports show
@@ -11184,10 +11211,11 @@ fn write_reports_untimed(
                     .sam_spec()
                     .map(|spec| x_rpt_stream::sam_document(args, spec))
             }));
+            // `Written::sam_unwritten`: the documents take the records and are not written.
             sam_targets.extend(own_sams.iter_mut().map(|document| {
                 document.as_mut().map(|document| SamTarget {
                     document,
-                    finish: true,
+                    finish: !written.sam_unwritten,
                 })
             }));
         }

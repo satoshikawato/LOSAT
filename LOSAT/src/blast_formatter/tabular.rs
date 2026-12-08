@@ -2657,17 +2657,16 @@ fn source_facts(
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:166-196, 246-255
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:834-878
-/// The refusal of a table row (outfmt 6, 7, 10) of a subject that no Bioseq holds
-/// ([`SubjectSource::NoBioseq`]): NCBI's table keeps no Seq-id of the subject for its accession
-/// fields (`sacc`, `saccver`, the default table's second field), whose best choice of no Seq-id it
-/// follows as a null pointer, an exception whose trace changes from run to run (exit 255); its
-/// other formats write the subject. A table without those fields (`-outfmt "6 qseqid slen"`) is
-/// deterministic in NCBI BLAST+, and LOSAT does not write the other tables yet.
-pub(super) const NO_BIOSEQ_ROW: &str = "a row of a local or SRA subject Seq-id that neither the \
-     request nor the database holds (NCBI BLAST+ follows a null pointer at its accession \
-     fields; LOSAT does not write the other tables yet)";
+/// What LOSAT's refusal at a row where NCBI has no result (`report::tabular::row_stop_refusal`)
+/// says of the subject `subject` that no Bioseq holds ([`SubjectSource::NoBioseq`]): its
+/// Seq-align id, as `failed_database_subject` names a database sequence.
+fn failed_no_bioseq(subject: &ParsedSubject) -> String {
+    format!(
+        "subject Seq-id {} is a local or SRA Seq-id that neither the request nor the database \
+         holds, by which NCBI BLAST+'s scope gets no Bioseq",
+        String::from_utf8_lossy(&subject.alignment_fasta())
+    )
+}
 
 /// The refusal of a database sequence whose load by an id of an archive NCBI's places may answer
 /// with another sequence, or with none.
@@ -2726,8 +2725,8 @@ fn lookup_database_oid(
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
 /// search programs' Seq-align id). Not found is NCBI's ask of its servers, or for an id of
 /// `asks_no_server` no sequence and no ask (`SubjectSource::NoBioseq`: an empty Bioseq handle,
-/// which the pairwise, structured and organism formats write as NCBI does and the tables refuse,
-/// [`NO_BIOSEQ_ROW`]); a lookup that throws, a
+/// which every format writes as NCBI does, the tables up to a row where NCBI has no result,
+/// `failed_no_bioseq`); a lookup that throws, a
 /// header with a UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as
 /// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
 /// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
@@ -3094,7 +3093,27 @@ fn subject_entries<'d>(
                     }
                 }
             }
-            (SubjectSource::NoBioseq(_), _) => return Err(refused(NO_BIOSEQ_ROW)),
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:808-882
+            // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+            // An empty Bioseq handle (`ParsedSubject::scope_finds_none`): the rows of the search
+            // programs' empty handle (`FailedLookup::empty_handle`), with the length
+            // `kInvalidSeqPos` that `GetSequenceLength` gives where no Bioseq holds the id (`slen`
+            // of a row that leaves the subject block out; a row that reads the handle prints 0).
+            (SubjectSource::NoBioseq(subject), _) => SubjectValues::of_parsed(
+                subject,
+                spec,
+                u32::MAX as usize,
+                std::borrow::Cow::Owned(TabularTaxonomy::default()),
+                protein,
+                false,
+                index,
+                |problem| {
+                    refused(&format!(
+                        "a subject Seq-id {} that has {problem}",
+                        String::from_utf8_lossy(&subject.alignment_fasta())
+                    ))
+                },
+            )?,
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), _) => {
                 let replaced = records.replaced[index].as_ref();
                 let shown = replaced
@@ -3681,7 +3700,7 @@ pub(super) fn print_object(
                     SubjectSource::Bioseq(at) | SubjectSource::Query(at) => {
                         failed_record_title(*at, records.records[stop.subject].shown_id())
                     }
-                    SubjectSource::NoBioseq(_) => return Err(refused(NO_BIOSEQ_ROW)),
+                    SubjectSource::NoBioseq(subject) => failed_no_bioseq(subject),
                 };
                 return Err(row_stop_refusal(stop, describe, PROGRAM));
             }
@@ -4318,6 +4337,8 @@ impl<'p> PrePass<'p, '_, '_> {
             TabularField::QueryCovHsp,
         ]);
         let subject_block = spec.reads_subject_bioseq();
+        // A subject that no Bioseq holds: an empty Bioseq handle (`FailedLookup::empty_handle`).
+        let no_bioseq = matches!(subjects.sources[s_idx], SubjectSource::NoBioseq(_));
         let made = &self.made;
         let scope = self.scope;
         let read_length = |key: BioseqKey| match made.map_length(key, key.bioseq(scope)) {
@@ -4368,7 +4389,10 @@ impl<'p> PrePass<'p, '_, '_> {
             End::Ncbi(error) if translated => at_row(error),
             other => other.into(),
         })?;
-        if length_throws {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-882
+        // The subject block's catch ends the row (`return -1`) where its load throws, and where
+        // its Bioseq handle is empty (`SetSubjectId` of the handle throws).
+        if length_throws || (no_bioseq && subject_block) {
             return Ok(row);
         }
         if subject_block {
@@ -4431,6 +4455,17 @@ impl<'p> PrePass<'p, '_, '_> {
             // reading the sequence map's length where the map has been made.
             let translated_rows = if read.is_ok() { 2 } else { reached };
             for row in 0..translated_rows {
+                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
+                // The subject row of a subject that no Bioseq holds throws at its Bioseq handle
+                // (`CAlnVec::GetBioseqHandle`), after the query row's letters and translation,
+                // where the counts' block opens (`RowPlan::rows_plus`; `nident` alone opens it
+                // only with identities).
+                if row == 1 && no_bioseq && plan.rows_plus().is_some() {
+                    let exception = unresolved_row(id);
+                    return Err(at_row(
+                        crate::cli::NativeError::exception(&exception).into(),
+                    ));
+                }
                 if let Some(Ok(length)) =
                     keys[row].and_then(|key| self.made.map_length(key, key.bioseq(self.scope)))
                 {

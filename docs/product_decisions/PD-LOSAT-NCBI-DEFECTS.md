@@ -6672,10 +6672,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.x72c.ps.qc_then_other.f15`, `db.x72c.ps.other_then_qc.f15` and `db.x72c.ps.gen_case.two.f15`), and writes the report as in one batch where none
   has (row `db.x72c.ps.q2_mut_then_c.f15`, an over-refusal; item X7-2g). In such a report made after the drop, a reported database sequence with the id of a
   query of the next query batch, which NCBI searches just before it writes the report (psiblast writes a query's report after it
-  searches the next query), is refused too, as NCBI shows that query for it: by the id that `-parse_deflines` reads, or
-  without the option by the generated id `lcl|Query_N` in any letter case, which a record that `-query_loc` skips keeps (rows
-  `db.x72c.ps.other_then_exact.f15`, `db.x72c.ps.gen_maker.f15`, `db.x72c.ps.gen_maker3.f15`,
-  `db.x72c.ps.gen_maker.qloc.f15` and `db.x72c.dl.gen_maker.bs1.f15`; item X7-2g). deltablast's `-show_domain_hits` writes a main-database sequence whose id
+  searches the next query), shows that query's record, as NCBI does (refused from #1935 until #1988, `PD-LOSAT-NCBI-DEFECTS
+  #1988`): by the id that `-parse_deflines` reads, or without the option by the generated id `lcl|Query_N`, which a record
+  that `-query_loc` skips keeps (rows `db.x72c.ps.other_then_exact.f15`, `db.x72c.ps.gen_maker.f15`,
+  `db.x72c.ps.gen_maker3.f15`, `db.x72c.ps.gen_maker.qloc.f15` and `db.x72c.dl.gen_maker.bs1.f15`). deltablast's `-show_domain_hits` writes a main-database sequence whose id
   the domain database holds as that domain database's sequence in such a report too, as NCBI shows it, through line DBID item dlz's domain
   records (rows `db.x72c.dl.dlb_b_show.pd.f15`, `db.x72c.dl.dlb_b_show.pd.f13` and `db.x72c.dl.dlb_b_q2.pd.bs1.f15`; decision XT-X7-2c-11), and refuses it
   where that id is also the id of a query of its batch (the one that `-parse_deflines` reads, or the generated `lcl|Query_N`) and the

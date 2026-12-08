@@ -30,10 +30,7 @@
   recorded, a run of one batch is refused before the search for a query whose id (or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ) is held by a sequence of the domain database that its loader does not serve, or by a sequence of `-db` that
   `-db`'s loader does not serve. A query whose Bioseq NCBI BLAST+'s scope gets for the id only by a name alone on its line
   (such as `gb||AB12` for `pir|AB12|`), which it gets or not by the other Seq-ids that the run holds, is refused with the
-  words of line RG-KB's item 12i-c. A reported database sequence
-  with the id of a query of the next batch, which NCBI BLAST+ searches just before it writes the report (`psiblast`
-  writes a query's report after it searches the next query), is refused, with or without
-  `-parse_deflines`, as NCBI BLAST+ shows that query for it; `deltablast -show_domain_hits` writes
+  words of line RG-KB's item 12i-c. `deltablast -show_domain_hits` writes
   a main-database sequence whose id the domain database holds as that domain sequence there too, as
   NCBI BLAST+ does, and refuses it where that id is also the id of a query of its batch (the one
   that `-parse_deflines` reads, or `lcl|Query_N`) and the domain database's loader may serve a sequence for it

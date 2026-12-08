@@ -48,7 +48,10 @@ pub(crate) struct InPssmRounds {
 /// - with `-out_ascii_pssm`, a PSSM with `informationContent` (the long form) whose
 ///   `weightedResFreqsPerPos`, `informationContent`, `numMatchingSeqs` or the
 ///   `gaplessColumnWeights` it reads do not cover every column (`PrintAsciiPssm` dereferences
-///   the missing matrix or reads past the vectors: undefined behaviour).
+///   the missing matrix or reads past the vectors: undefined behaviour), and a PSSM with scores
+///   whose query's coding, letters or sizes LOSAT refuses at the query set-up, after round 1's
+///   files (`InPssmFile::ascii_refusal`: `PrintAsciiPssm` converts the coding and reads the
+///   letters and scores by them first).
 ///
 /// A PSSM that `CPsiBlastValidate::Pssm` refuses gets NCBI's error when the search starts, before
 /// any file (the batch stop, `blast_engine::psiblast_stop_at_pssm_query`).
@@ -84,6 +87,9 @@ fn written_back_refusal(file: &InPssmFile, request: &PssmRequest) -> Result<()> 
         bail!("{}", matrix_name_refusal("with -out_pssm"));
     }
     if request.ascii_path.is_some() {
+        if let Some(refusal) = &file.ascii_refusal {
+            bail!("{refusal}");
+        }
         check_long_ascii(&file.object)?;
         if !ascii_letters_defined(&file.object) {
             bail!(
@@ -107,7 +113,8 @@ fn written_back_refusal(file: &InPssmFile, request: &PssmRequest) -> Result<()> 
 /// `tk_low_iupac.files`), and to the capitals, `*` and `-` of ncbieaa; any other byte gives 0xff,
 /// whose `char` (-1) reads before `NCBISTDAA_TO_AMINOACID`, and an NCBIstdaa code of 28 or more
 /// reads past it (NCBI BLAST+ 2.17.0 printed a NUL byte, M4a-1c E probe
-/// `old_ps_bad_iupacaa.ps.files`).
+/// `old_ps_bad_iupacaa.ps.files`). The codes of ncbi8aa are copied as NCBIstdaa codes
+/// (`SeqData::ncbi8aa`).
 fn ascii_letters_defined(object: &PssmWithParameters) -> bool {
     match object
         .pssm
@@ -123,10 +130,10 @@ fn ascii_letters_defined(object: &PssmWithParameters) -> bool {
         Some(SeqData::Ncbieaa(text)) => text
             .iter()
             .all(|&c| c.is_ascii_uppercase() || c == b'*' || c == b'-'),
-        Some(
-            SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_),
-        )
-        | None => true,
+        Some(data @ SeqData::Other(_)) => data
+            .ncbi8aa()
+            .is_none_or(|codes| codes.iter().all(|&code| usize::from(code) < BLASTAA_SIZE)),
+        Some(SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_)) | None => true,
     }
 }
 
@@ -195,8 +202,8 @@ fn check_long_ascii(object: &PssmWithParameters) -> Result<()> {
 }
 
 /// The query's letters as NCBIstdaa codes (`CPssm::GetQuerySequenceData`, which converts an
-/// IUPACaa or NCBIeaa `Seq-data`, an IUPACaa letter in either case: `ascii_letters_defined`;
-/// `in_pssm` admits only letters of NCBIstdaa).
+/// IUPACaa or NCBIeaa `Seq-data`, an IUPACaa letter in either case, and copies ncbi8aa's codes:
+/// `ascii_letters_defined`; `in_pssm` admits only letters of NCBIstdaa).
 fn query_codes(object: &PssmWithParameters) -> Vec<u8> {
     const LETTERS: &[u8; BLASTAA_SIZE] =
         crate::algorithm::pssm_search::in_pssm::NCBISTDAA_TO_AMINOACID;
@@ -214,10 +221,8 @@ fn query_codes(object: &PssmWithParameters) -> Vec<u8> {
             .iter()
             .map(|letter| LETTERS.iter().position(|c| c == letter).unwrap_or(0) as u8)
             .collect(),
-        Some(
-            SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_),
-        )
-        | None => Vec::new(),
+        Some(data @ SeqData::Other(_)) => data.ncbi8aa().map(<[u8]>::to_vec).unwrap_or_default(),
+        Some(SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_)) | None => Vec::new(),
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:202, 253-258
     // NCBI reference (598d8ae6): c++/src/objects/scoremat/Pssm.cpp:61-74 (`CPssm::GetQueryLength`)
@@ -243,15 +248,37 @@ pub(crate) struct InputFiles {
     /// Its ASN.1 text (the bytes before NCBI's throw, `thrown`).
     pub(crate) asn: Option<Vec<u8>>,
     /// Its ASCII PSSM (none after NCBI's throw: `SavePssmToFile` writes the ASN.1 file first).
-    pub(crate) ascii: Option<Vec<u8>>,
+    pub(crate) ascii: Option<super::pssm_save::InsertedText>,
     /// NCBI's posts of the bytes that the ASN.1 text's stream replaces.
     pub(crate) posts: Vec<ReplacedChar>,
     /// NCBI's error where its ASN.1 text stream threw at an element stated as `NULL` in the
-    /// query (`pssm::WrittenPssm::thrown`), which ends the run after the file is written.
+    /// query, or at a delay buffer whose read failed (`pssm::WrittenPssm::thrown`), which ends
+    /// the run after the file is written.
     pub(crate) thrown: Option<crate::cli::NativeError>,
+    /// How that stream ends the ASN.1 text (`ostream::DocumentEnd::of` the throw).
+    pub(crate) end: crate::report::ostream::DocumentEnd,
+}
+
+impl InputFiles {
+    /// The ASN.1 file's text of the input PSSM `object` (`InPssmRounds::object`), which NCBI's
+    /// stream ends as `end` (`pssm_save::AsnText::end`).
+    pub(crate) fn asn_text<'a>(
+        &'a self,
+        object: Option<&'a PssmWithParameters>,
+    ) -> Option<super::pssm_save::AsnText<'a>> {
+        self.asn.as_deref().map(|bytes| super::pssm_save::AsnText {
+            end: self.end,
+            ..super::pssm_save::AsnText::of(bytes, object)
+        })
+    }
 }
 
 impl InPssmRounds {
+    /// The input PSSM's object (`pssm_save::AsnText` of its ASN.1 text).
+    pub(crate) fn object(&self) -> Option<&PssmWithParameters> {
+        self.object.as_ref()
+    }
+
     /// LOSAT's refusal of the input PSSM's files (`rounds_input`), made once the database is opened
     /// for a run that searches (`blastp::blast_engine` `search_cli`).
     pub(crate) fn refuse_written_back(&self) -> Result<()> {
@@ -277,18 +304,25 @@ impl InPssmRounds {
                 ascii: None,
                 posts: Vec::new(),
                 thrown: None,
+                end: crate::report::ostream::DocumentEnd::Whole,
             });
         };
-        let (asn, posts, thrown) = match request.asn_path {
+        let (asn, posts, thrown, end) = match request.asn_path {
             Some(_) => {
                 let written = crate::report::serial::pssm::asn_text_written(object, None)
                     .map_err(|error| anyhow::anyhow!("{error}"))?;
+                let end = crate::report::ostream::DocumentEnd::of(written.thrown.as_deref());
                 let thrown = written
                     .thrown
                     .map(|thrown| crate::cli::NativeError::thrown("psiblast", &thrown));
-                (Some(written.bytes), written.replaced, thrown)
+                (Some(written.bytes), written.replaced, thrown, end)
             }
-            None => (None, Vec::new(), None),
+            None => (
+                None,
+                Vec::new(),
+                None,
+                crate::report::ostream::DocumentEnd::Whole,
+            ),
         };
         let ascii = request
             .ascii_path
@@ -300,12 +334,14 @@ impl InPssmRounds {
             ascii,
             posts,
             thrown,
+            end,
         })
     }
 
     /// The ASN.1 text of the input PSSM after round 1's K/A write-back (`ungapped`: `kbp_psi[0]`,
     /// `gapped`: `kbp_gap_psi[0]` of the round's search), which `-save_pssm_after_last_round`
-    /// writes after a round 1 without alignments.
+    /// writes after a round 1 without alignments, with the object and the values it writes (for
+    /// `pssm_save::AsnText`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:150-168
     /// NCBI reference (598d8ae6): c++/src/objects/scoremat/Pssm.cpp:157-191 (`CPssm::SetLambda`
@@ -318,9 +354,9 @@ impl InPssmRounds {
         request: &PssmRequest,
         ungapped: KarlinBlk,
         gapped: KarlinBlk,
-    ) -> Result<(Option<Vec<u8>>, Vec<ReplacedChar>)> {
+    ) -> Result<WrittenBack> {
         let (Some(object), Some(_)) = (self.object.as_ref(), request.asn_path.as_ref()) else {
-            return Ok((None, Vec::new()));
+            return Ok((None, Vec::new(), None));
         };
         // Round 1's write of the object (`files`) read each delay buffer of another format into
         // it (`PssmWithParameters::update_delayed`): this write writes the values read, without
@@ -337,10 +373,18 @@ impl InPssmRounds {
             h_ungapped: ungapped.h,
         };
         crate::report::serial::pssm::asn_text_posting_with_karlin(&object, Some(karlin))
-            .map(|(asn, posts)| (Some(asn), posts))
+            .map(|(asn, posts)| (Some(asn), posts, Some((object, karlin))))
             .map_err(|error| anyhow::anyhow!("{error}"))
     }
 }
+
+/// `InPssmRounds::written_back`'s ASN.1 text, NCBI's posts of it, and the object and values it
+/// writes.
+pub(crate) type WrittenBack = (
+    Option<Vec<u8>>,
+    Vec<ReplacedChar>,
+    Option<(PssmWithParameters, crate::report::serial::pssm::FinalKarlin)>,
+);
 
 /// `PrintAsciiPssm` of a file PSSM, with the ancillary data that `ExtractPssmAncillaryData` takes
 /// from it: the scores of the file (`GetScores`), the query's letters (`GetQuerySequenceData`), the
@@ -349,7 +393,7 @@ impl InPssmRounds {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:792-804
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:117-134
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:186-196
-pub(crate) fn ascii_pssm(object: &PssmWithParameters) -> Vec<u8> {
+pub(crate) fn ascii_pssm(object: &PssmWithParameters) -> super::pssm_save::InsertedText {
     ascii_pssm_with(object, &ascii_ancillary(object))
 }
 
@@ -379,7 +423,7 @@ pub(crate) fn ascii_ancillary(object: &PssmWithParameters) -> [(&'static str, Ka
 pub(crate) fn ascii_pssm_with(
     object: &PssmWithParameters,
     blocks: &[(&str, KarlinBlk)],
-) -> Vec<u8> {
+) -> super::pssm_save::InsertedText {
     let pssm = &object.pssm;
     let rows_n = usize::try_from(pssm.num_rows).unwrap_or(0);
     let columns = usize::try_from(pssm.num_columns).unwrap_or(0);

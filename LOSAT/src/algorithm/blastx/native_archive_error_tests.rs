@@ -199,7 +199,8 @@ fn the_sorthits_refusal_is_not_a_write_failure() {
     assert!(crate::report::pairwise::is_sort_column_refusal(&error));
     let text = "-sorthits: the total score of the description table's last subject is wider \
                     than its column (more than 99999 bits), where NCBI BLAST+ 2.17.0 writes \
-                    spaces without end; run without -sorthits";
+                    spaces without end (it pads the column with a negative width); run \
+                    without -sorthits";
     assert_eq!(error.to_string(), text);
     // No cause after the text (`main`'s "Caused by:" lines).
     assert_eq!(error.chain().count(), 1);

@@ -367,6 +367,18 @@ impl RunLog {
     }
 }
 
+#[cfg(test)]
+impl RunLog {
+    /// The log of a run whose start's post to the file of `-logfile` failed (`start_failed`; a
+    /// malformed `.ncbirc`'s post to `/dev/full`), for the tests of the batches' end.
+    pub(super) fn start_failed_for_tests() -> RunLog {
+        RunLog {
+            target: None,
+            start_failed: true,
+        }
+    }
+}
+
 /// The messages of one search of a call (`RunLog::sink`).
 pub(super) struct RunSink<'a> {
     log: &'a mut RunLog,

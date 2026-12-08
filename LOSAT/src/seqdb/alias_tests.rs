@@ -1319,7 +1319,7 @@ fn v5_rejects_non_strict_weak_equivalent_seqid_pairs() {
     ] {
         let err = check(multi_exc).unwrap_err().to_error().to_string();
         assert!(
-            err.contains("fail NCBI's `s_CompareSeqId` with different exceptions"),
+            err.contains("fail NCBI's Seq-id comparison with different exceptions"),
             "{multi_exc:?}: {err}"
         );
     }

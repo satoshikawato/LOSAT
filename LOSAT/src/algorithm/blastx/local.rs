@@ -166,12 +166,21 @@ fn search_records(
     let batch_size = app::query_batch_size(BATCH_SIZE as u32)? as usize;
     let xml_matrix = super::blast_xml::xml_matrix_failure(&resolved, true);
     // `-subject` under `-parse_deflines`: the records whose finds the read before the search and
-    // the loop resolve (`SubjectFinding`), as the command line's (`native::run_inner`).
-    let subject_records = args
-        .id_scope
-        .as_ref()
-        .zip(resolved.first())
-        .map(|(_, options)| super::native::SubjectRecords::new(&subjects, options, args.show_gis));
+    // the loop resolve (`SubjectFinding`), as the command line's (`native::run_inner`), for the
+    // reports of every format of the call.
+    let subject_formats: Option<Vec<_>> = args.id_scope.as_ref().map(|_| {
+        resolved
+            .iter()
+            .map(super::report::FoundFormat::of)
+            .collect()
+    });
+    let program = resolved.first().map(|options| options.program().refusal);
+    let subject_records = subject_formats
+        .as_deref()
+        .zip(program)
+        .map(|(formats, program)| {
+            super::native::SubjectRecords::new(&subjects, formats, program, args.show_gis)
+        });
     let subject_finds = args.id_scope.as_deref().zip(subject_records.as_ref());
     let xml_scan = scan_xml_titles(
         &resolved,
@@ -900,7 +909,7 @@ fn write_run(
         batch_take.note_searched(queries, results, queries_before)?;
         // `-subject` under `-parse_deflines`: the batch's finds of its records (line RG-XT item
         // X7-6), which its reports check below, as the command line's (`native::run_inner`).
-        let subject_finds = batch_take.subject_finds(queries_before);
+        let batch_finds = batch_take.subject_finds(queries_before);
         // Every format and the hit list read the lists in the order of the reports.
         report::sort_lists(results, SubjectLoc::of_run(database.is_some()));
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:283-288 (cited at
@@ -970,13 +979,13 @@ fn write_run(
         }
         batch_scopes.reported(queries);
         // `-subject`: the reported pairs whose record the scope finds as a query, which the
-        // reports write, else LOSAT's refusal (`native::check_subject_finds`, with the search's
-        // options, as the database's reported sequences above).
+        // reports of every format of the call write, else LOSAT's refusal
+        // (`native::check_subject_finds`, with the search's options).
         let found = match shown {
             ShownSubjects::Fasta { parsed, .. } if database.is_none() => {
                 super::native::check_subject_finds(
-                    &subject_finds,
-                    &parsed.subjects,
+                    &batch_finds,
+                    (&parsed.subjects, subject_finds.map(|(_, records)| records)),
                     results,
                     queries,
                     query_scopes

@@ -3959,9 +3959,9 @@ fn resolve_subject_finds(
 /// (`finds`, `parsed` their parsed ids by subject index): as a database's reported sequences
 /// (`check_found_queries`), each reported pair goes through `report::query_bioseq::check`, by
 /// the subject index and naming the record (`Named::Record`), which notes the found query's
-/// Bioseq that the reports write (`BatchReports::seen`); then a table that reads the rows refuses
-/// a plus-strand HSP that NCBI cannot translate past that Bioseq's length
-/// (`refuse_rows_past_found_query_len`).
+/// Bioseq that the reports write (`BatchReports::seen`); then a report that translates the rows
+/// (a table that reads them, XML or JSON) refuses a plus-strand HSP that NCBI cannot translate
+/// past that Bioseq's length (`refuse_rows_past_found_query_len`).
 fn check_found_records(
     outputs: &[crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
@@ -4039,7 +4039,7 @@ fn check_found_records(
             )?;
         }
     }
-    if !formats.iter().any(|format| format.reads_rows()) {
+    if !formats.iter().any(|format| format.translates_found_rows()) {
         return Ok(());
     }
     let throws = crate::report::query_bioseq::first_rows_throw(
@@ -4066,10 +4066,13 @@ fn check_found_records(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:970-986
 /// The check of the batch's HSPs `spans` (`report::query_bioseq::first_rows_throw`) against the
 /// found queries' Bioseqs that the reports write (`BatchReports::seen`): a table that reads the
-/// alignment's rows (`report::TblastxOutputFormat::reads_rows`) translates the found query's
-/// Bioseq for the subject row with `GetWholeAlnSeqString`, which throws `eTranslateFailure` where
-/// a plus-strand HSP straddles that Bioseq's length with a clipped length not divisible by 3
-/// (`report::query_bioseq::tblastx_rows_throw`), and NCBI's run ends. LOSAT refuses the
+/// alignment's rows, and BLAST XML, XML2 and JSON, which write them
+/// (`report::TblastxOutputFormat::translates_found_rows`), translate the found query's Bioseq
+/// for the subject row with `CAlnVec`, which throws `eTranslateFailure` where a plus-strand HSP
+/// straddles that Bioseq's length with a clipped length not divisible by 3
+/// (`report::query_bioseq::tblastx_rows_throw`): NCBI's run ends (the tables, outfmt 13 and 14),
+/// or the query's XML or JSON report is written without its hits after an error message
+/// (outfmt 5, 15 and 16), which LOSAT does not write. LOSAT refuses the
 /// sequence: found by the query's own Seq-align id under `-parse_deflines` (`scopes`), at once
 /// (`common::database::refuse_id_of_a_query`); found by a generated id, with the refusal held
 /// (`Ok(Some)`) as `check_found_queries`'s.
@@ -4080,7 +4083,7 @@ fn refuse_rows_past_found_query_len(
     scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     oid: impl Fn(u32) -> crate::seqdb::Oid,
 ) -> Result<Option<anyhow::Error>> {
-    if !formats.iter().any(|format| format.reads_rows()) {
+    if !formats.iter().any(|format| format.translates_found_rows()) {
         return Ok(None);
     }
     let Some((query, ordinal)) =

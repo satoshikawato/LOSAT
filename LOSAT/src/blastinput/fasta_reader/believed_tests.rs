@@ -438,9 +438,9 @@ fn one_record_is_marked_whatever_the_case_of_either_copy() {
 // growth over dev); `written_ids` fits in the existing trailing padding.
 #[test]
 fn believed_ids_size_and_written_ids_flag() {
-    use crate::blastinput::fasta_reader::believed::BelievedIds;
     // Pin `size_of::<BelievedIds>()` to dev's size (264 bytes on 64-bit) so per-record memory
-    // under `-parse_deflines` does not grow (no `Option<RecordMark>` field on `BelievedIds`).
+    // under `-parse_deflines` does not grow (no `Option<RecordMark>` field on `BelievedIds`). The
+    // module's own type (`super::*`): a 32-bit build (wasm32), without the check, imports nothing.
     #[cfg(target_pointer_width = "64")]
     assert_eq!(std::mem::size_of::<BelievedIds>(), 264);
     let records = read(

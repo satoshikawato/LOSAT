@@ -675,13 +675,17 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
 }
 
 /// A read error of a TBLASTN `-db` HSP whose database sequence's Seq-id names a query's record
-/// (`SubjectSource::Query`: the first HSP of the database sequence p1 in query p3's block of
-/// `tests/blast_formatter/in/kb12g_tn_d7_db.asn`, whose interval is edited to run backwards with
-/// a position past 2^32 - 1) is refused with the reader's own words, as an HSP of any other
-/// subject, in the pairwise and query-anchored reports: exit status 1.
+/// (`SubjectSource::Query`: the database sequence p1 in query p3's block of
+/// `tests/blast_formatter/in/kb12g_tn_d7_db.asn`) is refused with the alignment reader's own
+/// words, as the same read error of another database sequence's HSP (z1 in the same block), in
+/// the pairwise and query-anchored reports: exit status 1. Each HSP's Std-seg is split in two,
+/// the second with a subject interval that runs backwards past 2^32 - 1, so that the subject row
+/// still has letters (where every interval of the row runs backwards, NCBI's `GetSeqRange`
+/// throws `Row is empty` before the reader).
 #[test]
 fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
     use std::ffi::OsString;
+    const P32: u64 = 1 << 32;
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
     let archive =
         std::fs::read_to_string(format!("{dir}/in/kb12g_tn_d7_db.asn")).expect("the fixture");
@@ -690,33 +694,66 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
     assert_eq!(archive.matches(named).count(), 1);
     let database = format!("{dir}/in/db/kb12g_tn7").replace('"', "\"\"");
     let archive = archive.replacen(named, &format!("subject database \"{database}\","), 1);
-    let interval = |from: u64, to: u64| {
+    // One Std-seg of query p3's block: the query's interval, then the subject's.
+    let (i10, i12, i14, i16) = (
+        " ".repeat(10),
+        " ".repeat(12),
+        " ".repeat(14),
+        " ".repeat(16),
+    );
+    let int = |from: u64, to: u64, strand: &str, id: &str| {
         format!(
-            "from {from},\n                to {to},\n                strand plus,\n                \
-             id local str \"p1\""
+            "int {{\n{i16}from {from},\n{i16}to {to},\n{i16}strand {strand},\n{i16}id local str \
+             \"{id}\"\n{i14}}}"
         )
     };
-    // p1's interval 134..=214 in the blocks of queries p3 and p1: the first is edited.
-    assert_eq!(archive.matches(&interval(134, 214)).count(), 2);
-    let edited = archive.replacen(
-        &interval(134, 214),
-        &interval(4_294_967_500, 4_294_967_420),
-        1,
+    let segment = |subject: &str, [q_from, q_to, s_from, s_to]: [u64; 4]| {
+        format!(
+            "{{\n{i12}dim 2,\n{i12}ids {{\n{i14}local str \"p3\",\n{i14}local str \"{subject}\"\n\
+             {i12}}},\n{i12}loc {{\n{i14}{},\n{i14}{}\n{i12}}}\n{i10}}}",
+            int(q_from, q_to, "unknown", "p3"),
+            int(s_from, s_to, "plus", subject),
+        )
+    };
+    let run = |subject: &str, whole: [u64; 4], split: [[u64; 4]; 2]| {
+        let original = segment(subject, whole);
+        assert_eq!(archive.matches(&original).count(), 1, "{subject}");
+        let halves = format!(
+            "{},\n{i10}{}",
+            segment(subject, split[0]),
+            segment(subject, split[1])
+        );
+        let edited = archive.replacen(&original, &halves, 1);
+        ["0", "1"].map(|outfmt| {
+            let words: Vec<OsString> = ["-archive", "-", "-outfmt", outfmt]
+                .iter()
+                .map(OsString::from)
+                .collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let status = super::super::run_with(&words, &mut edited.as_bytes(), &mut out, &mut err);
+            (status, out.len(), String::from_utf8(err).expect("UTF-8"))
+        })
+    };
+    // p1 names query p1's record; z1 names none.
+    let query_named = run(
+        "p1",
+        [8, 34, 134, 214],
+        [[8, 20, 134, 172], [21, 34, P32 + 500, P32 + 459]],
     );
-    for outfmt in ["0", "1"] {
-        let words: Vec<OsString> = ["-archive", "-", "-outfmt", outfmt]
-            .iter()
-            .map(OsString::from)
-            .collect();
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = super::super::run_with(&words, &mut edited.as_bytes(), &mut out, &mut err);
-        let err = String::from_utf8(err).expect("UTF-8");
-        assert_eq!(status, 1, "outfmt {outfmt}: {err}");
+    let other = run(
+        "z1",
+        [8, 63, 134, 301],
+        [[8, 20, 134, 172], [21, 63, P32 + 500, P32 + 372]],
+    );
+    for (outfmt, (got, other)) in ["0", "1"].into_iter().zip(query_named.iter().zip(&other)) {
+        let (status, out, err) = got;
+        assert_eq!((*status, *out), (1, 0), "outfmt {outfmt}: {err}");
         assert!(
             err.contains(
                 "a Std-seg row with an interval that runs backwards and a position past 2^32 - 1"
             ),
             "outfmt {outfmt}: {err}"
         );
+        assert_eq!(got, other, "outfmt {outfmt}");
     }
 }

@@ -333,12 +333,12 @@ impl XDeadHits {
     /// pages, as far as they last: a record of Pass 1 wrote that many fresh bytes. Nothing where
     /// none is lent (before the give, or after the take).
     fn pay(&self, bytes: usize) {
-        let lent = self.lent.read().unwrap_or_else(PoisonError::into_inner);
-        if lent.1 == 0 || bytes == 0 {
-            return;
-        }
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         {
+            let lent = self.lent.read().unwrap_or_else(PoisonError::into_inner);
+            if lent.1 == 0 || bytes == 0 {
+                return;
+            }
             let page = rustix::param::page_size();
             let want = bytes.div_ceil(page);
             let taken = self
@@ -362,6 +362,8 @@ impl XDeadHits {
                 };
             }
         }
+        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+        let _ = bytes;
     }
 
     // No NCBI counterpart: memory placement only (above).

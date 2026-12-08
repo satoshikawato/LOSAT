@@ -1702,35 +1702,13 @@ pub(super) fn print_object(
             (&mut q_hits, &mut config.seq_scores),
         )?;
         config.table_values = given.into_inner();
-        if view == PairwiseView::Pairwise {
-            if let Some(masks) = q_html_masks.as_mut() {
-                masks.clear();
-            }
-            let pairs = pq.row_pairs(q, &q_hits, !query_masks[q].is_empty());
-            match rows {
-                Some(Translated::Blastx) => {
-                    blastx_row_masks(&mut q_hits, &query_masks[q], &pairs, q_html_masks.as_mut())
-                }
-                Some(Translated::Tblastx) => {
-                    tblastx_row_masks(&mut q_hits, &query_masks[q], &pairs, q_html_masks.as_mut())
-                }
-                Some(Translated::Tblastn) | None => {
-                    crate::algorithm::blastp::blast_engine::set_row_masks(
-                        &mut q_hits,
-                        Some(plain_masks.as_slice()),
-                        [&empty_subject_masks[0], &empty_subject_masks[1]],
-                        &pairs,
-                        q_html_masks.as_mut(),
-                    )
-                }
-            }
-        }
-        // The writers without a query range (TBLASTN's, BLASTX's) write the query as their first.
-        if matches!(rows, Some(Translated::Tblastn | Translated::Blastx)) {
-            for hit in &mut q_hits {
-                hit.hit.q_idx = 0;
-            }
-        }
+        query_rows(
+            (pq, q, &mut q_hits),
+            (&query_masks[q], &plain_masks, &empty_subject_masks),
+            rows,
+            view == PairwiseView::Pairwise,
+            q_html_masks.as_mut(),
+        );
 
         let epilog = stopped.is_none() && q + 1 == write_end;
         let q_sequences = if view != PairwiseView::Pairwise {
@@ -4260,6 +4238,49 @@ fn query_masks(
         }
     }
     Ok(out)
+}
+
+/// The rows of the hits `hits` of the planned query `pq` (index `q`) before they are written:
+/// in the pairwise report (`pairwise`), the query rows with the query's masks `masks` in lower
+/// case (`plain_masks`, each query's without frames, for the writers of untranslated query rows;
+/// the subjects' are none), through `pq`'s `row_pairs`, where under `-html` each row's masks go
+/// to `html_masks` (cleared first); then the query index of each hit is 0 for the writers without
+/// a query range (TBLASTN's, BLASTX's), which write the query as their first.
+fn query_rows(
+    (pq, q, hits): (&PlannedQuery<'_>, usize, &mut [PairwiseHit]),
+    (masks, plain_masks, empty_subject_masks): (
+        &[(i32, i32, i8)],
+        &[Vec<(i32, i32)>],
+        &[HashMap<(u32, u32), Vec<(i32, i32)>>; 2],
+    ),
+    rows: Option<Translated>,
+    pairwise: bool,
+    mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+) {
+    if pairwise {
+        if let Some(html) = html_masks.as_deref_mut() {
+            html.clear();
+        }
+        let pairs = pq.row_pairs(q, hits, !masks.is_empty());
+        match rows {
+            Some(Translated::Blastx) => blastx_row_masks(hits, masks, &pairs, html_masks),
+            Some(Translated::Tblastx) => tblastx_row_masks(hits, masks, &pairs, html_masks),
+            Some(Translated::Tblastn) | None => {
+                crate::algorithm::blastp::blast_engine::set_row_masks(
+                    hits,
+                    Some(plain_masks),
+                    [&empty_subject_masks[0], &empty_subject_masks[1]],
+                    &pairs,
+                    html_masks,
+                )
+            }
+        }
+    }
+    if matches!(rows, Some(Translated::Tblastn | Translated::Blastx)) {
+        for hit in hits {
+            hit.hit.q_idx = 0;
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2518-2521

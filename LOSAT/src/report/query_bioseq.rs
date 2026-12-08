@@ -686,10 +686,11 @@ pub fn tblastx_rows_throw(plus: bool, start0: usize, end: usize, seen_len: usize
 
 /// The first of the HSPs `spans` (the run's searched query, the subject's ordinal id, whether the
 /// subject row is on the plus strand, and its 0-based nucleotide range `[start0, end)`) whose
-/// subject row TBLASTX's tables translate from a found query Bioseq noted in `seen` (by the
-/// query's own, weak or generated id: [`FoundShown::of`]) where [`tblastx_rows_throw`] holds:
-/// NCBI ends the run there, so LOSAT refuses the sequence (the caller,
-/// `tblastx::blast_engine::run_impl::refuse_rows_past_found_query_len`).
+/// subject row TBLASTX's tables, XML and JSON translate from a found query Bioseq noted in `seen`
+/// (by the query's own, weak or generated id: [`FoundShown::of`]) where [`tblastx_rows_throw`]
+/// holds: NCBI ends the run there, or writes the query's XML or JSON report without its hits, so
+/// LOSAT refuses the sequence (the callers,
+/// `tblastx::blast_engine::run_impl::refuse_rows_past_found_query_len` and `check_found_records`).
 pub(crate) fn first_rows_throw(
     seen: &FoundShown,
     spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)>,
@@ -929,11 +930,13 @@ pub(crate) const TABLE_EFFECT: &str = "takes that query for it in the tables (ou
      sequence with a taxid where a taxonomy database is found (BLASTX's and RPSTBLASTN's tables \
      can stop with an exception)";
 
-/// What NCBI does with it in TBLASTX's tables that read the alignment's rows where an HSP
-/// straddles the found query's end ([`first_rows_throw`]).
+/// What NCBI does with it in TBLASTX's reports that translate the alignment's rows (the tables
+/// that read them, BLAST XML, XML2 and JSON) where an HSP straddles the found query's end
+/// ([`first_rows_throw`]).
 pub(crate) const ROWS_EFFECT: &str = "stops with an exception in the tables (outfmt 6, 7, 10 and \
-     20) whose fields read the alignment's rows, where an HSP passes the end of that query \
-     (TBLASTX)";
+     20) whose fields read the alignment's rows and in BLAST JSON and XML2 files (outfmt 13 and \
+     14), and writes BLAST XML, XML2 and JSON (outfmt 5, 15 and 16) without that query's hits, \
+     where an HSP passes the end of that query (TBLASTX)";
 
 /// What NCBI does with it in psiblast's rounds after the first and in a saved PSSM.
 pub(crate) const SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, from \

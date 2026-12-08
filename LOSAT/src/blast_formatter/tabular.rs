@@ -3563,6 +3563,7 @@ pub(super) fn print_object(
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-567,828-840
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:389-439,856-860
     // The rows read the titles of the subjects that they print only through the fields of
     // `SetSubjectId` (sseqid, sgi, sacc, saccver), whose `GetSeqIdList` makes the title for a
     // `lcl|Subject_` or `gnl|BL_ORD_ID` id. The `sall` ids of a Bioseq without a Blast-def-line

@@ -680,7 +680,7 @@ impl Affixes {
 /// `NStr::HtmlDecode`, the affixes of the flags 0 (none with `fLeavePrefixSuffix`,
 /// `leave_prefix_suffix`), `x_CleanAndCompress` and the capital.
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4060-4107
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4066-4107
 fn finish_defline(
     inp: &DeflineInput<'_>,
     feats: Option<&dyn DeflineFeatures>,

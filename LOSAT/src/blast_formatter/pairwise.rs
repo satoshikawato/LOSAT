@@ -2059,10 +2059,10 @@ fn run_values(
     parsed.clear();
     parsed.extend(pq.runs_parsed(shown));
     own_ids.clear();
-    own_ids.extend(parsed.iter().zip(&pq.run_ids).enumerate().filter_map(
+    own_ids.extend((0u32..).zip(parsed.iter().zip(&pq.run_ids)).filter_map(
         |(s_idx, (subject, &id))| {
             let other = subject.as_deref()?.alignment_id() != id;
-            other.then(|| (s_idx as u32, id.clone()))
+            other.then(|| (s_idx, id.clone()))
         },
     ));
     sources.clear();

@@ -23,8 +23,9 @@
 //!
 //! One Bioseq on both rows (line RG T3c fix 1). A subject that is the query's own Bioseq
 //! (`Hsps::set_query_bioseq`: one record read as the query and as a subject under
-//! `-parse_deflines`) is, with `fPreserveRows` (BLASTP, BLASTN), the query's `m_AnotherRow`: a
-//! sequence of its own. With `fForceTranslation` (TBLASTX) `Add` makes no other row, so the HSP's
+//! `-parse_deflines`; in BLASTX, a database sequence whose Seq-id names the query's record) is,
+//! with `fPreserveRows` (BLASTP, BLASTN, BLASTX), the query's `m_AnotherRow`: a sequence of its
+//! own. With `fForceTranslation` (TBLASTX) `Add` makes no other row, so the HSP's
 //! two rows are the query's one `CAlnMixSeq` (`Mix::add`): no sequence is then in every Dense-seg
 //! as often as the mix has Dense-segs (no single refseq, `Mix::merge`), the record's subject
 //! positions are placed on the query's own row or, from the second such HSP on, on its extra rows
@@ -186,10 +187,11 @@ pub(crate) enum MixError {
     /// `DisplaySeqalign` does not catch (only `Add` is in its `try`, showalign.cpp:2060-2083, quoted
     /// at `super::write_section`): the exception leaves the formatter before the section's first
     /// byte, and the application's `CATCH_ALL` ends the run with `Error: NCBI C++ Exception` (exit
-    /// 255). Only the query's own Bioseq added with `fForceTranslation` (TBLASTX) gets there
-    /// (`Mix::merge_match`, `Mix::build`), and a query read at the width 3 whose letters are a
-    /// protein's (module doc); `super::write_section` and `super::write_unreadable_section` fail
-    /// with it (`NcbiException::into_io_error`).
+    /// 255). Only the query's own Bioseq gets there, added with `fForceTranslation` (TBLASTX,
+    /// `Mix::merge_match`, `Mix::build`) or as the `m_AnotherRow` of a BLASTX query (a database
+    /// sequence whose Seq-id names the query's record, line RG-KB item 12g), and a query read at
+    /// the width 3 whose letters are a protein's (module doc); `super::write_section` and
+    /// `super::write_unreadable_section` fail with it (`NcbiException::into_io_error`).
     NcbiThrows(NcbiException),
     /// NCBI frees a segment that it still reads, where a write into a row's map replaces the last
     /// `CRef` of a segment (a `CAlnMixStarts` holds its segments by `CRef`, `m_Segments` by raw
@@ -1536,8 +1538,9 @@ impl Mix {
     /// 0 make segments of length 0, on the query's rows of the first frame group, which are plus
     /// (`fPreserveRows`, `place`): no minus-strand row holds one (there the fill starts at the end
     /// of the segment being read, that segment's own start only for a length of 0). The only
-    /// other stop of this function, `MixError::NcbiAborts`, needs the query's own Bioseq, which
-    /// BLASTX's protein subjects never are.
+    /// other stop of this function, `MixError::NcbiAborts`, needs the query's own Bioseq, which a
+    /// BLASTX subject is only as a database sequence whose Seq-id names the query's record
+    /// (`pairwise::blastx_section_hsps`, line RG-KB item 12g).
     ///
     /// A row that `BuildRows` left out keeps the `m_RowIdx` of -1 of `CAlnMixSeq()`: the extra
     /// rows of a sequence without starts, the query's own Bioseq whose `m_AnotherRow` kept none

@@ -6114,6 +6114,132 @@ fn a_held_report_handed_on_leaves_out_the_hits_that_the_making_scope_finds() {
     assert_eq!(hand_on(&[]).load(1), HitLoad::Placed);
 }
 
+// Line PS, PS-DLTX: a query's held report has the `Hit` Q, whose Seq-align id the scope of the
+// query's batch finds as a query (the query's generated id, `CallReads::found`): the batch's
+// prefetch loads nothing of Q. The later call that makes the report after NCBI's loop drops the
+// batch (`CallReads::dropped`; deltablast's epilog) loads Q's database record there
+// (`HitLoads::hand_held_on`), whose taxids the report looks up (`HitLoads::loaded`); a making in
+// the batch's scope, or in a later scope that finds a query for Q's id
+// (`CallReads::later_found`), loads nothing of Q.
+#[test]
+fn a_found_hit_handed_on_after_its_batch_is_dropped_is_loaded() {
+    let q = sequence(vec![gb("QQ000001", 1)], 0);
+    let read = ReportRead {
+        one_by_one: false,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let loads = |dropped: bool, later_found: &[HeldKey]| {
+        let call = CallReads {
+            held: true,
+            later: true,
+            dropped,
+            found: [(0, 0)].into_iter().collect(),
+            later_found: later_found.iter().copied().collect(),
+            ..CallReads::default()
+        };
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(read, vec![Some(0)])],
+            |key: usize| (key == 0).then_some(&q),
+            |_: usize, _: usize| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let dropped = loads(true, &[]);
+    assert_eq!(dropped.held_out(), &[HeldKey::Key(0)]);
+    assert!(dropped.found(0, 0));
+    assert_eq!(dropped.load(0), HitLoad::Loaded);
+    assert!(dropped.loaded(0));
+    assert!(!loads(false, &[]).loaded(0));
+    assert!(!loads(true, &[HeldKey::Key(0)]).loaded(0));
+}
+
+// Line PS, PS-DLTX (review 1, S2): the walk of a run whose formats refuse a throw
+// (`FormatThrow::Refused`, `HitLoads::unordered`: a library call of psiblast that writes outfmt 15
+// and 6) reads a found `Hit` where the making of its held report loads it, as the ordered walk
+// does (`CallReads::making_reads`, one rule): the epilog's making, a later call's after NCBI
+// drops the batch, an arrival's whose scope finds no query for it. The query's held report has
+// the `Hit` Q, whose Seq-align id the scope of its batch finds as a query (`CallReads::found`).
+#[test]
+fn both_walks_read_a_found_hit_where_its_held_report_is_made() {
+    let q = sequence(vec![gb("QQ000001", 1)], 0);
+    let read = |batch: usize| ReportRead {
+        one_by_one: false,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    let held = CallReads {
+        held: true,
+        found: [(0, 0)].into_iter().collect(),
+        ..CallReads::default()
+    };
+    let epilog = CallReads {
+        epilog: true,
+        ..held.clone()
+    };
+    let later = CallReads {
+        later: true,
+        dropped: true,
+        ..held.clone()
+    };
+    // (case, the call, whether report 1 (batch 1, no `Hit`) arrives and makes the report, whether
+    // Q is read).
+    let cases = [
+        ("epilog", epilog.clone(), false, true),
+        ("later, after the drop", later.clone(), false, true),
+        (
+            "later, in the batch",
+            CallReads {
+                dropped: false,
+                ..later.clone()
+            },
+            false,
+            false,
+        ),
+        (
+            "later, found there",
+            CallReads {
+                later_found: [HeldKey::Key(0)].into_iter().collect(),
+                ..later
+            },
+            false,
+            false,
+        ),
+        ("never", held, false, false),
+        ("arrival", epilog.clone(), true, true),
+        (
+            "arrival, found there",
+            CallReads {
+                held_found: [(1, HeldKey::Key(0))].into_iter().collect(),
+                ..epilog
+            },
+            true,
+            false,
+        ),
+    ];
+    let ordered = FormatThrow::from(Some(RunThrow::every_row(AfterThrow::EndsReport)));
+    for (case, call, arrives, read_q) in cases {
+        let mut reports = vec![(read(0), vec![Some(0)])];
+        if arrives {
+            reports.push((read(1), Vec::new()));
+        }
+        for run in [ordered, FormatThrow::Refused(ThrowRefusal::Mixed)] {
+            let loads = HitLoads::of_call(
+                LoadsBefore::none(),
+                run,
+                reports.clone(),
+                |key: usize| (key == 0).then_some(&q),
+                |_: usize, _: usize| 0,
+                (&call, NO_HOLDER_LINES),
+            );
+            assert!(loads.found(0, 0), "{case} {run:?}");
+            assert_eq!(loads.loaded(0), read_q, "{case} {run:?}");
+        }
+    }
+}
+
 #[test]
 fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alone() {
     // Review 1 of line DBID hr-3, M3 with the prefetch on (probe family `m3`, `q12.it2.6n.ne`): O

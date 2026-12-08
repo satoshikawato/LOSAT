@@ -3826,6 +3826,15 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The length of the query's letters (`query_letters`): a query read now from a database
+    /// record shorter than the one searched has rows past its end (line RG-F3 item 6i), where
+    /// NCBI's minus-strand read wraps and gives none (`row_letters::seq_string_range`).
+    fn query_size(&self, q_idx: usize) -> Option<u32> {
+        self.check_query(q_idx);
+        u32::try_from(self.query_letters.len()).ok()
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         self.check_query(q_idx);
         out.extend_from_slice(&self.query_label);
@@ -4063,9 +4072,19 @@ fn tblastx_row_masks(
         if let (Some(row), Some(frame)) = (hit.query_seq.as_mut(), hit.query_frame) {
             let mut letters = std::mem::take(row).into_bytes();
             let ends = (hit.hit.q_start, hit.hit.q_end);
+            // The row's masks are those of its shown frame, also over the gaps of a row past the
+            // end of the query's record (`x_OutputSeq`'s `frame` is `s_GetFrame` with the
+            // record's length).
+            let shown = crate::report::pairwise::shown_frame(
+                frame,
+                ends.0,
+                ends.1,
+                Some(hit.hit.query_length),
+            );
             lower_row_masks(
                 &mut letters,
                 frame,
+                shown,
                 ends,
                 &by_frame,
                 subject,

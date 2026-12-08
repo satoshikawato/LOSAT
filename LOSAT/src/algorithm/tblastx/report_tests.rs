@@ -435,6 +435,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(query_row_masks(
         &mut plus,
         1,
+        true,
         0,
         29,
         &masks,
@@ -448,6 +449,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(query_row_masks(
         &mut minus,
         -1,
+        false,
         0,
         29,
         &masks,
@@ -460,6 +462,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(!query_row_masks(
         &mut other,
         2,
+        true,
         1,
         27,
         &masks,

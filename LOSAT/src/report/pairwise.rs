@@ -6613,7 +6613,7 @@ fn write_tblastx_hsp_info<W: Write>(
 /// with a record shorter than the one searched, `blast_formatter`), where `s_GetFrame`'s
 /// truncating `%` of a negative distance gives -1, 0 or +1 (`tabular_seqalign::frame`); the
 /// hit keeps the frame of whole residues from the end, with which the writers rebuild the row.
-fn shown_frame(frame: i8, start: usize, end: usize, length: Option<usize>) -> i8 {
+pub(crate) fn shown_frame(frame: i8, start: usize, end: usize, length: Option<usize>) -> i8 {
     let high = start.max(end);
     match length {
         Some(length) if frame < 0 && high > length => super::tabular_seqalign::frame(

@@ -33,6 +33,7 @@ use super::blast_engine::{TblastxHsp, TblastxQueryStats, TblastxReportRun};
 use super::ncbi_cutoffs::try_compute_eff_lengths_tblastx;
 use super::subjects::SubjectSetNumbers;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names;
@@ -499,8 +500,8 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                             hit.q_start.max(hit.q_end) as i32,
                         );
                         let (hit_from, hit_to) = (
-                            hit.s_start.min(hit.s_end) as i32,
-                            hit.s_start.max(hit.s_end) as i32,
+                            hit.s_start.min(hit.s_end) as SubjectPos,
+                            hit.s_start.max(hit.s_end) as SubjectPos,
                         );
                         let plus = hit.query_frame > 0;
                         // The HSP's frame is read in its own record: a later record of a
@@ -510,7 +511,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                         // strand counts from that Bioseq's end, as the tables'
                         // (`query_bioseq::ncbi_frame`).
                         let own_record_length = match found {
-                            Some(found) => i32::try_from(found.length())?,
+                            Some(found) => SubjectPos::try_from(found.length())?,
                             None => subjects.length(hit.s_idx as usize),
                         };
                         hsps.hsp(&XmlHsp {
@@ -523,9 +524,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                             hit_to,
                             query_frame: translation_frame(
                                 plus,
-                                query_from,
-                                query_to,
-                                record_length,
+                                query_from.into(),
+                                query_to.into(),
+                                record_length.into(),
                             ),
                             hit_frame: translation_frame(
                                 hsp.subject_frame > 0,

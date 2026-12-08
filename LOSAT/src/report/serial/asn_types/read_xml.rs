@@ -1209,6 +1209,18 @@ impl<S: AsnSource> Input for XmlInput<S> {
         )
     }
 
+    /// `ReadInt4`'s (`signed`) or `ReadUint4`'s form read to 2^63 - 1 (`number`).
+    fn read_position(&mut self, signed: bool) -> R<i64> {
+        step!(self, self.number(i64::MAX as u64, signed))
+    }
+
+    /// `ReadInt4`'s or `ReadUint4`'s overflow, whose report names only the line.
+    #[cold]
+    #[inline(never)]
+    fn refuse_position(&mut self, _mark: usize, _signed: bool) -> R<i64> {
+        Err(self.number_error(NumberStop::Overflow))
+    }
+
     fn skip_number(&mut self, signed: bool) -> R<()> {
         step!(self, self.skip_digits(signed))
     }

@@ -104,7 +104,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:304-305
         // The letters of the query's Bioseq at record positions (`QueryRecord::letters`, from
         // position 0), whose `CSeqVector` stops at the record's end.
@@ -121,7 +121,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let found = self
             .found_at(q_idx, s_idx)
             .map(|(found, _)| found.letters());
@@ -141,15 +141,14 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// (`SubjectLetters::held`, line DBID hr-2): its rows read what `GetSeqString` reads of the
     /// holder's vector (outfmt 0's `row_letters::shown_subject_row`); a found query's Bioseq
     /// likewise (line RG item X7-3). A subject's own letters hold every row.
-    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
-        let size = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
         if let Some((found, _)) = self.found_at(q_idx, s_idx) {
-            return Some(size(found.letters().len()));
+            return Some(found.letters().len() as u64);
         }
         let s_idx = s_idx as usize;
         self.subjects
             .held(s_idx)
-            .then(|| size(self.subjects.len(s_idx)))
+            .then(|| self.subjects.len(s_idx) as u64)
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {

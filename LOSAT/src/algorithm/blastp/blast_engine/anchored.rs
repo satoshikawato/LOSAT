@@ -84,7 +84,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         let shift = self.query_placements.offset(q_idx);
         let letters = query_nomask_sequence(&self.contexts[q_idx]);
         let input = self
@@ -99,7 +99,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
-    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let shift = self.subject_placements.offset(s_idx as usize);
         let encoded = &self
             .held
@@ -129,10 +129,10 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// for the pairwise rows (`row_letters::shown_subject_row`), so a row's inserted letters past
     /// that end show none (BLASTN's `subject_size`); a found query's Bioseq likewise (line RG item
     /// X7-3). A subject's own letters hold every row.
-    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
         self.held
             .subject(q_idx, s_idx as usize)
-            .map(|held| u32::try_from(held.aa_len).unwrap_or(u32::MAX))
+            .map(|held| held.aa_len as u64)
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {

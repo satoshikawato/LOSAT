@@ -311,8 +311,9 @@ With `-use_sw_tback`, in round 1 and in the later rounds, with `-comp_based_stat
 - A `Dense-seg` with one id, or with fewer than 2 starts per segment, is refused. NCBI reads past them. One without ids ends the run with NCBI's exception, as in NCBI.
 - A `Std-seg` without locations, or whose only location is not `null`, is refused. One whose only location is `null` is skipped, as in NCBI.
 - A minus-strand alignment with a subject location other than `int` or `pnt` is refused. NCBI reads past its segment lengths.
-- A query whose hits carry sites or motifs and whose bases, or the IUPACna letters of their reverse complement, are fewer than 3 is refused. NCBI's translation of the six frames erases from an empty string and crashes.
+- A query whose hits carry sites or motifs and that has 1 or 2 bases, or bases whose reverse complement has fewer than 3 IUPACna letters, is refused. NCBI's translation of the six frames erases from an empty string and crashes. A query without bases is not refused here: NCBI translates nothing.
 - A site at a residue outside its frame's translation, other than its end, is refused.
+- A site or motif of a protein query at a residue outside the query's residues, other than their end, is refused. NCBI reads outside the sequence. A query whose `seq-data` is `gap`, or that has no `seq-data` and only `gap` literals in `ext delta`, has no residues, as in NCBI: its domain hits are written as NCBI writes them, and its sites, and the motifs of a protein query, are refused as above. The motif lines of a nucleotide query, which print only positions, are written as NCBI writes them.
 - In the XML input, these are refused (none of them occurs in the XML that NCBI's `rpsblast` and `rpstblastn` write): XML attributes, namespace prefixes, and control characters in character data. NCBI skips attributes, strips prefixes and replaces control characters with a warning.
 - An `Hsp_hseq` shorter than its `Hsp_qseq` by more than one letter is refused. NCBI reads past it.
 - An alignment that writes a residue other than NUL at or past the end of NCBI's string of its query's frame is refused.

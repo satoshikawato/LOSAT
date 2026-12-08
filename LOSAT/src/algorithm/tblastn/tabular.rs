@@ -33,6 +33,7 @@ use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::cli::NativeError;
 use crate::config::ScoringMatrix;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::row_letters::QueryLetters;
@@ -464,8 +465,8 @@ pub(super) fn write_tblastn_tabular(
             let kept = kept_values
                 .as_ref()
                 .map(|values| values.nucleotide_subject(names, -1, -1));
-            let subject_len = i32::try_from(tab.letters.length(oid))?;
-            let whole_length = i32::try_from(record_length(oid))?;
+            let subject_len = SubjectPos::try_from(tab.letters.length(oid))?;
+            let whole_length = SubjectPos::try_from(record_length(oid))?;
             // The subject's `qcovhsp` rule: its rows only divide.
             let qcovhsp = QueryCoveragePerHsp::of_subject(
                 tab.inputs.ungapped,
@@ -649,8 +650,8 @@ pub(super) fn write_tblastn_tabular(
                 let row = TabularHsp {
                     q_start: i64::from(q_start),
                     q_end: i64::from(q_end),
-                    s_start: i64::from(s_start),
-                    s_end: i64::from(s_end),
+                    s_start,
+                    s_end,
                     // The e-value of the default row: a linked set's sum e-value (`sum_e`).
                     evalue: crate::report::serial::seqalign::seqalign_evalue_read(linked.evalue),
                     bit_score: payload.bit_score,

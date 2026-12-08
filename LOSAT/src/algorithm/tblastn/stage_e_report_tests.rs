@@ -262,3 +262,66 @@ fn initial_tabular_oracle_bytes() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105 (quoted at
+// `subject_endpoints`): in a subject of 2^31 letters or more (line RG-D2 item ls, Owner
+// Q-LS-OUT=A, 2026-11-30) a translated HSP's nucleotide coordinates are their values on either
+// frame, at 2^31, 2^32-1, 2^32 and 2^33+5, as below 2^31; a subject interval's start moves them
+// as a value (`record_coordinates`).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn subject_endpoints_past_int4_are_their_values() {
+    let hsp = |frame: i8, s_start: i32| super::super::search_gapped::GappedHsp {
+        frame,
+        score: 30,
+        q_start: 0,
+        q_end: 10,
+        q_gapped_start: 0,
+        s_start,
+        s_end: s_start + 10,
+        s_gapped_start: s_start,
+    };
+    // Below 2^31, NCBI's int sums.
+    assert_eq!(subject_endpoints(&hsp(1, 10), 100), (31, 60));
+    assert_eq!(subject_endpoints(&hsp(-1, 10), 100), (70, 41));
+    // Plus frames whose first codon starts at 2^31, 2^32-1 and 2^32.
+    assert_eq!(
+        subject_endpoints(&hsp(2, 715_827_882), 1 << 33),
+        (2_147_483_648, 2_147_483_677)
+    );
+    assert_eq!(
+        subject_endpoints(&hsp(3, 1_431_655_764), 1 << 33),
+        (4_294_967_295, 4_294_967_324)
+    );
+    assert_eq!(
+        subject_endpoints(&hsp(1, 1_431_655_765), 1 << 33),
+        (4_294_967_296, 4_294_967_325)
+    );
+    // Frame -1 of a subject of 2^33+8 letters: its first codon ends at 2^33+5.
+    assert_eq!(
+        subject_endpoints(&hsp(-1, 1), (1 << 33) + 8),
+        (8_589_934_597, 8_589_934_568)
+    );
+    // A subject interval starting at 2^32 moves the subject's coordinates, not the query's.
+    let queries = crate::blastinput::seq_range::Placements::default();
+    let subjects = crate::blastinput::seq_range::Placements(vec![
+        crate::blastinput::seq_range::RecordPlacement {
+            offset: 1 << 32,
+            length: (1 << 32) + 100,
+        },
+    ]);
+    let ranges = ReportRanges {
+        queries: &queries,
+        subjects: &subjects,
+        epilog: false,
+        query_scopes: None,
+    };
+    assert_eq!(
+        record_coordinates(&ranges, 0, 0, (1, 10, 31, 60)).unwrap(),
+        (1, 10, 4_294_967_327, 4_294_967_356)
+    );
+    assert_eq!(
+        record_coordinates(&ranges, 0, 0, (1, 10, 70, 41)).unwrap(),
+        (1, 10, 4_294_967_366, 4_294_967_337)
+    );
+}

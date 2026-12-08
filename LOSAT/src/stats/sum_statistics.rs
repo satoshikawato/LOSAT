@@ -702,7 +702,7 @@ pub fn small_gap_sum_e(
     num_hsps: i16,
     xsum: f64,
     query_length: i32,
-    subject_length: i32,
+    subject_length: i64,
     searchsp_eff: i64,
     weight_divisor: f64,
 ) -> f64 {
@@ -756,7 +756,7 @@ pub fn uneven_gap_sum_e(
     num_hsps: i16,
     xsum: f64,
     query_length: i32,
-    subject_length: i32,
+    subject_length: i64,
     searchsp_eff: i64,
     weight_divisor: f64,
 ) -> f64 {
@@ -803,7 +803,7 @@ pub fn ncbi_large_gap_sum_e(
     num_hsps: i16,
     xsum: f64,
     query_length: i32,
-    subject_length: i32,
+    subject_length: i64,
     searchsp_eff: i64,
     weight_divisor: f64,
 ) -> f64 {

@@ -677,8 +677,8 @@ pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
 }
 
 /// How the end of the run at a tabular row where NCBI has no result (`report::tabular::RowStop`)
-/// names its subject `oid` (`report::tabular::StoppedSubject`): a database sequence (`failed_database_subject`) or a `-subject`
-/// record (`failed_record_title`).
+/// names its subject `oid` (`report::tabular::StoppedSubject`): a database sequence
+/// (`failed_database_subject`) or a `-subject` record (`failed_record_title`).
 pub(super) fn stopped_subject(
     shown: &ShownSubjects<'_>,
     subjects: &[FastaRecord],

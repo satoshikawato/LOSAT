@@ -5533,7 +5533,8 @@ fn tabular_subject_ids(
 
 /// How the end of the run at a row of subject `s_idx` where NCBI has no result
 /// (`report::tabular::RowStop`, the default fields' rows) names it
-/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws (`report::tabular::failed_database_subject`), or a `-subject` record's title
+/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws
+/// (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
 fn stopped_subject(

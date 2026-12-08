@@ -908,7 +908,10 @@ fn default_rows_stop_at_saccver() {
     let (written, stop) = rows.default_stop(b"q1", Some(failed), 3).unwrap();
     assert_eq!(written, b"q1\t");
     assert_eq!(stop.subject, 3);
-    assert_eq!(stop.kind, RowStopKind::Refused(FAILED_LOOKUP_NULL_POINTER));
+    assert_eq!(
+        stop.kind,
+        RowStopKind::Refused(RowRefusal::NullPointerAccession)
+    );
     assert!(rows
         .default_stop(b"q1", Some(LookupFailure::thrown()), 4)
         .is_some());
@@ -956,7 +959,7 @@ fn row_stop_end_writes_the_bytes_before_and_refuses() {
         b"q1\t",
         RowStop {
             subject: 1,
-            kind: RowStopKind::Refused(FAILED_LOOKUP_NULL_POINTER),
+            kind: RowStopKind::Refused(RowRefusal::NullPointerAccession),
             lineless: false,
         },
         StoppedSubject::record(1, b"Subject_9"),
@@ -1518,7 +1521,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
     for first in [true, false] {
         assert_eq!(
             failed_lookup_stop(Some(&spec("qseqid sallacc")), lineless, first),
-            Some(RowStopKind::Refused(LINELESS_ACCESSION_NULL_POINTER))
+            Some(RowStopKind::Refused(RowRefusal::LinelessAccession))
         );
         assert!(failed_lookup_stop(
             Some(&spec("qseqid sallseqid sallgi salltitles saccver")),
@@ -1593,7 +1596,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
         stop,
         Some(RowStop {
             subject: 1,
-            kind: RowStopKind::Refused(LINELESS_ACCESSION_NULL_POINTER),
+            kind: RowStopKind::Refused(RowRefusal::LinelessAccession),
             lineless: true,
         })
     );
@@ -2007,14 +2010,16 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
                 failed_lookup_stop_for(Some(&s), empty, true, program, false).is_none(),
                 "plus-strand row must not stop for {fields} in {program:?}"
             );
-            let Some(RowStopKind::Refused(reason)) =
-                failed_lookup_stop_for(Some(&s), empty, false, program, true)
-            else {
-                panic!("a refused stop for {fields} in {program:?}");
-            };
+            assert_eq!(
+                failed_lookup_stop_for(Some(&s), empty, false, program, true),
+                Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame)),
+                "{fields} {program:?}"
+            );
             assert!(
-                reason.contains("null pointer exception") && reason.contains("minus-strand"),
-                "{reason}"
+                s.empty_handle_stop(program, true)
+                    == Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+                    && s.empty_handle_stop(program, false).is_none(),
+                "{fields} {program:?}"
             );
         }
     }
@@ -2075,9 +2080,15 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     hsp.s_frame = -1;
     let stop = write_row(&mut buf, &hsp).unwrap();
     assert_eq!(buf, first_row);
+    assert_eq!(
+        stop.kind,
+        RowStopKind::Refused(RowRefusal::EmptyHandleFrame)
+    );
+    // The refusal's words are those of the minus-strand frame's null pointer.
+    let text = RowRefusal::EmptyHandleFrame.text();
     assert!(
-        matches!(stop.kind, RowStopKind::Refused(reason) if reason.contains("null pointer exception")),
-        "{stop:?}"
+        text.contains("null pointer exception") && text.contains("minus-strand"),
+        "{text}"
     );
     // A row that reads the subject's letters stops at NCBI's alignment exception on either
     // strand, before any byte of it (`row_stop_end` writes the exception).

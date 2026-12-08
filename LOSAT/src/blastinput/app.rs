@@ -147,9 +147,10 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// batches together and then the batches before the failing one again alone, so it needs
 /// `query`). Any other refusal of a batch's search comes before the run's first byte. A
 /// tabular row at which NCBI stops (`report::tabular::FailedLookupRefusal`, or NCBI's alignment
-/// exception, `report::tabular::RowStopKind::UnresolvedRow`) does not use this type: every program's tabular writer meets the stop while writing that batch's report, after
-/// the reports and posts of the batches before and that batch's posts and report bytes up to
-/// the stopping field, and ends the run there (`report::tabular::row_stop_end`).
+/// exception, `report::tabular::RowStopKind::UnresolvedRow`) does not use this type: every
+/// program's tabular writer meets the stop while writing that batch's report, after the reports
+/// and posts of the batches before and that batch's posts and report bytes up to the stopping
+/// field, and ends the run there (`report::tabular::row_stop_end`).
 #[derive(Debug)]
 pub(crate) struct ErrorAfterBatchReports {
     pub(crate) error: anyhow::Error,

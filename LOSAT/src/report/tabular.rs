@@ -1082,6 +1082,27 @@ impl TabularSpec {
         self.empty_handle_reads_letters(program) || self.empty_handle_reads_minus_frame(program)
     }
 
+    /// Where a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`) and
+    /// that skips the subject block stops inside `SetFields`'s alignment block in `program`: the
+    /// alignment exception of the subject's letters (`empty_handle_reads_letters`,
+    /// `RowStopKind::UnresolvedRow`), which `GetWholeAlnSeqString` meets before `GetFrame`, then,
+    /// for a minus-strand subject row, the null pointer of its frame
+    /// (`empty_handle_reads_minus_frame`, `RowRefusal::EmptyHandleFrame`); `None`: no stop. The
+    /// one mapping of `failed_lookup_stop_for` and `TabularWriter::row`.
+    pub fn empty_handle_stop(
+        &self,
+        program: crate::blastinput::app::Program,
+        minus_subject_frame: bool,
+    ) -> Option<RowStopKind> {
+        if self.empty_handle_reads_letters(program) {
+            Some(RowStopKind::UnresolvedRow)
+        } else if minus_subject_frame && self.empty_handle_reads_minus_frame(program) {
+            Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+        } else {
+            None
+        }
+    }
+
     /// Whether the report looks every taxid of its subjects up in the taxonomy database, 0 too:
     /// the plural names (`x_SetTaxInfoAll`, `checks_taxdb`) and the organism report (outfmt 18,
     /// `CTaxFormat::x_InitBlastDBTaxInfo`); its rows write the texts of those lookups.
@@ -1156,7 +1177,7 @@ pub fn failed_lookup_stop(
 /// lookups fail as `failure` says (`failed_lookup_stops`): the empty-handle alignment-block
 /// exception (`empty_handle_reads_letters`, `RowStopKind::UnresolvedRow`, or, when
 /// `minus_subject_frame`, `empty_handle_reads_minus_frame`), the `sallacc` of a definition line
-/// without a Seq-id (`failure.lineless`, `LINELESS_ACCESSION_NULL_POINTER`), the null pointer of
+/// without a Seq-id (`failure.lineless`, `RowRefusal::LinelessAccession`), the null pointer of
 /// `sacc` or `saccver`, or an uninitialised `staxid`; `None`: the report has a result
 /// (`TabularWriter::row`).
 pub fn failed_lookup_stop_for(
@@ -1168,11 +1189,8 @@ pub fn failed_lookup_stop_for(
 ) -> Option<RowStopKind> {
     if let Some(spec) = spec {
         if failure.length {
-            if spec.empty_handle_reads_letters(program) {
-                return Some(RowStopKind::UnresolvedRow);
-            }
-            if minus_subject_frame && spec.empty_handle_reads_minus_frame(program) {
-                return Some(RowStopKind::Refused(FAILED_LOOKUP_EMPTY_HANDLE_FRAME));
+            if let Some(stop) = spec.empty_handle_stop(program, minus_subject_frame) {
+                return Some(stop);
             }
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
@@ -1182,18 +1200,18 @@ pub fn failed_lookup_stop_for(
             && spec.has(SubjectAllAccessions)
             && spec.failure_stage(failure).is_none()
         {
-            return Some(RowStopKind::Refused(LINELESS_ACCESSION_NULL_POINTER));
+            return Some(RowStopKind::Refused(RowRefusal::LinelessAccession));
         }
     }
     let (null_pointer, taxid) = failed_lookup_stops(spec, failure, first);
     let reason = match spec {
-        None => null_pointer.then_some(FAILED_LOOKUP_NULL_POINTER),
+        None => null_pointer.then_some(RowRefusal::NullPointerAccession),
         Some(spec)
             if null_pointer && spec.has_any(&[SubjectAccession, SubjectAccessionVersion]) =>
         {
-            Some(FAILED_LOOKUP_NULL_POINTER)
+            Some(RowRefusal::NullPointerAccession)
         }
-        Some(spec) => (taxid && spec.has(SubjectTaxId)).then_some(FAILED_LOOKUP_UNSET_TAXID),
+        Some(spec) => (taxid && spec.has(SubjectTaxId)).then_some(RowRefusal::UnsetTaxId),
     };
     reason.map(RowStopKind::Refused)
 }
@@ -1209,19 +1227,19 @@ fn row_stop_field(
     spec: Option<&TabularSpec>,
     failure: LookupFailure,
     first: bool,
-) -> Option<(usize, &'static str)> {
+) -> Option<(usize, RowRefusal)> {
     let (stop_acc, stop_taxid) = failed_lookup_stops(spec, failure, first);
     let Some(spec) = spec else {
-        return stop_acc.then_some((1, FAILED_LOOKUP_NULL_POINTER));
+        return stop_acc.then_some((1, RowRefusal::NullPointerAccession));
     };
     spec.fields
         .iter()
         .enumerate()
         .find_map(|(at, field)| match field {
             SubjectAccession | SubjectAccessionVersion if stop_acc => {
-                Some((at, FAILED_LOOKUP_NULL_POINTER))
+                Some((at, RowRefusal::NullPointerAccession))
             }
-            SubjectTaxId if stop_taxid => Some((at, FAILED_LOOKUP_UNSET_TAXID)),
+            SubjectTaxId if stop_taxid => Some((at, RowRefusal::UnsetTaxId)),
             _ => None,
         })
 }
@@ -1247,7 +1265,7 @@ pub const LINELESS_ACCESSION_NULL_POINTER: &str = "NCBI BLAST+ stops with a null
 /// `report::db_subject::RunThrow::first_row_ends`.
 pub fn first_thrown_row_ends_run(spec: Option<&TabularSpec>) -> bool {
     failed_lookup_stop(spec, LookupFailure::thrown(), true)
-        == Some(RowStopKind::Refused(FAILED_LOOKUP_NULL_POINTER))
+        == Some(RowStopKind::Refused(RowRefusal::NullPointerAccession))
 }
 
 /// What NCBI does at a row where it has no result (`RowStop::kind`, `failed_lookup_stop_for`).
@@ -1261,7 +1279,35 @@ pub enum RowStopKind {
     UnresolvedRow,
     /// A stop that no program can write (a stack trace with the run's addresses, an
     /// uninitialised number), which LOSAT refuses with what NCBI does there (rule 3).
-    Refused(&'static str),
+    Refused(RowRefusal),
+}
+
+/// The stops that LOSAT refuses (`RowStopKind::Refused`), each with its refusal's words
+/// (`RowRefusal::text`, `row_stop_refusal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowRefusal {
+    /// The null pointer of `sacc` or `saccver` (`failed_lookup_stops`).
+    NullPointerAccession,
+    /// The uninitialised `staxid` of a query's first row.
+    UnsetTaxId,
+    /// The null pointer of a minus-strand subject's frame at an empty Bioseq handle
+    /// (`TabularSpec::empty_handle_reads_minus_frame`).
+    EmptyHandleFrame,
+    /// The null pointer of `sallacc` at a definition line without a Seq-id
+    /// (`LookupFailure::lineless`).
+    LinelessAccession,
+}
+
+impl RowRefusal {
+    /// What NCBI does at the stop, in LOSAT's refusal.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::NullPointerAccession => FAILED_LOOKUP_NULL_POINTER,
+            Self::UnsetTaxId => FAILED_LOOKUP_UNSET_TAXID,
+            Self::EmptyHandleFrame => FAILED_LOOKUP_EMPTY_HANDLE_FRAME,
+            Self::LinelessAccession => LINELESS_ACCESSION_NULL_POINTER,
+        }
+    }
 }
 
 /// A row at which NCBI has no result (`failed_lookup_stop_for`: a null pointer or alignment
@@ -1276,7 +1322,7 @@ pub struct RowStop {
     /// What NCBI does at the field (`failed_lookup_stop_for`).
     pub kind: RowStopKind,
     /// Whether the stop is at the `sallacc` of a definition line without a Seq-id
-    /// (`LINELESS_ACCESSION_NULL_POINTER`, `failed_database_subject`).
+    /// (`RowRefusal::LinelessAccession`, `failed_database_subject`).
     pub lineless: bool,
 }
 
@@ -1323,7 +1369,7 @@ pub fn row_stop_end(
 pub fn row_stop_refusal(stop: RowStop, describe: String, program: &str) -> anyhow::Error {
     let reason = match stop.kind {
         RowStopKind::UnresolvedRow => FAILED_LOOKUP_EMPTY_HANDLE_SEQ,
-        RowStopKind::Refused(reason) => reason,
+        RowStopKind::Refused(reason) => reason.text(),
     };
     FailedLookupRefusal(format!(
         "{describe}; {reason}, which is not supported by LOSAT's {program}"
@@ -2283,7 +2329,7 @@ pub fn write_field_names(
 pub struct TabularWriter<'a> {
     spec: &'a TabularSpec,
     /// The program of the report, used for program-specific empty-handle stops
-    /// (`empty_handle_stop`).
+    /// (`TabularSpec::empty_handle_stop`).
     program: crate::blastinput::app::Program,
     /// The `# BLASTN 2.17.0+` line's program and version.
     program_version: &'a str,
@@ -2517,7 +2563,7 @@ impl<'a> TabularWriter<'a> {
         // alignment block of `SetFields` and throws before `Print` writes any byte of this row.
         if let SubjectLookup::Failed(failed) = subject.lookup {
             if failed.empty_handle {
-                if let Some(kind) = self.empty_handle_stop(hsp.s_frame < 0) {
+                if let Some(kind) = self.spec.empty_handle_stop(self.program, hsp.s_frame < 0) {
                     return Some(RowStop {
                         subject: subject.index,
                         kind,
@@ -2528,19 +2574,6 @@ impl<'a> TabularWriter<'a> {
         }
         rows.found(subject.index);
         self.found_row(out, query, subject, hsp)
-    }
-
-    /// Whether an empty Bioseq handle (`FailedLookup::empty_handle`) whose row skips the subject
-    /// block throws inside `SetFields`'s alignment block (`empty_handle_reads_letters`,
-    /// `empty_handle_reads_minus_frame`).
-    fn empty_handle_stop(&self, minus_subject_frame: bool) -> Option<RowStopKind> {
-        if self.spec.empty_handle_reads_letters(self.program) {
-            Some(RowStopKind::UnresolvedRow)
-        } else if minus_subject_frame && self.spec.empty_handle_reads_minus_frame(self.program) {
-            Some(RowStopKind::Refused(FAILED_LOOKUP_EMPTY_HANDLE_FRAME))
-        } else {
-            None
-        }
     }
 
     /// The row of a subject whose lookup fails at `stage`: the fields before the catch (the
@@ -2731,7 +2764,7 @@ impl<'a> TabularWriter<'a> {
                         if line.lineless {
                             return Some(RowStop {
                                 subject: subject.index,
-                                kind: RowStopKind::Refused(LINELESS_ACCESSION_NULL_POINTER),
+                                kind: RowStopKind::Refused(RowRefusal::LinelessAccession),
                                 lineless: true,
                             });
                         }
@@ -2838,7 +2871,7 @@ impl<'a> TabularWriter<'a> {
                         if ids.lineless {
                             return Some(RowStop {
                                 subject: subject.index,
-                                kind: RowStopKind::Refused(LINELESS_ACCESSION_NULL_POINTER),
+                                kind: RowStopKind::Refused(RowRefusal::LinelessAccession),
                                 lineless: true,
                             });
                         }

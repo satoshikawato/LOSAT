@@ -4588,6 +4588,28 @@ pub(crate) fn read_header(
     )
 }
 
+/// [`read_header`] of a sequence of a search that has no formatter and so no data loader: no
+/// lookup of its Seq-id is made in the database's id indexes, which NCBI's search of the repeats
+/// of `-filtering_db` opens none of (line WQA D41).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
+pub(crate) fn read_header_without_lookup(
+    headers: &HeaderReader<'_>,
+    ordinal: u32,
+    query: usize,
+    program: &str,
+) -> Result<ReportedHeader> {
+    reported_header(
+        headers,
+        headers.db.read_header(ordinal),
+        ordinal,
+        (query, None),
+        true,
+        program,
+    )
+}
+
 /// The definition lines of the database sequence `holder` of `db` as NCBI's data loader builds
 /// its Bioseq of them ([`bioseq_lines`]: the parsed Seq-ids of its header, or an ordinal header's
 /// `gnl|BL_ORD_ID|` line, line RG-KB item 12i-b): the reader of a call's walk for a holder that
@@ -4627,7 +4649,8 @@ pub(crate) fn read_header_of_id(
 
 /// The `read_header` of the header `header` of the sequence `ordinal` of the database of
 /// `headers`, for the query `query` and the Seq-id of the load (`None`: the Seq-align id); `mapped`:
-/// the loader's map of ids gave the sequence, no lookup is made ([`read_header_of_id`]).
+/// no lookup of the Seq-id is made, as the loader's map of ids gave the sequence
+/// ([`read_header_of_id`]) or the search has no data loader ([`read_header_without_lookup`]).
 fn reported_header(
     headers: &HeaderReader<'_>,
     header: std::result::Result<crate::seqdb::SequenceHeader, SeqDbError>,
@@ -4795,63 +4818,6 @@ pub(crate) fn refuse_id_of_a_query(
     let Some(found) = found else {
         return Ok(());
     };
-    Err(id_of_a_query_refusal(
-        subject,
-        oid,
-        found,
-        false,
-        "the query batch that reports it (in any with outfmt 5",
-        program,
-    ))
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
-/// `refuse_id_of_a_query` of a sequence that psiblast's or deltablast's XML2 and JSON report of a
-/// query (outfmt 13 to 16) shows, which NCBI makes after it drops the query from its scope, with
-/// the queries of the batch whose result makes the report in it: `found`, what that batch's scope
-/// finds for the sequence (`report::query_bioseq::DroppedReport::hit`), by a generated id `Query_N`
-/// where `generated` (queries read without `-parse_deflines`, `ReportMaker::Generated`).
-pub(crate) fn refuse_id_of_a_held_query(
-    subject: &crate::report::db_subject::ParsedSubject,
-    oid: impl Fn() -> crate::seqdb::Oid,
-    found: crate::seqid::relation::Found,
-    generated: bool,
-    program: &str,
-) -> Result<()> {
-    Err(id_of_a_query_refusal(
-        subject,
-        oid,
-        found,
-        generated,
-        "the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16, which \
-         NCBI BLAST+ makes after it drops the reported query from its scope",
-        program,
-    ))
-}
-
-/// The refusal of `refuse_id_of_a_query` and `refuse_id_of_a_held_query`: the query that the
-/// scope of `batch` (the words that name that query batch, up to the parenthesis that the text
-/// closes) finds for the sequence (`found`), by its generated id where `generated` (named as the
-/// refusals of a sequence found by a generated id name it, `GENERATED_QUERY_ID`).
-fn id_of_a_query_refusal(
-    subject: &crate::report::db_subject::ParsedSubject,
-    oid: impl Fn() -> crate::seqdb::Oid,
-    found: crate::seqid::relation::Found,
-    generated: bool,
-    batch: &str,
-    program: &str,
-) -> anyhow::Error {
-    if generated {
-        return parsed_refusal(
-            oid(),
-            &format!(
-                "has the Seq-id {}, {} in {batch}; NCBI BLAST+ shows the query for it)",
-                String::from_utf8_lossy(&subject.alignment_fasta()),
-                crate::report::query_bioseq::GENERATED_QUERY_ID
-            ),
-            program,
-        );
-    }
     let query = query_with_shown_ids(program);
     if !found.weak() {
         // A name without an accession keys no Seq-id type or release, which NCBI's scope weighs
@@ -4866,23 +4832,27 @@ fn id_of_a_query_refusal(
         } else {
             "the query for it"
         };
-        return parsed_refusal(
+        return Err(parsed_refusal(
             oid(),
-            &format!("has the Seq-id of {query} in {batch}; NCBI BLAST+ shows {shows})"),
+            &format!(
+                "has the Seq-id of {query} in the query batch that reports it (in any with \
+                 outfmt 5; NCBI BLAST+ shows {shows})"
+            ),
             program,
-        );
+        ));
     }
-    parsed_refusal(
+    Err(parsed_refusal(
         oid(),
         &format!(
             "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
-             of {query} in {batch}): an accession with a version for one without, a name with or \
+             of {query} in the \
+             query batch that reports it (in any with outfmt 5): an accession with a version for one without, a name with or \
              without an accession, a pir or prf accession as a name; NCBI BLAST+ then shows \
              the query for it",
             String::from_utf8_lossy(&subject.alignment_fasta())
         ),
         program,
-    )
+    ))
 }
 
 /// How the refusals of `refuse_id_of_a_query` and `refuse_display_id_of_a_query` name a query

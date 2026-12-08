@@ -190,6 +190,16 @@ impl<'a> BatchScopes<'a> {
         (records, batch)
     }
 
+    /// The batch of `batches` whose searched queries hold the call's query `at`, if any: the one
+    /// lookup of `arrival_scope` and `skipped_records`. `query_batches` are in the order of their
+    /// searched queries, each starting where the one before ends
+    /// (`seq_range::QueryInput::batches`), so at most one holds `at`.
+    fn batch_holding(batches: &[RangedBatch], at: usize) -> Option<&RangedBatch> {
+        batches
+            .get(batches.partition_point(|batch| batch.searched.end <= at))
+            .filter(|batch| batch.searched.contains(&at))
+    }
+
     /// The records of the run's numbering, those that NCBI's reader added for the batch that
     /// `find` takes from the run's batches (`query_batches`; psiblast's and deltablast's rounds:
     /// the round's batch, `BlastpReports::scope_records`, whatever `find`), and whether the
@@ -262,9 +272,8 @@ impl<'a> BatchScopes<'a> {
         if self.args.query_range.is_none() || self.in_pssm().is_some() {
             return Vec::new();
         }
-        let (records, batch, skipped) = self.batch_input(|batches| {
-            first.and_then(|first| batches.iter().find(|batch| batch.searched.contains(&first)))
-        });
+        let (records, batch, skipped) =
+            self.batch_input(|batches| first.and_then(|first| Self::batch_holding(batches, first)));
         let (Some(records), Some(skipped)) =
             (records.get(batch.clone()), skipped.get(batch.clone()))
         else {
@@ -309,10 +318,7 @@ impl<'a> BatchScopes<'a> {
     /// before). The batch is the one whose searched queries hold `at` (`query_batches` are in the
     /// order of their searched queries, `batch_records`).
     pub(super) fn arrival_scope(self, at: usize) -> MakingScope<'a> {
-        let batches = self.query_batches;
-        let batch = batches
-            .get(batches.partition_point(|batch| batch.searched.end <= at))
-            .filter(|batch| batch.searched.contains(&at));
+        let batch = Self::batch_holding(self.query_batches, at);
         MakingScope {
             scopes: self,
             query: self

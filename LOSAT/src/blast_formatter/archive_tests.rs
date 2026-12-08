@@ -1324,49 +1324,74 @@ fn the_pruning_keeps_the_first_seq_aligns_and_hands_their_subject_ids() {
     }
 }
 
-// Line WQA-AR item D60, stage B (decision 176 of the line; NCBI 2.17.0 blast_formatter, the
-// sweep of `fix-d60/b/sweep-b.tsv`): what the process builds while it formats an archive is in
-// NCBI's registry when the next archive is read. `:Seq-code-table` (a class of the genetic code
-// singleton, which no part of an archive holds) in archive 2 is read as that class after a
-// search object formatted, and is not found after an error archive, which builds nothing;
-// `:BlastOutput` is read as its class after an archive formatted as `-outfmt 5` only.
+// Line WQA-AR item D60, stage B (decision 176 of the line): what the process builds while it
+// formats an archive is in NCBI's registry when the next archive is read. `:Seq-code-table` (a
+// class of the genetic code singleton, which no part of an archive holds) in archive 2 is read as
+// that class after a search object formatted, and is not found after an error archive, which
+// builds nothing; `:BlastOutput` is read as its class after an archive formatted as `-outfmt 5`
+// only. Either way the run ends with the loop's message alone (NCBI 2.17.0: `{ }` as the value
+// gives the same two lines whether the class is found or not); what tells them apart is the read
+// of a found class's value: a bad byte in its first string is posted before the type check
+// fails, and nothing is posted for a class that is not found (NCBI 2.17.0 blast_formatter, the
+// same nine archives: the posts below, byte for byte, in the five found cases and none in the
+// four others).
 #[test]
 fn the_classes_built_by_formatting_an_archive_are_in_the_registry_of_the_next() {
     let error_archive =
         "Blast4-archive ::= { request { body get-request-info { request-id \"Error\" } }, results { } }\n";
-    let second = |name: &str| {
-        format!(
-            "Blast4-archive ::= {{ request {{ body get-request-info {{ request-id \"Error\" }} }}, \
-             results {{ }}, messages {{ :{name} {{ }} }} }}\n"
-        )
-    };
-    let run = |first: &str, name: &str, outfmt: &str| {
-        let archive = [first, "\n", &second(name)].concat();
-        let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", outfmt]);
-        assert_ne!(status, 0, "{err}");
-        err
-    };
-    for (first, name, outfmt, expected) in [
-        (BN, "Seq-code-table", "0", "member code expected"),
-        (BN, "Seq-code-table", "5", "member code expected"),
-        (BN, "Seq-entry", "6", "choice variant id expected"),
-        (
-            error_archive,
-            "Seq-code-table",
-            "0",
-            "class not found: Seq-code-table",
+    // Each class's value with `é` (0xC3 0xA9) in its first VisibleString, and that string's
+    // place in the value as NCBI's post traces it.
+    let value_of = |name: &str| match name {
+        "Seq-code-table" => (
+            "{ code iupacna, num 1, one-letter TRUE, table { { symbol \"é\", name \"x\" } } }",
+            "table.E.symbol",
         ),
-        (
-            error_archive,
-            "Seq-entry",
-            "0",
-            "class not found: Seq-entry",
-        ),
-        (BN, "BlastOutput", "5", "member program expected"),
-        (BN, "BlastOutput", "0", "class not found: BlastOutput"),
-        (BN, "Blast-def-line", "0", "class not found: Blast-def-line"),
+        "BlastOutput" => ("{ program \"é\" }", "program"),
+        "Seq-entry" => ("seq { id { local str \"é\" } }", "seq.id.E.local.str"),
+        "Blast-def-line" => ("{ title \"é\" }", "title"),
+        _ => unreachable!("{name}"),
+    };
+    let invalid = format!(
+        "LOSAT query/options error: Invalid input format for BLAST Archive.\n{}\n",
+        crate::wording::USER_MANUAL_FOOTER
+    );
+    for (first, name, outfmt, found) in [
+        (BN, "Seq-code-table", "0", true),
+        (BN, "Seq-code-table", "5", true),
+        (BN, "Seq-entry", "6", true),
+        (error_archive, "Seq-code-table", "0", false),
+        (error_archive, "Seq-code-table", "5", false),
+        (error_archive, "Seq-entry", "0", false),
+        (BN, "BlastOutput", "5", true),
+        (BN, "BlastOutput", "0", false),
+        (BN, "Blast-def-line", "0", false),
     ] {
-        let err = run(first, name, outfmt);
-        assert!(err.contains(expected), "{name} after {outfmt}: {err}");
+        let (value, at) = value_of(name);
+        let second = format!(
+            "Blast4-archive ::= {{ request {{ body get-request-info {{ request-id \"Error\" }} }}, \
+             results {{ }}, messages {{ :{name} {value} }} }}\n"
+        );
+        let archive = [first, "\n", &second].concat();
+        let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", outfmt]);
+        // Archive 2 is on the line after the blank one that follows archive 1.
+        let line = first.matches('\n').count() + 2;
+        let posts: String = if found {
+            [0xC3_u8, 0xA9]
+                .iter()
+                .map(|byte| {
+                    format!(
+                        "Error: (803.7) Blast4-archive.messages.E.{at}\n\
+                         Bad char [0x{byte:X}] in string at line {line}\né\n"
+                    )
+                })
+                .collect()
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            (status, err),
+            (1, posts + &invalid),
+            "{name} after -outfmt {outfmt}"
+        );
     }
 }

@@ -3705,3 +3705,7 @@ setsrc_inner_6tax_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqi
 6i_txg_1	-archive in/6i_txg.asn -outfmt 1
 6i_tx150_0	-archive in/6i_tx150.asn -outfmt 0
 6i_tx150_1	-archive in/6i_tx150.asn -outfmt 1
+# Rows from 6i_qx_1 on (item 6i, agent 6I-5b of ad-RG-F3-71, 2026-12-08; remaining-gaps-20261112/F/f3/impl_6i.md): in/6i_qx.asn is NCBI BLAST+ 2.17.0's own tblastx search (-outfmt 11, rc 0) whose -query is the accession AB000012.1 read from its database (the database of in/6i_tnd.asn's search, made with -parse_seqids; NCBI read it through a registry file naming that database as its data loader), so its query is a seq-loc-list of 0..499 on AB000012.1; the database name of the search (db/n) is renamed to in/db/6i_d150 (its only edit), where the query's record, as the subject's, now holds 150 nt (remaining-gaps-20261112/F/f3/tmp/6i5/tools/mk6i5.py). NCBI's blast_formatter (the official release build on the local machine, under unshare -rn, no registry file) ran twice on each row with identical bytes and rc 0: a minus query row past the current end of the query shows '-' for the letters it does not reach and sits in the reading-frame group of its frame from the current length (-outfmt 1), and the query's masks keep their html colour over those '-' columns (-outfmt 0 -html); 6i_tnd_0h is the -html heading rank (blast_rank) of a subject after subjects whose every alignment is skipped.
+6i_qx_1	-archive in/6i_qx.asn -outfmt 1
+6i_qx_0h	-archive in/6i_qx.asn -outfmt 0 -html
+6i_tnd_0h	-archive in/6i_tnd.asn -outfmt 0 -html

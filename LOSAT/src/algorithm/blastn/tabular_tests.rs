@@ -62,6 +62,14 @@ fn range_collection_subtracts_as_ncbi() {
     assert_eq!(pairs(&parts), [(31, 89)]);
     parts.subtract(SeqRange::new(0, 200));
     assert!(parts.0.is_empty());
+    // A subject's ranges past 2^32 (line RG-D2 item ls): the parts of their values, not of the
+    // values wrapped to 32 bits (where the second range would meet the first).
+    let far = 1u64 << 32;
+    let mut parts = RangeCollection(vec![SeqRange::new(far, far + 99)]);
+    parts.subtract(SeqRange::new(far + 10, far + 19));
+    parts.subtract(SeqRange::new(20, 29));
+    let got: Vec<(u64, u64)> = parts.0.iter().map(|r| (r.from, r.to())).collect();
+    assert_eq!(got, [(far, far + 9), (far + 20, far + 99)]);
 }
 
 fn hsp(
@@ -127,6 +135,13 @@ fn uniq_coverage_skips_subject_letters_covered_before() {
     let a = hsp((1, 100), (1, 100), false, None);
     let b = hsp((201, 300), (201, 300), false, None);
     assert_eq!(uniq_seq_coverage(&[a.clone(), b], 0, true).unwrap(), 200);
+    // The same subject letters 2^32 apart are not the same (a subject of 2^32 letters or more,
+    // line RG-D2 item ls): both query ranges count.
+    #[cfg(target_pointer_width = "64")]
+    {
+        let far = hsp((201, 300), (1 + (1 << 32), 100 + (1 << 32)), false, None);
+        assert_eq!(uniq_seq_coverage(&[a.clone(), far], 0, true).unwrap(), 200);
+    }
     // A repeat of the query on the same subject letters counts once.
     let repeat = hsp((401, 500), (1, 100), false, None);
     assert_eq!(

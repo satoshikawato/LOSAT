@@ -50,7 +50,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         false
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         query_record_letters(
             QueryLetters::new(self.queries[q_idx].seq(), self.query_bioseq),
             self.query_placements.offset(q_idx),
@@ -62,7 +62,7 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     /// The letters of the row's Bioseq: a `-db` row reads the rank that holds the most of them
     /// (`ShownSubjects::bioseq_rank`), as the row may hold the HSPs of its copies.
-    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let subject = self.subject_letters.nt(self.shown.bioseq_rank(s_idx));

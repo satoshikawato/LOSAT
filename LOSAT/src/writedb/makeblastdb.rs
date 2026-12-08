@@ -576,7 +576,7 @@ fn read_taxids(
 
 /// The value of `-max_file_sz`, read where makeblastdb reads it: after the constructor of
 /// `CBuildDatabase` (the checks of the output directory, then the head of the log and the
-/// removal of an existing database of the same name, build_db.cpp:1165-1177), before the log
+/// removal of an existing database of the same name, build_db.cpp:1102-1114), before the log
 /// line "Maximum file size".
 fn max_file_size(args: &MakedbArgs) -> Result<u64, MakedbError> {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1267-1272

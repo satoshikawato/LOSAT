@@ -4,7 +4,7 @@
 import { MemoryBlockStore } from '../../../src/infra/data/memory-block-store';
 import { OpfsBlockStore } from '../../../src/infra/data/opfs-block-store';
 import { BLOCK_STORE_CASES, type BlockStoreEnv } from '../../contract/block-store.contract';
-import { runCases, type CaseResult } from '../../contract/contract';
+import { runCases, type CaseResult, type Need } from '../../contract/contract';
 import type { BlockStorePageMessage, BlockStoreWorkerMessage } from './protocol';
 
 const scope = self as unknown as {
@@ -30,7 +30,7 @@ function ask(type: 'exhaust' | 'restore'): Promise<void> {
   });
 }
 
-async function runOpfs(): Promise<CaseResult[]> {
+async function runOpfs(unavailable: Partial<Record<Need, string>>): Promise<CaseResult[]> {
   const root = await navigator.storage.getDirectory();
   const scratch = await root.getDirectoryHandle(`contract-${crypto.randomUUID()}`, { create: true });
   let count = 0;
@@ -42,7 +42,7 @@ async function runOpfs(): Promise<CaseResult[]> {
         exhaust: () => ask('exhaust'),
         restore: () => ask('restore'),
       }),
-      { onResult: progress },
+      { onResult: progress, unavailable },
     );
   } finally {
     // A failed case can leave a block open, which keeps its directory in use.
@@ -68,11 +68,15 @@ async function runMemory(): Promise<CaseResult[]> {
 scope.onmessage = (event) => {
   const message = event.data;
   if (message.type === 'done') {
-    waiting.get(message.id)?.();
+    // The page echoes back an id this worker sent: call only a resolver that waits for it
+    // (CodeQL js/unvalidated-dynamic-method-call).
+    const resolve = waiting.get(message.id);
     waiting.delete(message.id);
+    if (typeof resolve === 'function') resolve();
     return;
   }
-  void (message.backend === 'opfs' ? runOpfs() : runMemory()).then(
+  // The memory store makes itself full (its capacity): only the OPFS store needs the page's quota.
+  void (message.backend === 'opfs' ? runOpfs(message.unavailable) : runMemory()).then(
     (results) => scope.postMessage({ type: 'results', results }),
     (error: unknown) =>
       scope.postMessage({ type: 'results', results: [{ name: 'the harness', ok: false, error: String(error) }] }),

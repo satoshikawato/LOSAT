@@ -216,6 +216,8 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/etc/ssl/private/../../../tmp/run.log",
         "/var/spool/cron/crontabs/../../../../tmp/run.log",
         "/proc/1/fd/../../../tmp/run.log",
+        // Another process's `fdinfo` (Linux 6.8; 5.15 searched it: line WQA DECISIONS 68).
+        "/proc/1/fdinfo/../../../tmp/run.log",
         "/proc/1/root/../../../tmp/run.log",
         "/proc/1/task/1/cwd/../../../../../tmp/run.log",
         // Round 7: the thread's directory is a link to a task of the process (`..` is in its
@@ -230,6 +232,14 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/proc/1/map_files/../../../tmp/run.log",
         "/proc/1/exe/../../../tmp/run.log",
         "/proc/self/autogroup",
+        // Procfs's links to its entries (`/proc/net` is `self/net`; line WQA D34 review r3,
+        // M-c): the system checks the folder through the link (`/proc/net/../..` is `/proc`,
+        // which has no `home`), and NCBI opens the name with its `..` taken from the words
+        // (`/proc/cwd/run.log`, not there). Both give no file on the command line (LOSAT dev
+        // 5d360f851b and NCBI BLAST+ 2.17.0 on Linux 5.15, 2026-11-30).
+        "/proc/net/../../home/me/run.log",
+        "/proc/net/../cwd/run.log",
+        "/proc/mounts/../cwd/run.log",
     ] {
         assert!(
             matches!(target(Some(name)), Ok(DiagTarget::Stderr)),
@@ -285,17 +295,20 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/dev/fd/../stdout",
         "/dev/fd/../fd/2",
         "/dev/mqueue/q",
-        "/dev/full",
         "/dev/zero",
         "/proc/self/comm",
         "/proc/thread-self/comm",
         "/proc/self/oom_score_adj",
         "/proc/self/attr/current",
+        // Procfs files that the user opens for writing in another process and in `/proc/sys`
+        // (`PROCFS_FIXED`'s `w`): the system opens them, so the log goes nowhere (line WQA D34
+        // review r3, L-d; before D34 these were unopened).
+        "/proc/1/attr/current",
+        "/proc/1/timerslack_ns",
+        "/proc/sys/kernel/ns_last_pid",
         "/dev/random",
         "/dev/urandom",
         "/dev/ptmx",
-        "/dev/fuse",
-        "/dev/net/tun",
         "//dev/ptmx",
         stdin_links_39.as_str(),
     ] {
@@ -303,6 +316,30 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
             matches!(target(Some(name)), Ok(DiagTarget::Discard)),
             "{name}"
         );
+    }
+    // The devices whose writes fail (`FAILING_DEVICES`) and their spellings: a log whose writes
+    // fail, as the command line's file of it, which notes the failure for the run's end (line RG-T
+    // item W2i); no file of the run.
+    for name in [
+        "/dev/full",
+        "//dev/full",
+        "/dev/./full",
+        "/proc/self/root/dev/full",
+        "/dev/fuse",
+        "/dev/net/tun",
+        "//dev/net/tun",
+    ] {
+        let Ok(full) = target(Some(name)) else {
+            panic!("{name}: opens");
+        };
+        assert!(matches!(full, DiagTarget::Stream(_)), "{name}");
+        assert!(!full.write_failed(), "{name}: no post");
+        // An empty post (a configuration load that posts nothing) makes no write.
+        full.write_text(b"", &mut io::sink());
+        assert!(!full.write_failed(), "{name}: an empty post");
+        full.write_text(b"Warning: a post\n", &mut io::sink());
+        assert!(full.write_failed(), "{name}: a failed post");
+        assert_eq!(RunFiles::log_host_name(OsStr::new(name)), None, "{name}");
     }
     // Case 3 & 4: files made, with the command line's host name.
     let names = [
@@ -329,6 +366,12 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         ("run.log ", "run.log"),
         (" logs/run.log", "logs/run.log"),
         ("/proc/self/cwd/run.log", "run.log"),
+        // `..` after a folder of the run's process (`/proc/self/net`): the system's check of the
+        // folder and NCBI's opened name, its `..` taken from the words, find one directory.
+        (
+            "/proc/self/net/../../../home/me/run.log",
+            "/home/me/run.log",
+        ),
         ("/proc/self/root/tmp/run.log", "/proc/self/root/tmp/run.log"),
         ("/home/me/run.log", "/home/me/run.log"),
         ("/home/me/logs/run.log", "/home/me/logs/run.log"),
@@ -367,12 +410,11 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         ("/proc/1/../../tmp/run.log", "/tmp/run.log"),
         ("/proc/self/fd/../../../tmp/run.log", "/tmp/run.log"),
         // Round 7: the model's host and its first user (review r6): the thread's `..` climbs
-        // out of procfs, 40 links, `fdinfo` of Linux 5.15, a directory of the user's group
-        // `adm`, a directory at the host's root, and places where the user writes.
+        // out of procfs, 40 links, a directory of the user's group `adm`, a directory at the
+        // host's root, and places where the user writes.
         ("/proc/thread-self/../../../../tmp/run.log", "/tmp/run.log"),
         (links_40.as_str(), "/tmp/run.log"),
         (root_links_40.as_str(), root_links_40.as_str()),
-        ("/proc/1/fdinfo/../../../tmp/run.log", "/tmp/run.log"),
         (
             "/var/log/unattended-upgrades/../../../tmp/run.log",
             "/tmp/run.log",
@@ -437,6 +479,22 @@ fn a_long_log_name_is_read_in_linear_time() {
         assert!(steps < 6 * name.len(), "{steps} steps");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
+}
+
+/// An output name of 4 KB in procfs is read in time linear in its length: each folder of its walk
+/// is looked up in `PROCFS_FIXED` with the folders before it (line WQA D34 review r3, M-c), a
+/// bounded work per folder, as procfs's paths are a few folders deep.
+#[test]
+fn a_long_output_name_in_procfs_is_read_in_linear_time() {
+    let empty: EntryLookup<'_> = &|path, cwd| inside_cwd(path, cwd).map(|_| Entry::Missing);
+    let name = format!("/proc/sys/net/ipv4/conf/all{}/x.asn", "/.".repeat(2030));
+    assert!(name.len() < 4096);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        output_name(name.as_bytes(), empty),
+        OutputName::Unopened(OpenFailure::NotFound)
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
 
 /// The engine carries no list of the system's files (line WQA's D11, Q-D11 = B, 2026-11-21): a
@@ -703,35 +761,52 @@ fn a_strategy_name_sees_registered_and_read_files_outside_the_view() {
 /// on the command line (NCBI 2.17.0 blastp with both `/var/run/../tmp/X`: the log `/var/tmp/X`, as
 /// NCBI reads `-logfile` lexically, and the strategy file `/tmp/X`, which the system opens as
 /// typed, `/var/run` being `/run`): neither is the other's, each under its own name in the run and
-/// in the *start*. Without the link, one name is one file (the strategy file is the log's).
+/// in the *start*. Without the link, one name is one file (line WQA D37, NCBI 2.17.0 blastp
+/// `-logfile L -export_search_strategy L`): the log, opened first, appends; the strategy file
+/// empties it and writes from its start, and the file is the strategy file.
 #[test]
 fn a_log_and_a_strategy_of_one_name_after_a_link_are_two_files() {
-    for (name, log_name, strategy) in [
-        ("/var/run/../tmp/X", "/var/tmp/X", strategy_file(b"/tmp/X")),
-        ("/tmp/X", "/tmp/X", StrategyTarget::OtherFile("logfile")),
+    for (name, log_name, made) in [
+        (
+            "/var/run/../tmp/X",
+            "/var/tmp/X",
+            vec![
+                (
+                    "export_search_strategy",
+                    "/tmp/X".to_string(),
+                    "requests".to_string(),
+                ),
+                ("logfile", "/var/tmp/X".to_string(), "log\n".to_string()),
+            ],
+        ),
+        (
+            "/tmp/X",
+            "/tmp/X",
+            vec![(
+                "export_search_strategy",
+                "/tmp/X".to_string(),
+                "requests".to_string(),
+            )],
+        ),
     ] {
-        let kept = Arc::new(Kept::default());
-        let files = RunFiles::receiver(kept.clone());
-        let log = [RunFileName {
-            option: "logfile",
-            name: OsStr::new(name),
-        }];
-        assert_eq!(
-            named(files.strategy_target(OsStr::new(name), &log)),
-            strategy,
-            "{name:?}"
-        );
+        let labeled = Arc::new(Labeled::default());
+        let files = RunFiles::receiver(labeled.clone());
         let Ok(log @ DiagTarget::Stream(_)) = files.log_target(Some(OsStr::new(name))) else {
             panic!("{name:?}: a -logfile file");
         };
-        log.write_text(b"log", &mut io::sink());
+        log.write_text(b"log\n", &mut io::sink());
+        let StrategyTarget::File(file) = files.strategy_target(OsStr::new(name), &[]) else {
+            panic!("{name:?}: a strategy file");
+        };
+        assert_eq!(file.name(), b"/tmp/X", "{name:?}");
+        let mut strategy = files
+            .open_file(&file, Opening::Create, RunFileOption::ExportSearchStrategy)
+            .unwrap();
+        strategy.write_all(b"requests").unwrap();
+        drop(strategy);
         drop(log);
         files.end().unwrap();
-        assert_eq!(
-            *kept.files.lock().unwrap(),
-            [(log_name.as_bytes().to_vec(), b"log".to_vec())],
-            "{name:?}"
-        );
+        assert_eq!(labeled.files(), made, "{name:?}");
         assert_eq!(
             RunFiles::log_host_name(OsStr::new(name)).as_deref(),
             Some(log_name.as_bytes()),
@@ -836,10 +911,10 @@ fn a_strategy_name_a_log_name_and_an_output_name_are_one_reading() {
     }
 }
 
-/// A strategy name that is the file of another option of the run, as the system resolves both
-/// (`-query`, `-subject` and `-window_masker_db` as typed, `-logfile` as NCBI reads it), with
-/// either name climbing more: LOSAT Web's refusal names the option. The standard input (`-`) and
-/// NCBI's special log names are no file of the run.
+/// A strategy name that is the file of an option whose file the search reads, as the system
+/// resolves both (`-query`, `-subject` and `-window_masker_db` as typed), with either name
+/// climbing more: LOSAT Web's refusal names the option. The standard input (`-`) is no file of the
+/// run.
 #[test]
 fn a_strategy_name_of_another_file_of_the_run_names_its_option() {
     use StrategyTarget as T;
@@ -887,30 +962,59 @@ fn a_strategy_name_of_another_file_of_the_run_names_its_option() {
         ),
         ("./-", vec![("query", "-")], file("-")),
         (
-            "run.log",
-            vec![("logfile", "run.log")],
-            T::OtherFile("logfile"),
-        ),
-        (
-            "run.log",
-            vec![("logfile", " run.log")],
-            T::OtherFile("logfile"),
-        ),
-        ("logs", vec![("logfile", "logs/")], T::OtherFile("logfile")),
-        (
-            "../run.log",
-            vec![("logfile", "../run.log")],
-            T::OtherFile("logfile"),
-        ),
-        ("run.log", vec![("logfile", "../run.log")], file("run.log")),
-        ("./-", vec![("logfile", "-")], file("-")),
-        (
             "wm.obinary",
             vec![("window_masker_db", "wm.obinary")],
             T::OtherFile("window_masker_db"),
         ),
     ] {
         assert_eq!(target(name, &others), read, "{name:?} {others:?}");
+    }
+}
+
+/// A strategy name that is the file of `-logfile`, as NCBI reads the log's name (a leading space
+/// and a final `/` dropped, `..` read as written), is one file with it (line WQA D37; NCBI 2.17.0
+/// blastp `-logfile L -export_search_strategy L`): the log, opened first, appends; the strategy file
+/// empties the file and writes from its start, so the file is the strategy file. Another file is
+/// two files, and NCBI's special log names (`-`) make no file of the log.
+#[test]
+fn a_strategy_name_of_the_log_s_file_is_one_file_with_it() {
+    let strategy = |name: &str| {
+        (
+            "export_search_strategy",
+            name.to_string(),
+            "requests".to_string(),
+        )
+    };
+    for (log_name, name, made) in [
+        ("run.log", "run.log", vec![strategy("run.log")]),
+        (" run.log", "run.log", vec![strategy("run.log")]),
+        ("logs/", "logs", vec![strategy("logs")]),
+        ("../run.log", "../run.log", vec![strategy("../run.log")]),
+        (
+            "../run.log",
+            "run.log",
+            vec![
+                strategy("run.log"),
+                ("logfile", "../run.log".to_string(), "log\n".to_string()),
+            ],
+        ),
+        ("-", "./-", vec![strategy("-")]),
+    ] {
+        let labeled = Arc::new(Labeled::default());
+        let files = RunFiles::receiver(labeled.clone());
+        let log = files.log_target(Some(OsStr::new(log_name))).unwrap();
+        log.write_text(b"log\n", &mut io::sink());
+        let StrategyTarget::File(file) = files.strategy_target(OsStr::new(name), &[]) else {
+            panic!("{name:?}: a strategy file");
+        };
+        let mut opening = files
+            .open_file(&file, Opening::Create, RunFileOption::ExportSearchStrategy)
+            .unwrap();
+        opening.write_all(b"requests").unwrap();
+        drop(opening);
+        drop(log);
+        files.end().unwrap();
+        assert_eq!(labeled.files(), made, "{log_name:?} {name:?}");
     }
 }
 
@@ -951,6 +1055,10 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/etc/default/../../tmp/c.counts", "/tmp/c.counts"),
         ("/var/lock/c.counts", "/var/lock/c.counts"),
         ("/var/run/../tmp/c.counts", "/tmp/c.counts"),
+        // `/proc/net` and `/proc/mounts` are links of procfs (`self/net`, `self/mounts`): `..`
+        // after them is the run's process (line WQA D34 review r3, M-c).
+        ("/proc/net/../cwd/c.counts", "c.counts"),
+        ("/proc/thread-self/net/../cwd/c.counts", "c.counts"),
         ("/var/lock/../shm/c.counts", "/run/shm/c.counts"),
         ("/proc/self/root/../tmp/c.counts", "/tmp/c.counts"),
         (
@@ -965,27 +1073,253 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
             other => panic!("{given:?}: expected File, got {other:?}"),
         }
     }
+    use OpenFailure::*;
+    let unopened = OutputName::Unopened;
     for (given, expected) in [
-        ("nodir/c.counts", OutputName::Unopened),
-        ("nodir/../c.counts", OutputName::Unopened),
-        ("in.fa/c.counts", OutputName::Unopened),
-        ("/proc/self/cwd/nodir/c.counts", OutputName::Unopened),
-        ("sub", OutputName::Unopened),
-        ("sub/", OutputName::Unopened),
-        (".", OutputName::Unopened),
-        ("..", OutputName::Unopened),
-        ("sub/..", OutputName::Unopened),
-        ("/proc/self/cwd", OutputName::Unopened),
-        ("/tmp", OutputName::Unopened),
-        ("/c.counts", OutputName::Unopened),
-        ("/etc/c.counts", OutputName::Unopened),
-        ("/data/c.counts", OutputName::Unopened),
-        ("/root/../tmp/c.counts", OutputName::Unopened),
-        ("/proc/self/status", OutputName::Unopened),
-        ("/dev/fd/3", OutputName::Unopened),
-        ("/dev/kmsg", OutputName::Unopened),
-        ("", OutputName::Unopened),
-        (long.as_str(), OutputName::Unopened),
+        ("nodir/c.counts", unopened(NotFound)),
+        ("nodir/../c.counts", unopened(NotFound)),
+        ("in.fa/c.counts", unopened(NotADirectory)),
+        ("/proc/self/cwd/nodir/c.counts", unopened(NotFound)),
+        ("sub", unopened(IsADirectory)),
+        ("sub/", unopened(IsADirectory)),
+        ("nosuch/", unopened(IsADirectory)),
+        ("in.fa/", unopened(IsADirectory)),
+        ("sub//", unopened(IsADirectory)),
+        ("nodir/x/", unopened(NotFound)),
+        ("in.fa/x/", unopened(NotADirectory)),
+        (".", unopened(IsADirectory)),
+        ("..", unopened(IsADirectory)),
+        ("sub/..", unopened(IsADirectory)),
+        ("/proc/self/cwd", unopened(IsADirectory)),
+        ("/tmp", unopened(IsADirectory)),
+        ("/c.counts", unopened(PermissionDenied)),
+        ("/etc/c.counts", unopened(PermissionDenied)),
+        ("/data/c.counts", unopened(NotFound)),
+        ("/root/../tmp/c.counts", unopened(PermissionDenied)),
+        ("/proc/self/status", unopened(PermissionDenied)),
+        // Procfs makes no file: a name that it does not have is not found, one that it has and
+        // the user does not write is refused, a directory of it is one (line WQA D34 review r1,
+        // L3: the model's host's write-create open).
+        ("/dev/fd/3", unopened(NotFound)),
+        ("/proc/self/fd/9", unopened(NotFound)),
+        ("/dev/fd/9/x", unopened(NotFound)),
+        ("/proc/x.asn", unopened(NotFound)),
+        ("/proc/x/y", unopened(NotFound)),
+        ("/proc/self/nonexistent", unopened(NotFound)),
+        ("/proc/self/attr/x", unopened(NotFound)),
+        ("/proc/thread-self/x", unopened(NotFound)),
+        ("/proc/1/x.asn", unopened(NotFound)),
+        ("/proc/1/task/1/x", unopened(NotFound)),
+        // A Linux without host state (line WQA DECISIONS 68): no process but the run's and init,
+        // no thread of init but its own, no network interface but `lo`, no interrupt line, no
+        // format registered with `binfmt_misc`, no kernel configuration.
+        ("/proc/2", unopened(NotFound)),
+        ("/proc/2/x.asn", unopened(NotFound)),
+        ("/proc/2/fd/x", unopened(NotFound)),
+        ("/proc/1/task/2/x", unopened(NotFound)),
+        ("/proc/self/task/1/x", unopened(NotFound)),
+        ("/proc/net/dev_snmp6/eth0", unopened(NotFound)),
+        ("/proc/sys/net/ipv4/conf/eth0/x", unopened(NotFound)),
+        ("/proc/net/dev_snmp6/lo", unopened(PermissionDenied)),
+        ("/proc/sys/net/ipv4/conf/lo", unopened(IsADirectory)),
+        ("/proc/irq/0/x", unopened(NotFound)),
+        ("/proc/config.gz", unopened(NotFound)),
+        (
+            "/proc/sys/fs/binfmt_misc/WSLInterop",
+            unopened(PermissionDenied),
+        ),
+        ("/proc/sys/fs/binfmt_misc/WSLInterop/x", unopened(NotFound)),
+        // Such a folder is not there in the middle of the walk either, also before a `..` that
+        // leaves it: a host that has it opens these names (line WQA DECISIONS 80, D34 review r4,
+        // M1; the Known limits of the PR).
+        ("/proc/2/../self/cwd/x", unopened(NotFound)),
+        (
+            "/proc/sys/net/ipv4/conf/eth0/../../../../../self/cwd/x",
+            unopened(NotFound),
+        ),
+        // Below the directories of `/proc` and a process's `net` and `ns` (`PROCFS_FIXED`): a name
+        // that procfs does not have is not found, one that it has and the user does not write is
+        // refused, a file on the way is no folder (line WQA D34 review r2, M1).
+        ("/proc/sys/x.asn", unopened(NotFound)),
+        ("/proc/sys/kernel/x", unopened(NotFound)),
+        ("/proc/sys/kernel/x/y", unopened(NotFound)),
+        ("/proc/self/net/x", unopened(NotFound)),
+        ("/proc/net/x", unopened(NotFound)),
+        ("/proc/1/net/x", unopened(NotFound)),
+        ("/proc/1/task/1/net/x", unopened(NotFound)),
+        ("/proc/self/ns/x", unopened(NotFound)),
+        ("/proc/1/ns/x/y", unopened(NotFound)),
+        ("/proc/self/map_files/x", unopened(NotFound)),
+        ("/proc/sys/kernel/hostname", unopened(PermissionDenied)),
+        ("/proc/net/dev", unopened(PermissionDenied)),
+        ("/proc/self/net/dev", unopened(PermissionDenied)),
+        ("/proc/1/net/dev", unopened(PermissionDenied)),
+        ("/proc/thread-self/net/dev", unopened(PermissionDenied)),
+        ("/proc/sys/kernel/hostname/y", unopened(NotADirectory)),
+        ("/proc/sys/kernel/ns_last_pid", OutputName::Special),
+        ("/proc/sys/kernel/ns_last_pid/x", unopened(NotADirectory)),
+        ("/proc/sys/kernel", unopened(IsADirectory)),
+        ("/proc/net/stat", unopened(IsADirectory)),
+        // Procfs's links (r3, M-c): `..` after `/proc/net` is the run's process; `/proc/mounts`
+        // and every file of procfs on the way are no folder, also before a `..`.
+        ("/proc/net", unopened(IsADirectory)),
+        ("/proc/net/../status", unopened(PermissionDenied)),
+        ("/proc/net/../nosuch/x", unopened(NotFound)),
+        ("/proc/net/../cwd/in.fa/x", unopened(NotADirectory)),
+        ("/proc/net/../fd/1", OutputName::Stdout),
+        ("/proc/mounts", unopened(PermissionDenied)),
+        ("/proc/mounts/../x.asn", unopened(NotADirectory)),
+        ("/proc/mounts/x", unopened(NotADirectory)),
+        ("/proc/cpuinfo/../x.asn", unopened(NotADirectory)),
+        ("/proc/self/status/../fd/1", unopened(NotADirectory)),
+        // The run's links to its namespaces open for no writing (`EPERM`); another process's are
+        // not followed (`EACCES`).
+        ("/proc/self/ns/net", unopened(NotPermitted)),
+        ("/proc/thread-self/ns/net", unopened(NotPermitted)),
+        ("/proc/self/ns/net/x", unopened(NotADirectory)),
+        ("/proc/1/ns/net", unopened(PermissionDenied)),
+        ("/proc/1/ns/net/x", unopened(PermissionDenied)),
+        ("/proc/1/task/1/ns/net", unopened(PermissionDenied)),
+        // A folder that the user cannot search or follow refuses the names in it before procfs
+        // tells a file from a folder: another process's links and `/proc/tty/driver` (r2, M1).
+        ("/proc/1/cwd/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/exe/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/root/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/task/1/cwd/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/map_files/x", unopened(PermissionDenied)),
+        ("/proc/tty/driver/x.asn", unopened(PermissionDenied)),
+        ("/proc/tty/driver/x/y", unopened(PermissionDenied)),
+        ("/proc/tty/driver", unopened(IsADirectory)),
+        // Another file system in procfs (`binfmt_misc`) refuses the create of a name that it does
+        // not have, finds no folder of that name and takes no name longer than `NAME_MAX`.
+        ("/proc/sys/fs/binfmt_misc/x", unopened(PermissionDenied)),
+        (
+            "/proc/sys/fs/binfmt_misc/status",
+            unopened(PermissionDenied),
+        ),
+        ("/proc/sys/fs/binfmt_misc/x/y", unopened(NotFound)),
+        ("/proc/sys/fs/binfmt_misc/status/x", unopened(NotADirectory)),
+        (
+            format!("/proc/sys/fs/binfmt_misc/{long}").as_str(),
+            unopened(NameTooLong),
+        ),
+        (format!("/proc/sys/{long}").as_str(), unopened(NotFound)),
+        (format!("/proc/sys/{long}/x").as_str(), unopened(NotFound)),
+        ("/proc/cpuinfo", unopened(PermissionDenied)),
+        ("/proc/self/environ", unopened(PermissionDenied)),
+        ("/proc/self/fdinfo/0", unopened(PermissionDenied)),
+        ("/proc/1/fd/x", unopened(PermissionDenied)),
+        ("/proc/1/fdinfo/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/task/1/fdinfo/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/fdinfo", unopened(IsADirectory)),
+        // Files that the user opens for writing: the run's process's, also another's `attr`
+        // and `timerslack_ns`; the run's `setgroups` refuses a user's open for writing.
+        ("/proc/1/attr/current", OutputName::Special),
+        ("/proc/1/task/1/attr/exec", OutputName::Special),
+        ("/proc/1/timerslack_ns", OutputName::Special),
+        ("/proc/self/timerslack_ns", OutputName::Special),
+        ("/proc/self/mem", OutputName::Special),
+        ("/proc/1/mem", unopened(PermissionDenied)),
+        ("/proc/1/task/1/comm", unopened(PermissionDenied)),
+        ("/proc/self/setgroups", unopened(PermissionDenied)),
+        ("/proc/1/attr/current/x", unopened(NotADirectory)),
+        ("/proc/self/fd", unopened(IsADirectory)),
+        ("/proc/sys", unopened(IsADirectory)),
+        ("/proc/1", unopened(IsADirectory)),
+        ("/proc", unopened(IsADirectory)),
+        ("/proc/self/status/x", unopened(NotADirectory)),
+        ("/proc/cpuinfo/x", unopened(NotADirectory)),
+        ("/proc/self/fd/0/x", unopened(NotADirectory)),
+        ("/proc/cpuinfo/x/y", unopened(NotADirectory)),
+        ("/proc/x/y/z", unopened(NotFound)),
+        ("/sys/x.asn", unopened(PermissionDenied)),
+        ("/dev/x.asn", unopened(PermissionDenied)),
+        // A name in `/home` that no user makes is refused there; `/home` is a directory (L1).
+        ("/home/x.asn", unopened(PermissionDenied)),
+        ("/home", unopened(IsADirectory)),
+        ("/home/", unopened(IsADirectory)),
+        // The last component is looked up in a folder that the user cannot search, also before
+        // a final `/`, `.` or `..` (L2).
+        ("/root/x/", unopened(PermissionDenied)),
+        ("/root/x//", unopened(PermissionDenied)),
+        ("/root/.", unopened(PermissionDenied)),
+        ("/root/..", unopened(PermissionDenied)),
+        ("/root/", unopened(IsADirectory)),
+        ("/etc/passwd/", unopened(IsADirectory)),
+        ("/dev/kmsg", unopened(PermissionDenied)),
+        ("", unopened(NotFound)),
+        (long.as_str(), unopened(NameTooLong)),
+        // A component longer than `NAME_MAX` fails where a file system looks it up, after the
+        // folders before it; procfs takes any length; the last component before a final `/` is
+        // not looked up (r2, L1).
+        (format!("{long}/x").as_str(), unopened(NameTooLong)),
+        (format!("sub/{long}").as_str(), unopened(NameTooLong)),
+        (format!("nodir/{long}").as_str(), unopened(NotFound)),
+        (format!("{long}/").as_str(), unopened(IsADirectory)),
+        (format!("/root/{long}").as_str(), unopened(PermissionDenied)),
+        (format!("in.fa/{long}").as_str(), unopened(NotADirectory)),
+        (format!("/proc/{long}").as_str(), unopened(NotFound)),
+        // Sysfs takes any length too (kernfs; its cgroup2 at `/sys/fs/cgroup` as well): a name
+        // that it does not have in a directory of root's (line WQA D34 review r3, M-a).
+        (format!("/sys/{long}").as_str(), unopened(PermissionDenied)),
+        (
+            format!("/sys/kernel/{long}").as_str(),
+            unopened(PermissionDenied),
+        ),
+        (
+            format!("/sys/fs/cgroup/{long}").as_str(),
+            unopened(PermissionDenied),
+        ),
+        // No file system has a folder of such a name, so a name in it, also after a `..`, is not
+        // found (Linux 5.15 and 6.8; line WQA DECISIONS 87, D34 review r5, M1); where a file
+        // system limits names to `NAME_MAX` its lookup refuses it first.
+        (format!("/sys/{long}/x").as_str(), unopened(NotFound)),
+        (
+            format!("/sys/{long}/../../tmp/x.asn").as_str(),
+            unopened(NotFound),
+        ),
+        (
+            format!("/sys/{}/../../tmp/x.asn", "a".repeat(1000)).as_str(),
+            unopened(NotFound),
+        ),
+        (
+            format!("/proc/{long}/../../tmp/x.asn").as_str(),
+            unopened(NotFound),
+        ),
+        (
+            format!("/tmp/{long}/../x.asn").as_str(),
+            unopened(NameTooLong),
+        ),
+        (
+            format!("/{long}/../tmp/x.asn").as_str(),
+            unopened(NameTooLong),
+        ),
+        // A file system mounted in sysfs on every measured host that refuses such a name
+        // (`PROCFS_FIXED`'s `s`: fusectl); a mount of one host only is that host's state, and
+        // the name gets sysfs's answer (line WQA DECISIONS 80, D34 review r4, L2).
+        (
+            format!("/sys/fs/fuse/connections/{long}").as_str(),
+            unopened(NameTooLong),
+        ),
+        (
+            format!("/sys/fs/fuse/connections/{long}/x").as_str(),
+            unopened(NameTooLong),
+        ),
+        (
+            format!("/sys/fs/fuse/{long}").as_str(),
+            unopened(PermissionDenied),
+        ),
+        (
+            format!("/sys/kernel/security/{long}").as_str(),
+            unopened(PermissionDenied),
+        ),
+        // The run's own binary runs (`ETXTBSY`); another process's `exe` is not followed (r3, M-b).
+        ("/proc/self/exe", unopened(TextFileBusy)),
+        ("/proc/thread-self/exe", unopened(TextFileBusy)),
+        ("/proc/self/root/proc/self/exe", unopened(TextFileBusy)),
+        ("/proc/self/exe/x", unopened(NotADirectory)),
+        ("/proc/1/exe", unopened(PermissionDenied)),
+        ("/proc/1/task/1/exe", unopened(PermissionDenied)),
         ("in.fa", OutputName::Existing),
         ("sub/f", OutputName::Existing),
         ("/proc/self/cwd/in.fa", OutputName::Existing),
@@ -1644,21 +1978,13 @@ fn read_files_refuse_matching_writes_without_creating_folders() {
         open_files.create("./missing.fa"),
         Ok(Created::Refused(_))
     ));
-    assert!(open_files
-        .refused_output(OsStr::new("missing.fa"))
-        .is_some());
     assert!(matches!(open_files.create("ids.txt"), Ok(Created::File(_))));
-    assert!(open_files.refused_output(OsStr::new("ids.txt")).is_none());
 
-    // The check's refusal (`refused_output`) is the run's (`create`) for every name that `create`
-    // refuses: the standard error, a device or a file of procfs too (line NP WW4c, 2026-11-28).
+    // `create` refuses the standard error, a device and a file of procfs too (line NP WW4c,
+    // 2026-11-28), which LOSAT Web's check meets as the run does, through `create` (line NP WW4f).
     for name in ["missing.fa", "/dev/stderr", "/dev/fd/2", "/proc/self/comm"] {
-        let Ok(Created::Refused(reason)) = open_files.create(name) else {
-            panic!("{name}: create refuses it");
-        };
-        assert_eq!(
-            open_files.refused_output(OsStr::new(name)),
-            Some(reason),
+        assert!(
+            matches!(open_files.create(name), Ok(Created::Refused(_))),
             "{name}"
         );
     }
@@ -1670,7 +1996,7 @@ fn read_files_refuse_matching_writes_without_creating_folders() {
         "missing_sub/x.out",
     ] {
         assert!(
-            open_files.refused_output(OsStr::new(name)).is_none(),
+            !matches!(open_files.create(name), Ok(Created::Refused(_))),
             "{name}"
         );
     }
@@ -1743,6 +2069,10 @@ fn a_run_that_writes_its_directory_opens_its_log_by_the_device_model() {
         panic!("/dev/full opens");
     };
     assert!(full.write_all(b"line\n").is_err());
+    // Its diagnostics' target fails so too (line RG-T item W2i).
+    let full = target("/dev/full").expect("a target");
+    full.write_text(b"diagnostic\n", &mut io::sink());
+    assert!(full.write_failed());
     // A file outside the working directory: one file of the run, the diagnostics' opening and
     // the log's appending to it in the order they write.
     let outside = "/tmp/ww4b1-r2-model-mk.log";
@@ -1877,6 +2207,60 @@ fn pssm_file(files: &RunFiles, name: &str) -> RunFile {
         PssmTarget::File(file) => file,
         _ => panic!("{name}: a PSSM file"),
     }
+}
+
+/// A PSSM file that is the standard output or the standard
+/// error is the run's file named `/dev/stdout` or `/dev/stderr` (as `-logfile /dev/stdout`), to
+/// which every save appends, as the command line's pipe gets them; the *start* names it so
+/// (`pssm_host_name`, where `output_host_name` has no file). A device or a file of procfs stays
+/// LOSAT Web's refusal.
+#[test]
+fn a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream() {
+    let labeled = Arc::new(Labeled::default());
+    let files = RunFiles::receiver(labeled.clone());
+    let stream = |name: &str| match files.pssm_target("-out_pssm", OsStr::new(name)) {
+        PssmTarget::Stream(file) => file,
+        _ => panic!("{name}: a standard stream"),
+    };
+    for (name, file) in [
+        ("/dev/stdout", "/dev/stdout"),
+        ("/dev/fd/1", "/dev/stdout"),
+        ("/proc/self/fd/1", "/dev/stdout"),
+        ("/dev/stderr", "/dev/stderr"),
+        ("/dev/fd/2", "/dev/stderr"),
+    ] {
+        assert_eq!(stream(name).name(), file.as_bytes(), "{name}");
+        assert_eq!(
+            RunFiles::pssm_host_name(OsStr::new(name)).as_deref(),
+            Some(file.as_bytes()),
+            "{name}"
+        );
+        assert_eq!(RunFiles::output_host_name(OsStr::new(name)), None, "{name}");
+    }
+    for save in [b"first".as_slice(), b" second"] {
+        files
+            .open_file(
+                &stream("/dev/stdout"),
+                Opening::Append,
+                RunFileOption::OutPssm,
+            )
+            .unwrap()
+            .write_all(save)
+            .unwrap();
+    }
+    files.end().unwrap();
+    assert_eq!(
+        labeled.files(),
+        [("out_pssm", "/dev/stdout".into(), "first second".into())]
+    );
+    assert!(matches!(
+        files.pssm_target("-out_pssm", OsStr::new("/proc/self/comm")),
+        PssmTarget::Refused(_)
+    ));
+    assert_eq!(
+        RunFiles::pssm_host_name(OsStr::new("./s.asn")).as_deref(),
+        Some(b"s.asn".as_slice())
+    );
 }
 
 /// One path is one file of a run's table (line RG item F1w-r3; NCBI BLAST+ 2.17.0 and LOSAT's
@@ -2085,6 +2469,14 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         ("Cargo.toml/..", false, MadeFolder::Outside(true), false),
         ("/tmp/ww4i-x", true, MadeFolder::Outside(true), true),
         ("/proc", true, MadeFolder::Outside(true), false),
+        // Fusectl's mount point is a directory that every measured kernel makes, where a user
+        // makes nothing: "You do not have write permissions" (line WQA D34 review r5, L4).
+        (
+            "/sys/fs/fuse/connections",
+            true,
+            MadeFolder::Outside(true),
+            false,
+        ),
         ("/etc/ww4i-x", false, MadeFolder::Outside(false), false),
         ("/work", false, MadeFolder::Outside(false), false),
     ] {
@@ -2360,4 +2752,325 @@ fn shared_opening_debug_does_not_deadlock_while_locked() {
     let _guard = opening.file.lock().unwrap();
     let locked = format!("{opening:?}");
     assert!(locked.contains("name: \"<locked>\""), "{locked}");
+}
+
+// The -logfile check's question
+// (`can_create`) has `create`'s answer and makes and empties nothing (an existing file is opened
+// and closed). On `Disk`, on every platform: a new name, a missing folder, a file as a folder, a
+// directory, a name ending in `/` (new and a file's), a name ending in `\` (Windows' separator, a
+// plain name elsewhere), a file.
+// For a `Receiver`: the names of `a_receiver_s_output_file_goes_to_the_receiver_when_the_run_ends`,
+// of which the receiver gets no file from the questions.
+#[test]
+fn can_create_answers_as_create_without_making_or_emptying() {
+    let dir = can_create_dir("losat-can-create");
+    std::fs::create_dir_all(dir.join("d")).unwrap();
+    std::fs::write(dir.join("f"), b"kept").unwrap();
+    let at = |name: &str| std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+    assert_can_create_as_create(
+        &dir,
+        [
+            at("new"),
+            at("nodir/x"),
+            at("f/x"),
+            at("d"),
+            at("new2/"),
+            at("f/"),
+            at("new3\\"),
+            at("f"),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let kept = Arc::new(Kept::default());
+    let files = OpenFiles::new(&RunFiles::receiver(kept.clone()));
+    for name in [
+        "ww3a-can-create.counts",
+        "Cargo.toml",
+        "src",
+        "ww3a-no-such-folder/c",
+        "/dev/stdout",
+        "/dev/null",
+        "/dev/full",
+        "/var/run/../tmp/ww3a-can-create.counts",
+    ] {
+        let other = OpenFiles::new(&RunFiles::receiver(Arc::new(Kept::default())));
+        assert_eq!(
+            files.can_create(name),
+            other.create(name).map(drop),
+            "{name}"
+        );
+    }
+    drop(files);
+    assert!(
+        kept.files.lock().unwrap().is_empty(),
+        "a question made a file"
+    );
+}
+
+// As `can_create_answers_as_create_without_making_or_emptying`
+// for the names of Unix's file modes and links: a read-only folder and file, links that point
+// nowhere (in a folder that is there and in one that is not), a loop of links, a name longer than
+// the file system's.
+#[cfg(unix)]
+#[test]
+fn can_create_answers_as_create_for_modes_and_links() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = can_create_dir("losat-can-create-unix");
+    std::fs::create_dir_all(dir.join("ro")).unwrap();
+    std::fs::write(dir.join("rofile"), b"kept").unwrap();
+    std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(dir.join("rofile"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    symlink(dir.join("made"), dir.join("to-made")).unwrap();
+    symlink("nodir/x", dir.join("to-nodir")).unwrap();
+    symlink("new/", dir.join("to-new-folder")).unwrap();
+    symlink("loop", dir.join("loop")).unwrap();
+    let at = |name: &str| std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+    let long = "x".repeat(256);
+    assert_can_create_as_create(
+        &dir,
+        [
+            at("ro/x"),
+            at("rofile"),
+            at("to-nodir"),
+            at("to-new-folder"),
+            at("to-made"),
+            at("loop"),
+            at(&long),
+        ],
+    );
+    assert!(
+        dir.join("made").exists(),
+        "create follows the link that points nowhere"
+    );
+    std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Linux's rule of sticky folders for an existing
+// FIFO (`may_create_in_sticky`, fs/namei.c; sysctl `fs.protected_fifos`) from fake `stat`s, as a
+// second user to own a FIFO is not there: (folder mode, folder owner, FIFO owner, process, level;
+// `None`: an owner or a process that `stat` cannot tell from the FIFO's owner).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_rule_of_sticky_folders_refuses_a_fifo_as_linux() {
+    for (mode, folder, fifo, fsuid, level, refused) in [
+        (0o1777, Some(0), 2, Some(1), 1, true),
+        (0o1777, Some(0), 2, Some(1), 0, false),
+        (0o0777, Some(0), 2, Some(1), 2, false),
+        (0o1777, Some(2), 2, Some(1), 2, false),
+        (0o1777, Some(0), 1, Some(1), 2, false),
+        (0o1777, Some(0), 2, Some(0), 1, true),
+        (0o1770, Some(0), 2, Some(1), 1, false),
+        (0o1770, Some(0), 2, Some(1), 2, true),
+        (0o1707, Some(0), 2, Some(1), 1, true),
+        (0o1755, Some(0), 2, Some(1), 2, false),
+        (0o1777, None, 65534, Some(1), 1, true),
+        (0o1777, None, 1, Some(1), 1, false),
+        (0o1777, Some(0), 65534, None, 1, true),
+        (0o1777, Some(65534), 65534, None, 1, false),
+    ] {
+        assert_eq!(
+            sticky_rule_refuses_fifo(mode, folder, fifo, fsuid, level),
+            refused,
+            "{mode:o} {folder:?} {fifo} {fsuid:?} {level}"
+        );
+    }
+}
+
+// The rule's folder is the one that holds the FIFO after the links of
+// the name's last part, and a FIFO of the user's own in a sticky folder everyone may write is one
+// `create` opens: `can_create` says so without opening it, and so does the kernel's answer.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn a_fifo_of_one_s_own_in_a_sticky_folder_is_one_create_opens() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+    let dir = can_create_dir("losat-can-create-sticky");
+    std::fs::create_dir(dir.join("s")).unwrap();
+    std::fs::set_permissions(dir.join("s"), std::fs::Permissions::from_mode(0o1777)).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        dir.join("s/p"),
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::from_raw_mode(0o666),
+        0,
+    )
+    .unwrap();
+    symlink("s/p", dir.join("l")).unwrap();
+    symlink(dir.join("l"), dir.join("s/l2")).unwrap();
+    for name in ["s/p", "l", "s/l2"] {
+        let held = holding_folder(&dir.join(name)).unwrap();
+        assert_eq!(held.mode() & 0o7777, 0o1777, "{name}");
+        let at = std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+        assert_eq!(OpenFiles::disk().can_create(&at), Ok(()), "{name}");
+        assert_eq!(kernel_sticky_answer(&dir.join(name)), Ok(()), "{name}");
+    }
+    assert_eq!(
+        holding_folder(&dir.join("d-no-link")).unwrap().ino(),
+        std::fs::metadata(&dir).unwrap().ino()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// `kernel_sticky_answer` from the kernel's answers given
+// (`kernel_sticky_answer_with`), as a FIFO of an owner that the user namespace does not map, in a
+// sticky folder of another, is not there in a test: it asks one opening, with `O_DIRECTORY` (no
+// other, such as one with access mode 3, which a security module may refuse where `create`'s
+// opening is let through); its success (the rule let the FIFO open), `ENOTDIR` (the rule let it,
+// Linux up to 6.3) and `EINVAL` (no answer, Linux 6.4 and later) count as opened, every other
+// error (the rule's `EACCES`, a security module's `EPERM`, an error of the lookup) as not.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_kernel_s_answer_reads_its_openings() {
+    use rustix::fs::OFlags;
+    use rustix::io::Errno;
+    let fifo = std::path::Path::new("dir/p");
+    for (directory, answer) in [
+        (Ok(()), Ok(())),
+        (Err(Errno::NOTDIR), Ok(())),
+        (Err(Errno::INVAL), Ok(())),
+        (Err(Errno::ACCESS), Err(Unopened)),
+        (Err(Errno::PERM), Err(Unopened)),
+        (Err(Errno::NOENT), Err(Unopened)),
+        (Err(Errno::NOMEM), Err(Unopened)),
+    ] {
+        let questions = std::cell::Cell::new(0);
+        let got = kernel_sticky_answer_with(fifo, |path, access| {
+            assert_eq!(path, fifo);
+            assert_eq!(access, OFlags::WRONLY | OFlags::DIRECTORY);
+            questions.set(questions.get() + 1);
+            directory
+        });
+        assert_eq!(got, answer, "{directory:?}");
+        assert_eq!(questions.get(), 1, "{directory:?}");
+    }
+}
+
+// `system_can_create` of a file that is there and no FIFO from the answer of its opening that
+// does not block (`existing_file_answer`), as a file under another process's lease or a device
+// that another opening holds is not there in a test: its success, `EAGAIN` (a lease, which
+// `create` waits to break) and `EBUSY` (a device that `create` waits for) count as opened; every
+// error that `create` gets too (no right to write, a security module, a directory, a running
+// program, a read-only file system, a file gone since the lookup) as not.
+#[cfg(unix)]
+#[test]
+fn an_existing_file_s_answer_counts_the_waits_of_create_as_opens() {
+    use rustix::io::Errno;
+    for (opening, answer) in [
+        (Ok(()), Ok(())),
+        (Err(Errno::AGAIN), Ok(())),
+        (Err(Errno::BUSY), Ok(())),
+        (Err(Errno::ACCESS), Err(Unopened)),
+        (Err(Errno::PERM), Err(Unopened)),
+        (Err(Errno::ISDIR), Err(Unopened)),
+        (Err(Errno::TXTBSY), Err(Unopened)),
+        (Err(Errno::ROFS), Err(Unopened)),
+        (Err(Errno::NOENT), Err(Unopened)),
+    ] {
+        assert_eq!(existing_file_answer(opening), answer, "{opening:?}");
+    }
+}
+
+// The opening of `kernel_sticky_answer` on a FIFO of the user's own
+// that a reader, then a writer, waits for in `open`: the one with `O_DIRECTORY` fails (`ENOTDIR`
+// up to Linux 6.3, `EINVAL` since 6.4), the answer is that `create` opens the FIFO, and the one
+// that waits still sleeps in the same `open` (as /proc shows it) until an opening for writing, or
+// for reading, lets it go.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+    let dir = can_create_dir("losat-can-create-waits");
+    let fifo = dir.join("p");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::FileType::Fifo,
+        Mode::from_raw_mode(0o600),
+        0,
+    )
+    .unwrap();
+    for (side, waits, lets_go) in [
+        ("reader", OFlags::RDONLY, OFlags::WRONLY | OFlags::NONBLOCK),
+        ("writer", OFlags::WRONLY, OFlags::RDONLY | OFlags::NONBLOCK),
+    ] {
+        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        let (task_sender, task) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            task_sender
+                .send(std::fs::read_link("/proc/thread-self").unwrap())
+                .unwrap();
+            rustix::fs::open(name.as_c_str(), waits | OFlags::CLOEXEC, Mode::empty()).map(drop)
+        });
+        let task = std::path::Path::new("/proc").join(task.recv().unwrap());
+        let start = std::time::Instant::now();
+        let call = loop {
+            if let Some(call) = sleeping_call(&task) {
+                break call;
+            }
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(60),
+                "the {side} never waited in open"
+            );
+            std::thread::yield_now();
+        };
+        assert!(
+            matches!(
+                open_as_create(&fifo, OFlags::WRONLY | OFlags::DIRECTORY),
+                Err(Errno::NOTDIR | Errno::INVAL)
+            ),
+            "{side}"
+        );
+        assert_eq!(kernel_sticky_answer(&fifo), Ok(()), "{side}");
+        assert_eq!(sleeping_call(&task), Some(call), "the {side} was let go");
+        drop(rustix::fs::open(&fifo, lets_go | OFlags::CLOEXEC, Mode::empty()).unwrap());
+        assert_eq!(waiting.join().unwrap(), Ok(()), "{side}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The line of /proc's `syscall` file of the thread `task` (a /proc/<pid>/task/<tid> folder)
+/// while it sleeps (`S` in its `stat`) in a system call, else `None`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sleeping_call(task: &std::path::Path) -> Option<String> {
+    let stat = std::fs::read_to_string(task.join("stat")).ok()?;
+    let state = stat.rsplit_once(')')?.1.split_whitespace().next()?;
+    let call = std::fs::read_to_string(task.join("syscall")).ok()?;
+    let number: i64 = call.split_whitespace().next()?.parse().ok()?;
+    (state == "S" && number >= 0).then_some(call)
+}
+
+/// A fresh folder `<name>-<process id>` in the tests' temporary folder.
+fn can_create_dir(name: &str) -> std::path::PathBuf {
+    let dir = crate::utils::test_dir::temp_dir()
+        .join(format!("{name}-{}", crate::utils::test_dir::process_id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Asserts, for each name of `names` in order, that `can_create` on `Disk` leaves the folder
+/// `dir` as it was (its names and their files' bytes) and answers as `create` of the name.
+fn assert_can_create_as_create(
+    dir: &std::path::Path,
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+) {
+    let listing = || {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), std::fs::read(entry.path()).ok())
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let disk = OpenFiles::disk();
+    for name in names {
+        let before = listing();
+        let asked = disk.can_create(&name);
+        assert_eq!(listing(), before, "{name:?}");
+        assert_eq!(asked, disk.create(&name).map(drop), "{name:?}");
+    }
 }

@@ -120,9 +120,7 @@ pub(super) fn run(
         let file = match args.output_file("logfile", out) {
             Ok(file) => file,
             Err(error) => {
-                diag.post_bytes(
-                    &[b"Command line argument error: ".as_slice(), error.message()].concat(),
-                );
+                diag.post_arg_error(error.message());
                 return 1;
             }
         };
@@ -273,7 +271,7 @@ fn check(
         diag,
     };
     let okay = if db.is_empty() {
-        walk.directory(log, &dir, dbtype, args.flag("recursive"))?
+        walk.directory(log, &dir, dbtype, args.flag("recursive"), args.walked())?
     } else {
         walk.names(log, &db, seqtype)?
     };
@@ -340,16 +338,18 @@ impl Walk<'_, '_> {
     // protein ones first, then the nucleotide ones, each volume opened as its type; `volumes.` in
     // the summary line where `CDbTest` says `volume(s).`.
     /// `CDirTest::Test` of the directory `dir`, `recursive`, of the databases of `dbtype`
-    /// (`guess`: both types): whether no test failed.
+    /// (`guess`: both types), whose files the `-logfile` check of the run may have found
+    /// (`walked`, `find_blast_dbs`): whether no test failed.
     fn directory(
         mut self,
         log: &mut Log<'_>,
         dir: &[u8],
         dbtype: &str,
         recursive: bool,
+        walked: Option<&crate::seqdb::find::Found>,
     ) -> Result<bool, Stop> {
         log.line(SUMMARY, &[b"Finding database volumes."])?;
-        let dbs = find_blast_dbs(dir, dbtype, recursive, false);
+        let dbs = find_blast_dbs(dir, dbtype, recursive, false, walked);
         let mut faults = 0u32;
         let mut protein = Found::default();
         let mut nucleotide = Found::default();
@@ -481,7 +481,7 @@ impl Walk<'_, '_> {
         let mut passed = 0;
         for alias in aliases {
             log.line(DETAILS, &[b" ", alias])?;
-            let alias_faults = alias_file_test(log, alias, self.path)?;
+            let alias_faults = alias_file_test(log, alias, self.path, self.diag)?;
             faults += alias_faults;
             passed += usize::from(alias_faults == 0);
         }

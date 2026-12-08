@@ -16,6 +16,7 @@ use super::format::Header;
 use super::stream::{SeqData, SequenceStream, StreamError};
 use super::{code_bits, min_offset, Options, SeqNum, Word, CR};
 use crate::ncbi_app::files::{ends_like_sigpipe, Ostream};
+use crate::report::ostream::StreamEnd;
 
 /// `CDbIndex_Factory::MEGABYTE`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1537
@@ -820,9 +821,11 @@ impl OffsetData {
 
     /// `Save` (to `os`): the total of the words (with the 0 that ends each list and the 0 before
     /// the first), the hash table (each Nmer's first word in the lists, 0 for an empty list), then
-    /// the lists; with `stat_file_name`, the size of each list that is not empty.
+    /// the lists; with `stat_file_name`, the size of each list that is not empty. `Ok` holds how
+    /// the writes of the `-stat` file ended: `Failed` where it did not open or a write to it
+    /// failed other than at a closed pipe (NCBI's stream drops it).
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1399-1447
-    fn save(&mut self, os: &mut impl Write, options: &Options) -> std::io::Result<()> {
+    fn save(&mut self, os: &mut impl Write, options: &Options) -> std::io::Result<StreamEnd> {
         self.total = self.total.wrapping_add(1);
         for &size in &self.sizes {
             if size > 0 {
@@ -840,6 +843,7 @@ impl OffsetData {
             .stat_file_name
             .as_deref()
             .and_then(|name| File::create(crate::utils::os_bytes::path_of_bytes(name)).ok());
+        let stat_unopened = options.stat_file_name.is_some() && stat_file.is_none();
         let mut stats = stat_file
             .as_mut()
             .map(|file| Ostream::new(file as &mut dyn Write));
@@ -882,7 +886,13 @@ impl OffsetData {
             }
         }
         os.flush()?;
-        Ok(())
+        Ok(
+            if stat_unopened || stats.as_ref().is_some_and(|stream| stream.bad()) {
+                StreamEnd::Failed
+            } else {
+                StreamEnd::Written
+            },
+        )
     }
 }
 
@@ -909,7 +919,13 @@ impl From<StreamError> for Stop {
 /// the index volume `oname` of the sequences from `start` of `input`; `stop` becomes the number
 /// after its last sequence (`start` when the input had none left, and then nothing is written). A
 /// sequence that the volume cannot take whole goes back to the input. `post` gets the messages
-/// of the input's sequences; `cerr` gets the lines NCBI writes to `std::cerr`.
+/// of the input's sequences; `cerr` gets the lines NCBI writes to `std::cerr`. Each says whether
+/// the run goes on: not where the text met a closed pipe that ended NCBI's process by SIGPIPE
+/// (`Stop::ClosedPipe`, before the volume's file is made). `Ok` holds how the volume's files
+/// ended: `Failed` where the volume's file, its `-stat` file or its map did not open or a write
+/// to them failed other than at a closed pipe, which NCBI's streams drop (exit status 0) and
+/// which ends LOSAT's run with "BLAST failed to write output", exit status 6 (line RG's RGCUT-1,
+/// Owner 2026-12-04 Q-RGCUT=A).
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1657-1760
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1797-1803
 pub(crate) fn make_index(
@@ -918,28 +934,35 @@ pub(crate) fn make_index(
     start: SeqNum,
     stop: &mut SeqNum,
     options: &Options,
-    post: &mut dyn FnMut(&[u8]),
-    cerr: &mut dyn FnMut(&[u8]),
-) -> Result<(), Stop> {
+    post: &mut dyn FnMut(&[u8]) -> bool,
+    cerr: &mut dyn FnMut(&[u8]) -> bool,
+) -> Result<StreamEnd, Stop> {
     let mut subject_map = SubjectMap::new(options);
     let mut offset_data = OffsetData::new(options);
     let mut i = start;
     if i >= *stop {
         *stop = start;
-        return Ok(());
+        return Ok(StreamEnd::Written);
     }
     let mut idmap: Vec<Vec<u8>> = Vec::new();
     let mut start_chunk: SeqNum = 0;
     let mut stop_chunk: SeqNum = 0;
     while i < *stop {
         let sd = input.next();
+        for line in input.take_cerr() {
+            cerr(&line);
+        }
         for line in input.take_warnings() {
-            post(&line);
+            if !post(&line) {
+                return Err(Stop::ClosedPipe);
+            }
         }
         let sd = sd?;
         if let Some(sd) = &sd {
             for text in &sd.texts {
-                post(text.as_bytes());
+                if !post(text.as_bytes()) {
+                    return Err(Stop::ClosedPipe);
+                }
             }
         }
         let real = sd.is_some();
@@ -948,7 +971,7 @@ pub(crate) fn make_index(
         if !real {
             if i == start {
                 *stop = start;
-                return Ok(());
+                return Ok(StreamEnd::Written);
             }
             *stop = i;
             stop_chunk = 0;
@@ -968,8 +991,8 @@ pub(crate) fn make_index(
             }
             if !overflow {
                 offset_data.update(&mut subject_map);
-            } else {
-                cerr(b"WARNING: logical sequence id overflow. Starting new volume.\n");
+            } else if !cerr(b"WARNING: logical sequence id overflow. Starting new volume.\n") {
+                return Err(Stop::ClosedPipe);
             }
             let total = u64::from(subject_map.total()) + 4 * u64::from(offset_data.total);
             if total > MEGABYTE * options.max_index_size || overflow {
@@ -991,7 +1014,8 @@ pub(crate) fn make_index(
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1735-1755
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1604-1634
     // NCBI opens the volume as a binary output stream without exceptions: a file that does not
-    // open, or a non-pipe write failure, is not reported (`Ostream` drops the remaining writes).
+    // open, or a non-pipe write failure, is not reported (`Ostream` drops the remaining writes);
+    // LOSAT's run ends with its text of a failed write (`StreamEnd::Failed`).
     // `SaveHeader` flushes the header to the stream before `OffsetData::Save`, and NCBI's file
     // buffer writes the words after the header in 8 KiB blocks. Buffering at `INDEX_STREAM_BLOCK`
     // and discarding the trailing incomplete block on error (`into_parts`) matches both regular
@@ -1008,30 +1032,40 @@ pub(crate) fn make_index(
         let mut head = Vec::with_capacity(super::format::HEADER_SIZE);
         let _ = header.write(&mut head);
         let mut stream = Ostream::new(&mut file);
-        stream
+        let saved = stream
             .write_all(&head)
             .and_then(|()| stream.flush())
             .and_then(|()| {
                 let mut os = BufWriter::with_capacity(INDEX_STREAM_BLOCK as usize, &mut stream);
-                let saved = offset_data
-                    .save(&mut os, options)
-                    .and_then(|()| subject_map.save(&mut os))
-                    .and_then(|()| os.flush());
+                let saved = offset_data.save(&mut os, options).and_then(|stat| {
+                    subject_map.save(&mut os)?;
+                    os.flush()?;
+                    Ok(stat)
+                });
                 if saved.is_err() {
                     // Discard the trailing incomplete block rather than flushing it on drop, so
                     // both regular files and named pipes match NCBI's SIGPIPE-ended process.
                     let _ = os.into_parts();
                 }
                 saved
-            })
+            });
+        saved.map(|stat| {
+            if stream.bad() {
+                StreamEnd::Failed
+            } else {
+                stat
+            }
+        })
     } else {
-        offset_data.save(&mut std::io::sink(), options)
+        offset_data
+            .save(&mut std::io::sink(), options)
+            .map(|_| StreamEnd::Failed)
     };
-    if let Err(error) = outcome {
-        if ends_like_sigpipe(&error) {
-            return Err(Stop::ClosedPipe);
-        }
-    }
+    let mut end = match outcome {
+        Ok(end) => end,
+        Err(error) if ends_like_sigpipe(&error) => return Err(Stop::ClosedPipe),
+        Err(_) => StreamEnd::Failed,
+    };
     if options.idmap {
         let map = [oname, b".map"].concat();
         if let Ok(mut file) = File::create(crate::utils::os_bytes::path_of_bytes(&map)) {
@@ -1051,9 +1085,14 @@ pub(crate) fn make_index(
             if stream.closed() {
                 return Err(Stop::ClosedPipe);
             }
+            if stream.bad() {
+                end = StreamEnd::Failed;
+            }
+        } else {
+            end = StreamEnd::Failed;
         }
     }
-    Ok(())
+    Ok(end)
 }
 
 #[cfg(test)]

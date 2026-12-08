@@ -1,0 +1,1 @@
+Error: a BLAST archive on which NCBI BLAST+ has no defined result (qcovs and qcovus of a query location of a local or SRA Seq-id that neither the database nor the subjects hold) is not supported by LOSAT's BLAST_FORMATTER

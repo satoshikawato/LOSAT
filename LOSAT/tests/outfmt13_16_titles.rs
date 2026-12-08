@@ -112,22 +112,25 @@ struct Run {
     /// The side files of outfmt 13 and 14 (`o_<n>.json`, `o_<n>.xml` of `-out o.json`, `o.xml`),
     /// by name.
     side_files: Vec<String>,
+    /// The size of each of `side_files`.
+    side_sizes: Vec<u64>,
 }
 
-/// Runs `command` (a search with `-outfmt outfmt`; 13 and 14 write to `dir/o.<ext>`).
+/// Runs `command` (a search with `-outfmt outfmt`; 13 and 14 write to `dir/o.<ext>`). The outputs
+/// of the runs before are removed first, so that `side_files` are this run's.
 fn run(mut command: Command, outfmt: &str, dir: &Path) -> Run {
     command.args(["-outfmt", outfmt]);
+    for entry in std::fs::read_dir(dir).expect("list the directory") {
+        let path = entry.expect("an entry").path();
+        if path.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("o.") || name.starts_with("o_")
+        }) {
+            std::fs::remove_file(path).expect("remove an old output");
+        }
+    }
     if matches!(outfmt, "13" | "14") {
         let ext = if outfmt == "13" { "json" } else { "xml" };
-        for entry in std::fs::read_dir(dir).expect("list the directory") {
-            let path = entry.expect("an entry").path();
-            if path.file_name().is_some_and(|name| {
-                let name = name.to_string_lossy();
-                name.starts_with("o.") || name.starts_with("o_")
-            }) {
-                std::fs::remove_file(path).expect("remove an old output");
-            }
-        }
         command.arg("-out").arg(dir.join(format!("o.{ext}")));
     }
     let output = command.output().expect("the search runs");
@@ -143,11 +146,20 @@ fn run(mut command: Command, outfmt: &str, dir: &Path) -> Run {
         .filter(|name| name.starts_with("o_"))
         .collect();
     side_files.sort();
+    let side_sizes = side_files
+        .iter()
+        .map(|name| {
+            std::fs::metadata(dir.join(name))
+                .expect("a side file")
+                .len()
+        })
+        .collect();
     Run {
         status: output.status.code(),
         stdout: output.stdout,
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         side_files,
+        side_sizes,
     }
 }
 
@@ -201,7 +213,12 @@ fn not_refused(what: &str, run: &Run, outfmt: &str, status: i32, error: &str, wr
         "{what}: status, stderr {}",
         run.stderr
     );
-    assert!(run.stderr.contains(error), "{what}: stderr {}", run.stderr);
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    assert!(
+        run.stderr.contains(&*losat::wording::losat_text(error)),
+        "{what}: stderr {}",
+        run.stderr
+    );
     assert_eq!(reports(run, outfmt), written, "{what}: reports");
 }
 
@@ -219,6 +236,51 @@ fn refused(what: &str, run: &Run) {
         run.stdout.len(),
         run.side_files.len()
     );
+}
+
+/// A title in a report that NCBI makes after `written` reports, each written (and flushed) when
+/// it was made: BLASTN, whose XML2 and JSON documents LOSAT writes as NCBI does, refuses it there,
+/// after those reports (remaining-gaps DECISIONS D-SO-6 and D-SO-8, Owner-delegated 2026-11-27 and
+/// 2026-11-28), with the refused report's side file of 13 and 14 created empty (NCBI opens it
+/// before it makes the report); the other programs refuse it before the first byte (`refused`).
+/// Nothing is written to the output where it is the first report, and never the document's end.
+fn refused_where_made(program: &str, what: &str, run: &Run, outfmt: &str, written: usize) {
+    if program != "blastn" {
+        return refused(what, run);
+    }
+    assert_eq!(run.status, Some(1), "{what}: status, stderr {}", run.stderr);
+    assert!(
+        run.stderr.contains(REFUSAL),
+        "{what}: stderr {}",
+        run.stderr
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    match outfmt {
+        "13" | "14" => {
+            assert!(stdout.is_empty(), "{what}: {stdout}");
+            assert_eq!(run.side_files.len(), written + 1, "{what}: side files");
+            assert!(
+                run.side_sizes[..written].iter().all(|&size| size > 0)
+                    && run.side_sizes[written] == 0,
+                "{what}: side files {:?} of {:?}",
+                run.side_sizes,
+                run.side_files
+            );
+        }
+        _ if written == 0 => assert!(stdout.is_empty(), "{what}: {stdout}"),
+        "16" => assert!(
+            stdout.starts_with("<?xml") && !stdout.contains("</BlastXML2>"),
+            "{what}: {stdout}"
+        ),
+        "15" => assert!(
+            stdout.starts_with("{\n\"BlastOutput2\": [\n") && !stdout.ends_with("]\n}\n"),
+            "{what}: {stdout}"
+        ),
+        _ => assert!(stdout.is_empty(), "{what}: {stdout}"),
+    }
+    if !matches!(outfmt, "13" | "14") {
+        assert_eq!(reports(run, outfmt), written, "{what}: reports");
+    }
 }
 
 const READER_ERROR: &str = "LOSAT query error: CFastaReader: Near line";
@@ -270,7 +332,7 @@ fn the_title_of_the_report_that_ncbi_holds_back_and_never_writes_is_not_refused(
                     outfmt,
                     &dir.0,
                 );
-                refused(&what("first each"), &result);
+                refused_where_made(program, &what("first each"), &result, outfmt, 0);
                 // Without an error: record 2's report (`batch_title.s` read as the query) is
                 // written when record 3's results arrive, and the last record's in the epilog.
                 let result = run(
@@ -278,13 +340,25 @@ fn the_title_of_the_report_that_ncbi_holds_back_and_never_writes_is_not_refused(
                     outfmt,
                     &dir.0,
                 );
-                refused(&what("a later record, no error"), &result);
+                refused_where_made(
+                    program,
+                    &what("a later record, no error"),
+                    &result,
+                    outfmt,
+                    1,
+                );
                 let result = run(
                     search(program, &last, &subject, &[("BATCH_SIZE", each)], threads),
                     outfmt,
                     &dir.0,
                 );
-                refused(&what("the last record, no error"), &result);
+                refused_where_made(
+                    program,
+                    &what("the last record, no error"),
+                    &result,
+                    outfmt,
+                    1,
+                );
             }
         }
     }
@@ -451,7 +525,7 @@ fn a_subject_title_that_only_the_held_report_shows_is_not_refused() {
                 );
                 command.args(["-evalue", "1e-10"]);
                 let result = run(command, outfmt, &dir.0);
-                refused(&what("written"), &result);
+                refused_where_made(program, &what("written"), &result, outfmt, 0);
             }
         }
     }
@@ -515,8 +589,9 @@ fn the_title_before_a_last_batch_without_letters_is_not_refused() {
 /// The library API (`examples/library_command_line`, the command line's arguments through
 /// `losat::api::run`; a failure ends with status 1) reads the whole query before it searches, so
 /// its batches meet no reader error; a last batch without letters stops it as it stops the
-/// command line. Its refusals look at the same reports and come before the first byte (BLASTX's
-/// library wrote the start of the document, or the reports of the batches before, first).
+/// command line. Its refusals look at the same reports and come where the command line's do
+/// (`refused_where_made`; BLASTX's library wrote the start of the document, or the reports of the
+/// batches before, first).
 #[test]
 fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_byte() {
     let example = example_binary("library_command_line");
@@ -579,9 +654,21 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
                 &file("batch_title.s", query_kind),
                 1,
             );
-            refused(&what("second batch"), &library(&later, &base, outfmt));
+            refused_where_made(
+                program,
+                &what("second batch"),
+                &library(&later, &base, outfmt),
+                outfmt,
+                1,
+            );
             // A subject's title, shown by query b's report.
-            refused(&what("subject"), &library(&clean, &bad_subject, outfmt));
+            refused_where_made(
+                program,
+                &what("subject"),
+                &library(&clean, &bad_subject, outfmt),
+                outfmt,
+                1,
+            );
         }
     }
 }

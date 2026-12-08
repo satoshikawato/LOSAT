@@ -159,7 +159,21 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn base_command(cwd: &Path, empty_home: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command_through(&[], cwd, empty_home)
+}
+
+/// [`base_command`] started through `wrapper` (a program and its words, such as
+/// `prlimit --fsize=10 --`), which then runs LOSAT.
+fn command_through(wrapper: &[&str], cwd: &Path, empty_home: &Path) -> Command {
+    let bin = env!("CARGO_BIN_EXE_losat");
+    let mut cmd = match wrapper.split_first() {
+        Some((program, words)) => {
+            let mut cmd = Command::new(program);
+            cmd.args(words).arg(bin);
+            cmd
+        }
+        None => Command::new(bin),
+    };
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
         if text.starts_with("LOSAT_")
@@ -692,8 +706,6 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
         (300, 1, false),
     ] {
         let dir = make_db(&format!("unlink-pipe-{nvol}"), nvol);
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
         let err_file = fs::File::create(dir.join("err.txt")).unwrap();
         let status = Command::new(bin)
             .args(["cleanup-blastdb-volumes.py", "-db", "db", "-dbtype", "prot"])
@@ -702,7 +714,7 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
             .env_remove("BLASTDB")
             .env_remove("NCBI")
             .stdin(Stdio::null())
-            .stdout(writer)
+            .stdout(crate::closed_pipe::closed_pipe())
             .stderr(err_file)
             .status()
             .unwrap();
@@ -754,4 +766,302 @@ fn stderr_escapes_non_utf8_and_non_printable_arguments_like_python() {
         .ends_with("argument -dbtype: invalid choice: '\\udc80' (choose from prot, nucl)\n"));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Standard error open only for reading, and standard descriptors closed at the start, as NCBI's
+/// script under Python 3.13.3 meets them (item RG-KB 9a-3 review r2 F1 and F3). The closed cases
+/// also check the record taken before `main` (`.init_array` on Linux, `__mod_init_func` on
+/// macOS): without it the Rust runtime's `/dev/null` would take the writes.
+#[cfg(unix)]
+#[test]
+fn standard_descriptors_read_only_or_closed_match_python() {
+    let dir = scratch("closed-fds");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let missing: &[&str] = &["-db", "nodb", "-dbtype", "prot"];
+    // Standard error open only for reading: each of its writes fails (`EBADF`), and the failed
+    // last flush makes the status 120.
+    for words in [missing, &["-bogus"][..]] {
+        let out = base_command(&dir, &dir)
+            .args(words)
+            .stderr(Stdio::from(fs::File::open("/dev/null").unwrap()))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(120), "{words:?}");
+        assert!(out.stdout.is_empty(), "{words:?}");
+    }
+    // A descriptor closed by the shell before the program starts: Python's stream is `None`.
+    let closed = |close: &str, words: &[&str]| {
+        let mut base = base_command(&dir, &dir);
+        base.args(words);
+        let mut sh = Command::new("/bin/sh");
+        sh.arg("-c")
+            .arg(format!("exec \"$0\" \"$@\" {close}"))
+            .arg(base.get_program())
+            .args(base.get_args())
+            .current_dir(&dir)
+            .stdin(Stdio::null());
+        for (name, value) in base.get_envs() {
+            match value {
+                Some(value) => sh.env(name, value),
+                None => sh.env_remove(name),
+            };
+        }
+        let out = sh.output().unwrap();
+        (out.status.code(), out.stdout, out.stderr)
+    };
+    // `print` to `sys.stderr` writes to standard output.
+    let (status, stdout, stderr) = closed("2>&-", missing);
+    assert_eq!(status, Some(1));
+    assert_eq!(stdout, b"Cannot find protein nodb BLAST database\n");
+    assert!(stderr.is_empty());
+    // `argparse` writes the usage to standard output and its error line nowhere.
+    let (status, stdout, stderr) = closed("2>&-", &["-bogus"]);
+    assert_eq!(status, Some(2));
+    let usage = String::from_utf8(stdout).unwrap();
+    assert!(
+        usage.starts_with("usage: cleanup-blastdb-volumes.py "),
+        "{usage}"
+    );
+    assert!(!usage.contains("error:"), "{usage}");
+    assert!(stderr.is_empty());
+    // Standard output closed: `argparse` writes the help to standard error.
+    let (status, stdout, stderr) = closed("1>&-", &["-h"]);
+    assert_eq!(status, Some(0));
+    assert!(stdout.is_empty());
+    let help = String::from_utf8(stderr).unwrap();
+    assert!(
+        help.starts_with("usage: cleanup-blastdb-volumes.py "),
+        "{help}"
+    );
+    assert!(help.contains("\noptions:\n"), "{help}");
+    // Both closed: nothing is written, and the status stays.
+    assert_eq!(
+        closed("1>&- 2>&-", missing),
+        (Some(1), Vec::new(), Vec::new())
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A directory as standard input, standard output or standard error when the program starts:
+/// Python 3.13 stops before NCBI's script runs, with status 1, and removes nothing; LOSAT writes
+/// its own line where Python reports the fatal error (item RG-KB 9a-3 review r3 M1).
+#[cfg(unix)]
+#[test]
+fn a_standard_descriptor_that_is_a_directory_stops_the_run_before_it_removes_anything() {
+    let dir = scratch("directory-fds");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("db.pal"), b"DBLIST db.00\n").unwrap();
+    fs::write(dir.join("db.00.pin"), b"x").unwrap();
+    fs::write(dir.join("db.01.pin"), b"x").unwrap();
+    let words: &[&str] = &["-db", "db", "-dbtype", "prot"];
+    let lines = [
+        "Error: standard input is a directory\n",
+        "Error: standard output is a directory\n",
+        "",
+    ];
+    // `-h` too: Python stops before `argparse` reads the command line.
+    for (fd, words) in [(0, words), (0, &["-h"][..]), (1, words), (2, words)] {
+        let directory = Stdio::from(fs::File::open(&dir).unwrap());
+        let mut cmd = base_command(&dir, &dir);
+        cmd.args(words);
+        match fd {
+            0 => cmd.stdin(directory),
+            1 => cmd.stdout(directory),
+            _ => cmd.stderr(directory),
+        };
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "fd {fd} {words:?}");
+        assert!(out.stdout.is_empty(), "fd {fd} {words:?}");
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            lines[fd],
+            "fd {fd} {words:?}"
+        );
+        assert!(dir.join("db.01.pin").exists(), "fd {fd} {words:?}");
+    }
+    // With no directory among them, the same run removes the orphan volume.
+    let out = base_command(&dir, &dir).args(words).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"Removed db.01.pin\n");
+    assert!(!dir.join("db.01.pin").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A file size limit (`RLIMIT_FSIZE`, here `prlimit --fsize`) with SIGXFSZ at its default action,
+/// as a shell passes it on. Python 3.13 sets SIGXFSZ to "ignore" when it starts, so NCBI's script
+/// gets `File too large` (EFBIG) from the write past the limit and goes on; LOSAT does the same
+/// (`PD-PURE-RUST-RUNTIME-AUTHORITY` approved exception 1), where the kernel would otherwise end it
+/// with that signal. Frozen from NCBI BLAST+ 2.17.0's script under CPython 3.13.3 on 2026-11-30
+/// (two runs each, the same): exit status, the bytes of each file at the limit, and the files
+/// left. Two rows hold LOSAT's own words where NCBI's differ by the rows of
+/// `docs/manual/src/refusals.md` (a directory as standard input; a failed standard output write).
+/// Each run starts through `env --default-signal=XFSZ` (GNU coreutils 8.31 or later), so a parent
+/// that ignores the signal (`trap '' XFSZ`) cannot hide a missing fix: without it LOSAT is killed
+/// (shell status 153).
+#[cfg(target_os = "linux")]
+#[test]
+fn file_size_limit_with_the_default_signal_action_matches_python() {
+    const FLUSH: &[u8] =
+        b"Exception ignored on flushing sys.stdout:\nOSError: [Errno 27] File too large\n";
+    let removed: Vec<u8> = (1..=200)
+        .flat_map(|v| format!("Removed d.{v:04}.pin\n").into_bytes())
+        .collect();
+    let listed: Vec<u8> = (1..=200)
+        .flat_map(|v| {
+            format!("Will remove extra volume d.{v:04}\nWill remove d.{v:04}.pin\n").into_bytes()
+        })
+        .collect();
+    let usage = format!(
+        "usage: cleanup-blastdb-volumes.py [-h] -db DB -dbtype {{prot,nucl}} [-dry-run]\n{:34}[-version] \
+         [-verbose]\ncleanup-blastdb-volumes.py: error: unrecognized arguments: {}\n",
+        "",
+        "x".repeat(3000)
+    );
+    let long = "x".repeat(3000);
+    let missing: &[&str] = &["-db", "nodb", "-dbtype", "prot"];
+    let ok: &[&str] = &["-db", "d", "-dbtype", "prot"];
+    let verbose: &[&str] = &["-db", "d", "-dbtype", "prot", "-verbose"];
+    let listing: &[&str] = &["-db", "d", "-dbtype", "prot", "-dry-run", "-verbose"];
+    let unknown: &[&str] = &["-db", "d", "-dbtype", "prot", &long];
+    let (usage, listed, removed) = (&usage.as_bytes()[..1024], &listed[..1024], &removed[..1024]);
+    let row = FsizeRow::new;
+    let rows = [
+        row("err-mid10", 0, 10, "e", missing, 120, b"", b"Cannot fin", 2),
+        row("err-zero", 0, 0, "e", missing, 120, b"", b"", 2),
+        row("err-mid1k", 2, 1024, "e", unknown, 120, b"", usage, 4),
+        row("out-del5", 2, 5, "o", ok, 120, b"Remov", FLUSH, 2),
+        row("out-list1k", 200, 1024, "o", listing, 1, listed, b"", 202),
+        row("both1k", 200, 1024, "oe", verbose, 120, removed, FLUSH, 2),
+        row("both10", 0, 10, "oe", missing, 120, b"", b"Cannot fin", 2),
+        row("stdin-dir10", 2, 10, "ie", ok, 1, b"", b"Error: sta", 4),
+        row("stdin-dir0", 2, 0, "ie", ok, 1, b"", b"", 4),
+    ];
+    for row in rows {
+        let FsizeRow {
+            row,
+            orphans,
+            limit,
+            files,
+            words,
+            status,
+            out,
+            err,
+            left,
+        } = row;
+        let (stdin_dir, out_file, err_file) = (
+            files.contains('i'),
+            files.contains('o'),
+            files.contains('e'),
+        );
+        let root = scratch(&format!("fsize-{row}"));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("d");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("d.pal"), b"DBLIST d.k\n").unwrap();
+        fs::write(dir.join("d.k.pin"), b"").unwrap();
+        for v in 1..=orphans {
+            fs::write(dir.join(format!("d.{v:04}.pin")), b"").unwrap();
+        }
+        let fsize = format!("--fsize={limit}");
+        let wrapper = [
+            "env",
+            "--default-signal=XFSZ",
+            "prlimit",
+            "--core=1",
+            fsize.as_str(),
+            "--",
+        ];
+        let mut cmd = command_through(&wrapper, &dir, &root);
+        cmd.args(words);
+        if stdin_dir {
+            cmd.stdin(fs::File::open(&dir).unwrap());
+        }
+        if out_file {
+            cmd.stdout(fs::File::create(root.join("out")).unwrap());
+        }
+        if err_file {
+            cmd.stderr(fs::File::create(root.join("err")).unwrap());
+        }
+        let run = cmd.output().unwrap();
+        let got_out = if out_file {
+            fs::read(root.join("out")).unwrap()
+        } else {
+            run.stdout
+        };
+        let got_err = if err_file {
+            fs::read(root.join("err")).unwrap()
+        } else {
+            run.stderr
+        };
+        // An instrumented build's profile is a file too, which the limit stops (`llvm_profile`).
+        let got_err = crate::llvm_profile::without_profile_errors(&got_err);
+        assert_eq!(run.status.code(), Some(status), "{row}: {:?}", run.status);
+        assert_eq!(
+            String::from_utf8_lossy(&got_out),
+            String::from_utf8_lossy(out),
+            "{row}"
+        );
+        if row == "out-list1k" {
+            // NCBI's `OSError` traceback; LOSAT's line (refusals.md, standard output write row).
+            assert!(
+                got_err.starts_with(b"Error: failed to write output: "),
+                "{row}"
+            );
+        } else {
+            assert_eq!(
+                String::from_utf8_lossy(&got_err),
+                String::from_utf8_lossy(err),
+                "{row}"
+            );
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), left, "{row}");
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+/// A row of [`file_size_limit_with_the_default_signal_action_matches_python`]: its name, the
+/// orphan volumes, the limit in bytes, which descriptors are files (`i`: standard input is the
+/// directory; `o`, `e`: standard output or error is a file at the limit, else a pipe), the words,
+/// and NCBI's exit status, standard output, standard error and number of files left.
+#[cfg(target_os = "linux")]
+struct FsizeRow<'a> {
+    row: &'a str,
+    orphans: usize,
+    limit: u64,
+    files: &'a str,
+    words: &'a [&'a str],
+    status: i32,
+    out: &'a [u8],
+    err: &'a [u8],
+    left: usize,
+}
+
+#[cfg(target_os = "linux")]
+impl<'a> FsizeRow<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        row: &'a str,
+        orphans: usize,
+        limit: u64,
+        files: &'a str,
+        words: &'a [&'a str],
+        status: i32,
+        out: &'a [u8],
+        err: &'a [u8],
+        left: usize,
+    ) -> Self {
+        Self {
+            row,
+            orphans,
+            limit,
+            files,
+            words,
+            status,
+            out,
+            err,
+            left,
+        }
+    }
 }

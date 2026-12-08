@@ -1,8 +1,10 @@
 # Product Decision: Pure-Rust runtime authority
 
+New entries go into `PD-PURE-RUST-RUNTIME-AUTHORITY.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-PURE-RUST-RUNTIME-AUTHORITY`
-- Version: 1.1
-- Date: 2026-09-02
+- Version: 1.2
+- Date: 2026-08-30 (1.0); 1.1 2026-09-02 (oracle line endings moved to Gate B of `PD-NCBI-PLATFORM-VARIANCE`); 1.2 2026-11-30 (approved exception 1, the `cleanup-blastdb-volumes.py` SIGXFSZ setting, Owner `Q-D2-XFSZ=A`)
 - Status: Accepted
 
 ## Scope
@@ -112,6 +114,8 @@ dependency-path change requires review.
 Changing this ownership boundary, equal-element policy, or exception scope
 requires a new explicit Product Decision. A production fallback or a new
 platform-specific sort path may not be introduced as an incidental bug fix.
+
+Approved exception 1, one process signal setting that is not BLAST behavior (Owner 2026-11-30 20:55 JST `Q-D2-XFSZ=A`): on Unix, `cleanup-blastdb-volumes.py` calls libc's `signal(SIGXFSZ, SIG_IGN)` once at its start (`ignore_file_size_signal` in `LOSAT/src/cleanup_blastdb_volumes/mod.rs`), as Python's interpreter does when it starts, so a write past the file size limit fails with EFBIG as in NCBI's script; `libc` is a direct dependency for `cfg(unix)` for this call only, and the checker admits only this call, once, in the body of `ignore_file_size_signal` in this file (`REVIEWED_LIBC_CALL`), and reports every other `libc` token of production source (calls, imports, renames, `extern crate libc`) as before.
 
 ## Non-goals
 

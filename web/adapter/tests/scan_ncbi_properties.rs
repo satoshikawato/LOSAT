@@ -4,8 +4,9 @@
 //! line's letters included), the reader's errors and its refusals (a first line that may be a
 //! Seq-id, with the loaders on) agree with the reader; the offsets agree with a reference walk
 //! (a pull-based model of NCBI's line reader over the same bytes, itself checked against the
-//! reader's records); and scanning in chunks of any size gives the same result as scanning at
-//! once.
+//! reader's records); scanning in chunks of any size gives the same result as scanning at
+//! once; and the *scan* JSON is byte for byte the one written from a 256-entry count array per
+//! record, while a record keeps one count per letter it has.
 //!
 //! Inputs cover LF, CRLF, CR only and mixed line ends (a CR inside an LF file, an LF
 //! inside a CR file, the tail that a file loses after a second pushback), no final line
@@ -15,7 +16,9 @@
 
 use losat::api::FastaRecord;
 use losat::web_adapter::{FastaInputSource, ParseErrorCode, ReadError, ReaderConfig};
-use losat_web_adapter::scan::{scan_ncbi, NcbiScanner, ReaderStop, ScanError, ScanRecord};
+use losat_web_adapter::scan::{
+    scan_ncbi, to_json, NcbiScanner, ReaderStop, ScanError, ScanRecord, Scanned,
+};
 
 /// A long record's length in the generated inputs (the old checkpoint spacing of the index's
 /// line layout, which line WQA's D13 removed on 2026-11-20).
@@ -738,7 +741,8 @@ fn check(input: &[u8], random: &mut Random, context: &str, coverage: &mut Covera
                                 // The record starts with a defline unless it is the input's first,
                                 // read without one (review M2, 2026-11-20).
                                 defline: input.get(*offset as usize) == Some(&b'>'),
-                                message: message.clone()
+                                // The reader's NCBI text as it leaves LOSAT, in LOSAT's words.
+                                message: losat::web_adapter::losat_text(message).into_owned()
                             }),
                             "{context}: reader error"
                         ),
@@ -760,6 +764,12 @@ fn check(input: &[u8], random: &mut Random, context: &str, coverage: &mut Covera
                             coverage.headerless += 1;
                         }
                     }
+                    let counts: Vec<[u64; 256]> = records.iter().map(dense_counts).collect();
+                    assert_eq!(
+                        to_json(scanned),
+                        dense_json(scanned, &counts),
+                        "{context}: scan JSON"
+                    );
                 }
                 (Expected::SeqId(message), Err(error)) => {
                     refused_with_loaders[protein as usize] = true;
@@ -822,14 +832,79 @@ fn check_record(record: &RefRecord, got: &ScanRecord, context: &str, index: usiz
         record.residues.len() as u64,
         "{context}: length {index}"
     );
+    let counts = dense_counts(record);
+    assert_eq!(
+        got.residue_counts.to_counts(),
+        counts,
+        "{context}: residue counts {index}"
+    );
+    // A record keeps one count per letter it has.
+    assert_eq!(
+        got.residue_counts.iter().count(),
+        counts.iter().filter(|&&count| count != 0).count(),
+        "{context}: residue count storage {index}"
+    );
+}
+
+/// The count of every byte among a record's stored residues.
+fn dense_counts(record: &RefRecord) -> [u64; 256] {
     let mut counts = [0u64; 256];
     for &residue in &record.residues {
         counts[residue as usize] += 1;
     }
-    assert_eq!(
-        *got.residue_counts, counts,
-        "{context}: residue counts {index}"
-    );
+    counts
+}
+
+/// The *scan* JSON as the scan wrote it while each record kept the count of every byte
+/// (`counts[index]`, a 256-entry array per record), before the records kept only the counts of
+/// their letters (line WUX, 2026-12-01): the JSON must stay byte for byte the same.
+fn dense_json(scanned: &Scanned, counts: &[[u64; 256]]) -> String {
+    use losat_web_adapter::json::string;
+    use std::fmt::Write as _;
+    let mut out = String::from("{\"records\":[");
+    for (index, record) in scanned.records.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{{\"index\":{index},\"id\":");
+        string(&mut out, &record.id);
+        let _ = write!(
+            out,
+            ",\"header_offset\":{},\"sequence_offset\":{},\"end_offset\":{},\"length\":{}",
+            record.header_offset, record.sequence_offset, record.end_offset, record.length
+        );
+        out.push_str(",\"residue_counts\":{");
+        let mut first = true;
+        for (byte, &count) in counts[index].iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            let key = if (0x21..=0x7e).contains(&byte) {
+                (byte as u8 as char).to_string()
+            } else {
+                format!("0x{byte:02x}")
+            };
+            string(&mut out, &key);
+            let _ = write!(out, ":{count}");
+        }
+        out.push_str("}}");
+    }
+    out.push(']');
+    if let Some(stop) = &scanned.stop {
+        let _ = write!(
+            out,
+            ",\"reader_error\":{{\"offset\":{},\"defline\":{},\"message\":",
+            stop.offset, stop.defline
+        );
+        string(&mut out, &stop.message);
+        out.push('}');
+    }
+    out.push('}');
+    out
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1203,7 +1278,7 @@ fn a_record_longer_than_losat_reads_is_refused_in_the_cli_words() {
         .records;
     let lengths: Vec<u64> = scanned.iter().map(|record| record.length).collect();
     assert_eq!(lengths, [4, 2_147_483_647, 2]);
-    assert_eq!(scanned[1].residue_counts[b'N' as usize], 2_147_483_647);
+    assert_eq!(scanned[1].residue_counts.get(b'N'), 2_147_483_647);
     for (input, config, message) in [
         (
             &b">a\nACGT\n>b\n>?2147483647\nA\n>c\nGG\n"[..],

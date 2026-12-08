@@ -1,5 +1,6 @@
 // Messages between the main thread (gateway.ts), the Engine worker (engine-worker.ts), its
-// thread workers (thread-worker.ts) and the keeper of their shared memory (memory-keeper.ts).
+// thread workers (thread-worker.ts), the keeper of their shared memory (memory-keeper.ts) and
+// the module loader (module-loader.ts).
 // Every message of the Engine worker carries the runtime generation it belongs to; the main
 // thread drops messages of an older one.
 import type { RecordKey, ShownIds } from '../../domain/dataset.js';
@@ -7,24 +8,42 @@ import type { CountsUse } from '../../domain/counts.js';
 import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
 import type { ToolFrame } from '../../domain/tool-frames.js';
 import type { EnginePhase, ToolValidation } from '../../ports/engine.js';
-import type { OutputStream } from '../../ports/run-output.js';
+import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
 import type { ReactorAsset } from '../reactor/assets.js';
 
 export type RuntimePath = 'serial' | 'threaded';
 
 /**
- * A module for the worker: compiled once by the main thread and posted, or, where a
- * browser cannot post a compiled module, fetched and compiled by the worker.
+ * A module for the worker: compiled once by the module loader (module-loader.ts) and posted, or,
+ * where a browser cannot post a compiled module, fetched and compiled by the worker.
  */
 export type ModuleSource =
   | { readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
   | { readonly asset: ReactorAsset };
 
+/** What the Gateway asks a module loader (module-loader-worker.ts): one module. */
+export interface LoaderCommand {
+  readonly asset: ReactorAsset;
+}
+
+/**
+ * The loader's answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then
+ * fetches and compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
+ */
+export type LoaderAnswer =
+  | { readonly type: 'loaded'; readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
+  | { readonly type: 'checked' }
+  | { readonly type: 'failed'; readonly name: string; readonly message: string };
+
 export interface EngineInit {
   readonly type: 'init';
   readonly generation: number;
-  readonly modules: { readonly serial: ModuleSource; readonly threads: ModuleSource };
+  /**
+   * The serial module: a generation starts on it alone. The threaded module comes with `threads` (WorkerThreads) before the
+   * first search or preparation of more than one thread (gateway.ts, giveThreads; line NP WW4k).
+   */
+  readonly serial: ModuleSource;
   /** Engine build names for the run records. */
   readonly builds: { readonly serial: string; readonly threads: string };
   /**
@@ -38,6 +57,17 @@ export interface EngineInit {
    * where the page cannot share memory with a worker: no threaded instance starts then.
    */
   readonly use?: SharedArrayBuffer;
+}
+
+/**
+ * The threaded module, posted to a generation once, before its first search or preparation of more than one thread (the
+ * runtime's threaded instance starts then: runtime.ts, `load`). The worker takes it when it arrives, before any command
+ * posted after it takes its turn.
+ */
+export interface WorkerThreads {
+  readonly type: 'threads';
+  readonly generation: number;
+  readonly module: ModuleSource;
 }
 
 export interface WorkerInput {
@@ -88,7 +118,6 @@ export interface WorkerRun {
    * validated and released after the run; no later search of the instance reads it.
    */
   readonly conffile?: RegistryFile;
-  readonly output: MessagePort;
 }
 
 /**
@@ -155,12 +184,12 @@ export const HOLD_USE_CHANNEL = 'losat-web:test:hold-use';
 
 /** Test builds only (`__LOSAT_TEST_HOOKS__`): drives the run output writer of the worker. */
 export type WorkerTestCommand =
-  | { readonly type: 'test-open'; readonly id: number; readonly port: MessagePort }
+  | { readonly type: 'test-open'; readonly id: number }
   | { readonly type: 'test-write'; readonly id: number; readonly writer: number; readonly stream: OutputStream; readonly bytes: Uint8Array }
   | { readonly type: 'test-end'; readonly id: number; readonly writer: number }
   | { readonly type: 'test-post'; readonly id: number; readonly writer: number; readonly message: unknown };
 
-export type EngineCommand = EngineInit | WorkerRun | WorkerTool | WorkerToolValidate | WorkerPrepare | WorkerTestCommand;
+export type EngineCommand = EngineInit | WorkerThreads | WorkerRun | WorkerTool | WorkerToolValidate | WorkerPrepare | WorkerTestCommand;
 
 export interface MemoryRecord {
   /** Linear memory of the instance before and after the search, in bytes. */
@@ -232,11 +261,13 @@ export type EngineEvent =
    * starts: the Gateway waits for that lock from then on, also during the worker's first search (line WQA's sweep, D2).
    */
   | { readonly type: 'life'; readonly generation: number; readonly held: boolean }
-  | WorkerLink
-  /** A fault of the ThreadHost itself (a thread that did not start in time), which ends the runtime as a thread's does. */
-  | ({ readonly generation: number } & ThreadFault)
   | { readonly type: 'phase'; readonly generation: number; readonly runId: string; readonly phase: EnginePhase }
   | { readonly type: 'done'; readonly generation: number; readonly runId: string; readonly ok: true; readonly result: WorkerRunResult }
+  /**
+   * A message of a search's output (ports/run-output.ts), with a chunk's bytes transferred, which the Gateway gives to the
+   * run's sink (Engine.run's `output`). All of them come before the run's `done`.
+   */
+  | { readonly type: 'output'; readonly generation: number; readonly runId: string; readonly message: RunOutputMessage }
   /**
    * A chunk of a tool's standard output or standard error, posted as the tool writes it, with its buffer transferred. The
    * events of a run reach the main thread in the order that the worker posted them: all the chunks and frames of a tool run
@@ -259,7 +290,9 @@ export type EngineEvent =
   | { readonly type: 'tool-validate-failed'; readonly generation: number; readonly id: string; readonly error: WorkerError }
   | { readonly type: 'tool-done'; readonly generation: number; readonly runId: string; readonly result: WorkerToolResult }
   | { readonly type: 'done'; readonly generation: number; readonly runId: string; readonly ok: false; readonly error: WorkerError }
-  | { readonly type: 'test-reply'; readonly id: number; readonly ok: boolean; readonly value?: number; readonly error?: WorkerError };
+  | { readonly type: 'test-reply'; readonly id: number; readonly ok: boolean; readonly value?: number; readonly error?: WorkerError }
+  /** Test builds only: a message of a test writer (WorkerTestCommand), as `output` is of a search. */
+  | { readonly type: 'test-output'; readonly writer: number; readonly message: unknown };
 
 // --- thread workers -------------------------------------------------------------------
 
@@ -277,8 +310,6 @@ export interface ThreadPrepare {
   readonly memory: WebAssembly.Memory;
   /** Int32Array(1) on a SharedArrayBuffer: the slot state. */
   readonly slot: SharedArrayBuffer;
-  /** The worker's link to the main thread (link.ts), on which it reports a thread that stopped (ThreadFault). */
-  readonly faults: MessagePort;
   /** The use count of the instance (instance-use.ts): a thread counts itself off when it returns. */
   readonly use: SharedArrayBuffer;
   /** The table of the descriptors of the run's working directory that the instance's threads share (run-directory.ts). */
@@ -299,11 +330,19 @@ export interface ThreadStart {
   readonly started: SharedArrayBuffer;
   /** The files of the run's working directory (run-directory.ts), which the thread reads as the run's other threads do. */
   readonly files: readonly DirectoryFile[];
+  /**
+   * The run's store of the bytes that its reads keep (run-directory.ts `kept`, kept-store.ts), which the run's threads
+   * share; none for a run of no files.
+   */
+  readonly kept: SharedArrayBuffer | undefined;
 }
 
 export type ThreadCommand = ThreadPrepare | ThreadStart;
 
-/** Posted on a thread worker's link when its thread stops (for example, a trap). */
+/**
+ * What a thread worker tells the main thread when its thread stops (for example, a trap), and the ThreadHost when a thread
+ * did not start in time: signals.ts.
+ */
 export interface ThreadFault {
   readonly type: 'fault';
   readonly tid: number;
@@ -313,53 +352,18 @@ export interface ThreadFault {
 // --- the memory keeper ------------------------------------------------------------------
 
 /**
- * From the ThreadHost to the keeper of its shared memory (memory-keeper.ts): the memory and
- * the keeper's link to the main thread (link.ts), on which the Gateway asks it to grow the memory.
+ * From the ThreadHost to the keeper of its shared memory (memory-keeper.ts): the memory, and the generation's shared
+ * buffer with the host's number, on which the Gateway asks it to grow the memory (signals.ts).
  */
 export interface KeeperCommand {
   readonly type: 'keep';
   readonly memory: WebAssembly.Memory;
   readonly maximumPages: number;
-  readonly port: MessagePort;
+  readonly signals: SharedArrayBuffer;
+  readonly host: number;
 }
 
-/**
- * From the keeper to the ThreadHost: it holds the memory, and its link carries messages (ThreadHost.prepare waits for it).
- */
+/** From the keeper to the ThreadHost: it holds the memory and waits for the Gateway's request (ThreadHost.prepare waits for it). */
 export interface KeeperReady {
   readonly type: 'ready';
 }
-
-/** From the Gateway to the keeper on its link: grow the memory to its maximum. */
-export interface KeeperGrow {
-  readonly type: 'grow';
-}
-
-/** The keeper's answer on its link, after the grow. */
-export interface KeeperGrown {
-  readonly type: 'grown';
-}
-
-// --- links ------------------------------------------------------------------------------
-
-/** Whose link a port is: a thread worker's, which reports faults, or the keeper's, which the Gateway asks to grow the memory. */
-export type LinkRole = 'thread' | 'keeper';
-
-/**
- * From the Engine worker to the main thread: the main thread's end of the link of a thread worker or the keeper (link.ts),
- * posted before the worker or the keeper gets the other end.
- */
-export interface WorkerLink {
-  readonly type: 'link';
-  readonly generation: number;
-  readonly role: LinkRole;
-  readonly port: MessagePort;
-}
-
-/** The first message of a link, from the worker's end, and the main thread's answer to it (link.ts). */
-export interface LinkHello {
-  readonly type: 'hello';
-}
-
-/** A message on a link. */
-export type LinkMessage = LinkHello | ThreadFault | KeeperGrow | KeeperGrown;

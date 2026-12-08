@@ -48,33 +48,8 @@ fn v4_oids(name: &str) -> impl Fn(&str) -> String {
 #[cfg(unix)]
 #[test]
 fn the_version_check_of_an_accession_notes_its_utf8_string_reads() {
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastdbcmd/db");
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-vcheck-utf8-{}-{:?}",
-        crate::utils::test_dir::process_id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    for ext in ["pin", "psq", "psd", "psi"] {
-        std::fs::copy(
-            source.join(format!("d4.{ext}")),
-            dir.join(format!("d4.{ext}")),
-        )
-        .unwrap();
-    }
     // The title tag of OID 1 (`XP_800001.1 dup one a`) made a UTF8String's.
-    let index = std::fs::read(dir.join("d4.pin")).unwrap();
-    let word = |at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
-    let mut at = 8;
-    for _ in 0..2 {
-        at += 4 + word(at);
-    }
-    let first_header = at + 4 + 8 + 4;
-    let mut header = std::fs::read(source.join("d4.phr")).unwrap();
-    let title = word(first_header + 4) + 6;
-    assert_eq!(header[title], 0x1a);
-    header[title] = 0x0c;
-    std::fs::write(dir.join("d4.phr"), header).unwrap();
+    let dir = crate::utils::test_dir::d4_with_utf8_title("vcheck-utf8");
     let db = SeqDb::open(dir.join("d4").to_str().unwrap(), SeqType::Protein).unwrap();
     let lookup = db.id_lookup().unwrap();
     // A version that no sequence holds: the candidates' headers (`XP_800001.1` and `.2`, OIDs 1
@@ -94,7 +69,6 @@ fn the_version_check_of_an_accession_notes_its_utf8_string_reads() {
         vec![1]
     );
     assert!(lookup.take_utf8().is_none());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -166,5 +140,134 @@ fn batch_lines_split_in_two() {
         matches!(read_batch("entry_batch", std::ffi::OsStr::new("in/nosuch.txt"), &mut Cin::new(&mut std::io::empty())),
             Err(Stop::NcbiBytes(message))
         if message == b"Argument \"entry_batch\". File is not accessible:  `in/nosuch.txt'")
+    );
+}
+
+#[test]
+fn the_output_reads_what_its_format_writes() {
+    // Line WQA D26 (R-D26r3 M1): what a retrieval reads of each sequence, by its `-outfmt`
+    // (traced: `%l` reads a nucleotide volume's sequence file, `%h` the letters, `%b` the
+    // definition lines and the letters without the masked letters).
+    let none = OutputReads {
+        headers: false,
+        letters: false,
+        lengths: false,
+        masks: false,
+        masked_letters: false,
+    };
+    let reads = |outfmt: &str| OutputReads::of_outfmt(outfmt.as_bytes());
+    assert_eq!(reads("%f"), OutputReads::FASTA);
+    assert_eq!(reads("x %f %l"), OutputReads::FASTA);
+    assert_eq!(
+        reads("%b"),
+        OutputReads {
+            masked_letters: false,
+            ..OutputReads::FASTA
+        }
+    );
+    assert_eq!(
+        reads("%s"),
+        OutputReads {
+            letters: true,
+            masked_letters: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        reads("%h"),
+        OutputReads {
+            letters: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        reads("%l"),
+        OutputReads {
+            lengths: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        reads("%a %m"),
+        OutputReads {
+            headers: true,
+            masks: true,
+            ..none
+        }
+    );
+    // `%d` makes the whole format: the definition lines.
+    assert_eq!(
+        reads("%s %d"),
+        OutputReads {
+            headers: true,
+            ..none
+        }
+    );
+    assert_eq!(reads("%o"), none);
+    assert_eq!(reads("%%s"), none);
+    // Formats the request refuses read nothing.
+    assert_eq!(reads("%f %b"), none);
+    assert_eq!(reads("no specifier"), none);
+}
+
+// Line WQA D41: the id kinds that `-entry` and `-entry_batch` look up decide which id index files
+// the `-logfile` check counts. A bare number is a GI first and a string id after; a `gnl|ti|` id
+// falls back to the string index of a volume without a trace-id index; an ordinal id reads none.
+#[test]
+fn entry_ids_name_the_kinds_of_index_they_look_up() {
+    let kinds = |string, gi, ti, oid, numeric| EntryKinds {
+        string,
+        gi,
+        ti,
+        pig: false,
+        oid,
+        numeric,
+        numeric_label: false,
+        ti_string_fallback: ti,
+    };
+    let rows: [(&[u8], EntryKinds); 7] = [
+        // A version 5 volume looks `gi|1001` up as the accession `1001` too (review r1a L4).
+        (
+            b"gi|1001",
+            EntryKinds {
+                numeric_label: true,
+                ..kinds(false, true, false, false, false)
+            },
+        ),
+        (b"1001", kinds(false, true, false, false, true)),
+        (b"gnl|ti|7", kinds(false, false, true, false, false)),
+        (b"gnl|BL_ORD_ID|3", kinds(false, false, false, true, false)),
+        (b"n3", kinds(true, false, false, false, false)),
+        (b"n3,1001", kinds(true, true, false, false, true)),
+        (
+            b"gnl|PIG|5",
+            EntryKinds {
+                pig: true,
+                ..EntryKinds::default()
+            },
+        ),
+    ];
+    for (entry, want) in rows {
+        assert_eq!(
+            entry_kinds(entry),
+            want,
+            "{}",
+            String::from_utf8_lossy(entry)
+        );
+    }
+    let dir = crate::utils::test_dir::TempDir::unique("d41-entry-batch");
+    let file = dir.join("ids.txt");
+    std::fs::write(&file, "n3\n1001 1-5\n").unwrap();
+    assert_eq!(
+        entry_batch_kinds(file.as_os_str()),
+        kinds(true, true, false, false, true)
+    );
+    // The standard input and a file that is not a regular one are read by the run alone: every
+    // kind. A missing file stops the run before any lookup: none.
+    assert_eq!(entry_batch_kinds(OsStr::new("-")), EntryKinds::ALL);
+    assert_eq!(entry_batch_kinds(dir.as_os_str()), EntryKinds::ALL);
+    assert_eq!(
+        entry_batch_kinds(dir.join("nosuch.txt").as_os_str()),
+        EntryKinds::default()
     );
 }

@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""Line and stage IDs that the repository cites, and their rows in docs/decisions/LINE_IDS.md.
+"""Line and stage IDs that the repository cites, and their rows in docs/decisions/ (LINE_IDS.md, LINE_IDS.d/).
 
 Code comments, tests, changelog fragments and documents cite the maintainer's work lines and their
 stages by short IDs ("line DBID, N1b", "DI-8f", "OF8a", "plan v4 line R", "SF S3"). The work records
-behind them are outside the repository; `docs/decisions/LINE_IDS.md` gives each ID one row.
+behind them are outside the repository; `docs/decisions/LINE_IDS.md` gives each ID one row, and so do
+its fragments `docs/decisions/LINE_IDS.d/<pull request number>.md`, where the rows a pull request adds
+go (docs/decisions/README.md).
 
 Usage:
   line_ids.py list [--all]   every cited ID with its number of citing lines and first location
                              (CHANGELOG.md, changelog.d/ and docs/; --all: the whole tree)
   line_ids.py check [--strict]
                              IDs cited in CHANGELOG.md, changelog.d/ and docs/ that have no row in
-                             LINE_IDS.md, as GitHub warnings; exit status 0 (1 with --strict)
+                             LINE_IDS.md or LINE_IDS.d/, as GitHub warnings; exit status 0 (1 with
+                             --strict)
 
 Not counted: families with a registry of their own in the tree (DW-n and TD-n in
 docs/losat_web_gui_plan.md, REQ-nn in docs/web/requirements_trace.tsv, PD-* in docs/product_decisions/,
 LIB-n in docs/losat_library_surface_plan.md).
+A sub-line of a line ("line PS-SW", "line `LIB-O`") is its own ID where LINE_IDS.md or LINE_IDS.d/ has
+its row, and its parent line's otherwise.
 """
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DECISIONS = ROOT / "docs" / "decisions"  # the registries themselves; not citations
 REGISTRY = DECISIONS / "LINE_IDS.md"
+FRAGMENTS = DECISIONS / "LINE_IDS.d"  # one file per pull request (docs/decisions/README.md)
 SELF = Path(__file__).resolve()  # its patterns are not citations
 EXTS = (".md", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", ".yaml", ".rs", ".ts", ".vue", ".toml",
         ".js", ".mjs", ".html", ".css")
@@ -50,6 +56,8 @@ def _line_mention(m: re.Match[str]) -> str | None:
         return "DI-" + code.replace("DI-", "").replace("DI", "")
     if re.fullmatch(r"OF[0-9]+[a-z]?|RL[0-9]+|BDC[0-9]+[a-z]?|NCMEM[0-9]+|WF-[0-9]+", code):
         return code
+    if re.fullmatch(r"[A-Z]+-[A-Z][A-Z0-9]*", code):  # a line of its own named after another: "line PS-SW"
+        return code if code.split("-")[0] in LINES else None
     if code not in V4 and code not in LINES:
         return None  # prose: "line N of the file", "line NCBI prints"
     base = "v4-" + code if code in V4 else code
@@ -61,7 +69,8 @@ def _line_mention(m: re.Match[str]) -> str | None:
 
 
 _RAW: list[tuple[str, Callable[[re.Match[str]], str | None]]] = [
-    (r"(?P<pre>(?:plan v4 |v4 |structural )?)(?:\b[Ll]ines?|線) (?P<code>[A-Z][A-Za-z0-9]*(?:-[0-9]+[a-z]?)?)"
+    (r"(?P<pre>(?:plan v4 |v4 |structural )?)(?:\b[Ll]ines?|線) `?(?P<code>[A-Z][A-Za-z0-9]*"
+     r"(?:-[0-9]+[a-z]?|-[A-Z][A-Z0-9]*\b)?)`?"
      r"(?:,? (?:item )?(?P<stage>[A-Z]{1,4}[0-9]+[a-z]?|s[0-9]+|session [0-9]+))?", _line_mention),
     (r"\bDI-?([0-9]+[a-z]?)\b", lambda m: "DI-" + m.group(1)),
     (r"\bDBID (?:item )?([A-Z]{1,2}[0-9]+[a-z]?)\b", lambda m: "DBID " + m.group(1)),
@@ -121,10 +130,24 @@ def cited(paths: list[Path]) -> dict[str, list[str]]:
 
 
 def registered() -> set[str]:
-    """IDs in the first column of the tables of LINE_IDS.md (`| \\`ID\\` | ...`)."""
-    if not REGISTRY.exists():
-        return set()
-    return set(re.findall(r"^\| `([^`]+)` \|", REGISTRY.read_text(encoding="utf-8"), re.M))
+    """IDs in the first column of the tables of LINE_IDS.md and LINE_IDS.d/*.md (`| \\`ID\\` | ...`)."""
+    paths = [REGISTRY] if REGISTRY.exists() else []
+    if FRAGMENTS.is_dir():
+        paths.extend(sorted(FRAGMENTS.glob("*.md")))
+    return {cid for path in paths
+            for cid in re.findall(r"^\| `([^`]+)` \|", path.read_text(encoding="utf-8"), re.M)}
+
+
+def fold_sub_lines(found: dict[str, list[str]], rows: set[str]) -> dict[str, list[str]]:
+    """A sub-line ("line PS-SW") without a row of its own is cited as its parent line ("PS"), as
+    before sub-lines were read: the parent's row covers it (`LIB-O`, `LIB-S`)."""
+    out: dict[str, list[str]] = {}
+    for cid, where in found.items():
+        parent = cid.split("-")[0]
+        if cid not in rows and re.fullmatch(r"[A-Z]+-[A-Z][A-Z0-9]*", cid) and parent in LINES:
+            cid = parent
+        out.setdefault(cid, []).extend(where)
+    return out
 
 
 def main() -> int:
@@ -134,16 +157,18 @@ def main() -> int:
     sub.add_parser("check").add_argument("--strict", action="store_true")
     args = parser.parse_args()
     if args.mode == "list":
-        found = cited(files(args.all))
+        found = fold_sub_lines(cited(files(args.all)), registered())
         for cid in sorted(found):
             print(f"{cid}\t{len(found[cid])}\t{found[cid][0]}")
         print(f"{len(found)} IDs", file=sys.stderr)
         return 0
-    found = cited(files(False))
-    missing = sorted(set(found) - registered())
+    rows = registered()
+    found = fold_sub_lines(cited(files(False)), rows)
+    missing = sorted(set(found) - rows)
     for cid in missing:
         path, line = found[cid][0].rsplit(":", 1)
-        print(f"::warning file={path},line={line}::{cid} has no row in docs/decisions/LINE_IDS.md")
+        print(f"::warning file={path},line={line}::{cid} has no row in docs/decisions/LINE_IDS.md or "
+              "LINE_IDS.d/; a new row goes into docs/decisions/LINE_IDS.d/<pull request number>.md")
     print(f"{len(found)} line IDs cited in CHANGELOG.md, changelog.d/ and docs/; {len(missing)} without a row")
     return 1 if missing and args.strict else 0
 

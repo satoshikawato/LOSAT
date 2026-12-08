@@ -30,6 +30,7 @@ macro_rules! tool {
             help_full: None,
             short_description: None,
             dry_run: None,
+            closed_pipe_ends_run: false,
         }
     };
 }
@@ -85,8 +86,16 @@ static RPSTBLASTN: Tool = tool!(
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:300-302
 // `-randomize` is described `fHidden`: NCBI's `-help-full` lists it, `-help` does not (NCBI BLAST+
 // 2.17.0, frozen).
+// NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
+// `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
+/// makeblastdb's: a post of its start or of its reader that meets a closed pipe ends the command
+/// line's run, as SIGPIPE ends NCBI's process there (`Tool::closed_pipe_ends_run`;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, line RG item T8c round 4), and its build's
+/// posts end it so (`writedb::makeblastdb::Posts`). The other callers of the reader are no such
+/// process (`Diag::ignore_sigpipe`).
 static MAKEBLASTDB: Tool = Tool {
     help_full: Some(include_str!("../writedb/makeblastdb_help_full.txt")),
+    closed_pipe_ends_run: true,
     ..tool!(
         "makeblastdb",
         "makeblastdb",
@@ -245,11 +254,15 @@ pub(crate) enum Caller {
 /// error logs when the target is not `cerr`), then, unless the argv is a dry run, LOSAT's refusals
 /// (`refusal_after_read`), then the program's options (`options`). A caller without a start
 /// (`Caller::NoStart`) gives `cerr` (`DiagTarget::Stderr`): the posts are then the report's. An
-/// argv that names no program on this reader is read by the top level (`top_level`).
+/// argv that names no program on this reader is read by the top level (`top_level`). The reader
+/// takes `checked`, the reading of the same words that the start's `-logfile` check made
+/// (`RunFiles::log_target_for`), in place of a reading of its own (`ncbi_app::read`); `None` where
+/// the start made none.
 pub(crate) fn read_argv(
     argv: &[OsString],
     caller: Caller,
     target: &DiagTarget,
+    checked: Option<crate::ncbi_app::args::Reading>,
 ) -> Result<Commands, ArgvError> {
     let Some(tool) = argv.get(1).and_then(|word| word.to_str()).and_then(tool) else {
         let top_level = super::top_level(argv);
@@ -285,6 +298,8 @@ pub(crate) fn read_argv(
     let mut out = Vec::new();
     let mut stderr = Vec::new();
     let mut diag = Diag::new(target, &mut stderr, tool);
+    // No caller of this reader is the command line's process, which SIGPIPE ends.
+    diag.ignore_sigpipe();
     let xml_help = match caller {
         Caller::PrintingStart => Some(super::xml_help_text as fn(&str) -> Option<String>),
         Caller::NoStart | Caller::OwnStart => None,
@@ -296,6 +311,7 @@ pub(crate) fn read_argv(
         &mut diag,
         xml_help,
         &crate::report::run_files::OpenFiles::disk(),
+        checked,
     ) {
         Ok(args) => args,
         Err(ReadEnd::Exit(0)) => {
@@ -303,7 +319,8 @@ pub(crate) fn read_argv(
                 String::from_utf8_lossy(&out).into_owned(),
             ))
         }
-        Err(ReadEnd::Exit(_)) => {
+        // `out` is memory, whose write does not fail (`ReadEnd::WriteFailed`).
+        Err(ReadEnd::Exit(_) | ReadEnd::WriteFailed(_)) => {
             drop(diag);
             return Err(ArgvError::Report(stderr));
         }

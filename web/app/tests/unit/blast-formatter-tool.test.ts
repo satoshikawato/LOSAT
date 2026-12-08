@@ -57,7 +57,26 @@ describe('blast_formatter domain helpers', () => {
 
   it('offers the formats that blast_formatter writes, 0 (its default) first', () => {
     // Each PR that makes blast_formatter write another format adds it to the choices; the e2e test runs each on the engine.
-    expect(BLAST_FORMATTER_OUTFMT_CHOICES.map((choice) => choice.value)).toEqual(['0', '1', '2', '3', '4', '8', '9', '12']);
+    expect(BLAST_FORMATTER_OUTFMT_CHOICES.map((choice) => choice.value)).toEqual([
+      '0',
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+      '8',
+      '9',
+      '10',
+      '11',
+      '12',
+      '15',
+      '16',
+      '17',
+      '18',
+      '20',
+    ]);
     expect(BLAST_FORMATTER_DEFAULT_OUTFMT).toBe('0');
   });
 
@@ -74,7 +93,7 @@ describe('BlastFormatterDraft', () => {
   function setup(options: { readonly busy?: boolean } = {}) {
     const fake = new FakeEngine();
     const validateTool = vi.fn((...args: Parameters<ToolEngine['validateTool']>) => fake.validateTool(args[0]));
-    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool };
+    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) };
     const queued: ToolRequest[] = [];
     const enqueueToolAll = vi.fn(async (requests: readonly ToolRequest[]): Promise<EnqueueAllResult> => {
       queued.push(...requests);
@@ -165,34 +184,23 @@ describe('BlastFormatterDraft', () => {
     expect(!bad.ok && bad.message).toMatch(/BLAST_FORMATTER|Choose|Paste/);
   });
 
-  it('selects outfmt 8 for translated session archives while keeping 0 for non-translated and preserving explicit non-pairwise formats', async () => {
-    for (const program of ['blastx', 'tblastn', 'tblastx'] as const) {
+  it('keeps the chosen outfmt for the session archives of every program, translated searches included', async () => {
+    for (const program of ['blastx', 'tblastn', 'tblastx', 'blastp'] as const) {
       const { draft, queued } = setup();
       expect(draft.state.get().outfmt).toBe('0');
       draft.useSessionArchive({ runId: `r-${program}`, runNumber: 1, program, name: `run_1_${program}.asn` });
       await waitDescribed(draft);
-      expect(draft.state.get().outfmt).toBe('8');
+      expect(draft.state.get().outfmt).toBe('0');
       const res = await draft.submit();
       expect(res.ok).toBe(true);
-      expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', `run_1_${program}.asn`, '-outfmt', '8']);
+      expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', `run_1_${program}.asn`]);
     }
 
-    // Selecting a translated session archive from the dropdown when outfmt is pairwise (0-4) also switches to 8.
+    // Selecting a translated session archive from the dropdown keeps a query-anchored format.
     const { draft: dropdown } = setup();
     dropdown.setOutfmt('2');
     dropdown.selectSessionArchive({ runId: 'r-tx', runNumber: 2, program: 'tblastx', name: 'run_2_tblastx.asn' });
-    expect(dropdown.state.get().outfmt).toBe('8');
-
-    // Non-pairwise format choices (e.g. 12) stay untouched for translated archives.
-    const { draft: keep } = setup();
-    keep.setOutfmt('12');
-    keep.useSessionArchive({ runId: 'r-bx', runNumber: 3, program: 'blastx', name: 'run_3_blastx.asn' });
-    expect(keep.state.get().outfmt).toBe('12');
-
-    // Non-translated archives keep the default outfmt 0.
-    const { draft: nt } = setup();
-    nt.useSessionArchive({ runId: 'r-bp', runNumber: 4, program: 'blastp', name: 'run_4_blastp.asn' });
-    expect(nt.state.get().outfmt).toBe('0');
+    expect(dropdown.state.get().outfmt).toBe('2');
   });
   it('refuses a second file under a name already in the run directory, as WindowMasker does', async () => {
     const { draft } = setup();

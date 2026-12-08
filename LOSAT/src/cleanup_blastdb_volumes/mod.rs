@@ -12,205 +12,70 @@
 mod args;
 mod config;
 mod glob;
+mod py_stdio;
 mod unicode;
 mod work;
 
 use std::ffi::OsString;
+#[cfg(test)]
 use std::io::Write;
 
+use py_stdio::PyStdStream;
 pub(crate) use work::Env;
-
-/// Buffer threshold matching Python 3.13's `TextIOWrapper` / `BufferedWriter` default block size
-/// (8 KiB) for non-terminal standard output (pipes and regular files).
-const PY_STDOUT_CHUNK_SIZE: usize = 8192;
-
-/// Queries `st_blksize` of standard output on Unix (falling back to `PY_STDOUT_CHUNK_SIZE`),
-/// matching Python 3.13's `BufferedWriter` buffer size (`4096` on Linux pipes).
-fn detect_stdout_blksize() -> usize {
-    #[cfg(unix)]
-    {
-        rustix::fs::fstat(std::io::stdout())
-            .ok()
-            .and_then(|st| usize::try_from(st.st_blksize).ok())
-            .filter(|&b| b > 1)
-            .unwrap_or(PY_STDOUT_CHUNK_SIZE)
-    }
-    #[cfg(not(unix))]
-    {
-        PY_STDOUT_CHUNK_SIZE
-    }
-}
-
-/// Python 3.13-compatible stdout buffer: 8 KiB block-buffered on pipes/files, line-buffered on a
-/// terminal. Mid-run flush failures stop immediately with exit status `1`, while exit-time flush
-/// failures print Python's `Exception ignored on flushing sys.stdout:` message and exit with
-/// status `120` (observed from NCBI BLAST+ 2.17.0 under Python 3.13.3).
-pub(crate) struct PyStdout<'a> {
-    inner: &'a mut dyn Write,
-    buf: Vec<u8>,
-    line_buffered: bool,
-    raw_blksize: usize,
-    failed_mid_run: bool,
-}
-
-impl<'a> PyStdout<'a> {
-    pub(crate) fn new(inner: &'a mut dyn Write, line_buffered: bool, raw_blksize: usize) -> Self {
-        Self {
-            inner,
-            buf: Vec::with_capacity(PY_STDOUT_CHUNK_SIZE),
-            line_buffered,
-            raw_blksize: raw_blksize.max(1),
-            failed_mid_run: false,
-        }
-    }
-
-    fn flush_now(&mut self) -> std::io::Result<()> {
-        let res = self
-            .inner
-            .write_all(&self.buf)
-            .and_then(|()| self.inner.flush());
-        self.buf.clear();
-        if res.is_err() {
-            self.failed_mid_run = true;
-        }
-        res
-    }
-
-    fn maybe_flush(&mut self, has_newline: bool) -> std::io::Result<()> {
-        if self.buf.len() >= PY_STDOUT_CHUNK_SIZE || (self.line_buffered && has_newline) {
-            self.flush_now()?;
-        }
-        Ok(())
-    }
-
-    /// Writes `text` (such as `-h` or `-version`) as a single stdout write call.
-    pub(crate) fn write_all_text(&mut self, text: &[u8]) -> std::io::Result<()> {
-        self.buf.extend_from_slice(text);
-        self.maybe_flush(text.contains(&b'\n'))
-    }
-
-    /// Writes `prefix` + `path` followed by `\n`, mirroring Python's `print` (writing the line
-    /// text and then the trailing newline as two stdout writes).
-    pub(crate) fn print_line(&mut self, prefix: &[u8], path: &[u8]) -> std::io::Result<()> {
-        self.buf.extend_from_slice(prefix);
-        self.buf.extend_from_slice(path);
-        self.maybe_flush(prefix.contains(&b'\n') || path.contains(&b'\n'))?;
-        self.buf.push(b'\n');
-        self.maybe_flush(true)
-    }
-
-    fn has_pending(&self) -> bool {
-        !self.failed_mid_run && !self.buf.is_empty()
-    }
-
-    /// Flushes buffered stdout before printing a traceback-equivalent error message, matching
-    /// Python 3.13's `flush_io` before `PyErr_Print`. Write failures are ignored; if the write
-    /// fails and the pending bytes fit in stdout's `st_blksize` (`BufferedWriter` buffer size),
-    /// they remain queued for `finish_flush` (which exits `120`), whereas larger writes bypass
-    /// `BufferedWriter`'s buffer and are dropped (keeping exit status `1`).
-    pub(crate) fn flush_before_error(&mut self) {
-        if !self.has_pending() {
-            return;
-        }
-        let mut written = 0usize;
-        let res = loop {
-            if written >= self.buf.len() {
-                break self.inner.flush();
-            }
-            match self.inner.write(&self.buf[written..]) {
-                Ok(0) => {
-                    break Err(std::io::Error::new(
-                        std::io::ErrorKind::WriteZero,
-                        "write zero",
-                    ));
-                }
-                Ok(n) => written += n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => break Err(e),
-            }
-        };
-        if written > 0 {
-            self.buf.drain(..written);
-        }
-        match res {
-            Ok(()) => self.buf.clear(),
-            Err(_) => {
-                if self.buf.len() > self.raw_blksize {
-                    self.buf.clear();
-                }
-            }
-        }
-    }
-
-    /// Flushes any remaining buffered stdout bytes at program exit. Matches Python 3.13's exit
-    /// flush: if flushing fails, prints `Exception ignored on flushing sys.stdout:` + the OS error
-    /// line to `err` and overrides the exit status to `120`.
-    pub(crate) fn finish_flush(&mut self, current_rc: i32, err: &mut dyn Write) -> i32 {
-        if self.failed_mid_run || self.buf.is_empty() {
-            return current_rc;
-        }
-        let res = self
-            .inner
-            .write_all(&self.buf)
-            .and_then(|()| self.inner.flush());
-        self.buf.clear();
-        match res {
-            Ok(()) => current_rc,
-            Err(e) => {
-                let _ = writeln!(
-                    err,
-                    "Exception ignored on flushing sys.stdout:\n{}",
-                    format_py_os_error(&e)
-                );
-                let _ = err.flush();
-                120
-            }
-        }
-    }
-}
-
-/// Formats `e` like Python 3.13's `BrokenPipeError` / `PermissionError` / `OSError` line
-/// (`BrokenPipeError: [Errno 32] Broken pipe`, `OSError: [Errno 28] No space left on device`).
-fn format_py_os_error(e: &std::io::Error) -> String {
-    let exc = match e.kind() {
-        std::io::ErrorKind::BrokenPipe => "BrokenPipeError",
-        std::io::ErrorKind::PermissionDenied => "PermissionError",
-        _ => "OSError",
-    };
-    if let Some(code) = e.raw_os_error() {
-        let raw = e.to_string();
-        let suffix = format!(" (os error {code})");
-        let desc = raw.strip_suffix(&suffix).unwrap_or(&raw);
-        format!("{exc}: [Errno {code}] {desc}")
-    } else {
-        format!("{exc}: {e}")
-    }
-}
-
-/// Reports a mid-run output write failure on `err` and returns exit status `1`.
-pub(crate) fn write_failed(err: &mut dyn Write, e: &std::io::Error) -> i32 {
-    let _ = writeln!(err, "Error: failed to write output: {e}");
-    let _ = err.flush();
-    1
-}
 
 // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-161
 /// Runs `cleanup-blastdb-volumes.py` with `words` (the command line after
 /// `losat cleanup-blastdb-volumes.py`) on the process's environment and standard streams; returns
-/// the exit status.
+/// the exit status. A standard descriptor that was closed when the process started is Python's
+/// `None` stream ([`PyStdStream::none`]); one that is a directory stops the run before it starts,
+/// as it stops Python's interpreter ([`py_stdio::stops_at_start`]).
 pub(crate) fn run(words: &[OsString]) -> i32 {
+    ignore_file_size_signal();
+    let (out_closed, err_closed) = crate::cli::closed_at_start();
+    if let Some(status) = py_stdio::stops_at_start(err_closed) {
+        return status;
+    }
     let env = Env::process();
     let mut out = crate::cli::standard_output();
-    let mut err = std::io::stderr();
+    let mut err = crate::cli::standard_error();
     let line_buffered = std::io::IsTerminal::is_terminal(&std::io::stdout());
-    let raw_blksize = detect_stdout_blksize();
-    run_with_buffering_and_blksize(words, &env, &mut out, line_buffered, raw_blksize, &mut err)
+    let (out_size, err_size) = py_stdio::block_sizes();
+    let mut stdout = if out_closed {
+        PyStdStream::none()
+    } else {
+        PyStdStream::new(&mut out, line_buffered, out_size)
+    };
+    let mut stderr = if err_closed {
+        PyStdStream::none()
+    } else {
+        PyStdStream::new(&mut err, true, err_size)
+    };
+    run_on(words, &env, &mut stdout, &mut stderr)
 }
+
+/// Sets SIGXFSZ to "ignore", as Python's interpreter does when it starts, before it opens its
+/// standard streams: a write past the file size limit (`ulimit -f`) then fails with EFBIG, and the
+/// run ends where NCBI's script ends (exit status 1 after a failed write, or 120 when the last
+/// flush fails), in place of the kernel ending the process with that signal. The one direct libc
+/// call of LOSAT (PD-PURE-RUST-RUNTIME-AUTHORITY approved exception 1, Owner 2026-11-30 20:55 JST
+/// `Q-D2-XFSZ=A`); no process is started after it, so no child inherits the setting.
+#[cfg(unix)]
+fn ignore_file_size_signal() {
+    // SAFETY: `signal` with `SIG_IGN` installs no handler, so no code runs when the signal comes;
+    // it changes only this process's action for SIGXFSZ, and its result is not needed.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+    }
+}
+
+/// Targets without SIGXFSZ have nothing to set.
+#[cfg(not(unix))]
+fn ignore_file_size_signal() {}
 
 /// Runs `cleanup-blastdb-volumes.py` with `words`, `env`, block-buffered `out`, and `err`; returns
 /// the exit status (`0` on success, `-h`, or `-version`; `1` when the database or alias file is
 /// missing or a mid-run I/O or config error occurs; `2` on argument errors; `120` when exit-time
-/// stdout flushing fails).
+/// flushing fails).
 #[cfg(test)]
 pub(crate) fn run_with(
     words: &[OsString],
@@ -231,35 +96,69 @@ pub(crate) fn run_with_buffering(
     line_buffered: bool,
     err: &mut dyn Write,
 ) -> i32 {
-    run_with_buffering_and_blksize(words, env, out, line_buffered, PY_STDOUT_CHUNK_SIZE, err)
+    run_with_buffering_and_blksize(
+        words,
+        env,
+        out,
+        line_buffered,
+        py_stdio::DEFAULT_BUFFER_SIZE,
+        err,
+    )
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-141
 /// Runs `cleanup-blastdb-volumes.py` with explicit stdout line-buffering control (true for a
-/// terminal, false for a pipe or file) and underlying `BufferedWriter` block size (`st_blksize`).
+/// terminal, false for a pipe or file) and the size of Python's buffer over it (`st_blksize`);
+/// `err` is line-buffered with the default buffer size, as Python's standard error.
+#[cfg(test)]
 pub(crate) fn run_with_buffering_and_blksize(
     words: &[OsString],
     env: &Env,
     out: &mut dyn Write,
     line_buffered: bool,
-    raw_blksize: usize,
+    block_size: usize,
     err: &mut dyn Write,
 ) -> i32 {
+    let mut stdout = PyStdStream::new(out, line_buffered, block_size);
+    let mut stderr = PyStdStream::new(err, true, py_stdio::DEFAULT_BUFFER_SIZE);
+    run_on(words, env, &mut stdout, &mut stderr)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-141
+/// Runs `cleanup-blastdb-volumes.py` with `words` and `env` on Python's standard output `stdout`
+/// and standard error `stderr`, and ends the run as the interpreter does
+/// ([`py_stdio::end`]). `-h` and `-version` ignore a failed write and end with status `0`, and an
+/// argument error ignores a failed write of the usage and of its error line and ends with status
+/// `2`, as Python's `argparse` does; the end turns either into `120` when the last flush fails.
+/// Where `stdout` is `None`, `argparse` writes the help and the version to `stderr`; where
+/// `stderr` is `None`, it writes the usage to `stdout` and the error line nowhere.
+fn run_on<'a>(
+    words: &[OsString],
+    env: &Env,
+    stdout: &mut PyStdStream<'a>,
+    stderr: &mut PyStdStream<'a>,
+) -> i32 {
     let columns = args::resolve_columns(env.columns.as_deref(), env.stdout_columns);
-    let mut stdout = PyStdout::new(out, line_buffered, raw_blksize);
-    let rc = match args::parse_with_columns(words, columns) {
+    let outcome = match args::parse_with_columns(words, columns) {
         args::ParseOutcome::Help(text) | args::ParseOutcome::Version(text) => {
-            match stdout.write_all_text(text.as_bytes()) {
-                Ok(()) => 0,
-                Err(e) => write_failed(err, &e),
-            }
+            let to = if stdout.is_none() {
+                &mut *stderr
+            } else {
+                &mut *stdout
+            };
+            let _ = to.write_text(&[text.as_bytes()]);
+            Ok(0)
         }
-        args::ParseOutcome::Error(text) => {
-            let _ = err.write_all(text.as_bytes());
-            let _ = err.flush();
-            2
+        args::ParseOutcome::Error { usage, line } => {
+            let to = if stderr.is_none() {
+                &mut *stdout
+            } else {
+                &mut *stderr
+            };
+            let _ = to.write_text(&[usage.as_bytes()]);
+            let _ = stderr.write_text(&[line.as_bytes()]);
+            Ok(2)
         }
-        args::ParseOutcome::Run(parsed) => work::run(&parsed, env, &mut stdout, err),
+        args::ParseOutcome::Run(parsed) => work::run(&parsed, env, stdout, stderr),
     };
-    stdout.finish_flush(rc, err)
+    py_stdio::end(outcome, stdout, stderr)
 }

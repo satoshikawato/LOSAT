@@ -29,11 +29,11 @@
 //! inputs that the command line reads.
 
 use losat::web_adapter::{
-    defline_named_molecule, gap_line_letters, record_too_long, DataLineAlphabet, FastaInputSource,
-    ReadError, ReaderConfig, MAX_RECORD_LETTERS,
+    defline_named_molecule, gap_line_letters, losat_text, record_too_long, DataLineAlphabet,
+    FastaInputSource, ReadError, ReaderConfig, MAX_RECORD_LETTERS,
 };
 
-use super::{ScanError, ScanRecord};
+use super::{ResidueCounts, ScanError, ScanRecord};
 
 /// Bytes of a regular file that an `ifstream` buffers at once (`FastaStream::new` in
 /// `LOSAT/src/blastinput/fasta_reader/stream.rs`, checked against an independent C++ oracle).
@@ -553,7 +553,6 @@ struct Builder {
     /// The residues of the data lines (the reader's `m_SeqData`, without the gaps): while there
     /// is none, a data line gets `CheckDataLine`.
     residues: u64,
-    residue_counts: Box<[u64; 256]>,
 }
 
 impl Builder {
@@ -565,33 +564,69 @@ impl Builder {
             sequence_offset,
             length: 0,
             residues: 0,
-            residue_counts: Box::new([0; 256]),
         }
     }
 
-    /// Stores a residue of a data line (upper-cased; a nucleotide `U` as `T`).
-    fn store(&mut self, residue: u8) {
-        self.residue_counts[residue as usize] += 1;
+    /// Stores a residue of a data line.
+    fn store(&mut self) {
         self.residues += 1;
         self.length += 1;
     }
 
-    /// Stores the `letters` of a gap line: the run of `gap` (`N` or `X`) that `AssembleSeq` puts
-    /// in the record's place of the line.
-    fn gap(&mut self, gap: u8, letters: u32) {
-        self.residue_counts[gap as usize] += u64::from(letters);
+    /// Stores the `letters` of a gap line.
+    fn gap(&mut self, letters: u32) {
         self.length += u64::from(letters);
     }
 
-    fn finish(self, end_offset: u64) -> ScanRecord {
+    fn finish(self, end_offset: u64, residue_counts: ResidueCounts) -> ScanRecord {
         ScanRecord {
             id: String::from_utf8_lossy(&self.id).into_owned(),
             header_offset: self.header_offset,
             sequence_offset: self.sequence_offset,
             end_offset,
             length: self.length,
-            residue_counts: self.residue_counts,
+            residue_counts,
         }
+    }
+}
+
+/// The letters of the record being read, counted in one table that every record of the scan
+/// reuses: a record keeps only the counts of the letters it has (`ResidueCounts`).
+struct Tally {
+    counts: Box<[u64; 256]>,
+    /// The letters whose count is not 0, in the order first counted.
+    present: Vec<u8>,
+}
+
+impl Tally {
+    fn new() -> Self {
+        Self {
+            counts: Box::new([0; 256]),
+            present: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, letter: u8, count: u64) {
+        if count == 0 {
+            return;
+        }
+        let slot = &mut self.counts[letter as usize];
+        if *slot == 0 {
+            self.present.push(letter);
+        }
+        *slot += count;
+    }
+
+    /// The counts of the record, which leave the table empty for the next one.
+    fn take(&mut self) -> ResidueCounts {
+        self.present.sort_unstable();
+        let counts = self
+            .present
+            .iter()
+            .map(|&letter| (letter, std::mem::take(&mut self.counts[letter as usize])))
+            .collect();
+        self.present.clear();
+        ResidueCounts(counts)
     }
 }
 
@@ -613,6 +648,8 @@ struct Records {
     /// No record has started (`need_defline` of the first `ReadOneSeq`).
     need_defline: bool,
     current: Option<Builder>,
+    /// The letters of the current record.
+    tally: Tally,
     /// The current record's `sequence_offset` is the next byte that the line reader
     /// reads after its defline.
     awaiting_sequence: bool,
@@ -634,6 +671,7 @@ impl Records {
             first_line: None,
             need_defline: true,
             current: None,
+            tally: Tally::new(),
             awaiting_sequence: false,
             records: Vec::new(),
             error: None,
@@ -853,7 +891,8 @@ impl Records {
             return;
         }
         if let Some(current) = self.current.as_mut() {
-            current.store(mapped);
+            current.store();
+            self.tally.add(mapped, 1);
         }
     }
 
@@ -864,14 +903,16 @@ impl Records {
     // runs of `X` in protein and `N` in nucleotide data (line WQA's D13 round 3, L2; license
     // rule 1 of 2026-11-20).
     /// The end of a gap line: its letters, as the reader's parser of gap lines counts them
-    /// (`gap_line_letters`), are a run of `N` (kind 1) or `X` (kind 2) in the record. A gap line
-    /// gets no `CheckDataLine` and stores no residue in `m_SeqData`, so the next data line is
-    /// checked as the record's first.
+    /// (`gap_line_letters`), are a run of `N` (kind 1) or `X` (kind 2) in the record (the run
+    /// that `AssembleSeq` puts in the record's place of the line). A gap line gets no
+    /// `CheckDataLine` and stores no residue in `m_SeqData`, so the next data line is checked as
+    /// the record's first.
     fn gap(&mut self, line: &[u8]) {
         let letters = gap_line_letters(line).expect("a gap line starts with >?");
         let gap = if self.config.protein { b'X' } else { b'N' };
         if let Some(current) = self.current.as_mut() {
-            current.gap(gap, letters);
+            current.gap(letters);
+            self.tally.add(gap, u64::from(letters));
         }
     }
 
@@ -914,9 +955,14 @@ impl Records {
                 check: Some(check), ..
             } if !check.plausible() => {
                 let line = self.line_number;
-                self.stop(format!(
-                    "CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."
-                ));
+                // NCBI's text in LOSAT's words, as the command line's reader writes it (`FASTA
+                // input: Near line ...`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12).
+                self.stop(
+                    losat_text(&format!(
+                        "CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."
+                    ))
+                    .into_owned(),
+                );
                 return;
             }
             LineState::Gap(line) => self.gap(&line),
@@ -938,7 +984,8 @@ impl Records {
     }
 
     fn close(&mut self, current: Builder, end_offset: u64) {
-        self.records.push(current.finish(end_offset));
+        let record = current.finish(end_offset, self.tally.take());
+        self.records.push(record);
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:428-432
@@ -1019,7 +1066,8 @@ pub struct ReaderStop {
     /// letters: a byte-order mark, a line of other text) cannot follow another input, whose last
     /// record would read it (review M2, 2026-11-20).
     pub defline: bool,
-    /// The reader's message (`CFastaReader: Near line …`).
+    /// The reader's message in LOSAT's words (`FASTA input: Near line …`, NCBI's `CFastaReader: Near
+    /// line …`).
     pub message: String,
 }
 

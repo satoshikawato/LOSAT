@@ -63,14 +63,6 @@ impl<'a> QueryFile<'a> {
             QueryFile::Pssm(path) | QueryFile::Alignment(path) => path,
         }
     }
-
-    /// The command line's option that names the file.
-    pub(crate) fn option(self) -> &'static str {
-        match self {
-            QueryFile::Pssm(_) => "in_pssm",
-            QueryFile::Alignment(_) => "in_msa",
-        }
-    }
 }
 
 /// The reader configuration of the command line for the input of `role`: the program's flags,
@@ -313,7 +305,7 @@ impl QueryError {
                 match refusal.downcast_ref::<crate::cli::NativeError>() {
                     Some(native) => ReadFailure::Refused {
                         exit: Some(native.exit),
-                        text: native.message.clone(),
+                        text: native.text().into_owned(),
                     },
                     None => ReadFailure::Refused {
                         exit: None,
@@ -547,27 +539,20 @@ pub struct Inputs<'a> {
     /// How the reading of the query records ended (`Inputs::query_end`); `None`: at the end of
     /// the input.
     pub(crate) query_end: Option<&'a QueryEnd>,
+    /// psiblast's PHI-BLAST pattern file, its bytes (`Inputs::phi_pattern`).
+    pub(crate) phi_pattern: Option<&'a [u8]>,
 }
 
 impl<'a> Inputs<'a> {
-    /// The inputs that the call's argv does not name, which the call's start reads as the command
-    /// line's words for them where it refuses a `-logfile` that names a file the run reads
-    /// (`report::log_inputs`, line WQA D23): the database (`-db`), the query's file (`-in_pssm`,
-    /// `-in_msa`) and what the strategy makes the run read (`-import_search_strategy`, whose
-    /// import named the database the inputs show).
+    /// What the call's start reads of these inputs beyond the call's words (`Search::words`,
+    /// which name each of them as the command line does) where it refuses a `-logfile` that names
+    /// a file the run reads (`report::log_inputs`, line WQA D23): the words' options of what the
+    /// call holds in memory (`search::IN_MEMORY`), and what the strategy makes the run read (its
+    /// import's, which named the database the inputs show).
     pub(crate) fn supplied(&self) -> crate::report::log_inputs::Supplied<'a> {
-        match self.strategy {
-            Some(strategy) => crate::report::log_inputs::Supplied {
-                strategy: strategy.reads(),
-                ..Default::default()
-            },
-            None => crate::report::log_inputs::Supplied {
-                database: self
-                    .database
-                    .then_some(std::ffi::OsStr::new(self.subject_name)),
-                query_file: self.query_file.map(|file| (file.option(), file.path())),
-                strategy: None,
-            },
+        crate::report::log_inputs::Supplied {
+            in_memory: super::search::IN_MEMORY,
+            strategy: self.strategy.and_then(super::strategy::Strategy::reads),
         }
     }
 
@@ -582,6 +567,7 @@ impl<'a> Inputs<'a> {
             query_file: None,
             strategy: None,
             query_end: None,
+            phi_pattern: None,
         }
     }
 
@@ -599,6 +585,7 @@ impl<'a> Inputs<'a> {
             query_file: None,
             strategy: None,
             query_end: None,
+            phi_pattern: None,
         }
     }
 
@@ -666,6 +653,7 @@ impl<'a> Inputs<'a> {
             query_file: None,
             strategy: Some(strategy),
             query_end: Some(strategy.query_end()),
+            phi_pattern: None,
         }
     }
 
@@ -676,6 +664,20 @@ impl<'a> Inputs<'a> {
     pub fn query_end(self, end: &'a QueryEnd) -> Self {
         Self {
             query_end: Some(end),
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1366-1411
+    /// The same inputs, searched with the PHI-BLAST pattern of the pattern file whose bytes are
+    /// `pattern`: the command line's `-phi_pattern FILE` of psiblast (round 1 a PHI-BLAST search
+    /// of the pattern's occurrences in each query, `HspRecord::occurrence`). The search reads the
+    /// bytes as the command line reads the file, with its messages and errors; the argv takes
+    /// the options that NCBI's parser checks against `-phi_pattern` as the command line does.
+    /// Only psiblast searches a pattern.
+    pub fn phi_pattern(self, pattern: &'a [u8]) -> Self {
+        Self {
+            phi_pattern: Some(pattern),
             ..self
         }
     }
@@ -712,3 +714,7 @@ impl<'a> Inputs<'a> {
 #[cfg(test)]
 #[path = "input_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reader_end_tests.rs"]
+mod reader_end_tests;

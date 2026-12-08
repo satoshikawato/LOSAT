@@ -11,9 +11,10 @@ use std::io::Write;
 
 use super::dir_entry;
 use super::time::LocalTime;
-use crate::seqdb::alias::path_base_name;
+use crate::report::run_files::OpenFiles;
+use crate::seqdb::alias::{path_base_name, WrittenAlias};
 use crate::seqdb::oid_mask;
-use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
+use crate::seqdb::{DbReadPaths, DbUse, SearchPath, SeqDb, SeqDbError, SeqType};
 use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
 
 /// The key of the list that an alias file names (`EAliasFileFilterType`): its text is also the
@@ -101,41 +102,28 @@ fn ncbi_error(error: &SeqDbError) -> bool {
 
 /// `NSEQ` and `LENGTH` of the database `name` as NCBI's reader opens it (`CSeqDB` of the name
 /// and type: `GetTotals` of `eFilteredAll`, `GetNumSeqs` and `GetTotalLength`). `Ok(None)` is
-/// NCBI's failure to open it.
+/// NCBI's failure to open it. The lines of the open go to `cerr` ([`SeqDb::open_in_cerr`]).
 fn totals(
     name: &[u8],
     seqtype: SeqType,
     path: &SearchPath,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<Option<(i32, u64)>, AliasError> {
-    match SeqDb::open_in(name, seqtype, path) {
+    match SeqDb::open_in_cerr(name, seqtype, path, cerr) {
         Ok(db) => Ok(Some((db.ncbi_num_seqs(), db.total_length()))),
         Err(error) if ncbi_error(&error) => Ok(None),
         Err(error) => Err(AliasError::Reader(error)),
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:358-414
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:284-328
-// The file is written before the reader opens it by `file_name` (a name with a space is several
-// databases to the reader, which then fails), and it is removed when that fails or finds no
-// sequence. `CDirEntry::Remove` reports nothing.
-/// `CWriteDB_CreateAliasFile` of the databases `databases`: the alias file `<file_name>.pal` (or
-/// `.nal`) with `title` (none when empty), the names quoted, the list `list_file` under the key of
-/// `filter` (none when empty), then its counts; `Ok` is the log line (`LOG_POST`). The reader
-/// opens the new file on the search path `path`. The names, the list and the title are their
-/// bytes (NCBI's `std::string`).
-pub(crate) fn create_alias_file(
-    file_name: &[u8],
-    databases: &[&[u8]],
-    seqtype: SeqType,
-    list_file: &[u8],
-    title: &[u8],
-    filter: FilterType,
-    path: &SearchPath,
-) -> Result<Vec<u8>, AliasError> {
-    let now = LocalTime::now().ok_or(AliasError::Clock)?;
-    let fname = path_from_bytes([file_name, alias_extension(seqtype).as_bytes()].concat());
-    let mut text = header(&now).into_bytes();
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:378-393
+// Each name of `DBLIST` is in double quotes and followed by a space: the reader splits the value
+// as it splits a database name (`SeqDB_SplitQuoted`), so a name with a space stays one name.
+/// The lines of the alias file of `databases` after its header ([`create_alias_file`]): `title`
+/// (none when empty), the names quoted, and the list `list_file` under the key of `filter` (none
+/// when empty).
+fn alias_body(databases: &[&[u8]], title: &[u8], list_file: &[u8], filter: FilterType) -> Vec<u8> {
+    let mut text = Vec::new();
     if !title.is_empty() {
         text.extend_from_slice(&[b"TITLE ".as_slice(), title, b"\n"].concat());
     }
@@ -147,8 +135,69 @@ pub(crate) fn create_alias_file(
     if !list_file.is_empty() {
         text.extend_from_slice(&[filter.key().as_bytes(), b" ", list_file, b"\n"].concat());
     }
-    let _ = std::fs::write(&fname, text);
-    let counts = totals(file_name, seqtype, path).inspect_err(|_| {
+    text
+}
+
+/// The alias file `<file_name>.pal` (or `.nal`) of `seqtype`, as its bytes.
+fn alias_file_name(file_name: &[u8], seqtype: SeqType) -> Vec<u8> {
+    [file_name, alias_extension(seqtype).as_bytes()].concat()
+}
+
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// of the run's reading of the new alias file before the run writes it. The header is left out:
+// its lines are comments, which the reader skips.
+/// The files that [`create_alias_file`] of `databases` with the list `list_file` under the key
+/// of `filter` and `title` reads for a run of `db_use` when it opens the alias file `file_name`
+/// that it has written ([`SeqDb::read_paths_written`]): the reader on the search path `path`
+/// finds the new file, and its databases from its folder, as it finds them once the file is
+/// there. `databases` is `None` where they are not known (a list that the run reads once): the
+/// files are then those of the new file and of its list, without its databases.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_paths(
+    file_name: &[u8],
+    databases: Option<&[&[u8]]>,
+    seqtype: SeqType,
+    list_file: &[u8],
+    filter: FilterType,
+    title: &[u8],
+    path: &SearchPath,
+    db_use: DbUse,
+) -> DbReadPaths {
+    let body = alias_body(databases.unwrap_or_default(), title, list_file, filter);
+    let alias = alias_file_name(file_name, seqtype);
+    let written = WrittenAlias::new(&alias, &body, databases.is_none(), path);
+    SeqDb::read_paths_written(file_name, seqtype, path, db_use, written.as_ref())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:358-414
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:284-328
+// The file is written before the reader opens it by `file_name` (a name with a space is several
+// databases to the reader, which then fails), and it is removed when that fails or finds no
+// sequence. `CDirEntry::Remove` reports nothing.
+/// `CWriteDB_CreateAliasFile` of the databases `databases`: the alias file `<file_name>.pal` (or
+/// `.nal`) with `title` (none when empty), the names quoted, the list `list_file` under the key of
+/// `filter` (none when empty), then its counts; `Ok` is the log line (`LOG_POST`). The reader
+/// opens the new file on the search path `path`; the lines its open writes go to `cerr`, also
+/// before an error. The names, the list and the title are their bytes (NCBI's `std::string`).
+/// A write of the file that fails (NCBI's `ofstream` drops it) is noted in the run's files
+/// `files` (`OpenFiles::note_write`), whose end reports it.
+pub(crate) fn create_alias_file(
+    file_name: &[u8],
+    databases: &[&[u8]],
+    seqtype: SeqType,
+    list_file: &[u8],
+    title: &[u8],
+    filter: FilterType,
+    path: &SearchPath,
+    cerr: &mut Vec<Vec<u8>>,
+    files: &OpenFiles,
+) -> Result<Vec<u8>, AliasError> {
+    let now = LocalTime::now().ok_or(AliasError::Clock)?;
+    let fname = path_from_bytes(alias_file_name(file_name, seqtype));
+    let mut text = header(&now).into_bytes();
+    text.extend_from_slice(&alias_body(databases, title, list_file, filter));
+    let _ = files.note_write(std::fs::write(&fname, text));
+    let counts = totals(file_name, seqtype, path, cerr).inspect_err(|_| {
         dir_entry::remove(&fname);
     })?;
     let Some((num_seqs, length)) = counts else {
@@ -163,9 +212,11 @@ pub(crate) fn create_alias_file(
             format!("No seqs in {} were found in BLAST database", filter.key()).into_bytes(),
         ));
     }
-    if let Ok(mut file) = OpenOptions::new().append(true).open(&fname) {
-        let _ = write!(file, "NSEQ {num_seqs}\nLENGTH {length}\n");
-    }
+    let appended = OpenOptions::new()
+        .append(true)
+        .open(&fname)
+        .and_then(|mut file| write!(file, "NSEQ {num_seqs}\nLENGTH {length}\n"));
+    let _ = files.note_write(appended);
     Ok([
         b"Created ".as_slice(),
         molecule(seqtype).as_bytes(),
@@ -190,37 +241,33 @@ fn num_digits(n: usize) -> usize {
 // when they do not open; the log names that joined text.
 /// `CWriteDB_CreateAliasFile` of `num_volumes` volumes `<file_name>.NN`: each must be found on
 /// the search path `path` (NCBI's error names the first that is not), then the alias file
-/// `<file_name>.pal` (or `.nal`) of their names, its title and counts; `Ok` is the log line.
+/// `<file_name>.pal` (or `.nal`) of their names, its title and counts; `Ok` is the log line. The
+/// lines of the counts' open go to `cerr`. A failed write of the file is noted in `files`
+/// (`create_alias_file`).
 pub(crate) fn create_volumes_alias_file(
     file_name: &[u8],
     num_volumes: u32,
     seqtype: SeqType,
     title: &[u8],
     path: &SearchPath,
+    cerr: &mut Vec<Vec<u8>>,
+    files: &OpenFiles,
 ) -> Result<Vec<u8>, AliasError> {
-    let width = num_digits(num_volumes as usize);
-    // NCBI makes the `num_volumes` empty names first (out of memory for a count of about 2^31);
-    // LOSAT gives the result NCBI gives with the memory for them, without holding them.
-    let mut volume_names = Vec::new();
-    let mut concatenated = Vec::new();
-    for i in 0..num_volumes {
-        let vol_name = [file_name, format!(".{i:0width$}").as_bytes()].concat();
-        if path.resolve_db(&vol_name, seqtype).is_none() {
-            return Err(AliasError::SeqDb(
-                [
-                    b"Failed to find ".as_slice(),
-                    molecule(seqtype).as_bytes(),
-                    &vol_name,
-                    b" BLAST database",
-                ]
-                .concat(),
-            ));
-        }
-        concatenated.extend_from_slice(&vol_name);
-        concatenated.push(b' ');
-        volume_names.push(vol_name);
+    let (volume_names, all_found) = found_volumes(file_name, num_volumes, seqtype, path, None);
+    if !all_found {
+        let vol_name = volume_names.last().map(Vec::as_slice).unwrap_or_default();
+        return Err(AliasError::SeqDb(
+            [
+                b"Failed to find ".as_slice(),
+                molecule(seqtype).as_bytes(),
+                vol_name,
+                b" BLAST database",
+            ]
+            .concat(),
+        ));
     }
-    let (num_seqs, length) = totals(&concatenated, seqtype, path)?.unwrap_or((0, 0));
+    let concatenated = joined_volumes(&volume_names);
+    let (num_seqs, length) = totals(&concatenated, seqtype, path, cerr)?.unwrap_or((0, 0));
     let now = LocalTime::now().ok_or(AliasError::Clock)?;
     let mut text = header(&now).into_bytes();
     if !title.is_empty() {
@@ -235,7 +282,7 @@ pub(crate) fn create_volumes_alias_file(
     text.push(b'\n');
     text.extend_from_slice(format!("NSEQ {num_seqs}\nLENGTH {length}\n").as_bytes());
     let fname = path_from_bytes([file_name, alias_extension(seqtype).as_bytes()].concat());
-    let _ = std::fs::write(fname, text);
+    let _ = files.note_write(std::fs::write(fname, text));
     Ok([
         b"Created ".as_slice(),
         molecule(seqtype).as_bytes(),
@@ -246,6 +293,70 @@ pub(crate) fn create_volumes_alias_file(
     .concat())
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:432-450
+// NCBI makes the `num_volumes` empty names first (out of memory for a count of about 2^31);
+// LOSAT gives the result NCBI gives with the memory for them, holding the names found.
+/// The volumes `<file_name>.NN` of `num_volumes` ([`create_volumes_alias_file`]) up to the first
+/// that the search path `path` does not find (the last name then), and whether all are found;
+/// each path that the lookups check goes into `record`.
+fn found_volumes(
+    file_name: &[u8],
+    num_volumes: u32,
+    seqtype: SeqType,
+    path: &SearchPath,
+    mut record: Option<&mut Vec<Vec<u8>>>,
+) -> (Vec<Vec<u8>>, bool) {
+    let width = num_digits(num_volumes as usize);
+    let mut volume_names = Vec::new();
+    for i in 0..num_volumes {
+        let vol_name = [file_name, format!(".{i:0width$}").as_bytes()].concat();
+        let found = match record.as_deref_mut() {
+            Some(record) => path.resolve_db_recording(&vol_name, seqtype, record),
+            None => path.resolve_db(&vol_name, seqtype),
+        }
+        .is_some();
+        volume_names.push(vol_name);
+        if !found {
+            return (volume_names, false);
+        }
+    }
+    (volume_names, true)
+}
+
+/// The names of `volume_names` joined, each followed by a space: the name that
+/// [`create_volumes_alias_file`] opens for the counts.
+fn joined_volumes(volume_names: &[Vec<u8>]) -> Vec<u8> {
+    let mut concatenated = Vec::new();
+    for name in volume_names {
+        concatenated.extend_from_slice(name);
+        concatenated.push(b' ');
+    }
+    concatenated
+}
+
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// that [`create_volumes_alias_file`] reads: the lookups of its volumes up to the first that is
+// not found, then, when all are found, their reading as one database (it then writes the alias
+// file, which it does not read).
+/// The files that [`create_volumes_alias_file`] of `num_volumes` volumes of `file_name` reads for
+/// a run of `db_use` on the search path `path`.
+pub(crate) fn volumes_read_paths(
+    file_name: &[u8],
+    num_volumes: u32,
+    seqtype: SeqType,
+    path: &SearchPath,
+    db_use: DbUse,
+) -> Vec<Vec<u8>> {
+    let mut files = Vec::new();
+    let (volume_names, all_found) =
+        found_volumes(file_name, num_volumes, seqtype, path, Some(&mut files));
+    if all_found {
+        let joined = joined_volumes(&volume_names);
+        files.append(&mut SeqDb::read_paths(&joined, seqtype, path, db_use).files);
+    }
+    files
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:548-624
 // NCBI's errors are `CSeqDBException`s: the input that does not open (any exception), the volume
 // without its mask file (after `TITLE` is written, and the earlier volumes' files). The open of the
@@ -254,7 +365,9 @@ pub(crate) fn create_volumes_alias_file(
 /// `CWriteDB_CreateOidMaskDB`: the alias file `<output_db>.pal` (or `.nal`) of the volumes of
 /// `input_db` with the OID masks of `mask` (`OID_MASK_TYPE`; with its exclude-model bit, each
 /// volume's mask file under `OIDLIST`), one alias file `<output_db>.NN.pal` for each volume when
-/// there are several, then the counts of the new database.
+/// there are several, then the counts of the new database. The lines of both opens go to `cerr`.
+/// A file that is not made or written (NCBI's `ofstream` drops the failure) is noted in `files`
+/// (`create_alias_file`).
 pub(crate) fn create_oid_mask_db(
     input_db: &[u8],
     output_db: &[u8],
@@ -262,8 +375,10 @@ pub(crate) fn create_oid_mask_db(
     mask: i32,
     title: &[u8],
     path: &SearchPath,
+    cerr: &mut Vec<Vec<u8>>,
+    files: &OpenFiles,
 ) -> Result<(), AliasError> {
-    match SeqDb::open_in(input_db, seqtype, path) {
+    match SeqDb::open_in_cerr(input_db, seqtype, path, cerr) {
         Ok(_) => {}
         Err(error) if ncbi_error(&error) => {
             return Err(AliasError::SeqDb(b"Invalid input db".to_vec()))
@@ -277,53 +392,25 @@ pub(crate) fn create_oid_mask_db(
             [b"no vol found for ".as_slice(), input_db].concat(),
         ));
     }
-    let ext = alias_extension(seqtype);
-    let width = num_digits(vols.len());
-    let mut ofs = File::create(path_from_bytes([output_db, ext.as_bytes()].concat())).ok();
+    let masks = oid_mask_files(&vols, output_db, seqtype, mask, title);
+    let create = |name: &[u8]| files.note_write(File::create(path_from_bytes(name))).ok();
     let write = |file: &mut Option<File>, text: &[u8]| {
         if let Some(file) = file {
-            let _ = file.write_all(text);
+            let _ = files.note_write(file.write_all(text));
         }
     };
-    write(&mut ofs, &[b"TITLE ".as_slice(), title, b"\n"].concat());
-    for (i, vol) in vols.iter().enumerate() {
-        let mut lines = [b"DBLIST ".as_slice(), path_base_name(vol), b"\nOIDLIST "].concat();
-        // NCBI tests the exclude-model bit of the mask as an `int`: a negative value has the bit.
-        if (mask as u64) & oid_mask::EXCLUDE_MODEL != 0 {
-            let full_path = [
-                vol.as_slice(),
-                b".",
-                oid_mask::exclude_model_extension(seqtype == SeqType::Protein).as_bytes(),
-            ]
-            .concat();
-            // `CFile::Exists`: a regular file, also through a link.
-            if !path_of_bytes(&full_path).is_file() {
-                return Err(AliasError::SeqDb(
-                    [b"Exclude oid mask file not found for ".as_slice(), vol].concat(),
-                ));
-            }
-            lines.extend_from_slice(dir_entry_name(&full_path));
-        }
-        lines.extend_from_slice(format!("\nOID_MASK_TYPE {mask}\n").as_bytes());
-        if vols.len() > 1 {
-            let name = [output_db, format!(".{i:0width$}{ext}").as_bytes()].concat();
-            let mut ovs = File::create(path_from_bytes(name)).ok();
-            write(&mut ovs, &lines);
-        } else {
-            write(&mut ofs, &lines);
-        }
+    let mut ofs = create(&alias_file_name(output_db, seqtype));
+    write(&mut ofs, &masks.main);
+    for (name, lines) in &masks.volumes {
+        let mut ovs = create(name);
+        write(&mut ovs, lines);
     }
-    if vols.len() > 1 {
-        let mut dblist = b"DBLIST".to_vec();
-        for i in 0..vols.len() {
-            dblist.push(b' ');
-            dblist.extend_from_slice(output_db);
-            dblist.extend_from_slice(format!(".{i:0width$}").as_bytes());
-        }
-        dblist.push(b'\n');
-        write(&mut ofs, &dblist);
+    if let Some(vol) = masks.missing_mask {
+        return Err(AliasError::SeqDb(
+            [b"Exclude oid mask file not found for ".as_slice(), &vol].concat(),
+        ));
     }
-    let db = SeqDb::open_in(output_db, seqtype, path).map_err(AliasError::Reader)?;
+    let db = SeqDb::open_in_cerr(output_db, seqtype, path, cerr).map_err(AliasError::Reader)?;
     write(
         &mut ofs,
         format!(
@@ -334,6 +421,123 @@ pub(crate) fn create_oid_mask_db(
         .as_bytes(),
     );
     Ok(())
+}
+
+/// What [`create_oid_mask_db`] writes before it opens the new database ([`oid_mask_files`]).
+struct OidMaskFiles {
+    /// The lines of the alias file `<output_db>.pal` (or `.nal`) before its counts.
+    main: Vec<u8>,
+    /// The alias file `<output_db>.NN.pal` of each volume and its lines, when there are several.
+    volumes: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The exclude-model mask files that the run checks, in order.
+    masks: Vec<Vec<u8>>,
+    /// The volume whose mask file is not there: the run stops after it has written the files
+    /// of the volumes before it (and the main file's title).
+    missing_mask: Option<Vec<u8>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:570-616
+// The main file gets `TITLE`, then the lines of the one volume, or, after the files of the
+// volumes, a `DBLIST` of `<output_db>.NN`. A volume's lines are written once its mask file is
+// found.
+/// The files of [`create_oid_mask_db`] of the volumes `vols` of the input database, for the run
+/// that writes them and for the `-logfile` check that reads them before they are there
+/// ([`oid_mask_read_paths`]).
+fn oid_mask_files(
+    vols: &[Vec<u8>],
+    output_db: &[u8],
+    seqtype: SeqType,
+    mask: i32,
+    title: &[u8],
+) -> OidMaskFiles {
+    let ext = alias_extension(seqtype);
+    let width = num_digits(vols.len());
+    let mut files = OidMaskFiles {
+        main: [b"TITLE ".as_slice(), title, b"\n"].concat(),
+        volumes: Vec::new(),
+        masks: Vec::new(),
+        missing_mask: None,
+    };
+    for (i, vol) in vols.iter().enumerate() {
+        let mut lines = [b"DBLIST ".as_slice(), path_base_name(vol), b"\nOIDLIST "].concat();
+        // NCBI tests the exclude-model bit of the mask as an `int`: a negative value has the bit.
+        if (mask as u64) & oid_mask::EXCLUDE_MODEL != 0 {
+            let full_path = [
+                vol.as_slice(),
+                b".",
+                oid_mask::exclude_model_extension(seqtype == SeqType::Protein).as_bytes(),
+            ]
+            .concat();
+            files.masks.push(full_path.clone());
+            // `CFile::Exists`: a regular file, also through a link.
+            if !path_of_bytes(&full_path).is_file() {
+                files.missing_mask = Some(vol.clone());
+                return files;
+            }
+            lines.extend_from_slice(dir_entry_name(&full_path));
+        }
+        lines.extend_from_slice(format!("\nOID_MASK_TYPE {mask}\n").as_bytes());
+        if vols.len() > 1 {
+            let name = [output_db, format!(".{i:0width$}{ext}").as_bytes()].concat();
+            files.volumes.push((name, lines));
+        } else {
+            files.main.extend_from_slice(&lines);
+        }
+    }
+    if vols.len() > 1 {
+        let mut dblist = b"DBLIST".to_vec();
+        for i in 0..vols.len() {
+            dblist.push(b' ');
+            dblist.extend_from_slice(output_db);
+            dblist.extend_from_slice(format!(".{i:0width$}").as_bytes());
+        }
+        dblist.push(b'\n');
+        files.main.extend_from_slice(&dblist);
+    }
+    files
+}
+
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// that [`create_oid_mask_db`] reads: those of the input database, the mask files it checks, and
+// the reading of the new database, whose alias files it has written then
+// ([`WrittenAlias::of_files`]).
+/// The files that [`create_oid_mask_db`] of `input_db`, `output_db`, `mask` and `title` reads
+/// for a run of `db_use` on the search path `path`.
+pub(crate) fn oid_mask_read_paths(
+    input_db: &[u8],
+    output_db: &[u8],
+    seqtype: SeqType,
+    mask: i32,
+    title: &[u8],
+    path: &SearchPath,
+    db_use: DbUse,
+) -> Vec<Vec<u8>> {
+    let input = SeqDb::read_paths(input_db, seqtype, path, db_use);
+    let mut read = input.files;
+    if input.error.is_some() {
+        return read;
+    }
+    let vols = match SeqDb::volume_and_alias_paths(input_db, seqtype, path) {
+        Ok((vols, _)) if !vols.is_empty() => vols,
+        _ => return read,
+    };
+    let files = oid_mask_files(&vols, output_db, seqtype, mask, title);
+    read.extend(files.masks.iter().cloned());
+    if files.missing_mask.is_some() {
+        return read;
+    }
+    let main_name = alias_file_name(output_db, seqtype);
+    let mut written = vec![(main_name.as_slice(), files.main.as_slice())];
+    written.extend(
+        files
+            .volumes
+            .iter()
+            .map(|(name, lines)| (name.as_slice(), lines.as_slice())),
+    );
+    let written = WrittenAlias::of_files(&written, path);
+    let opened = SeqDb::read_paths_written(output_db, seqtype, path, db_use, written.as_ref());
+    read.extend(opened.files);
+    read
 }
 
 #[cfg(test)]

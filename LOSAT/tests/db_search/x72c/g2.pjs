@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "g2",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "g2.faa",
+  "number-of-letters": 664,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T03:07:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50148,
+  "bytes-to-cache": 763,
+  "files": [
+    "g2.pdb",
+    "g2.phr",
+    "g2.pin",
+    "g2.pog",
+    "g2.pos",
+    "g2.pot",
+    "g2.psq",
+    "g2.ptf",
+    "g2.pto"
+  ]
+}

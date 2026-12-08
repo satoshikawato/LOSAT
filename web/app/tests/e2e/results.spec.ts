@@ -1145,6 +1145,40 @@ test('outfmt 6 and 7 that could not be written: the notice says so, not that the
   await expect(page.getByTestId('run-diagnostics')).toContainText('subject record 1 (Subject_9) has a title whose non-UTF-8 bytes');
 });
 
+// outfmt 0 that fails alone in the run's one search: BLASTP of a subject titled `, ,`, where NCBI BLAST+ 2.17.0 crashes in
+// outfmt 0 (`x_CleanAndCompress` reads past the title's end) and LOSAT refuses that format, while the CLI writes the argv's
+// -outfmt 6 (web/adapter/src/run.rs, a_blastp_title_of_punctuation_fails_stream_0_alone_where_the_argv_asks_for_another_format).
+// The engine reports the outputs that failed (ABI v2 §5, stream 9): the notices say that outfmt 0 could not be written and
+// that outfmt 6 and 7 hold the HSPs (parse-deflines.spec.ts showed them on a record that is both a query and a subject and
+// has masks until line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
+test('outfmt 0 that could not be written: the notices say so, and that outfmt 6 and 7 hold the HSPs', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
+  const protein =
+    'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
+  await program(page, 'blastp');
+  await paste(page, 'query', `>q1 one\n${protein}\n`);
+  await paste(page, 'subject', `>, ,\n${protein}\n`);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-outfmt 6');
+  await run(page, 1);
+  await openRun(page, 1);
+  const notice = page.locator('[data-testid="results-notice"][data-kind="outfmt0-failed"]');
+  await expect(notice).toHaveText(
+    "outfmt 0 could not be written (its error is under Warnings in Run details), so no alignment is linked to this query's 1 subject. outfmt 6 and 7 hold the HSPs.",
+  );
+  await page.getByTestId('results-view-hits').click();
+  await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveText(
+    'No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is under Warnings in Run details. The outfmt 6 row below and outfmt 7 hold the HSP.',
+  );
+  await showOutput(page, 1, 0, false);
+  await expect(page.getByTestId('outputs-not-written')).toHaveText('outfmt 0 could not be written: its error is under Warnings in Run details.');
+  await showOutput(page, 1, 6, false);
+  await expect(page.getByTestId('outputs-not-written')).toHaveCount(0);
+  expect(await text(page.getByTestId('result-output'))).toContain('q1\t,\t100.000\t300\t');
+  await show(page, 'details');
+  await expect(page.getByTestId('run-diagnostics')).toContainText('subject record 1 has a title of punctuation');
+});
+
 test("BLASTN: an HSP of one letter has no orientation in its record; the note points to outfmt 0's Strand= line", async ({ page }) => {
   // The example of docs/evidence/losat_web_e2c/AUTHORITY.md §P: a one-letter HSP on the minus
   // strand. The FakeEngine writes a one-letter BLASTN HSP for its third query.
@@ -2411,32 +2445,62 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
   for (const format of [0, 6, 0] as const) {
     await page.getByTestId(`format-${format}`).click();
     await expect(output).toHaveAttribute('data-shown', `1:${format}`);
-    const view = await output.evaluate(async (element) => {
+    const view = await output.evaluate(async (element, format) => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // The page marks the blocks that a selection spans when it hears that the selection changed: the
+      // browser queues that event as a task, and WebKit can let more than two frames go by before it runs
+      // it (CI, 2026-12-07: the marks of the last change not yet there). A change waits for the event,
+      // which the page's own listener hears in the same dispatch, then for the frames. Each change here
+      // leaves a selection unlike the one before, so the event comes; one that does not ends the test
+      // with what changed, not with the test's timeout.
+      const change = async (what: string, changeSelection: () => void) => {
+        let timer = 0;
+        const heard = new Promise((resolve, reject) => {
+          document.addEventListener('selectionchange', resolve, { once: true });
+          timer = window.setTimeout(() => reject(new Error(`no selectionchange within 10 s of ${what}`)), 10_000);
+        });
+        changeSelection();
+        await heard.finally(() => window.clearTimeout(timer));
+        await frame();
+      };
       await frame();
       const blocks = [...element.children];
       const text = element.textContent ?? '';
       const { skippedBlocks } = window as unknown as { skippedBlocks: WeakMap<EventTarget, boolean> };
       const skipped = (block: Element) => skippedBlocks.get(block) === true;
+      // The browser tells a block whether it skips its contents in an event that it queues after a
+      // rendering update, as it queues `selectionchange`, so it too can come frames later. A block's
+      // state is read once its first event has come; one that does not come ends the test with the
+      // block's name.
+      const toldSkipped = async (block: Element, what: string) => {
+        if (!skippedBlocks.has(block)) {
+          let timer = 0;
+          await new Promise((resolve, reject) => {
+            block.addEventListener('contentvisibilityautostatechange', resolve, { once: true });
+            timer = window.setTimeout(() => reject(new Error(`no contentvisibilityautostatechange within 10 s for ${what}`)), 10_000);
+          }).finally(() => window.clearTimeout(timer));
+        }
+        return skipped(block);
+      };
       const marked = () => element.querySelectorAll('.output-chunk-selected').length;
       const style = getComputedStyle(element);
       const lineHeight = blocks[0]!.getBoundingClientRect().height / (blocks[0]!.textContent!.split('\n').length - 1);
       const selection = document.getSelection()!;
       const lastLine = text.trimEnd().split('\n').at(-1)!;
-      const lastSkipped = blocks.length > 2 ? skipped(blocks.at(-1)!) : null;
+      // Checked for outfmt 0, whose last block is far below the view (the blocks are new with each format).
+      const lastSkipped = format === 0 && blocks.length > 2 ? await toldSkipped(blocks.at(-1)!, 'the last block of outfmt 0') : null;
       // Two lines over the boundary of the first two blocks: those two are laid out, the last not.
       const range = document.createRange();
       range.setStart(blocks[0]!.firstChild!, blocks[0]!.textContent!.length - 2);
       range.setEnd(blocks[1]!.firstChild!, 2);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      await frame();
+      await change('the range over the boundary', () => {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
       const overBoundary = { marked: marked(), lastSkipped: blocks.length > 2 ? skipped(blocks.at(-1)!) : null };
-      selection.selectAllChildren(element);
-      await frame();
+      await change('selecting all the output', () => selection.selectAllChildren(element));
       const all = { marked: marked(), chars: selection.toString().trimEnd().length };
-      selection.removeAllRanges();
-      await frame();
+      await change('removing that selection', () => selection.removeAllRanges());
       const found = (window as unknown as { find(text: string): boolean }).find(lastLine);
       selection.removeAllRanges();
       await frame();
@@ -2452,7 +2516,7 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
         found,
         markedAfter: marked(),
       };
-    });
+    }, format);
     expect(view.blocks).toBeGreaterThan(1);
     if (format === 0) {
       expect(view.lastSkipped).toBe(true);
@@ -2468,12 +2532,15 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
   await output.click();
   if (browserName === 'webkit') await page.evaluate(() => document.execCommand('selectAll'));
   else await page.keyboard.press('ControlOrMeta+a');
-  const selected = await output.evaluate(async (element) => {
+  // Every block is marked when the page hears of the selection, which can be frames later (above); the
+  // selection's text is read two frames after that, as above.
+  await expect(output.locator('.output-chunk-selected')).toHaveCount(await output.locator('.output-chunk').count());
+  const hasLast = await output.evaluate(async (element) => {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const last = (element.textContent ?? '').trimEnd().split('\n').at(-1)!;
-    return { marked: element.querySelectorAll('.output-chunk-selected').length, blocks: element.children.length, hasLast: document.getSelection()!.toString().includes(last) };
+    return document.getSelection()!.toString().includes(last);
   });
-  expect(selected).toEqual({ marked: selected.blocks, blocks: selected.blocks, hasLast: true });
+  expect(hasLast).toBe(true);
 });
 
 // The browser can remove the stored results under an open tab (clearing the site's data, or some of the files). The

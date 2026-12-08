@@ -1,0 +1,11 @@
+Error: (803.7) [psiblast] Auth-list.names.std.E.name.str
+Bad char [0x1] in string at byte 13
+
+Error: (802.5) [psiblast] CObjectOStream: error at byte 2023: stack is empty: cannot close output stream
+Error: (CIOException::eFlush) [psiblast] COStreamBuffer::Flush: failed
+Error: (CSerialException::eIoError) [psiblast] byte 2023: cannot close output stream
+Error: (802.4) [psiblast] Cannot close serializing output stream (CSerialException::eIoError) byte 2023: cannot close output stream
+Error: (802.5) [psiblast] CObjectOStream: error at byte 2023: stack is empty: cannot close output stream
+Error: (CIOException::eFlush) [psiblast] COStreamBuffer::Flush: failed
+Error: (CSerialException::eIoError) [psiblast] byte 2023: cannot close output stream
+Error: (802.4) [psiblast] Cannot close serializing output stream (CSerialException::eIoError) byte 2023: cannot close output stream

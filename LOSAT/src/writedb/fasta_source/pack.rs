@@ -583,9 +583,9 @@ pub(crate) fn iupacna_to_ncbi4na(src: &[u8]) -> Vec<u8> {
     dst
 }
 
-/// The number of letters that [`Ncbi4naBuilder::push_letters`] converts at a time
-/// ([`ncbi4na_block`], LOSAT's speed).
-const LETTER_BLOCK: usize = 64;
+/// The number of letters that [`Ncbi4naBuilder::push_letters`] and
+/// `algorithm::blastx::held_record` convert at a time ([`pack_common_block`], LOSAT's speed).
+pub(crate) const LETTER_BLOCK: usize = 64;
 
 /// The NCBI4na code of `A`, `C`, `G`, `T`, `U` and `N` in either case (1, 2, 4, 8, 8, 15, their
 /// rows of `NCBI4NA_CODES`); 0 for every other byte. No table and no branch, so that a loop over
@@ -618,30 +618,46 @@ pub(crate) fn pair_byte(two: [u8; 2]) -> u8 {
     ((pair << 4) | (pair >> 8)) as u8
 }
 
+/// Packs [`LETTER_BLOCK`] letters into `bytes` as two 4-bit codes per byte ([`pair_byte`]) when
+/// `code_of` gives a non-zero code for every letter of `block`, returning `true`; otherwise leaves
+/// `bytes` untouched and returns `false` so the caller can fall back to its per-byte table.
+///
+/// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:313-339
+#[inline(always)]
+pub(crate) fn pack_common_block(
+    block: &[u8; LETTER_BLOCK],
+    bytes: &mut [u8; LETTER_BLOCK / 2],
+    code_of: impl Fn(u8) -> u8,
+) -> bool {
+    let mut codes = [0u8; LETTER_BLOCK];
+    for (code, &letter) in codes.iter_mut().zip(block) {
+        *code = code_of(letter);
+    }
+    // A fold of bytes, not of `bool`s: rustc 1.92 vectorizes only the former (`byte_search`).
+    if codes
+        .iter()
+        .fold(0u8, |any, &code| any | u8::from(code == 0))
+        != 0
+    {
+        return false;
+    }
+    for (byte, &two) in bytes.iter_mut().zip(codes.as_chunks::<2>().0) {
+        *byte = pair_byte(two);
+    }
+    true
+}
+
 /// The NCBI4na bytes of [`LETTER_BLOCK`] residue letters (`x_ConvertIupacnaTo4na`'s loop): the
 /// codes of a block whose letters are all `A`, `C`, `G`, `T`, `U` or `N` by comparisons
-/// ([`common_letter_code`]) and then two to a byte ([`pair_byte`]), without a table and without a
-/// branch a letter; a block with another letter takes the table for each pair, as
+/// ([`common_letter_code`]) and then two to a byte ([`pack_common_block`]), without a table and
+/// without a branch a letter; a block with another letter takes the table for each pair, as
 /// [`iupacna_to_ncbi4na`] does.
 ///
 /// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:313-339
 #[inline(always)]
 fn ncbi4na_block(block: &[u8; LETTER_BLOCK]) -> [u8; LETTER_BLOCK / 2] {
-    let mut codes = [0u8; LETTER_BLOCK];
-    for (code, &letter) in codes.iter_mut().zip(block) {
-        *code = common_letter_code(letter);
-    }
     let mut bytes = [0u8; LETTER_BLOCK / 2];
-    // A fold of bytes, not of `bool`s: rustc 1.92 vectorizes only the former (`byte_search`).
-    if codes
-        .iter()
-        .fold(0u8, |any, &code| any | u8::from(code == 0))
-        == 0
-    {
-        for (byte, &two) in bytes.iter_mut().zip(codes.as_chunks::<2>().0) {
-            *byte = pair_byte(two);
-        }
-    } else {
+    if !pack_common_block(block, &mut bytes, common_letter_code) {
         for (byte, two) in bytes.iter_mut().zip(block.as_chunks::<2>().0) {
             *byte = NCBI4NA_CODES[two[0] as usize] << 4 | NCBI4NA_CODES[two[1] as usize];
         }

@@ -53,7 +53,7 @@ use super::args::ResolvedOptions;
 use super::empty_rows::{reported_rows_range, rows_empty, SubjectLoc};
 use super::input::FastaRecord;
 use super::report::{
-    display_query_residue, has_seqalign, query_endpoints, reported, ShownSubjects,
+    display_query_residue, has_seqalign, query_endpoints, query_messages, reported, ShownSubjects,
 };
 use super::results::Hsp;
 use super::runtime::BatchResults;
@@ -73,7 +73,6 @@ use crate::report::blast_xml2::framing::side_file_open_error;
 use crate::report::blast_xml2::{
     RunSideFiles, SideFiles, Xml2Document, Xml2Kind, Xml2Run, Xml2Target, Xml2Writer,
 };
-use crate::report::query_warnings::{EMPTY_DATABASE_MESSAGE, INVALID_QUERY_MESSAGE};
 use crate::report::serial::seqalign::{
     read_num_ident, row_range_exception, seqalign_evalue, std_seg_lengths_not_accurate,
 };
@@ -236,23 +235,6 @@ pub(super) fn observe_query_stats(
             );
         }
     }
-}
-
-/// The messages of a query's result (the warnings the other formats write to standard error,
-/// `report::query_warning`): the Karlin-Altschul message of a batch NCBI did not search, and
-/// the message of a record without letters.
-fn query_messages(query: &FastaRecord, search_skipped: bool, filtered_empty: bool) -> Vec<String> {
-    let mut messages = Vec::new();
-    if search_skipped {
-        messages.push(INVALID_QUERY_MESSAGE.to_string());
-    }
-    if query.sequence.is_empty() {
-        messages.push("Sequence contains no data".to_string());
-    }
-    if filtered_empty && !search_skipped {
-        messages.push(EMPTY_DATABASE_MESSAGE.to_string());
-    }
-    messages
 }
 
 /// The names of a `Hit`, for `-subject` (`Subject_N` and the generated definition line) or a
@@ -506,8 +488,11 @@ impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
         self.report.map_or(Ok(()), |report| report.ncbi_flush())
     }
 
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
-        self.report.map_or(Ok(()), |report| report.resolve(pieces))
+    fn resolve_object(
+        &mut self,
+        object: &mut dyn crate::report::ostream::ObjectPieces,
+    ) -> std::io::Result<()> {
+        self.report.map_or(Ok(()), |report| report.resolve(object))
     }
 }
 
@@ -809,6 +794,8 @@ impl SideState {
 impl Drop for SideState {
     fn drop(&mut self) {
         if !self.discarded {
+            // The run's error is decided: a file that fails here ends the run through its report
+            // stream (`report::ostream::write_side_file`, `Core::end`), not through this error.
             let _ = self.write_held();
         }
     }
@@ -876,6 +863,18 @@ impl SideFiles for HeldSideFiles {
 
     fn write_file(&mut self, n: u32, report: &[u8]) -> Result<()> {
         self.put(n, report)
+    }
+
+    /// A report written in parts goes to the run's side files as it comes while the run does not
+    /// hold them (no copy of the report); else it is taken whole at its last part (`put`).
+    fn open_parts(&mut self, n: u32) -> Result<crate::report::blast_xml2::framing::SideFileParts> {
+        let mut state = self.state();
+        if state.holding || state.discarded {
+            return Ok(crate::report::blast_xml2::framing::SideFileParts::Whole(
+                Vec::new(),
+            ));
+        }
+        state.files.open_parts(n)
     }
 }
 
@@ -1107,16 +1106,61 @@ fn query_text(
     labelled: bool,
 ) -> Result<QueryText> {
     // RPSTBLASTN's results of several volumes keep no warning (`report::query_warning`).
-    let messages = if merged_volumes {
-        Vec::new()
-    } else {
-        query_messages(query, search_skipped, filtered_empty)
-    };
+    let messages =
+        if merged_volumes || (!search_skipped && !filtered_empty && !query.sequence.is_empty()) {
+            Vec::new()
+        } else {
+            query_messages(query, None, search_skipped, filtered_empty)
+        };
+    query_text_with_messages(program, query, &messages, has_hits, labelled)
+}
+
+/// `query_text` when the run has repeats, kept out of the default no-repeat path so the default
+/// loop does not allocate stack space for `Option<RepeatQuery>`.
+#[cold]
+#[inline(never)]
+fn query_text_with_repeats(
+    program: &str,
+    query: &FastaRecord,
+    repeats: crate::blastinput::query_batch::RepeatSlice<'_>,
+    ordinal: usize,
+    flags: (bool, bool, bool, bool, bool),
+) -> Result<QueryText> {
+    let (search_skipped, filtered_empty, has_hits, merged_volumes, labelled) = flags;
+    match repeats.get(ordinal) {
+        Some(past_first) => {
+            let messages = if merged_volumes {
+                Vec::new()
+            } else {
+                query_messages(query, Some(past_first), search_skipped, filtered_empty)
+            };
+            query_text_with_messages(program, query, &messages, has_hits, labelled)
+        }
+        None => query_text(
+            program,
+            query,
+            search_skipped,
+            filtered_empty,
+            has_hits,
+            merged_volumes,
+            labelled,
+        ),
+    }
+}
+
+#[inline(always)]
+fn query_text_with_messages(
+    program: &str,
+    query: &FastaRecord,
+    messages: &[String],
+    has_hits: bool,
+    labelled: bool,
+) -> Result<QueryText> {
     if labelled {
         return Ok(names::labelled_query_text(
             query.warning_id(),
             &query.title,
-            &messages,
+            messages,
             has_hits,
         ));
     }
@@ -1125,9 +1169,10 @@ fn query_text(
         query.internal_id.as_bytes(),
         query.warning_id(),
         query.believed(),
+        query.seq_loc_believed(),
         &query.title,
         false,
-        &messages,
+        messages,
         has_hits,
     )
     .map_err(|error| anyhow::Error::new(XmlRefusal(error.to_string())))
@@ -1190,7 +1235,7 @@ pub(super) fn prescan_queries(
     let scan = if batch_size == 0 {
         QueryScan::default()
     } else {
-        let mut stream = settings.stream_before_search(file);
+        let mut stream = settings.stream_before_search(file, false);
         let scan = scan_query_stream(
             &mut stream,
             options,
@@ -1226,7 +1271,16 @@ fn scan_query_stream<R: std::io::Read>(
         holds_back,
         checks_titles,
         query_scopes,
-        &mut |deliver| stream.read_batches(lowercase, batch_size, range, deliver, &mut |_| Ok(())),
+        &mut |deliver| {
+            stream.read_batches(
+                lowercase,
+                batch_size,
+                range,
+                deliver,
+                &mut |_| Ok(()),
+                &mut super::input_source::no_wait,
+            )
+        },
     )
 }
 
@@ -1277,10 +1331,11 @@ pub(super) fn scan_queries(
             anyhow::bail!("NCBI stops the run at this batch");
         }
         if let Some(scopes) = query_scopes.as_mut() {
+            let ordered = super::input::scope_records(batch);
             let added = scopes.add_batch_records(
-                super::input::scope_records(batch)
-                    .into_iter()
-                    .map(|(believed, length, place)| (believed, length, place.is_some())),
+                ordered
+                    .iter()
+                    .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
             );
             if let Err(error) = added {
@@ -1299,15 +1354,28 @@ pub(super) fn scan_queries(
             written += batch.len();
             return Ok(());
         }
+        let scopes = query_scopes.as_ref();
+        let repeats = crate::blastinput::query_batch::repeat_slice(scopes);
         for (index, query) in batch.iter().enumerate() {
-            let show = crate::blastinput::query_batch::QueryScopes::xml_show(
-                query_scopes.as_ref(),
-                written + index,
-            );
+            // A query read past its earlier record (`read_past`) shows that record's title
+            // (`RepeatQuery`), which the batch does not hold (an earlier batch's record, checked
+            // by its own result, or one that `-query_loc` skips). A run without scopes (`None`
+            // without `-parse_deflines`) has no label and no repeat.
+            let (show, read_past) = match scopes {
+                Some(_) => {
+                    let show = crate::blastinput::query_batch::QueryScopes::xml_show(
+                        scopes,
+                        written + index,
+                    );
+                    let read_past = show.label.is_none() && repeats.get(written + index).is_some();
+                    (show, read_past)
+                }
+                None => (crate::blastinput::query_batch::XmlShow::default(), false),
+            };
             // Check the record whose title this result actually shows: a result that joins a held
             // report shows the held report's lead, not its own record; one with a batch label
             // shows that earlier record of the batch when this result is written.
-            let check = if holds_back && show.joins_held {
+            let check = if (holds_back && show.joins_held) || read_past {
                 Ok(())
             } else {
                 let shown = show.label.map_or(query, |label| &batch[label - written]);
@@ -1439,6 +1507,7 @@ pub(super) fn xml2_writer(
         query_gencode: Some(i32::from(options.query_gencode)),
         db_gencode: None,
         program_type: options.program_type(),
+        query_dropped: false,
     };
     let delayed = params.holds_back();
     Xml2Writer::with_document(Xml2Document::with_files(kind, delayed, files), params)
@@ -1515,13 +1584,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         }
         return Ok(());
     };
-    let (db_name, db_num, db_len, db_len_overflow) = match shown {
-        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false),
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
+        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, [].as_slice()),
         ShownSubjects::Database { name, pairwise, .. } => (
             name.to_vec(),
             pairwise.num_sequences,
             pairwise.total_letters,
             pairwise.total_letters_overflow,
+            pairwise.reopen_cerr.as_slice(),
         ),
     };
     let filter = filter::filter_string(
@@ -1547,11 +1617,12 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         gap_extend: options.gap_extend,
         reward_penalty: None,
         filter: &filter,
+        pattern: None,
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         positives: Some(&positives),
-        mask_char: b'X',
     };
     // The definition line and message of every query, and the names of the subjects with hits,
     // made (and refused) before the first byte, for the written reports.
@@ -1585,6 +1656,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     // (`TrimSeqAlign` counts following Seq-aligns of matching subject ids as one, as
     // `PruneSeqalign`): RPSTBLASTN's merged lists of several volumes, cut once per query
     // (`BatchResults::shown_lists`); every list otherwise.
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
     'batches: for batch in batches {
         for qidx in 0..batch.queries.len() {
             if texts.len() == reports {
@@ -1593,20 +1665,40 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             let lists = batch.shown_lists(qidx, options);
             let query = &queries[batch.query_ordinal + qidx];
             let has_hits = lists.iter().any(|list| reported(list, options.gapped));
-            texts.push(query_text(
-                options.program().refusal,
-                query,
-                batch.search_skipped,
-                options.filtered_empty,
-                has_hits,
-                options.merged_volumes(),
-                crate::blastinput::query_batch::names_unshown_in(
-                    query_scopes,
-                    reports,
-                    document.holds_back(),
+            let labelled = crate::blastinput::query_batch::names_unshown_in(
+                query_scopes,
+                reports,
+                document.holds_back(),
+                batch.query_ordinal + qidx,
+            );
+            // A query read past its earlier record (`RepeatQuery`; the scopes number the batch's
+            // queries as `queries`), looked up only when the run has repeats.
+            let text = if repeats.is_empty() {
+                query_text(
+                    options.program().refusal,
+                    query,
+                    batch.search_skipped,
+                    options.filtered_empty,
+                    has_hits,
+                    options.merged_volumes(),
+                    labelled,
+                )?
+            } else {
+                query_text_with_repeats(
+                    options.program().refusal,
+                    query,
+                    repeats,
                     batch.query_ordinal + qidx,
-                ),
-            )?);
+                    (
+                        batch.search_skipped,
+                        options.filtered_empty,
+                        has_hits,
+                        options.merged_volumes(),
+                        labelled,
+                    ),
+                )?
+            };
+            texts.push(text);
             for list in lists.iter().filter(|list| reported(list, options.gapped)) {
                 if let std::collections::hash_map::Entry::Vacant(slot) =
                     subject_cache.entry(list.oid)
@@ -1679,48 +1771,51 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             // A record cut to `-query_loc`: `query-len` is the interval's, the coordinates and
             // frames the record's (`RemapToQueryLoc`, `report::alignment`).
             let place = query.placement();
+            let query_bioseq_len = if repeats.is_empty() {
+                place.length
+            } else {
+                query.bioseq_length_with(place.length)
+            } as i32;
             let masks = query_masks(batch, qidx, query);
+            let shown_id = queries[label].names().query_id();
             let xml_query = XmlQuery {
-                id: label_text.query_id(queries[label].internal_id.as_bytes()),
+                id: label_text.query_id(&shown_id),
                 title: &label_text.title,
                 len: i32::try_from(queries[label].sequence.len())?,
                 stats: query_stats(batch, qidx, options.gapped, &gapped_karlin),
                 message: text.message.as_deref(),
                 // Read by XML2 and JSON alone: a query without NCBI's alignment set
                 // (`BatchResults::has_alignment_set`).
-                searched: batch.has_alignment_set(options),
+                result: crate::report::blast_xml::ResultSet::of_batch(
+                    batch.has_alignment_set(options),
+                ),
                 masks: &masks,
                 joins_held: show.joins_held,
+                found: false,
             };
             // The texts of the subjects that the query's report reads one by one, written where
             // NCBI loads the subject of each `Hit` (`HitSink::position`, `ReadCursor`).
             let mut reads = crate::report::query_warnings::ReadCursor::new(std::slice::from_ref(
                 shown.query_reads(batch.query_ordinal + qidx),
             ));
-            // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): those texts
+            // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): those texts,
+            // the posts of its read of the `Hit`'s definition line (`ShownSubjects::title_decodes`)
             // and the taxonomy database's messages.
             let mut posts = crate::report::query_warnings::HitPosts::new(reads.is_some());
             let written = document.query(&run, &xml_query, &mut buf, |sink| {
-                // A copy of one record of the database that follows another is shown in its
-                // `Hit`.
+                // A subject that follows another whose `Hit` shows it (`joins_in_hit`).
                 let hits = hit_ranges(
                     lists,
                     |list| reported(list, options.gapped).then_some(list.oid),
-                    |previous, oid| match shown {
-                        ShownSubjects::Database { reported, .. } => {
-                            match (
-                                reported.parsed_subject(previous),
-                                reported.parsed_subject(oid),
-                            ) {
-                                (Some(earlier), Some(later)) => {
-                                    crate::report::db_subject::joins_as_copy(earlier, later)
-                                }
-                                _ => false,
-                            }
-                        }
-                        ShownSubjects::Fasta { .. } => false,
+                    |previous, oid| {
+                        crate::report::db_subject::rank_joins_in_hit(
+                            shown.parsed_subjects(),
+                            previous,
+                            oid,
+                        )
                     },
                 );
+                let title_decodes = shown.title_decodes();
                 for range in hits {
                     let first = lists[range.start].oid;
                     let names = subject_cache
@@ -1731,9 +1826,13 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time.
-                    posts.hit(sink.position(), &hit, first as u32, |texts| {
-                        taxdb_printer.at_names(names, texts)
-                    })?;
+                    posts.hit(
+                        sink.position(),
+                        &hit,
+                        first as u32,
+                        title_decodes,
+                        |texts| taxdb_printer.at_names(names, texts),
+                    )?;
                     sink.hit(&hit, |hsps| {
                         for list in lists[range]
                             .iter()
@@ -1799,9 +1898,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                         plus,
                                         query_from,
                                         query_to,
-                                        place.length as i32,
+                                        query_bioseq_len,
                                     ),
                                     hit_frame: 0,
+                                    framed: [true, false],
                                     qrow: &qrow,
                                     srow: &srow,
                                     ops: Some(&hsp.edit_script),
@@ -1810,6 +1910,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                     // strand, where the row runs backwards.
                                     query_first: if plus { query_from - 1 } else { query_to - 1 },
                                     query_step: if plus { 3 } else { -3 },
+                                    blastn: false,
                                     alignment_identities: identities,
                                 })?;
                             }

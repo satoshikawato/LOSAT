@@ -8,7 +8,7 @@
 // results (PSI-BLAST searches one query at a time: the records before the error keep theirs), outfmt 0 keeps its prolog
 // (-html its page's head, outfmt 15 the start of its JSON), and outfmt 5, 6 and 7 are empty. Under -parse_deflines an
 // error of an earlier batch (two records of one id) comes first, as on the command line. A query of comment lines only is a batch without a query: the
-// card says that it has no sequence, and the run ends with NCBI's `Empty CBlastQueryVector`.
+// card says that it has no sequence, and the run ends with NCBI's error (`Empty CBlastQueryVector`, `Empty sequence list` in LOSAT's words).
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,7 +38,7 @@ function letters(alphabet: string, seed: number, length: number): string {
 const DNA = letters('ACGT', 7, 300);
 const SUBJECT = `>s1 subject\n${DNA}\n`;
 const NOT_PLAUSIBLE = (line: number) =>
-  `LOSAT query error: CFastaReader: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`;
+  `LOSAT query error: FASTA input: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`;
 /**
  * The warning (review M-a, 2026-11-20; line WQA's D28, 2026-11-27): a run that reaches the error fails there; an error before
  * it (an ID repeated in an earlier batch under -parse_deflines) ends the run first.
@@ -98,18 +98,20 @@ test("a query whose reader fails on a later record runs, and the run ends with t
   expect(cli.stdout).toBe('');
 });
 
-// BLASTP reads 10000 letters a batch: ten records of 1100 fill the first. Two records named q1 in the
-// first batch end the command line there under -parse_deflines, before it reads the record of the
-// second batch whose Seq-id is a database-ordinal id (`gnl|BL_ORD_ID|1`) that the reader refuses; the
-// Web read every record before the run and failed with the second error (review of line WQA's D7, L1).
+// BLASTP reads 10000 letters a batch: ten records of 1100 fill the first. A record whose ids meet q1's
+// in part (`gi|5|lcl|q1` after `q1`) in the first batch ends the command line there under
+// -parse_deflines, before it reads the record of the second batch whose Seq-id is a database-ordinal
+// id (`gnl|BL_ORD_ID|1`) that the reader refuses; the Web read every record before the run and failed
+// with the second error (review of line WQA's D7, L1). Two records named q1 are searched as NCBI BLAST+
+// searches them (line RG-KB item 7d): they no longer end the run.
 test('under -parse_deflines an error of an earlier query batch comes before the reader\'s error of a later one', async ({ page }, testInfo) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no ids of the deflines: the engine build runs this test');
   const protein = letters('ACDEFGHIKLMNPQRSTVWY', 11, 1100);
-  const names = ['q1', 'q1', ...Array.from({ length: 9 }, (_, i) => `q${i + 3}`), 'gnl|BL_ORD_ID|1'];
+  const names = ['q1', 'gi|5|lcl|q1', ...Array.from({ length: 9 }, (_, i) => `q${i + 3}`), 'gnl|BL_ORD_ID|1'];
   const query = names.map((name) => `>${name}\n${protein}\n`).join('');
   const subject = `>s1\n${protein.slice(0, 300)}\n`;
   const message =
-    "two query records have the Seq-id lcl|q1 under -parse_deflines in one query batch, or in any with -subject or outfmt 5 (NCBI BLAST+'s scope holds both and searches the letters of the first for both); this is not supported by LOSAT's BLASTP";
+    "two query records have the Seq-id lcl|q1 under -parse_deflines in one query batch, or in any with -subject or outfmt 5 (NCBI BLAST+'s scope picks among partial or split id matches); this is not supported by LOSAT's BLASTP";
   await program(page, 'blastp');
   await paste(page, 'subject', subject);
   await paste(page, 'query', query);
@@ -302,12 +304,12 @@ test('a query of comment lines only has no sequence, and the run ends as the com
   await expect(check).toHaveAttribute('data-sequence', 'none');
   if (!BUILD_HAS_ENGINE) return;
   const status = await failedRun(page, 1);
-  await expect(status).toContainText('LOSAT engine error: Empty CBlastQueryVector');
+  await expect(status).toContainText('LOSAT engine error: Empty sequence list');
   if (NATIVE === undefined) {
     testInfo.annotations.push({ type: 'skip', description: `The CLI's error: ${NO_NATIVE_REASON}` });
     return;
   }
   const cli = nativeRun(['blastn', '-outfmt', '6'], query, SUBJECT);
   expect(cli.status).toBe(3);
-  expect(cli.stderr).toBe('LOSAT engine error: Empty CBlastQueryVector\n');
+  expect(cli.stderr).toBe('LOSAT engine error: Empty sequence list\n');
 });

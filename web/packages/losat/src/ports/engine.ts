@@ -2,12 +2,14 @@
 // (src/infra/engine-worker/gateway.ts) follows docs/web/abi_v2.md; LOSAT Web's development
 // build has a FakeEngine of its own (web/app/src/infra/fake/fake-engine.ts).
 import type { RecordKey, ShownIds } from '../domain/dataset.js';
+import { failureText } from '../domain/failure.js';
 import type { OutputFormat } from '../domain/output-format.js';
 import type { ResolvedDefault } from '../domain/parameters.js';
 import type { ProgramId } from '../domain/programs.js';
 import type { CountsFile, CountsUse } from '../domain/counts.js';
 import type { DirectoryFile, MessagePlace, PrintedKind, RegistryFile, RunFile } from '../domain/run-files.js';
 import type { ToolDescription } from '../domain/tool-description.js';
+import type { RunOutputSink } from './run-output.js';
 
 export interface ParameterDescription {
   readonly flag: string;
@@ -273,7 +275,7 @@ export class FileReadError extends Error {
 
 /** Whether an error is a FileReadError, also one rebuilt from its name after it crossed a worker. */
 export function isFileReadError(error: unknown): error is Error {
-  return error instanceof Error && error.name === 'FileReadError';
+  return failureText(error).name === 'FileReadError';
 }
 
 /**
@@ -291,7 +293,7 @@ export class UnavailableError extends Error {
 
 /** Whether an error is an UnavailableError, also one rebuilt from its name after it crossed a worker. */
 export function isUnavailable(error: unknown): error is Error {
-  return error instanceof Error && error.name === 'UnavailableError';
+  return failureText(error).name === 'UnavailableError';
 }
 
 /** Thrown (as a rejection) by `run` after `cancel` was called for that run. */
@@ -351,14 +353,14 @@ export interface EngineGateway {
   /**
    * Runs one search and sends its outputs to `output` (ports/run-output.ts): the chunks of
    * every stream, then `end`, all posted before the promise resolves. `output` comes from
-   * `DataGateway.openRun` and may be transferred to a worker. Rejects on failure or cancel
+   * `DataGateway.openRun`; an engine in a worker posts the messages to the page, which gives them to it. Rejects on failure or cancel
    * without sending `end`; the data layer then discards what arrived. The files that a failed run
    * made besides its outputs come with the rejection (`runFilesOf`). A run that the engine failed
    * after it began to write sends `fail` in place of `end` before it rejects, and its rejection says
    * so (`runOutputFailedOf`): the data layer reads the warnings that it wrote before its error from
    * what arrived, then discards it.
    */
-  run(request: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo>;
+  run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo>;
   /** Stops the run as soon as possible. Unknown or finished runs are ignored. */
   cancel(runId: string): void;
   /**
@@ -399,7 +401,11 @@ export interface EnginePrepareHint {
  * does both: `write({ type: 'write', position: offset, data: chunk })` and `truncate(length)`.
  */
 export interface ToolFileSink {
-  /** Writes `chunk` at `offset` of the file (bytes from 0); a write past the end leaves zero bytes between. */
+  /**
+   * Writes `chunk` at `offset` of the file (bytes from 0); a write past the end leaves zero bytes between. The chunk is
+   * the sink's own from the call on, as in `ToolSinks.onStdout`: the sink may move its buffer, so a caller reads the
+   * chunk's length before the call.
+   */
   write(chunk: Uint8Array, offset: number): void | Promise<void>;
   /**
    * The file's length becomes `length`: the file is cut, or, when it is shorter, zero bytes are added. The run asks it
@@ -431,7 +437,7 @@ export interface ToolFileSink {
 export interface ToolSinks {
   /** A chunk of the tool's standard output (ABI v2 stream 11); the chunk is the sink's own. */
   readonly onStdout?: (chunk: Uint8Array) => void | Promise<void>;
-  /** A chunk of the tool's standard error (stream 3), as the tool writes it. */
+  /** A chunk of the tool's standard error (stream 3), as the tool writes it; the chunk is the sink's own. */
   readonly onStderr?: (chunk: Uint8Array) => void | Promise<void>;
   /**
    * The run opens a file named `name`: returns the sink of its bytes, or undefined to have the file collected as a Blob
@@ -511,7 +517,9 @@ export interface ToolEngine {
    */
   runTool(argv: readonly string[], options?: ToolRunOptions): Promise<ToolRunResult>;
   /**
-   * Checks the words of a tool as the command line checks them before the tool opens a file. It reads the run's registry
+   * Checks the words of a tool as the command line checks them, up to where the tool reads an input past its start
+   * (abi_v2.md §4): a masking tool's run up to its opening of `-out`, which opens `-in` and reads its start, makeblastdb's
+   * up to the log's opening of `-logfile`, which reads the title of an input database, with the run's error. It reads the run's registry
    * files (`-conffile`, `.ncbirc`, `windowmasker.ini`) as the command line does, so give it the same `directory` as
    * `runTool`: it opens them on the instance that the Engine worker has loaded (a threaded runtime that the searches use
    * stays as it is), and takes its turn there like a run (it waits behind a run in progress). It does not make the engine

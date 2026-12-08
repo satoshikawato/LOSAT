@@ -116,26 +116,30 @@ fn one_scope(fasta: &[u8], program: &'static str) -> Result<(), String> {
 }
 
 // Two queries of one scope (series Q of line RG, Q1c): the reader reads them, the batch that
-// holds both refuses them, two batches do not (NCBI empties its scope after a batch) but with
-// `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
+// holds both refuses them where NCBI's search does not go on past the second (PSIBLAST, whose
+// second reads past its earlier record's letters, `follows_repeats`), two batches do not (NCBI
+// empties its scope after a batch) but with `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
+// Where NCBI's search goes on (BLASTP, the second read within the earlier record's letters), the
+// batch is searched (`RepeatQuery`, line RG-KB item 7d).
 #[test]
 fn two_records_with_one_id_are_refused_in_one_scope() {
+    one_scope(b">dup1 a\nACGT\n>dup1 b\nACGT\n", "BLASTP").unwrap();
     for fasta in [
-        &b">dup1 a\nACGT\n>dup1 b\nACGT\n"[..],
-        b">abc a\nACGT\n>ABC b\nACGT\n",
-        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGT\n",
-        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGT\n",
-        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGT\n",
-        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGT\n",
+        &b">dup1 a\nACGT\n>dup1 b\nACGTACGT\n"[..],
+        b">abc a\nACGT\n>ABC b\nACGTACGT\n",
+        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGTACGT\n",
+        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGTACGT\n",
+        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n",
+        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
     ] {
         let records = read(fasta, false).unwrap();
-        let error = one_scope(fasta, "BLASTP").unwrap_err();
+        let error = one_scope(fasta, "PSIBLAST").unwrap_err();
         assert!(error.contains("two query records"), "{error}");
         use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
-        let mut batches = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        let mut batches = QueryScopes::new(QueryScopeSpan::Batch, "PSIBLAST");
         batches.add_batch(&records[..1], &[false], 0).unwrap();
         batches.add_batch(&records[1..], &[false], 1).unwrap();
-        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, "PSIBLAST");
         run.add_batch(&records[..1], &[false], 0).unwrap();
         let error = run
             .add_batch(&records[1..], &[false], 1)
@@ -308,8 +312,12 @@ fn read_in(
     read_all(&mut source, &mut |_| Ok(())).map_err(|error| format!("{error:#}"))
 }
 
-// A query and a subject share no id, nor one accession with and without a version, unless they
-// are one record: defline and letters (DECISIONS 12, 15, 19).
+// A query and a subject share no id, unless they are one record: defline and letters (DECISIONS
+// 12, 15, 19), nor does a subject's id find a query's weakly: an accession without a version finds
+// its versions, a name alone and an accession with that name find each other. A subject's version
+// beside the query's accession without one is the subject's own record (NCBI BLAST+ 2.17.0's
+// BLASTN and BLASTP: rc 0, the subject shown as itself, and the reverse shown as the query; probe
+// of fix round 1 of line RG-X item X7-1w, fix1/tests_probe).
 #[test]
 fn a_query_and_a_subject_share_an_id_only_as_one_record() {
     const QUERY: &[u8] =
@@ -327,7 +335,7 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
         (b">q1 other\nACGT\n", true),
         (b">q1\nACGT\n", true),
         (b">q1 t\nACGA\n", true),
-        (b">NM_000001.1 t\nACGT\n", true),
+        (b">NM_000001.1 t\nACGT\n", false),
         (b">NM_000002 t\nACGT\n", true),
         (b">NM_000002.1 t\nACGT\n", true),
         (b">NM_000003 t\nACGT\n", true),
@@ -337,34 +345,144 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
         (b">gb||NAMEA t\nACGT\n", true),
         (b">gb|AAA00009.1|NAMEB t\nACGT\n", true),
     ] {
-        let scope = std::sync::Arc::new(IdScope::default());
-        read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
-        let read = read_in(&scope, "subject", "BLASTN", false, subject);
-        let text = String::from_utf8_lossy(subject).into_owned();
-        assert_eq!(read.is_err(), refused, "{text}");
-        if refused {
-            assert!(
-                read.unwrap_err().contains("a query and a subject"),
-                "{text}"
-            );
+        // The order of the readers does not change it (`pssm_search` reads the subjects first).
+        for subjects_first in [false, true] {
+            let scope = std::sync::Arc::new(IdScope::default());
+            let read = if subjects_first {
+                read_in(&scope, "subject", "BLASTN", false, subject).unwrap();
+                read_in(&scope, "query", "BLASTN", false, QUERY)
+            } else {
+                read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
+                read_in(&scope, "subject", "BLASTN", false, subject)
+            };
+            let text = format!("{} {subjects_first}", String::from_utf8_lossy(subject));
+            assert_eq!(read.is_err(), refused, "{text}");
+            if refused {
+                assert!(
+                    read.unwrap_err().contains("a query and a subject"),
+                    "{text}"
+                );
+            }
         }
     }
 }
 
-// The order of the readers does not change it, and the second reader's record knows.
+// NCBI's scope finds a query for a subject's `pir` or `prf` accession alone that the query has as
+// a name with nothing else, in any case and of any text type (not `sp||X` or `tr||X`, which have a
+// release), and shows the query for the subject; a query's accession is not found for a subject's
+// name (line RG-XT probe x72l). The order of the readers does not change it (`pssm_search`
+// reads the subjects first).
 #[test]
-fn one_record_is_marked_with_the_lower_case_of_either_copy() {
-    for (first, second, lowercase) in [
-        (&b">q1 t\nACGT\n"[..], &b">q1 t\nACGT\n"[..], false),
-        (b">q1 t\nacGT\n", b">q1 t\nACGT\n", true),
-        (b">q1 t\nACGT\n", b">q1 t\nacGT\n", true),
+fn a_subject_whose_id_finds_a_query_weakly_is_refused() {
+    for (query, subject, refused) in [
+        (
+            &b">pir||KCPIR7 t\nACGT\n"[..],
+            &b">pir|KCPIR7| t\nACGT\n"[..],
+            true,
+        ),
+        (b">prf||KCPRF7 t\nACGT\n", b">prf|KCPRF7| t\nACGT\n", true),
+        (b">pir||kcpir7 t\nACGT\n", b">pir|KCPIR7| t\nACGT\n", true),
+        (b">gb||KCPIR7 t\nACGT\n", b">pir|KCPIR7| t\nACGT\n", true),
+        (b">pir||KCPIR7 t\nACGT\n", b">prf|kcpir7| t\nACGT\n", true),
+        (b">sp||KCPIR7 t\nACGT\n", b">prf|KCPIR7| t\nACGT\n", false),
+        (b">tr||KCPIR7 t\nACGT\n", b">pir|KCPIR7| t\nACGT\n", false),
+        (
+            b">pir||KCPIR7 t\nACGT\n",
+            b">pir|KCPIR7|NAMEX t\nACGT\n",
+            false,
+        ),
+        (b">pir|KCPIR7| t\nACGT\n", b">pir||KCPIR7 t\nACGT\n", false),
+        (b">pir||KCPIR7 t\nACGT\n", b">gb|KCPIR7| t\nACGT\n", false),
+        (
+            b">pir||KCPIR7 t\nACGT\n",
+            b">pir|KCPIR7.1| t\nACGT\n",
+            false,
+        ),
+        (b">pir||KCPIR7 t\nACGT\n", b">pir|KCPIR8| t\nACGT\n", false),
+        (b">pir||KCPIR7 t\nACGT\n", b">pir||KCPIR7 t\nACGT\n", false),
+        (b">pir|KCPIR7| t\nACGT\n", b">pir|KCPIR7| t\nACGT\n", false),
+    ] {
+        for subjects_first in [false, true] {
+            let scope = std::sync::Arc::new(IdScope::default());
+            let read = if subjects_first {
+                read_in(&scope, "subject", "BLASTP", true, subject).unwrap();
+                read_in(&scope, "query", "BLASTP", true, query)
+            } else {
+                read_in(&scope, "query", "BLASTP", true, query).unwrap();
+                read_in(&scope, "subject", "BLASTP", true, subject)
+            };
+            let text = format!(
+                "{} {} {subjects_first}",
+                String::from_utf8_lossy(query),
+                String::from_utf8_lossy(subject)
+            );
+            assert_eq!(read.is_err(), refused, "{text}");
+            if refused {
+                assert!(
+                    read.unwrap_err().contains("a query and a subject"),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
+// The order of the readers does not change it, the case of the letters neither, and the second
+// reader's record knows.
+#[test]
+fn one_record_is_marked_whatever_the_case_of_either_copy() {
+    for (first, second) in [
+        (&b">q1 t\nACGT\n"[..], &b">q1 t\nACGT\n"[..]),
+        (b">q1 t\nacGT\n", b">q1 t\nACGT\n"),
+        (b">q1 t\nACGT\n", b">q1 t\nacGT\n"),
     ] {
         let scope = std::sync::Arc::new(IdScope::default());
         let subjects = read_in(&scope, "subject", "BLASTN", false, first).unwrap();
         assert_eq!(ids_of(&subjects[0]).shared, None);
         let queries = read_in(&scope, "query", "BLASTN", false, second).unwrap();
-        assert_eq!(ids_of(&queries[0]).shared, Some(SharedRecord { lowercase }));
+        assert_eq!(ids_of(&queries[0]).shared, Some(SharedRecord));
     }
+}
+
+// Line DBID item U1d (2026-12-01; R2): `BelievedIds` keeps no per-record hash mark (zero
+// growth over dev); `written_ids` fits in the existing trailing padding.
+#[test]
+fn believed_ids_size_and_written_ids_flag() {
+    // Pin `size_of::<BelievedIds>()` to dev's size (264 bytes on 64-bit) so per-record memory
+    // under `-parse_deflines` does not grow (no `Option<RecordMark>` field on `BelievedIds`). The
+    // module's own type (`super::*`): a 32-bit build (wasm32), without the check, imports nothing.
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(std::mem::size_of::<BelievedIds>(), 264);
+    let records = read(
+        b">lcl|q1 t\nACGT\n>lcl|q1 t\nacGT\n>lcl|q1 u\nACGT\n>lcl|q1 t\nACGA\n>q1 t\nACGT\n>lcl|q1:1-2 t\nACGT\n>\nACGT\n",
+        false,
+    )
+    .unwrap();
+    let written: Vec<bool> = records
+        .iter()
+        .map(|record| ids_of(record).written_ids)
+        .collect();
+    assert_eq!(written, [true, true, true, true, true, false, false]);
+    let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
+    let mut source =
+        FastaInputSource::from_bytes(b">lcl|Subject_1 t\nACGT\n>lcl|s1 t\nACGT\n", config);
+    let subjects = read_all(&mut source, &mut |_| Ok(())).unwrap();
+    assert!(!ids_of(&subjects[0]).written_ids);
+    assert!(ids_of(&subjects[1]).written_ids);
+    // `IdScope` keeps the first query's mark when a later query repeats its Seq-id with other
+    // letters, matching NCBI's scope where the first Bioseq stays bound to the id.
+    let scope = std::sync::Arc::new(IdScope::default());
+    read_in(
+        &scope,
+        "query",
+        "BLASTN",
+        false,
+        b">lcl|q1 t\nACGT\n>lcl|q1 u\nTTTT\n",
+    )
+    .unwrap();
+    read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 t\nACGT\n").unwrap();
+    let error = read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 u\nTTTT\n").unwrap_err();
+    assert!(error.contains("a query and a subject"), "{error}");
 }
 
 // BLASTX and TBLASTN: a nucleotide and a protein reader never read one record (DECISIONS 19).
@@ -384,28 +502,6 @@ fn the_ids_of_a_search_do_not_reach_the_next_search() {
     read_in(&first, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap_err();
     let second = std::sync::Arc::new(IdScope::default());
     read_in(&second, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap();
-}
-
-// Masks of a shared query: the masks of the query, or with `-lcase_masking` the lower case of
-// either copy (DECISIONS 19).
-#[test]
-fn outfmt_0_refuses_the_masks_of_a_shared_record_only() {
-    let scope = std::sync::Arc::new(IdScope::default());
-    read_in(&scope, "subject", "BLASTN", false, b">same1 t\nACgt\n").unwrap();
-    let queries = read_in(
-        &scope,
-        "query",
-        "BLASTN",
-        false,
-        b">other1 t\nACGT\n>same1 t\nACGT\n",
-    )
-    .unwrap();
-    let refused = |masked: usize, lcase: bool| {
-        refuse_shared_masks(&queries, |index| index == masked, lcase, "BLASTN").is_err()
-    };
-    assert!(!refused(0, false));
-    assert!(refused(1, false));
-    assert!(refused(0, true));
 }
 
 // NCBI BLAST+ 2.17.0 (probe `DI7/ws/pd_sub.py` `subjname`, `noid`): a `-subject` record with a

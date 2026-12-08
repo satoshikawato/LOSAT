@@ -208,6 +208,20 @@ pub(crate) struct FileBuf<F: RawFile> {
     closed_pipe: bool,
 }
 
+/// A call on the file that failed with `error` (the system did not open the file, a `write` that
+/// failed or took nothing, a failed `lseek` or `close(2)`): noted in the active run
+/// (`report::run_files::note_failed_file_write`) but at a closed pipe, which ends the run as a
+/// closed pipe (`StreamBuf::closed_pipe`). NCBI's stream drops the failure (exit status 0); the
+/// run's end reports it (LOSAT's text of a failed write, exit status 6; line RG's RGCUT-1, Owner
+/// 2026-12-04 Q-RGCUT=A). Nothing is noted on success. Whether `error` is that of a closed pipe.
+fn note_failed(error: &io::Error) -> bool {
+    let closed = crate::ncbi_app::files::ends_like_sigpipe(error);
+    if !closed {
+        crate::report::run_files::note_failed_file_write();
+    }
+    closed
+}
+
 impl<F: RawFile> FileBuf<F> {
     /// The buffer of no file.
     fn closed() -> Self {
@@ -229,11 +243,14 @@ impl<F: RawFile> FileBuf<F> {
             }
             let mut taken = match file.write(segments) {
                 // A call that takes nothing of bytes still to go would repeat for ever.
-                Ok(0) => return false,
+                Ok(0) => {
+                    crate::report::run_files::note_failed_file_write();
+                    return false;
+                }
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => {
-                    *closed_pipe |= crate::ncbi_app::files::ends_like_sigpipe(&e);
+                    *closed_pipe |= note_failed(&e);
                     return false;
                 }
             };
@@ -319,7 +336,7 @@ impl<F: RawFile> FileBuf<F> {
         }
         self.file
             .as_mut()
-            .is_some_and(|file| file.seek(pos).is_ok())
+            .is_some_and(|file| file.seek(pos).map_err(|e| note_failed(&e)).is_ok())
     }
 
     /// `close`: `sync`, then the file is closed whatever `sync` did. `false` for a stream with
@@ -329,7 +346,10 @@ impl<F: RawFile> FileBuf<F> {
             return false;
         }
         let synced = self.sync();
-        let closed = self.file.take().is_some_and(|file| file.close().is_ok());
+        let closed = self
+            .file
+            .take()
+            .is_some_and(|file| file.close().map_err(|e| note_failed(&e)).is_ok());
         synced && closed
     }
 }
@@ -354,7 +374,7 @@ impl<F: RawFile> Drop for FileBuf<F> {
     /// ([`end_at_closed_pipe`]) the bytes it holds are dropped first, as NCBI's process, ended by
     /// SIGPIPE, runs no destructor that would write them.
     fn drop(&mut self) {
-        if ENDED_AT_CLOSED_PIPE.load(std::sync::atomic::Ordering::Relaxed) {
+        if ended_at_closed_pipe() {
             self.held.clear();
         }
         self.close();
@@ -368,16 +388,27 @@ static ENDED_AT_CLOSED_PIPE: std::sync::atomic::AtomicBool =
 
 /// The end of the command line's run at a write that met a closed pipe, where SIGPIPE ends
 /// NCBI's process (makeblastdb's log, `super::build_db::endl`; the writer's `cout` line,
-/// `super::writer::WriteDb::add_sequence_with_cout`): LOSAT's run goes on only to its end with
-/// exit status 0 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10), and the file buffers dropped
-/// after this point drop the bytes they hold, as NCBI's file streams lose theirs (NCBI
-/// makeblastdb 2.17.0, a reader closed before "Adding sequences from FASTA": the volume's files
-/// hold the blocks its buffers wrote, empty for a small input; line RG item T8b). A library run
-/// is no process that the signal ends: its streams close as they do.
+/// `super::writer::WriteDb::add_sequence_with_cout`; each of makeprofiledb's, its
+/// `RunError::closed_pipe`): LOSAT's run goes on only to its end, which reports `BLAST failed to
+/// write output` with exit status 6 (makeblastdb's and makeprofiledb's own ends, every `ncbi_app`
+/// tool's `Diag::end_at_closed_pipe`; Owner 2026-12-04 Q-RGT-PIPE=A;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10), and the file buffers dropped after this
+/// point drop the bytes they hold, as NCBI's file streams lose theirs (NCBI makeblastdb 2.17.0,
+/// a reader closed before "Adding sequences from FASTA": the volume's files hold the blocks its
+/// buffers wrote, empty for a small input; line RG item T8b; NCBI makeprofiledb 2.17.0: the
+/// volume's files and the RPS files, line RG item T8c). A library run is no process that the
+/// signal ends: its streams close as they do.
 pub(crate) fn end_at_closed_pipe() {
     if crate::cli::is_command_line_run() {
         ENDED_AT_CLOSED_PIPE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// Whether the command line's run has ended at a closed pipe ([`end_at_closed_pipe`]): what is
+/// dropped after it stands for a destructor that NCBI's process, ended by SIGPIPE, never runs
+/// (a file buffer's held bytes, `FileBuf`; LMDB's lock files, `super::mdb::Env`).
+pub(crate) fn ended_at_closed_pipe() -> bool {
+    ENDED_AT_CLOSED_PIPE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// An output-only stream (`std::ostream`) over the buffer `B`: its state and its output functions
@@ -451,7 +482,10 @@ impl<F: RawFile> Stream<F> {
                 self.buf.held.clear();
                 self.state = IoState::GOOD;
             }
-            Err(_) => self.setstate(IoState::FAIL),
+            Err(error) => {
+                note_failed(&error);
+                self.setstate(IoState::FAIL);
+            }
         }
     }
 }
@@ -558,14 +592,19 @@ impl<F: RawFile> Stream<F> {
         }
     }
 
-    /// Drops buffered bytes and closes the file descriptor without syncing, modelling a process
-    /// ended by SIGPIPE before `~ofstream()` runs (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception
-    /// 10).
-    pub(crate) fn discard_unflushed(&mut self) {
-        self.buf.held.clear();
-        if let Some(file) = self.buf.file.take() {
-            let _ = file.close();
+    /// The stream's destructor (`Drop for FileBuf`: what it holds written, the file closed),
+    /// with whether a write or the close of the file that it opened failed other than at a
+    /// closed pipe: NCBI's stream drops the failure, which LOSAT's tools report at the run's end
+    /// (`report::run_files::OpenFiles::note_failed_write`; in a run, the stream has noted it
+    /// already, `note_failed`). A stream that opened no file is no failed write here (the failed
+    /// open was noted, `open_with`), nor one after the run met a closed pipe
+    /// ([`ended_at_closed_pipe`]: the destructor writes nothing).
+    pub(crate) fn end_failed(mut self) -> bool {
+        if self.buf.file.is_none() || ended_at_closed_pipe() {
+            return false;
         }
+        self.close();
+        self.fail() && !self.buf.closed_pipe
     }
 }
 

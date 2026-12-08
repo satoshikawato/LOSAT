@@ -1,0 +1,214 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastx",
+      "version": "BLASTX 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "../db_search/paja"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "query_gencode": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "qxg1 code 2",
+          "query_len": 267,
+          "query_masking": [
+            {
+              "from": 60,
+              "to": 93
+            },
+            {
+              "from": 177,
+              "to": 258
+            },
+            {
+              "from": 214,
+              "to": 244
+            },
+            {
+              "from": 152,
+              "to": 179
+            }
+          ],
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|18",
+                  "accession": "18",
+                  "title": "BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]"
+                }
+              ],
+              "len": 2526,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 21.557,
+                  "score": 44,
+                  "evalue": 0.774976,
+                  "identity": 7,
+                  "positive": 10,
+                  "query_from": 116,
+                  "query_to": 145,
+                  "query_frame": -3,
+                  "hit_from": 2310,
+                  "hit_to": 2319,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "WMPSSSSCLI",
+                  "hseq": "WVPSSSSCIL",
+                  "midline": "W+PSSSSC++"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|74",
+                  "accession": "74",
+                  "title": "BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]"
+                }
+              ],
+              "len": 141,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 20.4014,
+                  "score": 41,
+                  "evalue": 1.73788,
+                  "identity": 9,
+                  "positive": 18,
+                  "query_from": 63,
+                  "query_to": 152,
+                  "query_frame": 3,
+                  "hit_from": 82,
+                  "hit_to": 113,
+                  "align_len": 32,
+                  "gaps": 2,
+                  "qseq": "DHAAHLLFSANRWEVCSKIKQL--LDDGIHVV",
+                  "hseq": "NFGGYILLSGNSGEIISGLGEPRDIDDELHVL",
+                  "midline": "+   ++L S N  E+ S + +   +DD +HV+"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|82",
+                  "accession": "82",
+                  "title": "BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]"
+                }
+              ],
+              "len": 6062,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 20.0162,
+                  "score": 40,
+                  "evalue": 2.95625,
+                  "identity": 10,
+                  "positive": 12,
+                  "query_from": 108,
+                  "query_to": 173,
+                  "query_frame": -2,
+                  "hit_from": 4773,
+                  "hit_to": 4794,
+                  "align_len": 22,
+                  "gaps": 0,
+                  "qseq": "GNGRWGTNNMNTIIQQLFNF*T",
+                  "hseq": "ANGLLSTNNDNNIIKSVDEFNT",
+                  "midline": " NG   TNN N II+ +  F T"
+                }
+              ]
+            },
+            {
+              "num": 4,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|81",
+                  "accession": "81",
+                  "title": "BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]"
+                }
+              ],
+              "len": 4023,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 19.2458,
+                  "score": 38,
+                  "evalue": 5.55562,
+                  "identity": 10,
+                  "positive": 13,
+                  "query_from": 3,
+                  "query_to": 74,
+                  "query_frame": -2,
+                  "hit_from": 1239,
+                  "hit_to": 1262,
+                  "align_len": 24,
+                  "gaps": 0,
+                  "qseq": "SSMIIQFNFFSQMISLY*LSEKIP",
+                  "hseq": "SSEIEDANFLCALINKYGSASKIP",
+                  "midline": "SS I   NF   +I+ Y  + KIP"
+                }
+              ]
+            },
+            {
+              "num": 5,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|31",
+                  "accession": "31",
+                  "title": "BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]"
+                }
+              ],
+              "len": 771,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 18.4754,
+                  "score": 36,
+                  "evalue": 8.859,
+                  "identity": 8,
+                  "positive": 13,
+                  "query_from": 72,
+                  "query_to": 131,
+                  "query_frame": 3,
+                  "hit_from": 291,
+                  "hit_to": 310,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "AHLLFSANRWEVCSKIKQLL",
+                  "hseq": "AYMMFSRHRVQSGDCIKQFL",
+                  "midline": "A+++FS +R +    IKQ L"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 86,
+            "db_len": 66738,
+            "hsp_len": 51,
+            "eff_space": 2369376,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

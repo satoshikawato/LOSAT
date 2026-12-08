@@ -25,7 +25,9 @@ impl StrategySink for Sink {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        _pieces: &[crate::report::serial::encoder::BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        _end: crate::report::ostream::DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
@@ -114,7 +116,7 @@ fn each_batch_is_a_request_with_the_search_space_of_the_batch_before() {
             .unwrap());
         export.note_searched(at..at + 1, searched).unwrap();
     }
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     assert_eq!(
         sink.text(),
         [
@@ -154,7 +156,7 @@ fn searchsp_keeps_its_place_and_an_empty_database_gives_zero() {
     export.note_searched(1..2, searched(77)).unwrap();
     export.write_request(2..3, &request(&queries, &[])).unwrap();
     export.note_searched(2..3, None).unwrap();
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     let all = sink.text();
     let docs: Vec<&str> = all.split("Blast4-request ::= ").skip(1).collect();
     assert_eq!(docs.len(), 3);
@@ -196,7 +198,7 @@ fn a_big_integer_of_minus_two_to_the_63_is_written_as_its_digits() {
         OptionsHandle::default(),
     );
     assert!(dbsize.write_request(0..1, &request(&queries, &[])).unwrap());
-    end_run(Some(&dbsize), Ok(())).unwrap();
+    end_run(Some(&dbsize), &mut std::io::sink(), None, Ok(())).unwrap();
     let text = sink.text();
     assert!(text.contains(digits), "{text}");
     let (rps, sink) = export(None);
@@ -213,7 +215,7 @@ fn a_big_integer_of_minus_two_to_the_63_is_written_as_its_digits() {
             .unwrap());
         rps.note_searched(at..at + 1, searched(5)).unwrap();
     }
-    end_run(Some(&rps), Ok(())).unwrap();
+    end_run(Some(&rps), &mut std::io::sink(), None, Ok(())).unwrap();
     let all = sink.text();
     let docs: Vec<&str> = all.split("Blast4-request ::= ").skip(1).collect();
     assert_eq!(docs.len(), 2);
@@ -238,7 +240,7 @@ fn a_request_written_once_is_not_written_again() {
     export.write_posts(&mut std::io::sink(), None).unwrap();
     assert_eq!(sink.text(), FIRST);
     assert!(export.write_request(2..3, &request(&queries, &[])).unwrap());
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     assert_eq!(sink.text(), [FIRST.to_string(), with_space(5)].concat());
 }
 
@@ -253,7 +255,7 @@ fn no_request_follows_the_stop() {
     assert!(!export.takes(1..2));
     assert!(!export.write_request(1..2, &request(&queries, &[])).unwrap());
     export.note_searched(1..2, searched(6)).unwrap();
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     assert_eq!(sink.text(), FIRST);
 }
 
@@ -312,7 +314,7 @@ fn one_options_handle_serves_the_archive_and_the_strategy() {
     export.write_request(0..1, &request(&queries, &[])).unwrap();
     export.note_searched(0..1, searched(5)).unwrap();
     export.write_request(1..2, &request(&queries, &[])).unwrap();
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     let all = sink.text();
     assert_eq!(all.matches("name \"TaxidList\"").count(), 2, "{all}");
     assert!(all.contains("value big-integer 0\n"), "{all}");
@@ -347,7 +349,7 @@ fn a_post_left_at_the_end_of_a_run_is_an_internal_error() {
     };
     for result in [Ok(()), native()] {
         let export = written();
-        let error = end_run(Some(&export), result).unwrap_err();
+        let error = end_run(Some(&export), &mut std::io::sink(), None, result).unwrap_err();
         assert!(
             error.to_string().starts_with("LOSAT internal error"),
             "{error}"
@@ -356,16 +358,22 @@ fn a_post_left_at_the_end_of_a_run_is_an_internal_error() {
     }
     let export = written();
     assert!(!export.take_all_posts().is_empty());
-    end_run(Some(&export), Ok(())).unwrap();
+    end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
     let export = written();
-    let refusal = end_run(Some(&export), Err(anyhow::anyhow!("not supported"))).unwrap_err();
+    let refusal = end_run(
+        Some(&export),
+        &mut std::io::sink(),
+        None,
+        Err(anyhow::anyhow!("not supported")),
+    )
+    .unwrap_err();
     assert_eq!(refusal.to_string(), "not supported");
     assert!(export.take_all_posts().is_empty());
     let export = written();
     export.take_all_posts();
-    let error = end_run(Some(&export), native()).unwrap_err();
+    let error = end_run(Some(&export), &mut std::io::sink(), None, native()).unwrap_err();
     assert!(error.is::<crate::cli::NativeError>());
-    end_run(None, Ok(())).unwrap();
+    end_run(None, &mut std::io::sink(), None, Ok(())).unwrap();
 }
 
 /// A request reaches the sink where NCBI writes it (`Posts::request` released at each batch's
@@ -399,14 +407,37 @@ fn requests_after_the_last_batch_start_reached_are_dropped_at_ncbis_error() {
     marks[0].1.write(&mut std::io::sink(), None).unwrap();
     assert_eq!(sink.text(), FIRST);
     marks[1].1.write(&mut std::io::sink(), None).unwrap();
-    let error = end_run(Some(&strategy), native()).unwrap_err();
+    let error = end_run(Some(&strategy), &mut std::io::sink(), None, native()).unwrap_err();
     assert!(error.is::<crate::cli::NativeError>());
+    assert_eq!(sink.text(), [FIRST.to_string(), with_space(5)].concat());
+    // The report stream's failure while the second batch's reports are written ends NCBI's run
+    // there too (its exception unwinds; the stream's `finish` makes it NCBI's end after this):
+    // the third batch's request, which LOSAT made before, is not written (NCBI BLAST+ 2.17.0
+    // blastp outfmt 18, `BATCH_SIZE=1`, standard output `/dev/full`: 6 of 7 requests).
+    let failed = || -> Result<()> {
+        Err(std::io::Error::other(crate::report::ostream::ReportWriteFailure::thrown()).into())
+    };
+    let (strategy, sink) = export(None);
+    three(&strategy);
+    let marks = strategy.take_posts(usize::MAX);
+    marks[0].1.write(&mut std::io::sink(), None).unwrap();
+    marks[1].1.write(&mut std::io::sink(), None).unwrap();
+    let error = end_run(
+        Some(&strategy),
+        &mut std::io::sink(),
+        None,
+        anyhow::Context::context(failed(), "the report"),
+    )
+    .unwrap_err();
+    assert!(error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(crate::report::ostream::is_report_write_failure));
     assert_eq!(sink.text(), [FIRST.to_string(), with_space(5)].concat());
     // A run without an error writes every request, and so does a refusal of LOSAT's.
     for result in [Ok(()), Err(anyhow::anyhow!("not supported"))] {
         let (strategy, sink) = export(None);
         three(&strategy);
-        let _ = end_run(Some(&strategy), result);
+        let _ = end_run(Some(&strategy), &mut std::io::sink(), None, result);
         assert_eq!(sink.text(), all);
     }
 }
@@ -454,12 +485,115 @@ fn a_pssm_query_is_the_pssm_as_read() {
             lcase_masks: &[],
         };
         assert!(export.write_request(0..1, &request).unwrap());
-        end_run(Some(&export), Ok(())).unwrap();
+        end_run(Some(&export), &mut std::io::sink(), None, Ok(())).unwrap();
         assert_eq!(
             sink.text(),
             String::from_utf8(fixture(&format!("fixtures/strategy/{frozen}"))).unwrap(),
             "{kind:?}"
         );
+    }
+}
+
+/// A device whose every write fails (`/dev/full`).
+struct Full;
+
+impl Write for Full {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("No space left on device"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// NCBI BLAST+ 2.17.0, `tblastn -db tests/db_search/tslice -in_pssm
+// tests/fixtures/pssm/ps9_xml_dl_ovf.xml -export_search_strategy /dev/full`, with and without
+// `-outfmt 11` (line WQA item D48 probe rows t.full, t.full11): the read of the request's delay
+// buffer throws (an INTEGER past Int4) after 420 bytes of the request; the unwound stream's `Close`
+// fails to flush them and posts its chain at byte 420 (`ostream::DocumentEnd::Unwound`), and the
+// run ends with the read's exception, exit status 255, after those posts, which the BLAST archive
+// saves as one message each.
+/// The request that NCBI's stream threw in waits for the run's end (`State::thrown`), which
+/// writes it with its posts before the run's error, to the run's diagnostics and archive; no
+/// batch start comes for them (where they waited for one, the run ended with LOSAT's internal
+/// error, exit status 1).
+#[test]
+fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() {
+    let pssm = crate::blastinput::pssm_text::read_pssm_xml(
+        &std::fs::read(format!(
+            "{}/tests/fixtures/pssm/ps9_xml_dl_ovf.xml",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap(),
+    )
+    .result
+    .unwrap();
+    let mut chain = Vec::new();
+    let mut messages = Vec::new();
+    for line in crate::report::ostream::close_failure_posts("tblastn", 420) {
+        let mut post = Vec::new();
+        crate::report::ostream::post_strategy_error(&mut post, None, &line).unwrap();
+        messages.push((
+            crate::report::diag_log::ERROR,
+            crate::report::diag_log::sanitize(&post),
+        ));
+        chain.extend_from_slice(&post);
+    }
+    for archived in [false, true] {
+        let handle = ArchiveHandle::new(
+            crate::report::archive::ArchiveEncoding::Text,
+            ArchiveRequest {
+                program: "tblastn",
+                application: "tblastn",
+                service: "psi",
+                algorithm: Vec::new(),
+                database: None,
+                step_number: None,
+            },
+            OptionsHandle::default(),
+        );
+        let export = StrategyExport::new(
+            Box::new(StrategyStream::new(Box::new(Full), "tblastn")),
+            &OptionInputs::new(
+                crate::report::archive::options::RequestKind::PsiTblastn,
+                "tblastn",
+            ),
+            Some(b"tests/db_search/tslice"),
+            handle.options().clone(),
+        );
+        let request = RequestInputs {
+            queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
+            subjects: &[],
+            required: None,
+            lcase_masks: &[],
+        };
+        let thrown = export.write_request(0..1, &request).unwrap_err();
+        let mut diagnostics = Vec::new();
+        let ended = end_run(
+            Some(&export),
+            &mut diagnostics,
+            archived.then_some(&handle),
+            Err(thrown),
+        )
+        .unwrap_err();
+        let native = crate::cli::NativeError::caught(&ended).expect("NCBI's error");
+        assert_eq!(native.exit, 255, "{ended}");
+        assert!(
+            String::from_utf8_lossy(&native.message).contains("number overflow in line 6"),
+            "{ended}"
+        );
+        assert_eq!(
+            String::from_utf8(diagnostics).unwrap(),
+            String::from_utf8(chain.clone()).unwrap(),
+            "archived {archived}"
+        );
+        let saved = if archived {
+            messages.clone()
+        } else {
+            Vec::new()
+        };
+        assert_eq!(handle.take_messages(), saved);
     }
 }
 
@@ -551,7 +685,7 @@ fn an_exception_of_ncbis_from_a_writer_ends_the_run_as_ncbis_error() {
             &OptionsHandle::default(),
         );
         let message = error.to_string();
-        let ended = end_run(Some(&export), Err(error)).unwrap_err();
+        let ended = end_run(Some(&export), &mut std::io::sink(), None, Err(error)).unwrap_err();
         assert_eq!(ended.to_string(), message);
     }
 }
@@ -610,7 +744,7 @@ fn a_receiver_gets_the_file_when_the_run_s_files_end() {
     // The run's end closes the file, while a clone of the export is still held; the receiver gets
     // it once, when the run's files end.
     let kept = made.clone();
-    end_run(Some(&made), Ok(())).unwrap();
+    end_run(Some(&made), &mut std::io::sink(), None, Ok(())).unwrap();
     assert!(
         received.files().is_empty(),
         "nothing before the run's files end"
@@ -633,7 +767,7 @@ fn a_receiver_gets_the_file_when_the_run_s_files_end() {
     let cut = export(open(&files, "s.asn").unwrap());
     assert!(cut.write_request(0..1, &request(&queries, &[])).unwrap());
     let native = crate::cli::inaccessible("query", Path::new("q"));
-    assert!(end_run(Some(&cut), Err(native)).is_err());
+    assert!(end_run(Some(&cut), &mut std::io::sink(), None, Err(native)).is_err());
     drop(cut);
     files.end().unwrap();
     assert_eq!(received.files(), [(b"s.asn".to_vec(), Vec::new())]);
@@ -643,7 +777,7 @@ fn a_receiver_gets_the_file_when_the_run_s_files_end() {
     let early = export(open(&files, "s.asn").unwrap());
     assert!(early.write_request(0..1, &request(&queries, &[])).unwrap());
     let refusal = anyhow::anyhow!("a refusal of LOSAT's");
-    assert!(end_run(Some(&early), Err(refusal)).is_err());
+    assert!(end_run(Some(&early), &mut std::io::sink(), None, Err(refusal)).is_err());
     drop(early);
     files.end().unwrap();
     assert_eq!(
@@ -660,7 +794,13 @@ fn a_receiver_gets_the_file_when_the_run_s_files_end() {
     }
     let closed = RunFiles::receiver(Arc::new(Closed));
     let file = create_strategy_file_in(&closed, Path::new("s.asn"), "BLASTP", &[]);
-    end_run(Some(&export(file.unwrap())), Ok(())).unwrap();
+    end_run(
+        Some(&export(file.unwrap())),
+        &mut std::io::sink(),
+        None,
+        Ok(()),
+    )
+    .unwrap();
     assert_eq!(
         closed.end().unwrap_err().to_string(),
         "the archive was closed"
@@ -693,7 +833,7 @@ fn a_receiver_refuses_the_standard_streams_and_what_it_has_no_file_for() {
         ("-", "-export_search_strategy - (the search strategy on the standard output, between the parts of the report) is not supported by LOSAT's BLASTX; give a file name"),
         ("/dev/stdout", "an -export_search_strategy file that is also the output (-out or the standard output) is not supported by LOSAT's BLASTX: NCBI writes both through separate streams and the file's bytes follow the order of their flushes"),
         ("/dev/stderr", "-export_search_strategy /dev/stderr (a device or a file of the system, where the run has no file) is not supported in the browser; give a file name of the run's own"),
-        ("./q.fa", "-export_search_strategy ./q.fa (the file of -query too, whose bytes the command line's strategy file replaces or mixes with its own) is not supported in the browser; give a file name of the run's own"),
+        ("./q.fa", "-export_search_strategy ./q.fa (the file of -query too, which the command line's strategy file empties before the search reads it) is not supported in the browser; give a file name of the run's own"),
     ] {
         let file = open(name).unwrap();
         assert_eq!(file.refusal.as_deref(), Some(refusal), "{name}");
@@ -755,7 +895,7 @@ fn a_panic_writes_the_requests_held() {
         .unwrap();
     assert_eq!(sink.text(), all);
     // The run's end after it writes the request made since, and nothing twice.
-    let _ = end_run(Some(&strategy), Ok(()));
+    let _ = end_run(Some(&strategy), &mut std::io::sink(), None, Ok(()));
     let all = [all, with_space(5)].concat();
     assert_eq!(sink.text(), all);
     // Every lock that the hook takes was given back (`hook_lock`): a panic after it waits for none
@@ -781,7 +921,11 @@ fn the_panic_hook_does_not_wait_for_a_lock_its_own_thread_holds() {
 /// (line WQA D19 round R1, line RG item F1w-r2): when `out` does not exist, `-logfile out/x.asn`
 /// stays on stderr (`Unopened`) and `-export_search_strategy out/x.asn` is NCBI's error, as the
 /// command line opens neither; when `out` exists in the run's files, `-logfile out/x.asn` opens that
-/// file and the strategy is refused as the file of `-logfile`.
+/// file and the strategy file is that file too, one file of the run as on the command line (line
+/// WQA D37: the run's table, `RunFiles::open_file`), not LOSAT Web's refusal. The files that the
+/// search reads come from the argv through `web_adapter::open_strategy_file`, the producer of the
+/// adapter's list (no second copy of the rule): on dev that list held the file of `-logfile`, so
+/// the shared name was refused.
 #[test]
 fn strategy_target_reads_logfile_against_runs_files() {
     struct WithRegistered(Vec<Vec<u8>>);
@@ -793,13 +937,32 @@ fn strategy_target_reads_logfile_against_runs_files() {
             &self.0
         }
     }
-    let others = [RunFileName {
-        option: "logfile",
-        name: std::ffi::OsStr::new("out/x.asn"),
-    }];
+    let log = |files: &RunFiles| files.log_target(Some(std::ffi::OsStr::new("out/x.asn")));
+    // The strategy file `name` of a tblastx run with `-logfile out/x.asn`, made through the
+    // adapter's producer of the files that the search reads.
+    let strategy = |files: &RunFiles, name: &str| {
+        let argv = [
+            "losat",
+            "tblastx",
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-logfile",
+            "out/x.asn",
+            "-export_search_strategy",
+            name,
+        ];
+        let cli = crate::web_adapter::try_parse_cli(argv, None).unwrap();
+        crate::web_adapter::open_strategy_file(&cli.command, files)
+            .map(|file| file.expect("the option is given"))
+    };
     let without_out = RunFiles::receiver(Arc::new(WithRegistered(Vec::new())));
-    let error = create_strategy_file_in(&without_out, Path::new("out/x.asn"), "TBLASTX", &others)
-        .unwrap_err();
+    assert!(matches!(
+        log(&without_out),
+        Ok(crate::blastinput::ncbi_environment::DiagTarget::Stderr)
+    ));
+    let error = strategy(&without_out, "out/x.asn").unwrap_err();
     let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
     assert_eq!(native.exit, 1);
     assert_eq!(
@@ -808,20 +971,18 @@ fn strategy_target_reads_logfile_against_runs_files() {
     );
 
     let with_out = RunFiles::receiver(Arc::new(WithRegistered(vec![b"out/keep".to_vec()])));
-    let refused =
-        create_strategy_file_in(&with_out, Path::new("out/x.asn"), "TBLASTX", &others).unwrap();
-    assert_eq!(
-        refused.refusal.as_deref(),
-        Some(
-            "-export_search_strategy out/x.asn (the file of -logfile too, whose bytes the \
-             command line's strategy file replaces or mixes with its own) is not supported in \
-             the browser; give a file name of the run's own"
-        )
-    );
+    let log_file = log(&with_out).unwrap();
+    assert!(matches!(
+        log_file,
+        crate::blastinput::ncbi_environment::DiagTarget::Stream(_)
+    ));
+    let shared = strategy(&with_out, "out/x.asn").unwrap();
+    assert_eq!(shared.refusal, None);
+    assert!(matches!(shared.target, StrategyTarget::Received(_)));
+    drop((shared, log_file));
     // Any other file of the run's files is LOSAT Web's refusal, at NCBI's first request; a folder
     // of them is NCBI's error.
-    let existing =
-        create_strategy_file_in(&with_out, Path::new("out/keep"), "TBLASTX", &others).unwrap();
+    let existing = strategy(&with_out, "out/keep").unwrap();
     assert_eq!(
         existing.refusal.as_deref(),
         Some(
@@ -831,7 +992,7 @@ fn strategy_target_reads_logfile_against_runs_files() {
         )
     );
     assert!(matches!(existing.target, StrategyTarget::None));
-    let folder = create_strategy_file_in(&with_out, Path::new("out"), "TBLASTX", &others);
+    let folder = strategy(&with_out, "out");
     assert!(folder
         .unwrap_err()
         .downcast_ref::<crate::cli::NativeError>()

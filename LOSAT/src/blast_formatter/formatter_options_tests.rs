@@ -90,6 +90,33 @@ fn the_values_take_the_archives_calls() {
     assert_eq!((v.reward, v.penalty, v.gapped), (1, -3, true));
 }
 
+// The translated handles' sum statistics (TBLASTX's `N` column) and RPSTBLASTN's RPS handle,
+// which sets no word threshold (no `Neighboring words threshold` line).
+#[test]
+fn translated_handles_sum_statistics_and_rpstblastn_threshold() {
+    for program in [
+        EProgram::Blastx,
+        EProgram::Tblastn,
+        EProgram::Tblastx,
+        EProgram::PsiTblastn,
+    ] {
+        assert!(FormatterOptions::of(&options(program, Vec::new())).sum_statistics);
+    }
+    let v = FormatterOptions::of(&options(EProgram::Tblastx, Vec::new()));
+    assert!(!v.gapped);
+    let v = FormatterOptions::of(&options(
+        EProgram::Tblastx,
+        vec![Setter::SumStatisticsMode(false)],
+    ));
+    assert!(!v.sum_statistics);
+    let v = FormatterOptions::of(&options(EProgram::RpsTblastn, Vec::new()));
+    assert_eq!(
+        (v.word_threshold, v.window_size, v.sum_statistics),
+        (0, 40, false)
+    );
+    assert!(!FormatterOptions::of(&options(EProgram::Blastp, Vec::new())).sum_statistics);
+}
+
 // The matrix name: the last `MatrixName` call, else BLOSUM62 for the protein handles and none
 // (NULL) for the nucleotide handles and RPS-BLAST's.
 #[test]
@@ -115,4 +142,62 @@ fn the_matrix_name_is_the_last_call_or_the_handles() {
         ),
         Some(b"BLOSUM80".to_vec())
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_local_priv.hpp:684-978
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:788-813
+// Structured-report fields: protein/RPS reward and penalty stay 0 (not emitted as sc-match /
+// sc-mismatch), expect defaults to 10, cbs matches each handle, PHI pattern and filter strings
+// follow the setters in order.
+#[test]
+fn structured_report_defaults_and_setters() {
+    let bn = FormatterOptions::of(&options(EProgram::Megablast, Vec::new()));
+    assert_eq!((bn.expect, bn.cbs), (10.0, 0));
+    assert_eq!(bn.filter_string, b"L;m;");
+    assert_eq!(bn.phi_pattern, None);
+
+    let bp = FormatterOptions::of(&options(EProgram::Blastp, Vec::new()));
+    assert_eq!((bp.reward, bp.penalty, bp.cbs), (0, 0, 2));
+    assert_eq!(bp.filter_string, b"F");
+
+    let delta = FormatterOptions::of(&options(EProgram::DeltaBlast, Vec::new()));
+    assert_eq!((delta.reward, delta.penalty, delta.cbs), (0, 0, 1));
+    assert_eq!(delta.filter_string, b"F");
+
+    let rps = FormatterOptions::of(&options(EProgram::RpsBlast, Vec::new()));
+    assert_eq!((rps.reward, rps.penalty, rps.cbs), (0, 0, 1));
+    assert_eq!(rps.filter_string, b"F");
+
+    let phi = FormatterOptions::of(&options(
+        EProgram::PhiBlastp,
+        vec![Setter::PhiPattern {
+            pattern: "C-x(2)-C".into(),
+            is_na: false,
+        }],
+    ));
+    assert_eq!((phi.reward, phi.penalty, phi.cbs), (0, 0, 0));
+    assert_eq!(phi.filter_string, b"L;");
+    assert_eq!(phi.phi_pattern.as_deref(), Some(b"C-x(2)-C".as_slice()));
+
+    let custom = FormatterOptions::of(&options(
+        EProgram::Blastn,
+        vec![
+            Setter::EvalueThreshold(1e-5),
+            Setter::DustFilteringLevel(15),
+            Setter::MaskAtHash(false),
+            Setter::RepeatFilteringDb("repdb".into()),
+            Setter::WindowMaskerTaxId(9606),
+        ],
+    ));
+    assert_eq!(custom.expect, 1e-5);
+    assert_eq!(custom.filter_string, b"D 15 64 1;R -d repdb;W -t 9606;");
+
+    let raw = FormatterOptions::of(&options(
+        EProgram::Blastn,
+        vec![
+            Setter::FilterString("F".into()),
+            Setter::DustFiltering(true),
+        ],
+    ));
+    assert_eq!(raw.filter_string, b"F");
 }

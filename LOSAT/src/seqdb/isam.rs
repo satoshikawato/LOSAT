@@ -228,10 +228,8 @@ fn extract_data(line: &[u8]) -> Option<IsamLine> {
 /// first line that does not once one matched.
 fn extract_page_data(term_in: &[u8], page: &[u8], lines: &mut Vec<IsamLine>) {
     let ignore_case = true;
-    let endp = page.len();
-    let mut indexp = 0;
     let mut found_match = false;
-    while indexp < endp {
+    for indexp in line_starts(page) {
         let diff = diff_char(term_in, &page[indexp..], ignore_case);
         if diff == -1 {
             found_match = true;
@@ -241,6 +239,16 @@ fn extract_page_data(term_in: &[u8], page: &[u8], lines: &mut Vec<IsamLine>) {
         } else if found_match {
             break;
         }
+    }
+}
+
+/// Where each line of `page` starts as `x_ExtractPageData` and `x_FindIndexBounds` walk them: the
+/// first at the page's start, each next one past the remainder of the term before it and any
+/// nulls (line ends, `nullify_eols`) after it.
+fn line_starts(page: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    let endp = page.len();
+    std::iter::successors((endp > 0).then_some(0), move |&start| {
+        let mut indexp = start;
         // Skip remainder of term, and any nulls after it.
         while indexp < endp && nullify_eols(page[indexp]) != 0 {
             indexp += 1;
@@ -248,7 +256,22 @@ fn extract_page_data(term_in: &[u8], page: &[u8], lines: &mut Vec<IsamLine>) {
         while indexp < endp && nullify_eols(page[indexp]) == 0 {
             indexp += 1;
         }
-    }
+        (indexp < endp).then_some(indexp)
+    })
+}
+
+/// The sample that `x_StringSearch` compares next between the samples `start` and `stop` (their
+/// sum as an unsigned 32-bit number, halved), one step for [`StringIsam::string_search_into`] and
+/// [`StringIsam::may_find_term_starting_with`], which follows its way.
+fn sample_between(start: i64, stop: i64) -> i64 {
+    i64::from(((stop + start) as u32) >> 1)
+}
+
+/// Whether `diff_char` of `term_in` and `begin` (ignoring case) gives a key that starts with
+/// `term_in`: the whole term matches, whatever follows it.
+fn starts_with_term(term_in: &[u8], begin: &[u8]) -> bool {
+    let diff = diff_char(term_in, begin, true);
+    diff == -1 || diff as usize == term_in.len()
 }
 
 /// One line of the data file as `x_ExtractData` gives it: the key and the text after its
@@ -599,20 +622,7 @@ impl StringIsam {
         let first = extract_data(&page).ok_or_else(|| corrupt(self, "first"))?;
         // Load the last page, advance to the last item
         let page = self.load_page(stop, stop + 1)?;
-        let endp = page.len();
-        let mut lastp = None;
-        let mut indexp = 0;
-        while indexp < endp {
-            // Remember our new "last term" value.
-            lastp = Some(indexp);
-            // Skip remainder of term, and any nulls after it.
-            while indexp < endp && nullify_eols(page[indexp]) != 0 {
-                indexp += 1;
-            }
-            while indexp < endp && nullify_eols(page[indexp]) == 0 {
-                indexp += 1;
-            }
-        }
+        let lastp = line_starts(&page).last();
         let last = lastp
             .and_then(|at| extract_data(&page[at..]))
             .ok_or_else(|| corrupt(self, "last"))?;
@@ -768,7 +778,7 @@ impl StringIsam {
         let mut stop: i64 = i64::from(self.num_samples) - 1;
         let mut sample_num: i64 = -1;
         while stop >= start {
-            sample_num = i64::from(((stop + start) as u32) >> 1);
+            sample_num = sample_between(start, stop);
             let (diff, key_data) = self.diff_sample(term_in, sample_num)?;
             // If this is an exact match, return the master term number.
             if diff == -1 {
@@ -801,6 +811,52 @@ impl StringIsam {
         } else {
             Ok(SearchResult::Found)
         }
+    }
+
+    // No NCBI counterpart: a question that LOSAT asks once for the terms of every generated
+    // query id instead of searching each (`lookup::SeqidLookup::may_find_generated_ids`).
+    /// Whether `x_StringSearch` ([`Self::string_search_into`]) of a term that starts with `prefix`
+    /// (in any ASCII case, as the search compares) may find a line: a necessary condition of a
+    /// find, the same for every such term. The search of each such term goes the way of
+    /// `prefix`'s over the samples as long as no sample's key starts with `prefix`: each step is
+    /// decided at the first byte where the sample's key differs from the term, which is then one
+    /// of `prefix` (`diff_char`, `diff_sample`; also where the index file ends inside the key), and
+    /// none of those keys is the term's. So where no sample on the way starts with `prefix`, every
+    /// such term ends at the same page (or none), finds a line there only where one starts with
+    /// `prefix`, and reads nothing that this does not read (the term's bounds check,
+    /// `out_of_bounds`, which this does not make, only ends a search sooner). No order of the keys
+    /// is assumed. Every line found by such a term starts with `prefix` (`diff_char`), so a key
+    /// that starts with it is found here where the keys are sorted.
+    pub(super) fn may_find_term_starting_with(&self, prefix: &[u8]) -> Result<bool, SeqDbError> {
+        if !self.initialized {
+            return Ok(false);
+        }
+        let mut start: i64 = 0;
+        let mut stop: i64 = i64::from(self.num_samples) - 1;
+        let mut sample_num: i64 = -1;
+        while stop >= start {
+            sample_num = sample_between(start, stop);
+            let (_, key_data) = self.diff_sample(prefix, sample_num)?;
+            // The terms' searches part here (or one of them matches the sample).
+            if starts_with_term(prefix, &key_data) {
+                return Ok(true);
+            }
+            // The first difference, a byte of `prefix`, as `string_search_into` takes it.
+            let diff = diff_char(prefix, &key_data, true) as usize;
+            let key_byte = key_data.get(diff).copied().unwrap_or(0);
+            if prefix[diff].to_ascii_lowercase() < key_byte.to_ascii_lowercase() {
+                sample_num -= 1;
+                stop = sample_num;
+            } else {
+                start = sample_num + 1;
+            }
+        }
+        if sample_num < 0 || sample_num >= i64::from(self.num_samples) {
+            return Ok(false);
+        }
+        let page = self.load_page(sample_num, sample_num + 1)?;
+        let found = line_starts(&page).any(|indexp| starts_with_term(prefix, &page[indexp..]));
+        Ok(found)
     }
 
     /// `x_StringSearch` for one term: every line of the volume that matches it, ignoring ASCII
@@ -1044,7 +1100,7 @@ impl StringIsam {
     /// the list's order flag (`m_CurrentOrder` at `eGi`), which [`insure_order`] sets.
     pub fn ids_to_oids(
         &self,
-        vol_start: u32,
+        vol_start: i32,
         ids: &mut [SiOid],
         sorted: &mut bool,
     ) -> Result<(), SeqDbError> {
@@ -1090,24 +1146,26 @@ impl StringIsam {
                     return Err(order_error());
                 }
                 set_translation(
+                    self.data.path(),
                     ids,
                     &mut gilist_index,
                     keys[index as usize],
                     vals[index as usize] as u32,
                     vol_start,
-                );
+                )?;
                 index += 1;
                 if index as usize >= num_keys {
                     break;
                 }
                 advance_gi_list(ids, &mut gilist_index, keys[index as usize]);
                 set_translation(
+                    self.data.path(),
                     ids,
                     &mut gilist_index,
                     keys[index as usize],
                     vals[index as usize] as u32,
                     vol_start,
-                );
+                )?;
             }
             // We could be finished here because we exhausted the GI list.
             // We must be done with that one by now..
@@ -1126,8 +1184,8 @@ impl StringIsam {
     /// global end OID of the volume (see the quirks above).
     pub fn negative_scan(
         &self,
-        vol_start: u32,
-        vol_end: u32,
+        vol_start: i32,
+        vol_end: i32,
         ids: &mut [Vec<u8>],
         out: &mut NegativeOids,
     ) -> Result<(), SeqDbError> {
@@ -1168,10 +1226,20 @@ impl StringIsam {
                     found = find_in_negative_list(ids, &mut gilist_index, keys[i]);
                 }
                 // 3. If not found, add the OID to the negative ID list.
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:391-407
+                // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdbcommon.hpp:982-996
+                // An OID below 0 (a volume after one of 2^31 sequences or more) is passed to
+                // `CSeqDBBitVector::SetBit`, which writes before its buffer and crashes
+                // (SIGSEGV); refuse it (PD-LOSAT-NCBI-DEFECTS, rule 3).
+                let oid = i64::from(vals[i]) + i64::from(vol_start);
                 if i64::from(vals[i]) < i64::from(vol_end) {
-                    let oid = (vals[i] as u32)
-                        .checked_add(vol_start)
-                        .ok_or_else(overflow)?;
+                    if oid < 0 {
+                        return Err(SeqDbError::Unsupported {
+                            path: self.data.path().to_path_buf(),
+                            message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+                        });
+                    }
+                    let oid = u32::try_from(oid).map_err(|_| overflow())?;
                     if i32::try_from(oid).is_err() {
                         return Err(overflow());
                     }
@@ -1325,18 +1393,31 @@ fn advance_key_list<K: AsRef<[u8]>>(keys: &[K], index: &mut i64, num_keys: usize
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:101-115
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:324-331
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:60-73
+// `x_ApplyUserGiList` skips only `oid == -1` (not found); any `oid < -1` passes a sign-extended
+// `size_t` to `CSeqDB_BitSet::SetBit` and crashes (SIGSEGV), so refuse it (rule 3).
 /// `s_SetTranslation` for strings: the OID of every entry from `gi_index` on that equals `key`.
 fn set_translation(
+    path: &Path,
     gis: &mut [SiOid],
     gi_index: &mut usize,
     key: &[u8],
     value: u32,
-    vol_start: u32,
-) {
+    vol_start: i32,
+) -> Result<(), SeqDbError> {
+    let oid = i64::from(value) + i64::from(vol_start);
     while *gi_index < gis.len() && gis[*gi_index].si.as_slice() == key {
-        gis[*gi_index].oid = Some(value.wrapping_add(vol_start));
+        if oid < -1 {
+            return Err(SeqDbError::Unsupported {
+                path: path.to_path_buf(),
+                message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+            });
+        }
+        gis[*gi_index].oid = (oid >= 0).then_some(oid as u32);
         *gi_index += 1;
     }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:1460-1489

@@ -74,16 +74,13 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
             locations.push((cut, left + length as i32 - 1));
             query.push(0);
         }
-        let tables = [0..4, 6..8];
-        let reference =
-            try_build_blosum62_compressed_lookup(5, threshold, &query, &locations, &tables)
-                .expect("word size 5")
-                .expect("not refused");
-        let flat =
-            match x_try_build_flat_compressed_lookup(5, threshold, &query, &locations, &tables) {
-                Some(XFlatBuild::Table(table)) => table,
-                _ => panic!("flat table"),
-            };
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+            .map(Result::unwrap)
+            .expect("word size 5");
+        let flat = match x_try_build_flat_compressed_lookup(5, threshold, &query, &locations) {
+            Some(XFlatBuild::Table(table)) => table,
+            _ => panic!("flat table"),
+        };
         assert!(reference.longest_chain > 5, "cells with overflow lists");
         let mut subjects = Vec::new();
         for outside_one_in in [0usize, 50, 6, 2] {
@@ -278,13 +275,7 @@ fn the_lean_loop_copies_the_last_cell_of_the_hits() {
         locations.push((left, left + length as i32 - 1));
         query.push(0);
     }
-    let flat = match x_try_build_flat_compressed_lookup(
-        5,
-        1100,
-        &query,
-        &locations,
-        &[0..locations.len()],
-    ) {
+    let flat = match x_try_build_flat_compressed_lookup(5, 1100, &query, &locations) {
         Some(XFlatBuild::Table(table)) => table,
         _ => panic!("flat table"),
     };
@@ -389,13 +380,7 @@ fn the_lean_loop_is_the_branch_free_test_loop() {
             locations.push((left, left + length as i32 - 1));
             query.push(0);
         }
-        let flat = match x_try_build_flat_compressed_lookup(
-            5,
-            threshold,
-            &query,
-            &locations,
-            &[0..locations.len()],
-        ) {
+        let flat = match x_try_build_flat_compressed_lookup(5, threshold, &query, &locations) {
             Some(XFlatBuild::Table(table)) => table,
             _ => panic!("flat table"),
         };
@@ -520,13 +505,7 @@ fn the_fused_loop_takes_either_loop_with_the_same_outcomes() {
         locations.push((left, left + length as i32 - 1));
         query.push(0);
     }
-    let flat = match x_try_build_flat_compressed_lookup(
-        5,
-        1100,
-        &query,
-        &locations,
-        &[0..locations.len()],
-    ) {
+    let flat = match x_try_build_flat_compressed_lookup(5, 1100, &query, &locations) {
         Some(XFlatBuild::Table(table)) => table,
         _ => panic!("flat table"),
     };

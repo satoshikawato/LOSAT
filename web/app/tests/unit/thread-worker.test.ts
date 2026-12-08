@@ -1,25 +1,27 @@
 // A thread worker (web/packages/losat/src/infra/engine-worker/thread-worker.ts) with a fake instance of the threaded
-// module: it is ready only once its link to the main thread carries messages, and it reports a thread that stops on
-// that link. Line WQA's sweep, D8 (2026-11-20): it opened a BroadcastChannel for those reports, which Firefox refuses
-// with SecurityError where the site's data is blocked, so no thread worker became ready and a search of more than one
-// thread could not run threaded. The browser here refuses BroadcastChannel. The real thread workers run in the browsers
+// module: it becomes ready once its instance is ready and reports a thread that stops on the generation's shared buffer
+// (signals.ts). The browser here refuses BroadcastChannel. The real thread workers run in the browsers
 // (tests/e2e/engine.spec.ts, tests/e2e/private-window.spec.ts).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
+import { EngineSignals } from '../../../packages/losat/src/infra/engine-worker/signals';
+import { KeptStore, makeStore } from '../../../packages/losat/src/infra/reactor/kept-store';
 import { TABLE_BYTES } from '../../../packages/losat/src/infra/reactor/run-directory';
 import {
   SLOT_FAILED,
-  SLOT_PREPARING,
   SLOT_READY,
   SLOT_RUNNING,
   type ThreadCommand,
 } from '../../../packages/losat/src/infra/engine-worker/protocol';
 
+/** What the fake thread throws when it starts: a Wasm trap, unless a test gives another reason. */
+const thrown = vi.hoisted(() => ({ reason: (): unknown => new Error('unreachable') }));
+
 vi.mock('../../../packages/losat/src/infra/reactor/instance', () => ({
   instantiateThread: () =>
     Promise.resolve({
       start: () => {
-        throw new Error('unreachable');
+        throw thrown.reason();
       },
     }),
 }));
@@ -30,61 +32,90 @@ async function until(condition: () => boolean): Promise<void> {
   expect(condition()).toBe(true);
 }
 
-const ports: MessagePort[] = [];
 afterEach(() => {
-  for (const port of ports.splice(0)) port.close();
   vi.unstubAllGlobals();
+  thrown.reason = () => new Error('unreachable');
 });
 
+/**
+ * Starts a thread, as ThreadHost.spawn does, in a thread worker where the site's data is blocked: its start throws
+ * `thrown.reason()`. Gives the thread's fault, its slot, the instance's use count, the worker's scope and the run's
+ * kept bytes.
+ */
+async function startFailingThread() {
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      constructor() {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      }
+    },
+  );
+  const scope = { onmessage: null as ((event: MessageEvent<ThreadCommand>) => void) | null, postMessage: vi.fn() };
+  vi.stubGlobal('self', scope);
+  vi.resetModules();
+  await import('../../../packages/losat/src/infra/engine-worker/thread-worker');
+
+  const slot = new Int32Array(new SharedArrayBuffer(4));
+  const use = InstanceUse.create();
+  const signals = new EngineSignals(use.buffer);
+  const faultPromise = signals.nextFault();
+  const prepare: ThreadCommand = {
+    type: 'prepare',
+    module: {} as WebAssembly.Module,
+    memory: {} as WebAssembly.Memory,
+    slot: slot.buffer as SharedArrayBuffer,
+    use: use.buffer,
+    directory: new SharedArrayBuffer(TABLE_BYTES),
+  };
+  scope.onmessage?.({ data: prepare } as MessageEvent<ThreadCommand>);
+  await until(() => Atomics.load(slot, 0) === SLOT_READY);
+
+  // As ThreadHost.spawn claims the slot, counts the thread and starts it.
+  Atomics.store(slot, 0, SLOT_RUNNING);
+  use.startThread();
+  const started = new Int32Array(new SharedArrayBuffer(4));
+  const kept = makeStore(2, true) as SharedArrayBuffer;
+  const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [], kept };
+  scope.onmessage?.({ data: start } as MessageEvent<ThreadCommand>);
+  return { fault: await faultPromise, signals, slot, use, scope, kept };
+}
+
 describe("a thread worker where the site's data is blocked", () => {
-  it('is ready once the answer to its hello came back on its link, and reports a thread that stops there', async () => {
-    vi.stubGlobal(
-      'BroadcastChannel',
-      class {
-        constructor() {
-          throw new DOMException('The operation is insecure.', 'SecurityError');
-        }
-      },
-    );
-    const scope = { onmessage: null as ((event: MessageEvent<ThreadCommand>) => void) | null, postMessage: vi.fn() };
-    vi.stubGlobal('self', scope);
-    vi.resetModules();
-    await import('../../../packages/losat/src/infra/engine-worker/thread-worker');
-
-    const slot = new Int32Array(new SharedArrayBuffer(4));
-    const use = InstanceUse.create();
-    const link = new MessageChannel();
-    ports.push(link.port1, link.port2);
-    const received: unknown[] = [];
-    link.port2.onmessage = (event: MessageEvent) => void received.push(event.data);
-    const prepare: ThreadCommand = {
-      type: 'prepare',
-      module: {} as WebAssembly.Module,
-      memory: {} as WebAssembly.Memory,
-      slot: slot.buffer as SharedArrayBuffer,
-      faults: link.port1,
-      use: use.buffer,
-      directory: new SharedArrayBuffer(TABLE_BYTES),
-    };
-    scope.onmessage?.({ data: prepare } as MessageEvent<ThreadCommand>);
-    await until(() => received.length === 1);
-    expect(received).toEqual([{ type: 'hello' }]);
-    // Its instance is ready, but no answer came: the link may not carry a fault yet (link.ts).
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(Atomics.load(slot, 0)).toBe(SLOT_PREPARING);
-    link.port2.postMessage({ type: 'hello' });
-    await until(() => Atomics.load(slot, 0) === SLOT_READY);
-
-    // As ThreadHost.spawn claims the slot, counts the thread and starts it.
-    Atomics.store(slot, 0, SLOT_RUNNING);
-    use.startThread();
-    const started = new Int32Array(new SharedArrayBuffer(4));
-    const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [] };
-    scope.onmessage?.({ data: start } as MessageEvent<ThreadCommand>);
-    await until(() => received.length === 2);
-    expect(received[1]).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: unreachable' });
+  it('becomes ready and reports a thread that stops on the shared signal buffer', async () => {
+    const { fault, signals, slot, use, scope, kept } = await startFailingThread();
+    expect(fault).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: unreachable' });
+    signals.close();
     expect(Atomics.load(slot, 0)).toBe(SLOT_FAILED);
     expect(use.uses()).toBe(0);
     expect(scope.postMessage).not.toHaveBeenCalled();
+    // The thread gave back its place in the run's kept bytes (review of WW4m R3, nit 5): the run's two threads have one
+    // each, so the second takes the first's read-ahead from the run's store and reads nothing.
+    const reads: number[] = [];
+    const read = (at: number, stop: number) => (reads.push(at), new Uint8Array(stop - at));
+    for (const thread of [new KeptStore(kept), new KeptStore(kept)]) thread.read(0, 1_000_000, 0, 10, read, () => {});
+    expect(reads).toEqual([0]);
+  });
+
+  // Review r2 of line WQA's D49b, L-b (2026-12-04): a reason whose message cannot be read (a revoked Proxy, a message
+  // getter that throws) no longer throws out of the worker's catch, where the fault went untold and the slot stayed.
+  it('reports a thread that stops with a reason whose message cannot be read, and ends its slot failed', async () => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const unreadable = new Error('kept');
+    Object.defineProperty(unreadable, 'message', {
+      get() {
+        throw new Error('no message');
+      },
+    });
+    for (const reason of [revoked.proxy, unreadable]) {
+      thrown.reason = () => reason;
+      const { fault, signals, slot, use, scope } = await startFailingThread();
+      expect(fault).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: an error without a message' });
+      signals.close();
+      expect(Atomics.load(slot, 0)).toBe(SLOT_FAILED);
+      expect(use.uses()).toBe(0);
+      expect(scope.postMessage).not.toHaveBeenCalled();
+    }
   });
 });

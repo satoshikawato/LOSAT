@@ -63,7 +63,8 @@ pub(super) enum Failure {
     /// A `CArgException` of `AsInputFile` in `Run` (the reader's report of it).
     Arg(crate::ncbi_app::args::ArgException),
     /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`): the
-    /// run ends at once, exit status 0, no message.
+    /// run ends at once; the stop's status is 0, and the run's end makes it `BLAST failed to write
+    /// output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04).
     ClosedPipe,
 }
 
@@ -99,6 +100,11 @@ pub(super) fn unsupported(what: &str) -> String {
 /// `CMaskReader::GetNextSequence` of a source of sequences.
 pub(super) trait SequenceSource {
     fn next_record(&mut self) -> Result<Option<Record>, Failure>;
+    /// The lines that the source's database reader wrote to `cerr` and that were not written yet
+    /// (`MaskBdbReader::take_cerr`); none for FASTA.
+    fn take_cerr(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
 }
 
 /// What the application posts and returns for a failure: the diagnostic lines and the exit
@@ -182,25 +188,53 @@ pub(super) fn run(
     out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
-    let mut writer = writer(options)?;
+    let (mut writer, source) = started(options, stdin)?;
     // A failed write leaves NCBI's stream bad, and the text writers go on silently (exit 0):
     // `out` drops the bytes after the first failed write.
-    let result = masks_of_input(options, stdin, &mut writer, out, diag);
+    let result = source.and_then(|source| masks_of_input(options, source, &mut writer, out, diag));
     finish(writer, out, diag, result, options.outfmt, super::PROGRAM)
+}
+
+/// The reader of `-in` (`reader`).
+type Source<'a> = Box<dyn SequenceSource + 'a>;
+
+// NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp:288-290
+/// The first steps of `run` after `-out` (`app::output`), which LOSAT Web's check takes too
+/// (`check`; line NP WW4f, 2026-11-28): the writer of `-outfmt` made (`writer`), then `-in`
+/// opened and its reader made (`reader`), whose failure the writer outlives (`run` gives it to
+/// `finish`, which writes the writer's object first).
+fn started<'a>(
+    options: &Options<'_>,
+    stdin: &'a mut Cin<'_>,
+) -> Result<(MaskWriter, Result<Source<'a>, Failure>), Failure> {
+    let writer = writer(options)?;
+    Ok((writer, reader(options, stdin)))
+}
+
+// No NCBI counterpart: LOSAT Web's check of the words (line NP WW4f, 2026-11-28).
+/// `run` up to where it reads the input past its start (`started`): the failure that `run` gets
+/// there. The writer's object, which `finish` writes to `-out` for that failure, is the run's.
+pub(super) fn check(options: &Options<'_>, stdin: &mut Cin<'_>) -> Result<(), Failure> {
+    started(options, stdin)?.1.map(drop)
 }
 
 fn masks_of_input(
     options: &Options<'_>,
-    stdin: &mut Cin<'_>,
+    mut source: Source<'_>,
     writer: &mut MaskWriter,
     out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
-    let mut source = reader(options, stdin)?;
+    diag.cerr_lines(source.take_cerr());
     let level = options.level as u32;
     let window = options.window as u32;
     let linker = options.linker as u32;
-    while let Some(record) = source.next_record()? {
+    loop {
+        let next = source.next_record();
+        diag.cerr_lines(source.take_cerr());
+        let Some(record) = next? else {
+            break;
+        };
         post_read_texts::<Failure>(&record.texts, diag)?;
         if record.iupac.is_empty() {
             continue;
@@ -280,6 +314,10 @@ fn database_failure(error: BdbError) -> Failure {
 }
 
 impl SequenceSource for DatabaseSource {
+    fn take_cerr(&self) -> Vec<Vec<u8>> {
+        self.reader.take_cerr()
+    }
+
     fn next_record(&mut self) -> Result<Option<Record>, Failure> {
         let record = self.reader.next_record().map_err(database_failure)?;
         // NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp:292-296

@@ -217,16 +217,18 @@ LOSAT は、NCBI BLAST+ を純 Rust で再実装したものである。宣言�
 Main thread ─ Vue UI（表示だけ）
             └ Application coordinator（Vue に依存しない TS）
                  Draft / Queue / Runs / 結果の索引 / ViewState / Candidates
-                 │ MessagePort                         │ MessagePort
+                 │ postMessage                         │ postMessage
                  ▼                                     ▼
 Data worker（作業中はずっと動く）          Engine worker（取消のときに終了し、作り直す）
   ├ SourceStore：File の参照、レコード表     ├ adapter wasm（threaded / serial の reactor）
   │   └ serial の adapter wasm で索引を作る  ├ WASI shim と ThreadHost ─► スレッド用 worker（再利用する）
-  ├ BlockStore：OPFS | Memory               └ 結果のチャンクを Data worker へ直接送る
-  ├ Run の登録簿（仮 / 確定）、GC              （worker どうしの MessagePort）
+  ├ BlockStore：OPFS | Memory               └ 結果とツール出力のチャンクを main thread へ送る
+  ├ Run の登録簿（仮 / 確定）、GC              （main thread が Data worker へ渡す。buffer は移し、コピーしない）
   └ Web Lock（作業ごとの名前空間）
 Service Worker：release を固定した資産キャッシュだけ
 ```
+
+- worker どうしを直接つなぐ MessagePort はない。LOSAT Web はスレッドの間で MessagePort を移さない（`web/app/tests/unit/message-ports.test.ts` が守る）。検索結果のチャンクは Engine worker から main thread へ届き、main thread がそれを Data worker へ渡す。ツール（makeblastdb など）の出力のチャンクは、main thread のツール出力の受け口が `DataGateway.toolOutput` で Data worker へ渡す。どちらもチャンクの buffer を移し（transfer）、コピーしない。スレッド用 worker と memory の keeper が main thread へ知らせることは、共有 buffer の上で伝える（`web/packages/losat/src/infra/engine-worker/signals.ts`）。
 
 - 検索の実行中でも次のジョブのためにファイルを開けるように、FASTA の索引は Data worker で作る。そのため、Data worker は serial の adapter instance を別に持つ。
 - Engine worker は、作業状態の唯一のコピーを持たない（設計書 D01）。終了させても、失うのは warm な instance とそこに登録した Subject だけで、どちらも Data worker から作り直せる。
@@ -386,7 +388,7 @@ formatter は、HSP の行（outfmt 6/7）や節（outfmt 0 のスコアの行�
 | オブジェクト | 内容 | 設計書からの変更 |
 |---|---|---|
 | SourceRef | File の参照、または貼り付けたテキスト | そのまま |
-| DatasetRevision | source、レコード表、選択・除外、レコードごとの SHA-256。領域は、その役割のレコードが 1 つのときだけ持つ（DW-9） | 不変。編集すると新しい revision になる |
+| DatasetRevision | source、レコード表（レコードごとの位置、ID、長さ、核酸かタンパク質かの推定）、選択・除外。領域は、その役割のレコードが 1 つのときだけ持つ（DW-9） | 不変。編集すると新しい revision になる |
 | RunSnapshot | program、正規化した argv、入力の名前・バイト・SHA-256、要求スレッド数、グループ ID | argv を中心に据えた（S01 で実装） |
 | RunRecord | 実際の経路（threaded / serial）、実スレッド数、切り替えの理由、エンジンの build、段階の時刻、エラー | そのまま（S01 で実装） |
 | ResultSet | 形式ごとのテキストのブロック参照、HSP レコード、query ごとの状態（ヒット無し、上限到達の可能性） | そのまま |

@@ -50,10 +50,15 @@ struct Probe {
 }
 
 impl Sequences for Probe {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        super::tests::labels_match(self, a, b)
+    }
+
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(index) => self.subjects[index as usize].0,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend(
             letters[from as usize..=to as usize]
@@ -66,6 +71,7 @@ impl Sequences for Probe {
         out.extend_from_slice(match seq {
             SeqKey::Query => b"Query_1",
             SeqKey::Subject(index) => self.subjects[index as usize].1.as_bytes(),
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         });
     }
 
@@ -73,6 +79,7 @@ impl Sequences for Probe {
         let masks = match seq {
             SeqKey::Query => &self.query_masks,
             SeqKey::Subject(index) => &self.subject_masks[index as usize],
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend(masks.iter().map(|&(from, to)| (from, to, 0)));
     }
@@ -195,7 +202,15 @@ fn section(
             );
             crate::report::serial::seqalign::nucleotide_row_segments(&hit, &mut segments)
         };
-        hsps.push_dense_seg(subject, segments.starts(), segments.lens(), 0, 0, strands);
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            subject,
+            segments.starts(),
+            segments.lens(),
+            0,
+            0,
+            strands,
+        );
     }
     let view = View {
         identity: matches!(format, 1 | 3),

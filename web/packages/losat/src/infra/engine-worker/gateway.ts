@@ -1,7 +1,7 @@
 // The Wasm EngineGateway (plan §3.1, §4.6, §4.7, §5.5): the main-thread side of the Engine
 // worker. It chooses the threads of a search, starts an Engine worker (a runtime
-// generation) when there is none, posts the search with the Data worker's output port,
-// and relays the phases. A cancel ends the Engine worker with its thread workers; the next
+// generation) when there is none, posts the search, gives the messages of its output to the
+// run's sink (the Data worker's, ports/run-output.ts) and relays the phases. A cancel ends the Engine worker with its thread workers; the next
 // search starts a new generation, whose instance registers the subject again from the run
 // snapshot's bytes (R1). Messages of an older generation are dropped. A worker that ends by
 // itself fails its search: with an error event, or by the release of the Web Lock that it holds
@@ -16,8 +16,13 @@
 // caller's sinks or collects them as Blobs: the Gateway holds no output whole (D-WW3-6), and where the page can share memory
 // with the worker the worker waits while the sinks are behind (tool-credit.ts, D-WW3-11). `validateTool` runs on the Engine
 // worker too, with the run's directory (D-WW3-10): the Gateway keeps the checks that are pending and posts them again to
-// the next worker when the one they went to ends.
+// the next worker when the one they went to ends. A generation starts on the serial module alone, which is all that a check,
+// a tool run and a search of one thread need; where the page can share memory with its workers, the threaded module is
+// loaded in the background once the first worker has started (or for the first search or preparation of more than one
+// thread, if that comes first), and given to a generation before its first such command (modulesFor, loadAhead,
+// giveThreads; line NP WW4k).
 import type { CountsFile } from '../../domain/counts.js';
+import { toError } from '../../domain/failure.js';
 import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
 import {
@@ -41,27 +46,27 @@ import {
   type ToolValidation,
   type ValidationResult,
 } from '../../ports/engine.js';
+import type { RunOutputSink } from '../../ports/run-output.js';
 import { engineBuildName, type EngineAssets } from '../reactor/assets.js';
 import type { EngineControl, ToolControl } from '../reactor/control.js';
-import { loadReactor } from '../reactor/instance.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
 import { InstanceUse } from './instance-use.js';
-import { answerLink } from './link.js';
+import { loadInWorker } from './module-loader.js';
 import { chooseThreads, DEFAULT_RENEWAL, limitsHolding, renewalReason, type RenewalLimits } from './policy.js';
 import type {
   EngineCommand,
   EngineEvent,
   EngineInit,
-  KeeperGrow,
   ModuleSource,
   WorkerError,
   WorkerCounts,
   WorkerInput,
-  WorkerLink,
   WorkerRun,
   WorkerTool,
+  WorkerThreads,
   WorkerToolValidate,
 } from './protocol.js';
+import { EngineSignals } from './signals.js';
 import { createToolCredit, ToolCreditPage } from './tool-credit.js';
 import { ToolOutputRouter } from './tool-output.js';
 
@@ -71,6 +76,9 @@ import { ToolOutputRouter } from './tool-output.js';
  */
 export type RuntimeEnd = 'at-once' | 'grown';
 
+/** An engine module: the serial reactor or the threaded one (`WasmEngineOptions.loadModule`). */
+export type EngineModule = 'serial' | 'threads';
+
 export interface WasmEngineOptions {
   readonly assets: EngineAssets;
   /** describe/start/validate (and optional describeTool): the Data worker's serial reactor (`reactorControl`). `validateTool` is not here: it runs on the Engine worker. */
@@ -79,8 +87,12 @@ export interface WasmEngineOptions {
   readonly renewal?: Partial<RenewalLimits>;
   /** Starts an Engine worker (tests may start a test build). */
   readonly createWorker?: () => Worker;
-  /** Loads the two modules; by default they are fetched, checked and compiled (tests replace it). */
-  readonly loadModules?: () => Promise<{ readonly serial: ModuleSource; readonly threads: ModuleSource }>;
+  /**
+   * Loads one module; by default it is fetched, checked and compiled in a worker of its own (module-loader.ts; tests replace
+   * it). Each is loaded once: the serial module for the first command, the threaded one ahead once the first worker has
+   * started (loadAhead) or for the first command that needs it (modulesFor).
+   */
+  readonly loadModule?: (module: EngineModule) => Promise<ModuleSource>;
   /** Told how each runtime ended (tests record it). */
   readonly onRuntimeEnd?: (end: RuntimeEnd) => void;
   /** The Web Locks with which the Gateway learns that a worker ended (worker-life.ts); the browser's by default (tests replace them). */
@@ -103,26 +115,26 @@ interface Generation {
   /** The threads and argv of the last preparation posted since the last search (prepare). */
   prepared: string | undefined;
   /**
-   * The link of the keeper of the threaded instance's shared memory (memory-keeper.ts, link.ts): the last that the Engine
-   * worker posted, the keeper of the memory in use (runtime.ts, load). The main thread holds no shared memory: a
-   * reference here would keep the memory until this thread collects it.
+   * The words on `use`'s buffer on which the thread workers tell of a thread that stopped, and the Gateway asks the keeper
+   * of the threaded instance's shared memory to grow it (signals.ts); undefined with `use`. The main thread holds no shared
+   * memory: a reference here would keep the memory until this thread collects it (memory-keeper.ts).
    */
-  keeper: MessagePort | undefined;
-  /**
-   * The main thread's ends of the links of the generation's current ThreadHost: its keeper's and its thread workers'
-   * (link.ts). They are closed when another host links its keeper, and when the generation ends.
-   */
-  readonly links: MessagePort[];
+  readonly signals: EngineSignals | undefined;
   /**
    * Whether the threaded instance is in use, read and marked synchronously (instance-use.ts,
    * retire). Undefined where the page cannot share memory: no threaded instance starts then.
    */
   readonly use: InstanceUse | undefined;
+  /**
+   * Whether the worker has the threaded module (giveThreads): `init` gives it the serial module only, and the first search or
+   * preparation of more than one thread gives it the threaded one.
+   */
+  threads: boolean;
   /** The Web Lock that the worker holds for as long as it lives (EngineInit.lifeLock). */
   readonly lifeLock: string;
   /** Ends the wait for that lock when the Gateway ends the worker itself (end). */
   readonly life: AbortController;
-  /** Whether the generation has ended (end): its worker, its links and the keeper are gone. */
+  /** Whether the generation has ended (end): its worker, its thread workers and the keeper are gone. */
   ended: boolean;
   /**
    * Whether the worker said that it started (`started`, the answer to `init`): an error before it is a worker that could
@@ -138,6 +150,8 @@ interface ActiveRun {
   /** Takes the run's `RuntimeInfo`, or a tool run's `ToolRunResult` (`tool` is set). */
   readonly resolve: (value: RuntimeInfo | ToolRunResult) => void;
   readonly reject: (error: Error) => void;
+  /** A search: where the messages of its output go (Engine.run's `output`). */
+  readonly output?: RunOutputSink;
   /** A tool run: where the worker's chunks and frames go. */
   readonly tool?: ToolOutputRouter;
   /** A tool run where the page can share memory with the worker: the counter of the bytes that the page has not taken. */
@@ -167,11 +181,25 @@ interface PendingValidation {
 /** How many such ends a check survives: a worker that ends each time it is asked would otherwise be started again for good. */
 const VALIDATION_ENDS = 3;
 
+/**
+ * Whether the page can share memory with its workers: one that cannot has no SharedArrayBuffer, or cannot post one (not
+ * cross-origin isolated). Its Engine worker gets no InstanceUse and runs every search on the serial module (runtime.ts).
+ */
+function pageSharesMemory(): boolean {
+  // The thread workers and the keeper of a threaded instance signal the page on shared memory, on which it waits without
+  // blocking (signals.ts): Atomics.waitAsync, in Chromium, Firefox and WebKit of 2026.
+  return typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false && typeof Atomics.waitAsync === 'function';
+}
+
 export class WasmEngine implements EngineGateway, ToolEngine {
   private current: Generation | undefined;
   private active: ActiveRun | undefined;
   private generations = 0;
-  private modules: Promise<{ readonly serial: ModuleSource; readonly threads: ModuleSource }> | undefined;
+  private readonly loads = new Map<EngineModule, Promise<ModuleSource>>();
+  /** Counts the preparations and searches asked for: a preparation that waited for its modules is posted only if it is still the last (prepare). */
+  private asks = 0;
+  /** Whether the threaded module was loaded ahead (loadAhead): once for the page; after a failure, the commands that need it load it again. */
+  private aheadAsked = false;
   private readonly renewal: RenewalLimits;
   private readonly locks: LifeLocks | undefined;
   private readonly validations = new Map<string, PendingValidation>();
@@ -200,27 +228,29 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     return this.options.control.validate(argv, registry);
   }
 
-  run(request: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
+  run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
     if (this.active !== undefined) return Promise.reject(new Error('the engine runs one search at a time'));
+    // A preparation that still waits for its modules is older than this search (prepare).
+    this.asks += 1;
     return new Promise<RuntimeInfo>((resolve, reject) => {
       const active: ActiveRun = {
         runId: request.runId,
         onPhase,
+        output,
         resolve: (info) => resolve(info as RuntimeInfo),
         reject,
         generation: undefined,
         settled: false,
       };
       this.active = active;
-      this.launch(active, request, output).catch((error: unknown) => {
-        output.close();
-        this.settle(active, error instanceof Error ? error : new Error(String(error)));
+      this.launch(active, request).catch((error: unknown) => {
+        this.settle(active, toError(error));
       });
     });
   }
 
   /**
-   * Checks the words of a tool (`windowmasker`) as the command line does before the tool opens a file (`ToolEngine.validateTool`),
+   * Checks the words of a tool (`windowmasker`) as the command line does, up to where the tool reads an input past its start (`ToolEngine.validateTool`),
    * on the Engine worker's loaded instance (the serial one when none is: it disturbs no runtime that the searches use), with
    * `options.directory` opened there as for `runTool` (the check reads the run's registry files). It takes its turn in the
    * worker like a run: behind the run in progress, if there is one. It makes the engine no busier: a run may start while it is
@@ -272,15 +302,17 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       };
       this.active = active;
       signal?.addEventListener('abort', stop, { once: true });
-      this.launchTool(active, argv, options.directory).catch((error: unknown) => this.settle(active, error instanceof Error ? error : new Error(String(error))));
+      this.launchTool(active, argv, options.directory).catch((error: unknown) => this.settle(active, toError(error)));
     });
   }
 
   /**
    * Starts the runtime of a search like `hint` before it comes (EngineGateway.prepare): the
-   * modules, the Engine worker, the instance and the thread workers that the search would
+   * modules that it needs (modulesFor), the Engine worker, the instance and the thread workers that the search would
    * start, a renewal that the next search would make, and with the hint's argv the warm-up
-   * of that search (warm-up.ts). Nothing happens while a search runs.
+   * of that search (warm-up.ts). Nothing happens while a search runs. The hints are taken in the order asked: a preparation
+   * that waited for its modules (the threaded one) is dropped when a later preparation or a search was asked meanwhile, so a
+   * newer hint of one thread is not followed by the older one of more.
    */
   prepare(hint: EnginePrepareHint): void {
     if (this.active !== undefined) return;
@@ -289,15 +321,17 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       hint.inputBytes,
       this.options.hardwareConcurrency ?? navigator.hardwareConcurrency,
     );
-    this.compiled()
+    const asked = ++this.asks;
+    this.modulesFor(threads)
       .then((modules) => {
-        // A search that started meanwhile prepares for itself.
-        if (this.active !== undefined) return;
+        // A later hint, or a search asked meanwhile (which prepares for itself), replaces this one.
+        if (asked !== this.asks || this.active !== undefined) return;
         if (this.current?.renew !== undefined) this.retire();
-        const generation = this.current ?? this.startGeneration(modules);
+        const generation = this.current ?? this.startGeneration(modules.serial);
         const prepared = [threads, ...(hint.argv ?? [])].join('\0');
         if (generation.prepared === prepared) return;
         generation.prepared = prepared;
+        if (modules.threads !== undefined) this.giveThreads(generation, modules.threads);
         this.post(generation.worker, {
           type: 'prepare',
           generation: generation.id,
@@ -305,7 +339,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
           ...(hint.argv === undefined ? {} : { argv: hint.argv }),
         });
       })
-      // The next search loads the modules (or starts the worker) again and reports the failure.
+      // The next search loads the module (or starts the worker) again and reports the failure.
       .catch(() => undefined);
   }
 
@@ -318,10 +352,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   private async launchTool(active: ActiveRun, argv: readonly string[], files: ToolRunOptions['directory']): Promise<void> {
-    const modules = await this.compiled();
+    const { serial } = await this.modulesFor(1);
     if (active.settled) return;
     if (this.current?.renew !== undefined) this.retire();
-    const generation = this.current ?? this.startGeneration(modules);
+    const generation = this.current ?? this.startGeneration(serial);
     active.generation = generation;
     generation.prepared = undefined;
     const command: WorkerTool = {
@@ -337,17 +371,17 @@ export class WasmEngine implements EngineGateway, ToolEngine {
 
   /** Posts the checks that wait for a worker (`validateTool`; those whose worker ended) to the current generation, starting one if needed. */
   private postValidations(): void {
-    this.compiled().then(
-      (modules) => {
+    this.modulesFor(1).then(
+      ({ serial }) => {
         const waiting = [...this.validations.values()].filter((validation) => validation.generation === undefined);
         if (waiting.length === 0) return;
         let generation: Generation;
         try {
-          generation = this.current ?? this.startGeneration(modules);
+          generation = this.current ?? this.startGeneration(serial);
         } catch (error) {
           // A worker that cannot be started (a refused `new Worker`, a throwing `createWorker`): every check that waits for one
           // fails with the reason, as a run does (`launchTool`); a later call asks again.
-          for (const validation of waiting) this.dropValidation(validation, toThrown(error));
+          for (const validation of waiting) this.dropValidation(validation, toError(error));
           return;
         }
         for (const validation of waiting) {
@@ -362,14 +396,14 @@ export class WasmEngine implements EngineGateway, ToolEngine {
           try {
             this.post(generation.worker, command);
           } catch (error) {
-            this.dropValidation(validation, toThrown(error));
+            this.dropValidation(validation, toError(error));
           }
         }
       },
       (error: unknown) => {
-        // The modules did not load: the checks that wait fail with the reason (a later call loads them again).
+        // The serial module did not load: the checks that wait fail with the reason (a later call loads it again).
         for (const validation of [...this.validations.values()].filter((entry) => entry.generation === undefined)) {
-          this.dropValidation(validation, toThrown(error));
+          this.dropValidation(validation, toError(error));
         }
       },
     );
@@ -395,17 +429,17 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       return;
     }
     if (event.error.stopped === true) this.fail(generation, new Error(ENGINE_ENDED), true);
-    validation.reject(toError(event.error));
+    validation.reject(errorOfWorker(event.error));
   }
 
   /** A tool run whose sink failed: its worker ends (the tool may still be running), and the run rejects with the sink's error. */
   private stopTool(active: ActiveRun, error: unknown): void {
     if (active.settled) return;
     if (active.generation !== undefined && active.generation === this.current) this.retire();
-    this.settle(active, error instanceof Error ? error : new Error(String(error)));
+    this.settle(active, toError(error));
   }
 
-  private async launch(active: ActiveRun, request: EngineRunRequest, output: MessagePort): Promise<void> {
+  private async launch(active: ActiveRun, request: EngineRunRequest): Promise<void> {
     // A run searches its subject and the files of its directory (the database of -db, the repeat database of
     // BLASTN's -filtering_db), by their size.
     const searched = (request.subject?.bytes.length ?? 0) + (request.files ?? []).reduce((total, { file }) => total + file.size, 0);
@@ -414,15 +448,13 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       (request.query?.bytes.length ?? 0) + searched,
       this.options.hardwareConcurrency ?? navigator.hardwareConcurrency,
     );
-    const modules = await this.compiled();
-    if (active.settled) {
-      output.close();
-      return;
-    }
+    const modules = await this.modulesFor(threads);
+    if (active.settled) return;
     if (this.current?.renew !== undefined) this.retire();
-    const generation = this.current ?? this.startGeneration(modules);
+    const generation = this.current ?? this.startGeneration(modules.serial);
     active.generation = generation;
     generation.prepared = undefined;
+    if (modules.threads !== undefined) this.giveThreads(generation, modules.threads);
     const program = request.argv[0] ?? '';
     const command: WorkerRun = {
       type: 'run',
@@ -437,44 +469,90 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
       ...(request.windowMasker === undefined ? {} : { windowMasker: workerCounts(request.windowMasker) }),
       ...(request.conffile === undefined ? {} : { conffile: request.conffile }),
-      output,
     };
-    generation.worker.postMessage(command, [output]);
+    generation.worker.postMessage(command);
   }
 
-  /** Fetches, checks and compiles both modules once; each generation gets the compiled ones. */
-  private compiled(): Promise<{ readonly serial: ModuleSource; readonly threads: ModuleSource }> {
-    if (this.modules === undefined) {
-      const modules =
-        this.options.loadModules?.() ??
-        Promise.all([loadReactor(this.options.assets.serial), loadReactor(this.options.assets.threads)]).then(([serial, threads]) => ({
-          serial,
-          threads,
-        }));
-      this.modules = modules;
-      // A failed load is tried again by the next search.
-      modules.catch(() => {
-        if (this.modules === modules) this.modules = undefined;
-      });
+  /**
+   * What a command of `threads` threads needs before it is posted: the serial module, on which every generation starts and
+   * which is all that a check, a tool run and a search of one thread need, and for more than one thread also the threaded
+   * module, which the worker then starts (runtime.ts, `load`). A page that cannot share memory with its workers
+   * (pageSharesMemory) needs the serial module alone: its worker runs such a search on the serial module, with the reason
+   * (runtime.ts, `threadedSupport`). Each is fetched, checked and compiled once, off the page's main thread
+   * (module-loader.ts): the serial module for the first command, the threaded one once the first worker has started
+   * (loadAhead) or for the first command that needs it, whichever comes first; a failed load is tried again by the next one
+   * (`loaded`). Loaded alone, the serial module is ready about twice as soon as beside the threaded one (line
+   * NP WW4j, 2026-11-29: 0.09 s against 0.18 s in Chromium, 0.72 s against 1.61 s in WebKit), so the threaded load waits
+   * for the worker's start. A command that needs both before either has loaded loads them together, which made both ready
+   * no later than one after the other.
+   */
+  private async modulesFor(threads: number): Promise<{ readonly serial: ModuleSource; readonly threads?: ModuleSource }> {
+    if (threads <= 1 || !pageSharesMemory()) return { serial: await this.loaded('serial') };
+    const [serial, threaded] = await Promise.all([this.loaded('serial'), this.loaded('threads')]);
+    return { serial, threads: threaded };
+  }
+
+  /**
+   * Once the first worker has started on the serial module, loads the threaded one in the background, so that a search
+   * or preparation of more than one thread finds it loaded (modulesFor). Loaded only at the preparation of such a search
+   * (the form asking for more than one thread), it came after the search was asked in Firefox, 0.26-0.43 s after the
+   * preparation, and a check then a 4-thread search ended later than with both loaded at the check (line NP WW4k run 3,
+   * 2026-11-29: 2.73 s against 2.31 s). The load runs off the page's main thread (module-loader.ts). A page that cannot
+   * share memory (pageSharesMemory) starts no threaded instance, so it does not load that module. Loaded ahead once for the
+   * page: a failed load is tried again by the next command that needs it, not by each new generation.
+   */
+  private loadAhead(): void {
+    if (this.aheadAsked || !pageSharesMemory()) return;
+    this.aheadAsked = true;
+    this.loaded('threads').catch(() => undefined);
+  }
+
+  /** `module`, loaded once (modulesFor); a failed load is tried again by the next call. */
+  private loaded(module: EngineModule): Promise<ModuleSource> {
+    const held = this.loads.get(module);
+    if (held !== undefined) return held;
+    const loading = this.load(module);
+    this.loads.set(module, loading);
+    loading.catch(() => {
+      if (this.loads.get(module) === loading) this.loads.delete(module);
+    });
+    return loading;
+  }
+
+  private load(module: EngineModule): Promise<ModuleSource> {
+    return this.options.loadModule?.(module) ?? loadInWorker(this.options.assets[module], ENGINE_NOT_STARTED);
+  }
+
+  /**
+   * Gives the worker of `generation` the threaded module, once, before the first search or preparation of more than one
+   * thread that is posted to it: `init` gives it the serial module only.
+   */
+  private giveThreads(generation: Generation, module: ModuleSource): void {
+    if (generation.threads) return;
+    generation.threads = true;
+    const command: WorkerThreads = { type: 'threads', generation: generation.id, module };
+    try {
+      this.post(generation.worker, command);
+    } catch {
+      // As for `init`: a browser that cannot post a compiled module; the worker fetches and compiles.
+      this.post(generation.worker, { ...command, module: { asset: this.options.assets.threads } });
     }
-    return this.modules;
   }
 
-  private startGeneration(modules: { readonly serial: ModuleSource; readonly threads: ModuleSource }): Generation {
+  private startGeneration(serial: ModuleSource): Generation {
     const id = ++this.generations;
     const worker =
       this.options.createWorker?.() ??
       new Worker(new URL('./engine-worker.js', import.meta.url), { type: 'module', name: 'losat-engine' });
-    // A page that cannot share memory with its workers has no SharedArrayBuffer, or cannot post one.
-    const use = typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false ? InstanceUse.create() : undefined;
+    const use = pageSharesMemory() ? InstanceUse.create() : undefined;
     const generation: Generation = {
       id,
       worker,
-      keeper: undefined,
-      links: [],
+      signals: use === undefined ? undefined : new EngineSignals(use.buffer),
       renew: undefined,
       prepared: undefined,
       use,
+      threads: false,
       lifeLock: `losat-web:engine-life:${crypto.randomUUID()}`,
       life: new AbortController(),
       ended: false,
@@ -493,11 +571,15 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       );
     };
     worker.onmessageerror = () => this.fail(generation, new Error('The engine worker sent a message that could not be read'));
+    // A thread that stopped or did not start fails the search (signals.ts); the wait ends with the generation (end).
+    void generation.signals?.nextFault().then((fault) => {
+      if (fault !== undefined) this.fail(generation, new Error(fault.message));
+    });
     const { assets } = this.options;
     const init: EngineInit = {
       type: 'init',
       generation: id,
-      modules,
+      serial,
       builds: { serial: engineBuildName('serial', assets.serial), threads: engineBuildName('threads', assets.threads) },
       lifeLock: generation.lifeLock,
       ...(use === undefined ? {} : { use: use.buffer }),
@@ -506,7 +588,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       this.post(worker, init);
     } catch {
       // A browser that cannot post a compiled module: the worker fetches and compiles.
-      this.post(worker, { ...init, modules: { serial: { asset: assets.serial }, threads: { asset: assets.threads } } });
+      this.post(worker, { ...init, serial: { asset: assets.serial } });
     }
     this.current = generation;
     return generation;
@@ -526,17 +608,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       }
       return;
     }
-    if (event.type === 'link') {
-      this.link(generation, event);
-      return;
-    }
     if (generation !== this.current) return;
     if (event.type === 'started') {
       generation.started = true;
-      return;
-    }
-    if (event.type === 'fault') {
-      this.fail(generation, new Error(event.message));
+      this.loadAhead();
       return;
     }
     if (event.type === 'tool-validated' || event.type === 'tool-validate-failed') {
@@ -547,6 +622,12 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (active === undefined || active.settled || active.generation !== generation || active.runId !== event.runId) return;
     if (event.type === 'phase') {
       active.onPhase(event.phase);
+      return;
+    }
+    if (event.type === 'output') {
+      // On to the Data worker, with a chunk's bytes moved again (ports/run-output.ts).
+      const { message } = event;
+      active.output?.postMessage(message, message.type === 'chunk' ? [message.bytes.buffer] : []);
       return;
     }
     if (event.type === 'tool-chunk') {
@@ -567,14 +648,14 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       // The result comes once the router has handed every chunk and frame that the worker posted before it to the sinks.
       router.finish().then(
         (collected) => this.settle(active, undefined, { status, ...collected }),
-        (error: unknown) => this.settle(active, error instanceof Error ? error : new Error(String(error))),
+        (error: unknown) => this.settle(active, toError(error)),
       );
       return;
     }
     if (event.type !== 'done') return;
     if (!event.ok) {
       if (event.error.stopped === true) this.retire();
-      this.settle(active, toError(event.error));
+      this.settle(active, errorOfWorker(event.error));
       return;
     }
     const { result } = event;
@@ -593,30 +674,6 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(result.runFiles === undefined ? {} : { runFiles: result.runFiles }),
       ...(result.printed === undefined ? {} : { printed: result.printed }),
       ...(result.readRecords === undefined ? {} : { readRecords: result.readRecords }),
-    });
-  }
-
-  /**
-   * Answers the main thread's end of a link of a thread worker or the keeper (link.ts): a thread that stopped fails the
-   * search, and the keeper's answer to the grow ends the generation (retire). Also while the generation is ending, which
-   * may wait for that answer; the links close when it has ended (end).
-   *
-   * A ThreadHost links its keeper first, and the runtime makes a host only once the previous one has ended with its
-   * thread workers and keeper (runtime.ts, load: a search after one on the other module, a failed preparation). The
-   * links before a keeper's lead to workers that are gone: they are closed then. They stayed open until the generation
-   * ended, which with Auto threads alternating small and large searches kept up to 32 more for each switch for the
-   * whole session (the review of line WQA's D8, L1, 2026-11-20).
-   */
-  private link(generation: Generation, event: WorkerLink): void {
-    const { port } = event;
-    if (event.role === 'keeper') {
-      for (const earlier of generation.links.splice(0)) earlier.close();
-      generation.keeper = port;
-    }
-    generation.links.push(port);
-    answerLink(port, (message) => {
-      if (message?.type === 'fault') this.fail(generation, new Error(message.message));
-      else if (message?.type === 'grown') this.end(generation, 'grown');
     });
   }
 
@@ -664,8 +721,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
    * once waited before it ended the worker without the grow. Once the generation is retiring, the
    * Engine worker ends none of its thread workers and not the keeper, also after the instance
    * stopped (ThreadHost.terminate, runtime.ts dispose), and the keeper answers also when the grow
-   * fails (memory-keeper.ts). Until then the ended search may still run and write to its output
-   * port, whose Data worker side the coordinator discards. The page waits for the worker's lock until
+   * fails (memory-keeper.ts). Until then the ended search may still run and post its output, which the
+   * Gateway drops (the run has settled), as the coordinator discards what reached the Data worker. The page waits for the worker's lock until
    * the generation has ended: a worker that ends meanwhile ends it at once (lifeEnded).
    */
   private retire(endsChecks = false): void {
@@ -685,18 +742,19 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (generation.ended) return;
     generation.worker.onerror = null;
     generation.worker.onmessageerror = null;
-    // A use starts only once the keeper's link has had this thread's answer (thread-host.ts, prepare): a runtime in use
-    // has its keeper here.
-    const { keeper } = generation;
-    if (generation.use?.retire() !== true || keeper === undefined) {
+    const { signals } = generation;
+    if (generation.use?.retire() !== true || signals === undefined) {
       this.end(generation, 'at-once');
       return;
     }
-    const grow: KeeperGrow = { type: 'grow' };
-    keeper.postMessage(grow);
+    // A use starts only once the keeper of the instance's memory waits for this request (thread-host.ts, prepare); the
+    // answer ends the generation, and a generation that ends first (lifeEnded) answers false.
+    void signals.grow().then((grown) => {
+      if (grown) this.end(generation, 'grown');
+    });
   }
 
-  /** Ends a generation once: its worker, with its thread workers and the keeper, and its links. */
+  /** Ends a generation once: its worker, with its thread workers and the keeper, and the waits on its signals. */
   private end(generation: Generation, how: RuntimeEnd): void {
     if (generation.ended) return;
     generation.ended = true;
@@ -706,7 +764,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     generation.worker.onerror = null;
     generation.worker.onmessageerror = null;
     generation.worker.terminate();
-    for (const port of generation.links) port.close();
+    generation.signals?.close();
     try {
       this.options.onRuntimeEnd?.(how);
     } catch {
@@ -751,17 +809,12 @@ function workerInput(program: string, input: EngineInput): WorkerInput {
   };
 }
 
-/** A thrown value as an Error. */
-function toThrown(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
-}
-
 /**
  * Rebuilds an error of the worker with its name and message (as web/app/src/infra/data-worker/rpc.ts),
  * the files of a failed run (`runFilesOf`), and whether it ended the run's output with `fail`
  * (`runOutputFailedOf`).
  */
-function toError(error: WorkerError): Error {
+function errorOfWorker(error: WorkerError): Error {
   if (error.name === 'InputMismatchError' && error.role !== undefined && error.detail !== undefined) {
     return new InputMismatchError(error.role, error.detail);
   }

@@ -220,7 +220,7 @@ describe('WasmEngine.describeTool', () => {
         workerRef = worker;
         return worker as unknown as Worker;
       },
-      loadModules: async () => ({ serial: { asset: ASSETS.serial }, threads: { asset: ASSETS.threads } }),
+      loadModule: async (module) => ({ asset: ASSETS[module] }),
     });
     const description = await engine.describeTool('windowmasker');
     expect(workerRef).toBeDefined();

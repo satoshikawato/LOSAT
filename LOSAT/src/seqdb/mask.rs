@@ -934,7 +934,7 @@ impl SeqDb {
                     Ok(None) => {}
                     Ok(Some(found)) => {
                         return Some((
-                            self.volume_starts[run.volume] + vol_oid,
+                            self.volume_ranges[run.volume].oid(vol_oid),
                             self.volumes[run.volume].base().to_path_buf(),
                             found,
                         ))
@@ -983,7 +983,7 @@ impl SeqDb {
                 .flatten();
             for vol_oid in run.first..run.end {
                 let seq_ordinal = run.first_ordinal + (vol_oid - run.first);
-                let named_oid = self.volume_starts[run.volume] + vol_oid;
+                let named_oid = self.volume_ranges[run.volume].oid(vol_oid);
                 let length = if protein {
                     let signed = match protein_lengths
                         .as_ref()
@@ -1024,9 +1024,9 @@ impl SeqDb {
     /// offset array, before a sequence whose entries cannot be read (the search fails there
     /// first; `Column::first_blob_in`).
     fn searches_a_blob_of(&self, volume: usize, column: &super::column::Column) -> bool {
-        let start = self.volume_starts[volume];
-        let mut ordinal = self.ordinal_of(start);
-        let end_ordinal = self.ordinal_of(self.volume_starts[volume + 1]);
+        let range = self.volume_ranges[volume];
+        let mut ordinal = self.ordinal_of(range.first());
+        let end_ordinal = self.ordinal_of(range.end());
         while let Some(run) = self.x_block_range(ordinal, end_ordinal) {
             if run.volume != volume {
                 break;

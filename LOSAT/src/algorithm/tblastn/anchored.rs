@@ -60,10 +60,12 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    /// The letters of the row's Bioseq: a `-db` row reads the rank that holds the most of them
+    /// (`ShownSubjects::bioseq_rank`), as the row may hold the HSPs of its copies.
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
-        let subject = self.subject_letters.nt(s_idx);
+        let subject = self.subject_letters.nt(self.shown.bioseq_rank(s_idx));
         let end = (to as usize + 1 - shift).min(subject.len());
         let start = (from as usize - shift).min(end);
         let mut buffer = Vec::new();
@@ -79,12 +81,20 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.shown.oid(rank) {
             Some(oid) => database_label(self.shown.parsed_subject(rank), oid, out),
             None => record_label(&self.subject_records[rank], self.show_gis, out),
         }
+    }
+
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        self.queries[q_idx].seq_id()
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        self.shown.seq_id(s_idx as usize, self.subject_records)
     }
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {

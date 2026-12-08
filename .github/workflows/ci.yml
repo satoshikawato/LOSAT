@@ -79,6 +79,58 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
+      # No new site that goes around a concept's one owner. NCBI environment variables, OS names as
+      # text, direct output, 32-bit database lengths and fixed waits in the Web tests have no NCBI
+      # counterpart. The batch driver: NCBI reads, searches and reports the query batches in one
+      # loop per application (NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-304:
+      # prolog, each batch, then the epilog; an exception ends the loop), so the constructions of
+      # ErrorAfterBatchReports and the callers of the helpers that make it, the callers of the
+      # query-batch reader and planner, the programs' prolog writers, and the loops over the query
+      # batches are counted outside LOSAT/src/blastinput/batch_run.rs, the one driver (and, for the
+      # reader and the loops, the reader's own module); a loop under a `batches` name that iterates
+      # something else is an `#exempt` line with its reason. The scope: NCBI answers which holder a
+      # Seq-id resolves to, and whether a query of the batch takes a subject, with one scope
+      # (CScope), so the sites that decide it are counted outside LOSAT/src/scope/ (one `Scope`,
+      # line DBID), with the methods of the owners that LOSAT/tests/scope_owners.tsv lists
+      # (LOSAT/tests/check_scope_sites.py finds them). LOSAT/tests/owner_sites.tsv freezes the
+      # sites per family, file and key: a count above its row fails, a row rises above its frozen
+      # count only with the pull request named at the start of its case (and not at all once its
+      # family is shrink-only; until the v0.2.0 cut (C5), every family is
+      # reasons, and after it the code moves onto its owner instead), and a count below its row,
+      # or an exemption that takes fewer loops than its count, is printed with a warning (lower the
+      # row when you can). `--strict` fails on that too. The list and scope_owners.tsv of a pull
+      # request into dev are compared with those at its base commit (a policy cannot return from
+      # shrink-only to reasons, a frozen count rises only with a site moving files or in the pull
+      # request that flips that family to shrink-only, and a cased excess, an exemption or an
+      # owners' row that narrows the count needs a case of its own and is refused under
+      # shrink-only), and a shrink-only family's sites per key, summed over the files, and the
+      # matches each of its exemptions takes may not rise above those in the tree at that commit
+      # (read with git archive; a row or an exemption left above what is found gives no room); a
+      # promotion into main is checked against its own list only (each change was compared when
+      # it merged into dev).
+      - name: Owner-site ratchet
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
+            # Compare with the dev that GitHub merged this pull request with: the first parent of
+            # the merge commit checked out. The event's base sha can be older (run 47262321417),
+            # and an older base leaves the room that fixes merged since have freed. The shallow
+            # checkout hides the parents, so they are read from the commit itself.
+            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+            if [[ ${#parents[@]} -eq 2 ]]; then
+              BASE_SHA="${parents[0]}"
+            fi
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            python3 LOSAT/tests/check_owner_sites.py --root . --base "$BASE_SHA"
+          else
+            python3 LOSAT/tests/check_owner_sites.py --root .
+          fi
+      - name: Owner-site ratchet tests
+        run: |
+          python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
+          python3 -m unittest discover -s LOSAT/tests -p 'test_check_scope_sites.py'
       # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over
       # 512 KiB is split by row family before it reaches the 1 MB limit on committed files.
       - name: Manifest size check
@@ -142,6 +194,14 @@ jobs:
         run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v020.py LOSAT/tests/test_verify_release_archive_v020.py
       - name: Regression tooling tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_fast_regressions.py'
+      # No NCBI counterpart: the runs of db_search_fixtures.py end at their abort without a core dump
+      # (soft RLIMIT_CORE 1 byte; line PS item PS-RPSFULL).
+      - name: Fixture harness limit tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_db_search_fixtures.py'
+      # No NCBI counterpart: the trace reader, candidate list, allow-table check and row comparison
+      # of the read-set guard (below, in the fast output regressions job).
+      - name: Read-set guard tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_readset_guard.py'
       # No NCBI counterpart: the one replacement of a checkout-path prefix (Owner 2026-11-05): the
       # Stage G runs pass a run root of the frozen prefix's length, which outputs get back as the prefix.
       - name: Frozen path prefix tests
@@ -199,16 +259,47 @@ jobs:
       # request (changelog.d/README.md), so two pull requests never conflict in CHANGELOG.md.
       - name: Changelog fragments
         run: python3 scripts/changelog_fragments.py check
-      # No NCBI counterpart: maintainer bookkeeping. Pull requests take the next Product Decision
-      # version and exception number by hand; when two take the same one, Git stops the second with
-      # a conflict, and a conflict resolved by keeping both entries leaves one number twice (#1451
-      # and #1460 both wrote PD-LOSAT-NCBI-DEFECTS 1.68 = approved exception 20, 2026-11-21).
+      # No NCBI counterpart: maintainer bookkeeping. Pull requests took the next Product Decision
+      # version and exception number by hand; when two took the same one, Git stopped the second with
+      # a conflict, and a conflict resolved by keeping both entries left one number twice (#1451
+      # and #1460 both wrote PD-LOSAT-NCBI-DEFECTS 1.68 = approved exception 20, 2026-11-21). New
+      # entries are fragments named by their pull request's number (next step); this checks the
+      # version lists that the records' files keep.
       - name: Product Decision numbers
         run: python3 -I LOSAT/tests/check_pd_numbers.py --root .
       - name: Product Decision number check tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_pd_numbers.py'
+      # No NCBI counterpart: maintainer bookkeeping. A pull request writes what it adds to a decision
+      # record (a Product Decision, OWNER_DECISIONS.md, LINE_IDS.md, SWITCH_APPROVALS.md) into one file
+      # of its own next to the record, named by its number (docs/product_decisions/README.md,
+      # docs/decisions/README.md), so that two pull requests never write in one place or take one
+      # number. Every run checks the fragments' names and the first lines of the Product Decision
+      # fragments. A pull request into dev is compared, as in the owner-site ratchet, with the dev
+      # that GitHub merged it with (the first parent of the merge commit): the fragments it adds are
+      # named by its number, and the records' files take no new version entry, exception, section,
+      # list item or table row.
+      - name: Decision fragments
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
+            # The shallow checkout hides the parents, so they are read from the commit itself.
+            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+            if [[ ${#parents[@]} -eq 2 ]]; then
+              BASE_SHA="${parents[0]}"
+            fi
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$BASE_SHA" --pr "$PR_NUMBER"
+          else
+            python3 -I LOSAT/tests/check_decision_fragments.py --root .
+          fi
+      - name: Decision fragment check tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_decision_fragments.py'
       # No NCBI counterpart: maintainer bookkeeping. Line and stage IDs cited in CHANGELOG.md,
-      # changelog.d/ and docs/ that have no row in docs/decisions/LINE_IDS.md, as warnings only.
+      # changelog.d/ and docs/ that have no row in docs/decisions/LINE_IDS.md or LINE_IDS.d/, as
+      # warnings only.
       - name: Line IDs
         run: python3 scripts/line_ids.py check
       - run: cd LOSAT && cargo fmt --check
@@ -236,7 +327,7 @@ jobs:
       # is python.yml's check, which is not required; after clippy, so the `cargo metadata` of this
       # step cannot rewrite a stale LOSAT/Cargo.lock before clippy --locked reads it. The
       # advisories run in nightly.yml (job `audit`).
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20.2
       - name: cargo deny (bans, licenses, sources)
@@ -301,7 +392,7 @@ jobs:
           workspaces: LOSAT -> target
           cache-on-failure: true
           save-if: ${{ (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && matrix.part == 'rest' }}
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.148
       # The unit tests run no example: their archive is made without .github/nextest.toml, whose
@@ -358,7 +449,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.92.0
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.148
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -435,7 +526,7 @@ jobs:
       # No rust-cache: the job runs only on pull requests, and a pull request's cache serves only
       # that pull request (2026-11-12: 35 copies of 65 MiB; 32 of 45 runs found none). Without it
       # the check step took 28.5 s instead of 20.
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-semver-checks@0.51.0
       - name: Semver checks of losat::api against the base
@@ -559,6 +650,17 @@ jobs:
       - name: Floating-point contract (release binary)
         if: steps.select.outputs.programs != 'none'
         run: python3 LOSAT/tests/check_fp_contract.py binary --losat LOSAT/target/release/losat
+      # No NCBI counterpart: LOSAT refuses a -logfile that names a file the run reads (line WQA D23).
+      # Each row of LOSAT/tests/readset_guard_rows.tsv runs under strace; every file it opens to read
+      # is refused as -logfile, and every file refused is opened or allowed by readset_guard_allow.tsv;
+      # a path it looks for and does not find, as -logfile, is refused or changes nothing in the run;
+      # a row's known column lists the findings that open items own, and any other difference fails.
+      # GitHub's Ubuntu 24.04 image (20261122.23.1) has /usr/bin/strace; an image without it gets it from apt.
+      - name: Read-set guard (strace)
+        if: steps.select.outputs.programs != 'none'
+        run: |
+          command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq strace; }
+          python3 LOSAT/tests/readset_guard.py --losat LOSAT/target/release/losat --out .tmp/readset-guard
       - name: Output hashes, frozen hashes and outfmt 0 fixtures
         if: steps.select.outputs.programs != 'none'
         # LOSAT_X_REACH (LOSAT/src/utils/xreach.rs): every run records which side its conditional

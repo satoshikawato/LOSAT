@@ -204,11 +204,13 @@ impl Write for ClosedPipe {
     }
 }
 
-// A closed pipe ends NCBI's process by SIGPIPE outside Windows: the run ends at once,
-// silently, exit status 0, as dustmasker's (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+// A closed pipe ends NCBI's process by SIGPIPE outside Windows: the run ends at once, with
+// LOSAT's text of a failed write and exit status 6, as dustmasker's
+// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, the Owner's answer 「Q-RGT-PIPE=A」 of
+// 2026-12-04).
 #[test]
 #[cfg(not(windows))]
-fn a_closed_pipe_ends_the_run_silently() {
+fn a_closed_pipe_ends_the_run_at_once_as_a_failed_write() {
     for outfmt in ["interval", "fasta", "seqloc_asn1_text", "maskinfo_asn1_bin"] {
         let words = [OsString::from("-outfmt"), OsString::from(outfmt)];
         let mut err = Vec::new();
@@ -218,7 +220,11 @@ fn a_closed_pipe_ends_the_run_silently() {
             &mut ClosedPipe,
             &mut err,
         );
-        assert_eq!((status, err), (0, Vec::new()), "{outfmt}");
+        assert_eq!(
+            (status, err),
+            (6, b"BLAST failed to write output\n".to_vec()),
+            "{outfmt}"
+        );
     }
 }
 
@@ -235,34 +241,49 @@ impl Write for FullDisk {
     }
 }
 
-// As dustmasker's (review 2 of K1, F1): the text writers go on silently, exit status 0; the
-// serial writers' failure, which NCBI's `CObjectOStream` reports, is LOSAT's refusal.
+// As dustmasker's (review 2 of K1, F1): the text writers go on silently, exit status 0 in NCBI's
+// segmasker; the `seqloc_*` writers' failure, which NCBI's `CObjectOStream` reports, is LOSAT's
+// refusal; a `maskinfo_*` object that the standard output's buffer holds (under 4 KiB) is posted
+// by the stream's failed `Close`, exit status 0 in NCBI's. Where NCBI ends with exit status 0,
+// LOSAT ends with "BLAST failed to write output", exit status 6 (line RG's RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A).
 #[test]
-fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones() {
+fn a_failed_write_ends_the_text_writers_with_status_6_refuses_seqloc_and_posts_maskinfo() {
+    let failure = crate::cli::NativeError::write_failure();
+    let failure_text = String::from_utf8(failure.text().into_owned()).unwrap();
     for (outfmt, status) in [
-        ("interval", 0),
-        ("fasta", 0),
+        ("interval", 6),
+        ("fasta", 6),
         ("seqloc_asn1_text", 1),
-        ("maskinfo_xml", 1),
+        ("maskinfo_xml", 6),
     ] {
         let words = [OsString::from("-outfmt"), OsString::from(outfmt)];
+        let input = b">a\nQQQQQQQQQQQQQQQQQQQQ\n";
         let mut err = Vec::new();
         assert_eq!(
-            run_with(
-                &words,
-                &mut &b">a\nQQQQQQQQQQQQQQQQQQQQ\n"[..],
-                &mut FullDisk,
-                &mut err
-            ),
+            run_with(&words, &mut &input[..], &mut FullDisk, &mut err),
             status,
             "{outfmt}"
         );
-        let expected = match status {
-            0 => String::new(),
-            _ => format!(
+        let expected = if outfmt.starts_with("maskinfo") {
+            // A maskinfo_* object under 4 KiB: the posts of the stream's failed `Close`.
+            let mut object = Vec::new();
+            assert_eq!(
+                run_with(&words, &mut &input[..], &mut object, &mut Vec::new()),
+                0
+            );
+            crate::report::ostream::close_failure_posts("", object.len())
+                .into_iter()
+                .map(|line| String::from_utf8(line).unwrap())
+                .collect::<String>()
+                + &failure_text
+        } else if status == failure.exit {
+            failure_text.clone()
+        } else {
+            format!(
                 "Error: a failed write of the -outfmt {outfmt} output (NCBI's serial stream \
                      reports it) is not supported by LOSAT's SEGMASKER\n"
-            ),
+            )
         };
         assert_eq!(String::from_utf8(err).unwrap(), expected, "{outfmt}");
     }

@@ -57,8 +57,10 @@ use anyhow::Result;
 use super::options::OptionInputs;
 use super::writer::{encode_strategy_request, EncodedStrategyRequest, RequestInputs};
 use super::{ArchiveHandle, ArchiveRequest, HandleCarry, OptionsHandle, SearchedContext0};
-use crate::report::diag_log::{Posts, ERROR};
-use crate::report::ostream::{emit_strategy_posts, CoutStrategy, RequestPoint, StrategyStream};
+use crate::report::diag_log::Posts;
+use crate::report::ostream::{
+    emit_strategy_posts, CoutStrategy, DocumentEnd, RequestPoint, StrategyStream,
+};
 use crate::report::run_files::{
     Opening, RunFileName, RunFiles, SharedOpening, StrategyTarget as Target,
 };
@@ -84,11 +86,16 @@ pub trait StrategySink: Send {
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()>;
 
-    /// Writes the partial bytes flushed before a `NullElement` throw (`encoder::NullElement`).
+    /// Writes the request `bytes` that NCBI's object stream wrote before it threw (an element
+    /// stated as `NULL`, `encoder::NullElement`; or a delay buffer's read that failed), its writes
+    /// of its buffer before the throw `pieces` and its `803.7` posts `posts`
+    /// (`ostream::StrategyStream::write_partial`), which the stream ended as `end`.
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()>;
@@ -97,6 +104,12 @@ pub trait StrategySink: Send {
     /// (`ReceivedFile`), and goes to the run's receiver with the run's other files
     /// (`RunFiles::end`); a file of the disk is the file system's already.
     fn hand_over(&mut self) {}
+
+    /// A write of the file failed (`ostream::StrategyStream::failed`: a piece's write fault,
+    /// `Close`'s failed flush, `cerr`'s tie): the run ends as a failed write (`end_run`).
+    fn failed(&self) -> bool {
+        false
+    }
 
     /// The run's report stream is made (`StrategyExport::attach_report`): the sink of `-`
     /// (`CoutStrategy`) writes into it where it is standard output.
@@ -126,7 +139,9 @@ impl StrategySink for NoSink {
     fn write_partial(
         &mut self,
         _bytes: &[u8],
+        _pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        _end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
@@ -150,15 +165,21 @@ impl StrategySink for CoutStrategy {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        CoutStrategy::write_partial(self, bytes, posts, diagnostics, archive)
+        CoutStrategy::write_partial(self, bytes, pieces, posts, end, diagnostics, archive)
     }
 
     fn attach(&mut self, report: &RequestPoint) {
         CoutStrategy::attach(self, report);
+    }
+
+    fn failed(&self) -> bool {
+        CoutStrategy::failed(self)
     }
 }
 
@@ -177,11 +198,17 @@ impl StrategySink for StrategyStream {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        StrategyStream::write_partial(self, bytes, posts, diagnostics, archive)
+        StrategyStream::write_partial(self, bytes, pieces, posts, end, diagnostics, archive)
+    }
+
+    fn failed(&self) -> bool {
+        StrategyStream::failed(self)
     }
 }
 
@@ -226,7 +253,9 @@ impl StrategySink for ReceivedFile {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
@@ -235,13 +264,17 @@ impl StrategySink for ReceivedFile {
             "a write of the strategy file after its run ended"
         );
         match self.0.as_mut() {
-            Some(stream) => stream.write_partial(bytes, posts, diagnostics, archive),
+            Some(stream) => stream.write_partial(bytes, pieces, posts, end, diagnostics, archive),
             None => Ok(()),
         }
     }
 
     fn hand_over(&mut self) {
         self.0 = None;
+    }
+
+    fn failed(&self) -> bool {
+        self.0.as_ref().is_some_and(StrategyStream::failed)
     }
 }
 
@@ -267,6 +300,10 @@ struct State {
     /// The request mark of each batch encoded (`write_with`), by the run's first query of the
     /// batch, until the run takes it (`take_posts`) to release the request where the batch starts.
     pending: Vec<PendingBatch>,
+    /// The run's first query of the batch whose request NCBI's stream threw in (`write_with`), held
+    /// (`HeldRequest::Partial`) until the run's end writes it with the run's diagnostics, before
+    /// that error (`end_run`).
+    thrown: Option<usize>,
 }
 
 struct Shared {
@@ -276,9 +313,6 @@ struct Shared {
     /// LOSAT's refusal of the file (`create_strategy_file`, `create_strategy_file_in`,
     /// `check_report_stream`).
     refusal: Option<String>,
-    /// The run's report stream (`report::ostream::ReportStream::of_cli`), whose writes of NCBI's
-    /// before its first request `check_report_stream` makes: only for a file that LOSAT refuses.
-    report: Mutex<Option<RequestPoint>>,
     state: Mutex<State>,
     /// The strategy sink and its encoded requests held until the run reaches each batch's start
     /// (`release_through`). Its own lock, taken after `state`'s where both are, so that the panic
@@ -286,12 +320,15 @@ struct Shared {
     held: Mutex<HeldSink>,
 }
 
-// No NCBI counterpart: holds an encoded `Blast4-request` (or partial bytes before a `NullElement`
-// throw) until its batch's start is reached in report order; NCBI writes directly in its batch loop.
+// No NCBI counterpart: holds an encoded `Blast4-request` (or the request that NCBI's stream wrote
+// before it threw) until its batch's start is reached in report order; NCBI writes directly in its
+// batch loop.
 /// One encoded request waiting in `HeldSink`.
 enum HeldRequest {
     Complete(EncodedStrategyRequest),
-    Partial(Vec<u8>),
+    /// The request that NCBI's object stream wrote before it threw (`EncodedStrategyRequest`'s
+    /// `thrown`, taken): `StrategySink::write_partial`.
+    Partial(EncodedStrategyRequest),
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-288
@@ -325,9 +362,14 @@ impl HeldSink {
                         diagnostics,
                         archive,
                     )?,
-                    HeldRequest::Partial(bytes) => {
-                        self.sink.write_partial(&bytes, &[], diagnostics, archive)?;
-                    }
+                    HeldRequest::Partial(encoded) => self.sink.write_partial(
+                        &encoded.bytes,
+                        &encoded.pieces,
+                        &encoded.posts,
+                        encoded.end,
+                        diagnostics,
+                        archive,
+                    )?,
                 }
             }
         }
@@ -455,11 +497,13 @@ fn not_in_the_browser(path: &Path, what: &str) -> String {
 /// report is the caller's); no file for the null device (`/dev/null`, `/dev/stdin`). LOSAT Web
 /// refuses, at the same point, a name whose command line run writes where the run has no file: the
 /// standard error, a device whose writes fail or wait for a reader, a file of the system (procfs, a
-/// message queue), the file of another option of the run (`others`: `-query`, `-subject`, the PSSM
-/// files, `-logfile`, `-window_masker_db`, the files that the search reads from the run's folder,
-/// `web_adapter::open_strategy_file`), whose bytes the command line's strategy file replaces or
-/// mixes with its own, and any other file of the run's files or file that the search reads, which
-/// LOSAT Web does not write.
+/// message queue), the file of an option whose file the search reads (`others`: `-query`,
+/// `-subject`, the PSSM inputs `-in_pssm` and `-in_msa`, `-window_masker_db`, the files that the
+/// search reads from the run's folder, `web_adapter::open_strategy_file`), which the command line's
+/// strategy file empties before the search reads it, and any other file of the run's files or file
+/// that the search reads, which LOSAT Web does not write. The file of `-logfile`, `-out_pssm` or
+/// `-out_ascii_pssm` of the same name is the strategy file's: one file of the run's table, as on
+/// the command line (`RunFiles::open_file`; line WQA D37).
 pub fn create_strategy_file_in(
     files: &RunFiles,
     path: &Path,
@@ -506,7 +550,7 @@ pub fn create_strategy_file_in(
             browser("a device or a file of the system, where the run has no file")
         }
         Target::OtherFile(option) => browser(&format!(
-            "the file of -{option} too, whose bytes the command line's strategy file replaces or mixes with its own"
+            "the file of -{option} too, which the command line's strategy file empties before the search reads it"
         )),
         // No NCBI counterpart: LOSAT Web's refusal (line RG item F1w-r2), as its `-logfile` and a
         // tool's `-out` of a file of the run's directory (`run_files::LogName::Existing`,
@@ -526,31 +570,20 @@ pub fn create_strategy_file_in(
 /// (`SaveSearchStrategy`). Every stop of NCBI's before that point (an empty query, a database or
 /// option error, a query that cannot be read, a bad `BATCH_SIZE`, psiblast's `-in_pssm` with
 /// `-subject`, a device that fails at the prolog's flush) comes first with NCBI's own bytes,
-/// because the run's report stream is NCBI's until here. Here the stream makes NCBI's writes so far
-/// while the formatter lives (`RequestPoint::make_writes`): a write that fails ends the run as
-/// NCBI's failed write ends it (`BLAST failed to write output`, exit code 6, on `/dev/full`),
-/// before any request. Otherwise the run refuses; what the stream holds then is written before the
-/// refusal, as at LOSAT's other refusals (NCBI's prolog, which NCBI writes before its request too).
-/// The programs call it where they make the first batch's request (`StrategyExport::write_with`
-/// calls it too, so no request is ever written to such a file) and, where they write that request
-/// after searching, at NCBI's point (BLASTP's `search`).
+/// because the run's report stream is NCBI's until here: its writes so far were made where NCBI
+/// made them, and one that failed ended the run as NCBI's failed write ends it (`BLAST failed to
+/// write output`, exit code 6, on `/dev/full`), before any request (`report::ostream::ReportStream`).
+/// Otherwise the run refuses; what the stream holds then is written before the refusal, as at
+/// LOSAT's other refusals (NCBI's prolog, which NCBI writes before its request too). The programs
+/// call it where they make the first batch's request (`StrategyExport::write_with` calls it too,
+/// so no request is ever written to such a file) and, where they write that request after
+/// searching, at NCBI's point (BLASTP's `search`).
 pub fn check_report_stream(strategy: Option<&StrategyExport>) -> Result<()> {
     let Some(strategy) = strategy else {
         return Ok(());
     };
     match strategy.0.refusal.as_deref() {
-        Some(refusal) => {
-            let report = strategy
-                .0
-                .report
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(report) = report {
-                report.make_writes()?;
-            }
-            Err(anyhow::anyhow!("{refusal}"))
-        }
+        Some(refusal) => Err(anyhow::anyhow!("{refusal}")),
         None => Ok(()),
     }
 }
@@ -564,17 +597,9 @@ impl StrategyExport {
     }
 
     /// The run's report stream (`report::ostream::ReportStream::of_cli`): the stream that `-`
-    /// writes into where the report is standard output (`StrategySink::attach`), and whose writes
-    /// before NCBI's first request `check_report_stream` makes where LOSAT refuses the file.
+    /// writes into where the report is standard output (`StrategySink::attach`).
     pub(crate) fn attach_report(&self, report: RequestPoint) {
         hook_lock(&self.0.held).sink.attach(&report);
-        if self.0.refusal.is_some() {
-            *self
-                .0
-                .report
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(report);
-        }
     }
 }
 
@@ -676,7 +701,6 @@ impl StrategyExport {
         let export = Self(Arc::new(Shared {
             request: ArchiveRequest::for_inputs(inputs, database),
             options,
-            report: Mutex::new(None),
             refusal,
             state: Mutex::new(State {
                 carry: HandleCarry::default(),
@@ -684,6 +708,7 @@ impl StrategyExport {
                 noted_through: 0,
                 stop: usize::MAX,
                 pending: Vec::new(),
+                thrown: None,
             }),
             held: Mutex::new(HeldSink { sink, requests }),
         }));
@@ -814,7 +839,7 @@ impl StrategyExport {
                 // A big integer of -2^63 (RPS-BLAST's `DbLength` that a batch before set,
                 // `-dbsize`), which NCBI writes as `-0`, is written as its digits
                 // (PD-LOSAT-NCBI-DEFECTS approved exception 17, Int8 -2^63 written as digits).
-                let encoded = encode_strategy_request(
+                let mut encoded = encode_strategy_request(
                     &shared.request,
                     request,
                     &sets,
@@ -822,20 +847,22 @@ impl StrategyExport {
                 )?;
                 state.next_query = queries.end;
                 made_one = true;
-                has_posts |= !encoded.posts.is_empty();
                 // NCBI's stream threw while it wrote this request (an element stated as `NULL` in a
-                // PSSM query, `encoder::NullElement`): NCBI's error ends the run there, after the
-                // bytes its stream flushed, so those partial bytes go to the sink now.
-                if let Some(thrown) = encoded.thrown {
-                    for (_, text) in encoded.posts {
-                        posts.post(ERROR, text);
-                    }
+                // PSSM query, `encoder::NullElement`; or a delay buffer's read that failed): NCBI's
+                // error ends the run there. The request waits for the run's end, which writes it
+                // with the run's diagnostics before the error (`end_run`), wherever the run's error
+                // returns from: its `803.7` posts, which NCBI made as its stream wrote, come between
+                // its stream's writes of its buffer (on the report's standard output, before the
+                // bytes that the stream held at the throw, `ostream::DocumentEnd::end_writes`).
+                if let Some(thrown) = encoded.thrown.take() {
+                    shared.write_held(|at| at < queries.start, &mut std::io::sink(), None)?;
                     hook_lock(&shared.held)
                         .requests
-                        .push_back((queries.start, HeldRequest::Partial(encoded.bytes)));
-                    shared.write_held(|at| at <= queries.start, &mut std::io::sink(), None)?;
+                        .push_back((queries.start, HeldRequest::Partial(encoded)));
+                    state.thrown = Some(queries.start);
                     return Err(thrown.into());
                 }
+                has_posts |= !encoded.posts.is_empty();
                 posts.append(&Posts::request(self.clone(), queries.start));
                 hook_lock(&shared.held)
                     .requests
@@ -1069,16 +1096,63 @@ fn write_held_of(open: &[std::sync::Weak<Shared>]) {
 /// records searches, `ReportOutputs::run_records`). The posts still waiting go then: each holds
 /// the export (its request's mark), so that the export would outlive the run, and LOSAT Web's
 /// file of the run (`ReceivedFile`) would close only with the export.
-pub fn end_run(strategy: Option<&StrategyExport>, result: Result<()>) -> Result<()> {
+///
+/// A write of the file that failed (`StrategySink::failed`: a piece's write fault, which ends
+/// the run there, or `Close`'s failed flush, which NCBI's run goes on after) ends a run that ends
+/// well, silently (`cli::NativeError::silent_end`) or at that write fault with "BLAST failed to
+/// write output", exit status 6 (`cli::NativeError::write_failure`), where NCBI's exit status is
+/// 0 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero); a
+/// run that failed otherwise ends with its own error.
+///
+/// The request that NCBI's stream threw in (`State::thrown`) goes first, with its posts, which
+/// NCBI made before its exception ended the run, on the run's diagnostics `diagnostics` (each a
+/// message of the run's archive `archive`) between its writes: the run's error follows them
+/// wherever it returned from, on the command line, in the library and on LOSAT Web alike. A write
+/// of it that fails (`StrategyWriteFault`, after its write fault's post) ends the run as a failed
+/// write instead (`cli::NativeError::write_failure`, exit status 6; Owner decision RGCUT-1,
+/// 2026-12-04, Q-RGCUT=A).
+pub fn end_run(
+    strategy: Option<&StrategyExport>,
+    diagnostics: &mut dyn Write,
+    archive: Option<&ArchiveHandle>,
+    result: Result<()>,
+) -> Result<()> {
     let Some(strategy) = strategy else {
         return result;
+    };
+    let thrown = strategy.with_state(|state| state.thrown.take());
+    let written = thrown.map_or(Ok(()), |first| {
+        strategy
+            .0
+            .write_held(|at| at <= first, diagnostics, archive)
+    });
+    // A run whose stream threw ends with that exception even where its posts fail to show, or as
+    // a failed write where the request's write fails (below: `failed`).
+    let result = match written {
+        Ok(()) => result,
+        Err(error) if crate::report::ostream::is_strategy_write_fault(&error) => Err(error.into()),
+        Err(error) => result.and(Err(error.into())),
     };
     let ended = end_export(strategy, result);
     let waiting = strategy.with_state(|state| std::mem::take(&mut state.pending));
     drop(waiting);
     // The file is complete: LOSAT Web's closes now (`ReceivedFile`), and goes to the run's
     // receiver with the run's other files (`RunFiles::end`).
-    hook_lock(&strategy.0.held).sink.hand_over();
+    let failed = {
+        let mut held = hook_lock(&strategy.0.held);
+        let failed = held.sink.failed();
+        held.sink.hand_over();
+        failed
+    };
+    let ends_well = match &ended {
+        Ok(()) => true,
+        Err(error) => {
+            crate::cli::is_silent_end(error) || crate::cli::is_strategy_write_fault(error)
+        }
+    };
+    if failed && ends_well {
+        return Err(crate::cli::NativeError::write_failure().into());
+    }
     ended
 }
 

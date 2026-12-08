@@ -1,0 +1,42 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psitblastn",
+      "version": "PSITBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/tslice"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1000,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "db_gencode": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "rnd random",
+              "query_len": 30,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|0",
+                      "accession": "0",
+                      "title": "m_plus MelaMJNV 36001-44000 with ambiguity codes and an N block"
+                    }
+                  ],
+                  "len": 8000,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": ]
+}

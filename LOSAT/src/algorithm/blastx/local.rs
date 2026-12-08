@@ -8,6 +8,7 @@ use super::{
     args::{BlastxArgs, ResolvedOptions, SemanticOptionsError},
     database::{BlastxDatabase, ReportedSubjects},
     empty_rows::SubjectLoc,
+    held_record::HeldRecord,
     input::FastaRecord,
     input_source::{from_shared_ref, BatchCutter, CutSettings},
     native::{
@@ -175,7 +176,7 @@ fn search_records(
         true,
         xml_matrix,
         args.parse_deflines,
-        args.scope_refusal.as_ref(),
+        args.batch_scope.as_ref(),
     )?;
     write_empty_subject_warnings(&subjects, args.app_name(), &mut **diagnostics)?;
     // NCBI's error of an XInclude format without a file name, where the command line gives it
@@ -197,6 +198,9 @@ fn search_records(
                             args.app().name(),
                         ))?;
                 }
+                format
+                    .refusal
+                    .check(report::refuse_archived_records(&subjects, options))?;
             }
             Ok(())
         })?
@@ -231,7 +235,7 @@ fn search_records(
             search_subjects: Subjects::Fasta(&subjects),
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
-            scope_refusal: args.scope_refusal.as_ref(),
+            batch_scope: args.batch_scope.as_ref(),
             database: None,
             archive,
             strategy: args.strategy.as_ref(),
@@ -289,8 +293,8 @@ struct RunReports<'a> {
     serial_batches: bool,
     /// `-parse_deflines` (`query_batch::QueryScopes`).
     parse_deflines: bool,
-    /// `BlastxArgs::scope_refusal`: the library's refusal of the call's batch.
-    scope_refusal: Option<&'a crate::blastinput::query_batch::ScopeRefusal>,
+    /// `BlastxArgs::batch_scope`: the library's refusal or pre-applied repeats of the call's batch.
+    batch_scope: Option<&'a crate::blastinput::query_batch::BatchScope>,
     database: Option<DatabaseReports<'a>>,
     /// The BLAST archive (outfmt 11), when it is requested.
     archive: Option<&'a crate::report::archive::ArchiveHandle>,
@@ -325,10 +329,10 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// formats every report is written. `keep_whole`: the search keeps the whole letters of a cut
 /// record (the archive's). Under `-parse_deflines` (`parse_deflines`) the read adds each batch
 /// that the reader delivers to the scopes of the queries (`QueryScan::query_scopes`, read ahead),
-/// as the command line's read does (`blast_xml::scan_query_stream`): LOSAT's refusal of two
-/// queries of one scope with one id stops the run at its batch (`QueryScopes::read_ahead`; line WQA
-/// D10 round 4, 2026-11-20), and the batch that a reader error ends adds nothing (review M3,
-/// 2026-11-20).
+/// as the command line's read does
+/// (`blast_xml::scan_query_stream`): LOSAT's refusal of two queries of one scope with one id stops
+/// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
+/// batch that a reader error ends adds nothing (review M3, 2026-11-20).
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
@@ -341,7 +345,7 @@ fn scan_xml_titles(
     subject_set: bool,
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
-    scope_refusal: Option<&crate::blastinput::query_batch::ScopeRefusal>,
+    batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
 ) -> Result<super::blast_xml::QueryScan> {
     let structured: Vec<u8> = resolved
         .iter()
@@ -362,7 +366,7 @@ fn scan_xml_titles(
             None => scopes,
         };
         scopes
-            .with_refusal(scope_refusal.cloned())
+            .with_batch_scope(batch_scope.cloned())
             .with_query_range(query_range)
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
@@ -448,6 +452,8 @@ fn reader_batches(
         keep_whole,
         around,
         keep_skipped,
+        // The records in memory are read again whole (`earlier` below).
+        hold_skipped: false,
         batch_size,
         count,
         blank_batch: true,
@@ -671,7 +677,7 @@ fn write_run(
         search_subjects,
         serial_batches,
         parse_deflines,
-        scope_refusal,
+        batch_scope,
         ref database,
         archive,
         strategy,
@@ -710,7 +716,7 @@ fn write_run(
                 Some(options) => scopes.named(options.app.name()),
                 None => scopes,
             }
-            .with_refusal(scope_refusal.cloned())
+            .with_batch_scope(batch_scope.cloned())
             .with_query_range(query_range)
             .with_strand(strand)
         })
@@ -770,6 +776,41 @@ fn write_run(
             || database
                 .as_ref()
                 .is_some_and(|run| run.database.prefetch_can_stop()));
+    // A query whose ids repeat those of an earlier record that the batches no longer hold reads
+    // that record, whole, of the records in memory (the input records, those that `-query_loc`
+    // skips among them: `keep_skipped`), as the command line's reader rereads the query file
+    // (`batch_views::reread_query_records`).
+    let earlier = |inputs: &[usize]| -> Result<Vec<(usize, HeldRecord)>> {
+        inputs
+            .iter()
+            .filter_map(|&input| {
+                query_records.get(input).map(|record| {
+                    from_shared_ref(record, lowercase)
+                        .map(|record| (input, HeldRecord::of(&record, around > 0)))
+                })
+            })
+            .collect()
+    };
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264 (cited at
+    // `native::run_inner`'s `batch_take`)
+    // The loop's takes of a reader batch, as the command line's (`native::BatchTake`): the batch
+    // joins the scopes of the queries (line WQA D10 round 5, 2026-11-20) and, with LOSAT Web's
+    // `-export_search_strategy` (the library refuses the option, `api::search::file_options`), its
+    // request is written before the loop looks at the batch's search.
+    let batch_take = super::native::BatchTake::new(
+        &query_scopes,
+        strategy,
+        archive,
+        search_options,
+        search_subjects,
+        search_error,
+        database.is_none().then_some(subjects),
+    )
+    .with_earlier_records(
+        crate::blastinput::earlier_records::EarlierRecords::read_again(Box::new(earlier)),
+        around,
+    );
+    // Each batch as the loop searches and reports it (`native::BatchTake::deliver_views`).
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|
      -> Result<()> {
@@ -788,7 +829,7 @@ fn write_run(
                 xml,
                 "BLASTX",
             ),
-            deliver,
+            &mut |queries| batch_take.deliver_views(queries, deliver),
             warn,
         )
     };
@@ -805,21 +846,6 @@ fn write_run(
     let mut subject_places = std::collections::HashMap::new();
     let mut first_hsp = 0;
     let asks = ReportedAsks::of_all(resolved, other_outfmts);
-    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264 (cited at
-    // `native::run_inner`'s `batch_take`)
-    // The loop's takes of a reader batch, as the command line's (`native::BatchTake`): the batch
-    // joins the scopes of the queries (line WQA D10 round 5, 2026-11-20) and, with LOSAT Web's
-    // `-export_search_strategy` (the library refuses the option, `api::search::file_options`), its
-    // request is written before the loop looks at the batch's search.
-    let batch_take = super::native::BatchTake::new(
-        &query_scopes,
-        strategy,
-        archive,
-        search_options,
-        search_subjects,
-        search_error,
-        database.is_none().then_some(subjects),
-    );
     // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
     let batch_scopes =
         super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
@@ -849,9 +875,33 @@ fn write_run(
                 asks,
                 (&mut *diagnostics, archive),
             )?,
-            None => None,
+            // `-subject`: the remap of the batch's Seq-aligns may stop the run here
+            // (`native::subject_remap_stop`).
+            None => {
+                super::native::subject_remap_stop(
+                    queries,
+                    subjects,
+                    results,
+                    search_options.gapped,
+                )?;
+                None
+            }
         };
         app::check_prefetch_environment(only_archive)?;
+        // The formats mute the archive's handle in turn (as in the other programs); their end,
+        // or an error that returns before it, unmutes it and drops the posts held for the archive
+        // that it did not reach (`SearchFormats`).
+        let search_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
+        // The batch's prefetch reads for the formats: its posts are the first format's own, which
+        // a run of the archive alone does not make (`diag_log::Posts::first_format`), saved only
+        // where the archive is the first format, as in the other programs.
+        if let Some(handle) = archive {
+            let first = resolved
+                .iter()
+                .zip(refusals.iter())
+                .find(|(_, refusal)| !refusal.refused());
+            handle.set_muted(first.is_some_and(|(options, _)| options.outfmt != 11));
+        }
         // A database: the batch's reported sequences, and its hit lists named by their ranks.
         let scope = || batch_scopes.of_batch(queries);
         let mut reported = match database {
@@ -867,11 +917,14 @@ fn write_run(
                     .borrow()
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before)),
-                &crate::algorithm::common::database::PrefetchQueries::new(0, &scope),
+                &scope,
                 &mut *diagnostics,
             )?),
             None => None,
         };
+        if let Some(handle) = archive {
+            handle.set_muted(false);
+        }
         batch_scopes.reported(queries);
         let hits = match made_hits {
             true => Some(
@@ -919,6 +972,12 @@ fn write_run(
             // A format that failed alone writes nothing more.
             if refusal.refused() {
                 continue;
+            }
+            // The warnings that a format other than the archive writes are not the archive's
+            // messages (a call with several formats, `run_local`): a run of the archive alone
+            // writes none of the queries' result warnings (`write_blastx_archive`).
+            if let Some(handle) = archive {
+                handle.set_muted(options.outfmt != 11);
             }
             // The warnings of the batch's queries are written once, with the first format that
             // is written; NCBI's posts of the bytes that a Seq-annot's stream replaces (outfmt 8,
@@ -975,10 +1034,10 @@ fn write_run(
                     match (database, reported.as_ref()) {
                         (Some(run), Some(reported)) => (
                             None,
-                            super::seqalign::SeqalignSubjects::Database {
+                            super::seqalign::SeqalignSubjects::database(
                                 reported,
-                                title: &run.pairwise.definition,
-                            },
+                                &run.pairwise.definition,
+                            ),
                             reported.records(),
                         ),
                         _ => (
@@ -1052,6 +1111,9 @@ fn write_run(
             // wrote it.
             warned |= warns && (written || shared.wrote);
         }
+        if let Some(formats) = search_formats {
+            formats.end();
+        }
         first_hsp += match &hits {
             Some(hits) => hits.len(),
             None => report::reported_hsps(results, search_options.gapped),
@@ -1102,6 +1164,9 @@ fn write_run(
         search_error,
         &mut render,
         &mut take,
+        &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
+            batch_take.search_started(diagnostics, results)
+        },
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // The first format that is still written writes the warnings of the epilogs.
@@ -1206,9 +1271,11 @@ fn search_database(
         .ok_or_else(app::missing_subject_error)?;
     // The handler of the database arguments reads the list before the other handlers
     // (`native::run_inner`).
-    let list = args
-        .db_filter
-        .resolve(&settings, args.app_name(), &mut *outputs.diagnostics)?;
+    let list = args.db_filter.resolve(
+        &settings,
+        args.app_name(),
+        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
+    )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`native::run`).
     outputs.open_out()?;
     check_filtering(args)?;
@@ -1225,9 +1292,8 @@ fn search_database(
         &settings,
         list.as_ref(),
         args.db_mask.option().as_ref(),
-        &mut *outputs.diagnostics,
+        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
         args.program(),
-        args.app(),
     )?
     .showing_gis(args.show_gis)
     .after_calls(args.first_query_ordinal > 0)
@@ -1352,10 +1418,11 @@ fn search_database(
     let stream = opened.map(|(longest, scan_count)| {
         super::x_db_stream::XStreamDb::with_scan_count_long(
             database.x_seqdb(),
+            database.statistics(),
             longest,
             scan_count,
             allow_long,
-            database.app.name(),
+            database.program,
         )
     });
     let unreadable = std::cell::RefCell::new(unreadable);
@@ -1381,7 +1448,7 @@ fn search_database(
         false,
         xml_matrix,
         args.parse_deflines,
-        args.scope_refusal.as_ref(),
+        args.batch_scope.as_ref(),
     )?;
     report_batches(
         RunReports {
@@ -1397,7 +1464,7 @@ fn search_database(
             search_subjects,
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
-            scope_refusal: args.scope_refusal.as_ref(),
+            batch_scope: args.batch_scope.as_ref(),
             database: Some(DatabaseReports {
                 database: &database,
                 pairwise: &pairwise,

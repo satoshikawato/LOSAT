@@ -384,8 +384,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 17 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(17);
+  it('speaks ABI version 18 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(18);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 
@@ -616,7 +616,7 @@ function setup() {
       workers.push(worker);
       return worker as unknown as Worker;
     },
-    loadModules: async () => ({ serial: { asset: ASSETS.serial }, threads: { asset: ASSETS.threads } }),
+    loadModule: async (module) => ({ asset: ASSETS[module] }),
   });
   return { engine, workers };
 }
@@ -1038,9 +1038,9 @@ describe('WasmEngine.runTool', () => {
         (error: Error) => error.message,
       );
       await vi.waitFor(() => expect(workers[0]?.validations).toHaveLength(1));
-      const channel = new MessageChannel();
+      const sink = { postMessage: () => undefined };
       const request = { runId: 'search-1', argv: ['blastp'], query: { bytes: new Uint8Array(1), records: [], sha256: 'q', revisionIds: [] } } as unknown as EngineRunRequest;
-      const searched = engine.run(request, channel.port1, () => undefined).then(
+      const searched = engine.run(request, sink, () => undefined).then(
         () => 'resolved',
         (error: Error) => error.message,
       );
@@ -1051,11 +1051,8 @@ describe('WasmEngine.runTool', () => {
       expect(await checked).toBe('the engine stopped');
       expect(await searched).toBe(ENGINE_ENDED);
       // The engine is free: the next search is accepted and goes to a new worker.
-      const second = new MessageChannel();
-      void engine.run({ ...request, runId: 'search-2' }, second.port1, () => undefined).catch(() => undefined);
+      void engine.run({ ...request, runId: 'search-2' }, sink, () => undefined).catch(() => undefined);
       await vi.waitFor(() => expect(workers[1]?.posted.some((command) => command.type === 'run')).toBe(true));
-      second.port2.close();
-      channel.port2.close();
     });
 
     it('keeps the result of a run whose status arrived when a later check stops the worker', async () => {
@@ -1091,7 +1088,7 @@ describe('WasmEngine.runTool', () => {
         createWorker: () => {
           throw new Error('workers are refused here');
         },
-        loadModules: async () => ({ serial: { asset: ASSETS.serial }, threads: { asset: ASSETS.threads } }),
+        loadModule: async (module) => ({ asset: ASSETS[module] }),
       });
       const verdicts = [engine.validateTool(['windowmasker', '-a']), engine.validateTool(['windowmasker', '-b'])].map((check) =>
         Promise.race([check.then(() => 'resolved', (error: Error) => error.message), new Promise<string>((resolve) => setTimeout(() => resolve('never settled'), 1000))]),

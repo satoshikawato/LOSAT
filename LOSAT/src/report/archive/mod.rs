@@ -45,7 +45,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::diag_log::{DiagLog, Message, ERROR, WARNING};
-use crate::report::serial::encoder::Stream;
 use crate::stats::tables::KarlinParams;
 use options::OptionInputs;
 
@@ -127,30 +126,6 @@ impl ArchiveEncoding {
     pub fn from_env() -> Self {
         Self::of(std::env::var_os("ARCHIVE_FORMAT").as_deref())
     }
-
-    /// Whether this encoding's stream writes `text` into a VisibleString of the archive without
-    /// replacing a byte by `#` with NCBI's post 803.7 (`encoder::ReplacedChar`): the stream's own
-    /// rule (`serial::encoder::Stream::replaces`). Text and binary replace any byte outside
-    /// `0x20..=0x7E` (`GoodVisibleChar`). XML: the archive's stream has no encoding, so it writes
-    /// every other byte as it is (TAB, LF and CR as character references) and replaces
-    /// `0x01..=0x1F` without those three (`x_VerifyChar`, `BAD_CHAR`; objostrxml.cpp:548-565).
-    /// `Nothing` writes no archive; it reads the text rule.
-    pub fn writes_text(self, text: &[u8]) -> bool {
-        let stream = match self {
-            ArchiveEncoding::Xml => Stream::Xml,
-            ArchiveEncoding::Binary => Stream::AsnBinary,
-            ArchiveEncoding::Text | ArchiveEncoding::Nothing => Stream::AsnText,
-        };
-        !text.iter().any(|&byte| stream.replaces(byte))
-    }
-
-    /// Whether the string values of `params` are written as they are (`writes_text`).
-    pub fn writes_params(self, params: &[options::Param]) -> bool {
-        params.iter().all(|param| match &param.value {
-            options::ParamValue::Str(value) => self.writes_text(value),
-            _ => true,
-        })
-    }
 }
 
 /// Whether NCBI's `PrintErrorArchive` writes the error archive for this `-outfmt` text.
@@ -210,16 +185,6 @@ impl ArchiveRequest {
             database: database.map(<[u8]>::to_vec),
             step_number,
         }
-    }
-
-    /// Whether `encoding` writes the strings that the request copies from the command line as
-    /// they are (`ArchiveEncoding::writes_text`): the `-db` name and the string options (the
-    /// `-window_masker_db` path, the `-index_name`, the matrix name).
-    pub(crate) fn written_as_is(&self, encoding: ArchiveEncoding) -> bool {
-        self.database
-            .as_deref()
-            .is_none_or(|name| encoding.writes_text(name))
-            && encoding.writes_params(&self.algorithm)
     }
 }
 
@@ -384,7 +349,8 @@ impl OptionsHandle {
     /// (rpsblast's `CompositionBasedStats` 0 for a database without frequency ratios),
     /// `each_batch` at each batch's set-up (the RPS database's length and `.aux` costs,
     /// `rps_search::volumes::search_sets`), and `after_batch` after each batch (psiblast's reset of
-    /// the composition-based statistics after PHI-BLAST's batch, `phi_hooks::note_handle_sets`).
+    /// the composition-based statistics after PHI-BLAST's batch, `phi_hooks::note_handle_sets`, and
+    /// deltablast's reset of modes 2 and 3 to 1, `delta_hooks::note_handle_sets`).
     /// Set once per run, where the database is opened; a second setting is LOSAT's internal error.
     pub fn set_search_sets(
         &self,
@@ -461,8 +427,25 @@ impl OptionsHandle {
     /// (`SplitQuery_SetEffectiveSearchSpace` writes it into the handle): `searched` is the batch's
     /// context 0 (the option is the search's own value, or what `RequestLength` makes of it),
     /// `None` for a batch NCBI does not search, which leaves the option as the batch before left
-    /// it; then what the application sets after the batch (`after_batch`).
+    /// it (`pass_search`); then what the application sets after the batch (`after_batch`).
     pub fn pass(&self, carry: &mut HandleCarry, searched: Option<SearchedContext0>) {
+        self.pass_search(carry, searched);
+        if let Some(search) = self.0.search.get() {
+            for param in &search.after_batch {
+                carry.0.set(param.field(), param.value.clone());
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:507-532
+    /// `pass` up to the batch's `EffectiveSearchSpace`, without what the application sets after
+    /// the batch: an archive's request (`ArchiveHandle::request_sets`), which NCBI writes within
+    /// its batch. The sets after a batch are psiblast's reset of the composition-based statistics
+    /// after the rounds of a PHI-BLAST batch (`phi_hooks::note_handle_sets`), whose archives are
+    /// the later rounds of its one query (two queries with rounds are refused), and deltablast's
+    /// reset of modes 2 and 3 to 1 (`delta_hooks::note_handle_sets`), whose archives name the
+    /// round's mode themselves (`ArchiveRound::comp_based_stats`).
+    pub fn pass_search(&self, carry: &mut HandleCarry, searched: Option<SearchedContext0>) {
         if let Some(search) = self.0.search.get() {
             for param in &search.each_batch {
                 carry.0.set(param.field(), param.value.clone());
@@ -478,11 +461,6 @@ impl OptionsHandle {
                 fields::EFFECTIVE_SEARCH_SPACE,
                 options::ParamValue::BigInteger(length.space(context0)),
             );
-        }
-        if let Some(search) = self.0.search.get() {
-            for param in &search.after_batch {
-                carry.0.set(param.field(), param.value.clone());
-            }
         }
     }
 
@@ -500,6 +478,44 @@ struct RunState {
     /// Whether the diagnostics that are written now are not the archive's (the warnings that
     /// another format of the same search writes, which a run of the archive alone does not).
     muted: bool,
+    /// The query whose posts the search's first format writes now with the handle muted
+    /// (`ArchiveHandle::at_query`): what is saved while it is set goes to `held` under it.
+    holding: Option<usize>,
+    /// The posts of each query (by the query's index) that the first format of a search with
+    /// several formats wrote, muted, and that a run of the archive alone saves: the archive, a
+    /// later format, saves them where it reaches the query (`ArchiveHandle::at_query`); the end
+    /// of the formats drops those of the queries it did not reach (`SearchFormats`).
+    held: Vec<(usize, DiagLog)>,
+}
+
+impl RunState {
+    /// The log that what is written now goes to: the archive's, the held posts of a query
+    /// (`holding`), or none while muted.
+    fn saving(&mut self) -> Option<&mut DiagLog> {
+        match (self.muted, self.holding) {
+            (false, _) => Some(&mut self.log),
+            (true, Some(query)) => {
+                if self.held.last().is_none_or(|&(last, _)| last != query) {
+                    self.held.push((query, DiagLog::default()));
+                }
+                self.held.last_mut().map(|(_, log)| log)
+            }
+            (true, None) => None,
+        }
+    }
+
+    /// Saves the held posts of the queries up to `query` as the archive's, in the order of their
+    /// queries. A held post is whole lines (`DiagLog::take` moves no partial line).
+    fn release_held(&mut self, query: usize) {
+        if self.held.is_empty() {
+            return;
+        }
+        self.held.sort_by_key(|&(key, _)| key);
+        let at = self.held.partition_point(|&(key, _)| key <= query);
+        for (_, mut log) in self.held.drain(..at) {
+            self.log.append(log.take());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -527,6 +543,26 @@ struct Shared {
 /// What an archive-writing run shares between its diagnostics stream and its writer.
 #[derive(Clone)]
 pub struct ArchiveHandle(Arc<Shared>);
+
+/// The formats of a search with the archive among them (`ArchiveHandle::formats`). Their end
+/// (`end`), or the guard's drop where an error returns before it, is the same in every program:
+/// what is written after them is the archive's again (`ArchiveHandle::set_muted`), whichever
+/// format came last, and the posts held for the archive (`ArchiveHandle::at_query`) that it did
+/// not reach are dropped, as the archive alone saves a query's posts only where it reaches the
+/// query.
+#[must_use = "the end of the formats unmutes the handle (`SearchFormats::end`)"]
+pub struct SearchFormats<'h>(&'h ArchiveHandle);
+
+impl SearchFormats<'_> {
+    /// The end of the formats (the guard's drop).
+    pub fn end(self) {}
+}
+
+impl Drop for SearchFormats<'_> {
+    fn drop(&mut self) {
+        self.0.end_formats();
+    }
+}
 
 impl std::fmt::Debug for ArchiveHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -616,8 +652,8 @@ impl ArchiveHandle {
     /// Saves the lines that a write to the diagnostics stream completes.
     pub fn feed(&self, bytes: &[u8]) {
         self.with_state(|state| {
-            if !state.muted {
-                state.log.feed(bytes);
+            if let Some(log) = state.saving() {
+                log.feed(bytes);
             }
         });
     }
@@ -625,14 +661,79 @@ impl ArchiveHandle {
     /// While muted, what is written to the diagnostics stream is not saved. The report of a
     /// format other than the archive is written with the handle muted: a search with several
     /// formats writes the warnings of the first one once, and the archive of the same search
-    /// alone has none of them.
+    /// alone has none of them; the posts of its queries that the first format writes and the
+    /// archive alone writes too are held for the archive (`at_query`).
     pub fn set_muted(&self, muted: bool) {
         self.with_state(|state| state.muted = muted);
     }
 
-    /// Saves a message (the error lines of an aborted run).
+    /// The formats of a search, written one after the other, each muting the handle unless it
+    /// is the archive (`set_muted`): the guard returned ends them (`SearchFormats::end`), also
+    /// where an error returns before their end (its drop).
+    pub fn formats(&self) -> SearchFormats<'_> {
+        SearchFormats(self)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-282
+    /// `write` writes the posts of query `query` that a search writes once, with its first format,
+    /// and that a run of the archive alone writes where it reaches the query: the reader's
+    /// messages of its batch, its search strategy request's posts, the posts of the search's
+    /// start and of its first reads of the headers, psiblast's PSSM posts
+    /// (`QueryWarnings::before_query`). The archive alone saves them as the messages of the
+    /// query's batch (NCBI's application writes them before the batch's archive). Muted (the
+    /// first format is another), what `write` saves is held under `query`; unmuted (the archive),
+    /// the posts held of the queries up to `query` are saved first, where the archive alone saves
+    /// them. What `write` writes of the first format's own reads (`unheld`) is not held.
+    pub fn at_query<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
+        let held = self.with_state(|state| {
+            if state.muted {
+                Some(state.holding.replace(query))
+            } else {
+                state.release_held(query);
+                None
+            }
+        });
+        let written = write();
+        if let Some(before) = held {
+            self.with_state(|state| state.holding = before);
+        }
+        written
+    }
+
+    /// Runs `write`, which writes posts that exist because the search's first format reads the
+    /// subjects, or that its format alone writes (`diag_log::Posts::first_format`: its batch
+    /// prefetch, its fetches one by one, the query's result warnings), with the hold of `at_query`
+    /// suspended: a run of the archive alone makes none of them, so they are not held for the
+    /// archive; they are saved only where the handle is not muted (the archive is the first
+    /// format), as any post.
+    pub fn unheld<R>(&self, write: impl FnOnce() -> R) -> R {
+        let holding = self.with_state(|state| state.holding.take());
+        let written = write();
+        self.with_state(|state| state.holding = holding);
+        written
+    }
+
+    /// The end of a search's formats (`SearchFormats`): unmuted, and what is held (`at_query`)
+    /// dropped, the posts of the queries that the archive did not reach, which a run of the
+    /// archive alone does not save there either.
+    fn end_formats(&self) {
+        self.with_state(|state| {
+            state.muted = false;
+            state.holding = None;
+            state.held.clear();
+        });
+    }
+
+    /// Saves a post that is not written to the diagnostics stream again, such as the 802.4 post
+    /// of a deltablast PSSM round whose `Close` alone failed (`writer::write_archive`), in the
+    /// words that standard error showed for it: NCBI's texts that name NCBI's C++ Toolkit in
+    /// LOSAT's words (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+    /// exception 12), as `report::ostream` posts them. Every other saved message is what the
+    /// stream wrote (`feed`, `write_post`), whose writers put it in LOSAT's words, so each message
+    /// is mapped once, and a text that a post quotes from the input stays as it is.
     pub fn post(&self, severity: i32, line: &[u8]) {
-        self.with_state(|state| state.log.post(severity, line));
+        let line = crate::wording::internal_names_bytes(line);
+        self.with_state(|state| state.log.post(severity, &line));
     }
 
     /// Writes `text`, one warning whose text has several lines (an `ERR_POST` of an
@@ -650,14 +751,34 @@ impl ArchiveHandle {
         severity: i32,
         text: &[u8],
     ) -> std::io::Result<()> {
-        let muted = self.with_state(|state| std::mem::replace(&mut state.muted, true));
-        let written = diagnostics.write_all(text);
+        let written = self.write_unsaved(diagnostics, text);
         self.with_state(|state| {
-            state.muted = muted;
-            if !muted {
-                state.log.post(severity, text);
+            if let Some(log) = state.saving() {
+                log.post(severity, text);
             }
         });
+        written
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
+    /// Writes `text`, which NCBI writes to standard error itself, outside its diagnostics handler,
+    /// to `diagnostics` without saving it: the handler saves only its posts as the archive's
+    /// messages (`RunDiagnostics::cerr`).
+    fn write_cerr(&self, diagnostics: &mut dyn Write, text: &[u8]) -> std::io::Result<()> {
+        self.write_unsaved(diagnostics, text)
+    }
+
+    /// Writes `text` to `diagnostics` with the handle muted and holding nothing (`at_query`), so
+    /// that the diagnostics stream saves none of it.
+    fn write_unsaved(&self, diagnostics: &mut dyn Write, text: &[u8]) -> std::io::Result<()> {
+        let saving = self.with_state(|state| {
+            (
+                std::mem::replace(&mut state.muted, true),
+                state.holding.take(),
+            )
+        });
+        let written = diagnostics.write_all(text);
+        self.with_state(|state| (state.muted, state.holding) = saving);
         written
     }
 
@@ -684,10 +805,10 @@ impl ArchiveHandle {
     /// options, after its batch (`OptionsHandle::request_sets`): its `EffectiveSearchSpace` option
     /// is the batch's own value when the batch was searched (`searched`, its context 0; kept for
     /// the batches after it), else the one of the last searched batch, which is absent before one
-    /// (`OptionsHandle::pass`).
+    /// (`OptionsHandle::pass_search`).
     pub fn request_sets(&self, searched: Option<writer::SearchedContext0>) -> Vec<options::Param> {
         self.with_state(|state| {
-            self.0.options.pass(&mut state.carry, searched);
+            self.0.options.pass_search(&mut state.carry, searched);
             self.0.options.request_sets(&state.carry)
         })
     }
@@ -716,96 +837,6 @@ pub(crate) fn post_replaced(
     Ok(())
 }
 
-/// An encoder that writes nothing and finds whether `encoding` writes every VisibleString it is
-/// given as it is (`ArchiveEncoding::writes_text`): the Seq-ids of a record are checked with the
-/// writer that writes them (`report::seqid::SeqId::write`).
-struct StringsAsIs {
-    encoding: ArchiveEncoding,
-    as_is: bool,
-}
-
-impl StringsAsIs {
-    fn new(encoding: ArchiveEncoding) -> Self {
-        Self {
-            encoding,
-            as_is: true,
-        }
-    }
-}
-
-impl crate::report::serial::encoder::Encoder for StringsAsIs {
-    fn begin_document(&mut self, _: &str) {}
-    fn end_document(&mut self) {}
-    fn begin_sequence(&mut self, _: &str) {}
-    fn end_sequence(&mut self) {}
-    fn member(&mut self, _: &str, _: u8) {}
-    fn end_member(&mut self) {}
-    fn begin_list(&mut self, _: bool) {}
-    fn element(&mut self) {}
-    fn end_list(&mut self) {}
-    fn variant(&mut self, _: &str, _: &str, _: u8) {}
-    fn end_variant(&mut self) {}
-    fn int(&mut self, _: i32) {}
-    fn big_int(&mut self, _: i64) {}
-    fn enumerated(&mut self, _: &str, _: i32) {}
-    fn named_int(&mut self, _: &str, _: i32) {}
-    fn boolean(&mut self, _: bool) {}
-    fn visible_str(&mut self, value: &[u8]) {
-        self.as_is &= self.encoding.writes_text(value);
-    }
-    fn real(&mut self, _: f64) {}
-    fn octets(&mut self, _: &[u8]) {}
-    fn null(&mut self) {}
-    fn null_element(&mut self, _: &str) {}
-    /// NCBI's XML stream checks a UTF8String's bytes as a VisibleString's
-    /// (`XmlEncoder::utf8_str`); ASN.1 text writes them as they are.
-    fn utf8_str(&mut self, value: &[u8]) {
-        if self.encoding == ArchiveEncoding::Xml {
-            self.as_is &= self.encoding.writes_text(value);
-        }
-    }
-    /// The archive's stream copies a buffer of its format (its strings are written as they were
-    /// read) and writes a buffer of another format by its values, whose strings are checked.
-    fn data_format(&self) -> Option<crate::report::serial::asn_input::Encoding> {
-        self.encoding.data_format()
-    }
-    fn delayed(&mut self, _: &[u8]) {}
-    fn unread_delayed(&mut self) {}
-    /// Written through `Traced`, which throws where NCBI's stream does.
-    fn delayed_read_failed(&mut self, _: &crate::report::serial::encoder::DelayedReadError) {
-        self.as_is = false;
-    }
-    /// A delayed member whose read posts replaced bytes: written through `Traced`, which posts
-    /// them.
-    fn delayed_posts(&mut self, _: &[crate::report::serial::encoder::ReplacedChar]) {
-        self.as_is = false;
-    }
-    fn error(&self) -> Option<crate::report::serial::encoder::SerialError> {
-        None
-    }
-}
-
-/// Whether `encoding` writes the strings of the PSSM `pssm` (a request's `queries pssm`) as they
-/// are: its VisibleStrings, and in XML its UTF8Strings.
-pub(crate) fn pssm_written_as_is(
-    encoding: ArchiveEncoding,
-    pssm: &crate::report::serial::pssm::PssmWithParameters,
-) -> bool {
-    let mut check = StringsAsIs::new(encoding);
-    crate::report::serial::pssm::write_value(&mut check, pssm);
-    check.as_is
-}
-
-/// Whether `encoding` writes the strings of the Seq-id `id` as they are.
-pub(crate) fn seq_id_written_as_is(
-    encoding: ArchiveEncoding,
-    id: crate::report::seqid::SeqId<'_>,
-) -> bool {
-    let mut check = StringsAsIs::new(encoding);
-    id.write(&mut check);
-    check.as_is
-}
-
 /// An encoder that writes nothing and finds the first value of a PSSM file's members (the values
 /// of the generic reader, `report::serial::asn_types::write`) that LOSAT's stream of the archive
 /// in `encoding` does not write as NCBI's does yet: a member that the reader kept in a delay
@@ -817,20 +848,17 @@ pub(crate) fn seq_id_written_as_is(
 /// `CSerialException` (`Encoder::delayed_read_failed`; none of LOSAT's inputs reaches these). A
 /// read that fails is written through `Traced`, which ends with NCBI's exception after the part
 /// of the archive that NCBI's buffer had written (`encoder::Thrown::DelayedRead`, line RG-F3 item
-/// O-2). A read that posts a replaced byte is written: through `Traced`
-/// (`pssm_written_as_is`), which posts it where NCBI does, while it writes the archive, so the
+/// O-2). A read that posts a replaced byte is written: through `Traced`, which posts it where NCBI does, while it writes the archive, so the
 /// archive's messages do not hold it (line RG-F3, PR 2: probe AR dlpost). A buffer of the
 /// stream's own format is copied (`Encoder::delayed`); the other values are written as NCBI
 /// writes them (line RG-F3, PR 2: the XML stream's anonymous SEQUENCE and CHOICE, NULL and
 /// UTF8String, the binary stream's UTF8String and its NaN and infinite REALs; line PS item
-/// PS15b-1's probe XA, 2026-11-23). It also finds a list element stated as `NULL`
-/// (`Encoder::null_element`, `pssm_holds_null_element`), where every stream of NCBI's throws in
-/// the middle of the archive, as LOSAT's does through `Traced` (`encoder::NullElement`,
-/// `writer::write_archive`).
+/// PS15b-1's probe XA, 2026-11-23). A list element stated as `NULL` is no gap: every stream of
+/// NCBI's throws there in the middle of the archive, as LOSAT's does through `Traced`
+/// (`encoder::NullElement`, `writer::write_archive`).
 struct PssmGaps {
     encoding: ArchiveEncoding,
     gap: Option<PssmGap>,
-    null_element: bool,
 }
 
 /// What an archive's stream does not write yet of a PSSM file's members (`pssm_unwritten`).
@@ -876,11 +904,8 @@ impl crate::report::serial::encoder::Encoder for PssmGaps {
     fn real(&mut self, _: f64) {}
     fn octets(&mut self, _: &[u8]) {}
     fn null(&mut self) {}
-    /// A list element stated as `NULL`: every stream of NCBI's throws there in the middle of the
-    /// archive, as LOSAT's does through `Traced` (`encoder::NullElement`).
-    fn null_element(&mut self, _: &str) {
-        self.null_element = true;
-    }
+    /// A list element stated as `NULL` is no gap (`PssmGaps`).
+    fn null_element(&mut self, _: &str) {}
     fn utf8_str(&mut self, _: &[u8]) {}
     fn delayed(&mut self, _: &[u8]) {}
     fn unread_delayed(&mut self) {
@@ -901,7 +926,7 @@ impl crate::report::serial::encoder::Encoder for PssmGaps {
             self.unread_delayed();
         }
     }
-    /// Written through `Traced` (`pssm_written_as_is`).
+    /// Written through `Traced`, which posts them.
     fn delayed_posts(&mut self, _: &[crate::report::serial::encoder::ReplacedChar]) {}
     fn error(&self) -> Option<crate::report::serial::encoder::SerialError> {
         None
@@ -919,24 +944,9 @@ pub(crate) fn pssm_unwritten(
     let mut check = PssmGaps {
         encoding,
         gap: None,
-        null_element: false,
     };
-    crate::report::serial::pssm::write_value(&mut check, pssm);
+    crate::report::serial::pssm::write_value(&mut check, pssm, &mut |_| {});
     check.gap
-}
-
-/// Whether `pssm` holds a list element stated as `NULL` (`PssmGaps::null_element`), where the
-/// archive's stream throws (`writer::RequestInputs::written_as_is`).
-pub(crate) fn pssm_holds_null_element(
-    pssm: &crate::report::serial::pssm::PssmWithParameters,
-) -> bool {
-    let mut check = PssmGaps {
-        encoding: ArchiveEncoding::Nothing,
-        gap: None,
-        null_element: false,
-    };
-    crate::report::serial::pssm::write_value(&mut check, pssm);
-    check.null_element
 }
 
 /// The error lines of a run that stopped with `error`, when NCBI writes an error archive for
@@ -948,6 +958,8 @@ pub(crate) fn pssm_holds_null_element(
 /// argument error" of those files inside `Run`.
 pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Message>> {
     let native = error.downcast_ref::<crate::cli::NativeError>()?;
+    // The text in LOSAT's words, as the standard error has it (`cli::NativeError::text`).
+    let message = native.text();
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
     // `Error: NCBI C++ Exception:` is that report of an exception of NCBI's C++ Toolkit
     // (BLASTN's `-window_masker_db` file that cannot be opened).
@@ -968,10 +980,9 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // The report stream's failure (`ostream::ReportStream::finish`): NCBI's handler saves the
     // posts of the exception's region (802.4 of `~CObjectOStream`) and that post, one message
     // each (`CBlastAppDiagHandler::Post`, blast_aux.cpp:1155-1170).
-    if native.exit == 6 && native.message.ends_with(b"BLAST failed to write output\n") {
+    if native.exit == 6 && message.ends_with(b"BLAST failed to write output\n") {
         return Some(
-            native
-                .message
+            message
                 .split(|&byte| byte == b'\n')
                 .filter_map(|line| {
                     let text = crate::report::diag_log::sanitize(line);
@@ -988,12 +999,18 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // failed the main thread's diagnostic stream, that report is its line feed alone
     // (`cli::catch_all_text`).
     let catch_all = native.exit == 255
-        && (native.message.starts_with(b"Error: ") || crate::ncbi_exception::main_diag_failbit());
+        && (message.starts_with(b"Error: ") || crate::ncbi_exception::main_diag_failbit());
+    // LOSAT's end of the failed write of an object's text after the object manager failed that
+    // stream (`objmgr::annot_index::End::FailedWrite`, exit status 6; NCBI's run ends there with
+    // exit status 0 and its archive of the messages saved before, `silent_end_lines`): its text
+    // is the line feed, which saves an empty message as `CATCH_ALL`'s post does (Owner decision
+    // RGCUT-1, 2026-12-04).
+    let failed_write_after_failed_stream =
+        native.exit == 6 && crate::ncbi_exception::main_diag_failbit();
     let known = catch_all
-        || PREFIXES
-            .iter()
-            .any(|prefix| native.message.starts_with(prefix))
-        || (subject_file && native.message.starts_with(b"Command line argument error:"));
+        || failed_write_after_failed_stream
+        || PREFIXES.iter().any(|prefix| message.starts_with(prefix))
+        || (subject_file && message.starts_with(b"Command line argument error:"));
     if !known {
         return None;
     }
@@ -1004,7 +1021,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // feed that `cli::catch_all_text` writes (NCBI BLAST+ 2.17.0 tblastn -outfmt 11 of line RG
     // D3-1 `k02_failed_then_choice_exc`: `message ""`).
     if crate::ncbi_exception::main_diag_failbit() {
-        let written = crate::cli::catch_all_text(&native.message);
+        let written = crate::cli::catch_all_text(&message);
         // One post per line feed (`split_terminator('\n')`: a final empty piece is not one).
         let pieces = if written.is_empty() {
             0
@@ -1024,8 +1041,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // The post of a stream's failure that `cli::NativeError::thrown` writes before
     // `CATCH_ALL`'s report (`encoder::NullElement::post`) is a post of its own too.
     let refer_line = crate::wording::USER_MANUAL_FOOTER.as_bytes();
-    let (stream_post, report) =
-        crate::report::serial::encoder::NullElement::split_post(&native.message);
+    let (stream_post, report) = crate::report::serial::encoder::NullElement::split_post(&message);
     let text = &report[..report
         .iter()
         .rposition(|&byte| byte != b'\n')
@@ -1049,10 +1065,9 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:351-355
 /// The error lines of a run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`:
-/// the failed write of the object manager's message after its diagnostic stream failed, a PSSM
-/// file that ends after its header): none, and NCBI writes the error archive of the messages saved
-/// before when there are some (`PrintErrorArchive` whatever the status). The command line's and
-/// the library's ends of a run both read it after `error_lines`.
+/// a PSSM file or a database header record that ends early): none, and NCBI writes the error
+/// archive of the messages saved before when there are some (`PrintErrorArchive` whatever the
+/// status). The command line's and the library's ends of a run both read it after `error_lines`.
 pub fn silent_end_lines(handle: &ArchiveHandle, error: &anyhow::Error) -> Option<Vec<Message>> {
     (crate::cli::is_silent_end(error) && handle.has_messages()).then(Vec::new)
 }
@@ -1100,6 +1115,102 @@ impl Write for DiagTee<'_> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// A search program's diagnostics stream (standard error; with the BLAST archive, its `DiagTee`)
+/// with the archive whose messages the stream saves, typed by how NCBI writes each text: a post of
+/// its diagnostics handler (`post`), which the archive saves as one message, or a text it writes
+/// to standard error itself (`cerr`), which the archive never has. Both reach the stream in the
+/// order written.
+pub struct RunDiagnostics<'a> {
+    stream: &'a mut dyn Write,
+    archive: Option<&'a ArchiveHandle>,
+    kept: Option<&'a mut DiagnosticWrites>,
+}
+
+impl<'a> RunDiagnostics<'a> {
+    /// `stream` of a run whose archive (`-outfmt 11`) is `archive` (`None`: no archive).
+    pub fn new(stream: &'a mut dyn Write, archive: Option<&'a ArchiveHandle>) -> Self {
+        Self {
+            stream,
+            archive,
+            kept: None,
+        }
+    }
+
+    /// `new`, which also keeps each write with its kind in `kept`, for a handler that NCBI runs
+    /// again and whose writes come again as this run wrote them (`DiagnosticWrites::write_again`).
+    pub fn keeping(
+        stream: &'a mut dyn Write,
+        archive: Option<&'a ArchiveHandle>,
+        kept: &'a mut DiagnosticWrites,
+    ) -> Self {
+        Self {
+            stream,
+            archive,
+            kept: Some(kept),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1167
+    /// A post of NCBI's diagnostics handler (`ERR_POST`, `LOG_POST`, `STD_CATCH_ALL`) of
+    /// `severity` (`diag_log::WARNING`, `diag_log::ERROR`): on the stream, and one message of the
+    /// archive whatever its number of lines, as the handler saves one `CBlast4_error` per post
+    /// (`ArchiveHandle::write_post`).
+    pub fn post(&mut self, severity: i32, text: &[u8]) -> std::io::Result<()> {
+        if let Some(kept) = self.kept.as_deref_mut() {
+            kept.0.push(DiagnosticWrite::Post(severity, text.to_vec()));
+        }
+        match self.archive {
+            Some(handle) => handle.write_post(self.stream, severity, text),
+            None => self.stream.write_all(text),
+        }
+    }
+
+    /// A text that NCBI writes to standard error itself, not through its diagnostics handler: on
+    /// the stream, not among the archive's messages (`ArchiveHandle::write_cerr`); on the
+    /// terminal where the stream is the file of `-logfile`, and as a `cerr` text of the stream
+    /// otherwise (a library call's sink of a `-logfile` sends it to its caller's diagnostics):
+    /// `ostream::write_cerr_text`, the one writer of such texts.
+    pub fn cerr(&mut self, text: &[u8]) -> std::io::Result<()> {
+        if let Some(kept) = self.kept.as_deref_mut() {
+            kept.0.push(DiagnosticWrite::Cerr(text.to_vec()));
+        }
+        let archive = self.archive;
+        crate::report::ostream::write_cerr_text(&mut *self.stream, text, |stream, text| {
+            match archive {
+                Some(handle) => handle.write_cerr(stream, text),
+                None => stream.write_all(text),
+            }
+        })
+    }
+}
+
+/// The writes of a `RunDiagnostics` (`RunDiagnostics::keeping`) in their order, each with its
+/// kind: a post, which the archive saves, or a text written to standard error, which it never
+/// has. Written again through a `RunDiagnostics` (`write_again`), each keeps its kind, so a
+/// handler that NCBI runs a second time (psiblast's second `SetOptions` of a PHI-BLAST search with
+/// rounds) saves its posts again and never its standard error texts.
+#[derive(Debug, Clone, Default)]
+pub struct DiagnosticWrites(Vec<DiagnosticWrite>);
+
+#[derive(Debug, Clone)]
+enum DiagnosticWrite {
+    Post(i32, Vec<u8>),
+    Cerr(Vec<u8>),
+}
+
+impl DiagnosticWrites {
+    /// Writes the kept writes to `diagnostics` in their order, each as its kind.
+    pub fn write_again(&self, diagnostics: &mut RunDiagnostics<'_>) -> std::io::Result<()> {
+        for write in &self.0 {
+            match write {
+                DiagnosticWrite::Post(severity, text) => diagnostics.post(*severity, text)?,
+                DiagnosticWrite::Cerr(text) => diagnostics.cerr(text)?,
+            }
+        }
+        Ok(())
     }
 }
 

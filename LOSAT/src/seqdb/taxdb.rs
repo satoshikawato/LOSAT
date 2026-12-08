@@ -147,15 +147,18 @@ pub const MSG_OFFSET_ERROR: &str = "Error: Offset error at end of taxdb file.";
 
 /// The line a BLAST+ program writes to standard error for an `ERR_POST` of
 /// `text` (observed with BLAST+ 2.17.0: `Error: [blastp] Error: Tax database
-/// file has wrong magic number.`). `program` is the name of the program, as
-/// it appears after `-version`, in lower case.
+/// file has wrong magic number.`). `prefix` is the application's diagnostic
+/// prefix (`SetDiagPostPrefix`): the name of the program, as it appears after
+/// `-version`, in lower case; `None` for blast_formatter, which sets none
+/// (`Error: Error: Offset error at end of taxdb file.`,
+/// `algorithm::common::database::TaxdbRun::unprefixed`).
 /// A post of NCBI's main thread: its header alone after the stream failed
 /// (`ncbi_exception::post_line`).
-pub fn err_post_line(program: &str, text: &str) -> String {
+pub fn err_post_line(prefix: Option<&str>, text: &str) -> String {
     let mut line = String::from_utf8(crate::ncbi_exception::post_line(
         crate::ncbi_exception::Severity::Error,
         None,
-        Some(program),
+        prefix,
         text.as_bytes(),
     ))
     .expect("UTF-8 parts");
@@ -791,6 +794,12 @@ impl LazyTaxDb {
     /// was refused or a file that cannot be read is an `Err`.
     pub fn any_lookup_may_fail(&self) -> Result<bool, SeqDbError> {
         self.open_into(&mut Vec::new())?.any_lookup_may_fail()
+    }
+
+    /// Whether a call opened the database and handed its texts of opening over, so that no later
+    /// call hands them (not after [`LazyTaxDb::restart`] until the next call).
+    pub fn opened(&self) -> bool {
+        self.db.get().is_some() && !self.again.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether the database has been opened (a name has been asked for).

@@ -156,19 +156,6 @@ fn helpers_join_a_gangs_last_pass_while_it_is_open() {
     }
 }
 
-// Item SC9i of line NP: the overflow cells read from a cell's count are those its appends take
-// one by one (the serial count pass's statement).
-#[test]
-fn overflow_cells_of_a_count_are_those_its_appends_take() {
-    let mut taken = 0usize;
-    for n in 0..10_000u32 {
-        assert_eq!(x_overflow_cells_of(n), taken, "n {n}");
-        taken += usize::from(x_takes_overflow_cell(n));
-    }
-    let counts = [0u32, 1, 5, 6, 7, 8, 11, 12, 40];
-    assert_eq!(x_overflow_cells_in(&counts), 1 + 1 + 2 + 2 + 3 + 10);
-}
-
 fn in_pool<R: Send>(threads: usize, work: impl FnOnce() -> R + Send) -> R {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -183,8 +170,6 @@ fn parallel(
     threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-    tables: &[std::ops::Range<usize>],
-    capacity: usize,
     max_appends: Option<usize>,
     chunk_sizes: &[usize],
     stripe_shift: Option<usize>,
@@ -201,9 +186,7 @@ fn parallel(
             threshold,
             query,
             locations,
-            tables,
             XParallelCuts {
-                overflow_cell_capacity: capacity,
                 max_appends,
                 threads,
                 chunk_sizes,
@@ -311,9 +294,9 @@ const SHIFTS: [Option<usize>; 4] = [None, Some(5), Some(11), Some(16)];
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175
 // Random queries (few letters and low thresholds, so that cells overflow; all letters, with
 // letters outside the compressed alphabet), SEG-masked runs (several segments per query), several
-// NCBI tables and split batches (segments outside every table), threshold 0: at 1, 2, 3 and 7
-// threads, with even and uneven chunks and narrow to wide stripes, the parallel table is the
-// serial one slot for slot (and the reference's, cell by cell in scan order).
+// queries in one batch, threshold 0: at 1, 2, 3 and 7 threads, with even and uneven chunks and
+// narrow to wide stripes, the parallel table is the serial one slot for slot (and the reference's,
+// cell by cell in scan order).
 #[test]
 fn parallel_table_equals_serial_on_random_queries() {
     let mut rng = XorShift(0x510e_527f_ade6_82d1);
@@ -327,23 +310,13 @@ fn parallel_table_equals_serial_on_random_queries() {
             _ => (&FEW_LETTERS[..], 0),
         };
         let lengths: Vec<usize> = (0..2 + rng.below(5)).map(|_| 1 + rng.below(300)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, letters, round % 3);
-        let mut tables = Vec::new();
-        let mut q = 0;
-        while q < lengths.len() {
-            let end = (q + 1 + rng.below(2)).min(lengths.len());
-            if rng.below(3) != 0 {
-                tables.push(first[q]..first[end]);
-            }
-            q = end;
-        }
+        let (query, locations, _) = queries(&mut rng, &lengths, letters, round % 3);
         let serial = flat(x_try_build_flat_compressed_lookup(
-            5, threshold, &query, &locations, &tables,
+            5, threshold, &query, &locations,
         ));
-        let reference =
-            try_build_blosum62_compressed_lookup(5, threshold, &query, &locations, &tables)
-                .expect("word size 5")
-                .expect("not refused");
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+            .map(Result::unwrap)
+            .expect("word size 5");
         x_assert_same_compressed_table(&serial, &reference);
         overflow_seen |= serial.longest_chain > 5;
         // Every thread count with every chunk size and every form (`FORMS`); the stripe
@@ -357,8 +330,6 @@ fn parallel_table_equals_serial_on_random_queries() {
                         threshold,
                         &query,
                         &locations,
-                        &tables,
-                        NCBI_OVERFLOW_CELL_CAPACITY,
                         None,
                         chunk_sizes,
                         stripe_shift,
@@ -375,19 +346,17 @@ fn parallel_table_equals_serial_on_random_queries() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1303-1310
-// Every search matrix but BLOSUM62 and IDENTITY (item SC2b): random queries of few letters, NCBI's
-// tables of several batches and split batches, word size 5 with capacities around each table's
-// overflow cells, at 2, 3 and 7 threads with even and uneven chunks. The pool's build of the
+// Every search matrix but BLOSUM62 and IDENTITY (item SC2b): random queries of few letters in one
+// batch, word size 5, at 2, 3 and 7 threads with even and uneven chunks. The pool's build of the
 // matrix's words gives the serial builder's table of those words (`x_try_build_flat_of`) slot
-// for slot, which is the reference's cell by cell, or refuses where both refuse; a table of the
-// matrix's words is not BLOSUM62's. BLOSUM45 and PAM30 also at word size 6.
+// for slot, which is the reference's cell by cell; a table of the matrix's words is not
+// BLOSUM62's. BLOSUM45 and PAM30 also at word size 6.
 #[test]
 fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
     let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
-    let (mut built_seen, mut refused_seen) = (0usize, 0usize);
+    let mut built_seen = 0usize;
     let (mut overflow_seen, mut differs_seen) = (false, false);
-    let cuts = |threads, capacity, chunk_sizes| XParallelCuts {
-        overflow_cell_capacity: capacity,
+    let cuts = |threads, chunk_sizes| XParallelCuts {
         max_appends: None,
         threads,
         chunk_sizes,
@@ -406,113 +375,53 @@ fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
         if matches!(matrix, ScoringMatrix::Blosum62 | ScoringMatrix::Identity) {
             continue;
         }
-        let compressed = CompressedScores::score_matrix(matrix, 15).expect("compressed matrix");
         for round in 0..3 {
             let threshold = [1100, 1600, 2000][round];
             let lengths: Vec<usize> = (0..2 + rng.below(4)).map(|_| 5 + rng.below(250)).collect();
-            let (query, locations, first) = queries(&mut rng, &lengths, &FEW_LETTERS, round % 2);
-            let mut tables = Vec::new();
-            let mut q = 0;
-            while q < lengths.len() {
-                let end = (q + 1 + rng.below(3)).min(lengths.len());
-                if rng.below(4) != 0 {
-                    tables.push(first[q]..first[end]);
-                }
-                q = end;
-            }
-            let mut capacities = vec![1usize, NCBI_OVERFLOW_CELL_CAPACITY];
-            for table in &tables {
-                let mut own = BlastCompressedAaLookupTable::new(5, 0.0).expect("compressed lookup");
-                own.threshold = threshold;
-                own.overflow_cell_capacity = usize::MAX;
-                own.add_neighboring_words(&compressed, &query, &locations[table.clone()]);
-                let cells = own.overflow_cells.len();
-                capacities.extend([cells.saturating_sub(1), cells, cells + 1]);
-            }
-            capacities.retain(|&capacity| capacity > 0);
-            capacities.sort_unstable();
-            capacities.dedup();
-            for capacity in capacities {
-                let what = format!("{matrix:?} threshold {threshold} capacity {capacity}");
-                let reference = try_build_compressed_lookup_with_capacity(
-                    matrix, 5, threshold, &query, &locations, &tables, capacity,
-                )
+            let (query, locations, _) = queries(&mut rng, &lengths, &FEW_LETTERS, round % 2);
+            let what = format!("{matrix:?} threshold {threshold}");
+            let reference = try_build_compressed_lookup(matrix, 5, threshold, &query, &locations)
+                .map(Result::unwrap)
                 .expect("word size 5");
-                let serial = x_try_build_flat_of(
-                    matrix,
-                    5,
-                    threshold,
-                    &query,
-                    &locations,
-                    &tables,
-                    capacity,
-                    X_COUNT_CHUNK,
-                )
-                .expect("word size 5");
-                match (&reference, &serial) {
-                    (Ok(reference), XFlatBuild::Table(serial)) => {
-                        x_assert_same_compressed_table(serial, reference);
-                        overflow_seen |= serial.longest_chain > 5;
-                        built_seen += 1;
-                    }
-                    (Err(want), XFlatBuild::Refused(got)) if want == got => refused_seen += 1,
-                    _ => panic!("{what}: the serial outcome is not the reference's"),
-                }
-                for (threads, chunk_sizes) in [(2, &[][..]), (3, &[7, 1, 50][..]), (7, &[1][..])] {
-                    let built = in_pool(threads, || {
-                        x_try_build_flat_parallel_of(
-                            matrix,
-                            5,
-                            threshold,
-                            &query,
-                            &locations,
-                            &tables,
-                            cuts(threads, capacity, chunk_sizes),
-                        )
-                    });
-                    match (&serial, built) {
-                        (XFlatBuild::Table(serial), Some(XFlatBuild::Table(built))) => {
-                            x_assert_same_flat_tables(&built, serial)
-                        }
-                        (XFlatBuild::Refused(got), Some(XFlatBuild::Refused(want)))
-                            if *got == want => {}
-                        _ => panic!("{what} n{threads}: the pool's outcome is not the serial one"),
-                    }
-                }
+            let Some(XFlatBuild::Table(serial)) =
+                x_try_build_flat_of(matrix, 5, threshold, &query, &locations, X_COUNT_CHUNK)
+            else {
+                panic!("{what}: no serial table")
+            };
+            x_assert_same_compressed_table(&serial, &reference);
+            overflow_seen |= serial.longest_chain > 5;
+            built_seen += 1;
+            for (threads, chunk_sizes) in [(2, &[][..]), (3, &[7, 1, 50][..]), (7, &[1][..])] {
+                let built = in_pool(threads, || {
+                    x_try_build_flat_parallel_of(
+                        matrix,
+                        5,
+                        threshold,
+                        &query,
+                        &locations,
+                        cuts(threads, chunk_sizes),
+                    )
+                });
+                let Some(XFlatBuild::Table(built)) = built else {
+                    panic!("{what} n{threads}: the pool's outcome is not the serial one")
+                };
+                x_assert_same_flat_tables(&built, &serial);
             }
             // The matrix's words, not BLOSUM62's, on the same query.
-            if let (Some(XFlatBuild::Table(ours)), Some(XFlatBuild::Table(blosum62))) = (
-                x_try_build_flat_of(
-                    matrix,
-                    5,
-                    threshold,
-                    &query,
-                    &locations,
-                    &[],
-                    NCBI_OVERFLOW_CELL_CAPACITY,
-                    X_COUNT_CHUNK,
-                ),
-                x_try_build_flat_compressed_lookup(5, threshold, &query, &locations, &[]),
-            ) {
-                differs_seen |= ours.hits != blosum62.hits;
+            if let Some(XFlatBuild::Table(blosum62)) =
+                x_try_build_flat_compressed_lookup(5, threshold, &query, &locations)
+            {
+                differs_seen |= serial.hits != blosum62.hits;
             }
         }
     }
-    // Word size 6 (a backbone of 15^6 cells) with two matrices, NCBI's capacity.
+    // Word size 6 (a backbone of 15^6 cells) with two matrices.
     for matrix in [ScoringMatrix::Blosum45, ScoringMatrix::Pam30] {
         let lengths: Vec<usize> = (0..2 + rng.below(3)).map(|_| 1 + rng.below(200)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, &LETTERS[..], 1);
-        let tables = vec![first[0]..first[lengths.len()]];
-        let Some(XFlatBuild::Table(serial)) = x_try_build_flat_of(
-            matrix,
-            6,
-            2100,
-            &query,
-            &locations,
-            &tables,
-            NCBI_OVERFLOW_CELL_CAPACITY,
-            X_COUNT_CHUNK,
-        ) else {
+        let (query, locations, _) = queries(&mut rng, &lengths, &LETTERS[..], 1);
+        let Some(XFlatBuild::Table(serial)) =
+            x_try_build_flat_of(matrix, 6, 2100, &query, &locations, X_COUNT_CHUNK)
+        else {
             panic!("{matrix:?} word size 6: no serial table")
         };
         for (threads, chunk_sizes) in [(2, &[][..]), (3, &[7, 50][..]), (7, &[1][..])] {
@@ -523,8 +432,7 @@ fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
                     2100,
                     &query,
                     &locations,
-                    &tables,
-                    cuts(threads, NCBI_OVERFLOW_CELL_CAPACITY, chunk_sizes),
+                    cuts(threads, chunk_sizes),
                 )
             });
             let Some(XFlatBuild::Table(built)) = built else {
@@ -534,8 +442,8 @@ fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
         }
     }
     assert!(
-        built_seen > 0 && refused_seen > 0 && overflow_seen && differs_seen,
-        "built {built_seen} refused {refused_seen} overflow {overflow_seen} differs {differs_seen}"
+        built_seen > 0 && overflow_seen && differs_seen,
+        "built {built_seen} overflow {overflow_seen} differs {differs_seen}"
     );
 }
 
@@ -547,25 +455,16 @@ fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
 // of garbage, with the stripe fill's switch as it is set; a build ahead of its block
 // (LOSAT_X_BPLKPAHEAD) gives it at once and in its two parts (`x_bp_flat_ahead_appends`,
 // `x_bp_flat_ahead_table`) on the vectors `x_make_room` made ready, holding them, and gives
-// nothing without a spare. The two passes apart refuse with the matrix's words as the build at
-// once does (a capacity of one cell).
+// nothing without a spare. The two passes apart build the serial table of the matrix's words.
 #[test]
 fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
     let mut rng = XorShift(0x6a09_e667_f3bc_c908);
     for matrix in [ScoringMatrix::Blosum45, ScoringMatrix::Pam250] {
         let lengths: Vec<usize> = (0..3).map(|_| 20 + rng.below(200)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, &LETTERS[..], 1);
-        let tables = vec![first[0]..first[lengths.len()]];
-        let Some(XFlatBuild::Table(serial)) = x_try_build_flat_of(
-            matrix,
-            5,
-            1100,
-            &query,
-            &locations,
-            &tables,
-            NCBI_OVERFLOW_CELL_CAPACITY,
-            X_COUNT_CHUNK,
-        ) else {
+        let (query, locations, _) = queries(&mut rng, &lengths, &LETTERS[..], 1);
+        let Some(XFlatBuild::Table(serial)) =
+            x_try_build_flat_of(matrix, 5, 1100, &query, &locations, X_COUNT_CHUNK)
+        else {
             panic!("{matrix:?}: no serial table")
         };
         for threads in [1, 3] {
@@ -576,7 +475,6 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
                     1100,
                     &query,
                     &locations,
-                    &tables,
                     pool,
                     XFlatArgs::default(),
                 ))
@@ -593,7 +491,7 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
         let build = |args: XFlatArgs<'_>| {
             crate::utils::threading::with_search_pool(3, "blastp", |pool| {
                 Ok(super::super::x_bp_build_compressed_lookup_of(
-                    matrix, 5, 1100, &query, &locations, &tables, pool, args,
+                    matrix, 5, 1100, &query, &locations, pool, args,
                 ))
             })
             .expect("pool")
@@ -653,7 +551,6 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
                 1100,
                 &query,
                 &locations,
-                &tables,
                 pool,
                 XFlatArgs {
                     mode: XLkpFlat::On,
@@ -666,7 +563,7 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
             )
             .expect("the appends pass");
             Ok(super::super::x_bp_flat_ahead_table(
-                matrix, appends, &query, &locations, pool, &spare, None,
+                matrix, appends, &query, pool, &spare, None,
             ))
         })
         .expect("pool")
@@ -690,20 +587,8 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
             .is_none(),
             "{matrix:?}: a table built ahead without a spare"
         );
-        // The two passes apart at a capacity of one cell: the matrix's words make the same
-        // outcome as its serial builder (the capacity test makes them again).
-        let serial_one = x_try_build_flat_of(
-            matrix,
-            5,
-            1100,
-            &query,
-            &locations,
-            &tables,
-            1,
-            X_COUNT_CHUNK,
-        );
+        // The two passes apart: the matrix's words make its serial table.
         let cuts = |threads| XParallelCuts::<i32> {
-            overflow_cell_capacity: 1,
             max_appends: None,
             threads,
             chunk_sizes: &[],
@@ -719,38 +604,26 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
             stripe_fill: true,
         };
         let stage = in_pool(3, || {
-            x_flat_appends_on(
-                matrix,
-                5,
-                1100,
-                &query,
-                &locations,
-                &tables,
-                cuts(3),
-                |_| None,
-            )
+            x_flat_appends_on(matrix, 5, 1100, &query, &locations, cuts(3), || None)
         });
         let XFlatStage::Appends(appends) = stage else {
             panic!("{matrix:?}: the appends pass ended the build")
         };
         let apart = in_pool(2, || {
-            x_flat_stripes_on(matrix, appends, &query, &locations, None, None, false, None)
+            x_flat_stripes_on(matrix, appends, &query, None, None, false, None)
         });
-        match (&serial_one, &apart) {
-            (Some(XFlatBuild::Refused(want)), Some(XFlatBuild::Refused(got))) if want == got => {}
-            (Some(XFlatBuild::Table(want)), Some(XFlatBuild::Table(got))) => {
-                x_assert_same_flat_tables(got, want)
-            }
-            _ => panic!("{matrix:?}: capacity 1, the outcomes differ"),
-        }
+        let Some(XFlatBuild::Table(apart)) = apart else {
+            panic!("{matrix:?}: the two passes apart build no table")
+        };
+        x_assert_same_flat_tables(&apart, &serial);
     }
 }
 
 fn flat(build: Option<XFlatBuild>) -> XFlatCompressedLookup {
     match build.expect("word size 5") {
         XFlatBuild::Table(table) => table,
-        XFlatBuild::Refused(filled) => panic!("refused: {filled:?}"),
         XFlatBuild::TooLarge => panic!("too large"),
+        XFlatBuild::OutOfMemory => panic!("out of memory"),
     }
 }
 
@@ -760,10 +633,9 @@ fn flat(build: Option<XFlatBuild>) -> XFlatCompressedLookup {
 fn parallel_table_equals_serial_past_the_offset_span() {
     let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
     for masked in [0, 3] {
-        let (query, locations, first) = queries(&mut rng, &[70_000, 900], &LETTERS, masked);
-        let tables = [first[0]..first[2]];
+        let (query, locations, _) = queries(&mut rng, &[70_000, 900], &LETTERS, masked);
         let serial = flat(x_try_build_flat_compressed_lookup(
-            5, 2000, &query, &locations, &tables,
+            5, 2000, &query, &locations,
         ));
         for (threads, chunk_sizes) in [(2, &[usize::MAX][..]), (3, &[][..]), (7, &[40_000][..])] {
             for (passes, stripe_fill) in FORMS {
@@ -772,8 +644,6 @@ fn parallel_table_equals_serial_past_the_offset_span() {
                     2000,
                     &query,
                     &locations,
-                    &tables,
-                    NCBI_OVERFLOW_CELL_CAPACITY,
                     None,
                     chunk_sizes,
                     None,
@@ -787,106 +657,61 @@ fn parallel_table_equals_serial_past_the_offset_span() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768
-// The refusal at small capacities (around each table's own cells and its cells of the table of
-// all batches, as the serial builder's test): at 2, 3 and 7 threads and uneven chunks the
-// parallel builder refuses exactly when the reference does, and otherwise builds its table.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175
+// At 2, 3 and 7 threads and uneven chunks the parallel builder builds the reference's table.
 // The bound on the appends: `TooLarge` exactly when the appends pass it. Both pass
 // implementations; the one-latch passes with extra tasks, each of which runs exactly once, also
-// when the build is refused or `TooLarge`, and on a spare of garbage (filled with `poison`'s
-// pattern or not), which a refused build consumes and a `TooLarge` build drops; the next build on
-// a spare of garbage is still exact.
+// when the build is `TooLarge`, and on a spare of garbage (filled with `poison`'s pattern or not),
+// which a table takes and a `TooLarge` build drops; the next build on a spare of garbage is still
+// exact.
 #[test]
-fn parallel_refusal_and_bound_are_the_serial_ones() {
+fn parallel_tables_and_bound_are_the_serial_ones() {
     let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
-    let mut refused_seen = 0usize;
     let mut built_seen = 0usize;
     for round in 0..8 {
         let threshold = [1100, 1600, 2000][round % 3];
         let lengths: Vec<usize> = (0..2 + rng.below(5)).map(|_| 5 + rng.below(350)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, &FEW_LETTERS, round % 2);
-        let mut tables = Vec::new();
-        let mut q = 0;
-        while q < lengths.len() {
-            let end = (q + 1 + rng.below(3)).min(lengths.len());
-            if rng.below(4) != 0 {
-                tables.push(first[q]..first[end]);
-            }
-            q = end;
-        }
-        let matrix = build_blosum62_compressed_score_matrix(15).expect("compressed matrix");
-        let mut capacities = vec![1usize];
-        for table in &tables {
-            let mut own = BlastCompressedAaLookupTable::new(5, 0.0).expect("compressed lookup");
-            own.threshold = threshold;
-            own.overflow_cell_capacity = usize::MAX;
-            own.add_neighboring_words(&matrix, &query, &locations[table.clone()]);
-            let cells = own.overflow_cells.len();
-            capacities.extend([cells.saturating_sub(1), cells, cells + 1, 2 * cells]);
-        }
-        capacities.retain(|&capacity| capacity > 0);
-        for capacity in capacities {
-            let reference = try_build_compressed_lookup_with_capacity(
-                Blosum62Compressed,
-                5,
-                threshold,
-                &query,
-                &locations,
-                &tables,
-                capacity,
-            )
+        let (query, locations, _) = queries(&mut rng, &lengths, &FEW_LETTERS, round % 2);
+        let reference = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
+            .map(Result::unwrap)
             .expect("word size 5");
-            for (threads, chunk_sizes) in [(2, &[][..]), (3, &[7, 1, 50][..]), (7, &[1][..])] {
-                for (one_latch, stripe_fill) in [(false, false), (true, false), (true, true)] {
-                    let extra = Counted::new(1 + rng.below(40));
-                    let passes = if one_latch {
-                        XPasses::OneLatch(Some(&extra))
-                    } else {
-                        XPasses::Rayon
-                    };
-                    let spare = garbage_spare(&mut rng);
-                    let poison = rng.below(2) == 0;
-                    if poison {
-                        give_room(&spare);
-                    }
-                    match (
-                        &reference,
-                        parallel(
-                            threads,
-                            threshold,
-                            &query,
-                            &locations,
-                            &tables,
-                            capacity,
-                            None,
-                            chunk_sizes,
-                            None,
-                            passes,
-                            stripe_fill,
-                            one_latch.then_some((&spare, poison)),
-                        ),
-                    ) {
-                        (Err(want), XFlatBuild::Refused(got)) if *want == got => refused_seen += 1,
-                        (Ok(reference), XFlatBuild::Table(built)) => {
-                            x_assert_same_compressed_table(&built, reference);
-                            built_seen += 1;
-                        }
-                        (reference, _) => panic!(
-                            "round {round}, capacity {capacity}, threads {threads}: reference refused {}",
-                            reference.is_err()
-                        ),
-                    }
-                    extra.assert_each_ran(
-                        usize::from(one_latch),
-                        &format!("round {round}, capacity {capacity}, threads {threads}"),
-                    );
-                    assert_eq!(spare_capacities(&spare) == (0, 0), one_latch);
+        for (threads, chunk_sizes) in [(2, &[][..]), (3, &[7, 1, 50][..]), (7, &[1][..])] {
+            for (one_latch, stripe_fill) in [(false, false), (true, false), (true, true)] {
+                let extra = Counted::new(1 + rng.below(40));
+                let passes = if one_latch {
+                    XPasses::OneLatch(Some(&extra))
+                } else {
+                    XPasses::Rayon
+                };
+                let spare = garbage_spare(&mut rng);
+                let poison = rng.below(2) == 0;
+                if poison {
+                    give_room(&spare);
                 }
+                let what = format!("round {round}, threads {threads}");
+                let XFlatBuild::Table(built) = parallel(
+                    threads,
+                    threshold,
+                    &query,
+                    &locations,
+                    None,
+                    chunk_sizes,
+                    None,
+                    passes,
+                    stripe_fill,
+                    one_latch.then_some((&spare, poison)),
+                ) else {
+                    panic!("{what}: no table")
+                };
+                x_assert_same_compressed_table(&built, &reference);
+                built_seen += 1;
+                extra.assert_each_ran(usize::from(one_latch), &what);
+                assert_eq!(spare_capacities(&spare) == (0, 0), one_latch);
             }
         }
         // The bound: below, at and above the number of appends (the serial table's hits).
         let serial = flat(x_try_build_flat_compressed_lookup(
-            5, threshold, &query, &locations, &tables,
+            5, threshold, &query, &locations,
         ));
         let appends = serial.hits.len();
         for (max_appends, too_large) in [
@@ -911,8 +736,6 @@ fn parallel_refusal_and_bound_are_the_serial_ones() {
                     threshold,
                     &query,
                     &locations,
-                    &tables,
-                    NCBI_OVERFLOW_CELL_CAPACITY,
                     Some(max_appends),
                     &[5],
                     None,
@@ -937,7 +760,7 @@ fn parallel_refusal_and_bound_are_the_serial_ones() {
             }
         }
     }
-    assert!(refused_seen > 0 && built_seen > 0);
+    assert!(built_seen > 0);
 }
 
 // LOSAT_X_BPLKPFLAT: a build on vectors of garbage (`u32::MAX`, `i32::MIN`, random values) longer
@@ -956,10 +779,9 @@ fn builds_on_recycled_vectors_equal_fresh_builds() {
             _ => (&FEW_LETTERS[..], 1600),
         };
         let lengths: Vec<usize> = (0..2 + rng.below(5)).map(|_| 1 + rng.below(400)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, letters, round % 3);
-        let tables = [first[0]..first[lengths.len()]];
+        let (query, locations, _) = queries(&mut rng, &lengths, letters, round % 3);
         let serial = flat(x_try_build_flat_compressed_lookup(
-            5, threshold, &query, &locations, &tables,
+            5, threshold, &query, &locations,
         ));
         let cells = serial.starts.len();
         let total = serial.hits.len();
@@ -996,8 +818,6 @@ fn builds_on_recycled_vectors_equal_fresh_builds() {
                             threshold,
                             &query,
                             &locations,
-                            &tables,
-                            NCBI_OVERFLOW_CELL_CAPACITY,
                             None,
                             &[],
                             None,
@@ -1036,10 +856,9 @@ fn builds_on_recycled_vectors_equal_fresh_builds() {
 fn extra_tasks_run_once_in_the_parallel_build_only() {
     let mut rng = XorShift(0xbb67_ae85_84ca_a73b);
     let lengths = [120, 7, 300];
-    let (query, locations, first) = queries(&mut rng, &lengths, &FEW_LETTERS, 1);
-    let tables = [first[0]..first[3]];
+    let (query, locations, _) = queries(&mut rng, &lengths, &FEW_LETTERS, 1);
     let serial = flat(x_try_build_flat_compressed_lookup(
-        5, 1100, &query, &locations, &tables,
+        5, 1100, &query, &locations,
     ));
     for threads in THREADS {
         for chunk_sizes in CHUNK_SIZES {
@@ -1053,8 +872,6 @@ fn extra_tasks_run_once_in_the_parallel_build_only() {
                     1100,
                     &query,
                     &locations,
-                    &tables,
-                    NCBI_OVERFLOW_CELL_CAPACITY,
                     None,
                     chunk_sizes,
                     None,
@@ -1075,8 +892,6 @@ fn extra_tasks_run_once_in_the_parallel_build_only() {
             1100,
             &query,
             &[],
-            &[],
-            NCBI_OVERFLOW_CELL_CAPACITY,
             None,
             &[],
             None,
@@ -1101,7 +916,6 @@ fn extra_tasks_run_once_in_the_parallel_build_only() {
                 1100,
                 &query,
                 &locations,
-                &tables,
                 pool,
                 XFlatArgs {
                     mode,
@@ -1126,7 +940,6 @@ fn ahead(
     threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-    tables: &[std::ops::Range<usize>],
     spare: Option<&XFlatSpare>,
     poisoned: bool,
     stripe_fill: bool,
@@ -1140,9 +953,7 @@ fn ahead(
             threshold,
             query,
             locations,
-            tables,
             XParallelCuts {
-                overflow_cell_capacity: NCBI_OVERFLOW_CELL_CAPACITY,
                 max_appends: None,
                 threads,
                 chunk_sizes: &[],
@@ -1182,8 +993,6 @@ fn apart(
     threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
-    tables: &[std::ops::Range<usize>],
-    capacity: usize,
     max_appends: Option<usize>,
     passes: XPasses<'_>,
     stripe_fill: bool,
@@ -1198,9 +1007,7 @@ fn apart(
             threshold,
             query,
             locations,
-            tables,
             XParallelCuts {
-                overflow_cell_capacity: capacity,
                 max_appends,
                 threads: threads.0,
                 chunk_sizes: &[],
@@ -1215,18 +1022,7 @@ fn apart(
                 x_ahead,
                 stripe_fill,
             },
-            |capacity| {
-                x_try_build_flat_with_capacity(
-                    5,
-                    threshold,
-                    query,
-                    locations,
-                    tables,
-                    capacity,
-                    X_COUNT_CHUNK,
-                    0,
-                )
-            },
+            || x_try_build_flat_in_chunks(5, threshold, query, locations, X_COUNT_CHUNK, 0),
         )
     });
     match stage {
@@ -1236,7 +1032,6 @@ fn apart(
                 Blosum62Compressed,
                 appends,
                 query,
-                locations,
                 spare_b,
                 None,
                 x_ahead,
@@ -1247,15 +1042,14 @@ fn apart(
 }
 
 // Item SC2d: the appends pass and the stripes pass run apart (on pools of other sizes, the
-// appends' values moved between them) give what the build gives at once: the table slot for slot,
-// the refusal (the capacity test makes the words again) and `TooLarge`, with each pass form, the
-// extra tasks run once in the appends pass, on fresh vectors, on a spare of garbage and (a build
+// appends' values moved between them) give what the build gives at once: the table slot for slot
+// and `TooLarge`, with each pass form, the extra tasks run once in the appends pass, on fresh vectors, on a spare of garbage and (a build
 // ahead of its block) on all of a spare's vectors. A spare of a build ahead without the room gives
 // no table and keeps its vectors; a `TooLarge` build drops the appends pass's spare.
 #[test]
 fn the_two_passes_apart_build_what_the_build_at_once_builds() {
     let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
-    let (mut refused_seen, mut built_seen, mut too_large_seen) = (0usize, 0usize, 0usize);
+    let (mut built_seen, mut too_large_seen) = (0usize, 0usize);
     for round in 0..6 {
         let threshold = [1100, 1600, 2000][round % 3];
         let letters: &[u8] = if round % 2 == 0 {
@@ -1264,26 +1058,14 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
             &LETTERS
         };
         let lengths: Vec<usize> = (0..2 + rng.below(5)).map(|_| 5 + rng.below(350)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, letters, round % 2);
-        // Two tables, or one after segments of no table (its capacity test then reads the words).
-        let half = first[lengths.len() / 2];
-        let tables = if round % 3 == 0 {
-            vec![first[0]..half, half..first[lengths.len()]]
-        } else {
-            vec![half..first[lengths.len()]]
-        };
+        let (query, locations, _) = queries(&mut rng, &lengths, letters, round % 2);
         let serial = flat(x_try_build_flat_compressed_lookup(
-            5, threshold, &query, &locations, &tables,
+            5, threshold, &query, &locations,
         ));
         let total = serial.hits.len();
         let backbone_size = serial.starts.len() - 1;
-        // The capacities: NCBI's, one cell (refusals where cells overflow); the bound: none, and
-        // one below the appends.
-        for (capacity, max_appends) in [
-            (NCBI_OVERFLOW_CELL_CAPACITY, None),
-            (1, None),
-            (NCBI_OVERFLOW_CELL_CAPACITY, Some(total.saturating_sub(1))),
-        ] {
+        // The bound: none, and one below the appends.
+        for max_appends in [None, Some(total.saturating_sub(1))] {
             for (threads, (one_latch, stripe_fill)) in [
                 ((2, 7), (false, false)),
                 ((3, 2), (true, false)),
@@ -1294,8 +1076,6 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
                     threshold,
                     &query,
                     &locations,
-                    &tables,
-                    capacity,
                     max_appends,
                     &[],
                     None,
@@ -1322,8 +1102,6 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
                     threshold,
                     &query,
                     &locations,
-                    &tables,
-                    capacity,
                     max_appends,
                     passes,
                     stripe_fill,
@@ -1332,14 +1110,11 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
                     false,
                 )
                 .expect("word size 5");
-                let what = format!("round {round}, capacity {capacity}, bound {max_appends:?}, threads {threads:?}");
+                let what = format!("round {round}, bound {max_appends:?}, threads {threads:?}");
                 match (&at_once, &built) {
                     (XFlatBuild::Table(want), XFlatBuild::Table(got)) => {
                         x_assert_same_flat_tables_as(&what, got, want);
                         built_seen += 1;
-                    }
-                    (XFlatBuild::Refused(want), XFlatBuild::Refused(got)) if want == got => {
-                        refused_seen += 1
                     }
                     (XFlatBuild::TooLarge, XFlatBuild::TooLarge) => {
                         assert_eq!(spare_capacities(&spare), (0, 0), "{what}: dropped");
@@ -1350,7 +1125,7 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
                 extra.assert_each_ran(usize::from(one_latch), &what);
                 // A build ahead: all of the stripes pass's vectors from its spare (with garbage),
                 // none dropped by the appends pass.
-                if one_latch && capacity == NCBI_OVERFLOW_CELL_CAPACITY && max_appends.is_none() {
+                if one_latch && max_appends.is_none() {
                     let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
                     let ahead_spare = XFlatSpare::default();
                     *ahead_spare.0.lock().unwrap() =
@@ -1362,8 +1137,6 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
                         threshold,
                         &query,
                         &locations,
-                        &tables,
-                        capacity,
                         None,
                         XPasses::OneLatch(None),
                         stripe_fill,
@@ -1392,8 +1165,6 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
                             threshold,
                             &query,
                             &locations,
-                            &tables,
-                            capacity,
                             None,
                             XPasses::OneLatch(None),
                             stripe_fill,
@@ -1408,7 +1179,7 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
             }
         }
     }
-    assert!(refused_seen > 0 && built_seen > 0 && too_large_seen > 0);
+    assert!(built_seen > 0 && too_large_seen > 0);
 }
 
 // LOSAT_X_BPLKPAHEAD: a build ahead of its block takes `starts`, `hits` and the PV array from the
@@ -1426,10 +1197,9 @@ fn builds_ahead_take_every_vector_from_the_spare() {
             _ => (&LETTERS[..], 1100),
         };
         let lengths: Vec<usize> = (0..2 + rng.below(4)).map(|_| 1 + rng.below(400)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, letters, round % 3);
-        let tables = [first[0]..first[lengths.len()]];
+        let (query, locations, _) = queries(&mut rng, &lengths, letters, round % 3);
         let serial = flat(x_try_build_flat_compressed_lookup(
-            5, threshold, &query, &locations, &tables,
+            5, threshold, &query, &locations,
         ));
         let backbone_size = serial.starts.len() - 1;
         let total = serial.hits.len();
@@ -1452,7 +1222,6 @@ fn builds_ahead_take_every_vector_from_the_spare() {
                     threshold,
                     &query,
                     &locations,
-                    &tables,
                     Some(&spare),
                     poison,
                     stripe_fill,
@@ -1485,7 +1254,6 @@ fn builds_ahead_take_every_vector_from_the_spare() {
                         threshold,
                         &query,
                         &locations,
-                        &tables,
                         Some(&spare),
                         poison,
                         stripe_fill,
@@ -1498,7 +1266,6 @@ fn builds_ahead_take_every_vector_from_the_spare() {
                     threshold,
                     &query,
                     &locations,
-                    &tables,
                     None,
                     poison,
                     stripe_fill,
@@ -1571,16 +1338,13 @@ fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
         let matrix = [ScoringMatrix::Blosum62, ScoringMatrix::Blosum45][round % 2];
         let letters: &[u8] = if round < 2 { &FEW_LETTERS } else { &LETTERS };
         let lengths: Vec<usize> = (0..2 + rng.below(4)).map(|_| 20 + rng.below(300)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, letters, round % 2);
-        let tables = vec![first[0]..first[lengths.len()]];
+        let (query, locations, _) = queries(&mut rng, &lengths, letters, round % 2);
         let serial = flat(x_try_build_flat_of(
             matrix,
             5,
             1100,
             &query,
             &locations,
-            &tables,
-            NCBI_OVERFLOW_CELL_CAPACITY,
             X_COUNT_CHUNK,
         ));
         for (segment, piece) in [
@@ -1599,7 +1363,6 @@ fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
                 let what =
                     format!("round {round} {matrix:?} segment {segment} piece {piece} n{threads}");
                 let cuts = XParallelCuts::<i32> {
-                    overflow_cell_capacity: NCBI_OVERFLOW_CELL_CAPACITY,
                     max_appends: None,
                     threads,
                     // Chunks of a few offsets, so that a task fills its segments with many.
@@ -1616,7 +1379,7 @@ fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
                     stripe_fill,
                 };
                 let stage = in_pool(threads, || {
-                    x_flat_appends_on(matrix, 5, 1100, &query, &locations, &tables, cuts, |_| None)
+                    x_flat_appends_on(matrix, 5, 1100, &query, &locations, cuts, || None)
                 });
                 let XFlatStage::Appends(appends) = stage else {
                     panic!("{what}: the appends pass ended the build")
@@ -1664,7 +1427,7 @@ fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
                     many_seen += 1;
                 }
                 let built = in_pool(threads, || {
-                    x_flat_stripes_on(matrix, appends, &query, &locations, None, None, false, None)
+                    x_flat_stripes_on(matrix, appends, &query, None, None, false, None)
                 });
                 x_assert_same_flat_tables_as(&what, &flat(built), &serial);
             }
@@ -1677,9 +1440,9 @@ fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
 }
 
 // Item SC2d-2: guided chunk sizes (`XChunkSizes::Guided`): the chunks hold every offset of the
-// count ranges once, in order, each within its range and `X_OFFSET_SPAN` of its first offset; a
-// chunk takes the offsets left over `X_GUIDED_SHARE * threads` (at least `X_MIN_CHUNK_OFFSETS`)
-// unless a range ends first, so the first chunks are the largest.
+// lookup segments once, in order, each within `X_OFFSET_SPAN` of its first offset; a chunk takes
+// the offsets left over `X_GUIDED_SHARE * threads` (at least `X_MIN_CHUNK_OFFSETS`) unless its
+// offset span ends first, so the first chunks are the largest.
 #[test]
 fn guided_chunks_cover_the_offsets_in_order_and_shrink_to_the_floor() {
     let mut rng = XorShift(0x9b05_688c_2b3e_6c1e);
@@ -1687,38 +1450,25 @@ fn guided_chunks_cover_the_offsets_in_order_and_shrink_to_the_floor() {
         let lengths: Vec<usize> = (0..1 + rng.below(40))
             .map(|_| 1 + rng.below(3000))
             .collect();
-        let (_, locations, first) = queries(&mut rng, &lengths, &LETTERS, round % 2);
-        let half = first[lengths.len() / 2];
-        let tables = if round % 2 == 0 {
-            vec![first[0]..half, half..first[lengths.len()]]
-        } else {
-            vec![first[0]..first[lengths.len()]]
-        };
-        let ranges = x_count_ranges(&tables, locations.len());
+        let (_, locations, _) = queries(&mut rng, &lengths, &LETTERS, round % 2);
         let word = 5i64;
-        let expected: Vec<(usize, i64)> = ranges
+        let expected: Vec<i64> = locations
             .iter()
-            .enumerate()
-            .flat_map(|(index, (range, _))| {
-                locations[range.clone()]
-                    .iter()
-                    .flat_map(move |&(left, right)| {
-                        (i64::from(left)..=i64::from(right) - word + 1).map(move |o| (index, o))
-                    })
-            })
+            .flat_map(|&(left, right)| i64::from(left)..=i64::from(right) - word + 1)
             .collect();
         for threads in [1, 3, 8] {
             let sizes = XChunkSizes::Guided {
                 threads,
                 offsets: expected.len(),
             };
-            let chunks = x_chunks(5, &ranges, &locations, sizes);
-            let got: Vec<(usize, i64)> = chunks
+            let chunks = x_chunks(5, &locations, sizes).expect("room");
+            let got: Vec<i64> = chunks
                 .iter()
                 .flat_map(|chunk| {
-                    chunk.pieces.iter().flat_map(move |&(a, b)| {
-                        (i64::from(a)..=i64::from(b) - word + 1).map(move |o| (chunk.range, o))
-                    })
+                    chunk
+                        .pieces
+                        .iter()
+                        .flat_map(move |&(a, b)| i64::from(a)..=i64::from(b) - word + 1)
                 })
                 .collect();
             assert_eq!(got, expected, "round {round} n{threads}: the offsets");
@@ -1738,11 +1488,10 @@ fn guided_chunks_cover_the_offsets_in_order_and_shrink_to_the_floor() {
                 assert!(span < X_OFFSET_SPAN, "round {round} n{threads}: span");
                 let size = sizes.size(index, placed);
                 assert!(count <= size, "round {round} n{threads} chunk {index}");
-                // A chunk short of its size ends at its range's end or where the next offset
-                // is past its offset span.
+                // A chunk short of its size is the last or ends where the next offset is past
+                // its offset span.
                 let closed_early = chunks.get(index + 1).is_none_or(|next| {
-                    next.range != chunk.range
-                        || i64::from(next.base) >= i64::from(chunk.base) + X_OFFSET_SPAN
+                    i64::from(next.base) >= i64::from(chunk.base) + X_OFFSET_SPAN
                 });
                 assert!(
                     count == size || closed_early,
@@ -1763,10 +1512,9 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
     let pool = XSegmentPool::default();
     for round in 0..4 {
         let lengths: Vec<usize> = (0..2 + rng.below(4)).map(|_| 20 + rng.below(300)).collect();
-        let (query, locations, first) = queries(&mut rng, &lengths, &LETTERS, round % 2);
-        let tables = vec![first[0]..first[lengths.len()]];
+        let (query, locations, _) = queries(&mut rng, &lengths, &LETTERS, round % 2);
         let serial = flat(x_try_build_flat_compressed_lookup(
-            5, 1100, &query, &locations, &tables,
+            5, 1100, &query, &locations,
         ));
         let threads = 3;
         {
@@ -1786,9 +1534,7 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
                 1100,
                 &query,
                 &locations,
-                &tables,
                 XParallelCuts::<i32> {
-                    overflow_cell_capacity: NCBI_OVERFLOW_CELL_CAPACITY,
                     max_appends: None,
                     threads,
                     chunk_sizes: &[3, 11, 29],
@@ -1803,7 +1549,7 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
                     x_ahead: false,
                     stripe_fill: true,
                 },
-                |_| None,
+                || None,
             )
         });
         let XFlatStage::Appends(appends) = stage else {
@@ -1817,7 +1563,6 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
                 Blosum62Compressed,
                 appends,
                 &query,
-                &locations,
                 None,
                 None,
                 false,
@@ -1859,7 +1604,7 @@ fn a_task_writes_into_kept_segments_first() {
     {
         let mut out = XSegmentOut::new(&registry, 64, Some(&pool));
         let mut take = |n: usize, value: u32| {
-            let (segment, at, range) = out.take(n);
+            let (segment, at, range) = out.take(n).expect("room");
             assert_eq!(range.len(), n);
             range.fill(value);
             (segment, at)
@@ -1910,4 +1655,146 @@ fn a_task_writes_into_kept_segments_first() {
     assert_eq!(kept[0][..4], [8; 4]);
     assert_eq!(kept[0][4..], [7; 8]);
     assert_eq!(kept[1], [9; 5]);
+}
+
+/// The cuts of `build_refusing`'s builds: guided chunks, pieces of `X_PIECE_APPENDS`, no kept
+/// segments, lent vectors or extra tasks.
+fn refusal_cuts<'a>(
+    threads: usize,
+    (passes, stripe_fill): (XPasses<'a>, bool),
+    wave_cells: Option<usize>,
+    appends_segment: usize,
+    stripe_shift: Option<usize>,
+    spare: Option<&'a XFlatSpare>,
+) -> XParallelCuts<'a> {
+    XParallelCuts {
+        max_appends: None,
+        threads,
+        chunk_sizes: &[],
+        stripe_shift,
+        wave_cells,
+        appends_segment,
+        piece_appends: X_PIECE_APPENDS,
+        segments: None,
+        passes,
+        spare,
+        lent: None,
+        x_ahead: false,
+        stripe_fill,
+    }
+}
+
+/// The parallel build (BLOSUM62, word size 5) of `query` with `cuts` on a pool of `cuts.threads`
+/// threads, each of which refuses the flat builders' allocations of at least `limit` bytes
+/// (`X_TEST_REFUSED_BYTES`): the pool's start handler sets the seam on each of its threads, so
+/// that it holds on the thread `install` runs the build on and on each of the build's tasks, and
+/// it ends with them (the test's own thread never has it set, so there is nothing to reset).
+fn build_refusing(
+    limit: usize,
+    threshold: i32,
+    query: &[u8],
+    locations: &[(i32, i32)],
+    cuts: XParallelCuts<'_>,
+) -> XFlatBuild {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(cuts.threads)
+        .start_handler(move |_| X_TEST_REFUSED_BYTES.set(limit))
+        .build()
+        .expect("test pool")
+        .install(|| x_try_build_flat_parallel_with(5, threshold, query, locations, cuts))
+        .expect("word size 5")
+}
+
+// Item X-wasmcell of line RG-X: where the allocator refuses a vector of the parallel build, the
+// build ends `OutOfMemory` (no panic, no other builder runs). At each limit of the seam from 4
+// bytes to 64 MiB, with every pass form, one wave or many, at 1 and 3 threads, the outcome is
+// `OutOfMemory` or the serial table (`OutOfMemory` at 4 bytes, the table where nothing is
+// refused). A refusal in a task of the appends pass (its segment of 2^22 entries) and in the
+// stripes pass (a stripe's counts, 2^16 cells, after the table's vectors came from a spare with
+// their room) ends the build `OutOfMemory`, not `TooLarge`; with segments of 64 entries, or the
+// limit a byte above the counts, the same build is the serial table.
+#[test]
+fn a_refused_allocation_ends_the_parallel_build_out_of_memory() {
+    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let threshold = 2000;
+    let (query, locations, _) = queries(&mut rng, &[100, 20, 75], &LETTERS, 1);
+    let serial = flat(x_try_build_flat_compressed_lookup(
+        5, threshold, &query, &locations,
+    ));
+    // Appends, so that the tasks take segments; fewer than a spare's room for hits (`give_room`)
+    // and than a stripe of 2^16 cells has (each segment's range and each stripe's hits below the
+    // counts' 256 KiB), and at most 2^15, so that a chunk's record of its appends (`XFlatTargets`,
+    // doubling from 4 entries) stays below 256 KiB too: at that limit the stripes pass's counts
+    // are the one allocation refused.
+    let appends = serial.hits.len();
+    assert!((1..=1 << 15).contains(&appends), "{appends} appends");
+    let (mut refused_seen, mut built_seen) = (0usize, 0usize);
+    for threads in [1, 3] {
+        for form in FORMS {
+            for wave_cells in [None, Some(1 << 12)] {
+                for segment in [64, 1 << 22] {
+                    for limit in (1..=13).map(|k| 1usize << (2 * k)).chain([usize::MAX]) {
+                        let what = format!(
+                            "n{threads} fill {} waves {wave_cells:?} segment {segment} limit {limit}",
+                            form.1
+                        );
+                        // Where the outcome is known: every vector refused, none refused, and
+                        // (one wave, so that the hits are below 16 MiB) only a task's segment.
+                        let refused = match limit {
+                            4 => Some(true),
+                            usize::MAX => Some(false),
+                            _ if limit == 4 << 22 && wave_cells.is_none() => {
+                                Some(segment == 1 << 22)
+                            }
+                            _ => None,
+                        };
+                        let built = build_refusing(
+                            limit,
+                            threshold,
+                            &query,
+                            &locations,
+                            refusal_cuts(threads, form, wave_cells, segment, None, None),
+                        );
+                        match built {
+                            XFlatBuild::Table(built) => {
+                                assert_ne!(refused, Some(true), "{what}: a table");
+                                x_assert_same_flat_tables_as(&what, &built, &serial);
+                                built_seen += 1;
+                            }
+                            XFlatBuild::OutOfMemory => {
+                                assert_ne!(refused, Some(false), "{what}: out of memory");
+                                refused_seen += 1;
+                            }
+                            XFlatBuild::TooLarge => panic!("{what}: too large"),
+                        }
+                    }
+                }
+            }
+        }
+        // The stripes pass: the widest stripes' counts refused (`x_stripe_build`,
+        // `x_stripe_fill`, on the pool's threads), no slot of the hits exposed.
+        for form in FORMS {
+            for (limit, refused) in [(4 << 16, true), ((4 << 16) + 1, false)] {
+                let what = format!("n{threads} fill {} stripes, limit {limit}", form.1);
+                let spare = garbage_spare(&mut rng);
+                give_room(&spare);
+                let built = build_refusing(
+                    limit,
+                    threshold,
+                    &query,
+                    &locations,
+                    refusal_cuts(threads, form, None, 64, Some(16), Some(&spare)),
+                );
+                match (built, refused) {
+                    (XFlatBuild::OutOfMemory, true) => refused_seen += 1,
+                    (XFlatBuild::Table(built), false) => {
+                        x_assert_same_flat_tables_as(&what, &built, &serial);
+                        built_seen += 1;
+                    }
+                    _ => panic!("{what}: the outcome"),
+                }
+            }
+        }
+    }
+    assert!(refused_seen > 0 && built_seen > 0);
 }

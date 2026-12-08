@@ -621,6 +621,76 @@ fn the_batches_write_the_run_s_messages_once() {
     );
 }
 
+/// NCBI BLAST+ 2.17.0 (`tests/ncbi_toolkit_file_options.rs`,
+/// `alias_list_lines_stay_on_the_terminal_with_a_logfile`): the lines of an alias file's id list
+/// (`WARNING:  <token> is not a valid seqid string.`) are texts that NCBI inserts into `cerr`
+/// itself. With tblastx's `-logfile`, which takes its run's messages, they stay on the terminal's
+/// standard error in NCBI's count (2 where the alias files' open builds the list, 1 where the
+/// search's first request does) and the file gets none of them: every call writes them to its
+/// diagnostics, as the command line does (review R-O4-1d H?1 of line RG-F3, item O-4); so do BLAST
+/// XML's lines of each query's openings of the database (6 with `-outfmt 5`, review R-O4-1f H2).
+#[test]
+fn alias_list_lines_go_to_the_calls_diagnostics_with_a_logfile() {
+    let dir = scratch("aliaslog");
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/idlist");
+    let fasta = std::fs::read(format!("{tests}/lnq.fna")).unwrap();
+    let query = crate::api::read_fasta(Program::Tblastx, crate::api::Role::Query, &fasta).unwrap();
+    let line = "WARNING:  \u{c}\u{c} is not a valid seqid string.\n";
+    let log = dir.join("log.txt");
+    let search = validate(
+        Program::Tblastx,
+        &["-evalue", "1e-5", "-logfile", path_text(&log)],
+    )
+    .unwrap();
+    for (name, outfmt, lines) in [
+        ("n4_sqff", "6", 2),
+        ("n4_sqffn", "6", 1),
+        ("n4_sqff", "5", 6),
+    ] {
+        let db = format!("{tests}/{name}");
+        let inputs = Inputs::database(&query, &db);
+        let expected = line.repeat(lines);
+        let checked = |call: &str, diagnostics: &[u8]| {
+            assert_eq!(
+                String::from_utf8_lossy(diagnostics),
+                expected,
+                "{name} {call}"
+            );
+            let text = std::fs::read_to_string(&log).unwrap();
+            assert!(!text.contains("valid seqid"), "{name} {call}: {text}");
+            std::fs::remove_file(&log).unwrap();
+        };
+        let (mut report, mut diagnostics) = (Vec::<u8>::new(), Vec::<u8>::new());
+        run(
+            &search,
+            inputs,
+            &mut [(outfmt, &mut report)],
+            &mut diagnostics,
+        )
+        .unwrap();
+        checked("run", &diagnostics);
+        let mut diagnostics = Vec::<u8>::new();
+        run_to_file(&search, inputs, outfmt, &dir.join("out"), &mut diagnostics).unwrap();
+        checked("run_to_file", &diagnostics);
+        checked(
+            "run_collect",
+            &run_collect(&search, inputs, &[outfmt]).unwrap().diagnostics,
+        );
+        if outfmt != "6" {
+            continue;
+        }
+        let batches: Vec<_> = run_batches(&search, inputs)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let gathered: Vec<u8> = batches
+            .iter()
+            .flat_map(|batch| batch.diagnostics.iter().copied())
+            .collect();
+        checked("run_batches", &gathered);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:93-95 (cited at
 // `ncbi_environment::run_messages_follow_log`): tblastx reads `-outfmt` in its run, after the
 // standard error went to the `-logfile` target, so the command line's error of a value goes to
@@ -1179,4 +1249,143 @@ fn an_argument_error_posts_to_the_calls_logfile() {
         );
         assert!(!log.exists(), "{name}: validate makes no file");
     }
+}
+
+// No NCBI counterpart: NCBI's application reads its arguments once per run (cited at
+// `cli::main_entry`). LOSAT's `-logfile` check reads them before the start opens the file
+// (`report::log_inputs`), and the run's reader takes that reading (`ncbi_app::read`): a library
+// call's start reads the words of the call's reader (`Search::words`: its inputs' words, `-out`
+// too), and a caller's start (`begin_with`, LOSAT Web's) those of `web_adapter::try_parse_cli`, so
+// that every run reads its arguments once, with a disk `-logfile` or without (line WQA D40 review
+// r6, M1-r6). The count is the readings' test seam (`ncbi_app::args::readings`).
+#[test]
+fn a_run_reads_its_arguments_once() {
+    use crate::blastinput::ncbi_environment::ApplicationStart;
+    use crate::ncbi_app::args::readings;
+    use crate::report::run_files::RunFiles;
+    let dir = scratch("one-reading");
+    let log = dir.join("log.txt");
+    let out = dir.join("out.txt");
+    let (query, subject) = proteins();
+    for logged in [false, true] {
+        let mut words = vec!["-max_target_seqs", "5"];
+        if logged {
+            words.extend(["-logfile", path_text(&log)]);
+        }
+        let search = validate(Program::Blastp, &words).unwrap();
+        for search in [search.clone(), search.writing_to(&out)] {
+            let before = readings();
+            let started = CallStart::new(&search, Inputs::new(&query, &subject), &mut Vec::new());
+            assert!(started.is_ok(), "{words:?}");
+            assert_eq!(
+                readings() - before,
+                1,
+                "library {words:?} {:?}",
+                search.out_path()
+            );
+        }
+        let before = readings();
+        let mut started = begin_with(
+            ApplicationStart::with_files("blastp", &words, &[], &Files(Vec::new())),
+            &words,
+            &RunFiles::Disk,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let argv = ["losat", "blastp"].into_iter().chain(words.iter().copied());
+        assert!(crate::web_adapter::try_parse_cli(argv, Some(&mut started)).is_ok());
+        assert_eq!(readings() - before, 1, "caller {words:?}");
+        started.finish();
+    }
+    assert!(log.is_file());
+}
+
+// No NCBI counterpart: a library call holds its PHI-BLAST pattern (`Inputs::phi_pattern`) and its
+// strategy (`Inputs::strategy`) in memory, which its words name as the command line's files
+// (`Search::words`: `-phi_pattern phi_pattern`, `-import_search_strategy strategy`). The call's
+// `-logfile` check reads those names as no file of the run (`IN_MEMORY`, `Inputs::supplied`), and
+// the command line's check, of the same words, as files that its run reads (line WQA D40 review
+// r7, L2-r7).
+#[test]
+fn a_calls_pattern_and_strategy_in_memory_are_no_files_of_its_run() {
+    use crate::blastinput::ncbi_environment::ApplicationStart;
+    use crate::report::log_inputs::{check_disk_logfile_with, Supplied};
+    use crate::report::run_files::OpenFiles;
+    use std::ffi::OsStr;
+    let (query, subject) = proteins();
+    let psiblast = validate(Program::Psiblast, &[]).unwrap();
+    let blastp = validate(Program::Blastp, &[]).unwrap();
+    let strategy_file = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strategy/import/ss/blastp.sub.ss"
+    ))
+    .unwrap();
+    let strategy = blastp.read_strategy(&strategy_file).unwrap();
+    let rows = [
+        (
+            &psiblast,
+            Inputs::new(&query, &subject).phi_pattern(b"PA   G-x-G\n"),
+            "phi_pattern",
+        ),
+        (&blastp, Inputs::strategy(&strategy), "strategy"),
+    ];
+    for (search, inputs, name) in rows {
+        let program = search.program().name();
+        let words = search.words(&inputs);
+        assert!(words.iter().any(|word| word == name), "{words:?}");
+        let start = ApplicationStart::of_process(program, &words);
+        let check = |supplied| {
+            check_disk_logfile_with(
+                program,
+                &words,
+                supplied,
+                &start,
+                &OpenFiles::disk(),
+                Some(OsStr::new(name)),
+            )
+        };
+        if let Err(reason) = check(inputs.supplied()) {
+            panic!("{program} -logfile {name}: the call's check refused: {reason}");
+        }
+        match check(Supplied::default()) {
+            Err(reason) => assert!(
+                reason.contains("that is also an input file read by this run"),
+                "{program} -logfile {name}: {reason}"
+            ),
+            Ok(_) => panic!("{program} -logfile {name}: the command line's check accepted"),
+        }
+    }
+}
+
+/// A failed post to the file of `-logfile` ends a run that ended without an error with LOSAT's
+/// error of a failed write (`RunLog::end`, line RG-T item W2i), as a failed post of the start
+/// does; a post that the file took, or no post, ends it as before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_post_to_the_logfile_ends_the_run_with_a_failed_write() {
+    let log = |path: &str| RunLog {
+        target: Some(DiagTarget::file(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .expect("open the log"),
+        )),
+        start_failed: false,
+    };
+    let mut full = log("/dev/full");
+    full.post_text(b"Warning: [tblastx] Examining 5 or more matches is recommended\n");
+    let ended = full.end().expect_err("a failed post");
+    assert!(
+        ended.to_string().contains("BLAST failed to write output"),
+        "{ended}"
+    );
+    let mut taken = log("/dev/null");
+    taken.post_text(b"Warning: [tblastx] Examining 5 or more matches is recommended\n");
+    assert!(taken.end().is_ok());
+    assert!(log("/dev/full").end().is_ok(), "no post");
+    let started = RunLog {
+        target: None,
+        start_failed: true,
+    };
+    assert!(started.end().is_err(), "a failed post of the start");
 }

@@ -204,9 +204,9 @@ impl IdLookup<'_> {
             if !(ident == -1 || ident >> 32 == 0) {
                 return Ok(None);
             }
-            let vol_start = i64::from(self.db.volume_starts[at]);
+            let range = self.db.volume_ranges[at];
             for oid in vol_oids {
-                let Ok(oid) = u32::try_from(i64::from(oid) + vol_start) else {
+                let Some(oid) = range.found_oid(i64::from(oid)) else {
                     continue;
                 };
                 if !self.db.check_oid(oid)? {
@@ -231,7 +231,7 @@ impl IdLookup<'_> {
         simplified: &SimplifiedAccession,
     ) -> Result<Vec<i32>, SeqDbError> {
         let volume = &self.db.volumes[at];
-        if volume.num_oids() == 0 {
+        if volume.ncbi_num_oids() == 0 {
             return Ok(Vec::new());
         }
         let seqtype = self.db.seqtype;
@@ -247,7 +247,8 @@ impl IdLookup<'_> {
                     let read = super::SeqLocation {
                         volume: at,
                         vol_oid: oid,
-                        id: self.db.volume_starts[at] + oid,
+                        // The note reads the volume and its local OID only (`utf8_string_path_at`).
+                        id: oid.wrapping_add_signed(self.db.volume_ranges[at].start()),
                     };
                     // A read that fails may have posted the warning before (the note's path is
                     // then that of the string before the failure, `utf8_string_path`).
@@ -289,7 +290,7 @@ impl IdLookup<'_> {
                         volume.base(),
                         seqtype,
                         ListIsam::Ti,
-                        volume.num_oids(),
+                        volume.ncbi_num_oids(),
                     )
                 })?;
                 match isam {
@@ -336,15 +337,18 @@ impl IdLookup<'_> {
     fn string_key_oids(&self, key: &[u8]) -> Result<Vec<u32>, SeqDbError> {
         let mut oids = Vec::new();
         for at in 0..self.db.volumes.len() {
-            if self.db.volumes[at].num_oids() == 0 {
+            if self.db.volumes[at].ncbi_num_oids() == 0 {
                 continue;
             }
             let Some(isam) = self.string_isam(at)? else {
                 continue;
             };
-            let vol_start = self.db.volume_starts[at];
+            let range = self.db.volume_ranges[at];
             for oid in isam.string_to_oids(key, true, false)?.oids {
-                if let Some(oid) = oid.checked_add(vol_start).filter(|&oid| self.visible(oid)) {
+                if let Some(oid) = range
+                    .found_oid(i64::from(oid))
+                    .filter(|&oid| self.visible(oid))
+                {
                     if !oids.contains(&oid) {
                         oids.push(oid);
                     }
@@ -357,7 +361,7 @@ impl IdLookup<'_> {
     /// The GI ISAM of the volume `at` (`x_OpenGiFile`).
     fn gi_isam(&self, at: usize) -> Result<Option<&NumericIsam>, SeqDbError> {
         let volume = &self.db.volumes[at];
-        if volume.num_oids() == 0 {
+        if volume.ncbi_num_oids() == 0 {
             return Ok(None);
         }
         opened(&self.isams.gi[at], || {
@@ -378,7 +382,7 @@ impl IdLookup<'_> {
     pub fn pig_to_oid(&self, pig: i32) -> Result<Option<Option<u32>>, SeqDbError> {
         let mut searched = false;
         for (at, volume) in self.db.volumes.iter().enumerate() {
-            if volume.num_oids() == 0 {
+            if volume.ncbi_num_oids() == 0 {
                 continue;
             }
             let isam = opened(&self.isams.pig[at], || {
@@ -389,7 +393,7 @@ impl IdLookup<'_> {
             };
             searched = true;
             if let Some(oid) = isam.id_to_oid(i64::from(pig))? {
-                let oid = i64::from(oid) + i64::from(self.db.volume_starts[at]);
+                let oid = i64::from(oid) + i64::from(self.db.volume_ranges[at].start());
                 return u32::try_from(oid).map(|oid| Some(Some(oid))).map_err(|_| {
                     SeqDbError::Format {
                         path: volume.base().to_path_buf(),
@@ -421,8 +425,7 @@ impl IdLookup<'_> {
             let Some(oid) = isam.id_to_oid(gi)? else {
                 continue;
             };
-            let Ok(found) = u32::try_from(i64::from(oid) + i64::from(self.db.volume_starts[at]))
-            else {
+            let Some(found) = self.db.volume_ranges[at].found_oid(i64::from(oid)) else {
                 continue;
             };
             let mut oid = found;
@@ -494,6 +497,13 @@ impl LmdbKept {
 }
 
 impl SeqDb {
+    /// Whether a lookup of Seq-ids ([`SeqDb::seqid_lookup`]) was made on this database, which
+    /// is what opens its id indexes (tests of the searches that NCBI opens none for).
+    #[cfg(test)]
+    pub(crate) fn seqid_lookup_made(&self) -> bool {
+        self.lookup_isams.get().is_some()
+    }
+
     /// The lookup of the Seq-align ids of the reported sequences of a search. The database's
     /// LMDB files (version 5) and ISAMs are opened at the first lookup of the search and stay
     /// open; each `SeqidLookup` reads the LMDB files through environments of its own.
@@ -552,7 +562,7 @@ impl SeqDb {
             super::isam::open_if_exists(&index, &data).is_err()
         };
         self.volumes.iter().any(|volume| {
-            if volume.num_oids() == 0 {
+            if volume.ncbi_num_oids() == 0 {
                 return false;
             }
             StringIsam::file_names(volume.base(), protein).map_or(true, fails)
@@ -667,6 +677,58 @@ impl SeqidLookup<'_> {
             );
         }
         Ok(oids)
+    }
+
+    // No NCBI counterpart: a question that LOSAT asks once for a run instead of looking up the
+    // generated id of each query record that it drops (line RG item X7-2c, round P4b,
+    // `report::query_bioseq::EarlierLookup`).
+    /// Whether a lookup of a generated local id `lcl|Query_N` (`seqid::relation::generated_number`,
+    /// in any letter case) may find a sequence (`seqid_to_oids`, `case_folded_oids`): a necessary
+    /// condition of a find, asked once for every such id. Version 5: whether a key of an LMDB
+    /// file's accession table (of the files that the lookups read, [`Self::in_indexed_files`])
+    /// starts with `query_` in any letter case (`LmdbEntry::has_key_in_any_case_starting_with`),
+    /// the keys looked up being the id's letters and the same in upper case. Version 4: whether
+    /// the search of a volume's string ISAM for a term that starts with `query_` or with the
+    /// FASTA label of that local id, `lcl|query_`, may find a line
+    /// (`StringIsam::may_find_term_starting_with`), the terms looked up being the id's letters in
+    /// lower case, then the FASTA label of their raw-text parse, a local id
+    /// (`StringIsam::string_to_oids`). Where it fails, the lookups fail first on the same files:
+    /// the same OID list built and LMDB tables or ISAMs opened.
+    pub fn may_find_generated_ids(&self) -> Result<bool, SeqDbError> {
+        let db = self.volumes.db;
+        db.build_oid_list()?;
+        let prefix = crate::seqid::relation::GENERATED_ID_PREFIX;
+        if db.is_version5() {
+            let mut kept = self.kept.borrow_mut();
+            for ((entry, env), kept) in self.envs.iter().zip(kept.iter_mut()) {
+                let Some(acc2oid) = self.acc2oid_of(kept, entry, env)? else {
+                    continue;
+                };
+                if entry.has_key_in_any_case_starting_with(env, &acc2oid, prefix)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let mut labelled = Vec::new();
+        label::fasta(
+            &ParsedSeqId::Local(ObjectId::Str(prefix.to_vec())),
+            &mut labelled,
+        );
+        for at in 0..db.volumes.len() {
+            if db.volumes[at].ncbi_num_oids() == 0 {
+                continue;
+            }
+            let Some(isam) = self.volumes.string_isam(at)? else {
+                continue;
+            };
+            if isam.may_find_term_starting_with(prefix)?
+                || isam.may_find_term_starting_with(&labelled)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The OIDs of the key `key` in every LMDB file (`LmdbEntry::oids_of`), in the files' order,
@@ -805,9 +867,14 @@ impl SeqidLookup<'_> {
     /// LMDB's order of the duplicates; every OID, as NCBI's), version 4 and the GIs and PIGs in the
     /// ISAMs of the volumes in order, and `gnl|BL_ORD_ID|n` is `n` from the start of each volume
     /// in turn. Empty: not found, also where NCBI's lookup throws on a number that does not fit 32
-    /// bits. An error of a file is NCBI's exception of the lookup.
+    /// bits. An error of a file is NCBI's exception of the lookup. NCBI's lookup sets the OID
+    /// list up first (`SeqDb::includes_oid`): where the open did not build it, the lookup does
+    /// ([`SeqDb::build_oid_list`]), and the lines of the alias files' id lists come then
+    /// (`SeqDb::take_cerr`; probe O4-10 of line RG-F3: blast_formatter of an archive of an alias
+    /// whose `NSEQ` and `LENGTH` cover it writes its line at the report's first lookup of a hit).
     pub fn seqid_to_oids(&self, seqid: &ParsedSeqId, multi: bool) -> Result<Vec<u32>, SeqDbError> {
         let db = self.volumes.db;
+        db.build_oid_list()?;
         if self.keys_in_lmdb(seqid) {
             let mut key = Vec::new();
             if matches!(seqid, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_)) {
@@ -830,10 +897,10 @@ impl SeqidLookup<'_> {
             if !(ident == -1 || ident >> 32 == 0) {
                 return Ok(Vec::new());
             }
-            let vol_start = i64::from(db.volume_starts[at]);
+            let range = db.volume_ranges[at];
             for oid in vol_oids {
-                if let Some(oid) = u32::try_from(i64::from(oid) + vol_start)
-                    .ok()
+                if let Some(oid) = range
+                    .found_oid(i64::from(oid))
                     .filter(|&oid| self.volumes.visible(oid))
                 {
                     oids.push(oid);

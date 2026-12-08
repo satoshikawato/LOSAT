@@ -400,6 +400,10 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         ParsedSeqId::Genbank(text(Some("ab000001"), Some(1), None)),
         ParsedSeqId::Genbank(text(Some("ab000001"), None, Some("locusA"))),
         ParsedSeqId::Embl(text(None, None, Some("nAmE"))),
+        ParsedSeqId::Swissprot(TextseqId {
+            release: Some(b"reviewed".to_vec()),
+            ..text(None, None, Some(&long))
+        }),
         ParsedSeqId::Other(text(Some(&long), Some(2), Some(&long))),
         ParsedSeqId::Pir(text(Some("pirA"), None, None)),
         ParsedSeqId::Pdb(PdbSeqId {
@@ -447,7 +451,13 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
                     (Some(accession), _) => {
                         want_scope.push(hash(&[b"accession", &up(accession), &version]));
                     }
-                    (None, Some(name)) => want_scope.push(hash(&[b"name", &up(name)])),
+                    // A name alone: its exact handle, as a PDB id's.
+                    (None, Some(_)) => {
+                        let handle = crate::seqid::mask_handle::mask_handle_key(id)
+                            .unwrap()
+                            .unwrap();
+                        want_scope.push(hash(&[b"name", &handle]));
+                    }
                     (None, None) => {}
                 }
             }
@@ -463,7 +473,7 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         // `id_scope`'s weak keys: the accession's and the name's kind keys.
         let kind = |label: &[u8], flag: bool, bytes: &[u8]| {
             let mut hasher = std::hash::DefaultHasher::new();
-            (label, flag, up(bytes).as_slice()).hash(&mut hasher);
+            (label, up(bytes).as_slice(), flag).hash(&mut hasher);
             hasher.finish()
         };
         let label = |l: &'static [u8]| l;
@@ -476,28 +486,49 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
                 kind(label(b"version kind"), !versioned, accession),
             ))
         });
-        let want_name = t.and_then(|t| {
-            let name = t.name.as_deref()?;
-            let accession = t.accession.is_some();
-            Some((
-                kind(label(b"name kind"), accession, name),
-                kind(label(b"name kind"), !accession, name),
-            ))
-        });
         assert_eq!(
             crate::seqid::id_scope::version_keys(id),
             want_version,
             "{id:?}"
         );
-        assert_eq!(crate::seqid::id_scope::name_keys(id), want_name, "{id:?}");
+        // A name's keys: `name_held_keys` is non-empty iff `name` is set, and
+        // `name_other_kind_keys` never intersects `name_held_keys` of the same id.
+        let other_names = crate::seqid::id_scope::name_other_kind_keys(id);
+        assert_eq!(
+            other_names.is_some(),
+            t.is_some_and(|t| t.name.is_some()),
+            "{id:?}"
+        );
+        let mut held = Vec::new();
+        crate::seqid::relation::name_held_keys(id, &mut held);
+        if let Some(other) = other_names {
+            assert!(!held.is_empty(), "{id:?}");
+            assert!(other.iter().all(|k| !held.contains(k)), "{id:?}");
+            // Standard FASTA ids (no release, "reviewed", "unreviewed", or SwissProt without
+            // release) hold 1 name key (plus `OnlyName` only for a bare name with no accession,
+            // version, or release).
+            let t = t.unwrap();
+            let bare_name = t.accession.is_none() && t.version.is_none() && t.release.is_none();
+            let standard_release = matches!(
+                t.release.as_deref(),
+                None | Some(b"reviewed") | Some(b"unreviewed")
+            );
+            if standard_release {
+                assert_eq!(held.len(), 1 + usize::from(bare_name), "{id:?}");
+            }
+        }
         let mut weak = Vec::new();
         crate::seqid::id_scope::weak_keys(id, &mut weak);
         if let ParsedSeqId::Pir(t) = id {
-            let accession = t.accession.as_deref().unwrap();
-            assert_eq!(
-                weak.last(),
-                Some(&kind(label(b"name kind"), false, accession))
-            );
+            // A `pir` accession alone finds that text, in any case, as the name of an id with
+            // nothing else (`eOnlyName`).
+            let name_only = ParsedSeqId::Prf(TextseqId {
+                name: t.accession.as_deref().map(<[u8]>::to_ascii_uppercase),
+                ..TextseqId::default()
+            });
+            held.clear();
+            crate::seqid::relation::name_held_keys(&name_only, &mut held);
+            assert!(held.contains(weak.last().unwrap()), "{id:?}");
         }
     }
 }

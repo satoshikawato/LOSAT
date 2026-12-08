@@ -1526,12 +1526,16 @@ fn the_pieces_of_a_seq_annot_cover_it_and_both_json_models_agree() {
     ] {
         let mut bytes = Vec::new();
         assert!(super::write_query(format, &run, &query, &subjects, &hsps, &mut bytes).unwrap());
-        let pieces = super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        let (pieces, object) =
+            super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        // The second encoding's bytes are the document's (`Core::close_rewrite` writes them).
+        assert_eq!(object, bytes, "{format:?}");
         assert!(pieces.len() > 2, "{format:?} {}", bytes.len());
-        assert_eq!(pieces.iter().sum::<usize>(), bytes.len(), "{format:?}");
+        let sizes: Vec<usize> = pieces.iter().map(|piece| piece.size).collect();
+        assert_eq!(sizes.iter().sum::<usize>(), bytes.len(), "{format:?}");
         if format == SerialFormat::AsnText {
             // The separator after the document is a write of its own (`WriteSeparator`).
-            assert_eq!(pieces.last(), Some(&1));
+            assert_eq!(sizes.last(), Some(&1));
         }
         if format == SerialFormat::Json {
             assert_eq!(
@@ -1741,7 +1745,7 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
     assert_eq!(left.site().kind, "CAlnException::eInvalidDenseg");
     assert!(left
         .to_string()
-        .contains("CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+        .contains("Alignment row start: Invalid Dense-seg: Row 1 contains gaps only."));
 
     let right = aln_vec_row_gaps_only(1, false);
     assert_eq!(right.site().file, "src/objtools/alnmgr/alnmap.cpp");
@@ -1749,16 +1753,408 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
     assert_eq!(right.site().kind, "CAlnException::eInvalidDenseg");
     assert!(right
         .to_string()
-        .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+        .contains("Alignment row stop: Invalid Dense-seg: Row 1 contains gaps only."));
 
     let row0_left = aln_vec_row_gaps_only(0, true);
     assert_eq!(row0_left.site().line, 732);
     assert!(row0_left
         .to_string()
-        .contains("CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 0 contains gaps only."));
+        .contains("Alignment row start: Invalid Dense-seg: Row 0 contains gaps only."));
     let row0_right = aln_vec_row_gaps_only(0, false);
     assert_eq!(row0_right.site().line, 753);
     assert!(row0_right
         .to_string()
-        .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 0 contains gaps only."));
+        .contains("Alignment row stop: Invalid Dense-seg: Row 0 contains gaps only."));
+}
+
+/// Recording `ReportWrite` sink that captures every `write` call's length and bytes.
+#[derive(Default)]
+struct PieceSink {
+    bytes: Vec<u8>,
+    writes: Vec<usize>,
+}
+
+impl std::io::Write for PieceSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(buf);
+        self.writes.push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl crate::report::ostream::ReportWrite for PieceSink {}
+
+/// The blastp search of the spill tests: one query, 200 subjects with an HSP each, whose
+/// Seq-annot is more than twice `FLUSH_BYTES` in every format.
+fn spill_search() -> (
+    RunRecord<'static>,
+    QueryRecord<'static>,
+    Vec<SubjectRecord<'static>>,
+    Vec<HspRecord<'static>>,
+) {
+    let run = RunRecord {
+        program: Program::Blastp,
+        db_title: Some(b"a database"),
+        gapped: true,
+        program_type: None,
+    };
+    let count = 200u32;
+    let subjects: Vec<_> = (0..count)
+        .map(|i| {
+            subject(
+                SeqId::BlOrdId(crate::seqdb::Oid::of_unrestricted(i)),
+                137 + i as i32,
+            )
+        })
+        .collect();
+    let hsps: Vec<_> = (0..count)
+        .map(|i| {
+            hsp(
+                i,
+                (i as i32, i as i32),
+                (0, 0),
+                652,
+                5.30325651018409e-94,
+                255.758355778158,
+                (125, 130, 2),
+                &BP_Q1_HSP2,
+            )
+        })
+        .collect();
+    (run, query("Query_1", 140), subjects, hsps)
+}
+
+/// The pieces of `query_pieces` as `write_query_to` hands them on where the JSON stream throws:
+/// the bytes before the value, and their sizes, the last piece ending at the throw.
+fn thrown_pieces(
+    run: &RunRecord<'_>,
+    query: &QueryRecord<'_>,
+    subjects: &[SubjectRecord<'_>],
+    hsps: &[HspRecord<'_>],
+) -> (Vec<usize>, Vec<u8>) {
+    let (pieces, want_bytes) =
+        super::seqalign::query_pieces(SerialFormat::Json, run, query, subjects, hsps);
+    let mut want_sizes: Vec<usize> = pieces.iter().map(|p| p.size).collect();
+    let covered: usize = want_sizes.iter().sum();
+    if covered < want_bytes.len() {
+        want_sizes.push(want_bytes.len() - covered);
+    }
+    (want_sizes, want_bytes)
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+// `write_query_to` spills large single-query Seq-annots every `FLUSH_BYTES` with exact NCBI
+// `COStreamBuffer` piece boundaries and bounded buffer memory, including when JSON throws on
+// an infinite score after earlier pieces have already spilled.
+#[test]
+fn write_query_to_spills_large_seq_annot_with_exact_pieces_and_bounded_buffer() {
+    let (run, query, subjects, hsps) = spill_search();
+    let count = hsps.len();
+
+    for format in [
+        SerialFormat::AsnText,
+        SerialFormat::AsnBinary,
+        SerialFormat::Json,
+    ] {
+        let (pieces, want_bytes) =
+            super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        assert!(
+            want_bytes.len() > crate::report::archive::writer::FLUSH_BYTES * 2,
+            "{format:?}: output {} too small to spill",
+            want_bytes.len()
+        );
+        let want_sizes: Vec<usize> = pieces.iter().map(|p| p.size).collect();
+        let mut buf = Vec::new();
+        let mut sink = PieceSink::default();
+        let mut diag = Vec::new();
+        super::seqalign::write_query_to(
+            format, &run, "blastp", &query, &subjects, &hsps, &mut buf, &mut sink, &mut diag,
+        )
+        .unwrap();
+        assert!(diag.is_empty(), "{format:?}: unexpected diagnostics");
+        assert_eq!(sink.bytes, want_bytes, "{format:?}: bytes differ");
+        assert_eq!(sink.writes, want_sizes, "{format:?}: write pieces differ");
+        assert!(
+            buf.capacity() < want_bytes.len(),
+            "{format:?}: buf capacity {} was not bounded below output {}",
+            buf.capacity(),
+            want_bytes.len()
+        );
+    }
+
+    // JSON throw (infinite bit score) on a late HSP after earlier pieces have spilled.
+    let mut inf_hsps = hsps;
+    inf_hsps.last_mut().unwrap().bit_score = f64::INFINITY;
+    let (want_sizes, want_bytes) = thrown_pieces(&run, &query, &subjects, &inf_hsps);
+    let mut buf = Vec::new();
+    let mut sink = PieceSink::default();
+    let mut diag = Vec::new();
+    let err = super::seqalign::write_query_to(
+        SerialFormat::Json,
+        &run,
+        "blastp",
+        &query,
+        &subjects,
+        &inf_hsps,
+        &mut buf,
+        &mut sink,
+        &mut diag,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("inf") || !diag.is_empty(),
+        "expected JSON throw diagnostic, got err={err}"
+    );
+    assert_eq!(sink.bytes, want_bytes, "json throw bytes differ");
+    assert_eq!(sink.writes, want_sizes, "json throw write pieces differ");
+    assert!(
+        buf.capacity() < want_bytes.len(),
+        "json throw buf capacity {} was not bounded below output {}",
+        buf.capacity(),
+        want_bytes.len()
+    );
+
+    // The throw is found from an encoding handed on as it is written (`json_throw`), in pieces of
+    // at most `FLUSH_BYTES` and a few Seq-aligns: the same throw (its position, line and frames)
+    // as that of the plain encoding, which holds every byte before the value.
+    let mut passed = PieceSink::default();
+    let (scanned, plain) =
+        super::seqalign::query_json_throws(&run, &query, &subjects, &inf_hsps, &mut passed);
+    let plain = plain.expect("the plain encoding throws at the infinity");
+    assert_eq!(scanned.as_deref(), Some(&*plain));
+    assert_eq!(plain.at, want_bytes.len());
+    let bound = crate::report::archive::writer::FLUSH_BYTES + 4 * want_bytes.len() / (count - 1);
+    assert!(plain.at > 2 * bound, "{} of {bound}", plain.at);
+    assert!(
+        passed.writes.iter().all(|&size| size <= bound),
+        "a piece over {bound}: {:?}",
+        passed.writes
+    );
+    assert!(
+        passed.bytes.len() + bound >= plain.at,
+        "{} of {} bytes handed on",
+        passed.bytes.len(),
+        plain.at
+    );
+    let before = passed.bytes.len().min(plain.at);
+    assert!(
+        passed.bytes[..before] == want_bytes[..before],
+        "the bytes handed on differ"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217 (cited at `JsonThrow`)
+/// An infinite bit score in the first of 200 HSPs: the bytes before the value are handed on in
+/// NCBI's pieces, as where the infinity is in the last HSP (above), and the Seq-aligns stop at the
+/// throw (`write_seq_aligns`), so that the encoder holds the bytes before the value and at most
+/// one Seq-align's after it, where it held the 199 Seq-aligns written after the throw too.
+#[test]
+fn write_query_to_stops_the_seq_aligns_at_a_json_throw() {
+    let (run, query, subjects, mut hsps) = spill_search();
+    let (_, whole) =
+        super::seqalign::query_pieces(SerialFormat::Json, &run, &query, &subjects, &hsps);
+    hsps[0].bit_score = f64::INFINITY;
+    let (want_sizes, want_bytes) = thrown_pieces(&run, &query, &subjects, &hsps);
+    let (mut buf, mut sink, mut diag) = (Vec::new(), PieceSink::default(), Vec::new());
+    let err = super::seqalign::write_query_to(
+        SerialFormat::Json,
+        &run,
+        "blastp",
+        &query,
+        &subjects,
+        &hsps,
+        &mut buf,
+        &mut sink,
+        &mut diag,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("inf") || !diag.is_empty(),
+        "expected JSON throw diagnostic, got err={err}"
+    );
+    assert_eq!(sink.bytes, want_bytes, "json throw bytes differ");
+    assert_eq!(sink.writes, want_sizes, "json throw write pieces differ");
+    // Twice (a `Vec`'s growth) the bytes before the value and two Seq-aligns.
+    let bound = 2 * (want_bytes.len() + 2 * whole.len() / hsps.len());
+    assert!(whole.len() > 2 * bound, "{} of {bound}", whole.len());
+    assert!(
+        buf.capacity() <= bound,
+        "buf capacity {} over {bound}",
+        buf.capacity()
+    );
+}
+
+/// The HSPs of `spill_search` with an infinite bit score in the first, and in the last.
+fn infinite_hsps<'a>(hsps: &[HspRecord<'a>]) -> [Vec<HspRecord<'a>>; 2] {
+    let (mut first, mut last) = (hsps.to_vec(), hsps.to_vec());
+    first[0].bit_score = f64::INFINITY;
+    last.last_mut().unwrap().bit_score = f64::INFINITY;
+    [first, last]
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// The second encoding of a query's document where a device write failed (`document_pass`) gives
+/// NCBI's pieces of it and its bytes as one encoding that holds them all gives them, also where
+/// NCBI's JSON stream throws at an infinity (in the first HSP or the last), holding at most
+/// `FLUSH_BYTES` and a few Seq-aligns before it hands them on: as little as the document's own
+/// encoding. Before, that pass was the encoding that holds them all, its bytes given in one write.
+#[test]
+fn a_document_s_pass_gives_the_held_pieces_in_small_steps() {
+    let (run, query, subjects, hsps) = spill_search();
+    let [first_inf, last_inf] = infinite_hsps(&hsps);
+    let cases = [
+        (SerialFormat::AsnText, &hsps),
+        (SerialFormat::AsnBinary, &hsps),
+        (SerialFormat::Json, &hsps),
+        (SerialFormat::Json, &first_inf),
+        (SerialFormat::Json, &last_inf),
+    ];
+    for (format, case) in cases {
+        let (_, whole) = super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        let (pass, (pieces, bytes)) =
+            super::seqalign::query_pass(format, &run, &query, &subjects, case);
+        assert!(pass.pieces == pieces, "{format:?}: the pieces differ");
+        assert!(pass.bytes == bytes, "{format:?}: the bytes differ");
+        let bound = crate::report::archive::writer::FLUSH_BYTES + 4 * whole.len() / hsps.len();
+        assert!(whole.len() > bound, "{format:?}: {} bytes", whole.len());
+        assert!(
+            pass.most <= bound,
+            "{format:?}: held {} over {bound}",
+            pass.most
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+/// Where the device's first write fails (a full disk), the rest of a query's document is encoded
+/// with as little memory as where it is written (`Encoder::drop_final`), and NCBI's end of it is
+/// decided by NCBI's pieces of it and its bytes (`ReportWrite::resolve_object`), given in small
+/// steps; where NCBI's JSON stream throws at an infinity in the first HSP, by the bytes that
+/// its buffer holds before the value (`ThrowError1`'s `DefaultFlush`). Before, the encoder held
+/// the rest of the document after the failed write.
+#[test]
+fn write_query_to_drops_the_rest_of_the_document_after_a_failed_device_write() {
+    use crate::report::ostream::FailedDevice;
+    let (run, query, subjects, hsps) = spill_search();
+    for format in [
+        SerialFormat::AsnText,
+        SerialFormat::AsnBinary,
+        SerialFormat::Json,
+    ] {
+        let (pieces, bytes) = super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        let (mut buf, mut device, mut diag) = (Vec::new(), FailedDevice::default(), Vec::new());
+        super::seqalign::write_query_to(
+            format,
+            &run,
+            "blastp",
+            &query,
+            &subjects,
+            &hsps,
+            &mut buf,
+            &mut device,
+            &mut diag,
+        )
+        .unwrap();
+        assert!(diag.is_empty(), "{format:?}: unexpected diagnostics");
+        assert!(
+            buf.capacity() < bytes.len(),
+            "{format:?}: buf capacity {} was not bounded below the document's {}",
+            buf.capacity(),
+            bytes.len()
+        );
+        let [pass] = &device.passes[..] else {
+            panic!("{format:?}: {} passes", device.passes.len());
+        };
+        assert!(pass.pieces == pieces, "{format:?}: the pieces differ");
+        assert!(pass.bytes == bytes, "{format:?}: the bytes differ");
+        let bound = crate::report::archive::writer::FLUSH_BYTES + 4 * bytes.len() / hsps.len();
+        assert!(pass.most <= bound, "{format:?}: {}", pass.most);
+    }
+
+    let [first_inf, _] = infinite_hsps(&hsps);
+    let (pieces, bytes) =
+        super::seqalign::query_pieces(SerialFormat::Json, &run, &query, &subjects, &first_inf);
+    let (mut buf, mut device, mut diag) = (Vec::new(), FailedDevice::default(), Vec::new());
+    super::seqalign::write_query_to(
+        SerialFormat::Json,
+        &run,
+        "blastp",
+        &query,
+        &subjects,
+        &first_inf,
+        &mut buf,
+        &mut device,
+        &mut diag,
+    )
+    .unwrap_err();
+    let covered: usize = pieces.iter().map(|piece| piece.size).sum();
+    let tail = device.passes.last().expect("the failed flush's pass");
+    assert_eq!(
+        tail.pieces,
+        [super::encoder::BufferPiece::new(bytes.len() - covered, 0)]
+    );
+    assert!(tail.bytes == bytes[covered..], "the bytes held differ");
+    if let [before, _] = &device.passes[..] {
+        assert!(before.pieces == pieces && before.bytes == bytes);
+    } else {
+        assert_eq!(device.passes.len(), 1);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478 (cited at
+// `subject_remap_exception`)
+// Probes of fix round 2 of line RG-X item X7-1w (fix2/probe/fw_ncbi, mq_ncbi): BLASTX and TBLASTN
+// against `-subject` stop (rc 255) where a Seq-align's query and subject ids, each record's best
+// id, `CSeq_id::Match`: the query `ref|NP_000001|` beside the subject `ref|NP_000001.1|`; not where
+// the query's best id is another (`gb|AB000002.1|` of `gb|AB000002.1|ref|NP_000001.1|`), nor
+// where the pair has no Seq-align (`-evalue 1e-200`). Review 3 of X7-1w (H1): not where the ids
+// `Match` without being one sequence to the remap's mapper (`tr||NAMEA_HUMAN` beside
+// `sp||NAMEA_HUMAN`, NCBI rc 0).
+#[test]
+fn a_subject_remap_stops_where_the_mapper_takes_a_seq_align_s_ids_for_one() {
+    use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord, ReaderConfig};
+    let record = |defline: &str, config: ReaderConfig| -> FastaRecord {
+        let fasta = format!(">{defline}\nMKVLAAGIVALLLAAGCSSSKEE\n");
+        FastaInputSource::from_bytes(fasta.as_bytes(), config.with_parse_deflines(true))
+            .next_sequence(&mut |_| Ok(()))
+            .expect("a record")
+    };
+    let query = |defline: &str| record(defline, ReaderConfig::query("TBLASTN", true, false));
+    let subject = |defline: &str| record(defline, ReaderConfig::subject("TBLASTN", true, false));
+    let queries = [
+        query("lcl|other a"),
+        query("ref|NP_000001| b"),
+        query("gb|AB000002.1|ref|NP_000001.1| c"),
+        query("tr||NAMEA_HUMAN d"),
+    ];
+    let subjects = [subject("ref|NP_000001.1| s"), subject("sp||NAMEA_HUMAN t")];
+    let stop = |aligned: &[(usize, usize)]| {
+        crate::report::serial::seqalign::subject_remap_stop(
+            &queries,
+            &subjects,
+            aligned.iter().map(|&(q, s)| (q, [s])),
+        )
+    };
+    let error = stop(&[(0, 0), (1, 0)]).expect("the stop");
+    let native = error
+        .downcast_ref::<crate::cli::NativeError>()
+        .expect("NCBI's error");
+    assert_eq!(native.exit, 255);
+    // NCBI's `CAnnotMapperException::eBadAlignment` report (seq_align_mapper_base.cpp:478) in
+    // LOSAT's words.
+    let text = String::from_utf8_lossy(&native.message);
+    assert_eq!(
+        text.trim_end(),
+        "Error: Segment lengths in std-seg alignment are inconsistent with sequence types"
+    );
+    assert!(stop(&[(0, 0), (2, 0)]).is_none());
+    assert!(stop(&[(3, 1), (1, 1)]).is_none());
+    assert!(stop(&[(3, 0), (0, 1)]).is_none());
+    assert!(stop(&[]).is_none());
 }

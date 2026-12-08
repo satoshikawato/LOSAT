@@ -319,8 +319,11 @@ fn subjects_are_read_before_the_query_is_found_empty() {
     let (code, stdout, stderr) = run(b"\n; comment\n>s1\nACGTAC%%%%\n");
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stdout.is_empty(), "{stderr}");
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert!(
-        stderr.starts_with("LOSAT query error: CFastaReader: Near line 4, there's a line that doesn't look like plausible data"),
+        stderr.starts_with(&*losat::wording::losat_text(
+            "LOSAT query error: CFastaReader: Near line 4, there's a line that doesn't look like plausible data"
+        )),
         "{stderr}"
     );
     let (code, stdout, stderr) = run(b"\n; comment\n>s1\nACGTACGTAC\n");
@@ -330,7 +333,7 @@ fn subjects_are_read_before_the_query_is_found_empty() {
     let (code, stdout, stderr) = run(b"; only comment\n!x\n");
     assert_eq!(code, Some(3), "{stderr}");
     assert!(stdout.is_empty(), "{stderr}");
-    assert_eq!(stderr, "LOSAT engine error: Empty CBlastQueryVector\n");
+    assert_eq!(stderr, "LOSAT engine error: Empty sequence list\n");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:919-935 (CFastaReader: a residue that is
@@ -462,15 +465,21 @@ fn what_ends_the_query_reading_comes_with_its_batch() {
             && !report.contains("# BLAST processed"),
         "{report}"
     );
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert!(
-        stderr.starts_with("LOSAT query error: CFastaReader: "),
+        stderr.starts_with(&*losat::wording::losat_text(
+            "LOSAT query error: CFastaReader: "
+        )),
         "{stderr}"
     );
     let (code, stdout, stderr) = cli_run(&query.0, &subject.0, &["-outfmt", "7"], &[]);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stdout.is_empty(), "{stderr}");
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert!(
-        stderr.starts_with("LOSAT query error: CFastaReader: "),
+        stderr.starts_with(&*losat::wording::losat_text(
+            "LOSAT query error: CFastaReader: "
+        )),
         "{stderr}"
     );
     let mut blank = text.clone();

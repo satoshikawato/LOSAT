@@ -30,6 +30,27 @@ fn messages_of_the_probes() {
 }
 
 #[test]
+fn a_warning_is_in_losats_words_and_the_id_stays_as_it_is() {
+    // RG-KB 7d: the past-first warning of a repeated query id is NCBI's text
+    // (`CSeqVector_CI: cannot locate segment at 30`) in the message of BLAST XML, XML2 and JSON,
+    // in LOSAT's words as the post on standard error is (`wording::internal_names_bytes`); a
+    // query id that holds NCBI's text is the input's, kept.
+    let warning = "CSeqVector_CI: cannot locate segment at 30".to_string();
+    let message =
+        xml_message(b"q1 CSeqVector_CI: a", std::slice::from_ref(&warning), true).unwrap();
+    assert_eq!(
+        String::from_utf8(message).unwrap(),
+        "q1 CSeqVector_CI: a:  q1 CSeqVector_CI: a: Sequence letters: cannot locate segment at 30 "
+    );
+    // sorted by NCBI's text, then mapped; the no-hit suffix follows
+    let message = xml_message(b"Q", &[warning, "A".into()], false).unwrap();
+    assert_eq!(
+        String::from_utf8(message).unwrap(),
+        "Q:  Q: A Sequence letters: cannot locate segment at 30  No hits found"
+    );
+}
+
+#[test]
 fn an_iteration_is_cut_before_its_hits_by_a_title_outside_us_ascii() {
     // K4h review 3 H1 (E2): q1's two-byte UTF-8 title cuts its Iteration at the query-def,
     // before any Hit; an ASCII title cuts nothing.
@@ -37,17 +58,19 @@ fn an_iteration_is_cut_before_its_hits_by_a_title_outside_us_ascii() {
         b"Query_2",
         b"Query_2",
         None,
+        None,
         b"q1 a\xc3\xa9b z",
         true
     ));
     assert!(!iteration_cut_before_hits(
-        b"Query_2", b"Query_2", None, b"q1 ab z", true
+        b"Query_2", b"Query_2", None, None, b"q1 ab z", true
     ));
     // A title whose GenerateDefline throws (0x81, in no encoding NCBI guesses) is not written:
     // the catch's id `lcl|Query_2` and no title come before the hits.
     assert!(!iteration_cut_before_hits(
         b"Query_2",
         b"Query_2",
+        None,
         None,
         b"q1 a\x81b",
         true
@@ -139,6 +162,7 @@ fn titles_ncbi_cannot_decode_are_its_catch_and_the_rest_reaches_the_stream() {
         b"Query_9",
         b"Query_9",
         None,
+        None,
         b"q9 a\x81b z",
         true,
         &[],
@@ -166,6 +190,7 @@ fn a_labelled_query_has_its_message_and_no_title() {
         b"Query_2",
         b"Query_2",
         None,
+        None,
         refused,
         true,
         &[],
@@ -175,4 +200,108 @@ fn a_labelled_query_has_its_message_and_no_title() {
     let text = labelled_query_text(b"Query_2", refused, &[], false);
     assert!(text.title.is_empty() && text.id.is_none());
     assert_eq!(text.message.as_deref(), Some(&b"No hits found"[..]));
+}
+
+/// A document that makes each report's texts where it makes the report (`query_text_at`, BLASTN's
+/// XML2 and JSON reports) gets the texts of [`query_texts`], for every query, labelled or not,
+/// with and without hits and warnings, and refuses the query that [`query_texts`] refuses.
+#[test]
+fn a_query_text_made_alone_is_the_one_made_with_the_others() {
+    use crate::blastinput::fasta_reader::FastaRecord;
+    let titles: [&[u8]; 5] = [
+        b"q1 first title",
+        b"",
+        b"q3 &amp; <y>",
+        b"x \xc3\xa9 y",
+        b"q5 tail",
+    ];
+    let records: Vec<FastaRecord> = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| FastaRecord::new(format!("Query_{}", index + 1), title, b"ACGTACGT"))
+        .collect();
+    let warnings: Vec<Vec<String>> = (0..records.len())
+        .map(|index| (0..index % 3).map(|n| format!("warning {n}")).collect())
+        .collect();
+    let has_hits = |q: usize| q.is_multiple_of(2);
+    let labelled = |q: usize| q == 3;
+    let together = query_texts("BLASTN", &records, false, &warnings, has_hits, labelled)
+        .expect("titles that NCBI reads");
+    for (q, expected) in together.iter().enumerate() {
+        let alone = query_text_at("BLASTN", &records, false, &warnings, q, has_hits, labelled)
+            .expect("the same titles");
+        assert_eq!(
+            (&alone.title, &alone.message, &alone.id),
+            (&expected.title, &expected.message, &expected.id),
+            "query {q}"
+        );
+    }
+    let mut refused = records;
+    refused[2] = FastaRecord::new("Query_3", b", ,", b"ACGTACGT");
+    assert!(query_texts("BLASTN", &refused, false, &warnings, has_hits, labelled).is_err());
+    assert!(query_text_at("BLASTN", &refused, false, &warnings, 2, has_hits, labelled).is_err());
+    assert!(query_text_at("BLASTN", &refused, false, &warnings, 1, has_hits, labelled).is_ok());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:551-561
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-595
+/// The catch names a repeat's view (`query_batch::RepeatQuery::set_up_view`; line RG-XT item
+/// X7-2c, R7a defect A) by the id of its Seq-loc, its own record's best
+/// (`FastaRecord::seq_loc_believed`), not the earlier record's that the scope finds: where NCBI's
+/// formatter dropped it from its scope (`dropped_query_text`) and where its title throws
+/// (`query_text`, whose title is generated from the earlier record's ids, `believed`).
+#[test]
+fn the_catch_names_a_repeats_view_by_its_own_seq_loc_id() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+    let fasta: &[u8] = b">gb|A1.1|ref|NP_1.1| a\nMKVLAW\n>ref|NP_1.1| b\nMKVLAW\n";
+    let mut records = read_all(
+        &mut FastaInputSource::from_bytes(fasta, config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let mut view = records.pop().unwrap();
+    let first = records.pop().unwrap();
+    crate::blastinput::query_batch::RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 6,
+    }
+    .set_up_view(&mut view, &first, false);
+    let dropped = |record| dropped_query_text(record, &[], true).id.unwrap();
+    assert_eq!(dropped(&view), b"ref|NP_1.1|");
+    assert_eq!(dropped(&first), b"gb|A1.1|");
+    let thrown = |record: &crate::blastinput::fasta_reader::FastaRecord| {
+        query_text(
+            "BLASTP",
+            record.local_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            record.seq_loc_believed(),
+            b"q a\x81b z",
+            true,
+            &[],
+            true,
+        )
+        .unwrap()
+    };
+    let text = thrown(&view);
+    assert!(text.title.is_empty());
+    assert_eq!(text.query_id(b"Query_2"), b"ref|NP_1.1|");
+    assert_eq!(thrown(&first).query_id(b"Query_1"), b"gb|A1.1|");
+    // A title generated from the earlier record's ids has no catch.
+    let shown = query_text(
+        "BLASTP",
+        view.local_id.as_bytes(),
+        view.warning_id(),
+        view.believed(),
+        view.seq_loc_believed(),
+        &view.title,
+        true,
+        &[],
+        true,
+    )
+    .unwrap();
+    assert!(shown.id.is_none() && !shown.title.is_empty());
 }

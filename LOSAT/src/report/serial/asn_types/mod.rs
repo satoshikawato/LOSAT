@@ -342,6 +342,73 @@ pub(crate) fn class_named(root: u16, name: &[u8]) -> Option<u16> {
     None
 }
 
+/// [`resolved`] as the table's index, at compile time.
+pub(crate) const fn resolved_index(mut ty: u16) -> u16 {
+    while (ty as usize) < table::TYPES.len() {
+        match table::TYPES[ty as usize].kind {
+            Kind::Alias(target) => ty = target,
+            _ => break,
+        }
+    }
+    ty
+}
+
+/// The class that NCBI's `GetTypeInfo` of the type `ty` builds (`read::Built::resolve`), at
+/// compile time where `ty` is known then: the class it is, the class that its aliases lead to,
+/// or that of the elements of an anonymous list; [`read::NO_TYPE`] for a type of another kind.
+pub(crate) const fn class_of(mut ty: u16) -> u16 {
+    while (ty as usize) < table::TYPES.len() {
+        let info = &table::TYPES[ty as usize];
+        match info.kind {
+            Kind::Alias(target) => ty = target,
+            Kind::List { element, .. } if info.name.1 == 0 => ty = element,
+            Kind::Sequence(_) | Kind::Choice(_) | Kind::List { .. } => return ty,
+            _ => break,
+        }
+    }
+    read::NO_TYPE
+}
+
+/// The class that reading or skipping a value of the type `ty` builds besides its own
+/// (`read::Built::value`): a named list's (NCBI's implicit class) element's; [`read::NO_TYPE`]
+/// for any other type.
+pub(crate) const fn element_class_of(ty: u16) -> u16 {
+    let ty = resolved_index(ty);
+    if (ty as usize) < table::TYPES.len() {
+        let info = &table::TYPES[ty as usize];
+        if let Kind::List { element, .. } = info.kind {
+            if info.name.1 != 0 {
+                return class_of(element);
+            }
+        }
+    }
+    read::NO_TYPE
+}
+
+/// The element type of the SEQUENCE OF or SET OF `ty` (its aliases followed);
+/// [`read::NO_TYPE`] for another type.
+pub(crate) const fn element_of(ty: u16) -> u16 {
+    let ty = resolved_index(ty);
+    if (ty as usize) < table::TYPES.len() {
+        if let Kind::List { element, .. } = table::TYPES[ty as usize].kind {
+            return element;
+        }
+    }
+    read::NO_TYPE
+}
+
+/// The number of members or variants of the SEQUENCE or CHOICE `ty` (its aliases followed); 0
+/// for another type.
+pub(crate) const fn member_count(ty: u16) -> usize {
+    let ty = resolved_index(ty);
+    if (ty as usize) < table::TYPES.len() {
+        if let Kind::Sequence(span) | Kind::Choice(span) = table::TYPES[ty as usize].kind {
+            return span.1 as usize;
+        }
+    }
+    0
+}
+
 /// The type `ty` with its aliases followed.
 pub(crate) fn resolved(mut ty: u16) -> &'static TypeInfo {
     loop {
@@ -427,9 +494,11 @@ pub enum Value {
         encoding: Encoding,
         bytes: Vec<u8>,
     },
-    /// A Seq-id, in the Seq-id model that owns every Seq-id of LOSAT (`seqid::model`), boxed so
-    /// that a `Value` stays small (the model's largest alternatives are several strings).
-    SeqId(Box<crate::seqid::ParsedSeqId>),
+    /// A Seq-id, in the Seq-id model that owns every Seq-id of LOSAT (`seqid::model`), on the heap
+    /// so that a `Value` stays small (the model's largest alternatives are several strings), and
+    /// shared by the values of an object read that name the same Seq-id (`read`: the ids of a
+    /// Seq-align's segments).
+    SeqId(std::sync::Arc<crate::seqid::ParsedSeqId>),
     /// A SEQUENCE OF VisibleString, or of Seq-id (each written from its text, as the Seq-id of
     /// `seq_id_from_text` with any raw accession), kept as runs of numbered accessions: the ids of
     /// a `secondary-accession` range of millions are written as they are made, never held (NCBI
@@ -462,25 +531,45 @@ impl TextRun {
         }
     }
 
-    /// Calls `each` with the texts of the run, in order (one buffer, reused).
-    pub fn for_each(&self, each: &mut dyn FnMut(&[u8])) {
+    /// The number of texts made (`for_each`, `text`): `len`, but for a run whose numbers would pass
+    /// `i64::MAX`, which stops there.
+    pub fn texts(&self) -> u64 {
         match self {
-            TextRun::One(text) => each(text),
+            TextRun::One(_) => 1,
+            TextRun::Numbered { first, count, .. } => {
+                let end = first.saturating_add(*count);
+                u64::try_from(i128::from(end) - i128::from(*first)).unwrap_or(0)
+            }
+        }
+    }
+
+    /// The text at `index` (below `texts`), made in `buffer` when the run is numbered.
+    pub fn text<'t>(&'t self, index: u64, buffer: &'t mut Vec<u8>) -> &'t [u8] {
+        match self {
+            TextRun::One(text) => text,
             TextRun::Numbered {
                 prefix,
                 first,
-                count,
                 digits,
+                ..
             } => {
                 use std::io::Write;
-                let mut text = Vec::with_capacity(prefix.len() + (*digits).max(20));
-                for number in *first..first.saturating_add(*count) {
-                    text.clear();
-                    text.extend_from_slice(prefix);
-                    write!(text, "{number:0digits$}").expect("a write to a Vec");
-                    each(&text);
-                }
+                // Below `texts`: below `first + count`, which `texts` keeps in i64.
+                let number = i64::try_from(i128::from(*first) + i128::from(index))
+                    .expect("an index below the run's texts");
+                buffer.clear();
+                buffer.extend_from_slice(prefix);
+                write!(buffer, "{number:0digits$}").expect("a write to a Vec");
+                buffer
             }
+        }
+    }
+
+    /// Calls `each` with the texts of the run, in order (one buffer, reused).
+    pub fn for_each(&self, each: &mut dyn FnMut(&[u8])) {
+        let mut buffer = Vec::new();
+        for index in 0..self.texts() {
+            each(self.text(index, &mut buffer));
         }
     }
 }
@@ -735,14 +824,14 @@ impl Value {
     }
 
     /// The Seq-id of a Seq-id value, moved out of it.
-    pub(crate) fn into_seq_id(mut self) -> Option<crate::seqid::ParsedSeqId> {
-        match &mut self {
-            Value::SeqId(id) => Some(std::mem::replace(
-                &mut **id,
-                crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(Vec::new())),
-            )),
-            _ => None,
-        }
+    pub(crate) fn into_seq_id(self) -> Option<crate::seqid::ParsedSeqId> {
+        let Value::SeqId(id) = &self else {
+            return None;
+        };
+        // Moved out when no other value shares it (`read`), else copied.
+        let id = std::sync::Arc::clone(id);
+        drop(self);
+        Some(std::sync::Arc::unwrap_or_clone(id))
     }
 
     /// Whether dropping the value walks the values in it (`drop_nested`): a SEQUENCE or a list

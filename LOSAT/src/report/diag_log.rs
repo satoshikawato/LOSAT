@@ -40,6 +40,62 @@ enum Post {
     /// Lines of the query's result warnings that the call's first format does not write and a
     /// format after it does (`Posts::later`): they show nothing on the diagnostics.
     Later(Vec<u8>),
+    /// Lines that NCBI inserts into `cerr` itself, not through its diagnostics handler
+    /// (`Posts::cerr`): they show on the diagnostics, and the BLAST archive never saves them.
+    Cerr(Vec<u8>),
+    /// The posts of a query that the call's first format makes itself and a run of the BLAST
+    /// archive alone does not (`Posts::first_format`): the query's result warnings, which the
+    /// archive's format does not write, and the texts of the first format's reads of the
+    /// subjects (its batch prefetch, its fetches one by one), which the archive alone does not
+    /// make. They show on the diagnostics as any post; the archive's handle does not hold them
+    /// for an archive written after the first format (`ArchiveHandle::unheld`).
+    FirstFormat(Posts),
+    /// The place of a file that NCBI saves among the posts (`Posts::save`).
+    Save(SaveMark),
+}
+
+/// A save of a file that NCBI makes at one place among its posts (`Posts::save`): made once, by
+/// the first write of the posts that hold it (a clone of the posts holds the same save).
+#[derive(Clone)]
+struct SaveMark(std::sync::Arc<std::sync::Mutex<Option<SaveFn>>>);
+
+/// A save of `SaveMark`, given the run's diagnostics for its posts.
+type SaveFn =
+    Box<dyn FnOnce(&mut crate::report::archive::RunDiagnostics<'_>) -> anyhow::Result<()> + Send>;
+
+impl std::fmt::Debug for SaveMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SaveMark")
+    }
+}
+
+impl PartialEq for SaveMark {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SaveMark {}
+
+/// The end of a run by a save among the posts (`Posts::save`) that failed: the save's error,
+/// carried by the posts' write error to the command line's end (`cli::NativeError::caught`).
+#[derive(Debug)]
+pub struct SaveEnd(pub anyhow::Error);
+
+impl std::fmt::Display for SaveEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for SaveEnd {}
+
+/// The error of a failed save among posts that `error` carries (`SaveEnd`), where it carries one.
+pub fn save_end(error: &std::io::Error) -> Option<&anyhow::Error> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<SaveEnd>())
+        .map(|end| &end.0)
 }
 
 /// Where NCBI writes the search strategy request of the batch whose first query (the run's) is
@@ -73,6 +129,20 @@ impl Posts {
         Self(vec![Post::Request(RequestMark { export, first })])
     }
 
+    /// The place where NCBI saves a file (psiblast's `SavePssmToFile` of a query's PSSM, after
+    /// the query's report and its other posts): writing these posts there (`write`) makes the
+    /// save, once, its posts among the run's diagnostics (`RunDiagnostics`); a failed save ends
+    /// the posts' write with its error (`SaveEnd`).
+    pub fn save(
+        save: impl FnOnce(&mut crate::report::archive::RunDiagnostics<'_>) -> anyhow::Result<()>
+            + Send
+            + 'static,
+    ) -> Self {
+        Self(vec![Post::Save(SaveMark(std::sync::Arc::new(
+            std::sync::Mutex::new(Some(Box::new(save))),
+        )))])
+    }
+
     /// The posts of `lines`, each line a warning.
     pub fn of_lines(lines: Vec<u8>) -> Self {
         let mut posts = Self::new();
@@ -80,6 +150,17 @@ impl Posts {
             posts.0.push(Post::Lines(lines));
         }
         posts
+    }
+
+    /// The lines `lines` that NCBI writes to its standard error stream (a search's first request of its
+    /// database's OIDs, `common::database::search_start_posts`), in their order: written on the
+    /// diagnostics with the BLAST archive's handle muted (`ArchiveHandle::write_cerr`).
+    pub fn cerr(lines: Vec<Vec<u8>>) -> Self {
+        let text: Vec<u8> = lines.concat();
+        match text.is_empty() {
+            true => Self::new(),
+            false => Self(vec![Post::Cerr(text)]),
+        }
     }
 
     /// Adds `lines`, each line a warning.
@@ -104,6 +185,28 @@ impl Posts {
         if !lines.is_empty() {
             self.0.push(Post::Later(lines.to_vec()));
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
+    /// Adds `posts`, posts of the query that the call's first format makes itself and a run of
+    /// the BLAST archive alone does not (`Post::FirstFormat`): the query's result warnings, which
+    /// the first format writes when the query's report starts, and the texts of its reads of the
+    /// subjects. In a call of several formats, the archive written after the first format saves
+    /// the query's other posts that the first format writes (`ArchiveHandle::at_query`), not
+    /// these.
+    pub fn first_format(&mut self, posts: &Posts) {
+        if posts.is_empty() {
+            return;
+        }
+        match self.0.last_mut() {
+            Some(Post::FirstFormat(last)) => last.append(posts),
+            _ => self.0.push(Post::FirstFormat(posts.clone())),
+        }
+    }
+
+    /// `first_format` of `lines`, each line a warning.
+    pub fn first_format_lines(&mut self, lines: &[u8]) {
+        self.first_format(&Self::of_lines(lines.to_vec()));
     }
 
     /// `posts`, the posts before each query's report, with the later lines of each query
@@ -143,11 +246,15 @@ impl Posts {
     }
 
     /// The reads of the loads of a batch's prefetch among these posts (`loads`), in order.
-    pub fn load_reads(&self) -> impl Iterator<Item = &crate::report::query_warnings::SubjectRead> {
-        self.0.iter().flat_map(|post| match post {
-            Post::Loads(reads) => reads.as_slice(),
-            _ => &[],
-        })
+    pub fn load_reads(
+        &self,
+    ) -> Box<dyn Iterator<Item = &crate::report::query_warnings::SubjectRead> + '_> {
+        Box::new(self.0.iter().flat_map(|post| match post {
+            Post::Loads(reads) => Box::new(reads.iter()),
+            Post::FirstFormat(posts) => posts.load_reads(),
+            _ => Box::new([].iter())
+                as Box<dyn Iterator<Item = &crate::report::query_warnings::SubjectRead>>,
+        }))
     }
 
     /// Adds one post of `severity` whose text is `text` (with its line feed).
@@ -163,9 +270,13 @@ impl Posts {
         for post in &other.0 {
             match post {
                 Post::Lines(lines) => self.lines(lines),
-                Post::Whole { .. } | Post::Request(_) | Post::Loads(_) | Post::Later(_) => {
-                    self.0.push(post.clone())
-                }
+                Post::FirstFormat(posts) => self.first_format(posts),
+                Post::Whole { .. }
+                | Post::Request(_)
+                | Post::Loads(_)
+                | Post::Later(_)
+                | Post::Cerr(_)
+                | Post::Save(_) => self.0.push(post.clone()),
             }
         }
     }
@@ -194,9 +305,12 @@ impl Posts {
                     posts.lines(&text);
                 }
                 Post::Lines(lines) => posts.lines(lines),
-                Post::Whole { .. } | Post::Request(_) | Post::Later(_) => {
-                    posts.0.push(post.clone())
-                }
+                Post::FirstFormat(own) => posts.first_format(&own.placed_in(ledger)),
+                Post::Whole { .. }
+                | Post::Request(_)
+                | Post::Later(_)
+                | Post::Cerr(_)
+                | Post::Save(_) => posts.0.push(post.clone()),
             }
         }
         posts
@@ -207,17 +321,28 @@ impl Posts {
         self.0.is_empty()
     }
 
+    /// The number of items: the posts, the runs of lines (`lines`) and the marks.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The items from the `at`-th on (`len`), taken out of these.
+    pub fn split_off(&mut self, at: usize) -> Posts {
+        Posts(self.0.split_off(at))
+    }
+
     /// Whether a post holds text on the diagnostics directly (a request mark's diagnostics are
     /// emitted on release by its strategy sink, not held here; a later format's lines, `later`,
     /// show none; loads, whose texts are made where they are written, count as text unless none of
     /// them can make one: `placed` first where it decides).
     pub fn has_text(&self) -> bool {
         self.0.iter().any(|post| match post {
-            Post::Request(_) | Post::Later(_) => false,
+            Post::Request(_) | Post::Later(_) | Post::Save(_) => false,
             Post::Loads(reads) => reads
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
-            Post::Lines(_) | Post::Whole { .. } => true,
+            Post::FirstFormat(posts) => posts.has_text(),
+            Post::Lines(_) | Post::Whole { .. } | Post::Cerr(_) => true,
         })
     }
 
@@ -226,11 +351,12 @@ impl Posts {
         let mut text = Vec::new();
         for post in &self.0 {
             match post {
-                Post::Lines(bytes) | Post::Whole { text: bytes, .. } => {
+                Post::Lines(bytes) | Post::Whole { text: bytes, .. } | Post::Cerr(bytes) => {
                     text.extend_from_slice(bytes)
                 }
+                Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
-                Post::Request(_) | Post::Later(_) => {}
+                Post::Request(_) | Post::Later(_) | Post::Save(_) => {}
             }
         }
         text
@@ -241,7 +367,8 @@ impl Posts {
     /// each whole post saved as one message (`ArchiveHandle::write_post`); a request mark releases
     /// its search strategy requests to the strategy stream (`request`); the loads' texts are made
     /// here (`placed`). A later format's lines (`later`) are not the diagnostics': nothing of them
-    /// is written.
+    /// is written. The lines of `cerr` are written with the archive's handle muted; the first
+    /// format's own posts (`first_format`) with its hold suspended (`ArchiveHandle::unheld`).
     pub fn write(
         &self,
         diagnostics: &mut dyn std::io::Write,
@@ -254,6 +381,17 @@ impl Posts {
                         .release_through(mark.first, diagnostics, archive)?
                 }
                 (Post::Later(_), _) => {}
+                (Post::Save(SaveMark(save)), _) => {
+                    let save = save
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take();
+                    if let Some(save) = save {
+                        let mut posts =
+                            crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive);
+                        save(&mut posts).map_err(|error| std::io::Error::other(SaveEnd(error)))?;
+                    }
+                }
                 (Post::Loads(reads), _) => {
                     for read in reads {
                         diagnostics.write_all(&read.placed())?;
@@ -262,6 +400,14 @@ impl Posts {
                 (Post::Whole { severity, text }, Some(handle)) => {
                     handle.write_post(diagnostics, *severity, text)?
                 }
+                (Post::Cerr(text), _) => {
+                    crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive)
+                        .cerr(text)?
+                }
+                (Post::FirstFormat(posts), Some(handle)) => {
+                    handle.unheld(|| posts.write(&mut *diagnostics, archive))?
+                }
+                (Post::FirstFormat(posts), None) => posts.write(&mut *diagnostics, None)?,
                 (Post::Lines(text) | Post::Whole { text, .. }, _) => diagnostics.write_all(text)?,
             }
         }
@@ -315,6 +461,11 @@ impl DiagLog {
         self.saved = messages;
     }
 
+    /// `messages`, saved before, saved after the ones saved so far (`ArchiveHandle::at_query`).
+    pub fn append(&mut self, mut messages: Vec<Message>) {
+        self.saved.append(&mut messages);
+    }
+
     /// Whether no message is waiting for an archive.
     pub fn is_empty(&self) -> bool {
         self.saved.is_empty()
@@ -328,13 +479,19 @@ impl DiagLog {
 /// `code 2`; `Warning: (803.10) [blastp] ...`); a line without such a header (a reader's message)
 /// is a warning.
 fn line_severity(line: &[u8]) -> i32 {
-    if line.starts_with(b"Error: ") {
-        ERROR
-    } else if line.starts_with(b"Critical: ") {
-        CRITICAL
-    } else {
-        WARNING
-    }
+    severity_header(line).unwrap_or(WARNING)
+}
+
+/// The severity whose header starts `line` (`Warning: `, `Error: `, `Critical: `), or `None`
+/// when no header starts it.
+pub(crate) fn severity_header(line: &[u8]) -> Option<i32> {
+    [
+        (&b"Warning: "[..], WARNING),
+        (&b"Error: "[..], ERROR),
+        (&b"Critical: "[..], CRITICAL),
+    ]
+    .into_iter()
+    .find_map(|(header, severity)| line.starts_with(header).then_some(severity))
 }
 
 /// `NStr::Sanitize` of `str` with its default flags (`fSS_print`): a printable ASCII byte stays,

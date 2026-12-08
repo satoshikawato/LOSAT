@@ -666,13 +666,12 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     };
     let token = 0;
     const data = new DataService({
-      store: new MemoryBlockStore(),
+      session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
       digest: sha256Hex,
       newToken: () => `token-${++token}`,
-      cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
     });
     const coordinator = new Coordinator({
       engine,
@@ -1014,9 +1013,9 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     draft.setSubjectSource('database');
     const first = made(1);
     const second = made(2);
-    await draft.setSubjectDatabaseFiles(first.files, first.names, { made: true });
+    await draft.setSubjectDatabaseFiles(first.files, first.names, { madeBy: 1 });
     draft.setFilteringDbEnabled(true);
-    await draft.setFilteringDbFiles(second.files, second.names, { made: true });
+    await draft.setFilteringDbFiles(second.files, second.names, { madeBy: 2 });
     await draft.idle();
     expect(draft.state.get().database.selected).toBe('run1/input.fa');
     expect(draft.state.get().filteringDb.selected).toBe('run2/input.fa');
@@ -1026,11 +1025,15 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     expect(memory.data).toEqual({});
     expectReady(draft);
 
-    await submitAndWait(draft, coordinator);
+    const runId = await submitAndWait(draft, coordinator);
     const req = runCalls[0]!;
     expect(req.argv).toEqual(expect.arrayContaining(['-db', 'run1/input.fa', FILTERING_DB_FLAG, 'run2/input.fa']));
     expect(mountedNames(req)).toEqual([...first.names, ...second.names].sort());
     expect(memory.data).toEqual({});
+    // The search's snapshot names the runs that made its databases (Run details: "made by run 1").
+    const snapshot = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!.snapshot;
+    expect(snapshot.kind !== 'tool' && snapshot.database?.madeBy).toBe(1);
+    expect(snapshot.kind !== 'tool' && snapshot.filteringDb?.madeBy).toBe(2);
 
     // A folder that the user picks is remembered again.
     await pickNucDb(draft);
@@ -1044,7 +1047,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     const files = ['nin', 'nhr', 'nsq'].map((ext) => diskFile(`mydb.${ext}`, ext));
     const names = ['nin', 'nhr', 'nsq'].map((ext) => `run1/db/mydb.${ext}`);
     // "Use as Database (-db)": the made database replaces the remembered folder's.
-    await draft.setSubjectDatabaseFiles(files, names, { made: true });
+    await draft.setSubjectDatabaseFiles(files, names, { madeBy: 1 });
     await draft.idle();
     expect(draft.state.get().database.selected).toBe('run1/db/mydb');
     expect(memory.data.subject).toBeUndefined();
@@ -1483,7 +1486,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
 
     // A made database handed over ("Use as Database"): its run's folder and the -out name.
     const names = ['nin', 'nhr', 'nsq'].map((ext) => `run3/q"new.${ext}`);
-    await draft.setSubjectDatabaseFiles(names.map((name) => diskFile(name.slice(5), name)), names, { made: true });
+    await draft.setSubjectDatabaseFiles(names.map((name) => diskFile(name.slice(5), name)), names, { madeBy: 3 });
     await draft.idle();
     expect(draft.readiness()).toBe(`A database named "run3/q"new" cannot be in -db: ${reason}.`);
 

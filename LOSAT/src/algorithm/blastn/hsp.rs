@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
-use crate::common::{GapEditOp, Hit};
+use crate::common::{evalue_comp, GapEditOp, Hit};
 use crate::report::outfmt6::write_hit_fields_bytes;
 use crate::report::OutputConfig;
 
@@ -289,13 +289,23 @@ impl BlastnOutputFormat {
     }
 
     /// Whether the report reads the letters of a query that NCBI's scope finds for a reported
-    /// sequence by a generated id beyond `reads_query_letters`: SAM's SEQ of the target (`SQ`
-    /// without `SR`), which NCBI reads from that query's Bioseq, so LOSAT compares the query's
-    /// letters with the sequence's there (line RG item X7-1,
-    /// `report::query_bioseq::compare_found`). Only a database with parsed Seq-ids can hold such
-    /// a sequence (`x_query_drop::Rule::found_queries`; review 2 of X7-1, S2).
+    /// sequence (by a generated id, or its own under `-parse_deflines`) beyond
+    /// `reads_query_letters`: SAM's SEQ of the target (`SQ` without `SR`), which NCBI reads from
+    /// that query's Bioseq, as LOSAT's SAM does (line RG item X7-2b, `sam::add_blastn_sam`).
+    /// Only a database with parsed Seq-ids can hold such a sequence
+    /// (`x_query_drop::Rule::found_queries`; review 2 of X7-1, S2).
     pub(crate) fn reads_found_letters(self) -> bool {
         matches!(self, BlastnOutputFormat::Sam(spec) if spec.sequence && !spec.subject_as_reference)
+    }
+
+    /// Whether the report reads a query's letters after the search (`reads_query_letters`), or,
+    /// where the database can hold a sequence that NCBI's scope finds as a query
+    /// (`found_queries`), that query's letters (`reads_found_letters`): the one rule of the
+    /// letters that a run keeps for its reports, the query records' (`x_query_drop::Rule::acts`)
+    /// and the found queries' Bioseqs' (`report::shown_bioseq::FoundBioseq::letters`, which a run
+    /// whose reports read none makes without letters: X7-2b P4-2).
+    pub(crate) fn reads_letters(self, found_queries: bool) -> bool {
+        self.reads_query_letters() || (found_queries && self.reads_found_letters())
     }
 }
 
@@ -643,20 +653,6 @@ pub fn get_prelim_hitlist_size(
     usize::try_from(prelim_hitlist_size).unwrap_or(usize::MAX)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1389-1403
-pub fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
-    const EPSILON: f64 = 1.0e-180;
-    if evalue1 < EPSILON && evalue2 < EPSILON {
-        Ordering::Equal
-    } else if evalue1 < evalue2 {
-        Ordering::Less
-    } else if evalue1 > evalue2 {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1330-1353
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1122-1132
 pub fn score_compare_hsps(a: &BlastnHsp, b: &BlastnHsp) -> Ordering {
@@ -745,13 +741,7 @@ pub fn sort_hsplist_by_evalue(list: &mut BlastnHspList) {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1739-1748
 pub fn update_best_evalue(list: &mut BlastnHspList) {
-    let mut best = i32::MAX as f64;
-    for hsp in &list.hsps {
-        if hsp.e_value < best {
-            best = hsp.e_value;
-        }
-    }
-    list.best_evalue = best;
+    list.best_evalue = crate::common::best_evalue(list.hsps.iter().map(|hsp| hsp.e_value));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2049-2067
@@ -897,9 +887,11 @@ impl<L: HitListEntry> HitList<L> {
             self.x_room_for_one();
             self.hsplist_array.push(hsp_list);
             self.hsplist_count += 1;
-            self.worst_evalue = self
-                .worst_evalue
-                .max(self.hsplist_array.last().unwrap().best_evalue());
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3263-3264
+            self.worst_evalue = crate::common::ncbi_max_evalue(
+                self.hsplist_array.last().unwrap().best_evalue(),
+                self.worst_evalue,
+            );
             if let Some(score) = self.hsplist_array.last().unwrap().first_score() {
                 self.low_score = self.low_score.min(score);
             }

@@ -614,8 +614,13 @@ fn lazy_handle_opens_once_and_hands_over_the_open_messages_once() {
 #[test]
 fn err_post_line_is_what_blast_prints() {
     assert_eq!(
-        err_post_line("blastp", MSG_WRONG_MAGIC),
+        err_post_line(Some("blastp"), MSG_WRONG_MAGIC),
         "Error: [blastp] Error: Tax database file has wrong magic number."
+    );
+    // blast_formatter sets no diagnostic prefix (NCBI BLAST+ 2.17.0, review R-5B-1 H-1).
+    assert_eq!(
+        err_post_line(None, MSG_OFFSET_ERROR),
+        "Error: Error: Offset error at end of taxdb file."
     );
 }
 

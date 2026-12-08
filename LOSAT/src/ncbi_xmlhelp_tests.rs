@@ -94,10 +94,6 @@ fn the_xml_names_are_the_arguments_that_the_options_read() {
 #[test]
 fn run_refusals_name_the_argument_and_the_program() {
     assert_eq!(
-        run_refusal("PSIBLAST", "use_sw_tback"),
-        "-use_sw_tback (the Smith-Waterman traceback) is not supported by LOSAT's PSIBLAST"
-    );
-    assert_eq!(
         run_refusal("RPSTBLASTN", "ungapped"),
         "-ungapped (NCBI BLAST+ 2.17.0's rpstblastn crashes after an ungapped search) is not \
          supported by LOSAT's RPSTBLASTN"
@@ -303,7 +299,7 @@ fn the_web_engine_prints_the_command_lines_help() {
     for program in WEB_V2_PROGRAMS {
         let web = |words: &[&str]| {
             let argv = ["losat", program].into_iter().chain(words.iter().copied());
-            try_parse_with_printing_start(argv, &DiagTarget::Stderr).map(|_| ())
+            try_parse_with_printing_start(argv, &DiagTarget::Stderr, None).map(|_| ())
         };
         let xml = web(&["-evalue", "1", "-xmlhelp", "-bogus"]).unwrap_err();
         assert_eq!(

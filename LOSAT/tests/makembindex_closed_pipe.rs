@@ -5,17 +5,20 @@
 //! Normal index builds write progress to standard error and write nothing to standard output, so a
 //! closed standard-output pipe completes normally in both NCBI and LOSAT. `-show_filters`, `-h`,
 //! `-help`, `-help-full`, `-xmlhelp` and `-version*` write to standard output: NCBI 2.17.0 is
-//! ended by SIGPIPE (exit status 141, no message) outside Windows, and LOSAT stops with exit
-//! status 0 and no message (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10). `-stat` flushes
-//! each non-empty word count line to its file: when that file is a closed pipe (such as `-stat
-//! /dev/stdout` with standard output closed, or a pipe whose reader closes mid-run), NCBI 2.17.0
-//! is ended by SIGPIPE at that line, leaving the current `.NN.idx` incomplete with no `done`, no
-//! `.map`, no `.shd`, and no later volumes; LOSAT flushes `-stat` at each 8 KiB `.NN.idx` block
-//! boundary, so it stops in the same 8 KiB block with exit status 0 and no message, leaving the
-//! same incomplete `.NN.idx` bytes (header plus complete 8 KiB blocks, for both regular files and
-//! named pipes) and files as NCBI. Named-pipe index outputs (`.NN.idx`, `.map`, `.shd`) also stop
-//! at once with exit status 0 and no message. Non-pipe write failures (`/dev/full`) and volumes
-//! with no indexed words finish with exit status 0 in both.
+//! ended by SIGPIPE (exit status 141, no message) outside Windows; LOSAT stops `-show_filters`
+//! there and ends with "BLAST failed to write output" on standard error, exit status 6
+//! (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10; Owner 2026-12-04 Q-RGT-PIPE=A; the help
+//! and version rows are line RG's W2f's). `-stat` flushes each non-empty word count line to its
+//! file: when that file is a closed pipe (such as `-stat /dev/stdout` with standard output closed,
+//! or a pipe whose reader closes mid-run), NCBI 2.17.0 is ended by SIGPIPE at that line, leaving
+//! the current `.NN.idx` incomplete with no `done`, no `.map`, no `.shd`, and no later volumes;
+//! LOSAT flushes `-stat` at each 8 KiB `.NN.idx` block boundary, so it stops in the same 8 KiB
+//! block, leaving the same incomplete `.NN.idx` bytes (header plus complete 8 KiB blocks, for both
+//! regular files and named pipes) and files as NCBI, and ends with that text and exit status 6.
+//! Named-pipe index outputs (`.NN.idx`, `.map`, `.shd`) also stop at once and end so. A write that
+//! fails otherwise (`/dev/full`), which NCBI 2.17.0 drops (exit status 0), ends the run that LOSAT
+//! finishes with the text and exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A);
+//! volumes with no indexed words finish with exit status 0 in both.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:236-240
 //! (`-show_filters` to standard output), c++/src/algo/blast/dbindex/dbindex_factory.cpp:1408-1436
@@ -34,6 +37,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
+use crate::closed_pipe::closed_pipe;
+
 const HEADER_LEN: u64 = 44;
 const STREAM_BLOCK: u64 = 8192;
 const SMALL_FA: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
@@ -41,10 +46,17 @@ const TINY_FA: &str = ">t1\nACGTA\n";
 const MV_IDMAP_ARGS: [&str; 6] = ["-input", "mvdb", "-nmer", "8", "-idmap", "true"];
 const N8_NONLEGACY: &[&str] = &["-legacy", "false", "-stride", "1", "-ws_hint", "8"];
 const IDX_DONE_ERR: &str = "creating idx.00.idx...done\ncreating idx.01.idx...removed (empty)\n";
+/// LOSAT's text of a failed write or a closed pipe (`NativeError::write_failure`, exit status 6).
+const FAILED_WRITE: &str = "BLAST failed to write output\n";
 
+/// A run that stopped in volume 0 at a closed pipe: its progress, then LOSAT's text, exit status 6.
 fn assert_stopped_vol0(output: &Output, ctx: &str) {
-    assert_eq!(output.status.code(), Some(0), "{ctx}");
-    assert_eq!(stderr_text(output), "creating idx.00.idx...", "{ctx}");
+    assert_eq!(output.status.code(), Some(6), "{ctx}");
+    assert_eq!(
+        stderr_text(output),
+        format!("creating idx.00.idx...{FAILED_WRITE}"),
+        "{ctx}"
+    );
 }
 
 fn make_fifo(path: &Path) {
@@ -106,13 +118,6 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-/// A pipe whose reader is closed.
-fn closed_pipe() -> Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
 }
 
 /// A clean `losat` command in `dir` with `program` and `words`.
@@ -303,8 +308,11 @@ fn normal_index_builds_complete_with_a_closed_stdout_pipe() {
     assert!(files.iter().any(|f| f == "mvdb.01.shd"), "{files:?}");
 }
 
+// `-show_filters` and the help and version texts on a closed pipe end with "BLAST failed to write
+// output", exit status 6, where NCBI's run ends by SIGPIPE (exception 10; line RG's RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A, lines RG-T items W2b+W2e and W2f).
 #[test]
-fn show_filters_help_and_version_on_a_closed_pipe_end_silently() {
+fn show_filters_and_help_and_version_end_with_6_on_a_closed_pipe() {
     let tmp = TempDir::new("show-help");
     write_small_fa(&tmp.0);
     let mask = losat_cmd(
@@ -344,9 +352,11 @@ fn show_filters_help_and_version_on_a_closed_pipe_end_silently() {
     .unwrap();
     assert!(built.status.success());
 
+    let out = makembindex(&tmp.0, &["-input", "mdb", "-show_filters"], closed_pipe());
+    assert_eq!(out.status.code(), Some(6));
+    assert_eq!(String::from_utf8_lossy(&out.stderr), FAILED_WRITE);
     for words in [
-        &["-input", "mdb", "-show_filters"][..],
-        &["-h"],
+        &["-h"][..],
         &["-help"],
         &["-help-full"],
         &["-xmlhelp"],
@@ -354,8 +364,12 @@ fn show_filters_help_and_version_on_a_closed_pipe_end_silently() {
         &["-version-full"],
     ] {
         let out = makembindex(&tmp.0, words, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{words:?}");
-        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{words:?}");
+        assert_eq!(out.status.code(), Some(6), "{words:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "BLAST failed to write output\n",
+            "{words:?}"
+        );
     }
 
     // Earlier warning reaches stderr before -show_filters writes to the closed stdout pipe.
@@ -364,10 +378,10 @@ fn show_filters_help_and_version_on_a_closed_pipe_end_silently() {
         &["-input", "mdb", "-show_filters", "-stride", "5"],
         closed_pipe(),
     );
-    assert_eq!(warn.status.code(), Some(0));
+    assert_eq!(warn.status.code(), Some(6));
     assert_eq!(
         String::from_utf8_lossy(&warn.stderr),
-        "Warning: -stride has no effect upon legacy index creation\n"
+        format!("Warning: -stride has no effect upon legacy index creation\n{FAILED_WRITE}")
     );
 
     // Missing database fails before writing to stdout (exit 3, even on a closed pipe).
@@ -383,11 +397,12 @@ fn show_filters_help_and_version_on_a_closed_pipe_end_silently() {
         String::from_utf8_lossy(&missing.stderr)
     );
 
-    // Non-pipe write failure (/dev/full) finishes silently with exit 0.
+    // Non-pipe write failure (/dev/full): NCBI 2.17.0 ends silently with exit 0; LOSAT ends with
+    // its text of a failed write, exit status 6 (RGCUT-1).
     if let Ok(full) = File::options().write(true).open("/dev/full") {
         let out = makembindex(&tmp.0, &["-input", "mdb", "-show_filters"], full.into());
-        assert_eq!(out.status.code(), Some(0));
-        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+        assert_eq!(out.status.code(), Some(6));
+        assert_eq!(String::from_utf8_lossy(&out.stderr), FAILED_WRITE);
     }
 }
 
@@ -418,10 +433,10 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         ],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(6));
     let err = stderr_text(&out);
     assert!(
-        err.starts_with("creating ") && err.ends_with("mvdb.00.00.idx..."),
+        err.starts_with("creating ") && err.ends_with(&format!("mvdb.00.00.idx...{FAILED_WRITE}")),
         "unexpected stderr: {err:?}"
     );
     assert_eq!(index_files(&mv.0), ["mvdb.00.00.idx"]);
@@ -457,8 +472,8 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         &["-input", "db", "-nmer", "8", "-stat", "/dev/stdout"],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
-    assert!(stderr_text(&out).ends_with("db.00.idx..."));
+    assert_eq!(out.status.code(), Some(6));
+    assert!(stderr_text(&out).ends_with(&format!("db.00.idx...{FAILED_WRITE}")));
     assert_eq!(index_files(&ns.0), ["db.00.idx"]);
     let ns_partial = fs::read(ns.0.join("db.00.idx")).unwrap();
     assert_eq!(ns_partial.len() as u64, HEADER_LEN);
@@ -514,8 +529,11 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         ],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(stderr_text(&out), "creating idx.00.idx...");
+    assert_eq!(out.status.code(), Some(6));
+    assert_eq!(
+        stderr_text(&out),
+        format!("creating idx.00.idx...{FAILED_WRITE}")
+    );
     assert_eq!(index_files(&old_mv.0), ["idx.00.idx"]);
     let old_partial = fs::read(old_mv.0.join("idx.00.idx")).unwrap();
     assert_eq!(old_partial.len() as u64, HEADER_LEN);
@@ -659,8 +677,11 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         ],
         closed_pipe(),
     );
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(stderr_text(&out), "creating nodir/idx.00.idx...");
+    assert_eq!(out.status.code(), Some(6));
+    assert_eq!(
+        stderr_text(&out),
+        format!("creating nodir/idx.00.idx...{FAILED_WRITE}")
+    );
     assert!(index_files(&bad_out.0).is_empty());
 
     // Volume with zero 8-mers writes nothing to -stat and finishes normally even on a closed pipe.
@@ -688,7 +709,8 @@ fn stat_on_a_closed_pipe_stops_at_once() {
     assert_eq!(stderr_text(&out), IDX_DONE_ERR, "tiny 0-nmer");
     assert_eq!(index_files(&tiny.0), ["idx.00.idx"]);
 
-    // Non-pipe failure (-stat /dev/full) is ignored and finishes the full index and .map.
+    // Non-pipe failure (-stat /dev/full): the run finishes the full index and .map, then ends
+    // with LOSAT's text of a failed write, exit status 6 (NCBI 2.17.0: exit 0, RGCUT-1).
     if File::options().write(true).open("/dev/full").is_ok() {
         let full = TempDir::new("stat-dev-full");
         write_small_fa(&full.0);
@@ -712,8 +734,12 @@ fn stat_on_a_closed_pipe_stops_at_once() {
             ],
             Stdio::null(),
         );
-        assert_eq!(out.status.code(), Some(0));
-        assert_eq!(stderr_text(&out), IDX_DONE_ERR, "stat /dev/full");
+        assert_eq!(out.status.code(), Some(6));
+        assert_eq!(
+            stderr_text(&out),
+            format!("{IDX_DONE_ERR}{FAILED_WRITE}"),
+            "stat /dev/full"
+        );
         assert_eq!(index_files(&full.0), ["idx.00.idx", "idx.00.idx.map"]);
     }
 }
@@ -760,10 +786,10 @@ fn stat_pipe_closed_after_first_line_stops_at_once() {
     drop(reader);
 
     let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(6));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "creating idx.00.idx..."
+        format!("creating idx.00.idx...{FAILED_WRITE}")
     );
     assert_eq!(index_files(&tmp.0), ["idx.00.idx"]);
     let partial_bytes = fs::read(tmp.0.join("idx.00.idx")).unwrap();

@@ -29,13 +29,17 @@ mod cd_data;
 pub(crate) use cd_data::CdProfileFiles;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:355-363
-/// RPS-BLAST and DELTA-BLAST profile database file extensions beyond the protein BLAST volume files.
-pub(crate) const RPS_EXTENSIONS: [&str; 6] = ["rps", "loo", "aux", "freq", "wcounts", "obsr"];
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:341-348
+/// The four RPS-BLAST profile database file extensions beyond the protein BLAST volume files:
+/// the files `rpsblast` and `rpstblastn` open, and that makeprofiledb removes after a build that
+/// did not end. DELTA-BLAST's two more files are `CDD_DELTA_FILES`.
+pub(crate) const RPS_EXTENSIONS: [&str; 4] = ["rps", "loo", "aux", "freq"];
 
-/// The four RPS-BLAST profile database file extensions opened by `rpsblast` and `rpstblastn`
-/// (excluding DELTA-BLAST's `.wcounts` and `.obsr`, `CddFreqsKind`).
-pub(crate) const RPS_SEARCH_EXTENSIONS: [&str; 4] = ["rps", "loo", "aux", "freq"];
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:355-363
+/// DELTA-BLAST's files of a profile database beyond `RPS_EXTENSIONS` (`.wcounts`, `.obsr`): the
+/// files `deltablast` opens, and that makeprofiledb removes after a `-dbtype delta` build that
+/// did not end.
+pub(crate) const CDD_DELTA_FILES: [CddFreqsKind; 2] = [CddFreqsKind::Wcounts, CddFreqsKind::Obsr];
 
 /// `RPS_MAGIC_NUM`: the files of a 26-letter alphabet.
 ///

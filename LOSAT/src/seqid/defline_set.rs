@@ -492,11 +492,27 @@ pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
 /// alternative and their value, an object id as its number or its string in upper case
 /// (`object_id_match`). The keys are 64-bit hashes of those values.
 pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    use std::hash::{Hash, Hasher};
+    match_keys_with(id, |key| keys.push(key));
+}
+
+/// Calls `emit` for each key of [`match_keys`] without allocating a `Vec`.
+fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
+    match_keys_hashed::<std::hash::DefaultHasher>(id, emit);
+}
+
+/// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
+/// caller compares with keys of the same `H` alone (`blast_formatter::tabular::shown_of`'s index
+/// of one request's queries) can take a hasher faster than [`match_keys`]'s, which other key sets
+/// share (`scope_keys`).
+pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
+    id: &ParsedSeqId,
+    mut emit: impl FnMut(u64),
+) {
+    use std::hash::Hash;
     let mut key = |parts: &[&[u8]]| {
-        let mut hasher = std::hash::DefaultHasher::new();
+        let mut hasher = H::default();
         parts.hash(&mut hasher);
-        keys.push(hasher.finish());
+        emit(hasher.finish());
     };
     let (mut first, mut second) = ([0; KEY_PART], [0; KEY_PART]);
     match id {
@@ -541,7 +557,7 @@ pub(crate) const KEY_PART: usize = 128;
 
 /// `bytes` in upper case (`to_ascii_uppercase`) in `buf` where they fit, else on the heap: the
 /// same bytes for the hashes of the keys that read them (`match_keys`, `scope_keys`,
-/// `id_scope::version_keys`), without an allocation of their own for an id of common length.
+/// `relation::version_keys`), without an allocation of their own for an id of common length.
 pub(crate) fn upper_part<'b>(bytes: &[u8], buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
     match buf.get_mut(..bytes.len()) {
         Some(upper) => {
@@ -578,19 +594,33 @@ fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
-// The handle of a text Seq-id is its accession and version in any alternative, in any case (probe
-// of the DI-7 review: `NM_1.1` and `NM_1.2`, `NM_1` and `NM_1.1`, `pdb|1ABC|A` and `|B` are two
-// sequences to NCBI's scope; `gb|X.1|` and `emb|X.1|`, `abc` and `ABC` are one). A PDB id is its
-// handle (`mask_handle_key`: the normalized id, in which `chain` 321 is `chain` 65 and `chain-id`
-// "A"; RG-KB item 12).
+// The handle of a text Seq-id with an accession is its accession and version in any alternative,
+// in any case (probe of the DI-7 review: `NM_1.1` and `NM_1.2`, `NM_1` and `NM_1.1`, `pdb|1ABC|A`
+// and `|B` are two sequences to NCBI's scope; `gb|X.1|` and `emb|X.1|`, `abc` and `ABC` are one). A
+// PDB id is its handle (`mask_handle_key`: the normalized id, in which `chain` 321 is `chain` 65
+// and `chain-id` "A"; RG-KB item 12).
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 (`x_Equals`) and
+// 1099-1130 (`x_FindStrInfo`)
+// A name alone is found by its exact handle (`mask_handle_key`): its alternative (the same choice
+// of the Seq-id), its name in any case and its version and release as set: `sp||NAMEA` (release
+// "reviewed"), `tr||NAMEA` ("unreviewed") and `gb||NAMEA` (no release) are three handles (probe of
+// line RG-X item X7-1w, relations R4nrel and R4ngb: NCBI BLAST+ 2.17.0 writes the database
+// sequence's own record for each).
 /// Adds to `keys` the keys of `id` as NCBI's scope finds a sequence by it: two ids that the scope
-/// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart.
+/// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart, and
+/// a name alone keeps its alternative, version and release.
 pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
+    scope_keys_with(id, |key| keys.push(key));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
+/// Calls `emit` for each key of [`scope_keys`] without allocating a `Vec` (at most one key).
+pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     use std::hash::{Hash, Hasher};
     let mut key = |parts: &[&[u8]]| {
         let mut hasher = std::hash::DefaultHasher::new();
         parts.hash(&mut hasher);
-        keys.push(hasher.finish());
+        emit(hasher.finish());
     };
     if let ParsedSeqId::Pdb(_) = id {
         crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));
@@ -602,11 +632,14 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
             (Some(accession), _) => {
                 key(&[b"accession", &upper_part(accession, &mut buf), version]);
             }
-            (None, Some(name)) => key(&[b"name", &upper_part(name, &mut buf)]),
+            // The exact handle of `mask_handle_key` (`x_FindStrInfo`, the plain key).
+            (None, Some(_)) => {
+                crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"name", handle]));
+            }
             (None, None) => {}
         }
     } else {
-        match_keys(id, keys);
+        match_keys_with(id, emit);
     }
 }
 
@@ -755,19 +788,82 @@ fn textseq_match(a: &TextseqId, b: &TextseqId) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:158-163
 fn dbtag_match(a: &Dbtag, b: &Dbtag) -> bool {
-    a.db.eq_ignore_ascii_case(&b.db) && object_id_match(&a.tag, &b.tag)
+    dbtag_parts_match(&a.db, || ObjectKey::of(&a.tag), b)
+}
+
+/// `CDbtag::Match` of the Dbtag of the database `db` and the tag `tag` (asked only where the
+/// databases match) with `b` (`dbtag_match`, `general_id_match`).
+fn dbtag_parts_match<'a>(db: &[u8], tag: impl FnOnce() -> ObjectKey<'a>, b: &Dbtag) -> bool {
+    db.eq_ignore_ascii_case(&b.db) && tag().matches(ObjectKey::of(&b.tag))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:93-161
 fn object_id_match(a: &ObjectId, b: &ObjectId) -> bool {
-    match (object_id_number(a), object_id_number(b)) {
-        (Some(x), Some(y)) => x == y,
-        (None, None) => match (a, b) {
-            (ObjectId::Str(x), ObjectId::Str(y)) => x.eq_ignore_ascii_case(y),
+    ObjectKey::of(a).matches(ObjectKey::of(b))
+}
+
+/// An Object-id as `CObject_id::Match` compares it (`object_id_match`): the integer that
+/// `GetIdType` reads (`object_id_number`), else its string. It borrows the string, so that the
+/// generated ids of reported sequences (`report::seqid::SeqId`) are compared without building
+/// their Seq-ids (`local_str_match`, `general_id_match`, `object_str_match`).
+#[derive(Clone, Copy)]
+enum ObjectKey<'a> {
+    Number(i64),
+    Str(&'a [u8]),
+}
+
+impl<'a> ObjectKey<'a> {
+    fn of(tag: &'a ObjectId) -> Self {
+        match tag {
+            ObjectId::Id(id) => Self::Number(i64::from(*id)),
+            ObjectId::Str(text) => Self::of_str(text),
+        }
+    }
+
+    /// The `str` Object-id `text`.
+    fn of_str(text: &'a [u8]) -> Self {
+        str_number(text).map_or(Self::Str(text), Self::Number)
+    }
+
+    /// `CObject_id::Match`: two integers by value, two strings in any letter case, an integer and
+    /// a string never.
+    fn matches(self, other: ObjectKey<'_>) -> bool {
+        match (self, other) {
+            (Self::Number(x), ObjectKey::Number(y)) => x == y,
+            (Self::Str(x), ObjectKey::Str(y)) => x.eq_ignore_ascii_case(y),
             _ => false,
-        },
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:392-482
+/// `compare(a, b) == Sic::Yes` for `a` the `local` id of the string `text`, without building that
+/// Seq-id (`seqid::relation::row_matches`): a `local` id is no text Seq-id, so `Compare` gives
+/// `e_DIFF` against every other alternative, and `CObject_id::Match` against a `local` id
+/// (`compare`'s arm, `object_id_match`).
+pub(crate) fn local_str_match(text: &[u8], b: &ParsedSeqId) -> bool {
+    match b {
+        ParsedSeqId::Local(tag) => ObjectKey::of_str(text).matches(ObjectKey::of(tag)),
         _ => false,
     }
+}
+
+/// `compare(a, b) == Sic::Yes` for `a` the `general` id of the database `db` and the integer tag
+/// `tag`, without building that Seq-id (`seqid::relation::row_matches`): `e_DIFF` against every
+/// other alternative, `CDbtag::Match` against a `general` id (`compare`'s arm, `dbtag_match`).
+pub(crate) fn general_id_match(db: &[u8], tag: i32, b: &ParsedSeqId) -> bool {
+    match b {
+        ParsedSeqId::General(dbtag) => {
+            dbtag_parts_match(db, || ObjectKey::Number(i64::from(tag)), dbtag)
+        }
+        _ => false,
+    }
+}
+
+/// `compare(a, b) == Sic::Yes` for the `local` ids of the strings `a` and `b`
+/// (`CObject_id::Match`, `object_id_match`), without building them.
+pub(crate) fn object_str_match(a: &[u8], b: &[u8]) -> bool {
+    ObjectKey::of_str(a).matches(ObjectKey::of_str(b))
 }
 
 /// The value of an Object-id that `GetIdType` reads as an integer: an `id`, or a `str` that
@@ -775,22 +871,162 @@ fn object_id_match(a: &ObjectId, b: &ObjectId) -> bool {
 /// (`ncbi_str::string_to_int8` with no flags: no spaces, and the string ends at a 0 byte;
 /// `NoThrow` gives 0 with `errno` set for an error, which is `e_Str`), without a `+` or leading
 /// zeros; a 0 only as the whole string.
-fn object_id_number(tag: &ObjectId) -> Option<i64> {
+pub(crate) fn object_id_number(tag: &ObjectId) -> Option<i64> {
     match tag {
         ObjectId::Id(id) => Some(i64::from(*id)),
-        ObjectId::Str(text) => {
-            // `StringToInt8` with no flags fails at a first byte other than a digit or a sign
-            // (no spaces): such a text is `e_Str` without the conversion and its exception.
-            if !text
-                .first()
-                .is_some_and(|&c| c.is_ascii_digit() || c == b'+' || c == b'-')
-            {
-                return None;
+        ObjectId::Str(text) => str_number(text),
+    }
+}
+
+/// The integer that `GetIdType` reads of the `str` Object-id `text` (`object_id_number`).
+fn str_number(text: &[u8]) -> Option<i64> {
+    // `StringToInt8` with no flags fails at a first byte other than a digit or a sign (no
+    // spaces): such a text is `e_Str` without the conversion and its exception.
+    if !text
+        .first()
+        .is_some_and(|&c| c.is_ascii_digit() || c == b'+' || c == b'-')
+    {
+        return None;
+    }
+    match crate::ncbi_str::string_to_int8(text, 0).ok()? {
+        0 => (text.len() == 1).then_some(0),
+        value if value > 0 => (!matches!(text[0], b'0' | b'+')).then_some(value),
+        value => (text[1] != b'0').then_some(value),
+    }
+}
+
+trait OrderedKeySink {
+    fn push_byte(&mut self, byte: u8);
+    fn push_slice(&mut self, bytes: &[u8]);
+    fn push_lower(&mut self, bytes: &[u8]);
+}
+
+impl OrderedKeySink for usize {
+    #[inline]
+    fn push_byte(&mut self, _byte: u8) {
+        *self += 1;
+    }
+
+    #[inline]
+    fn push_slice(&mut self, bytes: &[u8]) {
+        *self += bytes.len();
+    }
+
+    #[inline]
+    fn push_lower(&mut self, bytes: &[u8]) {
+        *self += bytes.len();
+    }
+}
+
+impl OrderedKeySink for Vec<u8> {
+    #[inline]
+    fn push_byte(&mut self, byte: u8) {
+        self.push(byte);
+    }
+
+    #[inline]
+    fn push_slice(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+
+    #[inline]
+    fn push_lower(&mut self, bytes: &[u8]) {
+        self.extend(bytes.iter().map(u8::to_ascii_lowercase));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-224
+// NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:145-161
+// NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:176-183
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Patent_seq_id.cpp:60-67
+// NCBI reference (598d8ae6): c++/src/objects/biblio/Id_pat.cpp:55-79
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:70-91
+fn write_ordered_key<S: OrderedKeySink>(id: &ParsedSeqId, key: &mut S) {
+    fn text<S: OrderedKeySink>(key: &mut S, bytes: &[u8], nocase: bool) {
+        key.push_slice(&(bytes.len() as u64).to_le_bytes());
+        if nocase {
+            key.push_lower(bytes);
+        } else {
+            key.push_slice(bytes);
+        }
+    }
+    fn set_text<S: OrderedKeySink>(key: &mut S, bytes: Option<&Vec<u8>>) {
+        match bytes {
+            Some(bytes) => {
+                key.push_byte(1);
+                text(key, bytes, true);
             }
-            match crate::ncbi_str::string_to_int8(text, 0).ok()? {
-                0 => (text.len() == 1).then_some(0),
-                value if value > 0 => (!matches!(text[0], b'0' | b'+')).then_some(value),
-                value => (text[1] != b'0').then_some(value),
+            None => key.push_byte(0),
+        }
+    }
+    fn tag<S: OrderedKeySink>(key: &mut S, tag: &ObjectId) {
+        match (object_id_number(tag), tag) {
+            (Some(value), _) => {
+                key.push_byte(0);
+                key.push_slice(&value.to_le_bytes());
+            }
+            (None, ObjectId::Str(string)) => {
+                key.push_byte(1);
+                text(key, string, true);
+            }
+            // `object_id_number` reads every `id` as its integer.
+            (None, ObjectId::Id(value)) => {
+                key.push_byte(0);
+                key.push_slice(&i64::from(*value).to_le_bytes());
+            }
+        }
+    }
+    key.push_byte(id.alternative());
+    match id {
+        ParsedSeqId::Local(local) => tag(key, local),
+        ParsedSeqId::Gibbsq(value) | ParsedSeqId::Gibbmt(value) => {
+            key.push_slice(&value.to_le_bytes())
+        }
+        ParsedSeqId::Giim(giim) => key.push_slice(&giim.id.to_le_bytes()),
+        ParsedSeqId::Gi(gi) => key.push_slice(&gi.to_le_bytes()),
+        ParsedSeqId::General(dbtag) => {
+            text(key, &dbtag.db, true);
+            tag(key, &dbtag.tag);
+        }
+        ParsedSeqId::Patent(patent) => {
+            key.push_slice(&patent.seqid.to_le_bytes());
+            text(key, &patent.cit.country, true);
+            match &patent.cit.id {
+                PatentNumber::Number(number) => {
+                    key.push_byte(0);
+                    text(key, number, true);
+                }
+                PatentNumber::AppNumber(number) => {
+                    key.push_byte(1);
+                    text(key, number, true);
+                }
+            }
+        }
+        ParsedSeqId::Pdb(pdb) => {
+            text(key, &pdb.mol, true);
+            // `s_GetEffectiveChain_id`: the chain id, else the chain as one letter, else nothing.
+            let chain = pdb.chain.map(|chain| [chain as u8]);
+            let effective: &[u8] = match (&pdb.chain_id, &chain) {
+                (Some(chain_id), _) => chain_id,
+                (None, Some(chain)) => chain,
+                (None, None) => &[],
+            };
+            text(key, effective, false);
+        }
+        _ => {
+            if let Some(textseq) = id.textseq() {
+                set_text(key, textseq.accession.as_ref());
+                match textseq.version {
+                    Some(version) => {
+                        key.push_byte(1);
+                        key.push_slice(&version.to_le_bytes());
+                    }
+                    None => key.push_byte(0),
+                }
+                if textseq.accession.is_none() || textseq.version.is_none() {
+                    set_text(key, textseq.name.as_ref());
+                }
             }
         }
     }
@@ -812,93 +1048,11 @@ fn object_id_number(tag: &ObjectId) -> Option<i64> {
 /// its sequence number, country and number (`CId_pat::Match`; the document type is not read); a
 /// `pdb` id its molecule and its chain id, or the chain's letter (case kept); a `giim` id its id.
 pub(crate) fn ordered_key(id: &ParsedSeqId) -> Vec<u8> {
-    fn text(key: &mut Vec<u8>, bytes: &[u8], nocase: bool) {
-        key.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-        key.extend(
-            bytes
-                .iter()
-                .map(|&b| if nocase { b.to_ascii_lowercase() } else { b }),
-        );
-    }
-    fn set_text(key: &mut Vec<u8>, bytes: Option<&Vec<u8>>) {
-        match bytes {
-            Some(bytes) => {
-                key.push(1);
-                text(key, bytes, true);
-            }
-            None => key.push(0),
-        }
-    }
-    fn tag(key: &mut Vec<u8>, tag: &ObjectId) {
-        match (object_id_number(tag), tag) {
-            (Some(value), _) => {
-                key.push(0);
-                key.extend_from_slice(&value.to_le_bytes());
-            }
-            (None, ObjectId::Str(string)) => {
-                key.push(1);
-                text(key, string, true);
-            }
-            // `object_id_number` reads every `id` as its integer.
-            (None, ObjectId::Id(value)) => {
-                key.push(0);
-                key.extend_from_slice(&i64::from(*value).to_le_bytes());
-            }
-        }
-    }
-    let mut key = vec![id.alternative()];
-    match id {
-        ParsedSeqId::Local(local) => tag(&mut key, local),
-        ParsedSeqId::Gibbsq(value) | ParsedSeqId::Gibbmt(value) => {
-            key.extend_from_slice(&value.to_le_bytes())
-        }
-        ParsedSeqId::Giim(giim) => key.extend_from_slice(&giim.id.to_le_bytes()),
-        ParsedSeqId::Gi(gi) => key.extend_from_slice(&gi.to_le_bytes()),
-        ParsedSeqId::General(dbtag) => {
-            text(&mut key, &dbtag.db, true);
-            tag(&mut key, &dbtag.tag);
-        }
-        ParsedSeqId::Patent(patent) => {
-            key.extend_from_slice(&patent.seqid.to_le_bytes());
-            text(&mut key, &patent.cit.country, true);
-            match &patent.cit.id {
-                PatentNumber::Number(number) => {
-                    key.push(0);
-                    text(&mut key, number, true);
-                }
-                PatentNumber::AppNumber(number) => {
-                    key.push(1);
-                    text(&mut key, number, true);
-                }
-            }
-        }
-        ParsedSeqId::Pdb(pdb) => {
-            text(&mut key, &pdb.mol, true);
-            // `s_GetEffectiveChain_id`: the chain id, else the chain as one letter, else nothing.
-            let chain = pdb.chain.map(|chain| [chain as u8]);
-            let effective: &[u8] = match (&pdb.chain_id, &chain) {
-                (Some(chain_id), _) => chain_id,
-                (None, Some(chain)) => chain,
-                (None, None) => &[],
-            };
-            text(&mut key, effective, false);
-        }
-        _ => {
-            if let Some(textseq) = id.textseq() {
-                set_text(&mut key, textseq.accession.as_ref());
-                match textseq.version {
-                    Some(version) => {
-                        key.push(1);
-                        key.extend_from_slice(&version.to_le_bytes());
-                    }
-                    None => key.push(0),
-                }
-                if textseq.accession.is_none() || textseq.version.is_none() {
-                    set_text(&mut key, textseq.name.as_ref());
-                }
-            }
-        }
-    }
+    let mut len = 0usize;
+    write_ordered_key(id, &mut len);
+    let mut key = Vec::with_capacity(len);
+    write_ordered_key(id, &mut key);
+    debug_assert_eq!(key.len(), len);
     key
 }
 
@@ -994,7 +1148,7 @@ fn sortable_parts(tag: &Dbtag) -> impl Iterator<Item = SortablePart<'_>> {
 }
 
 /// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216).
-fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+pub(crate) fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     a.iter()
         .map(u8::to_ascii_lowercase)
         .cmp(b.iter().map(u8::to_ascii_lowercase))

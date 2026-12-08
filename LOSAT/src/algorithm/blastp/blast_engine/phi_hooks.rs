@@ -31,7 +31,7 @@ use crate::algorithm::blastp::hsp::{
     edit_script_ends, update_best_evalue, BlastpHitList, BlastpHsp, BlastpHspList,
     PhiOccurrenceIndex,
 };
-use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimOrdinal, XPrelimHsp};
+use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimTag, XPrelimHsp};
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::phi_search::engine::{
     self, PhiHsp, PhiLink, PhiSearch, PhiSetup, PhiSetupError,
@@ -79,7 +79,7 @@ pub(super) fn phi_lookup(
     for context in &mut contexts {
         context.is_valid = true;
     }
-    let table = build_pssm_lookup_in(&QueryPssm { rows: Vec::new() }, 3, 0, &[]);
+    let table = build_pssm_lookup_in(&QueryPssm::new(Vec::new()), 3, 0, &[]);
     (BlastpRuntimeLookup::Aa(table), contexts)
 }
 
@@ -223,16 +223,33 @@ impl PhiCall {
         }
     }
 
+    /// The query whose messages each result of the batch carries (`BlastBuildSearchResultSet`
+    /// gives result `i` the messages of the search's query `i`): the batch's query `i`, `None`
+    /// for a result past the batch's last query (an occurrence after the first of a batch of one
+    /// query carries none, NCBI BLAST+ 2.17.0 `PS/ps8b/fix1/ncbi/o2.5`).
+    pub(super) fn message_queries(&self, batch: &PhiBatch) -> Vec<Option<usize>> {
+        (0..self.result_queries(batch).len())
+            .map(|result| Some(batch.queries.start + result).filter(|q| batch.queries.contains(q)))
+            .collect()
+    }
+
+    /// The count of the call's results: each batch's (`result_queries`), one `Iteration` each in
+    /// BLAST XML.
+    pub(super) fn results(&self) -> usize {
+        self.batches
+            .iter()
+            .map(|batch| self.result_queries(batch).len())
+            .sum()
+    }
+
     /// The messages that the batch's report writes before it (`PrintPhiResult` writes each
-    /// result's warnings): result `i` carries the messages of the batch's query `i`, written as
+    /// result's warnings): those of the query of each result (`message_queries`), written as
     /// `per_query` holds them (`query_warnings::phi_result_warning`).
     pub(super) fn result_warnings(&self, batch: &PhiBatch, per_query: &[Vec<u8>]) -> Vec<u8> {
-        let results = self.result_queries(batch).len();
-        per_query[batch.queries.clone()]
-            .iter()
-            .take(results)
+        self.message_queries(batch)
+            .into_iter()
             .flatten()
-            .copied()
+            .flat_map(|q_idx| per_query[q_idx].iter().copied())
             .collect()
     }
 
@@ -263,15 +280,90 @@ impl PhiCall {
             .collect();
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632 (cited at
+    // `split_occurrences`)
+    /// The rows of the call's hit list that the library's records read (`ReportOutputs::hits`,
+    /// item PS8b): each batch's occurrences' lists one after the other, as the reports write them
+    /// (`report::phi_round`), and the occurrence of each row for the records
+    /// (`FormatObserver::phi_occurrences`).
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::type_complexity)]
+    pub(super) fn library_rows(
+        &self,
+        rows_of_lists: &dyn Fn(
+            &[Option<BlastpHitList>],
+            usize,
+        ) -> Result<Vec<crate::report::PairwiseHit>>,
+        observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
+    ) -> Result<Vec<crate::report::PairwiseHit>> {
+        let (mut rows, mut occurrences) = (Vec::new(), Vec::new());
+        for batch in self
+            .batches
+            .iter()
+            .filter(|batch| self.search_of(batch).is_some())
+        {
+            for (occurrence, list) in self.occurrence_lists(batch.searched).iter().enumerate() {
+                if list.is_none() {
+                    continue;
+                }
+                let part = rows_of_lists(std::slice::from_ref(list), batch.searched)?;
+                debug_assert_eq!(part.len(), list_hsps(list), "one row per HSP (`first_hsp`)");
+                let number = u32::try_from(occurrence + 1).unwrap_or(u32::MAX);
+                occurrences.extend(std::iter::repeat_n(number, part.len()));
+                rows.extend(part);
+            }
+        }
+        if let Some(observer) = observer {
+            observer.phi_occurrences(occurrences);
+        }
+        Ok(rows)
+    }
+
+    /// The pattern occurrences of query `q_idx` (0 for a query that is not searched).
+    pub(super) fn occurrences(&self, q_idx: usize) -> usize {
+        self.searches
+            .get(q_idx)
+            .and_then(Option::as_ref)
+            .map_or(0, |search| search.occurrences.len())
+    }
+
     /// The per-occurrence final hit lists of query `q_idx` (`split_occurrences`).
     pub(super) fn occurrence_lists(&self, q_idx: usize) -> &[Option<BlastpHitList>] {
         self.occurrence_lists.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
-    /// Mutable per-occurrence final hit lists of every query, for shifting into record coordinates
-    /// after `split_occurrences` and `remap_subject_past_end`.
-    pub(super) fn occurrence_lists_mut(&mut self) -> &mut [Vec<Option<BlastpHitList>>] {
-        &mut self.occurrence_lists
+    /// The index in the call's hit list that the library reads (`library_rows`) of the first HSP
+    /// of occurrence `occurrence` (0-based) of the batch `batch`: the HSPs of the searched batches
+    /// before it, then of its occurrences before. The reports of a batch or of an occurrence
+    /// number their HSPs from there (`FormatProbe::from_hsp`).
+    pub(super) fn first_hsp(
+        &self,
+        batch: &PhiBatch,
+        occurrence: usize,
+    ) -> crate::api::local_blast::HspIndex {
+        let mut first = 0;
+        for earlier in &self.batches {
+            if self.search_of(earlier).is_none() {
+                continue;
+            }
+            let lists = self.occurrence_lists(earlier.searched);
+            if std::ptr::eq(earlier, batch) {
+                return first + lists.iter().take(occurrence).map(list_hsps).sum::<usize>();
+            }
+            first += lists.iter().map(list_hsps).sum::<usize>();
+        }
+        first
+    }
+
+    /// Every query's occurrence lists, and the letters of the queries that a report shows with its
+    /// batch's first query (`shown_gaps`, which `ShownQueries::of_shown` reads): the shift into the
+    /// records' coordinates and the holders' recount (`report_prep::HeldLetters::recounted`), after
+    /// `split_occurrences` and `remap_subject_past_end`.
+    pub(super) fn occurrences_mut(
+        &mut self,
+    ) -> (&mut [Vec<Option<BlastpHitList>>], &[Option<Box<[u8]>>]) {
+        (&mut self.occurrence_lists[..], &self.shown_gaps[..])
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
@@ -295,15 +387,7 @@ impl PhiCall {
         shown_subjects: super::ShownSubjects<'_>,
         encoded_subjects: &[EncodedProtein],
     ) {
-        let bioseq = args
-            .psi_search
-            .as_deref()
-            .and_then(|psi| psi.bioseq_letters.as_deref());
-        let queries = super::ShownQueries {
-            records: query_records,
-            bioseq,
-            phi_shown: &self.shown_gaps[..],
-        };
+        let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
         let matrix = args.scoring.matrix;
         for occ_lists in &mut self.occurrence_lists {
             for hit_list in occ_lists.iter_mut().flatten() {
@@ -327,6 +411,17 @@ impl PhiCall {
     }
 }
 
+/// The HSPs of an occurrence's hit list, one row each in the reports and in the call's hit list.
+fn list_hsps(list: &Option<BlastpHitList>) -> usize {
+    list.as_ref().map_or(0, |list| {
+        list.hsplist_array
+            .iter()
+            .take(list.hsplist_count)
+            .map(|hsp_list| hsp_list.hsps.len())
+            .sum()
+    })
+}
+
 /// How the call's PHI-BLAST setup ends.
 pub(super) enum PhiStart {
     /// Every query is set up.
@@ -337,29 +432,13 @@ pub(super) enum PhiStart {
     EngineError { query: usize, text: String },
 }
 
-/// What LOSAT's limits of PHI-BLAST read besides the options (`phi_limits`): the call's formats.
-pub(super) struct PhiLimits<'a> {
-    formats: &'a [super::BlastpReport],
-}
-
-impl<'a> PhiLimits<'a> {
-    /// The limits' inputs: the call's formats.
-    pub(super) fn new(formats: &'a [super::BlastpReport]) -> Self {
-        Self { formats }
-    }
-}
-
 /// psiblast `-phi_pattern`: the run's PHI-BLAST call (`phi_start` with the table's Karlin block,
 /// `phi_karlin`), `None` without a pattern; NCBI's engine error of a query's setup is
-/// `setup_error(query, text)` (`phi_setup_error` of `run_call`). LOSAT's limits (`phi_limits`)
-/// come after NCBI's errors of the first batch's setup (the pattern's, its query's occurrences)
-/// and after the table's lookup, where NCBI would search what LOSAT does not: before an error of a
-/// later batch, whose batches before NCBI searches and reports.
+/// `setup_error(query, text)` (`phi_setup_error` of `run_call`).
 pub(super) fn phi_call(
     args: &ResolvedBlastpArgs,
     query_frames: &[Vec<QueryFrame>],
     query_batches: &[seq_range::RangedBatch],
-    limits: PhiLimits<'_>,
     db_length: i64,
     db_num_seqs: i64,
     setup_error: impl FnOnce(usize, &str) -> anyhow::Error,
@@ -368,65 +447,12 @@ pub(super) fn phi_call(
         return Ok(None);
     }
     let karlin = phi_karlin(args);
-    let searched = karlin.is_ok();
     let batches = phi_batches(query_batches, query_frames);
     let start = phi_start(args, query_frames, batches, karlin, db_length, db_num_seqs)?;
-    let first_batch_fails = match &start {
-        PhiStart::EngineError { query, .. } => query_batches
-            .iter()
-            .find(|batch| !batch.searched.is_empty())
-            .is_none_or(|first| first.searched.contains(query)),
-        PhiStart::Search(_) => false,
-    };
-    if !first_batch_fails {
-        if let Some(refusal) = phi_limits(args, &limits, searched) {
-            return Err(refusal);
-        }
-    }
     match start {
         PhiStart::Search(call) => Ok(Some(call)),
         PhiStart::EngineError { query, text } => Err(setup_error(query, &text)),
     }
-}
-
-/// LOSAT's limits of PHI-BLAST (item PS8a; their order after NCBI's errors is `phi_call`'s):
-/// outfmt 5 and 11 of the round (a later item, PS8b) and `-html` (NCBI's HTML PHI report is not
-/// ported yet), whatever is searched. Then only where the
-/// round is searched (`searched`: NCBI's table has a Karlin block for the matrix and gap costs;
-/// without it round 1 is the run's last whatever `-num_iterations` says, probe `k.pam.it3.0`):
-/// the rounds after it (PS8b). Outfmt 8, 9 and 12 are no exception: NCBI's engine error of their
-/// Seq-annot comes only where an alignment is found (`report_write::write_phi_report`;
-/// `-sum_stats true` with outfmt 8 ends with exit status 0 and no output where nothing survives
-/// the linking, probe `PS/tmp/fix8a/ncbi5/k.ss.8`).
-fn phi_limits(
-    args: &ResolvedBlastpArgs,
-    limits: &PhiLimits<'_>,
-    searched: bool,
-) -> Option<anyhow::Error> {
-    let program = args.app.name();
-    use super::BlastpReport;
-    if let Some(number) = limits.formats.iter().find_map(|format| match format {
-        BlastpReport::Xml => Some(5),
-        BlastpReport::Archive => Some(11),
-        _ => None,
-    }) {
-        return Some(anyhow::anyhow!(
-            "-phi_pattern with output format {number} is not supported by LOSAT's {program} yet"
-        ));
-    }
-    if args.html.is_some() {
-        return Some(anyhow::anyhow!(
-            "-phi_pattern with -html is not supported by LOSAT's {program} yet"
-        ));
-    }
-    if !searched {
-        return None;
-    }
-    let rounds = args.psi_rounds.as_deref()?;
-    Some(anyhow::anyhow!(
-        "-phi_pattern with -num_iterations {} is not supported by LOSAT's {program} yet",
-        rounds.num_iterations
-    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:507-532
@@ -434,8 +460,9 @@ fn phi_limits(
 /// (`report::archive::OptionsHandle::set_search_sets`): after each batch it resets the
 /// composition-based statistics to their value before the batches, which PHI-BLAST's options never
 /// set (psiblast's arguments do not set them for `phiblastp`), so the reset appends
-/// `CompositionBasedStats 0` after the batch's `EffectiveSearchSpace`: the requests of the batches
-/// after the first hold both (NCBI BLAST+ 2.17.0 `st.multi`).
+/// `CompositionBasedStats 0` after the batch's `EffectiveSearchSpace`: the search strategy's
+/// requests of the batches after the first hold both (NCBI BLAST+ 2.17.0 `st.multi`); the archives
+/// of the later rounds, written within the batch, the space alone (`OptionsHandle::pass_search`).
 #[cold]
 #[inline(never)]
 pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -> Result<()> {
@@ -593,9 +620,9 @@ fn phi_link(args: &ResolvedBlastpArgs, search: &PhiSearch, first_length: usize) 
 /// subject's count of pattern hits (NCBI's `lookup_hits`): a subject of at most `MAX_DBSEQ_LEN`
 /// letters searched whole (`PhiSearch::prelim`), a longer one in NCBI's overlapping parts
 /// (`long_subject_prelim`); then psiblast's `-sum_stats true` (`PhiSearch::link_preliminary`).
-/// The one producer of a subject's preliminary list: the traceback calls it again for the
-/// subjects of the kept lists and selects the kept HSPs by their position in it
-/// (`PhiPrelimOrdinal`, `select_kept_prelim`).
+/// The one producer of a subject's preliminary list; each HSP the hit lists keep carries what the
+/// traceback reads of it besides its extent and score (`PhiPrelimTag`), so the traceback aligns
+/// the kept HSPs without searching the subject again.
 fn subject_prelim(
     search: &PhiSearch,
     subject: &[u8],
@@ -633,7 +660,7 @@ fn long_subject_prelim(
     use crate::core::subject_split::{HardSplitState, DBSEQ_CHUNK_OVERLAP};
     let mut split = HardSplitState::default();
     split.start(length, vec![(0, length as i32)], false);
-    // Every part's HSPs, by the ordinal that their preliminary view carries through the merge.
+    // Every part's HSPs, by the index that their preliminary view carries through the merge.
     let mut found: Vec<PhiHsp> = Vec::new();
     let mut combined: Vec<BlastpPreliminaryHsp> = Vec::new();
     let mut incoming: Vec<BlastpPreliminaryHsp> = Vec::new();
@@ -650,11 +677,10 @@ fn long_subject_prelim(
             hsp.subject_start += offset;
             hsp.subject_end += offset;
             hsp.s_pattern_offset += offset;
-            incoming.push(
-                preliminary_of(&hsp, 0, 0, 0)
-                    .with_phi_ordinal(PhiPrelimOrdinal::new(found.len()))
-                    .hsp,
-            );
+            incoming.push(with_part_index(
+                preliminary_of(&hsp, 0, 0, 0).hsp,
+                found.len(),
+            ));
             found.push(hsp);
         }
         super::prelim_kernel::merge_prelim_subject_chunks(
@@ -668,27 +694,61 @@ fn long_subject_prelim(
     let hsps = combined
         .iter()
         .map(|merged| {
-            let ordinal =
-                PhiPrelimOrdinal::of(merged).expect("every PHI part HSP carries its ordinal");
-            let own = &found[ordinal.index()];
-            PhiHsp {
-                occurrence: own.occurrence,
-                s_pattern_length: own.s_pattern_length,
-                q_pattern_offset: merged.gapped_query_start,
-                s_pattern_offset: merged.gapped_subject_start,
-                query_start: merged.query_start,
-                query_end: merged.query_end,
-                subject_start: merged.subject_start,
-                subject_end: merged.subject_end,
-                score: merged.raw_score,
-                evalue: 0.0,
-                bit_score: 0.0,
-                num: 1,
-                edit_script: Vec::new(),
-            }
+            let own = &found[part_index(merged)];
+            phi_hsp_of(merged, 0.0, phi_tag_of(own))
         })
         .collect();
     Ok((hsps, hits))
+}
+
+/// The part HSP `hsp` with its index `index` in `long_subject_prelim`'s list of every part's HSPs,
+/// carried through the merge of the parts in `query_frame` as `index + 1`: the merge
+/// (`merge_prelim_subject_chunks`) compares `query_context` and `subject_frame`, never
+/// `query_frame`, and keeps the first HSP's `query_frame` when it merges two.
+fn with_part_index(mut hsp: BlastpPreliminaryHsp, index: usize) -> BlastpPreliminaryHsp {
+    hsp.query_frame = index
+        .checked_add(1)
+        .and_then(|value| i32::try_from(value).ok())
+        .expect("a PHI part HSP index in Int4 range");
+    hsp
+}
+
+/// The index that `with_part_index` gave the merged part HSP `hsp`.
+fn part_index(hsp: &BlastpPreliminaryHsp) -> usize {
+    usize::try_from(hsp.query_frame)
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        .expect("every PHI part HSP carries its index")
+}
+
+/// The PHI-BLAST values of `hsp` that its preliminary view carries to the traceback.
+fn phi_tag_of(hsp: &PhiHsp) -> PhiPrelimTag {
+    PhiPrelimTag {
+        occurrence: hsp.occurrence,
+        s_pattern_length: hsp.s_pattern_length,
+        num: hsp.num,
+    }
+}
+
+/// The `PhiHsp` that the preliminary HSP `hsp` with e-value `e_value` and PHI-BLAST values `tag`
+/// stands for (the inverse of `preliminary_of` with `XPrelimHsp::with_phi_tag`): its extent and
+/// score, its pattern starts (`gapped_query_start`, `gapped_subject_start`), no edit script.
+fn phi_hsp_of(hsp: &BlastpPreliminaryHsp, e_value: f64, tag: PhiPrelimTag) -> PhiHsp {
+    PhiHsp {
+        occurrence: tag.occurrence,
+        s_pattern_length: tag.s_pattern_length,
+        q_pattern_offset: hsp.gapped_query_start,
+        s_pattern_offset: hsp.gapped_subject_start,
+        query_start: hsp.query_start,
+        query_end: hsp.query_end,
+        subject_start: hsp.subject_start,
+        subject_end: hsp.subject_end,
+        score: hsp.raw_score,
+        evalue: e_value,
+        bit_score: 0.0,
+        num: tag.num,
+        edit_script: Vec::new(),
+    }
 }
 
 /// The preliminary HSP that the hit lists keep for a PHI HSP of query `q_idx` and subject
@@ -777,10 +837,9 @@ pub(super) fn phi_prelim(
                 query_index: q_idx as u32,
                 hsps: hsps
                     .iter()
-                    .enumerate()
-                    .map(|(index, hsp)| {
+                    .map(|hsp| {
                         preliminary_of(hsp, q_idx, s_idx, query_length)
-                            .with_phi_ordinal(PhiPrelimOrdinal::new(index))
+                            .with_phi_tag(phi_tag_of(hsp))
                     })
                     .collect(),
                 best_evalue: 0.0,
@@ -841,30 +900,9 @@ pub(super) fn phi_prelim(
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:780-794
-/// Keeps only the re-scanned `PhiHsp`s that survived in the preliminary hit list `kept`
-/// (after `-culling_limit` / `-best_hit_*` preliminary filtering), selecting each entry by its
-/// `PhiPrelimOrdinal` in `kept` order so variable-length pattern hits sharing a start offset and
-/// preliminary bounds stay unambiguous.
-fn select_kept_prelim(kept: &[XPrelimHsp], all: Vec<PhiHsp>) -> Vec<PhiHsp> {
-    let mut slots: Vec<Option<PhiHsp>> = all.into_iter().map(Some).collect();
-    kept.iter()
-        .map(|prelim| {
-            let index = prelim
-                .phi_ordinal()
-                .expect("every PHI preliminary HSP carries a PhiPrelimOrdinal")
-                .index();
-            slots
-                .get_mut(index)
-                .and_then(Option::take)
-                .expect("each PHI preliminary ordinal is in range and unique")
-        })
-        .collect()
-}
-
 /// The traceback of a PHI-BLAST search (`s_PHITracebackFromHSPList` of each kept list): the
-/// subject's preliminary HSPs that survived in `list.hsps` (re-found by `PhiSearch::prelim` and
-/// selected by `select_kept_prelim` via `PhiPrelimOrdinal`), each traced with the final X-drop,
+/// subject's preliminary HSPs that survived in `list.hsps`, in their order, as the preliminary
+/// stage left them (`phi_hsp_of` with their `PhiPrelimTag`), each traced with the final X-drop,
 /// its e-value from the count of pattern hits of every scanned subject (`num_patterns_db`, NCBI's
 /// `(Int4)` of its `Int8` sum), reaped by `-evalue`; the final HSPs with their counts
 /// (`pssm_search::traceback0::final_hsp`), into the final hit lists as blastp's traceback inserts
@@ -902,21 +940,24 @@ pub(super) fn phi_traceback(
                 traced.push((q_idx, None));
                 continue;
             }
+            // The subject's letters and the sentinel after them, read in place as the
+            // preliminary stage reads them (no copy).
             let read = subjects.read(list.oid)?;
+            let subject = subjects.residues_and_sentinel(list.oid, &read);
             let residues = read.residues();
-            let mut subject = Vec::with_capacity(residues.len() + 1);
-            subject.extend_from_slice(residues);
-            subject.push(0);
-            let (all_hsps, _) = subject_prelim(search, &subject, residues.len(), &mut scratch)
-                .map_err(|error| match error {
-                    PhiError::Refusal(message) | PhiError::Ncbi(message) => {
-                        anyhow::anyhow!("{message}")
-                    }
-                })?;
-            let hsps = select_kept_prelim(&list.hsps, all_hsps);
+            let hsps = list
+                .hsps
+                .iter()
+                .map(|prelim| {
+                    let tag = prelim
+                        .phi_tag()
+                        .expect("every PHI preliminary HSP carries its PhiPrelimTag");
+                    phi_hsp_of(&prelim.hsp, prelim.e_value, tag)
+                })
+                .collect();
             let kept = search
                 .traceback(
-                    &subject,
+                    subject,
                     residues.len(),
                     hsps,
                     num_patterns_db,
@@ -1348,6 +1389,25 @@ pub(super) fn request_searched(
             0
         },
     })
+}
+
+/// PHI-BLAST's round 1 of psiblast's rounds (item PS8b): the context 0 of its one query batch as
+/// the options handle keeps it after the search (`request_searched`), for the archives of the
+/// later rounds (`RoundOutcome::phi_handle`); a query is valid where its context is
+/// (`call_setup::call_lookup`'s rule).
+#[cold]
+#[inline(never)]
+pub(super) fn round_handle(
+    phi: &PhiCall,
+    contexts: &[QueryContext],
+) -> Option<crate::report::archive::SearchedContext0> {
+    let mut query_valid = vec![true; phi.searches.len()];
+    for context in contexts {
+        if !context.is_valid {
+            query_valid[context.q_idx as usize] = false;
+        }
+    }
+    request_searched(phi, contexts, &query_valid, 0)
 }
 
 /// The footers of PHI-BLAST's outfmt 0 report: each searched query's ungapped and gapped Karlin

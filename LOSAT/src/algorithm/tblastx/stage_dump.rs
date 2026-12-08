@@ -5,7 +5,7 @@
 //! variable is unset.
 
 use super::chaining::UngappedHit;
-use crate::common::{score_compare_hsps, Hit};
+use crate::common::{evalue_comp, score_compare_hsps, Hit};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs::{create_dir_all, metadata, OpenOptions};
@@ -80,7 +80,7 @@ pub(crate) fn dump_ungapped_hits(stage: &str, hits: &[UngappedHit]) {
 
     let _guard = dump.lock.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(err) = create_dir_all(&dump.dir) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TBLASTX_STAGE_DUMP] failed to create {}: {}",
             dump.dir.display(),
             err
@@ -92,7 +92,7 @@ pub(crate) fn dump_ungapped_hits(stage: &str, hits: &[UngappedHit]) {
     let mut file = match OpenOptions::new().create(true).append(true).open(&path) {
         Ok(file) => file,
         Err(err) => {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TBLASTX_STAGE_DUMP] failed to open {}: {}",
                 path.display(),
                 err
@@ -102,7 +102,7 @@ pub(crate) fn dump_ungapped_hits(stage: &str, hits: &[UngappedHit]) {
     };
 
     if let Err(err) = write_header_if_needed(&mut file, &path) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TBLASTX_STAGE_DUMP] failed to write header {}: {}",
             path.display(),
             err
@@ -141,7 +141,7 @@ pub(crate) fn dump_ungapped_hits(stage: &str, hits: &[UngappedHit]) {
             h.link_id,
             chain_next
         ) {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TBLASTX_STAGE_DUMP] failed to write row {}: {}",
                 path.display(),
                 err
@@ -157,20 +157,6 @@ struct FinalSubjectGroup {
     best_evalue: f64,
     best_score: i32,
     hits: Vec<(Hit, UngappedHit)>,
-}
-
-#[inline]
-fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
-    const EPSILON: f64 = 1.0e-180;
-    if evalue1 < EPSILON && evalue2 < EPSILON {
-        Ordering::Equal
-    } else if evalue1 < evalue2 {
-        Ordering::Less
-    } else if evalue1 > evalue2 {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1414-1434

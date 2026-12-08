@@ -1,7 +1,9 @@
 //! The searches of a byte string that LOSAT's ports share: the first byte that a test holds
-//! for ([`find_first`]), the first of one byte ([`find_byte`], C's `memchr`), the first of two
-//! bytes ([`find_two_bytes`]), the first occurrence of a byte string ([`find`], `string::find`)
-//! and the mask of one byte in a block of 16 ([`equal_bytes_16`], [`gather_high_bits`]).
+//! for ([`find_first`]), the first of one byte ([`find_byte`], C's `memchr`), the last of one
+//! byte ([`find_last_byte`], `memrchr`), the first of two bytes ([`find_two_bytes`]), the first
+//! occurrence of a byte string ([`find`], `string::find`), the count of one byte
+//! ([`count_byte`]) and the mask of one byte in a block of 16 ([`equal_bytes_16`],
+//! [`gather_high_bits`]).
 //! makeblastdb's FASTA reader, its titles and its header writer search every byte of every line,
 //! so the search tests the bytes a block or window at a time while keeping near matches
 //! proportional to their distance.
@@ -131,7 +133,8 @@ fn equal_bytes_8(bytes: &[u8; HALF], byte: u8) -> u64 {
     !(((x & LOW7) + LOW7) | x | LOW7)
 }
 
-/// The byte index (`0..8`) of the lowest set high bit in a non-zero mask from [`equal_bytes_8`].
+/// The byte index (`0..8`) of the lowest set high bit in a non-zero mask from [`equal_bytes_8`]: of
+/// the lowest byte that is not 0 in any non-zero word ([`leading_bytes`]).
 #[inline(always)]
 fn first_high_bit(mask: u64) -> usize {
     (mask.trailing_zeros() >> 3) as usize
@@ -228,6 +231,23 @@ pub(crate) fn find_byte(haystack: &[u8], byte: u8) -> Option<usize> {
     )
 }
 
+/// The index of the last `byte` of `haystack` (`memrchr`): the windows of [`WINDOW`] bytes from
+/// the end, each tested whole ([`holds_in`]), and the first one that holds it searched byte by
+/// byte. The ASN.1 text writer looks back over the line it writes for its last end of line, and
+/// a line of a deep nest is indented by two bytes a level (`asn_text`'s `flush_to`).
+pub(crate) fn find_last_byte(haystack: &[u8], byte: u8) -> Option<usize> {
+    let mut windows = haystack.rchunks_exact(WINDOW);
+    let mut end = haystack.len();
+    for window in &mut windows {
+        end -= WINDOW;
+        let window: &[u8; WINDOW] = window.try_into().unwrap();
+        if holds_in(window, |b| b == byte) {
+            return window.iter().rposition(|&b| b == byte).map(|i| end + i);
+        }
+    }
+    windows.remainder().iter().rposition(|&b| b == byte)
+}
+
 /// The index of the first byte of `haystack` that equals `first` or `second`.
 #[inline(always)]
 pub(crate) fn find_two_bytes(haystack: &[u8], first: u8, second: u8) -> Option<usize> {
@@ -257,6 +277,45 @@ pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         from = at + 1;
     }
     None
+}
+
+/// The number of bytes at the start of `haystack` that are `byte` (the spaces of an indentation
+/// that a model of NCBI's object stream buffer skips, `serial::out_buffer`): 8 bytes a step, a
+/// word whose XOR with `byte` in every byte is not 0 holding the first other byte at its lowest
+/// non-zero byte (the words are read little-endian on every target), the last bytes one by one. A
+/// byte-by-byte count costs 5 instructions a byte (callgrind of `blastn -outfmt 16`: the
+/// indentation was 45 % of the model's instructions).
+#[inline(always)]
+pub(crate) fn leading_bytes(haystack: &[u8], byte: u8) -> usize {
+    let spread = u64::from_ne_bytes([byte; HALF]);
+    let mut at = 0;
+    while let Some(word) = haystack.get(at..at + HALF) {
+        let differs = u64::from_le_bytes(word.try_into().expect("8 bytes")) ^ spread;
+        if differs != 0 {
+            return at + first_high_bit(differs);
+        }
+        at += HALF;
+    }
+    at + haystack[at..].iter().take_while(|&&b| b == byte).count()
+}
+
+/// The bytes of `haystack` that are `byte` (the ends of line of a text that an object stream
+/// counts for its line number). Each chunk of at most 255 bytes is counted in a byte, which no
+/// chunk can overflow, in a loop without an early exit that the compiler's loop vectorizer turns
+/// into vector compares and byte sums: the ends of line of a 20,102-byte archive cost 11.9k
+/// instructions (callgrind) against 95.5k for `filter(..).count()` (19 instructions per 4 bytes).
+#[inline]
+pub(crate) fn count_byte(haystack: &[u8], byte: u8) -> usize {
+    haystack
+        .chunks(usize::from(u8::MAX))
+        .map(|chunk| {
+            usize::from(
+                chunk
+                    .iter()
+                    .fold(0u8, |count, &b| count + u8::from(b == byte)),
+            )
+        })
+        .sum()
 }
 
 /// The bytes of `block` that are `byte`, as the high bits of the bytes of two words: bit

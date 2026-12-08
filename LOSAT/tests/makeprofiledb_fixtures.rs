@@ -556,9 +556,13 @@ fn makeprofiledb_refuses_binary_and_iupacna_high_byte_defects() {
              before) is not supported by LOSAT's MAKEPROFILEDB\n"
         )
     };
-    let null_post_802_5 = "Error: (802.5) CObjectOStream: error at byte 15: \
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let null_post_802_5 = losat::wording::losat_text(
+        "Error: (802.5) CObjectOStream: error at byte 15: \
         Blast-def-line-set.E.seqid.E: cannot write unassigned member NULL element while writing \
-        container \n";
+        container \n",
+    )
+    .into_owned();
     let qr12_v5_abort = format!(
         "{null_post_802_5}Error: an error (ERROR: byte 15: cannot write unassigned member NULL \
          element while writing container ) after which the database's writer stops with another \
@@ -980,6 +984,102 @@ fn makeprofiledb_delta_refuses_missing_tmpdir_after_pass2() {
         String::from_utf8_lossy(&pass2_out.stderr),
         "Error: ERROR: Scaling factors do not match\n"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Writes `old` to each file of `names` in `dir`.
+fn write_old(dir: &Path, names: &[&str]) {
+    for name in names {
+        fs::write(dir.join(name), b"old").unwrap();
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:334-375
+#[test]
+fn makeprofiledb_clean_up_removes_wcounts_and_obsr_only_for_delta() {
+    // `db.wcounts` and `db.obsr` exist, so `s_DeleteMakeprofileDb` removes them and skips the
+    // numbered ones: `db.00.*` and `db.01.*` reach the clean-up of a build that did not end.
+    // NCBI makeprofiledb 2.17.0 (2026-11-29): a `-dbtype rps` build that fails in its second
+    // volume (`in/nope.smp` is missing) keeps the four numbered files.
+    let numbered = ["db.00.wcounts", "db.00.obsr", "db.01.wcounts", "db.01.obsr"];
+    let dir = reset_fixture_dir("rps-clean-up-keeps-delta-files");
+    write_old(&dir, &["db.wcounts", "db.obsr"]);
+    write_old(&dir, &numbered);
+    let rps = run_makeprofiledb_in(
+        &dir,
+        None,
+        &[
+            "-dbtype",
+            "rps",
+            "-max_smp_vol",
+            "2",
+            "-in",
+            "in/l_missing.lst",
+            "-out",
+            "db",
+        ],
+    );
+    assert_eq!(rps.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&rps.stderr),
+        "Error: INPUT ERROR: in/nope.smp does not exists\n"
+    );
+    for name in numbered {
+        assert_eq!(fs::read(dir.join(name)).unwrap(), b"old", "{name}");
+    }
+    for name in [
+        "db.wcounts",
+        "db.obsr",
+        "db.00.rps",
+        "db.00.loo",
+        "db.00.aux",
+        "db.00.freq",
+    ] {
+        assert!(!dir.join(name).exists(), "unexpected {name}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+
+    // NCBI makeprofiledb 2.17.0 (2026-11-29): a `-dbtype delta` build whose `.wcounts` file cannot
+    // be created (a directory has its name) removes `.wcounts` and `.obsr` of its volume.
+    let dir = reset_fixture_dir("delta-clean-up-removes-delta-files");
+    write_old(
+        &dir,
+        &[
+            "db.wcounts",
+            "db.obsr",
+            "db.00.obsr",
+            "db.01.wcounts",
+            "db.01.obsr",
+        ],
+    );
+    fs::create_dir(dir.join("db.00.wcounts")).unwrap();
+    let delta = run_makeprofiledb_in(
+        &dir,
+        None,
+        &[
+            "-dbtype",
+            "delta",
+            "-blastdb_version",
+            "4",
+            "-max_smp_vol",
+            "2",
+            "-in",
+            "in/l_D01.lst",
+            "-out",
+            "db",
+        ],
+    );
+    assert_eq!(delta.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&delta.stderr),
+        "Error: ERROR: Failed to open output .wcounts file\n"
+    );
+    for name in ["db.00.wcounts", "db.00.obsr"] {
+        assert!(!dir.join(name).exists(), "unexpected {name}");
+    }
+    for name in ["db.01.wcounts", "db.01.obsr"] {
+        assert_eq!(fs::read(dir.join(name)).unwrap(), b"old", "{name}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

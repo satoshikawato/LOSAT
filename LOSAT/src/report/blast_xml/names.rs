@@ -121,7 +121,8 @@ pub fn xml_subject_names(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:156-169
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
 /// (`GetErrorStrings` is the id and `: ` alone when the query has messages, all warnings in
-/// LOSAT.)
+/// LOSAT.) The one producer of the message of BLAST XML, XML2 and JSON (outfmt 5, 13, 14, 15 and
+/// 16); its warnings are in LOSAT's words (`wording::internal_names_bytes`).
 pub fn xml_message(query_id: &[u8], warnings: &[String], has_hits: bool) -> Option<Vec<u8>> {
     let mut message: Vec<u8> = Vec::new();
     if !warnings.is_empty() {
@@ -133,7 +134,9 @@ pub fn xml_message(query_id: &[u8], warnings: &[String], has_hits: bool) -> Opti
         message.extend_from_slice(query_id);
         message.extend_from_slice(b": ");
         for warning in crate::report::query_warnings::sorted_query_messages(warnings) {
-            message.extend_from_slice(warning.as_bytes());
+            // In LOSAT's words, as the stderr post of the same warning (the id stays as the
+            // input has it).
+            message.extend_from_slice(&crate::wording::internal_names_bytes(warning.as_bytes()));
             message.push(b' ');
         }
     }
@@ -170,13 +173,16 @@ impl QueryText {
 
 /// The `QueryText` of one query (`program` names the program in a refusal): its record's
 /// `local_id`, `warning_id` (`FastaRecord::warning_id`: `Query_N` without `-parse_deflines`) and
-/// FASTA `title`, the query's warning messages and whether it has Seq-aligns.
+/// FASTA `title`, the query's warning messages and whether it has Seq-aligns. The title is
+/// generated from `believed` (the ids of the Bioseq that NCBI's scope finds); the catch names the
+/// query by the id of its Seq-loc (`seq_loc`, `FastaRecord::seq_loc_believed`).
 #[allow(clippy::too_many_arguments)]
 pub fn query_text(
     program: &str,
     local_id: &[u8],
     warning_id: &[u8],
     believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+    seq_loc: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     title: &[u8],
     protein: bool,
     warnings: &[String],
@@ -197,7 +203,7 @@ pub fn query_text(
         None => QueryText {
             title: Vec::new(),
             message,
-            id: Some(fasta_id(local_id, believed)),
+            id: Some(fasta_id(local_id, seq_loc)),
         },
     })
 }
@@ -211,6 +217,28 @@ fn own_message(
 ) -> Option<Vec<u8>> {
     let message_id = crate::report::query_warnings::warning_query_id(warning_id, title);
     xml_message(&message_id, warnings, has_hits)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-595
+/// The `QueryText` of a query that NCBI's formatter has dropped from its scope when it makes the
+/// query's XML2 or JSON report (`blast_xml2::Xml2Run::query_dropped`): the handle of its Seq-loc's
+/// id is not found, so the catch names it by that id (`fasta_id`, the record's `local_id` or the
+/// best of the ids that `-parse_deflines` read of its own record,
+/// `FastaRecord::seq_loc_believed`) with no title; its message is its result's
+/// (`own_message`). NCBI generates no title of the record, so none is refused (`Refusal`).
+pub fn dropped_query_text(
+    record: &crate::blastinput::fasta_reader::FastaRecord,
+    warnings: &[String],
+    has_hits: bool,
+) -> QueryText {
+    QueryText {
+        title: Vec::new(),
+        message: own_message(record.warning_id(), &record.title, warnings, has_hits),
+        id: Some(fasta_id(
+            record.local_id.as_bytes(),
+            record.seq_loc_believed(),
+        )),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-719
@@ -243,6 +271,7 @@ pub fn iteration_cut_before_hits(
     local_id: &[u8],
     warning_id: &[u8],
     believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+    seq_loc: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     title: &[u8],
     protein: bool,
 ) -> bool {
@@ -252,13 +281,15 @@ pub fn iteration_cut_before_hits(
         local_id,
         warning_id,
         believed,
+        seq_loc,
         title,
         protein,
         &[],
         true,
     )
     .is_ok_and(|text| {
-        us_ascii_stream_throws(text.query_id(local_id)) || us_ascii_stream_throws(&text.title)
+        let shown_id = crate::blastinput::fasta_reader::query_id_of(local_id, believed);
+        us_ascii_stream_throws(text.query_id(&shown_id)) || us_ascii_stream_throws(&text.title)
     })
 }
 
@@ -292,40 +323,98 @@ pub fn query_texts_with_warning_title(
     has_hits: impl Fn(usize) -> bool,
     labelled: impl Fn(usize) -> bool,
 ) -> anyhow::Result<Vec<QueryText>> {
-    records
-        .iter()
-        .enumerate()
-        .map(|(q_idx, record)| {
-            let msg_title = warning_title.unwrap_or(&record.title);
-            if labelled(q_idx) {
-                return Ok(labelled_query_text(
-                    record.warning_id(),
-                    msg_title,
-                    &warnings[q_idx],
-                    has_hits(q_idx),
-                ));
-            }
-            let mut text = query_text(
-                program,
-                record.local_id.as_bytes(),
+    let texts = RecordTexts {
+        program,
+        records,
+        protein,
+        warnings,
+        warning_title,
+        has_hits,
+        labelled,
+    };
+    (0..records.len()).map(|q_idx| texts.of(q_idx)).collect()
+}
+
+/// The `QueryText` of query `q_idx` of `records` alone ([`query_texts`]): for a document that
+/// makes each report's texts where it makes the report (BLASTN's XML2 and JSON reports,
+/// `blast_xml::write_blastn_xml`). No NCBI counterpart: NCBI makes each report's texts from its
+/// own query, which this gives one query at a time.
+pub fn query_text_at(
+    program: &str,
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    protein: bool,
+    warnings: &[Vec<String>],
+    q_idx: usize,
+    has_hits: impl Fn(usize) -> bool,
+    labelled: impl Fn(usize) -> bool,
+) -> anyhow::Result<QueryText> {
+    RecordTexts {
+        program,
+        records,
+        protein,
+        warnings,
+        warning_title: None,
+        has_hits,
+        labelled,
+    }
+    .of(q_idx)
+}
+
+/// What every query's `QueryText` of `records` is made from ([`query_texts_with_warning_title`],
+/// [`query_text_at`]).
+struct RecordTexts<'a, H, L> {
+    program: &'a str,
+    records: &'a [crate::blastinput::fasta_reader::FastaRecord],
+    protein: bool,
+    warnings: &'a [Vec<String>],
+    warning_title: Option<&'a [u8]>,
+    has_hits: H,
+    labelled: L,
+}
+
+impl<H: Fn(usize) -> bool, L: Fn(usize) -> bool> RecordTexts<'_, H, L> {
+    /// The `QueryText` of query `q_idx`.
+    fn of(&self, q_idx: usize) -> anyhow::Result<QueryText> {
+        let Self {
+            program,
+            records,
+            protein,
+            warnings,
+            warning_title,
+            ref has_hits,
+            ref labelled,
+        } = *self;
+        let record = &records[q_idx];
+        let msg_title = warning_title.unwrap_or(&record.title);
+        if labelled(q_idx) {
+            return Ok(labelled_query_text(
                 record.warning_id(),
-                record.believed(),
-                &record.title,
-                protein,
+                msg_title,
                 &warnings[q_idx],
                 has_hits(q_idx),
-            )?;
-            if warning_title.is_some() {
-                text.message = own_message(
-                    record.warning_id(),
-                    msg_title,
-                    &warnings[q_idx],
-                    has_hits(q_idx),
-                );
-            }
-            Ok(text)
-        })
-        .collect()
+            ));
+        }
+        let mut text = query_text(
+            program,
+            record.local_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            record.seq_loc_believed(),
+            &record.title,
+            protein,
+            &warnings[q_idx],
+            has_hits(q_idx),
+        )?;
+        if warning_title.is_some() {
+            text.message = own_message(
+                record.warning_id(),
+                msg_title,
+                &warnings[q_idx],
+                has_hits(q_idx),
+            );
+        }
+        Ok(text)
+    }
 }
 
 #[cfg(test)]

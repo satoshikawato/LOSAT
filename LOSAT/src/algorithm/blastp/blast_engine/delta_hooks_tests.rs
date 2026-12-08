@@ -67,3 +67,25 @@ fn the_domain_search_reads_the_runs_old_fsc() {
         assert_eq!(delta.options.domain.searchsp, None, "{extra:?}");
     }
 }
+
+/// cdd_pssm_input.cpp:461-466 and blast_setup_cxx.cpp:893-896 (cited at `bioseq_query`): the query
+/// of deltablast's PSSM's Bioseq has the letters of the domain search's query block, so each O
+/// (and o) is X, and so is the lower case that `-lcase_masking` masks; the record's title and id
+/// stay, its reader's messages do not.
+#[test]
+fn the_pssm_bioseq_query_has_the_query_blocks_letters() {
+    use crate::algorithm::blastp::encoding;
+    let mut record = crate::blastinput::fasta_reader::FastaRecord::new("Query_1", b"q", b"MKOlao");
+    record.warnings = b"a reader message\n".to_vec();
+    let block = encoding::encode_protein_sequence(record.seq());
+    let bioseq = super::bioseq_query(&record, &block.aa_seq[1..=block.aa_len]);
+    assert_eq!(bioseq.seq(), b"MKXLAX");
+    assert_eq!(
+        (bioseq.local_id.as_str(), bioseq.title()),
+        ("Query_1", &b"q"[..])
+    );
+    assert!(bioseq.warnings.is_empty());
+    let masked = encoding::encode_protein_query_frame_lcase(record.seq(), None, false, false);
+    let bioseq = super::bioseq_query(&record, &masked.aa_seq[1..=record.seq().len()]);
+    assert_eq!(bioseq.seq(), b"MKXXXX", "-lcase_masking");
+}

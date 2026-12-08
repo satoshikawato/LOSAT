@@ -251,12 +251,20 @@ pub fn cut_subjects<R: InputRecord>(
 /// (`from == to_exclusive == length` for an interval without letters), or the error of an interval
 /// that starts past the end.
 pub fn record_cut(range: &SequenceRange, length: usize) -> Result<(usize, usize)> {
+    searched_letters(range, length)
+        .ok_or_else(|| app::options_error("Invalid from coordinate (greater than sequence length)"))
+}
+
+/// The letters `[from, to_exclusive)` of a record of `length` letters that `range` keeps
+/// (`record_interval`; `from == to_exclusive == length` for an interval without letters), or
+/// `None` for an interval that starts more than one letter past the end (a query record that
+/// NCBI's batch reader skips, `cut_queries`; a subject's error, `record_cut`). The one owner of
+/// that cut for the query and subject readers.
+pub fn searched_letters(range: &SequenceRange, length: usize) -> Option<(usize, usize)> {
     match record_interval(range, length) {
-        RecordInterval::Letters { from, to } => Ok((from, to + 1)),
-        RecordInterval::Empty => Ok((length, length)),
-        RecordInterval::PastEnd => Err(app::options_error(
-            "Invalid from coordinate (greater than sequence length)",
-        )),
+        RecordInterval::Letters { from, to } => Some((from, to + 1)),
+        RecordInterval::Empty => Some((length, length)),
+        RecordInterval::PastEnd => None,
     }
 }
 
@@ -283,8 +291,8 @@ pub struct QueryInput {
     /// The 0-based position in the input of each searched query: NCBI's reader numbers
     /// the records it reads (`Query_<n>`), skipped ones too.
     pub ordinals: Vec<usize>,
-    /// The length of each record of the input, and whether it is skipped (its interval
-    /// starts more than one letter past its end).
+    /// The length of each record of the input as its batch counts it (`batches`), and whether it
+    /// is skipped (its interval starts more than one letter past its end).
     pub input_lengths: Vec<usize>,
     pub skipped: Vec<bool>,
     /// The length of the range as given (the tabular `qlen`), with `-query_loc`.
@@ -348,11 +356,11 @@ impl QueryInput {
     /// The query batches of the input with a fixed batch size: NCBI reads batches while
     /// records remain (`End` of the input is false), so a batch can hold only skipped records (NCBI then
     /// stops with `Empty CBlastQueryVector`, and no batch follows). A batch size of 0
-    /// reads no record: one empty batch. Each record counts its own letters: under
-    /// `-parse_deflines` NCBI's reader counts a record otherwise only where it repeats an id of
-    /// its scope (`query_batch::BatchCount`), and the run stops at the batch of the first such
-    /// record (`query_batch::QueryScopes::add_batch`), so the batches before it are NCBI's and the
-    /// program's loop (`query_batch::read_query_batches`) cuts that batch as NCBI does.
+    /// reads no record: one empty batch. Each record counts its `input_lengths`: its own letters,
+    /// but under `-parse_deflines`, once the program has read its batches
+    /// (`query_batch::read_query_batches`), a searched query that repeats an earlier record's ids
+    /// counts that record's letters, as NCBI's reader counts it (`query_batch::BatchCount`,
+    /// `query_batch::repeat_counted_input`), so that these batches are the reader's.
     pub fn batches(&self, batch_size: u32) -> Vec<RangedBatch> {
         let mut batches = Vec::new();
         let mut start = 0;
@@ -400,13 +408,9 @@ pub fn cut_queries<R: InputRecord>(records: &[R], range: &SequenceRange) -> Rang
     for (ordinal, record) in records.iter().enumerate() {
         let length = record.seq().len();
         ranged.input.input_lengths.push(length);
-        let (from, to_exclusive) = match record_interval(range, length) {
-            RecordInterval::Letters { from, to } => (from, to + 1),
-            RecordInterval::Empty => (length, length),
-            RecordInterval::PastEnd => {
-                ranged.input.skipped.push(true);
-                continue;
-            }
+        let Some((from, to_exclusive)) = searched_letters(range, length) else {
+            ranged.input.skipped.push(true);
+            continue;
         };
         ranged.input.skipped.push(false);
         ranged.records.push(record.cut(from, to_exclusive));
@@ -476,12 +480,31 @@ pub fn next_counted_batch(
     count: &mut dyn FnMut(usize) -> usize,
 ) -> (usize, bool) {
     let mut end = start;
+    let reached = read_counted_batch(batch_size, &mut || {
+        (end < records).then(|| {
+            let counted = count(end);
+            end += 1;
+            counted
+        })
+    });
+    (end, reached)
+}
+
+/// NCBI's loop of one query batch (cited at `next_ranged_batch_end`): `next` reads the next
+/// record and gives the letters it counts by (`next_counted_batch`'s `count`), or `None` where the
+/// reader is at its end or its reading ends (an `eEOF`, a reader error), while `size_read` (a
+/// `TSeqPos`, wrapping) is below `batch_size`; whether the batch reached its size. The one owner
+/// of that loop for the batches cut from records read before (`next_counted_batch`) and those
+/// read as the loop takes them (BLASTN's `x_query_stream`).
+pub fn read_counted_batch(batch_size: u32, next: &mut dyn FnMut() -> Option<usize>) -> bool {
     let mut size_read: u32 = 0;
-    while end < records && size_read < batch_size {
-        size_read = size_read.wrapping_add(count(end) as u32);
-        end += 1;
+    while size_read < batch_size {
+        let Some(counted) = next() else {
+            break;
+        };
+        size_read = size_read.wrapping_add(counted as u32);
     }
-    (end, size_read >= batch_size)
+    size_read >= batch_size
 }
 
 /// NCBI's frame of an aligned nucleotide row as its reports print it: from the record

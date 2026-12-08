@@ -6,10 +6,11 @@
 //! (`s_GetTaxIDList`, `CSeqDBFileGiList`), and the search's database is restricted to it
 //! (`seqdb::SeqDb::restrict`).
 
+use crate::report::archive::RunDiagnostics;
+use crate::report::diag_log::{ERROR, WARNING};
 use crate::wording::DATABASE_ERROR;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 
 use anyhow::Result;
 
@@ -277,15 +278,17 @@ impl DbFilterArgs {
     }
 
     /// The list of the command line, read (and a taxid list expanded) as NCBI reads it, with
-    /// the warnings NCBI writes while reading (a missing taxonomy file, a dropped token of a
-    /// seqid list, the taxonomy file's read error) written to `warnings` as the application
-    /// `program` (its diagnostic prefix) writes them. `Ok(None)`: no list, or one without an id
-    /// (NCBI then searches the whole database).
+    /// the warnings NCBI writes while reading written to `warnings` as the application `program`
+    /// (its diagnostic prefix) writes them: the posts of a missing taxonomy file and of the
+    /// taxonomy file's read error (`RunDiagnostics::post`), and the line of a dropped token of a
+    /// seqid list, which NCBI writes to its standard error stream itself, outside its diagnostics
+    /// handler (seqdbcommon.cpp:1316-1317; `RunDiagnostics::cerr`: not in the BLAST archive).
+    /// `Ok(None)`: no list, or one without an id (NCBI then searches the whole database).
     pub fn resolve(
         &self,
         settings: &ApplicationSettings,
         program: &str,
-        warnings: &mut dyn Write,
+        warnings: &mut RunDiagnostics<'_>,
     ) -> Result<Option<DbList>> {
         let Some(selected) = self.selected() else {
             return Ok(None);
@@ -336,7 +339,7 @@ impl DbFilterArgs {
             {
                 Some(Ok(file)) => Some(file),
                 _ => {
-                    warnings.write_all(NO_TAXONOMY_WARNING.as_bytes())?;
+                    warnings.post(WARNING, NO_TAXONOMY_WARNING.as_bytes())?;
                     None
                 }
             }
@@ -347,7 +350,7 @@ impl DbFilterArgs {
                 // Every exception of NCBI's constructor, a read that SQLite fails included
                 // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3).
                 Err(ReadError::Unreadable(_) | ReadError::Format(_)) => {
-                    warnings.write_all(NO_TAXONOMY_WARNING.as_bytes())?;
+                    warnings.post(WARNING, NO_TAXONOMY_WARNING.as_bytes())?;
                     None
                 }
             },
@@ -372,7 +375,7 @@ impl DbFilterArgs {
                     // the per-id `catch` (`tax_sqlite::QueryReadFailure`; review 1 of line WQA
                     // D18b, L3).
                     Err(ReadError::Unreadable(_)) => {
-                        warnings.write_all(&QueryReadFailure::finalize_post(program))?;
+                        warnings.post(ERROR, &QueryReadFailure::finalize_post(program))?;
                         return Err(invalid());
                     }
                     Err(ReadError::Format(_)) => return Err(invalid()),
@@ -448,7 +451,7 @@ impl DbFilterArgs {
         value: &OsStr,
         negative: bool,
         path: &SearchPath,
-        warnings: &mut dyn Write,
+        warnings: &mut RunDiagnostics<'_>,
     ) -> Result<Option<DbList>> {
         let bytes = Self::read_list_file(value, path)?;
         let mut cerr = Vec::new();
@@ -456,9 +459,11 @@ impl DbFilterArgs {
             exit: 2,
             message: format!("{DATABASE_ERROR} {text}\n").into(),
         })?;
-        for line in cerr {
-            warnings.write_all(line.as_bytes())?;
-            warnings.write_all(b"\n")?;
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1316-1317
+        let mut lines = Vec::new();
+        seqidlist::cerr_lines(cerr, &mut lines);
+        for line in lines {
+            warnings.cerr(&line)?;
         }
         if file.ids.is_empty() {
             return Ok(None);

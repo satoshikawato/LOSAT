@@ -240,6 +240,36 @@ fn a_negative_scan_marks_excluded_oids_visible_and_unlisted_oids_included() {
     assert!(out.get_oid_status(13));
 }
 
+/// Line WQA D41, P4 recovery F3: a volume's GI index file without its data file (a lone `.pni`,
+/// such as a `-logfile` that names it on a volume without GI ids) is never opened, now that each
+/// file is tested once (`isam::index_exists`) and opened without a second test
+/// (`DbFile::open_existing`). The `.pni` is listed to be read through a handle that does not
+/// exist (`file::refused_reads`), whose open panics: the GI lookups of the volume find no ISAM
+/// and open nothing; with the data file back, the same open panics (the listing sees the open).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lone_gi_index_file_is_never_opened() {
+    let dir = temp_dir("lone_ni");
+    let base = write_isam(&dir, &[(5, 1), (9, 2)], false, 256);
+    let ni = with_extension(&base, SeqType::Protein, "ni");
+    let nd = with_extension(&base, SeqType::Protein, "nd");
+    let data = std::fs::read(&nd).unwrap();
+    std::fs::remove_file(&nd).unwrap();
+    crate::seqdb::file::refused_reads::refuse(&ni, &dir.join("no-handle"));
+    assert!(NumericIsam::open_volume(&base, SeqType::Protein)
+        .unwrap()
+        .is_none());
+    assert!(
+        NumericIsam::open_for_list(&base, SeqType::Protein, ListIsam::Gi, 2)
+            .unwrap()
+            .is_none()
+    );
+    std::fs::write(&nd, &data).unwrap();
+    assert!(
+        std::panic::catch_unwind(|| NumericIsam::open_volume(&base, SeqType::Protein)).is_err()
+    );
+}
+
 #[test]
 fn list_isam_pig_opens_ppi_and_ppd_when_both_exist() {
     let dir = temp_dir("pig_open");
@@ -269,5 +299,32 @@ fn list_isam_pig_opens_ppi_and_ppd_when_both_exist() {
     assert_eq!(
         ids.iter().map(|id| id.oid).collect::<Vec<_>>(),
         vec![Some(5), Some(6), None]
+    );
+}
+
+#[test]
+fn negative_oid_in_numeric_list_translation_or_negative_scan_is_refused() {
+    let dir = temp_dir("num_neg_oid");
+    let rows = [(10, 0), (20, 1), (30, 2)];
+    let base = write_isam(&dir, &rows, false, 2);
+    let isam = opened(&base);
+    // Negative scan over a volume starting at -1 (vol_end = 1): local 0 -> OID -1 -> refused.
+    let mut out = super::super::isam::NegativeOids::new();
+    let scan_err = isam.negative_scan(-1, 1, &[99], &mut out).unwrap_err();
+    assert!(
+        matches!(scan_err, SeqDbError::Unsupported { .. }),
+        "negative scan: {scan_err:?}"
+    );
+    // Positive list translating to OID -1 (local 1 + start -2) is left None; local 2 -> Some(0).
+    let mut ids = list(&[20, 30]);
+    isam.ids_to_oids(-2, &mut ids).unwrap();
+    assert_eq!(ids[0].oid, None);
+    assert_eq!(ids[1].oid, Some(0));
+    // Positive list translating to OID -2 (local 0 + start -2) is refused.
+    let mut ids = list(&[10]);
+    let pos_err = isam.ids_to_oids(-2, &mut ids).unwrap_err();
+    assert!(
+        matches!(pos_err, SeqDbError::Unsupported { .. }),
+        "OID -2 translation: {pos_err:?}"
     );
 }

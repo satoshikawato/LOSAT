@@ -21,6 +21,7 @@ function heldDraft() {
   const draft = new ToolDraft({
     engine: {
       describeTool: (tool) => fake.describeTool(tool),
+      start: (argv) => fake.start(argv),
       validateTool: (argv: readonly string[], options: { readonly directory?: readonly DirectoryFile[] } = {}) =>
         new Promise<ToolValidation>((resolve) => asked.push({ argv, names: (options.directory ?? []).map((entry) => entry.name), answer: resolve })),
     },
@@ -59,7 +60,7 @@ describe('the check of a tool tab whose engine answers late', () => {
     // One at a time: nothing else is asked while the first check waits, and the form shows that it is checking.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(asked).toHaveLength(1);
-    expect(asked[0]!.argv).toEqual(['windowmasker', '-mk_counts', '-in', 'input.fa', '-out', 'wmasker.ascii']);
+    expect(asked[0]!.argv).toEqual(['windowmasker', '-mk_counts', '-out', 'wmasker.ascii']);
     expect(draft.state.get().validation).toEqual({ state: 'checking' });
     // The engine has started: its answer to the first form is dropped, and the form as it is now is checked.
     asked[0]!.answer({ ok: false, message: 'the first form' });

@@ -8,7 +8,7 @@
 //! empty record is `repr virtual` with no data).
 
 use crate::report::seqid::SeqId;
-use crate::report::serial::bioseq::{SeqData, SeqInst, Seqdesc, UserData, UserObject};
+use crate::report::serial::bioseq::{SeqData, SeqInst, SeqRepr, Seqdesc, UserData, UserObject};
 use crate::report::serial::encoder::Encoder;
 
 /// A record to write as a Bioseq.
@@ -29,26 +29,6 @@ pub struct BioseqInput<'a> {
     /// them; a nucleotide `U` is already `T`).
     pub letters: &'a [u8],
     pub protein: bool,
-}
-
-impl BioseqInput<'_> {
-    /// Whether `encoding` writes the strings of the Bioseq (`write_bioseq`) and of its Seq-loc
-    /// (`write_seq_loc`) as they are (`ArchiveEncoding::writes_text`): the title and the
-    /// Seq-ids. (The `DefLine` field is `NStr::PrintableString` of the line: visible.) The masks
-    /// and the Seq-aligns of the record use the same Seq-ids.
-    pub fn written_as_is(&self, encoding: super::ArchiveEncoding) -> bool {
-        use super::seq_id_written_as_is;
-        encoding.writes_text(self.title)
-            && match self.ids {
-                Some(ids) => ids
-                    .iter()
-                    .all(|id| seq_id_written_as_is(encoding, SeqId::Db(id))),
-                None => seq_id_written_as_is(encoding, SeqId::Local(self.id)),
-            }
-            && self
-                .seq_loc
-                .is_none_or(|loc| seq_id_written_as_is(encoding, SeqId::Db(loc.id)))
-    }
 }
 
 /// The strand of a query's Seq-loc (`CBlastFastaInputSource::x_FastaToSeqLoc`).
@@ -83,7 +63,7 @@ pub struct QuerySeqLoc<'a> {
 
 /// `NCBI4na` code of an upper-case nucleotide letter (`-ACMGRSVTWYHKDBN`); a letter outside
 /// the table is `N`.
-fn ncbi4na_code(letter: u8) -> u8 {
+const fn ncbi4na_code(letter: u8) -> u8 {
     match letter {
         b'-' => 0,
         b'A' => 1,
@@ -104,9 +84,109 @@ fn ncbi4na_code(letter: u8) -> u8 {
     }
 }
 
+/// The `ncbi4na` code of every byte (`pack_ncbi4na`): `ncbi4na_code` of the byte in upper case.
+const NCBI4NA_CODES: [u8; 256] = {
+    let mut table = [0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        table[byte] = ncbi4na_code((byte as u8).to_ascii_uppercase());
+        byte += 1;
+    }
+    table
+};
+
+// No NCBI counterpart: LOSAT_X_ARCHPACK, a strict-set switch (`utils/xswitch.rs`), on unless it is
+// `0`, which packs one letter at a time (`pack_nucleotides_by_letter`, `pack_ncbi4na_by_letter`).
+// Read once per process.
+fn x_archpack() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_ARCHPACK"))
+}
+
+// No NCBI counterpart: counters (with the `xstats` feature) of the letters that
+// `pack_nucleotides_by_four` packed four a byte (`ncbi2na`) and of those that
+// `pack_ncbi4na_by_table` packed two a byte (`ncbi4na`), for the line at exit; they change no
+// value.
+static X_ARCHPACK_NCBI2NA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_ARCHPACK_NCBI4NA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// LOSAT_X_ARCHPACK: with LOSAT_X_STATS, the `[X_STATS] ARCHPACK ncbi2na=N ncbi4na=M` line at exit
+/// (only when a count is not zero): the letters that `pack_nucleotides_by_four` packed four a byte
+/// and those that `pack_ncbi4na_by_table` packed two a byte, none with `LOSAT_X_ARCHPACK=0`. The
+/// search programs print it; blast_formatter's run ends before the exit reports
+/// (`cli::main_entry`), so its loader's `pack_ncbi4na` is shown by a unit test
+/// (`the_default_packs_by_four_and_through_the_table`).
+// No NCBI counterpart: prints counters; it does not change any value NCBI computes.
+pub(crate) fn x_archpack_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let ncbi2na = X_ARCHPACK_NCBI2NA.load(std::sync::atomic::Ordering::Relaxed);
+    let ncbi4na = X_ARCHPACK_NCBI4NA.load(std::sync::atomic::Ordering::Relaxed);
+    if ncbi2na > 0 || ncbi4na > 0 {
+        crate::report::ostream::diag_line!(
+            "[X_STATS] ARCHPACK ncbi2na={ncbi2na} ncbi4na={ncbi4na}"
+        );
+    }
+}
+
 /// The packed data of a nucleotide sequence: `ncbi2na` (`true`) when every letter is A, C,
 /// G or T, else `ncbi4na`.
 pub fn pack_nucleotides(letters: &[u8]) -> (bool, Vec<u8>) {
+    if x_archpack() {
+        pack_nucleotides_by_four(letters)
+    } else {
+        pack_nucleotides_by_letter(letters)
+    }
+}
+
+/// Whether `letter` is not A, C, G or T in either case: clearing bit 5 (`0xdf`) makes a lower-case
+/// letter upper case and maps no other byte onto `A`, `C`, `G` or `T`. Without a branch or a table,
+/// so that a loop over the letters tests many at once.
+#[inline(always)]
+const fn not_ncbi2na(letter: u8) -> bool {
+    let upper = letter & 0xdf;
+    !((upper == b'A') | (upper == b'C') | (upper == b'G') | (upper == b'T'))
+}
+
+/// The byte of the `ncbi2na` codes of four letters, each A, C, G or T in either case, the first in
+/// the high bits. Bits 1 and 2 of a letter XOR bits 2 and 3 give its code: `A` 0x41 and `a` 0x61 0,
+/// `C` 0x43 and `c` 0x63 1, `G` 0x47 and `g` 0x67 2, `T` 0x54 and `t` 0x74 3. In the
+/// little-endian word of the four letters the two shifts and the mask `0x0303_0303` keep, in the
+/// low two bits of each byte, bits of the same byte only; the product with
+/// `2^30 + 2^20 + 2^10 + 1` then puts code `k` (byte `k`) at bits `30 - 2 k` of bits 24 to 31, the
+/// other terms below bit 22 or above bit 33, where they never carry into bits 24 to 31.
+#[inline(always)]
+fn ncbi2na_byte(four: [u8; 4]) -> u8 {
+    let word = u32::from_le_bytes(four);
+    let codes = ((word >> 1) ^ (word >> 2)) & 0x0303_0303;
+    ((u64::from(codes) * 0x4010_0401) >> 24) as u8
+}
+
+/// `pack_nucleotides` four letters at a time: one pass tests every letter (no `ncbi2na` buffer for
+/// a sequence that is `ncbi4na`), a second packs four letters into each byte (`ncbi2na_byte`; the
+/// last letters with `A` after them, whose code is 0).
+fn pack_nucleotides_by_four(letters: &[u8]) -> (bool, Vec<u8>) {
+    if letters
+        .iter()
+        .fold(false, |found, &letter| found | not_ncbi2na(letter))
+    {
+        return (false, pack_ncbi4na_by_table(letters));
+    }
+    crate::utils::xstats::add(&X_ARCHPACK_NCBI2NA, letters.len() as u64);
+    let (fours, rest) = letters.as_chunks::<4>();
+    let mut packed = Vec::with_capacity(letters.len().div_ceil(4));
+    packed.extend(fours.iter().map(|&four| ncbi2na_byte(four)));
+    if !rest.is_empty() {
+        let mut four = [b'A'; 4];
+        four[..rest.len()].copy_from_slice(rest);
+        packed.push(ncbi2na_byte(four));
+    }
+    (true, packed)
+}
+
+/// `pack_nucleotides` one letter at a time (`LOSAT_X_ARCHPACK=0`).
+fn pack_nucleotides_by_letter(letters: &[u8]) -> (bool, Vec<u8>) {
     let two_bit = |letter: u8| match letter.to_ascii_uppercase() {
         b'A' => Some(0u8),
         b'C' => Some(1),
@@ -122,13 +202,41 @@ pub fn pack_nucleotides(letters: &[u8]) -> (bool, Vec<u8>) {
         }
         (true, packed)
     } else {
-        let mut packed = vec![0u8; letters.len().div_ceil(2)];
-        for (index, &letter) in letters.iter().enumerate() {
-            let code = ncbi4na_code(letter.to_ascii_uppercase());
-            packed[index / 2] |= code << (4 - 4 * (index % 2));
-        }
-        (false, packed)
+        (false, pack_ncbi4na_by_letter(letters))
     }
+}
+
+/// The `ncbi4na` data of the nucleotide letters `letters`: two a byte from the high bits, the low
+/// bits after the last letter of an odd count 0.
+pub fn pack_ncbi4na(letters: &[u8]) -> Vec<u8> {
+    if x_archpack() {
+        pack_ncbi4na_by_table(letters)
+    } else {
+        pack_ncbi4na_by_letter(letters)
+    }
+}
+
+/// `pack_ncbi4na` through `NCBI4NA_CODES`, two codes a byte.
+fn pack_ncbi4na_by_table(letters: &[u8]) -> Vec<u8> {
+    crate::utils::xstats::add(&X_ARCHPACK_NCBI4NA, letters.len() as u64);
+    let code = |letter: u8| NCBI4NA_CODES[usize::from(letter)];
+    let (pairs, rest) = letters.as_chunks::<2>();
+    let mut packed = Vec::with_capacity(letters.len().div_ceil(2));
+    packed.extend(pairs.iter().map(|pair| code(pair[0]) << 4 | code(pair[1])));
+    if let [last] = rest {
+        packed.push(code(*last) << 4);
+    }
+    packed
+}
+
+/// `pack_ncbi4na` one letter at a time (`LOSAT_X_ARCHPACK=0`).
+fn pack_ncbi4na_by_letter(letters: &[u8]) -> Vec<u8> {
+    let mut packed = vec![0u8; letters.len().div_ceil(2)];
+    for (index, &letter) in letters.iter().enumerate() {
+        let code = ncbi4na_code(letter.to_ascii_uppercase());
+        packed[index / 2] |= code << (4 - 4 * (index % 2));
+    }
+    packed
 }
 
 /// Writes the query as the element it is in the `seq-loc-list` (the caller has called
@@ -206,7 +314,10 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
     let inst = SeqInst {
         protein: bioseq.protein,
         length: bioseq.letters.len() as u32,
-        data,
+        repr: match data {
+            Some(data) => SeqRepr::Raw(Some(data)),
+            None => SeqRepr::Virtual,
+        },
     };
     crate::report::serial::bioseq::write_bioseq(enc, &ids, &descr, &inst);
 }

@@ -27,7 +27,7 @@ use super::{ArchiveEncoding, ArchiveHandle};
 use crate::report::diag_log::Message;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
-use crate::report::serial::encoder::{Encoder, ReplacedChar, Traced};
+use crate::report::serial::encoder::{BufferPiece, Encoder, PassSink, ReplacedChar, Traced};
 use crate::report::serial::pssm::PssmWithParameters;
 use crate::report::serial::xml::XmlEncoder;
 
@@ -81,45 +81,6 @@ pub struct RequestInputs<'a> {
     pub required: Option<(i32, i32)>,
     /// The `LCaseMask` parameters, in order.
     pub lcase_masks: &'a [MaskEntry],
-}
-
-impl RequestInputs<'_> {
-    /// Whether `encoding` writes the strings of the request's Bioseqs and Seq-locs as they are
-    /// (`BioseqInput::written_as_is`); the `LCaseMask` parameters, the masks and the Seq-aligns
-    /// of the archive hold the same Seq-ids (the subjects of `-db` have the database's, which
-    /// its reader refuses or replaces where NCBI would post). The strings of a PSSM query are
-    /// those of the PSSM's own text document (`pssm::asn_text_with_karlin`: one owner of what the
-    /// ASN.1 text stream replaces): an `-in_pssm` file's are visible ASCII (NCBI's reader replaces
-    /// any other byte before the request is made), a title that `-in_msa` takes from a defline
-    /// need not be. A PSSM with a list element stated as `NULL` (`-in_pssm`) is written through
-    /// `Traced` in every stream, which throws there as NCBI's does (`encoder::NullElement`).
-    pub fn written_as_is(&self, encoding: ArchiveEncoding) -> bool {
-        let (queries, pssm_as_is) = match self.queries {
-            RequestQueries::Bioseqs(queries) => (queries, true),
-            RequestQueries::Pssm(pssm) => (
-                &[][..],
-                !super::pssm_holds_null_element(pssm)
-                    && match encoding {
-                        ArchiveEncoding::Text => {
-                            crate::report::serial::pssm::asn_text_with_karlin(pssm, None).is_ok()
-                        }
-                        // A UTF8String's control byte (NCBI's text reader replaced those of the
-                        // VisibleStrings), which NCBI's XML stream replaces and posts; in both
-                        // streams a delayed member of another format whose read posts a replaced
-                        // byte (`Encoder::delayed_posts`, written through `Traced`).
-                        ArchiveEncoding::Xml | ArchiveEncoding::Binary => {
-                            super::pssm_written_as_is(encoding, pssm)
-                        }
-                        ArchiveEncoding::Nothing => true,
-                    },
-            ),
-        };
-        pssm_as_is
-            && queries
-                .iter()
-                .chain(self.subjects)
-                .all(|bioseq| bioseq.written_as_is(encoding))
-    }
 }
 
 /// What one archive holds, besides the request's options (`ArchiveHandle::request`).
@@ -195,7 +156,8 @@ impl<'s, E: Encoder> ArchiveOut<'s, E> {
 
     /// Runs `write` with the encoder and a function that hands the encoder's final bytes to
     /// the sink once enough have gathered (`FLUSH_BYTES`; the writers call it after each element
-    /// of a long list).
+    /// of a long list); after a failed hand-on it drops them (`Encoder::drop_final`: NCBI's
+    /// stream writes nothing more, and the rest of the document holds no more memory than before).
     pub fn write_with<R>(&mut self, write: impl FnOnce(&mut E, &mut dyn FnMut(&mut E)) -> R) -> R {
         let ArchiveOut {
             enc,
@@ -203,10 +165,13 @@ impl<'s, E: Encoder> ArchiveOut<'s, E> {
             io_error,
         } = self;
         let mut flush = |enc: &mut E| {
-            if io_error.is_none() && enc.buffered() >= FLUSH_BYTES {
-                if let Err(error) = enc.flush_to(&mut **sink, false) {
-                    *io_error = Some(error);
-                }
+            if enc.buffered() < FLUSH_BYTES {
+                return;
+            }
+            if io_error.is_some() {
+                enc.drop_final();
+            } else if let Err(error) = enc.flush_to(&mut **sink, false) {
+                *io_error = Some(error);
             }
         };
         write(enc, &mut flush)
@@ -255,6 +220,13 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> ArchiveOut<'_, 
         }
     }
 
+    /// The writes of NCBI's buffer of the document (`Traced::pieces`), its last bytes handed to the
+    /// sink first.
+    fn into_pieces(mut self) -> std::io::Result<Vec<BufferPiece>> {
+        self.enc.flush_to(self.sink, true)?;
+        Ok(self.enc.pieces().to_vec())
+    }
+
     /// `finish` of an archive written through `Traced` with a post function, or `finish_thrown`
     /// where its stream threw: then the error is NCBI's (`cli::NativeError`), which no other
     /// error of `finish` is.
@@ -293,14 +265,22 @@ pub(crate) trait RequestSource {
     fn program_and_service(&self) -> (&str, &str);
     /// The variant of its `queries` and their count.
     fn queries(&self) -> QueryList;
-    /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list).
-    fn write_query<E: Encoder>(&self, enc: &mut E, queries: QueryList, index: usize);
+    /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list). A value
+    /// that nests to any depth (one read from a file) is written by the writer that calls
+    /// `hand_on`, the request's `flush`, inside it (`asn_types::write::ValueWriter::write`).
+    fn write_query<E: Encoder>(
+        &self,
+        enc: &mut E,
+        queries: QueryList,
+        index: usize,
+        hand_on: &mut dyn FnMut(&mut E),
+    );
     /// The `database` subject; `None` for the `sequences` subject.
     fn database(&self) -> Option<&[u8]>;
     /// The count of the `sequences` subject's Bioseqs.
     fn subjects(&self) -> usize;
-    /// The subject's Bioseq `index`.
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize);
+    /// The subject's Bioseq `index` (`hand_on` as for `write_query`).
+    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize, hand_on: &mut dyn FnMut(&mut E));
     /// The parameters of `algorithm-options` (each `write_param`).
     fn write_algorithm_options<E: Encoder>(&self, enc: &mut E);
     /// Whether the request has `program-options`, and its parameters.
@@ -315,7 +295,8 @@ pub(crate) trait RequestSource {
 /// archive, as NCBI's `s_BuildArchiveAll` is): the search programs' results of a batch
 /// (`BatchResults`) and blast_formatter's results read from the archive.
 pub(crate) trait ResultsSource {
-    /// The Seq-aligns, each an element of the `alignments` list, `flush` after each.
+    /// The Seq-aligns, each an element of the `alignments` list, `flush` after each (or, for
+    /// blast_formatter's Seq-aligns as read, before a step of their writer: inside one too).
     fn write_alignments<E: Encoder>(
         &mut self,
         enc: &mut E,
@@ -429,6 +410,13 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
     request: &R,
 ) {
     let (program, service) = request.program_and_service();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:535-560
+    // A request of a PSSM is a `psi` request whatever its handle's service (`x_Process_Pssm`):
+    // also psiblast `-phi_pattern`'s later rounds, whose handle is PHI-BLAST's (item PS8b).
+    let service = match request.queries() {
+        QueryList::Pssm => "psi",
+        _ => service,
+    };
     enc.member("body", 1);
     enc.variant("Blast4-request-body", "queue-search", 8);
     enc.begin_sequence("Blast4-queue-search-request");
@@ -443,7 +431,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
     match request.queries() {
         QueryList::Pssm => {
             enc.variant("Blast4-queries", "pssm", 0);
-            request.write_query(enc, QueryList::Pssm, 0);
+            request.write_query(enc, QueryList::Pssm, 0, flush);
             enc.end_variant();
             flush(enc);
         }
@@ -452,7 +440,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             enc.begin_list(false);
             for index in 0..count {
                 enc.element();
-                request.write_query(enc, list, index);
+                request.write_query(enc, list, index, flush);
                 flush(enc);
             }
             enc.end_list();
@@ -466,7 +454,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             for index in 0..count {
                 enc.element();
                 enc.variant("Seq-entry", "seq", 0);
-                request.write_query(enc, list, index);
+                request.write_query(enc, list, index, flush);
                 enc.end_variant();
                 flush(enc);
             }
@@ -489,7 +477,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             enc.begin_list(false);
             for index in 0..request.subjects() {
                 enc.element();
-                request.write_subject(enc, index);
+                request.write_subject(enc, index, flush);
                 flush(enc);
             }
             enc.end_list();
@@ -570,7 +558,13 @@ impl RequestSource for BatchRequest<'_> {
         }
     }
 
-    fn write_query<E: Encoder>(&self, enc: &mut E, list: QueryList, index: usize) {
+    fn write_query<E: Encoder>(
+        &self,
+        enc: &mut E,
+        list: QueryList,
+        index: usize,
+        hand_on: &mut dyn FnMut(&mut E),
+    ) {
         match self.batch.queries {
             RequestQueries::Bioseqs(queries) => match (list, &queries[index].seq_loc) {
                 (QueryList::SeqLocs(_), Some(loc)) => write_seq_loc(enc, loc),
@@ -579,7 +573,9 @@ impl RequestSource for BatchRequest<'_> {
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:555-560
             // The object that the application read (`x_Process_Pssm` takes the application's
             // `CRef`, serialized at once), written with the request's encoder.
-            RequestQueries::Pssm(pssm) => crate::report::serial::pssm::write_value(enc, pssm),
+            RequestQueries::Pssm(pssm) => {
+                crate::report::serial::pssm::write_value(enc, pssm, hand_on)
+            }
         }
     }
 
@@ -591,7 +587,8 @@ impl RequestSource for BatchRequest<'_> {
         self.batch.subjects.len()
     }
 
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize) {
+    /// A subject of the command line (`BioseqInput`), whose parts do not nest.
+    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize, _: &mut dyn FnMut(&mut E)) {
         write_bioseq(enc, &self.batch.subjects[index]);
     }
 
@@ -775,28 +772,6 @@ fn write_strategy_document<E: Encoder>(out: &mut ArchiveOut<'_, E>, request: &Ba
     });
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:499-505
-/// Whether `encoding` writes every string of a request's document as it is: the command line's
-/// (`ArchiveRequest::written_as_is`), the batch's Bioseqs (`RequestInputs::written_as_is`) and the
-/// string options that the run's handle adds (`sets`, and `database_params`: the
-/// `DbFilteringAlgorithmKey` of a `-db_soft_mask` name, which the search strategy keeps after the
-/// formatter's warning; NCBI 2.17.0 `blastn -db_soft_mask café`: `value string "caf##"` and
-/// `Error: (803.7) [blastn] Blast4-request.body.queue-search.program-options.E.value.string`,
-/// probe RG K/k4b/agent7/probe4 `bn_mask_e_f6`). The archive's and the search strategy's one rule
-/// for writing through `Traced`.
-fn request_written_as_is(
-    encoding: ArchiveEncoding,
-    request: &super::ArchiveRequest,
-    batch: &RequestInputs<'_>,
-    sets: &[Param],
-    database_params: &[Param],
-) -> bool {
-    request.written_as_is(encoding)
-        && batch.written_as_is(encoding)
-        && encoding.writes_params(sets)
-        && encoding.writes_params(database_params)
-}
-
 // No NCBI counterpart: carries an encoded `Blast4-request` together with its `COStreamBuffer`
 // `BufferPiece` writes and `803.7` posts from batch encoding to `ostream::StrategyStream`.
 /// One encoded `Blast4-request` of `-export_search_strategy` (`encode_strategy_request`):
@@ -805,9 +780,12 @@ fn request_written_as_is(
 /// exception raised before the document completed.
 pub(super) struct EncodedStrategyRequest {
     pub(super) bytes: Vec<u8>,
+    /// NCBI's writes of its buffer (those before the throw where its stream threw).
     pub(super) pieces: Vec<crate::report::serial::encoder::BufferPiece>,
     pub(super) posts: Vec<(u64, Vec<u8>)>,
     pub(super) thrown: Option<crate::cli::NativeError>,
+    /// How NCBI's stream ended the request (`ostream::DocumentEnd::of` its throw).
+    pub(super) end: crate::report::ostream::DocumentEnd,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:635-651
@@ -824,7 +802,7 @@ pub(super) fn encode_strategy_request(
 ) -> Result<EncodedStrategyRequest> {
     let mut bytes = Vec::new();
     let mut buf = Vec::new();
-    let (pieces, posts, thrown) = {
+    let (pieces, posts, thrown, end) = {
         let mut out = ArchiveOut::new(Traced::new(AsnTextEncoder::new(&mut buf), 0), &mut bytes);
         let source = BatchRequest {
             request,
@@ -834,6 +812,8 @@ pub(super) fn encode_strategy_request(
         };
         write_strategy_document(&mut out, &source);
         let thrown = out.enc.take_thrown();
+        let end = crate::report::ostream::DocumentEnd::of(thrown.as_deref());
+        let pieces = out.enc.pieces().to_vec();
         if thrown.is_some() {
             out.enc.flush_to(out.sink, true)?;
         } else if let Some(error) = out.enc.error() {
@@ -852,17 +832,17 @@ pub(super) fn encode_strategy_request(
             .collect();
         if let Some(thrown) = thrown {
             (
-                Vec::new(),
+                pieces,
                 posts,
                 Some(crate::cli::NativeError::thrown(
                     request.application,
                     &thrown,
                 )),
+                end,
             )
         } else {
-            let pieces = out.enc.pieces().to_vec();
             out.finish()?;
-            (pieces, posts, None)
+            (pieces, posts, None, end)
         }
     };
     Ok(EncodedStrategyRequest {
@@ -870,6 +850,7 @@ pub(super) fn encode_strategy_request(
         pieces,
         posts,
         thrown,
+        end,
     })
 }
 
@@ -903,8 +884,7 @@ fn write_error_document<E: Encoder>(out: &mut ArchiveOut<'_, E>, messages: &[Mes
 
 /// Writes the archive of one query batch to `sink` and takes the messages saved since the
 /// previous archive. `ARCHIVE_FORMAT` values that NCBI does not write leave the sink
-/// untouched. A document with a string that the encoding does not write as it is
-/// (`request_written_as_is`) is written through `Traced`,
+/// untouched. The document is written through `Traced` (NCBI's pieces of it, each one insertion),
 /// and NCBI's posts of the bytes that its stream replaced go to `diagnostics` (`post_replaced`)
 /// as NCBI writes them: each after the bytes of the document that NCBI's buffer had written to
 /// the output by then (`Traced::posting`; NCBI's `cerr` is tied to `cout`).
@@ -920,8 +900,8 @@ fn write_error_document<E: Encoder>(out: &mut ArchiveOut<'_, E>, messages: &[Mes
 ///
 /// The archive is one object of NCBI's object stream on the report's stream
 /// (`ostream::Site::Serial`, `CBlastFormat::PrintArchive`: the archive inserted with `MSerial_AsnText`),
-/// then `~CObjectOStream`'s flush. LOSAT inserts it in large parts; where one fails at the device,
-/// NCBI's pieces of the archive (a second encoding of it through `Traced`, `archive_pieces`)
+/// then `~CObjectOStream`'s flush. LOSAT inserts it as NCBI's pieces; where one fails at the device,
+/// NCBI's pieces of the archive (a second encoding of it through `Traced`, `archive_pass`)
 /// decide NCBI's end.
 pub fn write_archive<A: AlignSource>(
     handle: &ArchiveHandle,
@@ -963,10 +943,10 @@ pub fn write_archive<A: AlignSource>(
         }
         error
     };
-    sink.site(Site::Serial { whole: true })
+    sink.site(Site::Serial)
         .map_err(|error| failed(error.into()))?;
     // The object and `Close`'s flush: where a device write of either fails, NCBI's pieces of the
-    // object decide NCBI's end (LOSAT writes the archive in pieces of its own).
+    // object decide NCBI's end.
     let written = write_archive_object(handle, batch, aligns, &messages, sink, diagnostics)
         .and_then(|()| sink.ncbi_flush().map_err(Into::into));
     let undecided = written
@@ -975,9 +955,19 @@ pub fn write_archive<A: AlignSource>(
         .and_then(|error| error.downcast_ref::<std::io::Error>())
         .is_some_and(crate::report::ostream::is_undecided_report_write_failure);
     if undecided {
-        let pieces = archive_pieces(handle, batch, aligns, &messages).map_err(failed)?;
-        sink.resolve_object(&pieces)
-            .map_err(|error| failed(error.into()))?;
+        // An error of the second encoding is the write's, as the first's would be (no piece is
+        // decided before the pass ends, `ReportWrite::resolve_object`).
+        let mut pass_error = None;
+        let resolved = sink.resolve_object(&mut |pass_sink: &mut dyn PassSink| {
+            archive_pass(handle, batch, aligns, &messages, pass_sink).map_err(|error| {
+                pass_error = Some(error);
+                std::io::Error::other("the archive's second encoding failed")
+            })
+        });
+        if let Some(error) = pass_error {
+            return Err(failed(error));
+        }
+        resolved.map_err(|error| failed(error.into()))?;
         if !takes_messages {
             // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-324
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
@@ -1002,66 +992,46 @@ pub fn write_archive<A: AlignSource>(
     Ok(())
 }
 
-/// NCBI's insertions of the archive of `batch` into the report's stream (`Traced::pieces`): the
-/// writes of its object stream's buffer, from a second encoding of the archive (with the
-/// `messages` of the first), whose bytes are dropped.
+/// NCBI's insertions of the archive of `batch` into the report's stream (`Traced::pieces`), given
+/// to `sink`: the writes of its object stream's buffer, from a second encoding of the archive as
+/// `write_archive_object` writes it (`with_search_archive`, with the `messages` of the first),
+/// each before its bytes. The encoding hands them on where the first does (`FLUSH_BYTES`,
+/// `Traced::pass_to`), so it holds as little as that one.
 #[cold]
 #[inline(never)]
-fn archive_pieces<A: AlignSource>(
+fn archive_pass<A: AlignSource>(
     handle: &ArchiveHandle,
     batch: &BatchArchive<'_>,
     aligns: &mut A,
     messages: &[Message],
-) -> Result<Vec<usize>> {
-    let sets = handle.request_sets(batch.searched_space);
-    let params = handle.options().database_params();
-    let write = SearchArchive {
-        request: handle.request(),
-        batch,
-        sets: &sets,
-        database_params: &params,
-        messages,
-    };
+    sink: &mut dyn PassSink,
+) -> Result<()> {
     let mut buf = Vec::new();
-    let mut dropped = std::io::sink();
-    Ok(match handle.encoding() {
-        ArchiveEncoding::Nothing => Vec::new(),
-        ArchiveEncoding::Xml => write
-            .to(
-                Traced::xml(XmlEncoder::archive(&mut buf), 0),
-                &mut dropped,
-                aligns,
-            )?
-            .enc
-            .piece_sizes(),
-        ArchiveEncoding::Text => write
-            .to(
-                Traced::new(AsnTextEncoder::new(&mut buf), 0),
-                &mut dropped,
-                aligns,
-            )?
-            .enc
-            .piece_sizes(),
-        ArchiveEncoding::Binary => write
-            .to(
-                Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
-                &mut dropped,
-                aligns,
-            )?
-            .enc
-            .piece_sizes(),
+    with_search_archive(handle, batch, messages, |write| match handle.encoding() {
+        ArchiveEncoding::Nothing => Ok(()),
+        ArchiveEncoding::Xml => {
+            write.pass(Traced::xml(XmlEncoder::archive(&mut buf), 0), sink, aligns)
+        }
+        ArchiveEncoding::Text => {
+            write.pass(Traced::new(AsnTextEncoder::new(&mut buf), 0), sink, aligns)
+        }
+        ArchiveEncoding::Binary => write.pass(
+            Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
+            sink,
+            aligns,
+        ),
     })
 }
 
-/// The archive of `write_archive`, written through the encoder of the handle's encoding.
-fn write_archive_object<A: AlignSource>(
+/// `write` given what the archive of `batch` holds besides its Seq-aligns (`SearchArchive`, with
+/// `messages`): the handle's request and parameters, with a round's own (`BatchArchive::round`).
+/// The one source of both encodings of the archive (`write_archive_object`, `archive_pass`).
+fn with_search_archive<R>(
     handle: &ArchiveHandle,
     batch: &BatchArchive<'_>,
-    aligns: &mut A,
     messages: &[Message],
-    sink: &mut dyn Write,
-    diagnostics: &mut dyn Write,
-) -> Result<()> {
+    write: impl FnOnce(&SearchArchive<'_>) -> R,
+) -> R {
     let mut sets = handle.request_sets(batch.searched_space);
     let round_request;
     let request = match batch.round {
@@ -1088,65 +1058,70 @@ fn write_archive_object<A: AlignSource>(
         }
         None => handle.request(),
     };
-    let encoding = handle.encoding();
     // A big integer of -2^63 (`-dbsize`), which NCBI's ASN.1 text and XML writers print as `-0` (a
     // signed overflow of `COStreamBuffer::PutInt8`), is written as its digits: PD-LOSAT-NCBI-DEFECTS
     // approved exception 17, Int8 -2^63 written as digits (the Owner's Q1 = A of 2026-11-17,
     // `big_int`).
     let params = handle.options().database_params();
-    let as_is = request_written_as_is(encoding, request, &batch.request, &sets, &params);
-    let post = |replaced: &ReplacedChar| {
-        super::post_replaced(
-            diagnostics,
-            handle,
-            request.application,
-            std::slice::from_ref(replaced),
-        )?;
-        diagnostics.flush()
-    };
-    let mut buf = Vec::new();
-    let write = SearchArchive {
+    write(&SearchArchive {
         request,
         batch,
         sets: &sets,
         database_params: &params,
         messages,
-    };
-    let application = request.application;
-    let written = match (encoding, as_is) {
-        (ArchiveEncoding::Nothing, _) => Ok(()),
-        (ArchiveEncoding::Xml, true) => write
-            .to(XmlEncoder::archive(&mut buf), sink, aligns)?
-            .finish(),
-        (ArchiveEncoding::Xml, false) => write
-            .to(
-                Traced::xml(XmlEncoder::archive(&mut buf), 0).posting(post),
-                sink,
-                aligns,
-            )?
-            .finish_archive(application),
-        (ArchiveEncoding::Text, true) => write
-            .to(AsnTextEncoder::new(&mut buf), sink, aligns)?
-            .finish(),
-        (ArchiveEncoding::Text, false) => write
-            .to(
-                Traced::new(AsnTextEncoder::new(&mut buf), 0).posting(post),
-                sink,
-                aligns,
-            )?
-            .finish_archive(application),
-        (ArchiveEncoding::Binary, true) => write
-            .to(AsnBinaryEncoder::new(&mut buf), sink, aligns)?
-            .finish(),
-        (ArchiveEncoding::Binary, false) => write
-            .to(
-                Traced::new(AsnBinaryEncoder::new(&mut buf), 0).posting(post),
-                sink,
-                aligns,
-            )?
-            .finish_archive(application),
-    };
-    written
+    })
+}
+
+/// The archive of `write_archive`, written through the encoder of the handle's encoding.
+fn write_archive_object<A: AlignSource>(
+    handle: &ArchiveHandle,
+    batch: &BatchArchive<'_>,
+    aligns: &mut A,
+    messages: &[Message],
+    sink: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<()> {
+    with_search_archive(handle, batch, messages, |write| {
+        let application = write.request.application;
+        let post = |replaced: &ReplacedChar| {
+            super::post_replaced(
+                diagnostics,
+                handle,
+                application,
+                std::slice::from_ref(replaced),
+            )?;
+            diagnostics.flush()
+        };
+        let mut buf = Vec::new();
+        // Through `Traced` in every encoding: each write of NCBI's object stream's buffer (its
+        // pieces) is handed on by itself, one insertion into the report's stream, whose buffer
+        // writes as NCBI's does (the `-out` file's writes each piece of 1,024 bytes or more with
+        // what it holds).
+        match handle.encoding() {
+            ArchiveEncoding::Nothing => Ok(()),
+            ArchiveEncoding::Xml => write
+                .to(
+                    Traced::xml(XmlEncoder::archive(&mut buf), 0).posting(post),
+                    sink,
+                    aligns,
+                )?
+                .finish_archive(application),
+            ArchiveEncoding::Text => write
+                .to(
+                    Traced::new(AsnTextEncoder::new(&mut buf), 0).posting(post),
+                    sink,
+                    aligns,
+                )?
+                .finish_archive(application),
+            ArchiveEncoding::Binary => write
+                .to(
+                    Traced::new(AsnBinaryEncoder::new(&mut buf), 0).posting(post),
+                    sink,
+                    aligns,
+                )?
+                .finish_archive(application),
+        }
+    })
 }
 
 /// What `write_archive_document` writes of a batch besides the encoder and the Seq-aligns.
@@ -1159,6 +1134,16 @@ struct SearchArchive<'a> {
 }
 
 impl SearchArchive<'_> {
+    /// The request of the archive.
+    fn request(&self) -> BatchRequest<'_> {
+        BatchRequest {
+            request: self.request,
+            batch: &self.batch.request,
+            sets: self.sets,
+            database_params: self.database_params,
+        }
+    }
+
     /// The document written through `enc` to `sink`, not finished.
     fn to<'s, E: Encoder, A: AlignSource>(
         &self,
@@ -1167,20 +1152,47 @@ impl SearchArchive<'_> {
         aligns: &mut A,
     ) -> Result<ArchiveOut<'s, E>> {
         let mut out = ArchiveOut::new(enc, sink);
-        let request = BatchRequest {
-            request: self.request,
-            batch: &self.batch.request,
-            sets: self.sets,
-            database_params: self.database_params,
-        };
         let mut results = BatchResults {
             batch: self.batch,
             aligns,
         };
         out.write_with(|enc, flush| {
-            write_archive_document(enc, flush, &request, &mut results, self.messages)
+            write_archive_document(enc, flush, &self.request(), &mut results, self.messages)
         })?;
         Ok(out)
+    }
+
+    /// A second encoding of the document through `enc` (`Traced::passing`), its pieces and bytes
+    /// given to `sink` where `to`'s sink would take them (`ArchiveOut::write_with`).
+    fn pass<E: Encoder, A: AlignSource>(
+        &self,
+        enc: Traced<E>,
+        sink: &mut dyn PassSink,
+        aligns: &mut A,
+    ) -> Result<()> {
+        let mut enc = enc.passing();
+        let mut results = BatchResults {
+            batch: self.batch,
+            aligns,
+        };
+        let mut failed = None;
+        let mut hand_on = |enc: &mut Traced<E>| {
+            if failed.is_none() && enc.buffered() >= FLUSH_BYTES {
+                failed = enc.pass_to(&mut *sink, false).err();
+            }
+        };
+        write_archive_document(
+            &mut enc,
+            &mut hand_on,
+            &self.request(),
+            &mut results,
+            self.messages,
+        )?;
+        if let Some(error) = failed {
+            return Err(error.into());
+        }
+        enc.pass_to(sink, true)?;
+        Ok(())
     }
 }
 
@@ -1190,8 +1202,9 @@ impl SearchArchive<'_> {
 ///
 /// The archive is one object on the report's stream (`ostream::Site::Serial`); written to a
 /// stream that failed in the run (NCBI's `PrintErrorArchive` after `CATCH_ALL`, the exception mask
-/// reset), its buffer's first write fails: NCBI's write fault, posted at that write's position
-/// (`error_archive_fault`), and nothing is written.
+/// reset), its buffer's first write fails at the stream's sentry, and `Close` writes the first
+/// piece and what it left again (`error_archive_pieces`): where that write fails too, NCBI's write
+/// fault is posted at the bytes the buffer had put.
 pub fn write_error_archive(
     handle: &ArchiveHandle,
     error_lines: &[Message],
@@ -1203,53 +1216,68 @@ pub fn write_error_archive(
     }
     let mut messages = handle.take_messages();
     messages.extend(error_lines.iter().cloned());
-    sink.site(Site::Serial { whole: true })?;
-    let written = write_error_object(handle, &messages, sink);
-    sink.site(Site::Report)?;
-    match written {
+    sink.site(Site::Serial)?;
+    let written = match write_error_object(handle, &messages, sink) {
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(crate::report::ostream::is_undecided_report_write_failure) =>
         {
-            Ok(sink.write_fault(error_archive_fault(handle.encoding(), &messages))?)
+            let (pieces, object) = error_archive_pieces(handle.encoding(), &messages);
+            sink.resolve_object(&mut crate::report::ostream::HeldPieces {
+                pieces: &pieces,
+                object: &object,
+            })
+            .map_err(Into::into)
         }
         written => written,
-    }
+    };
+    sink.site(Site::Report)?;
+    written
 }
 
-/// Where NCBI's buffer of the error archive of `messages` first writes to its output (the position
-/// of its write fault: `OutBuffer::first_write`, the bytes it had put into the buffer; for a small
-/// archive the document without the ASN.1 text's separator, which is a write of its own).
+/// NCBI's insertions of the error archive of `messages` into the report's stream
+/// (`Traced::pieces`, from a second encoding of it) and its bytes: its buffer's first write fails
+/// on the failed stream, where NCBI posts its write fault (the bytes the buffer had put: for a
+/// small archive the document without the ASN.1 text's separator, which is a write of its own),
+/// unless `Close`'s write of them again succeeds (`ostream::Core::resolve_object`).
 #[cold]
 #[inline(never)]
-pub(super) fn error_archive_fault(encoding: ArchiveEncoding, messages: &[Message]) -> usize {
+pub(crate) fn error_archive_pieces(
+    encoding: ArchiveEncoding,
+    messages: &[Message],
+) -> (Vec<BufferPiece>, Vec<u8>) {
+    fn pieces<E: Encoder>(
+        enc: Traced<E>,
+        object: &mut Vec<u8>,
+        messages: &[Message],
+    ) -> Vec<BufferPiece> {
+        let mut out = ArchiveOut::new(enc, object);
+        write_error_document(&mut out, messages);
+        out.into_pieces()
+            .expect("a document handed to memory is written")
+    }
     let mut buf = Vec::new();
-    let mut dropped = std::io::sink();
-    let first = match encoding {
-        ArchiveEncoding::Nothing => return 0,
-        ArchiveEncoding::Xml => {
-            let mut out =
-                ArchiveOut::new(Traced::xml(XmlEncoder::archive(&mut buf), 0), &mut dropped);
-            write_error_document(&mut out, messages);
-            out.enc.first_write()
-        }
-        ArchiveEncoding::Text => {
-            let mut out =
-                ArchiveOut::new(Traced::new(AsnTextEncoder::new(&mut buf), 0), &mut dropped);
-            write_error_document(&mut out, messages);
-            out.enc.first_write()
-        }
-        ArchiveEncoding::Binary => {
-            let mut out = ArchiveOut::new(
-                Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
-                &mut dropped,
-            );
-            write_error_document(&mut out, messages);
-            out.enc.first_write()
-        }
+    let mut object = Vec::new();
+    let pieces = match encoding {
+        ArchiveEncoding::Nothing => Vec::new(),
+        ArchiveEncoding::Xml => pieces(
+            Traced::xml(XmlEncoder::archive(&mut buf), 0),
+            &mut object,
+            messages,
+        ),
+        ArchiveEncoding::Text => pieces(
+            Traced::new(AsnTextEncoder::new(&mut buf), 0),
+            &mut object,
+            messages,
+        ),
+        ArchiveEncoding::Binary => pieces(
+            Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
+            &mut object,
+            messages,
+        ),
     };
-    first.unwrap_or(0) as usize
+    (pieces, object)
 }
 
 /// The error archive of `messages` written through the encoder of the handle's encoding.

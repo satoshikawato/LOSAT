@@ -21,8 +21,8 @@
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1251
 //! (`x_FillSeqid`, the labels: showalign.cpp:4545-4572, cited at `query_anchored::fill_seqid`.)
 
-use super::blast_engine::ReportDatabase;
 use super::report::{DisplayCode, SubjectLetters};
+use super::seqalign::SeqalignSubjects;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::report::query_anchored::{
@@ -37,9 +37,9 @@ pub(crate) struct AnchoredSequences<'a> {
     pub(crate) subjects: &'a [FastaRecord],
     pub(crate) subject_letters: SubjectLetters<'a>,
     pub(crate) subject_placements: &'a Placements,
-    /// `-db`: the reported sequences (their parsed Seq-ids and OIDs, by rank); `None` for
-    /// `-subject` records.
-    pub(crate) database: Option<ReportDatabase<'a>>,
+    /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`): the `-subject`
+    /// records, or `-db`'s reported sequences (their parsed Seq-ids and OIDs, by rank).
+    pub(crate) names: SeqalignSubjects<'a>,
     pub(crate) show_gis: bool,
     /// The masks of each query (`Mask`), by query index.
     pub(crate) query_masks: Vec<Vec<Mask>>,
@@ -53,7 +53,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// both rows (`query_anchored::aln_mix`, `fForceTranslation`). A database sequence with the
     /// query's id is refused before the reports (`refuse_pairwise_reports`).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        self.database.is_none()
+        matches!(self.names, SeqalignSubjects::Records { .. })
             && match (self.queries.get(q_idx), self.subjects.get(s_idx as usize)) {
                 (Some(query), Some(subject)) => subject_is_query_record(query, subject),
                 _ => false,
@@ -70,7 +70,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let length = self.subject_letters.length(s_idx);
@@ -83,20 +83,31 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
-        match self.database {
-            Some(database) => database_label(
-                database
-                    .reported
-                    .parsed
-                    .get(rank)
-                    .and_then(Option::as_deref),
-                database.oids.oid(database.reported.ordinals[rank]),
+        match self.names {
+            SeqalignSubjects::Database {
+                ordinals,
+                oids,
+                parsed,
+                ..
+            } => database_label(
+                parsed.get(rank).and_then(Option::as_deref),
+                oids.oid(ordinals[rank]),
                 out,
             ),
-            None => record_label(&self.subjects[rank], self.show_gis, out),
+            SeqalignSubjects::Records { .. } => {
+                record_label(&self.subjects[rank], self.show_gis, out)
+            }
         }
+    }
+
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        self.queries[q_idx].seq_id()
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        self.names.seq_id(s_idx as usize)
     }
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {
@@ -148,11 +159,12 @@ pub(crate) fn refuse_pairwise_reports(
     if run.database.is_none() && records.is_empty() {
         return Ok(());
     }
-    // The report joins no hits of `-subject` records (those with one id are refused before it).
+    // The subjects that the report shows in one hit (`db_subject::joins_in_hit`): the reported
+    // database sequences', or the `-subject` records'.
     let joined: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>] =
         match run.database {
             Some(database) => &database.reported.parsed,
-            None => &[],
+            None => records,
         };
     let query_hits = |q_idx: usize| {
         let from = hits.partition_point(|hsp| (hsp.hit.q_idx as usize) < q_idx);
@@ -188,7 +200,7 @@ pub(crate) fn refuse_pairwise_reports(
             &indexed,
             &[],
             |previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(
+                crate::report::db_subject::rank_joins_in_hit(
                     joined,
                     previous as usize,
                     s_idx as usize,
@@ -228,12 +240,12 @@ pub(crate) fn refuse_pairwise_reports(
         run.archive_spans.to_vec(),
     );
     crate::algorithm::common::database::refuse_display_ids_of_queries(
-        run.queries.len(),
+        0..run.queries.len(),
         reported_ranks,
         described,
-        &reported.parsed,
+        (&reported.parsed, &[]),
         oid_of,
-        |q_idx| scopes.of_query(q_idx),
+        |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
         scopes.generated(),
         program,
     )

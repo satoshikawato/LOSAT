@@ -3,6 +3,7 @@
 // (tests/e2e/contracts.spec.ts).
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
+import type { RunOutputMessage, RunOutputSink } from 'losat/ports';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
@@ -33,12 +34,12 @@ describe('RecordScanner contract: FakeScanner', () => {
 });
 
 /** The engine side in the same thread as the data layer. */
-function localWriter(port: MessagePort): RemoteWriter {
-  const writer = new RunOutputWriter(port);
+function localWriter(output: RunOutputSink): RemoteWriter {
+  const writer = new RunOutputWriter(output);
   return {
     write: async (stream, bytes) => writer.write(stream, bytes),
     end: async () => writer.end(),
-    post: async (message) => port.postMessage(message),
+    post: async (message) => output.postMessage(message as RunOutputMessage, []),
   };
 }
 
@@ -48,17 +49,16 @@ describe('Run output contract: DataService with the memory store, in one thread'
       const store = new MemoryBlockStore();
       let token = 0;
       const data = new DataService({
-        store,
+        session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
         scanner: new FakeScanner(),
         inflater: new NodeInflater(),
         checker: new FakeInputChecker(),
         digest: sha256Hex,
         newToken: () => `token-${++token}`,
-        cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
       });
       await contractCase.run({
         data,
-        writer: async (port) => localWriter(port),
+        writer: async (output) => localWriter(output),
         usage: async () => store.usage(),
         exhaust: async () => store.setCapacity(store.usage()),
         restore: async () => store.setCapacity(Number.POSITIVE_INFINITY),

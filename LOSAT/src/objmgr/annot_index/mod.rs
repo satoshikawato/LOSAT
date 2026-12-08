@@ -284,6 +284,8 @@ pub(super) struct Indexer<'p> {
     caches: table::Caches,
     /// NCBI's Seq-id handles of the step (`range::LiveHandles`).
     handles: LiveHandles<'p>,
+    /// `Indexed::phase_i`.
+    phase_i: Option<(usize, bool)>,
 }
 
 /// How the object manager's step ends the run after its messages (`Indexed::end`).
@@ -299,9 +301,11 @@ pub(crate) enum End {
     /// `Refusal::NullElement`).
     NullPointer,
     /// The failed write of an object's ASN.1 text to the failed stream (`CIOException::eWrite`,
-    /// `Indexer::empty_region`), which `CATCH_ALL` ends with nothing more written and the run's
-    /// exit status, 0 (`cli::NativeError::silent_end`; `om/` cases f33, k04, k07, k08, k09, k13,
-    /// k16, k17; makeblastdb: survey D3c-6 x48, x51).
+    /// `Indexer::empty_region`), which NCBI's `CATCH_ALL` ends with nothing more written and the
+    /// run's exit status, 0 (`om/` cases f33, k04, k07, k08, k09, k13, k16, k17; makeblastdb:
+    /// survey D3c-6 x48, x51). LOSAT's run, cut there, ends as a failed write
+    /// (`cli::NativeError::write_failure`, exit status 6; its text after the failed stream is the
+    /// line feed, `cli::catch_all_text`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
     FailedWrite,
 }
 
@@ -310,7 +314,7 @@ impl End {
     /// `CATCH_ALL`'s report and exit status of the end, as the run writes it before the stream
     /// failed (`cli::catch_all_text` turns a report into its line feed after it): of an
     /// exception, of a `std::exception`, the line feed of a null pointer's report after the
-    /// stream failed, and no text for the failed write.
+    /// stream failed, and LOSAT's failed write (`End::FailedWrite`).
     pub(crate) fn native(&self) -> crate::cli::NativeError {
         match self {
             End::Exception(e) => crate::cli::NativeError::exception(e),
@@ -319,7 +323,7 @@ impl End {
                 exit: 255,
                 message: b"\n".to_vec(),
             },
-            End::FailedWrite => crate::cli::NativeError::silent_end(),
+            End::FailedWrite => crate::cli::NativeError::write_failure(),
         }
     }
 }
@@ -332,6 +336,13 @@ pub(crate) struct Indexed {
     pub(crate) posts: Posts,
     pub(crate) muted: bool,
     pub(crate) end: Option<End>,
+    /// Where phase I starts, once the attach is done: the number of `posts` before it and whether
+    /// the stream had failed by then. `None` where the run ends before phase I. NCBI builds the
+    /// segmented-set master's `CMasterSeqSegments` there, before the first annotation's keys
+    /// (makeblastdb's `TseFeatureIndex::start_entry`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_base_info.cpp:175-182
+    pub(crate) phase_i: Option<(usize, bool)>,
 }
 
 /// The object manager's step as the TSE `tse` joins the scope of `program` (the diagnostic
@@ -351,6 +362,7 @@ fn index_tse(
         muted,
         caches: table::Caches::default(),
         handles: LiveHandles::default(),
+        phase_i: None,
     };
     let end = match ix.run(tse, ids_known) {
         Ok(()) => None,
@@ -365,6 +377,7 @@ fn index_tse(
         posts: ix.posts,
         muted: ix.muted,
         end,
+        phase_i: ix.phase_i,
     })
 }
 
@@ -377,19 +390,12 @@ pub(crate) fn index_entry(
     entry: &SeqEntry,
     ids_known: bool,
 ) -> Result<AnnotOutcome, Refusal> {
-    let Indexed { posts, muted, end } =
-        index_tse(program, &entry::Tse::of(entry), ids_known, false)?;
+    let Indexed {
+        posts, muted, end, ..
+    } = index_tse(program, &entry::Tse::of(entry), ids_known, false)?;
     let abort = match end {
         None => None,
         Some(End::Exception(e)) => Some(Abort::of(crate::cli::NativeError::exception(&e), muted)),
-        // The failed write ends the run with no text, whatever the stream's state.
-        Some(End::FailedWrite) => {
-            let silent = End::FailedWrite.native();
-            Some(Abort::Native {
-                exit: silent.exit,
-                message: silent.message,
-            })
-        }
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251, 260-263
         // After the stream failed, the `LOG_POST` writes its line feed alone (`cli::catch_all_text`,
         // which the run applies once the stream is failed; the text kept here is that line feed).
@@ -420,6 +426,7 @@ pub(crate) fn index_object(object: V<'_>, is_set: bool, muted: bool) -> Result<I
             posts: Posts::new(),
             muted,
             end: Some(End::NullPointer),
+            phase_i: None,
         });
     }
     index_tse("makeblastdb", &tse, true, muted)
@@ -498,6 +505,7 @@ impl<'p> Indexer<'p> {
             }
         }
         tse.attach(&ids, &self.handles, ids_known)?;
+        self.phase_i = Some((self.posts.len(), self.muted));
         for ((annot, kind), table) in annots.iter().zip(&data).zip(&tables) {
             match kind {
                 Some(("ftable", feats)) => {

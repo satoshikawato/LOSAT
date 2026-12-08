@@ -35,9 +35,9 @@ pub(crate) fn setup_messages(
 }
 
 /// `setup_messages` of a PSSM whose frequency ratios are `freq_ratios`: every column of the
-/// PSSM, also those that the search does not read (a later round of a `-query_loc` range reads
-/// the record's PSSM only up to the range's length, `PsiSearch::from_engine`; NCBI's check loops
-/// over `freq_ratios->GetCols()`, the record's columns). deltablast (`delta`) never posts the
+/// PSSM, also those past a `-query_loc` range in a later round (whose search scales and reads
+/// only the range's frequency ratios, `PsiSearch::from_engine`; NCBI's check loops over
+/// `freq_ratios->GetCols()`, the record's columns). deltablast (`delta`) never posts the
 /// first message: NCBI's check is skipped for the program `eDeltaBlast`, in every round.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:179-185
@@ -99,16 +99,10 @@ pub(crate) fn check_in_pssm_options(
     if psi.annot.abort.is_some() {
         return Ok(());
     }
-    // The XML and JSON query definition of a query whose annotations NCBI reads for it
-    // (`in_pssm::refuse_annot_defline`), in every run that writes a report and for each
-    // requested format.
-    for &number in outfmts {
-        crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(psi, number, "PSIBLAST")?;
-    }
-    if psi
-        .stop_before_search(args.strategy.is_some(), args.db.is_some())
-        .is_some()
-    {
+    // A run that stops before its search, or whose search strategy's request NCBI's stream throws
+    // in (`PsiSearch::searches`: NCBI BLAST+ 2.17.0 probe u2.m2.s11n of line WQA D48, the error
+    // archive, rc 255), writes no report and no round's archive.
+    if !psi.searches(args.strategy.is_some(), args.db.is_some()) {
         return Ok(());
     }
     // The archive's request holds the PSSM that the search holds (`PsiSearch::archive_pssm`):

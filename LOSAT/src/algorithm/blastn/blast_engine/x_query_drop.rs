@@ -32,8 +32,8 @@
 //! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
 //! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
 //! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
-//! without `-parse_deflines` (`Rule::found_queries`), whose subject letters line RG item X7-1
-//! compares with a query's that NCBI finds for the subject) and no caller takes the hits' records
+//! (`Rule::found_queries`), whose SEQ of a subject that NCBI finds as a query is that query's
+//! letters, line RG item X7-2b) and no caller takes the hits' records
 //! (their query rows), without `-query_loc` (its input records keep their letters), and for the
 //! records read before the search only (not a streamed search, and not `run_local`, whose caller
 //! holds its records).
@@ -102,6 +102,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::algorithm::blastn::coordination::QueryLetters;
 use crate::algorithm::blastn::hsp::BlastnOutputFormat;
+use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, RecordSource,
 };
@@ -131,11 +132,12 @@ pub(super) struct Rule<'a> {
     pub hit_records: bool,
     /// The run writes the search strategy, whose requests hold the queries' letters.
     pub strategy: bool,
-    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`) without
-    /// `-parse_deflines`: a reported sequence can have a query's generated id, whose letters a
-    /// report reads in its place (`BlastnOutputFormat::reads_found_letters`). A sequence with
-    /// such an id in a volume whose first header has none finds no letters kept, and LOSAT
-    /// refuses it there (`report::query_bioseq::compare_found`).
+    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`): a
+    /// reported sequence can have a query's id (generated, or its own under `-parse_deflines`),
+    /// whose letters a report reads in its place (`BlastnOutputFormat::reads_found_letters`, line
+    /// RG item X7-2b: SAM's SEQ of the found query). A sequence with such an id in a volume whose
+    /// first header has none finds no letters kept, and LOSAT refuses it there
+    /// (`report::query_bioseq::compare_found`).
     pub found_queries: bool,
 }
 
@@ -145,9 +147,10 @@ impl Rule<'_> {
         !self.query_range
             && !self.hit_records
             && !self.strategy
-            && !self.formats.iter().any(|format| {
-                format.reads_query_letters() || (self.found_queries && format.reads_found_letters())
-            })
+            && !self
+                .formats
+                .iter()
+                .any(|format| format.reads_letters(self.found_queries))
     }
 }
 
@@ -162,6 +165,9 @@ pub(super) struct Store {
     parts: Option<Mutex<PartsLeft>>,
     /// Every record searched whole (no `-query_loc`).
     query_input: QueryInput,
+    /// Line RG-KB item 7d: under `-parse_deflines`, the earlier records of repeated ids that a
+    /// later batch reads (`with_earlier`, `earlier_records`); `None` elsewhere.
+    earlier: Option<EarlierRecords<'static, FastaRecord>>,
 }
 
 /// EXPERIMENT (LOSAT_X_BNQPARTS): the parts with records the loop has not taken, each with the
@@ -245,6 +251,7 @@ impl Store {
                 taken: 0,
             }),
             parts: None,
+            earlier: None,
         }
     }
 
@@ -300,7 +307,42 @@ impl Store {
                 count: parts_count,
                 in_parts,
             })),
+            earlier: None,
         }
+    }
+
+    /// Line RG-KB item 7d: the store whose earlier records of repeated ids a later batch reads
+    /// are `earlier` (`run`: read again from a regular query file, `x_query_stream::QueryFileAgain`;
+    /// else kept as the loop takes them, those that `query_batch::repeated_earlier` lists), `None`
+    /// without `-parse_deflines`.
+    pub(super) fn with_earlier(
+        mut self,
+        earlier: Option<EarlierRecords<'static, FastaRecord>>,
+    ) -> Self {
+        self.earlier = earlier;
+        self
+    }
+
+    /// Line RG-KB item 7d: the records `wanted` (ascending and distinct) of batches the loop has
+    /// taken, for the queries of a later batch whose ids repeat theirs (the loop dropped their
+    /// letters after their batch's encoding): kept, or read again from the query file, whose
+    /// record of another length than the first reading's is not the record (the file changed).
+    /// `None` where the store has no earlier records.
+    pub(super) fn earlier_records(
+        &self,
+        wanted: &[usize],
+    ) -> Option<anyhow::Result<Vec<Option<FastaRecord>>>> {
+        let earlier = self.earlier.as_ref()?;
+        let lengths = self.lengths();
+        Some(earlier.records(wanted).map(|records| {
+            records
+                .into_iter()
+                .zip(wanted)
+                .map(|(record, &input)| {
+                    record.filter(|record| lengths.get(input) == Some(&record.sequence.len()))
+                })
+                .collect()
+        }))
     }
 
     /// The query input (every record searched whole).
@@ -347,30 +389,47 @@ impl Store {
         range: std::ops::Range<usize>,
         pool: &SearchPool<'_>,
     ) -> anyhow::Result<Vec<FastaRecord>> {
-        if let Some(parts) = &self.parts {
+        let total = self.lengths().len();
+        let batch = if let Some(parts) = &self.parts {
             let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-            return parts.take(range, self.lengths().len(), pool);
+            parts.take(range.clone(), total, pool)?
+        } else {
+            let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+            let Left {
+                records,
+                packed,
+                taken,
+            } = &mut *left;
+            anyhow::ensure!(
+                range.start == *taken && range.len() <= records.len(),
+                "LOSAT_X_BNQPACK: the batch of the records {range:?} after those up to {taken}"
+            );
+            *taken = range.end;
+            let mut batch: Vec<FastaRecord> = records.by_ref().take(range.len()).collect();
+            let mut stores: Vec<Option<Arc<PackedLetters>>> = Vec::new();
+            while packed.front().is_some_and(|(index, _)| *index < range.end) {
+                let (index, store) = packed.pop_front().expect("a front");
+                stores.resize_with(range.len(), || None);
+                stores[index - range.start] = Some(store);
+            }
+            drop(left);
+            unpack(&mut batch, stores, pool);
+            batch
+        };
+        // Line RG-KB item 7d: the records a later batch's repeat reads (`with_earlier`), copied
+        // before the loop drops their letters; none in a run without repeated ids or on the last
+        // batch (no later batch can ask for them).
+        if range.end < total {
+            if let Some(earlier) = self
+                .earlier
+                .as_ref()
+                .filter(|earlier| !earlier.keeps_named_only())
+            {
+                for (index, record) in batch.iter().enumerate() {
+                    earlier.keep(range.start + index, false, || Some(record.clone()));
+                }
+            }
         }
-        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        let Left {
-            records,
-            packed,
-            taken,
-        } = &mut *left;
-        anyhow::ensure!(
-            range.start == *taken && range.len() <= records.len(),
-            "LOSAT_X_BNQPACK: the batch of the records {range:?} after those up to {taken}"
-        );
-        *taken = range.end;
-        let mut batch: Vec<FastaRecord> = records.by_ref().take(range.len()).collect();
-        let mut stores: Vec<Option<Arc<PackedLetters>>> = Vec::new();
-        while packed.front().is_some_and(|(index, _)| *index < range.end) {
-            let (index, store) = packed.pop_front().expect("a front");
-            stores.resize_with(range.len(), || None);
-            stores[index - range.start] = Some(store);
-        }
-        drop(left);
-        unpack(&mut batch, stores, pool);
         Ok(batch)
     }
 
@@ -407,7 +466,7 @@ impl Drop for Store {
             return;
         }
         let parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] BNQPARTS records={} parts={} in_parts={}",
             self.query_input.input_lengths.len(),
             parts.count,
@@ -709,6 +768,28 @@ fn counted_id(id: &str, id_prefix: &str, n: usize) -> bool {
     })
 }
 
+/// Line RG-KB item 7d: the input records (from 0) across `parts` whose `-parse_deflines` ids a
+/// later record repeats (`query_batch::repeated_earlier_ids`), without unpacking any letters.
+pub(super) fn repeated_earlier_in_parts(parts: &[Part]) -> Vec<usize> {
+    let total: usize = parts.iter().map(Part::len).sum();
+    let iter = parts
+        .iter()
+        .scan(0usize, |first, part| {
+            let base = *first;
+            *first += part.len();
+            Some((base, part))
+        })
+        .flat_map(|(base, part)| {
+            part.special.iter().filter_map(move |(at, _, source)| {
+                source
+                    .as_deref()
+                    .and_then(|source| source.believed.as_deref())
+                    .map(|believed| (base + *at, believed))
+            })
+        });
+    crate::blastinput::query_batch::repeated_earlier_ids(iter, total)
+}
+
 /// EXPERIMENT (LOSAT_X_BNQPARTS): `x_read_queries_packed` into parts of at most `PART_BYTES` bytes
 /// (a record that takes more has a part of its own): the records of `source` (their letters packed
 /// as they are read) and how the reading ended, as `read_queries` reads them. A part is closed before
@@ -874,7 +955,7 @@ static UNPACK_NANOS: AtomicU64 = AtomicU64::new(0);
 pub(super) fn print_summary() {
     let batches = BATCHES.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && batches > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bn_q_drop: batches={batches} records={} letters={}",
             RECORDS.load(Ordering::Relaxed),
             LETTERS.load(Ordering::Relaxed)
@@ -882,7 +963,7 @@ pub(super) fn print_summary() {
     }
     let packed = PACKED.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && packed > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TIMING] x_bn_q_pack: records={packed} letters={} bytes={} unpack_s={:.3}",
             PACKED_LETTERS.load(Ordering::Relaxed),
             PACKED_BYTES.load(Ordering::Relaxed),

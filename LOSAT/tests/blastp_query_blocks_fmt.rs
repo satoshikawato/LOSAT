@@ -520,7 +520,7 @@ fn a_refused_outfmt_0_title_leaves_the_search_of_all_queries() {
         assert!(
             reference
                 .stderr
-                .contains("x_CleanAndCompress reads past the end"),
+                .contains("definition line generator reads past the end"),
             "outfmt {spec}: {}",
             reference.stderr
         );
@@ -853,9 +853,11 @@ fn xml_titles_that_ncbi_cannot_make_leave_the_search_of_all_queries() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// `-db`: one stored title with a Latin-1 byte, on a subject with hits (refused by outfmt 5, 15 and
-// 16; outfmt 8 writes NCBI's 803.7 posts of its Seq-aligns, line RG-KB 9(b)) and on one without
-// (all complete): the block search is not used, and the run ends as the search of all queries does.
+// `-db`: one stored title with a Latin-1 byte, on a subject with hits (outfmt 5, 15 and 16 write
+// NCBI's 803.7 posts of the prefetch's load and of the Hit's read, line RG-KB 9b-2, which
+// `the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_blocks_on` checks
+// against NCBI's bytes; outfmt 8 those of its Seq-aligns, 9(b)) and on one without (all complete):
+// the block search is not used, and the run ends as the search of all queries does.
 // One case per path (CI time): with hits outfmt 5 and 8 (one check, `x_titles_read_allow_blocks`)
 // and 15 (the titles with the taxids, `x_titles_taxids_allow_blocks`), without hits 8 and 16; both
 // checks are unit tests at one and four threads (`database.rs`).
@@ -895,7 +897,7 @@ fn a_database_title_outside_the_printable_range_leaves_the_search_of_all_queries
             &with_hit,
             "cafX",
             "a title on a subject with hits",
-            false,
+            true,
             &[("5", 1), ("15", 1)],
         ),
         (
@@ -957,6 +959,94 @@ fn a_database_title_outside_the_printable_range_leaves_the_search_of_all_queries
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The NCBI-frozen rows `db.tchar.blastp.{5,15,16}` (`tests/db_search_manifest/blastp.tchar.tsv`,
+// line RG-KB 9b-2): titles with bytes outside the printable range, whose 803.7 posts NCBI writes at
+// the prefetch's loads and at each `Hit`'s read. With `LOSAT_X_BPQBLOCK=1` LOSAT must write NCBI's
+// bytes, standard error included, at one and four threads (review 5 of 9b-2, R5b-N3: the posts are
+// checked against NCBI's, not against LOSAT's search of all queries).
+#[test]
+fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_blocks_on() {
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest =
+        std::fs::read_to_string(engine.join("tests/db_search_manifest/blastp.tchar.tsv")).unwrap();
+    let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
+    let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
+    let (id, db, query, extra, format) = (
+        column("row_id"),
+        column("db"),
+        column("query"),
+        column("extra_args"),
+        column("outfmt"),
+    );
+    let frozen = engine.join("tests/fixtures/db_search");
+    let mut rows = 0;
+    for line in lines {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let row = cells[id];
+        if !matches!(
+            row,
+            "db.tchar.blastp.5" | "db.tchar.blastp.15" | "db.tchar.blastp.16"
+        ) {
+            continue;
+        }
+        assert_eq!(
+            cells[extra], "",
+            "{row}: no variable or argument of its own"
+        );
+        // The messages hold the titles' own bytes, which are not UTF-8: compared as bytes.
+        let expected_err = temp_support::expected_losat_bytes(
+            std::fs::read(frozen.join(format!("{row}.err"))).unwrap(),
+        );
+        let post = b"Error: (803.7) [blastp] ";
+        assert!(
+            expected_err.windows(post.len()).any(|at| at == post),
+            "{row}"
+        );
+        let expected_out = temp_support::expected_losat_bytes(
+            std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
+        );
+        for threads in THREADS {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+            for (name, _) in std::env::vars_os() {
+                let text = name.to_string_lossy();
+                if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
+                    || text == "BATCH_SIZE"
+                    || text == "PRE_FETCH_SEQS_LIMIT"
+                    || text.starts_with("NCBI")
+                    || text.starts_with("BLAST")
+                {
+                    command.env_remove(name);
+                }
+            }
+            // No `~/.ncbirc` names a taxonomy database or a BLASTDB.
+            let _files = run_files(&mut command);
+            let output = command
+                .current_dir(engine)
+                .arg("blastp")
+                .args(["-db", cells[db], "-query", cells[query]])
+                .args(["-outfmt", cells[format]])
+                .args(["-num_threads", &threads.to_string()])
+                .env("LOSAT_X_BPQBLOCK", "1")
+                .output()
+                .expect("run LOSAT");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let what = format!("{row} threads {threads}");
+            assert!(output.status.success(), "{what}: {stderr}");
+            assert!(
+                output.stdout == expected_out,
+                "{what}: the bytes of NCBI differ"
+            );
+            assert!(
+                output.stderr == expected_err,
+                "{what}: standard error differs: {stderr}"
+            );
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 3);
 }
 
 // outfmt 5, 16 and 8 with a `-db` path in a directory whose name is outside US-ASCII: the database
@@ -1885,8 +1975,10 @@ fn an_unopenable_side_file_stops_the_blocks_where_it_stops_the_search_of_all_que
 
 // A side file that is a link to `/dev/full`, in the second block: the write fails
 // after the file was opened. As NCBI's (line RG item T6a), a document that the file's buffer writes
-// before its end fails there (802.5 `write fault`): the run stops with status 0 and an empty master;
-// one that the buffer holds to its end fails at its last flush and the run goes on. The blocks do
+// before its end fails there (802.5 `write fault`): the run stops with an empty master; one that
+// the buffer holds to its end fails at its last flush and the run goes on. Both end with
+// `BLAST failed to write output`, status 6, where NCBI's end with status 0 (the Owner's decision
+// RGCUT-1, 2026-12-04; line RG-T item W2c). The blocks do
 // the same at the same report with the same files. Outfmt 14 only, at one thread, in the second block (the first block's
 // stop is that of the test above, and outfmt 13 writes through the same `FsSideFiles`).
 // Linux only: macOS has no `/dev/full`, so the link cannot be opened and the run ends with status 1.
@@ -1922,12 +2014,20 @@ fn a_side_file_that_cannot_be_written_stops_the_blocks_where_it_stops_the_search
                     )
                 };
                 let reference = run(&[SWITCH_OFF], "ref");
-                assert_eq!(reference.0.code, Some(0), "{what}: {}", reference.0.stderr);
+                assert_eq!(reference.0.code, Some(6), "{what}: {}", reference.0.stderr);
                 assert!(
                     reference
                         .0
                         .stderr
-                        .contains("Error: (802.5) [blastp] CObjectOStream: error at byte "),
+                        .ends_with("BLAST failed to write output\n"),
+                    "{what}: {}",
+                    reference.0.stderr
+                );
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+                assert!(
+                    reference.0.stderr.contains(&*losat::wording::losat_text(
+                        "Error: (802.5) [blastp] CObjectOStream: error at byte "
+                    )),
                     "{what}: {}",
                     reference.0.stderr
                 );

@@ -132,11 +132,11 @@ pub struct DeltablastArgs {
     // (`ResolvedBlastpArgs::inclusion_ethresh`).
     pub inclusion_ethresh: f64,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1156-1160
-    // The file is opened when a PSSM is written (`pssm.rs` `AsnPssmWriter`, as
+    // The file is opened when a PSSM is written (`pssm_save::save_asn`, as
     // `CAutoOutputFileReset`), not by the parser.
     pub out_pssm: Option<PathBuf>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1161-1170
-    // The file is opened when a PSSM is written (`pssm.rs` `write_ascii_pssm_files`, as
+    // The file is opened when a PSSM is written (`pssm_save::save_ascii`, as
     // `CAutoOutputFileReset`), not by the parser.
     pub out_ascii_pssm: Option<PathBuf>,
     pub save_pssm_after_last_round: bool,
@@ -145,12 +145,12 @@ pub struct DeltablastArgs {
     /// `BlastpArgs::first_query_ordinal`: the number of the first query of the records of a call
     /// that starts there (`api::run_batches`). 0 on the command line.
     pub first_query_ordinal: usize,
-    /// LOSAT's refusal of a record of these records with the id of a query of an earlier call of
-    /// the run (`query_batch::ScopeRefusal`), where the library searches each query batch as a call
-    /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
-    /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
-    /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The run's numbers of the files of `-save_each_pssm` (`pssm::PssmVersions`, NCBI's
     /// `CAutoOutputFileReset` of the run): a command line's run makes them; the library's query
     /// batches, each a call of its own, share the run's (`api::batches`).
@@ -226,7 +226,7 @@ impl DeltablastArgs {
             save_pssm_after_last_round: args.flag("save_pssm_after_last_round"),
             save_each_pssm: args.flag("save_each_pssm"),
             first_query_ordinal: Default::default(),
-            scope_refusal: Default::default(),
+            batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
             domain_inclusion_ethresh: args.option_or_default("domain_inclusion_ethresh")?,
@@ -236,15 +236,14 @@ impl DeltablastArgs {
     }
 
     /// blastp's arguments for deltablast's search, after LOSAT's refusal of the output formats
-    /// that it does not write yet (outfmt 13 to 16; psiblast's reading of `-outfmt`,
-    /// `PsiblastArgs::check_outfmt`, names deltablast in it).
+    /// that it does not write (psiblast's reading of `-outfmt`, `PsiblastArgs::check_outfmt`,
+    /// names deltablast in it).
     pub fn into_blastp_args(self) -> Result<BlastpArgs> {
         PsiblastArgs::check_outfmt(
             os_str_bytes(&self.outfmt),
             self.out.as_deref(),
             self.export_search_strategy.is_some(),
             BlastpApp::Deltablast,
-            false,
         )?;
         let domain_inclusion_ethresh = self.domain_inclusion_ethresh;
         let mut domain =
@@ -315,8 +314,9 @@ impl DeltablastArgs {
             msa_master_idx: None,
             ignore_msa_master: false,
             phi_pattern: None,
+            phi_pattern_bytes: None,
             first_query_ordinal: self.first_query_ordinal,
-            scope_refusal: self.scope_refusal,
+            batch_scope: self.batch_scope,
             pssm_versions: self.pssm_versions,
             pssm_check: self.pssm_check,
         };

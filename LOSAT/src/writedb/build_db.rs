@@ -9,15 +9,17 @@ use std::io::{Read, Write};
 #[cfg(not(windows))]
 use std::path::Path;
 
+use super::asn_defline::title_pick_refusal;
 use super::asn_source::{
-    fix_asn_delta, null_pointer, write_serial_posts, AsnBioseq, AsnFormat, AsnStream,
-    SeqEntrySource,
+    fix_asn_delta, null_pointer, unset_inst_length, write_serial_posts, AsnBioseq, AsnFormat,
+    AsnStream, SeqEntrySource,
 };
 use super::bioseq::{Bioseq, DeltaFix, ParsedIds};
 use super::convert::{short_nucleotide_data, ShortNucleotideData};
 use super::deflines;
 use super::dir_entry;
 use super::fasta_source::{FixDelta, ResidueStore, SourceErrorKind, TypedBioseqSource, Warn};
+use super::header::encode_defline_set;
 use super::mask_data::range_set::address_order_refusal;
 use super::mask_data::{ranges_are_empty, MaskedRangeSet};
 use super::platform::Platform;
@@ -59,6 +61,20 @@ pub(crate) fn endl(log: &mut dyn Write) -> Result<(), WriteDbError> {
             Err(WriteDbError::ClosedPipe)
         }
         _ => Ok(()),
+    }
+}
+
+/// The end of makeblastdb at a post that met a closed pipe (its diagnostic stream,
+/// `super::makeblastdb::Posts`, where SIGPIPE ends NCBI's process at the post: NCBI BLAST+ 2.17.0
+/// makeblastdb with its standard error a pipe whose reader has closed, no `-logfile`, line RG item
+/// T8c round 4): [`WriteDbError::ClosedPipe`] once the run has ended there
+/// (`super::ofstream::ended_at_closed_pipe`). The build looks at it before each sequence is added
+/// and before `EndBuild`, so that no file is written after the post; a line of the log after it
+/// ends at `endl`.
+pub(crate) fn stop_at_closed_pipe() -> Result<(), WriteDbError> {
+    match super::ofstream::ended_at_closed_pipe() {
+        true => Err(WriteDbError::ClosedPipe),
+        false => Ok(()),
     }
 }
 
@@ -152,8 +168,9 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
 // directory is the C library's (wasi-libc's `getcwd`), which the command sets
 // from the `PWD` that its host gives (`cli::main_entry`) and which is `/`
 // when the host gives none.
-/// `CDirEntry::CreateAbsolutePath` of `dbname`.
-fn create_absolute_path(dbname: &[u8]) -> Vec<u8> {
+/// `CDirEntry::CreateAbsolutePath` of `dbname`. makeblastdb's `-logfile` check takes the output
+/// database's name from here too (`report::log_inputs`), as the build's removal and opening use it.
+pub(crate) fn create_absolute_path(dbname: &[u8]) -> Vec<u8> {
     // `NormalizePath` leaves no separator at the end of a path that is not a
     // root, so `-out sub/` names the database `sub` on every platform.
     #[cfg(windows)]
@@ -807,6 +824,11 @@ impl<'a> BuildDatabase<'a> {
         &self.output_dbname
     }
 
+    /// The run's files (`OpenFiles`), which note a failed write of an output of the build.
+    pub(crate) fn files(&self) -> &OpenFiles {
+        &self.files
+    }
+
     /// The path of the database's files (`new`): NCBI's name of the database
     /// (`GetOutputDbName`), or where the run's files placed them.
     pub(crate) fn database_path(&self) -> &[u8] {
@@ -859,6 +881,8 @@ impl<'a> BuildDatabase<'a> {
                 WriteDbError::Unsupported(String::from_utf8_lossy(&error.message).into_owned())
             }
         })? {
+            // The reader's posts of this record may have ended the run.
+            stop_at_closed_pipe()?;
             let bioseq_id = bioseq.first_id_fasta();
             if let Some(parsed) = bioseq.parsed.as_mut() {
                 if let Some(gi) = deflines::large_gi_to_skip(&parsed.ids, &mut *warn) {
@@ -889,6 +913,7 @@ impl<'a> BuildDatabase<'a> {
                     // membership bits or leaf taxids given).
                     let mut headers = deflines::extract_bioseq_deflines(&bioseq, &mut *warn);
                     self.output_db.post_extracted_deflines(&headers);
+                    self.post_extracted(&mut *warn)?;
                     self.taxids.fix_tax_id(&mut headers);
                     if let Some(fix) = bioseq.delta_fix.take() {
                         self.delta_fix(fix, &mut bioseq, &mut *warn)?;
@@ -901,6 +926,7 @@ impl<'a> BuildDatabase<'a> {
                             .is_some()
                             .then(|| bioseq.parsed.as_ref().map(|parsed| parsed.ids.clone()))
                             .flatten();
+                        stop_at_closed_pipe()?;
                         self.output_db.add_sequence(bioseq)?;
                         self.output_db.set_deflines(headers);
                         added = true;
@@ -912,6 +938,7 @@ impl<'a> BuildDatabase<'a> {
                     // The definition line without `-parse_seqids` gets the global taxid
                     // of `-taxid` (or 0); `-taxid_map` requires `-parse_seqids`.
                     self.output_db.extract_bioseq_deflines(&bioseq);
+                    self.post_extracted(&mut *warn)?;
                     if let Some(fix) = bioseq.delta_fix.take() {
                         self.delta_fix(fix, &mut bioseq, &mut *warn)?;
                     }
@@ -927,6 +954,7 @@ impl<'a> BuildDatabase<'a> {
                             .map(|number| ParsedSeqId::Local(ObjectId::Id(number)))
                             .into_iter()
                             .collect();
+                        stop_at_closed_pipe()?;
                         self.output_db.add_sequence(bioseq)?;
                         self.output_db.set_taxid(self.taxids.global_taxid());
                         added = true;
@@ -934,8 +962,8 @@ impl<'a> BuildDatabase<'a> {
                     }
                 }
             }
-            // The serializer posts its diagnostics while the sequence is
-            // added, before the reader reads (and warns about) the next
+            // The serializer's posts of the publication of the sequence before this one
+            // (`AddSequence`'s `x_Publish`), before the reader reads (and warns about) the next
             // record; both go to the standard error stream in that order.
             self.post_diagnostics(warn);
             if !added {
@@ -1019,6 +1047,9 @@ impl<'a> BuildDatabase<'a> {
             Ok(false) => Err(WriteDbError::Creation("No sequences added".to_string())),
             Err(error) => Err(error),
         };
+        // A post that met a closed pipe ended the run (`stop_at_closed_pipe`): what the build
+        // gave after it, an error included, is not looked at.
+        stop_at_closed_pipe()?;
         match result {
             Err(error) if !error.is_closed_pipe() => match self.end_build(true, warn) {
                 Err(stop) if stop.is_closed_pipe() => {
@@ -1079,6 +1110,8 @@ impl<'a> BuildDatabase<'a> {
         let start = std::time::Instant::now();
         let mut count = 0u64;
         while let Some(mut bioseq) = source.next_bioseq(warn)? {
+            // The reader's posts of this object may have ended the run.
+            stop_at_closed_pipe()?;
             let bioseq_id = bioseq.first_id_fasta();
             if !bioseq.ids.is_empty() {
                 if let Some(gi) = deflines::large_gi_to_skip(&bioseq.ids, &mut *warn) {
@@ -1094,6 +1127,12 @@ impl<'a> BuildDatabase<'a> {
             if bioseq.is_aa != self.is_protein {
                 continue;
             }
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:859-866
+            // `bs->GetLength()` reads `Seq-inst.length` itself, not the map's length the title
+            // took.
+            if bioseq.unset_length {
+                return Err(unset_inst_length());
+            }
             if bioseq.length > 0x7fff_ffff {
                 return Err(WriteDbError::Creation(format!(
                     "Sequences longer than 2,147,483,647 bases are not supported.  Offending \
@@ -1106,6 +1145,7 @@ impl<'a> BuildDatabase<'a> {
                     self.extract_asn_deflines(&mut bioseq, scan_cfastareader, warn)?;
                 if !binary {
                     self.output_db.post_extracted_deflines(&headers);
+                    self.post_extracted(warn)?;
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:477,1478-1512
                 // `x_EditHeaders`: `FixTaxId`, and `s_SetDeflineLeafs` with `m_KeepLeafs` false
@@ -1119,6 +1159,9 @@ impl<'a> BuildDatabase<'a> {
                     return Err(error);
                 }
                 if bioseq.seq_data.is_some() {
+                    if !bioseq.title_alternatives.is_empty() {
+                        return Err(title_pick_refusal(bioseq.title_pick_order));
+                    }
                     let seq_len = bioseq.length as u32;
                     let short = bioseq
                         .seq_data
@@ -1139,6 +1182,7 @@ impl<'a> BuildDatabase<'a> {
                         }),
                         delta_fix: None,
                     };
+                    stop_at_closed_pipe()?;
                     let add_res = self.output_db.add_sequence(writer_bioseq);
                     self.post_diagnostics(warn);
                     add_res?;
@@ -1184,6 +1228,8 @@ impl<'a> BuildDatabase<'a> {
         scan_cfastareader: bool,
         warn: Warn<'_>,
     ) -> Result<(DeflineSet, bool), WriteDbError> {
+        // The other titles matter only where the title is used.
+        let alternatives = std::mem::take(&mut bioseq.title_alternatives);
         if let Some(bin_hdr) = bioseq.binary_header.take() {
             let (decoded, posts) = deflines::decode_binary_deflines_with_names(
                 &bin_hdr,
@@ -1232,6 +1278,25 @@ impl<'a> BuildDatabase<'a> {
             &bioseq.descr_taxids,
         )
         .ok_or_else(|| WriteDbError::Creation("Error: No deflines provided.".to_string()))?;
+        // A title whose text NCBI picks by memory order is used from here on: the bad characters
+        // `post_extracted_deflines` posts must be the same for every text, and the text is stored
+        // with the sequence (`add_asn_bioseqs`); with no sequence data it is not.
+        bioseq.title_alternatives = alternatives;
+        if !bioseq.title_alternatives.is_empty() {
+            let bad_chars = |set: &DeflineSet| {
+                let mut bad = Vec::new();
+                encode_defline_set(set, &mut bad);
+                bad
+            };
+            let bad = bad_chars(&set);
+            for title in &bioseq.title_alternatives {
+                let mut other = set.clone();
+                other.deflines[0].title = Some(title.clone());
+                if bad_chars(&other) != bad {
+                    return Err(title_pick_refusal(bioseq.title_pick_order));
+                }
+            }
+        }
         Ok((set, false))
     }
 
@@ -1321,6 +1386,7 @@ impl<'a> BuildDatabase<'a> {
 
         let mut count = 0u64;
         while let Some(raw) = source.next()? {
+            stop_at_closed_pipe()?;
             if raw.negative_length {
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:969-988
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:139-149
@@ -1513,9 +1579,24 @@ impl<'a> BuildDatabase<'a> {
         Err(error)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:473-485
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:158-161,887-893
+    /// The posts of `ExtractBioseqDeflines`' serialization of a sequence's definition lines, at
+    /// that point: before `AddSequence` publishes the sequence before it (`x_Publish`, which makes
+    /// the database's first files and closes a full volume). A post that meets a closed pipe ends
+    /// the run there, as SIGPIPE ends NCBI's process (`stop_at_closed_pipe`): the sequence before
+    /// it is not written.
+    fn post_extracted(&mut self, warn: Warn<'_>) -> Result<(), WriteDbError> {
+        self.post_diagnostics(warn);
+        stop_at_closed_pipe()
+    }
+
     /// Hands the diagnostics that the writer posted since the last call to
     /// `warn`, the sink of the standard error stream, and flushes any writer stdout (`ib=...`).
     fn post_diagnostics(&mut self, warn: Warn<'_>) {
+        if !self.output_db.has_posts() {
+            return;
+        }
         let diagnostics = self.output_db.take_diagnostics();
         if !diagnostics.is_empty() {
             warn(diagnostics.strip_suffix(b"\n").unwrap_or(&diagnostics));
@@ -1571,6 +1652,7 @@ impl<'a> BuildDatabase<'a> {
     /// pending one (`address_order`) after a close without `erase` that did not fail, is raised
     /// with every file of the build removed.
     pub fn end_build(&mut self, erase: bool, warn: Warn<'_>) -> Result<bool, WriteDbError> {
+        stop_at_closed_pipe()?;
         let closed = self.output_db.close();
         self.post_diagnostics(warn);
         let address_order = self.address_order.take();

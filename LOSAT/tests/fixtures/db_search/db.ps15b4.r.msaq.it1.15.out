@@ -1,0 +1,169 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/x7r/msaq"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "q1",
+              "query_title": "unnamed protein product",
+              "query_len": 60,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "q1",
+                      "title": "unnamed protein product"
+                    }
+                  ],
+                  "len": 60,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 68.5837,
+                      "score": 166,
+                      "evalue": 1.972e-22,
+                      "identity": 60,
+                      "positive": 60,
+                      "query_from": 1,
+                      "query_to": 60,
+                      "hit_from": 1,
+                      "hit_to": 60,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "TMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV",
+                      "hseq": "TMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV",
+                      "midline": "TMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "Query_1",
+                      "accession": "Query_1",
+                      "title": "db protein named query one"
+                    }
+                  ],
+                  "len": 120,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 68.5837,
+                      "score": 166,
+                      "evalue": 8.86921e-22,
+                      "identity": 28,
+                      "positive": 39,
+                      "query_from": 1,
+                      "query_to": 60,
+                      "hit_from": 61,
+                      "hit_to": 120,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "TMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV",
+                      "hseq": "TNIGKIHLVIGPMFAGKSSTIIKIYQKKIKMQKRCVFIKHVKDNRYGCELTETVTHSGQT",
+                      "midline": "T  G++ LV GPMFAGKS+ +  IYQ++    K C+F+KH  + RYGC     VTH+G+ "
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 10.8038,
+                      "score": 16,
+                      "evalue": 8.64659,
+                      "identity": 4,
+                      "positive": 6,
+                      "query_from": 39,
+                      "query_to": 56,
+                      "hit_from": 4,
+                      "hit_to": 21,
+                      "align_len": 18,
+                      "gaps": 0,
+                      "qseq": "KHSLETRYGCGTGTIVTH",
+                      "hseq": "SHTVTETLECGYRNDKVH",
+                      "midline": " H++     CG      H"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "zz",
+                      "accession": "zz",
+                      "title": "other"
+                    }
+                  ],
+                  "len": 70,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 55.4869,
+                      "score": 132,
+                      "evalue": 3.68156e-17,
+                      "identity": 40,
+                      "positive": 40,
+                      "query_from": 21,
+                      "query_to": 60,
+                      "hit_from": 1,
+                      "hit_to": 40,
+                      "align_len": 40,
+                      "gaps": 0,
+                      "qseq": "LKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV",
+                      "hseq": "LKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV",
+                      "midline": "LKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV"
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 32.3749,
+                      "score": 72,
+                      "evalue": 5.54422e-08,
+                      "identity": 12,
+                      "positive": 15,
+                      "query_from": 1,
+                      "query_to": 20,
+                      "hit_from": 41,
+                      "hit_to": 60,
+                      "align_len": 20,
+                      "gaps": 0,
+                      "qseq": "TMAGRVELVTGPMFAGKSTY",
+                      "hseq": "TNIGKIHLVIGPMFAGKSST",
+                      "midline": "T  G++ LV GPMFAGKS+ "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 250,
+                "hsp_len": 12,
+                "eff_space": 10272,
+                "kappa": 0.0395909773326762,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "q1:  q1: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics "
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

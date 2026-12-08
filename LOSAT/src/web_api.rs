@@ -81,8 +81,10 @@ impl FastaStore {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
 // Catch standard exceptions and report their message through `LOG_POST`.
 // Preserve the Rust engine context and its underlying cause across the ABI.
+// NCBI's texts that name NCBI's C++ Toolkit leave in LOSAT's words
+// (`wording::internal_names_text`, PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12).
 fn engine_error(err: anyhow::Error) -> String {
-    format!("{err:#}")
+    crate::wording::internal_names_text(&format!("{err:#}")).into_owned()
 }
 
 fn set_result(bytes: Vec<u8>) {
@@ -306,7 +308,7 @@ fn parse_blastn_args(
         hits_only: false,
         db_reader_one_thread: false,
         first_query_ordinal: 0,
-        scope_refusal: None,
+        batch_scope: None,
     };
 
     let mut index = 0;
@@ -445,7 +447,7 @@ fn parse_tblastx_args(
         taxdb_setting: None,
         first_query_ordinal: 0,
         one_query_batch: false,
-        scope_refusal: None,
+        batch_scope: None,
         matrix_file: None,
         command_line: None,
     };
@@ -491,12 +493,12 @@ fn parse_tblastx_args(
         } else if let Some(value) = flag.strip_prefix("-outfmt=") {
             args.outfmt = crate::blastinput::value_parsers::tblastx_v1_outfmt(value)?.into();
         } else if flag == "-evalue" {
-            args.evalue = next_arg(extra_args, &mut index, flag)?
-                .parse()
+            // The forms that NCBI's CArg_Double reads, as the CLI and v1's other programs
+            // (`web_v1_argv::ncbi_double`; line RG item X-evalue-nan).
+            args.evalue = crate::web_v1_argv::ncbi_double(next_arg(extra_args, &mut index, flag)?)
                 .map_err(|err| format!("{flag} parse error: {err}"))?;
         } else if let Some(value) = flag.strip_prefix("-evalue=") {
-            args.evalue = value
-                .parse()
+            args.evalue = crate::web_v1_argv::ncbi_double(value)
                 .map_err(|err| format!("{flag} parse error: {err}"))?;
         } else {
             return Err(format!("unsupported tblastx argument for web API: {flag}"));
@@ -584,11 +586,12 @@ fn parse_blastp_args(
         app: blastp::args::BlastpApp::Blastp,
         taxdb_setting: None,
         matrix_search: None,
+        db_handler_writes: Default::default(),
         inclusion_ethresh: None,
         gap_trigger: None,
         sum_stats: false,
         first_query_ordinal: 0,
-        scope_refusal: None,
+        batch_scope: None,
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,
@@ -611,15 +614,15 @@ fn parse_blastp_args(
         } else if let Some(value) = flag.strip_prefix("-outfmt=") {
             args.outfmt = value.into();
         } else if flag == "-evalue" {
+            // The forms that NCBI's CArg_Double reads, as the CLI and v1's other programs
+            // (`web_v1_argv::ncbi_double`; line RG item X-evalue-nan).
             args.evalue = Some(
-                next_arg(extra_args, &mut index, flag)?
-                    .parse()
+                crate::web_v1_argv::ncbi_double(next_arg(extra_args, &mut index, flag)?)
                     .map_err(|err| format!("{flag} parse error: {err}"))?,
             );
         } else if let Some(value) = flag.strip_prefix("-evalue=") {
             args.evalue = Some(
-                value
-                    .parse()
+                crate::web_v1_argv::ncbi_double(value)
                     .map_err(|err| format!("{flag} parse error: {err}"))?,
             );
         } else if flag == "-threshold" {

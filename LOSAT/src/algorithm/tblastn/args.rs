@@ -181,12 +181,12 @@ pub struct TblastnArgs {
     /// command line and the library (`find_matrix_file`); `None` in LOSAT Web. Not a public
     /// option.
     pub matrix_file: Option<PathBuf>,
-    /// LOSAT's refusal of a record of these records with the id of a query of an earlier call of
-    /// the run (`query_batch::ScopeRefusal`), where the library searches each query batch as a call
-    /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
-    /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
-    /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
 }
 
 impl TblastnArgs {
@@ -259,7 +259,7 @@ impl TblastnArgs {
             taxdb_setting: Default::default(),
             first_query_ordinal: Default::default(),
             matrix_file: Default::default(),
-            scope_refusal: Default::default(),
+            batch_scope: Default::default(),
         })
     }
 }
@@ -623,16 +623,27 @@ impl TblastnArgs {
         // The PSSM is read by the last handler of tblastn's options (`CPsiBlastArgs`, after the
         // composition-based statistics, tblastn_args.cpp:128-130), before `Validate`.
         let pssm = match self.in_pssm.as_deref().filter(|_| read_files) {
-            Some(path) => Some(std::sync::Arc::new(super::in_pssm::read(
-                path,
-                &matrix_name,
-                gap_open,
-                gap_extend,
-                self.export_search_strategy.is_some(),
-                self.db.is_some(),
-                self.archive.as_ref(),
-                diagnostics,
-            )?)),
+            Some(path) => {
+                let mut search = super::in_pssm::read(
+                    path,
+                    &matrix_name,
+                    gap_open,
+                    gap_extend,
+                    self.export_search_strategy.is_some(),
+                    self.db.is_some(),
+                    self.archive.as_ref(),
+                    diagnostics,
+                )?;
+                // The XML and JSON reports' query definition that NCBI makes from the query's
+                // annotations, refused where NCBI's report would read it: the query set-up's
+                // stop, after the search strategy's request (line WQA DECISIONS 153, row 22).
+                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                    &mut search,
+                    outfmts.unwrap_or(&own_outfmt),
+                    "TBLASTN",
+                );
+                Some(std::sync::Arc::new(search))
+            }
             None => None,
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1050-1055
@@ -783,8 +794,9 @@ pub(super) fn check_search_limits(args: &ResolvedTblastnArgs) -> Result<()> {
         )?;
     }
     let (compo_adjust_mode, _) = composition(args);
-    // An infinite -evalue, or DBL_MAX with the composition-based redo (decision D12;
-    // `protein_options_check::check_evalue_limit`). A smaller -evalue such as 1e308 runs.
+    // An infinite -evalue or DBL_MAX, with the composition-based redo only (decision D12;
+    // `protein_options_check::check_evalue_limit`). A smaller -evalue such as 1e308 runs, and
+    // without the redo every value does.
     crate::blastinput::protein_options_check::check_evalue_limit(
         args.evalue,
         compo_adjust_mode.is_enabled(),

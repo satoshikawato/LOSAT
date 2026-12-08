@@ -258,7 +258,9 @@ pub fn run_blast_formatter(
 /// `Ok(())`, as the command line prints it and exits with status 0, and as the library's other
 /// tools do. The call runs NCBI's application start, as the command line does:
 /// the file of `-logfile` gets its messages, the file of `-conffile` is loaded, the versions are
-/// printed to `output`, and `-dryrun` ends the call after the arguments and the settings.
+/// printed to `output`, and `-dryrun` ends the call after the arguments and the settings. A help
+/// or a version that `output` does not take (its write or flush fails) is an error, `BLAST failed
+/// to write output`, as the command line ends with exit status 6 (line RG-T item W2f).
 pub fn run_makeblastdb(
     argv: &[&str],
     input: &mut dyn Read,
@@ -306,7 +308,8 @@ pub(crate) struct MakeblastdbEnd {
 /// makeblastdb with the words `argv` (after the program's name), as the command line runs them
 /// (`cli::main_entry`): the application start, the versions, the configuration load, NCBI's
 /// reader, `-dryrun`, LOSAT's refusals and settings and makeblastdb's checks of the environment and
-/// the registry, then the build (`makeblastdb::run_in`; not for `MakeblastdbCall::WebCheck`).
+/// the registry, then the build (`makeblastdb::run_in`; for `MakeblastdbCall::WebCheck` its steps up
+/// to and with the log's opening, `makeblastdb::Steps::Check`).
 /// `input` is the command line's standard input, `output` its standard output and `diagnostics`
 /// its standard error, which get the bytes that the command line writes there. The files of
 /// `-logfile` go to `files` (`RunFiles::Disk` for the library; for LOSAT Web a `Receiver` whose
@@ -339,6 +342,8 @@ pub(crate) fn makeblastdb_call(
     // (`ncbi_version::print`, line RG item E3), then the configuration load.
     let start = ApplicationStart::of_process("makeblastdb", argv);
     let name = log_file(argv);
+    // The reading of the arguments that the `-logfile` check makes rides in the start
+    // (`Opened::reading`), and the run's reader takes it (`ncbi_app::read`).
     let opened = super::start::open_logged(start, |start| {
         if let Some(reason) = name
             .filter(|name| special_log_target(Some(name)).is_none())
@@ -354,12 +359,12 @@ pub(crate) fn makeblastdb_call(
                 name,
             ),
             MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
-                match opened_files.log_target_for(argv, start, name)? {
-                    ToolLog::Target(target) => Ok(target),
-                    ToolLog::Stdout => Ok(DiagTarget::Stream(Mutex::new(Box::new(PendingWriter(
-                        pending.clone(),
-                    ))))),
-                }
+                let (log, reading) = opened_files.log_target_for(argv, start, name)?;
+                let target = match log {
+                    ToolLog::Target(target) => target,
+                    ToolLog::Stdout => DiagTarget::stream(Box::new(PendingWriter(pending.clone()))),
+                };
+                Ok((target, reading))
             }
         }
     });
@@ -378,13 +383,14 @@ pub(crate) fn makeblastdb_call(
         pending,
         out: output,
     };
+    let checked = opened.reading.take();
     let (status, result) = makeblastdb_started(
         &mut opened,
         argv,
         input,
         &mut output,
         recorded,
-        (call, &opened_files),
+        (call, &opened_files, checked),
     );
     let _ = output.write_pending();
     drop(opened);
@@ -457,12 +463,23 @@ fn makeblastdb_started(
     input: &mut dyn Read,
     output: &mut dyn Write,
     mut recorded: Recorded<'_>,
-    (call, files): (MakeblastdbCall, &OpenFiles),
+    (call, files, checked): (
+        MakeblastdbCall,
+        &OpenFiles,
+        Option<crate::ncbi_app::args::Reading>,
+    ),
 ) -> (i32, Result<(), Error>) {
     let words = || ["losat", "makeblastdb"].iter().chain(argv).copied();
+    let tool = crate::cli::reader::tool("makeblastdb").expect("makeblastdb is on the reader");
+    // The version on `output`; a failed write ends the run as the command line's
+    // (`ncbi_app::print`: exit status 6 and its text on the diagnostics).
     if let Some(text) = crate::cli::ncbi_version_request(words()) {
-        let _ = output.write_all(text.as_bytes());
-        return (0, Ok(()));
+        let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
+        // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
+        diag.ignore_sigpipe();
+        let status = crate::ncbi_app::print(output, text.as_bytes(), &mut diag);
+        drop(diag);
+        return (status, outcome(status, recorded.bytes));
     }
     match opened
         .start
@@ -477,7 +494,6 @@ fn makeblastdb_started(
     // diagnostics and its posts where the diagnostics go (the file of `-logfile`); `-xmlhelp`
     // prints NCBI's XML in LOSAT Web, as on the command line (`cli::xml_help_text`), and the
     // library refuses it.
-    let tool = crate::cli::reader::tool("makeblastdb").expect("makeblastdb is on the reader");
     let (words, dryrun) = match preparse(argv) {
         Preparsed::Words { words, dryrun, .. } => (words, dryrun),
         Preparsed::Version(_) => unreachable!("the versions are printed above"),
@@ -490,6 +506,8 @@ fn makeblastdb_started(
         }
     };
     let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
+    // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
+    diag.ignore_sigpipe();
     let read = crate::ncbi_app::read(
         tool,
         &words,
@@ -497,11 +515,16 @@ fn makeblastdb_started(
         &mut diag,
         xml_help,
         &crate::report::run_files::OpenFiles::disk(),
+        checked,
     );
     drop(diag);
     let args = match read {
         Ok(args) => args,
         Err(crate::ncbi_app::ReadEnd::Exit(0)) => return (0, Ok(())),
+        // The help on `output` failed: the run's end, as the version's above.
+        Err(crate::ncbi_app::ReadEnd::WriteFailed(status)) => {
+            return (status, outcome(status, recorded.bytes))
+        }
         Err(crate::ncbi_app::ReadEnd::Exit(status)) => {
             return (status, Err(Error::written_argv(recorded.bytes)))
         }
@@ -544,16 +567,27 @@ fn makeblastdb_started(
     if let Err(reason) = checked {
         return (1, Err(refused(recorded, reason.as_bytes())));
     }
-    if call == MakeblastdbCall::WebCheck {
-        return (0, Ok(()));
-    }
-    let now = LocalTime::now();
+    // LOSAT Web's check takes the build's own steps up to and with the log's opening of
+    // `-logfile`, which it resolves without opening it (`makeblastdb::Steps::Check`; line NP WW4f,
+    // 2026-11-28).
+    let now;
+    let steps = match call {
+        MakeblastdbCall::WebCheck => makeblastdb::Steps::Check {
+            target: &opened.target,
+        },
+        MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
+            now = LocalTime::now();
+            makeblastdb::Steps::Build {
+                env: makeblastdb::MakedbEnv::from_env(&|name| std::env::var_os(name)),
+                now: now.as_ref(),
+                platform: Platform::host(),
+            }
+        }
+    };
     let status = makeblastdb::run_in(
         &args,
-        makeblastdb::MakedbEnv::from_env(&|name| std::env::var_os(name)),
+        steps,
         &settings,
-        now.as_ref(),
-        Platform::host(),
         (input, output, &mut recorded),
         files,
     );

@@ -1,0 +1,20 @@
+Bioseq-set ::= {
+  class nuc-prot,
+  descr { source { org { taxname "Escherichia coli" } } },
+  seq-set {
+    seq {
+      id { local str "n_b3" },
+      descr { title "b3 dna" },
+      inst { repr raw, mol dna, length 66, seq-data iupacna "ATGGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTGCTTAA" },
+      annot { { data ftable { { data biosrc { org { taxname "Org A" } }, location int { from 0, to 65, id local str "n_b3" } } } } }
+    },
+    seq {
+      id { local str "p_b3" },
+      descr { title "kinase [Escherichia coli]" },
+      inst { repr raw, mol aa, length 21, seq-data ncbieaa "MAAAAAAAAAAAAAAAAAAAA" }
+    }
+  },
+  annot { { data ftable {
+    { data cdregion {}, product whole local str "p_b3", location int { from 0, to 65, id local str "n_b3" } }
+  } } }
+}

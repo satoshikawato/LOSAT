@@ -59,6 +59,7 @@ use crate::core::composition_adjustment::redo_alignment::{
     BlastRedoAlignParams, EMatrixAdjustRule,
 };
 use crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus;
+use crate::sequence::packed_subject::{PackedNucleotide, SubjectNt};
 use crate::stats::karlin::evalue_from_raw_score;
 use crate::stats::spouge::{blast_spouge_stoe, lookup_protein_gumbel_params, BlastGumbelBlk};
 use crate::stats::tables::{
@@ -85,6 +86,13 @@ pub(super) struct LocalStageDProfile<'a> {
     /// empty: each query is its record, from 0): the lower-case runs of the record mask a split
     /// query's chunks (`protein_chunk_part_in_record`).
     pub query_records: &'a [(&'a [u8], usize)],
+    /// The run's query scopes and the number of the batch's first searched query in them
+    /// (`(None, 0)` where no query repeats an earlier record): each query's repeat
+    /// (`QueryScopes::repeat`), whose messages are of its set-up (`SetupEngineError::unknown_matrix`).
+    pub query_repeats: (
+        Option<&'a crate::blastinput::query_batch::QueryScopes>,
+        usize,
+    ),
     /// The numbers of the subject set that the statistics read (a database's, `-dbsize`).
     pub subject_set: SubjectSetNumbers,
     /// The Seq-aligns are requested (outfmt 8, 12; `ReportNeeds::seqalign`): the HSPs of a
@@ -827,14 +835,14 @@ pub(super) fn x_search_batches<'p>(
                 crate::utils::xreach::x_reach!("LOSAT_X_TBNOWNPOOLS", own_pools > 0);
             }
             if crate::utils::threading::diagnostics_enabled() {
-                crate::utils::threading::write_diagnostic_line(format!(
+                crate::report::ostream::diagnostic_post(format!(
                     "[losat-thread-stage] program=tblastn stage=query_batches batches={} threads={} side_by_side={} one_after_another={} own_pools={}\n",
                     ranges.len(),
                     pool.threads(),
                     side_by_side,
                     ranges.len() - side_by_side - own_pools,
                     own_pools
-                ));
+                ).as_bytes());
             }
             let (ranges, rest) = ranges.split_at(side_by_side);
             let (rest, own) = rest.split_at(rest.len() - own_pools);
@@ -1183,14 +1191,21 @@ impl SetupEngineError {
     /// with the messages of the queries' set-up: the text of each of `queries`
     /// (`common::unknown_matrix::unknown_matrix_message_of`), with its warnings of no letters and of O read
     /// as X (`query_warnings::query_messages`; the score block's own come later; NCBI BLAST+
-    /// 2.17.0, `-matrix FOO -ungapped -comp_based_stats 0`, line O4c).
-    pub(crate) fn unknown_matrix(queries: &[Vec<u8>]) -> Self {
-        use crate::report::query_warnings::query_messages;
+    /// 2.17.0, `-matrix FOO -ungapped -comp_based_stats 0`, line O4c), or, for a query read past
+    /// the end of the earlier record whose ids it repeats (`repeat`, by query of `queries`), the
+    /// message of that read (NCBI BLAST+ 2.17.0, `um` rows of probe 5 of line RG-KB item 7d).
+    pub(crate) fn unknown_matrix(
+        queries: &[Vec<u8>],
+        (scopes, first): (Option<&crate::blastinput::query_batch::QueryScopes>, usize),
+    ) -> Self {
+        use crate::blastinput::query_batch::QueryScopes;
+        use crate::report::query_warnings::{messages_of, QueryRead};
+        let repeat = |at: usize| QueryScopes::repeat(scopes, first + at);
         Self(std::borrow::Cow::Owned(
             crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
-                queries
-                    .iter()
-                    .map(|query| query_messages(query, true, false, false)),
+                queries.iter().enumerate().map(|(at, query)| {
+                    messages_of(query, QueryRead::Protein, repeat(at), true, false, false)
+                }),
             ),
         ))
     }
@@ -1351,7 +1366,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // unknown matrix fails every batch there (`tblastn_app::search` fails the first searched one
     // with NCBI's engine error).
     if scoring.unknown_matrix {
-        return Err(SetupEngineError::unknown_matrix(queries).into());
+        return Err(SetupEngineError::unknown_matrix(queries, profile.query_repeats).into());
     }
     let code = GeneticCode::try_from_id(profile.genetic_code).map_err(anyhow::Error::msg)?;
     // The set's numbers: a database's, or those of the FASTA subjects (`SubjectSetNumbers`).
@@ -1919,7 +1934,9 @@ fn run_local_search_with_redo<R: MatchRedo>(
         // the stage lets it go after its last match (`_done`, declared before `held`).
         let _done = x_stage.x_match(oid);
         let held = x_stage.held(oid)?;
-        let subject = held.nt();
+        // The letters of the redo and of the reports' counts (`XRedoLetters`).
+        let letters = XRedoLetters::of(&x_stage, oid, &held, list.hsps.iter())?;
+        let subject = letters.redo(held.nt());
         let incoming: Vec<_> = list.hsps.iter().map(|hsp| hsp.hsp).collect();
         // The matrix that the match's adjustments leave, for the engine positives
         // (`postredo_engine_positives`).
@@ -1976,7 +1993,12 @@ fn run_local_search_with_redo<R: MatchRedo>(
             )
         };
         reap_by_evalue(&mut postredo, profile.expect_value);
-        if postredo.hsps.is_empty() {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687
+        // The match is kept when its best e-value is at most `-evalue`; an `-evalue` of NaN keeps
+        // none, though the reaping above keeps every HSP. (An empty list is not kept either: its
+        // best e-value is DBL_MAX, above every `-evalue` that LOSAT runs with the redo.)
+        let significant = postredo.best_evalue <= profile.expect_value;
+        if postredo.hsps.is_empty() || !significant {
             return Ok(None);
         }
         let candidate = CompoHeapRecord {
@@ -1986,6 +2008,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
         };
         let bits = normalize_postredo_scores(&mut postredo, scaled.lambda, log_k, scale);
         let mut target = TargetTranslation::of(subject, &code);
+        let mut report_target = letters.report(held.nt(), &code);
         let mut owned: Vec<_> = survivors.into_iter().map(Some).collect();
         let payloads = postredo
             .hsps
@@ -2019,7 +2042,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 let (_, (report_ident, report_mismatches)) = report_converted_stats(
                     &converted,
                     &report_queries[context],
-                    &mut target,
+                    report_target.as_mut().unwrap_or(&mut target),
                     scoring.matrix,
                 )?;
                 Ok(KappaHspPayload {
@@ -2602,7 +2625,7 @@ fn x_all_chunks(subjects: SubjectLetters<'_>, bases: u64) -> Vec<std::ops::Range
     let ends: std::sync::Arc<[u32]> = match subjects {
         SubjectLetters::Stream(stream) => stream.x_kept_cut(bases, || {
             let mut cut = XChunkCut::new(bases);
-            stream.x_approx_lengths(|length| cut.push(u64::from(length)));
+            stream.x_approx_lengths(|length| cut.push(length));
             cut.ends()
         }),
         _ => {
@@ -3693,14 +3716,18 @@ impl PreliminarySink for PreliminaryCollector {
                 .filter(|h| h.context == context)
                 .collect();
             if !hsps.is_empty() {
-                let best_evalue = hsps.iter().map(|h| h.evalue).reduce(f64::min).unwrap();
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:129-161:
                 // Each context owns an independently capped preliminary list.
                 let collector = self.hitlists[context]
                     .get_or_insert(KappaResultHitList::new(self.prelim_size)?);
                 collector.update(KappaResultList {
                     oid: i32::try_from(oid)?,
-                    hsps: LinkedHspList { hsps, best_evalue },
+                    // `update` sets the list's best e-value (`s_BlastGetBestEvalue` in
+                    // `Blast_HitListUpdate`, `stage_d_results::refresh_best_evalue`).
+                    hsps: LinkedHspList {
+                        hsps,
+                        best_evalue: 0.0,
+                    },
                     payloads: Vec::new(),
                 })?;
             }
@@ -4144,7 +4171,7 @@ fn run_preliminary_subjects_into(
     reduce_subjects()?;
     #[cfg(feature = "parallel")]
     if let Some(line) = x_flow.as_ref().and_then(|flow| flow.stats_line()) {
-        eprintln!("{line}");
+        crate::report::ostream::diag_line!("{line}");
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1668:
     // NCBI keeps per-thread diagnostics separate instead of sharing one structure across threads.
@@ -4159,10 +4186,10 @@ fn run_preliminary_subjects_into(
                 flow.peak_waiting()
             )
         });
-        crate::utils::threading::write_diagnostic_line(format!(
+        crate::report::ostream::diagnostic_post(format!(
             "[losat-thread-activity] program=tblastn stage=subject_core work_items={} worker_slots={:?} peak_active={} pool_entries=1{}\n",
             subjects.count(), workers, peak.load(Ordering::SeqCst), x_flow_fields
-        ));
+        ).as_bytes());
     }
     Ok(())
 }
@@ -4215,11 +4242,8 @@ fn direct_local_evalues(
             source_index,
         })
         .collect();
-    let best_evalue = hsps
-        .iter()
-        .map(|h| h.evalue)
-        .reduce(f64::min)
-        .unwrap_or(0.0);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1922
+    let best_evalue = crate::common::best_evalue(hsps.iter().map(|h| h.evalue));
     LinkedHspList { hsps, best_evalue }
 }
 
@@ -4408,6 +4432,10 @@ fn ungapped_subject_steps(
         XPrelimSubject::Nt(subject) => subject,
         XPrelimSubject::Stream(stream, oid, _) => {
             x_store = stream.read_stage(oid)?;
+            stream.fetched(
+                oid,
+                crate::algorithm::common::database::AmbiguityFetch::Preliminary,
+            )?;
             crate::sequence::packed_subject::SubjectNt::Packed(&x_store)
         }
     };
@@ -4497,6 +4525,13 @@ fn finish_local_ungapped(
         let _done = x_stage.x_match(oid);
         let held = x_stage.held(oid)?;
         let mut target = TargetTranslation::of(held.nt(), steps.code);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:971-1022
+        // The engine's counts read the re-evaluation's fetch of the whole subject; the reports'
+        // read the letters of the formatter's fetch (`XStageSubjects::shown`).
+        let shown = x_stage.shown(oid, &held);
+        let mut shown_target = shown
+            .as_ref()
+            .map(|shown| TargetTranslation::of(SubjectNt::Packed(shown), steps.code));
         let payloads = list
             .hsps
             .iter()
@@ -4510,15 +4545,21 @@ fn finish_local_ungapped(
                     )?)],
                     matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
                 };
-                let (
-                    (ident, positives, length, mismatches, gap_opens, gap_letters),
-                    (report_ident, report_mismatches),
-                ) = report_converted_stats(
+                let (mut stats, (report_ident, report_mismatches)) = report_converted_stats(
                     &converted,
                     &steps.query_nomask[context],
-                    &mut target,
+                    shown_target.as_mut().unwrap_or(&mut target),
                     steps.matrix,
                 )?;
+                if shown_target.is_some() {
+                    stats = postredo_converted_stats_with_matrix(
+                        &converted,
+                        &steps.query_nomask[context],
+                        &mut target,
+                        steps.matrix,
+                    )?;
+                }
+                let (ident, positives, length, mismatches, gap_opens, gap_letters) = stats;
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1918-1928
                 // The bit score of the context's ungapped block: (score * Lambda - ln K) / ln 2.
                 Ok(KappaHspPayload {
@@ -4553,6 +4594,134 @@ fn finish_local_ungapped(
         }
     }
     Ok(results)
+}
+
+/// The letters of the first pass of a list in `finish_local_mode0_no_sum_stats`.
+#[derive(Clone, Copy)]
+enum XFirst<'s> {
+    /// A list of the main loop: the subject's letters, or none (the list is deferred to its
+    /// batch, `x_batch_traced`) where its slices can have other letters.
+    Main,
+    /// A list traced in the order of its batch: the slices of NCBI's partial fetch, or `None`
+    /// (the whole subject) after a list of the batch met a fence.
+    Batch(Option<&'s PackedNucleotide>),
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1559-1565
+/// Subject `oid` as NCBI's partial fetch for the HSPs `hsps` reads it
+/// (`XStageSubjects::slices` on `common::database::x_partial_ranges` of the HSPs'
+/// `translated_partial_span`s), or `None` where its slices have its store's letters.
+fn x_hsp_slices<'h>(
+    stage: &super::x_db_stream::XStageSubjects<'_>,
+    oid: usize,
+    hsps: impl Iterator<Item = &'h LinkedHsp>,
+) -> Result<Option<PackedNucleotide>> {
+    use crate::algorithm::common::database::{translated_partial_span, x_partial_ranges};
+    stage.slices(oid, |length| {
+        let spans = hsps.map(|linked| {
+            let hsp = &linked.hsp;
+            translated_partial_span(hsp.s_start, hsp.s_end, i32::from(hsp.frame), length)
+        });
+        x_partial_ranges(spans, length)
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3544-3567,3693-3701
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:971-1022
+/// The letters of one redone match (`run_local_search_with_redo`). NCBI redoes the match on its
+/// partial fetch of the subject (the slices of the ranges of the list's HSPs) and counts the
+/// identities on a fetch of the same ranges; its redo's windows lie inside the slices. Only where
+/// the slices can have other letters than the subject (`XStageSubjects::damaged`) are they made
+/// (`slices`); the reports' counts read the letters of the formatter's fetch (`shown`,
+/// `XStageSubjects::shown`), else the subject whole.
+struct XRedoLetters {
+    slices: Option<PackedNucleotide>,
+    shown: Option<PackedNucleotide>,
+}
+
+impl XRedoLetters {
+    /// The letters of the match of the HSPs `hsps` of subject `oid`, held as `held`.
+    fn of<'h>(
+        stage: &super::x_db_stream::XStageSubjects<'_>,
+        oid: usize,
+        held: &super::x_db_stream::XHeld<'_>,
+        hsps: impl Iterator<Item = &'h LinkedHsp>,
+    ) -> Result<Self> {
+        Ok(Self {
+            slices: x_hsp_slices(stage, oid, hsps)?,
+            shown: stage.shown(oid, held),
+        })
+    }
+
+    /// The letters that the redo and the engine's counts read, of the subject `whole`.
+    fn redo<'s>(&'s self, whole: SubjectNt<'s>) -> SubjectNt<'s> {
+        self.slices.as_ref().map_or(whole, SubjectNt::Packed)
+    }
+
+    /// The translations of the letters that the reports' counts read where they are not the
+    /// redo's (`redo`), of the subject `whole`, by genetic code `code`.
+    fn report<'s>(
+        &'s self,
+        whole: SubjectNt<'s>,
+        code: &'s GeneticCode,
+    ) -> Option<TargetTranslation<'s>> {
+        let letters = match (&self.shown, &self.slices) {
+            (Some(shown), _) => SubjectNt::Packed(shown),
+            (None, Some(_)) => whole,
+            (None, None) => return None,
+        };
+        Some(TargetTranslation::of(letters, code))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1559-1688
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203,591-606
+// NCBI's traceback reads the lists of one subject as one batch, by descending query index (the
+// stream's stable sort by decreasing subject, read from its end), fetches the slices of the
+// ranges of all their HSPs (`BLAST_SetupPartialFetching`) and traces each list on them; when an
+// alignment meets a fence it frees the ranges, fetches the whole subject and traces that list
+// again, and the later lists of the batch read the whole subject.
+/// The result of list `index` of `lists` (`finish_local_mode0_no_sum_stats`'s
+/// `preliminary_lists`), whose subject's slices can have other letters than the subject
+/// (`XStageSubjects::damaged`): with the first of its batch, every list of the subject is traced
+/// by `item` in NCBI's order on its slices (`XStageSubjects::slices` of the partial-fetch ranges,
+/// `common::database::x_partial_ranges` of every HSP's `translated_partial_span`) until one
+/// meets a fence, after it on the whole subject (`None`), and kept in `traced` for the main loop.
+#[allow(clippy::type_complexity)]
+fn x_batch_traced<'l>(
+    lists: &'l [(usize, usize, LinkedHspList)],
+    index: usize,
+    stage: &super::x_db_stream::XStageSubjects<'_>,
+    traced: &mut HashMap<usize, (i32, Option<KappaResultList>)>,
+    item: impl Fn(
+        usize,
+        usize,
+        &'l LinkedHspList,
+        Option<&PackedNucleotide>,
+    ) -> Result<Option<((i32, Option<KappaResultList>), bool)>>,
+) -> Result<(i32, Option<KappaResultList>)> {
+    if let Some(done) = traced.remove(&index) {
+        return Ok(done);
+    }
+    let oid = lists[index].1;
+    let mut batch: Vec<usize> = (0..lists.len()).filter(|&at| lists[at].1 == oid).collect();
+    batch.sort_by_key(|&at| std::cmp::Reverse(lists[at].0));
+    let hsps = batch.iter().flat_map(|&at| lists[at].2.hsps.iter());
+    let slices = x_hsp_slices(stage, oid, hsps)?;
+    let mut first = slices.as_ref();
+    for &at in &batch {
+        let (context, _, list) = &lists[at];
+        let (result, fenced) = item(*context, oid, list, first)?
+            .context("LOSAT internal error: a list of a batch was deferred")?;
+        if fenced && first.is_some() {
+            stage.whole(oid)?;
+            first = None;
+        }
+        traced.insert(at, result);
+    }
+    traced
+        .remove(&index)
+        .context("LOSAT internal error: a list is missing from its batch")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:200-251,675-721,
@@ -4597,22 +4766,41 @@ fn finish_local_mode0_no_sum_stats(
         preliminary_lists.iter().map(|(_, oid, _)| *oid),
     );
     // The traceback of one list and what its result keeps: the posttraceback subject length, and
-    // the HSPs with their statistics and report counts unless none is left. A function of the list
-    // alone (its query, its subject and the search's parameters).
+    // the HSPs with their statistics and report counts unless none is left, with whether an
+    // alignment met a fence of the first pass's letters. A function of the list alone (its query,
+    // its subject and the search's parameters), and of the letters of its first pass (`first`):
+    // `Main` reads the subject whole, or defers (`None`) a subject whose slices of NCBI's partial
+    // fetch can have other letters (`XStageSubjects::damaged`), whose lists are traced in NCBI's
+    // order of its batch (`x_batch_traced`) with `Batch` (the slices, `None` after a fence).
     let item = |context: usize,
                 oid: usize,
-                preliminary: &LinkedHspList|
-     -> Result<(i32, Option<KappaResultList>)> {
+                preliminary: &LinkedHspList,
+                first: XFirst<'_>|
+     -> Result<Option<((i32, Option<KappaResultList>), bool)>> {
         // The subject as the readers of windows take it: the record's letters, or its store (every
         // `-db` sequence; with EXPERIMENT LOSAT_X_TBNSTORE every `-subject` record), whose windows
         // the translations make when they read them (`TargetTranslation`), also for a list retried
         // after a fence, whose frames NCBI translates whole (windows of the whole translation,
         // `TargetTranslation::x_whole_window`). A `-db` sequence is
         // read once for the traceback (`x_stage`); EXPERIMENT (LOSAT_X_TBNSTAGEDROP): the stage
-        // lets it go after its last list (`_done`, declared before `held`).
-        let _done = x_stage.x_match(oid);
+        // lets it go after its last list (`_done`, declared before `held`; set once the list is
+        // traced here, not for a list deferred to its batch).
+        let mut _done = None;
         let held = x_stage.held(oid)?;
         let subject = held.nt();
+        let first = match first {
+            XFirst::Main if x_stage.damaged(oid)? => return Ok(None),
+            XFirst::Main => None,
+            XFirst::Batch(first) => first,
+        };
+        _done = Some(x_stage.x_match(oid));
+        let letters = match first {
+            Some(store) => super::search_gapped::TracebackLetters {
+                first: SubjectNt::Packed(store),
+                whole: subject,
+            },
+            None => subject.into(),
+        };
         let input: Vec<_> = preliminary.hsps.iter().map(|linked| linked.hsp).collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:503-536:
         // traceback uses the selected scoring matrix and gap costs.
@@ -4626,10 +4814,10 @@ fn finish_local_mode0_no_sum_stats(
         )?;
         // Dispatch point: the scores of the batch's PSSM query (`-in_pssm`, the same for every
         // list), else the matrix's.
-        let (traced, stat_length) = match profile.pssm {
+        let (traced, stat_length, fenced) = match profile.pssm {
             None => full_translation_traceback_with_matrix_and_events_with_mask_mode_owned(
                 &queries[context],
-                subject,
+                letters,
                 profile.genetic_code,
                 &input,
                 scoring.matrix,
@@ -4648,7 +4836,7 @@ fn finish_local_mode0_no_sum_stats(
             Some(psi) => super::search_gapped::x_pssm_traceback_owned(
                 &psi.pssm,
                 &queries[context],
-                subject,
+                letters,
                 profile.genetic_code,
                 &input,
                 scoring.matrix,
@@ -4661,7 +4849,7 @@ fn finish_local_mode0_no_sum_stats(
             )?,
         };
         if traced.is_empty() {
-            return Ok((stat_length, None));
+            return Ok(Some(((stat_length, None), fenced)));
         }
         let input: Vec<_> = traced.iter().map(|row| (context, row.hsp)).collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:213-250,717-719:
@@ -4690,9 +4878,21 @@ fn finish_local_mode0_no_sum_stats(
         };
         reap_by_evalue(&mut post, profile.expect_value);
         if post.hsps.is_empty() {
-            return Ok((stat_length, None));
+            return Ok(Some(((stat_length, None), fenced)));
         }
         let mut target = TargetTranslation::of(subject, code);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:583-605,1640-1688
+        // The engine's counts read the letters the list was traced on (the slices unless an
+        // alignment met a fence); the reports' counts read the letters of the formatter's fetch
+        // (`XStageSubjects::shown`, else the subject whole).
+        let mut engine_target = match first {
+            Some(store) if !fenced => Some(TargetTranslation::of(SubjectNt::Packed(store), code)),
+            _ => None,
+        };
+        let shown = x_stage.shown(oid, &held);
+        let mut shown_target = shown
+            .as_ref()
+            .map(|shown| TargetTranslation::of(SubjectNt::Packed(shown), code));
         let mut owned: Vec<Option<TracebackOwnedHsp>> = traced.into_iter().map(Some).collect();
         let payloads = post
             .hsps
@@ -4707,15 +4907,25 @@ fn finish_local_mode0_no_sum_stats(
                     edit_script: original.edit_script,
                     matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
                 };
-                let (
-                    (ident, positives, length, mismatches, gap_opens, gap_letters),
-                    (report_ident, report_mismatches),
-                ) = report_converted_stats(
+                let (mut stats, (report_ident, report_mismatches)) = report_converted_stats(
                     &converted,
                     &query_nomask[context],
-                    &mut target,
+                    shown_target.as_mut().unwrap_or(&mut target),
                     scoring.matrix,
                 )?;
+                let engine = match engine_target.as_mut() {
+                    Some(engine) => Some(engine),
+                    None => shown_target.is_some().then_some(&mut target),
+                };
+                if let Some(engine_target) = engine {
+                    stats = postredo_converted_stats_with_matrix(
+                        &converted,
+                        &query_nomask[context],
+                        engine_target,
+                        scoring.matrix,
+                    )?;
+                }
+                let (ident, positives, length, mismatches, gap_opens, gap_letters) = stats;
                 Ok(KappaHspPayload {
                     bit_score: (hsp.hsp.score as f64 * gapped_params[context].lambda
                         - gapped_params[context].k.glibc_ln())
@@ -4735,15 +4945,21 @@ fn finish_local_mode0_no_sum_stats(
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok((
-            stat_length,
-            Some(KappaResultList {
-                oid: i32::try_from(oid)?,
-                hsps: post,
-                payloads,
-            }),
-        ))
+        Ok(Some((
+            (
+                stat_length,
+                Some(KappaResultList {
+                    oid: i32::try_from(oid)?,
+                    hsps: post,
+                    payloads,
+                }),
+            ),
+            fenced,
+        )))
     };
+    // The lists of the subjects that `item` defers, traced in NCBI's order of their batch
+    // (`x_batch_traced`), by their place in `preliminary_lists`, until the main loop takes them.
+    let mut batch_traced: HashMap<usize, (i32, Option<KappaResultList>)> = HashMap::new();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1518-1521
     // NCBI traces the batches of its HSP stream (the lists of one subject) on its threads
     // (OpenMP's `guided` schedule), each into the results of its thread, which are joined afterward
@@ -4776,26 +4992,39 @@ fn finish_local_mode0_no_sum_stats(
         }
         Ok(())
     };
+    let mut taken =
+        |index: usize, traced: Option<((i32, Option<KappaResultList>), bool)>| match traced {
+            Some((traced, _)) => Ok(traced),
+            None => x_batch_traced(
+                &preliminary_lists,
+                index,
+                &x_stage,
+                &mut batch_traced,
+                |context, oid, list, first| item(context, oid, list, XFirst::Batch(first)),
+            ),
+        };
     if parallel {
         #[cfg(feature = "parallel")]
         {
             let pool = pool.expect("parallel pool selected");
             let batch_size = pool.threads().saturating_mul(32).max(64);
-            for batch in preliminary_lists.chunks(batch_size) {
+            for (number, batch) in preliminary_lists.chunks(batch_size).enumerate() {
                 let traced: Vec<_> = pool.install(|| {
                     batch
                         .par_iter()
-                        .map(|(context, oid, list)| item(*context, *oid, list))
+                        .map(|(context, oid, list)| item(*context, *oid, list, XFirst::Main))
                         .collect()
                 });
-                for ((context, oid, _), result) in batch.iter().zip(traced) {
-                    keep(*context, *oid, result?)?;
+                for (at, ((context, oid, _), result)) in batch.iter().zip(traced).enumerate() {
+                    let traced = taken(number * batch_size + at, result?)?;
+                    keep(*context, *oid, traced)?;
                 }
             }
         }
     } else {
-        for (context, oid, list) in &preliminary_lists {
-            keep(*context, *oid, item(*context, *oid, list)?)?;
+        for (index, (context, oid, list)) in preliminary_lists.iter().enumerate() {
+            let traced = taken(index, item(*context, *oid, list, XFirst::Main)?)?;
+            keep(*context, *oid, traced)?;
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1763-1776:

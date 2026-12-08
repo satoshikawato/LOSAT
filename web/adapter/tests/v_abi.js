@@ -34,13 +34,10 @@
 // with `-out results`: the side files `results_<n>.json|xml`, and the master file as
 // `results.json|xml`.
 //
-// A search with `"fails_alone"` lists the formats of 0, 6 and 7 whose CLI run of the argv fails
-// while the argv's own format runs (a record that is both a query and a subject under
-// -parse_deflines and has masks: LOSAT refuses outfmt 0 alone; line WQA's sweep, D7, 2026-11-19),
-// and their CLI runs must fail. As for every format whose CLI run fails in a run that completes, the
-// run writes no stream for them, stream 3 adds their error after the warnings (`nativeOutputs`; the
-// adapter writes a refusal of a format that failed alone, abi_v2.md §7), and the run's signals of
-// stream 9 name them, each with the place of its error, which holds it (abi_v2.md §5). Its `"outfmt"` may be 6 or 7 (the argv's own
+// A format whose CLI run fails in a run that completes (a format that fails alone, abi_v2.md §7)
+// gets no stream, stream 3 adds its error after the warnings (`nativeOutputs`; the adapter writes a
+// refusal of a format that failed alone), and the run's signals of stream 9 name it, with the place
+// of its error, which holds it (abi_v2.md §5). A search's `"outfmt"` may be 6 or 7 (the argv's own
 // format then is that stream, and no stream 4 is written). Every run that succeeds says once where its messages go
 // (stream 10): stream 3 without -logfile (line WQA's sweep, D7, 2026-11-20).
 //
@@ -513,8 +510,7 @@ function searchOrder(formats) {
 // up to 4). A structured -outfmt's run does not write the queries' warnings, which the other
 // formats' runs add (line WQA's sweep, D3 review r3 M2, 2026-11-19: this harness kept only the
 // formatting handler's lines of the other formats there, and so took their loss), as they add the
-// error of a format that fails alone (LOSAT's refusal of outfmt 0 of a record that is both a query
-// and a subject and has masks, line WQA's sweep, D7, 2026-11-19).
+// error of a format that fails alone (§7).
 function nativeOutputs(native, search, scratch) {
   const outputs = new Map();
   const stderrs = new Map(), failed = new Map();
@@ -523,8 +519,6 @@ function nativeOutputs(native, search, scratch) {
   // the output of its own (`null`).
   const outfmt = search.outfmt === undefined ? "0" : search.outfmt.trim();
   const ownFormat = /^[067]$/.test(outfmt) ? Number(outfmt) : null;
-  // The formats that the search says fail alone (`"fails_alone"`), whose CLI run must fail.
-  const alone = new Set(search.fails_alone || []);
   let status = null;
   for (const format of FORMATS[search.program]) {
     const out = path.join(scratch, `native.${format}.out`);
@@ -536,8 +530,6 @@ function nativeOutputs(native, search, scratch) {
         throw new Error(`native ${argv.join(" ")} ${fails ? "failed" : "succeeded"} (exit ${result.status}): ${result.error ?? result.stderr}`);
       }
       status = result.status;
-    } else if (alone.has(format) && !fails) {
-      throw new Error(`native ${argv.join(" ")} succeeded, where "fails_alone" says that it fails`);
     }
     const file = fs.existsSync(out) ? fs.readFileSync(out) : Buffer.alloc(0);
     outputs.set(format, fails && !failure ? Buffer.alloc(0) : file);
@@ -1189,7 +1181,8 @@ const LOG_NAMES = ["run.log", "logs/run.log", "a/b/run.log", "./run.log", "<dir>
   "-", "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "//dev/stderr", ".", "..", "logs/", "logs/.", "", "/dev/null", "//dev/null",
   // Line WQA's D11 round 2 (2026-11-20): names that NCBI reads otherwise than the system: a trailing '/' names the file
   // without it, the spaces at the ends of a relative name are cut, and a file system that reports no free space
-  // (procfs: /dev/fd, /proc) gets no message; and devices whose writes are lost.
+  // (procfs: /dev/fd, /proc) gets no message; and devices whose writes are lost (/dev/zero) or fail (/dev/full:
+  // FAILING_LOG_NAMES).
   "run.log/", "logs//", "a/b/", "<dir>/abs/run.log/", " run.log", "run.log ", " logs/run.log", "  ", "/proc/thread-self/fd/2",
   "/dev/fd/../stderr", "/dev/full", "/dev/zero",
   // What the system does not open (a file descriptor that the run has not opened, a file that the user may not write, a
@@ -1214,6 +1207,14 @@ const LOG_NAMES = ["run.log", "logs/run.log", "a/b/run.log", "./run.log", "<dir>
   "/root/../tmp/<id>.log", "/var/cache/ldconfig/../../../tmp/<id>.log",
   // Round 7: the system follows 40 links in a lookup (`/var/lock` is one) and refuses the 41st, as the CLI's ELOOP.
   `${"/var/lock/../..".repeat(40)}/tmp/<id>.log`, `${"/var/lock/../..".repeat(41)}/tmp/<id>.log`];
+
+// The names of LOG_NAMES whose file fails its writes (Owner decision RGCUT-1, 2026-12-04 Q-RGCUT=A; line RG-T item W2i):
+// a run that posts there (TBLASTX its warning; either program with the `.ncbirc` the load's error) ends as the CLI's,
+// with "BLAST failed to write output", exit status 6, after its outputs; the Web's run then fails with that error and
+// keeps its outputs and stream 3 (the CLI's standard error before the error). TBLASTX's messages go to that file (stream
+// 10 is 8), of which stream 8 has none. A run that posts nothing there completes as before.
+const FAILING_LOG_NAMES = new Set(["/dev/full"]);
+const FAILED_WRITE = "BLAST failed to write output\n";
 
 // The rows of `/`-names (LOG_NAMES) compare the Web with the CLI of the host, which must be a Linux like LOSAT Web's
 // (Ubuntu 24.04, as CI's runner): a user that is not root, `/var/lock` and `/var/run` links to `/run/lock` and `/run`,
@@ -1294,10 +1295,33 @@ function clearDirectory(directory) {
   }
 }
 
+/**
+ * Whether LOSAT Web's model of a user's Linux has its user make files in `folder`: in a home (`HOMES`, then a user's name)
+ * or in one of the directories of `USER_DIRECTORIES` in LOSAT/src/report/run_files.rs (`user_makes`), both read from there
+ * so that the model has one owner (reviews R0 and R1 of WW4f, N5).
+ */
+function userMakes(folder) {
+  const source = fs.readFileSync(path.join(ROOT, "LOSAT/src/report/run_files.rs"), "utf8");
+  const homes = /\bconst HOMES: &\[u8\] = b"([^"]+)";/.exec(source);
+  assert.ok(homes, "HOMES of LOSAT/src/report/run_files.rs: not found");
+  const list = /\bconst USER_DIRECTORIES: \[&\[u8\]; \d+\] = \[([^\]]*)\];/.exec(source);
+  assert.ok(list, "USER_DIRECTORIES of LOSAT/src/report/run_files.rs: not found");
+  const directories = [...list[1].matchAll(/b"([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(directories.length > 0, "USER_DIRECTORIES of LOSAT/src/report/run_files.rs: no directory read");
+  return (folder.startsWith(homes[1]) && folder.length > homes[1].length) ||
+    directories.some((directory) => `${folder}/`.startsWith(`${directory}/`));
+}
+
 async function checkLogfileNames(engine, native, scratch) {
   const differs = hostDiffers();
   assert.ok(differs === undefined, `-logfile names: this host is not a Linux like LOSAT Web's (${differs}); ` +
             "run V-ABI as a user on Ubuntu 24.04 or a Linux like it");
+  // The rows' `<dir>` names are in the scratch folder: one where the model's user makes files (`userMakes`), not under
+  // /dev, whose names the rows read as devices (line NP WW4f, 2026-11-28: TMPDIR=/dev/shm/... and /run/user/1006/...
+  // failed here far from the cause).
+  assert.ok(userMakes(scratch) && !`${scratch}/`.startsWith("/dev/"),
+            `-logfile names: V-ABI's scratch folder ${scratch} (TMPDIR) is not one where LOSAT Web's user makes files ` +
+            "outside /dev: use /tmp or the home");
   const inputs = path.join(ROOT, "LOSAT/tests/fasta/outfmt11");
   const query = path.join(inputs, "arch_tbx_q.fna"), subject = path.join(inputs, "arch_tbx_s.fna");
   const standardOutput = new Set(["/dev/stdout"]);
@@ -1343,11 +1367,16 @@ async function checkLogfileNames(engine, native, scratch) {
           const words = [program, "-query", query, "-subject", subject, "-max_target_seqs", "1"];
           const outputs = new Map();
           const isInWork = !name.startsWith("/") || name.startsWith("/proc/self/cwd/");
+          const failing = FAILING_LOG_NAMES.has(name);
+          const fails = failing && (program === "tblastx" || ncbirc);
           let cli;
           for (const format of FORMATS[program]) {
             const out = path.join(directory, `native.${format}.out`);
             const result = nativeOnPipes(native, [...words, "-outfmt", String(format), "-num_threads", "1", "-out", out, "-logfile", name], directory);
-            assert.equal(result.status, 0, `${label}: native outfmt ${format}: ${result.stderr}`);
+            assert.equal(result.status, fails ? 6 : 0, `${label}: native outfmt ${format}: ${result.stderr}`);
+            if (fails) {
+              assert.ok(result.stderr.toString().endsWith(FAILED_WRITE), `${label}: native outfmt ${format} ends with a failed write: ${result.stderr}`);
+            }
             outputs.set(format, fs.readFileSync(out));
             fs.rmSync(out);
             // The file that the run made (NCBI's name for it: `logs` for `logs/`, `run.log` for ` run.log`).
@@ -1365,16 +1394,26 @@ async function checkLogfileNames(engine, native, scratch) {
           if (!standardOutput.has(name)) assert.equal(cli.stdout.length, 0, `${label}: the CLI's standard output with -out`);
           const run = reactor.call("losat_web2_run", argvOf([...words, "-logfile", name, "-num_threads", "1"]), ...handles);
           if (waitForWorkers) await waitForWorkers();
-          assert.equal(run.status, 0, `${label}: ${run.error}`);
+          if (fails) {
+            assert.equal(run.status, -1, `${label}: the run fails as the CLI (exit 6)`);
+            assert.equal(cliError(run.error), FAILED_WRITE, `${label}: the CLI's error`);
+          } else {
+            assert.equal(run.status, 0, `${label}: ${run.error}`);
+          }
           for (const [format, expected] of outputs) {
             assert.equal(sha256(run.streams.get(format) || Buffer.alloc(0)), sha256(expected), `${label}: outfmt ${format}`);
           }
-          assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString(), cli.stderr.toString(), `${label}: stream 3 is the CLI's standard error`);
+          // The CLI's standard error: stream 3, then the run's error where it failed.
+          const ended = fails ? cliError(run.error) : "";
+          assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString() + ended, cli.stderr.toString(),
+                       `${label}: stream 3${fails ? " and the error" : ""} are the CLI's standard error`);
           const sent = run.streams.has(8) ? storedZipEntries(run.streams.get(8)).map(([entry, bytes]) => [entry, bytes.toString()]) : [];
           assert.deepEqual(sent, files.map(([entry, bytes]) => [entry, bytes.toString()]), `${label}: the files of the run (stream 8)`);
           const warning = `Warning: [${program}] Examining 5 or more matches is recommended\n`;
           const place = run.streams.get(10).readUInt32LE(0);
-          const where = cli.stderr.toString().includes(warning) ? 3 : files.some(([, bytes]) => bytes.toString().includes(warning)) ? 8 : 0xffffffff;
+          // A file that fails its writes is where TBLASTX's messages go, though the CLI makes none (FAILING_LOG_NAMES).
+          const where = cli.stderr.toString().includes(warning) ? 3
+            : failing || files.some(([, bytes]) => bytes.toString().includes(warning)) ? 8 : 0xffffffff;
           assert.equal(place, where, `${label}: where the run's messages go (stream 10)`);
           rows++;
         }
@@ -1560,16 +1599,26 @@ async function checkLogfileRunFiles(engine, native, scratch) {
     { id: "s-wmdb-self", program: "blastn", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, counts: { "wm/c.obinary": COUNTS }, extra: ["-window_masker_db", "wm/c.obinary"], logfile: "wm/c.obinary", expect: "refusal", cliRefuses: "wm/c.obinary" },
     // D19b: `-db` missing alias file `.nal` refused at validate and run (CLI creates and reads it back).
     { id: "s2-db-nal", program: "blastn", query: ["q.fa", Q], db: "db/wm", work: { "db/wm.nin": Buffer.from("") }, logfile: "db/wm.nal", expect: "refusal", cliRefuses: "db/wm.nal" },
+    // D41: a run opens an id index only where the other file of its pair exists and it looks that kind of id up; the
+    // headers of `x` hold no string id (`BL_ORD_ID` only), so the run reads neither file of its string-index pair and the
+    // CLI takes `x.nsd` as its log (as NCBI BLAST+ 2.17.0); LOSAT Web refuses it as an existing file of the run's
+    // directory, which it writes none of (as `s2-other`). BLASTN writes no line to the log here (its warning goes to
+    // standard error), so its case shows only that the CLI runs and keeps `x.nsd`; TBLASTX's warning goes to the log, so
+    // its twin shows the append.
+    { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliAppends: "db/x.nsd" },
+    { id: "s2-db-component-tbx", program: "tblastx", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliAppends: "db/x.nsd" },
     // D26: the files of a `-db` that the run checks or opens, missing ones too, are refused by LOSAT Web and the CLI
-    // alike (one producer): the string index of a volume (the run opens it), the group alias file, a lookup candidate
-    // of a database that does not resolve, and the GI-mask index of the alias file's MASKLIST with a mask option. A
-    // file of the database that this run cannot open (the GI index and the GI-mask files without a mask option) or
-    // of the database's folder that the run does not read is the run's log (round 1: only the files that the run opens).
-    { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/x.nsd", expect: "refusal", cliRefuses: "db/x.nsd" },
+    // alike (one producer): the group alias file, a lookup candidate of a database that does not resolve, with a mask option
+    // the columns of a database without GI masks, and the GI-mask index of the alias file's MASKLIST and the GI of
+    // each OID (`.nog`) of a database with GI masks. A file of the database that this run cannot open (an id index
+    // that the volume does not have, the `.nog` and the GI-mask files without a mask option) or of the database's
+    // folder that the run does not read is the run's log (round 1: only the files that the run opens).
+    { id: "s0-db-component-absent", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/x.nsd" },
     { id: "s2-db-group-alias", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/index.alx", expect: "refusal", cliRefuses: "db/index.alx" },
     { id: "s2-db-unresolved", program: "blastn", query: ["q.fa", Q], db: "db/none", work: DBX, logfile: "db/none.nal", expect: "refusal", cliRefuses: "db/none.nal" },
     { id: "s2-db-gi-mask", program: "blastn", query: ["q.fa", Q], db: "db/m", work: { ...DBX, "db/m.nal": Buffer.from("TITLE m\nDBLIST x\nMASKLIST mk\n") }, extra: ["-db_soft_mask", "0"], logfile: "mk.gni", expect: "refusal", cliRefuses: "mk.gni" },
-    { id: "s2-db-gi-index", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, extra: ["-db_hard_mask", "0"], logfile: "db/x.nog", expect: "refusal", cliRefuses: "db/x.nog" },
+    { id: "s2-db-column", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, extra: ["-db_hard_mask", "0"], logfile: "db/x.naa", expect: "refusal", cliRefuses: "db/x.naa" },
+    { id: "s2-db-gi-index", program: "blastn", query: ["q.fa", Q], db: "db/m", work: { ...DBX, "db/m.nal": Buffer.from("TITLE m\nDBLIST x\nMASKLIST mk\n") }, extra: ["-db_hard_mask", "0"], logfile: "db/x.nog", expect: "refusal", cliRefuses: "db/x.nog" },
     { id: "s0-db-gi-index-unasked", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/x.nog" },
     { id: "s0-db-gi-mask-unasked", program: "blastn", query: ["q.fa", Q], db: "db/m", work: { ...DBX, "db/m.nal": Buffer.from("TITLE m\nDBLIST x\nMASKLIST mk\n") }, logfile: "mk.gni" },
     { id: "s0-db-log", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/run.log" },
@@ -1633,11 +1682,7 @@ async function checkLogfileRunFiles(engine, native, scratch) {
             const cliRefusalLine = `Error: a -logfile file '${c.logfile}' that is also an input file read by this run (appending diagnostics to an input file corrupts it and can cause an endless read loop) is not supported by LOSAT's ${c.program.toUpperCase()}\n`;
             assert.equal(cli.status, 1, `${label}: native CLI refuses: ${cli.stderr}`);
             const cliStderr = cli.stderr.toString();
-            if (c.cliHasUsageNotice) {
-              assert.ok(cliStderr.endsWith(cliRefusalLine), `${label}: native CLI stderr ends with D23 refusal: ${cliStderr}`);
-            } else {
-              assert.equal(cliStderr, cliRefusalLine, `${label}: native CLI stderr`);
-            }
+            assert.equal(cliStderr, cliRefusalLine, `${label}: native CLI stderr`);
             if (beforeBytes === undefined) {
               assert.ok(!fs.existsSync(targetPath), `${label}: ${targetRel} not created`);
             } else {
@@ -1647,12 +1692,22 @@ async function checkLogfileRunFiles(engine, native, scratch) {
             assert.ok(!fs.existsSync(outPath), `${label}: o.txt not created`);
           } else {
             assert.equal(cli.status, 0, `${label}: native CLI append: ${cli.stderr}`);
+            assert.ok(fs.existsSync(outPath), `${label}: o.txt created`);
             const afterBytes = fs.readFileSync(targetPath);
-            assert.ok(
-              afterBytes.length > beforeBytes.length && afterBytes.subarray(0, beforeBytes.length).equals(beforeBytes),
-              `${label}: native CLI appends to ${targetRel}`,
-            );
-            assert.equal(cli.stderr.toString(), "", `${label}: native CLI stderr empty`);
+            // `-max_target_seqs 1` (T) warns: TBLASTX, RPSBLAST and RPSTBLASTN send it to the log (they make their
+            // diagnostics handler after `-logfile`), which grows by it; the other programs send it to standard error and
+            // write nothing to the log, whose bytes the run keeps as they were.
+            if (["tblastx", "rpsblast", "rpstblastn"].includes(c.program)) {
+              assert.ok(
+                afterBytes.length > beforeBytes.length && afterBytes.subarray(0, beforeBytes.length).equals(beforeBytes),
+                `${label}: native CLI appends to ${targetRel}`,
+              );
+              assert.equal(cli.stderr.toString(), "", `${label}: native CLI stderr`);
+            } else {
+              assert.ok(afterBytes.equals(beforeBytes), `${label}: native CLI keeps the bytes of ${targetRel} (writes no log line)`);
+              assert.equal(cli.stderr.toString(), `Warning: [${c.program}] Examining 5 or more matches is recommended\n`,
+                           `${label}: native CLI stderr`);
+            }
           }
         }
       } else {
@@ -2182,6 +2237,22 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       subject: subjIds,
       extra: ["-num_iterations", "2", "-logfile", "E.1", "-out_pssm", "E", "-save_each_pssm", "-save_pssm_after_last_round"],
     },
+    // Line WQA D37: a strategy file of the name of a PSSM file, and of the log's and a PSSM file's, is the run's one file
+    // as the CLI's (the strategy file empties the log's file; the PSSM file of version 0 removes it and makes another).
+    {
+      id: "psiblast.subject.it2.strategy_pssm",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/q1b_gi.faa",
+      subject: subjIds,
+      extra: ["-num_iterations", "2", "-export_search_strategy", "S", "-out_pssm", "S", "-save_pssm_after_last_round"],
+    },
+    {
+      id: "psiblast.subject.it2.logfile_strategy_pssm",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/q1b_gi.faa",
+      subject: subjIds,
+      extra: ["-num_iterations", "2", "-logfile", "X", "-export_search_strategy", "X", "-out_pssm", "X", "-save_pssm_after_last_round"],
+    },
     {
       id: "psiblast.subject.in_pssm.it2",
       program: "psiblast",
@@ -2225,7 +2296,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       for (const format of formats) {
         const out = path.join(cliDir, `out.${format}`);
         const cliArgv = baseArgv.map((w, i, arr) => {
-          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile"].includes(arr[i - 1])) return path.join(cliDir, w);
+          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1])) return path.join(cliDir, w);
           return w;
         });
         const res = require("node:child_process").spawnSync(native, [...cliArgv, "-outfmt", String(format), "-num_threads", "1", "-out", out], {
@@ -2342,7 +2413,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 17);
+    assert.equal(own.exports.losat_web2_abi_version(), 18);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
@@ -2546,7 +2617,6 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        if (search.fails_alone) row.fails_alone = search.fails_alone;
         row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, shownIds, search.database, search.argv.includes("-html")) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);

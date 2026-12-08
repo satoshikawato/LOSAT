@@ -317,18 +317,26 @@ pub(crate) fn input_lines(bytes: &[u8], platform: LineEnds) -> Vec<&[u8]> {
 /// (exit status 141, no message; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). The stream
 /// returns that error from NCBI's write that meets it (an insertion, a flush, the tie of a text
 /// on standard error, `ncbi_app::Diag`), and every later write returns it too: the program ends at
-/// once, with exit status 0 and no message ([`ends_like_sigpipe`]). The texts that NCBI wrote
+/// once ([`ends_like_sigpipe`]), with LOSAT's text of a failed write and exit status 6 (Owner
+/// 2026-12-04 Q-RGT-PIPE=A, `report::ostream::StreamEnd::Closed`). The texts that NCBI wrote
 /// before that write are written. On Windows NCBI's write fails without a signal and is a failed
 /// write like the others.
 ///
 /// On Windows NCBI's stream of a text output (opened without `fBinary`) writes each `\n` as
 /// `\r\n`; LOSAT's programs write their bytes as they are on every platform.
+///
+/// A tag byte (`repr(u8)`) tells the variants apart: each insertion matches on it (`ReportWrite`),
+/// and a niche in `CallerOutput`'s flags, the layout without it, costs 4 instructions a match
+/// (blastdbcmd `-entry all`, +0.04 % instructions). `Caller` is boxed, so the enum keeps 32 bytes,
+/// a tag and at most a `String`: inline, its 32 bytes made 40, and dustmasker's record loop kept a
+/// value on the stack (+0.0006 % instructions). The box is one allocation per library or Web run.
+#[repr(u8)]
 pub(crate) enum OutputFile<'a> {
     /// NCBI's stream: the command line's standard output, or a file.
     Stream(ReportStream),
     /// The caller's writer of a library run's standard output (`api::run_dustmasker` and the
     /// others) or LOSAT Web's: each insertion written at once, with NCBI's stream state.
-    Caller(CallerOutput<'a>),
+    Caller(Box<CallerOutput<'a>>),
     /// LOSAT's refusal of a name that LOSAT Web does not write (`Created::Refused`), which the
     /// program reports before it writes (`refusal`); every write fails.
     Refused(String),
@@ -346,12 +354,22 @@ pub(crate) enum OutputFile<'a> {
 /// `CallerFailure` from that write and every later one, which ends the run with "BLAST failed to
 /// write output", exit status 6 (`CATCH_ALL`'s; the caller's writer is tied by nothing, so no
 /// `std::terminate`); LOSAT's own flushes hold, as on NCBI's report stream (`Write::flush`).
+///
+/// `sigpipe`: a closed pipe ends the run (`closed`); unset where NCBI's process ignores SIGPIPE
+/// (blast_formatter, `OutputFile::ignore_sigpipe`), where it fails as any write fails.
+///
+/// A failed write that does not throw, a closed pipe too, is noted in the run's files
+/// (`notes`, `report::run_files::EndNotes`), whose end makes the run's end "BLAST failed to write
+/// output", exit status 6 (`report::ostream::StreamEnd::Failed`, `StreamEnd::Closed`), as on the
+/// command line.
 pub(crate) struct CallerOutput<'a> {
     out: &'a mut dyn Write,
     bad: bool,
     closed: bool,
     cut_aware: bool,
     throws: bool,
+    sigpipe: bool,
+    notes: crate::report::run_files::EndNotes,
 }
 
 impl CallerOutput<'_> {
@@ -362,10 +380,12 @@ impl CallerOutput<'_> {
             if self.throws {
                 return Err(caller_failure());
             }
-            if ends_like_sigpipe(&error) {
+            if self.sigpipe && ends_like_sigpipe(&error) {
                 self.closed = true;
+                self.notes.note_closed_pipe();
                 return Err(error);
             }
+            self.notes.note_failed_write();
         }
         Ok(())
     }
@@ -524,12 +544,37 @@ impl OutputFile<'_> {
         }
     }
 
+    /// Whether NCBI's insertions `pieces` of an object, the output's first bytes, make a write of
+    /// its device that fails inside the object (`ReportStream::object_write_fails`): NCBI's
+    /// buffer of standard output or of the `-out` file; a caller's writer, the standard output of
+    /// a library run or of LOSAT Web, as the standard output's (`NcbiStdio::caller`, as on the
+    /// command line with the same words); LOSAT Web's refused name, an `-out` file whose refusal
+    /// comes first, as a file's.
+    pub(crate) fn object_write_fails(&self, pieces: &[usize]) -> bool {
+        let stdio = match self {
+            OutputFile::Stream(stream) => return stream.object_write_fails(pieces),
+            OutputFile::Caller(_) => crate::cli::NcbiStdio::caller(),
+            OutputFile::Refused(_) => crate::cli::NcbiStdio::File,
+        };
+        crate::report::ostream::object_write_fails(stdio, pieces, 0)
+    }
+
     /// Whether a write found the pipe closed where that ends NCBI's process (SIGPIPE).
     pub(crate) fn closed(&self) -> bool {
         match self {
             OutputFile::Stream(stream) => stream.closed(),
             OutputFile::Caller(caller) => caller.closed,
             OutputFile::Refused(_) => false,
+        }
+    }
+
+    /// NCBI's process ignores SIGPIPE from here on (`ReportStream::ignore_sigpipe`): a later write
+    /// that meets a closed pipe fails as any write fails, and the run goes on.
+    pub(crate) fn ignore_sigpipe(&mut self) {
+        match self {
+            OutputFile::Stream(stream) => stream.ignore_sigpipe(),
+            OutputFile::Caller(caller) => caller.sigpipe = false,
+            OutputFile::Refused(_) => {}
         }
     }
 }
@@ -620,6 +665,30 @@ impl ReportWrite for OutputFile<'_> {
         }
     }
 
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        match self {
+            OutputFile::Stream(stream) => stream.insert_write_ends(report, deltas),
+            OutputFile::Caller(caller) if caller.cut_aware => {
+                let mut at = 0;
+                let mut i = 0;
+                while i < deltas.len() {
+                    let delta = crate::report::ostream::decode_write_delta(deltas, &mut i);
+                    if delta > 0 {
+                        let end = at + delta;
+                        caller.write_all(&report[at..end])?;
+                        at = end;
+                    }
+                }
+                if at < report.len() {
+                    caller.write_all(&report[at..])?;
+                }
+                Ok(())
+            }
+            OutputFile::Caller(caller) => caller.write_all(report),
+            OutputFile::Refused(reason) => Err(refused_write(reason)),
+        }
+    }
+
     fn ncbi_room(&self) -> usize {
         match self {
             OutputFile::Stream(stream) => stream.ncbi_room(),
@@ -671,13 +740,15 @@ pub(crate) fn standard_output_file<'a>(
     if files.command_line() {
         OutputFile::Stream(tool_stream(None, files))
     } else {
-        OutputFile::Caller(CallerOutput {
+        OutputFile::Caller(Box::new(CallerOutput {
             out: stdout,
             bad: false,
             closed: false,
             cut_aware: files.tool_log_stdout(),
             throws: false,
-        })
+            sigpipe: true,
+            notes: files.end_notes(),
+        }))
     }
 }
 
@@ -690,26 +761,43 @@ pub(crate) fn formatter_standard_output<'a>(
     stdout: &'a mut dyn Write,
     files: &OpenFiles,
 ) -> OutputFile<'a> {
-    OutputFile::Caller(CallerOutput {
+    OutputFile::Caller(Box::new(CallerOutput {
         out: stdout,
         bad: false,
         closed: false,
         cut_aware: files.tool_log_stdout(),
         throws: true,
-    })
+        sigpipe: false,
+        notes: files.end_notes(),
+    }))
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:744-752
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:777-799
+/// How the openings of a reading of the arguments take the file of an `fPreOpen` key
+/// (`pre_open_output`, `args::Reading`).
+#[derive(Clone, Copy)]
+pub(crate) enum PreOpen<'a> {
+    /// The run's openings (`args::Reading::open`): the file is made or emptied in the run's files
+    /// (`OpenFiles::create`).
+    Open(&'a OpenFiles),
+    /// The -logfile check's view of the reading (`args::Reading::checked`): whether the run's
+    /// opening of the file in the run's files succeeds (`OpenFiles::can_create`), without making
+    /// or emptying a file (an existing file is opened and closed, a FIFO is not opened).
+    Check(&'a OpenFiles),
+}
+
 /// The opening of the `fPreOpen` output key `name` whose value is `value` as the reader reads its
 /// word (`CArg_OutputFile`'s constructor): `-` is `stdout`, the empty name opens nothing (NCBI's
-/// `eNoFile`), and another name makes or empties the file in the run's files `files`; the stream
-/// is not written (blastdb_aliastool's `Run` writes the file by its name again). LOSAT Web's
-/// refusal of a name is left to that later opening.
+/// `eNoFile`), and another name makes or empties the file in the run's files (`PreOpen::Open`);
+/// the stream is not written (blastdb_aliastool's `Run` writes the file by its name again).
+/// LOSAT Web's refusal of a name is left to that later opening. The check's view
+/// (`PreOpen::Check`) gives the same answer without making or emptying a file (an existing file
+/// is opened and closed, a FIFO is not opened).
 pub(crate) fn pre_open_output(
     name: &str,
     value: &OsStr,
-    files: &OpenFiles,
+    pre_open: PreOpen<'_>,
 ) -> Result<(), ArgException> {
     if value == "-" {
         return Ok(());
@@ -718,10 +806,11 @@ pub(crate) fn pre_open_output(
     if value.is_empty() {
         return Err(not_accessible(name, bytes));
     }
-    files
-        .create(value)
-        .map(drop)
-        .map_err(|Unopened| not_accessible(name, bytes))
+    match pre_open {
+        PreOpen::Open(files) => files.create(value).map(drop),
+        PreOpen::Check(files) => files.can_create(value),
+    }
+    .map_err(|Unopened| not_accessible(name, bytes))
 }
 
 /// The device of an `eOutputFile` argument before NCBI's stream (`open_output_device`): for a

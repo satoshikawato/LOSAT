@@ -32,7 +32,7 @@ const HELP: &str = include_str!("help.txt");
 /// blastdbcheck as NCBI's application runs it (`ncbi_app`): the arguments
 /// of its XML (`ncbi_xmlhelp/blastdbcheck.xml`) and the prefix `blastdbcheck` on the diagnostics
 /// of its `Run` (`SetDiagPostPrefix`).
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "blastdbcheck",
     refusal_name: PROGRAM,
     help: HELP,
@@ -41,6 +41,7 @@ static TOOL: Tool = Tool {
     help_full: None,
     short_description: None,
     dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 /// Runs `blastdbcheck` with `words` (the command line after `losat blastdbcheck`), after its

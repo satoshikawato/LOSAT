@@ -5,12 +5,17 @@
 //! The ids are parsed by the reader of `makeblastdb -parse_seqids` (`process_ids`, with the same
 //! `fQuickIDCheck` and `fAssumeNuc` or `fAssumeProt`).
 //!
-//! What NCBI's object manager does with these ids is not reproduced where it shows another
-//! sequence than the record's (`dropin-survey-20261029/DI7/DECISIONS.md` 8): LOSAT refuses
-//! such input. NCBI keeps the queries of a batch in one scope (every batch's with `-subject` and in
+//! What NCBI's object manager does with these ids where it shows another sequence than the
+//! record's (`dropin-survey-20261029/DI7/DECISIONS.md` 8) is reproduced where the reports write
+//! the query that NCBI's scope finds (the tables, the organism report and BLASTN's SAM; line RG
+//! items X7-1 and X7-2b, `report::query_bioseq::FoundWriters`); the other formats refuse such
+//! input. NCBI keeps the queries of a batch in one scope (every batch's with `-subject` and in
 //! outfmt 5) and finds a sequence again by its id, so of two queries with one id there it searches
 //! the first's letters twice, and it shows a database sequence with the id of such a query as that
 //! query (probe of 2026-10-30; per batch: series Q of line RG, Q1c, `query_batch::QueryScopes`).
+//! A query whose Seq-ids repeat an earlier query of its scope (`query_batch::RepeatQuery`) is
+//! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does;
+//! partial or split id matches and `psiblast` past-end repeats stay refused.
 //! When an id's accession names the other molecule (`named_molecule`), LOSAT reproduces NCBI's
 //! deterministic reading (`fasta_reader::reader::FastaReader::parse_data_line`, line RG-XT item X7-5).
 
@@ -19,7 +24,9 @@ use std::collections::HashSet;
 use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, tabular_id, TabularId};
-use crate::seqid::id_scope::{name_keys, version_keys, SharedRecord};
+use crate::seqid::id_scope::{
+    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, SharedRecord,
+};
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best, text_score};
@@ -53,6 +60,11 @@ pub struct BelievedIds {
     /// `CFastaReader::xSetSeqMol`: whether the defline's ids named protein (`Some(true)`),
     /// nucleotide (`Some(false)`), or neither (`None`) when the record was read.
     pub named_molecule: Option<bool>,
+    /// Whether the ids were written on the record's defline (not generated for a blank or ranged
+    /// defline, not a `-subject` local id `Subject_N`, and not a PSSM Bioseq's ids): a later query
+    /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
+    /// in the existing trailing padding of `BelievedIds`.
+    pub written_ids: bool,
 }
 
 impl BelievedIds {
@@ -107,6 +119,7 @@ impl BelievedIds {
             shared: None,
             shown: true,
             named_molecule: None,
+            written_ids: false,
         }
     }
 
@@ -139,7 +152,10 @@ impl BelievedIds {
         if let Some(id) = find_best(&self.ids, text_score) {
             label::bare(id, &mut out);
         }
-        String::from_utf8_lossy(&out).into_owned()
+        // `from_utf8_lossy` of the bytes, without a copy where they are UTF-8 (every id but one
+        // of bytes that are not).
+        String::from_utf8(out)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
     }
 }
 
@@ -239,17 +255,80 @@ pub(crate) fn refused_id(
     None
 }
 
+/// The ids that the records of a role read before have (`duplicate_id`): the subjects of a
+/// reader, the queries of a scope (`query_batch::QueryScope`): the keys of `scope_keys` and
+/// `kind_keys`, as the scope's one key store ([`crate::seqid::relation::QueryIndex`]) holds them.
+pub(crate) trait SeenIds {
+    /// Whether an id read before has the key `key`: of its `scope_keys` or its `kind_keys` (the
+    /// own kind of its `version_keys` and its `name_held_keys`).
+    fn holds(&self, key: u64) -> bool;
+
+    /// Whether an id read before has the same name as `id` with the opposite accession presence
+    /// (`!accession`), whatever its release.
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool;
+
+    /// Adds the keys of the id `id` that `holds` asks; `scope_keys` are its `scope_keys`, which
+    /// the caller made.
+    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]);
+}
+
+/// The subject reader's `SeenIds` set: an `FxHashSet<u64>` with a 2-bit name-kind presence mask
+/// (`name_kind_bit`) so opposite-kind name lookups skip hashing when no record of that kind exists.
+#[derive(Debug, Default)]
+pub(crate) struct SeenIdSet {
+    keys: rustc_hash::FxHashSet<u64>,
+    name_kinds: u8,
+}
+
+impl SeenIds for SeenIdSet {
+    fn holds(&self, key: u64) -> bool {
+        self.keys.contains(&key)
+    }
+
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool {
+        let bit = name_kind_bit(id);
+        if bit == 0 || self.name_kinds & (bit ^ 0b11) == 0 {
+            return false;
+        }
+        name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|key| self.keys.contains(key)))
+    }
+
+    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]) {
+        self.keys.extend(scope_keys.iter().copied());
+        self.name_kinds |= name_kind_bit(id);
+        kind_keys(id, &mut self.keys);
+    }
+}
+
+impl SeenIds for HashSet<u64> {
+    fn holds(&self, key: u64) -> bool {
+        self.contains(&key)
+    }
+
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool {
+        name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|key| self.contains(key)))
+    }
+
+    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]) {
+        self.extend(scope_keys.iter().copied());
+        kind_keys(id, self);
+    }
+}
+
 /// LOSAT's refusal of the ids of a record, or `None`: an id that a record of the role read before
-/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`). The readers
+/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which follows
+/// full-id repeats via `RepeatQuery` and refuses partial or split id matches and `psiblast`
+/// past-end repeats). The readers
 /// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
 /// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
-/// DECISIONS.md` 11, 12). Adds the keys of the ids. A record of the other role is
-/// `crate::seqid::id_scope::IdScope::add_record`'s. `program`: the program whose rules of the
-/// queries' scope apply (BLASTN's, PSIBLAST's); `name`: the name in the refusal (`program`'s, or
-/// the running application's where it runs another program's strategy).
+/// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none
+/// of them). A record of the other role is `crate::seqid::id_scope::IdScope::add_record`'s.
+/// `program`: the program whose rules of the queries' scope apply (BLASTN's, PSIBLAST's); `name`:
+/// the name in the refusal (`program`'s, or the running application's where it runs another
+/// program's strategy).
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
-    seen: &mut HashSet<u64>,
+    seen: &mut impl SeenIds,
     role: &str,
     program: &str,
     name: &str,
@@ -261,12 +340,13 @@ pub(crate) fn duplicate_id(
     };
     // Where two queries are in one scope (`query_batch::QueryScopeSpan`): psiblast's batches
     // hold one query, after each of which NCBI's formatter empties the scope against a database
-    // (`CBlastFormat::ResetScopeHistory`), so only `-subject` keeps two, where NCBI BLAST+ 2.17.0
-    // searches the first's letters for both or crashes (review of RG Q1, S1; series Q, Q1c; review
-    // 5 of line WQA D10, L3: g2a with `-subject` exits 1 with the reader's error after two searched
-    // batches, g2b crashes, exit 139).
+    // (`CBlastFormat::ResetScopeHistory`), so only `-subject` and outfmt 5 keep two, where NCBI
+    // BLAST+ 2.17.0 searches the first's letters for both or crashes (review of RG Q1, S1; series
+    // Q, Q1c; review 5 of line WQA D10, L3: g2a with `-subject` exits 1 with the reader's error
+    // after two searched batches, g2b crashes, exit 139; probe 4 of line RG-KB item 7d: a repeat
+    // read past its earlier record's end crashes with `-subject` and with `-db` in outfmt 5).
     let scope = match (role, program) {
-        ("query", "PSIBLAST") => " with -subject",
+        ("query", "PSIBLAST") => " with -subject or outfmt 5",
         ("query", _) => " in one query batch, or in any with -subject or outfmt 5",
         _ => "",
     };
@@ -274,14 +354,13 @@ pub(crate) fn duplicate_id(
     for id in ids {
         keys.clear();
         scope_keys(id, &mut keys);
-        if keys.iter().any(|key| seen.contains(key)) {
+        if keys.iter().any(|&key| seen.holds(key)) {
             let why = match (role, program) {
                 ("query", "PSIBLAST") => {
-                    "NCBI BLAST+'s psiblast searches the letters of the first for both, or crashes"
+                    "NCBI BLAST+'s psiblast crashes where a repeat reads past its earlier record's \
+                     end, or its scope picks among partial or split id matches"
                 }
-                ("query", _) => {
-                    "NCBI BLAST+'s scope holds both and searches the letters of the first for both"
-                }
+                ("query", _) => "NCBI BLAST+'s scope picks among partial or split id matches",
                 _ => "NCBI BLAST+ shows the first for both",
             };
             return Some(anyhow::anyhow!(
@@ -290,21 +369,17 @@ pub(crate) fn duplicate_id(
                 fasta(id)
             ));
         }
-        seen.extend(keys.iter().copied());
-        if let Some((own, other)) = name_keys(id) {
-            if seen.contains(&other) {
-                return Some(anyhow::anyhow!(
-                    "two {role} records have the name of {} with and without an accession under \
-                     -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
-                     supported by LOSAT's {name}",
-                    fasta(id)
-                ));
-            }
-            seen.insert(own);
+        if seen.has_other_name_kind(id) {
+            return Some(anyhow::anyhow!(
+                "two {role} records have the name of {} with and without an accession under \
+                 -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
+                 supported by LOSAT's {name}",
+                fasta(id)
+            ));
         }
         if program == "BLASTN" || role == "subject" {
-            if let Some((own, other)) = version_keys(id) {
-                if seen.contains(&other) {
+            if let Some((_, other)) = version_keys(id) {
+                if seen.holds(other) {
                     let why = if role == "query" {
                         "NCBI BLAST+'s BLASTN writes a warning of its scope"
                     } else {
@@ -317,68 +392,11 @@ pub(crate) fn duplicate_id(
                         fasta(id)
                     ));
                 }
-                seen.insert(own);
             }
         }
+        seen.add_id(id, &keys);
     }
     None
-}
-
-/// With outfmt 0, LOSAT's refusal of a query that is also a subject (`BelievedIds::shared`) and has
-/// masks (`masked`, by query; with `-lcase_masking` the lower-case letters of either copy too):
-/// `CDisplaySeqalign::x_FillLocList` finds a mask's row by its id, and the two rows have one id, so
-/// it draws the mask at the other row's places (`dropin-survey-20261029/DI7/DECISIONS.md` 19).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4306
-pub(crate) fn refuse_shared_masks(
-    queries: &[super::FastaRecord],
-    masked: impl Fn(usize) -> bool,
-    lcase_masking: bool,
-    program: &str,
-) -> anyhow::Result<()> {
-    for (index, record) in queries.iter().enumerate() {
-        let Some(ids) = record.believed() else {
-            continue;
-        };
-        let Some(shared) = ids.shared else {
-            continue;
-        };
-        if masked(index) || (lcase_masking && shared.lowercase) {
-            let mut fasta = Vec::new();
-            label::fasta(&ids.best, &mut fasta);
-            anyhow::bail!(
-                "the record {} is both a query and a subject under -parse_deflines and has masks \
-                 (NCBI BLAST+ draws them at the other record's places in outfmt 0); this is not \
-                 supported by LOSAT's {program}",
-                String::from_utf8_lossy(&fasta)
-            );
-        }
-    }
-    Ok(())
-}
-
-/// `refuse_shared_masks` as the refusal of outfmt 0 alone (`FormatRefusal::check`), in each
-/// outfmt 0 output of a call (`refusals`), before any format of the call is written: the command
-/// line's run of outfmt 0 stops with it, and a call of several formats in which outfmt 0 fails
-/// alone (LOSAT Web's outfmt 0 when the argv asks for another) writes the others, as the command
-/// line's run of each of them does (line WQA's sweep, D7, 2026-11-19). BLASTN, BLASTP and TBLASTX
-/// make it so.
-pub(crate) fn refuse_shared_masks_in<'r>(
-    refusals: impl IntoIterator<Item = &'r mut crate::api::local_blast::FormatRefusal>,
-    queries: &[super::FastaRecord],
-    masked: impl Fn(usize) -> bool,
-    lcase_masking: bool,
-    program: &str,
-) -> anyhow::Result<()> {
-    for refusal in refusals {
-        refusal.check(refuse_shared_masks(
-            queries,
-            &masked,
-            lcase_masking,
-            program,
-        ))?;
-    }
-    Ok(())
 }
 
 /// `CFastaReader::xSetSeqMol`: whether the first id whose accession names a molecule names a

@@ -84,7 +84,9 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
     Ok(words(text(ptr, len, "argv")?))
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 17 since `losat_web2_tool` and
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 18 since `losat_web2_start` takes a tool's argv
+/// and says what its run prints in place of its run (`prints`, `tool::start_json`; line WQA WSR-B2,
+/// 2026-12-01); 17 since `losat_web2_tool` and
 /// `losat_web2_validate` run and check `makeblastdb`, which writes, reads back, renames and removes
 /// the files of its database in the run's working directory through the file system: the host gives
 /// a tool run a working directory that it can write and hands the files that the run left there to
@@ -125,7 +127,7 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    17
+    18
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -197,8 +199,8 @@ pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) 
 pub unsafe extern "C" fn losat_web2_validate(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
         let argv = call_argv(argv_ptr, argv_len)?;
-        // A tool's argv: the command line's checks before the tool opens a file, no *validation*
-        // (line NP WW3a, D-WW3-7).
+        // A tool's argv: the command line's checks up to where the tool reads an input past its
+        // start, no *validation* (line NP WW3a, D-WW3-7; line NP WW4f).
         if argv.first().is_some_and(|name| tool::TOOLS.contains(name)) {
             tool::validate(&argv)?;
             return Ok(0);

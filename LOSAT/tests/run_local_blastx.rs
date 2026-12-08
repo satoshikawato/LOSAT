@@ -541,6 +541,8 @@ CFastaReader: Hyphens are invalid and will be ignored around line 2
 FASTA-Reader: Ignoring invalid residues at position(s): On line 2: 53
 FASTA-Reader: Title ends with at least 20 valid nucleotide characters.  Was the sequence accidentally put in the title line?
 ";
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let ncbi = losat::wording::losat_text(ncbi);
     assert_eq!(String::from_utf8_lossy(&run.diagnostics), ncbi);
     assert_eq!(String::from_utf8_lossy(&cli_stderr), ncbi);
 }
@@ -581,7 +583,7 @@ impl ReaderDifference {
         assert!(!cli_ok, "{context}: the CLI fails");
         match self {
             Self::NoRecords => {
-                assert_eq!(cli_stderr, "LOSAT engine error: Empty CBlastQueryVector\n");
+                assert_eq!(cli_stderr, "LOSAT engine error: Empty sequence list\n");
                 assert!(result.is_ok(), "{context}");
                 assert_eq!(diagnostics, b"Warning: [blastx] Query is Empty!\n");
             }
@@ -734,13 +736,13 @@ fn errors_of_the_ranges_follow_the_command_line() {
         (
             Inputs::new("tests/db_search/bslice_q.fna", "tests/db_search/bslice.faa"),
             &["-query_loc", "6000-7000"][..],
-            "Empty CBlastQueryVector",
+            "Empty sequence list",
         ),
         // The long record fills the first batch; the later records are all skipped.
         (
             batches.inputs(),
             &["-query_loc", "10001-10050"][..],
-            "Empty CBlastQueryVector",
+            "Empty sequence list",
         ),
     ];
     for (inputs, ranges, message) in &cases {

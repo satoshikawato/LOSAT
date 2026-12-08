@@ -11,6 +11,8 @@
 
 mod work;
 
+pub(crate) use work::{aggregate_names, alias_mode, AliasMode, AliasOptions, AliasPlan};
+
 use std::ffi::OsString;
 
 use crate::ncbi_app::Tool;
@@ -29,7 +31,7 @@ const HELP: &str = include_str!("help.txt");
 /// states BLAST's (`CBlastVersion`), the arguments of its XML
 /// (`ncbi_xmlhelp/blastdb_aliastool.xml`, whose `-gi_file_out` is opened as it is read: `fPreOpen`)
 /// and no prefix on its diagnostics.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "blastdb_aliastool",
     refusal_name: PROGRAM,
     help: HELP,
@@ -38,6 +40,7 @@ static TOOL: Tool = Tool {
     help_full: None,
     short_description: None,
     dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:704-708

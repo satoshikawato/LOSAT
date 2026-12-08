@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use crate::common::{GapEditOp, Hit};
+use crate::common::{evalue_comp, GapEditOp, Hit};
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 #[derive(Debug, Clone)]
@@ -44,6 +44,15 @@ pub(crate) struct BlastpHsp {
     /// skip scanning `gap_info` in [`Self::seqalign_ends`]. Fits in existing struct padding
     /// (struct stays 168 bytes).
     pub(crate) seqalign_ends_from_ops: bool,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
+    /// Whether the engine handed the HSP back without counting its identities and positives: an
+    /// HSP of a list that RPS-BLAST's composition-based redo hands back raw (`redo1::Kept::Raw`,
+    /// set by `redo1::Kept::hand_back_counts`), whose `Blast_HSPInit` counts are 0 and 0. Its
+    /// Seq-aligns show `num_ident` 0 and no `num_positives`, and its reports count its letters
+    /// (`blast_engine::recount_shown_identities`, which keeps 0 and 0 as its engine counts;
+    /// `rps_search::traceback::formatter_identities` leaves it to that recount). Fits in the
+    /// struct's padding (it stays 168 bytes).
+    pub(crate) engine_uncounted: bool,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:135-138
     /// The size of the HSP's linked set with sum statistics (psiblast's `-sum_stats true`,
     /// `core::link_hsps`), 1 otherwise; above 1 the report shows it in parentheses after `Expect`.
@@ -168,6 +177,10 @@ impl BlastpHsp {
     ///   passing through `ChunkMergeHsp::merge_subject_frame`) never run on PHI-BLAST lists, and
     ///   [`Self::take_phi_occurrence`] resets `subject_frame` back to `0` in `split_occurrences`
     ///   before any reporting runs.
+    /// - The copy of the lists before the cut that a search keeps for psiblast's archive
+    ///   (`report_prep::UncutLists`, LOSAT_X_PSIARCH) is shifted without that split, so its HSPs
+    ///   would keep the index; a PHI-BLAST search keeps no such copy (`BlastpArgs::archive_joins`
+    ///   leaves the archive of `-phi_pattern` a search of its own).
     #[inline]
     pub(crate) fn with_phi_occurrence(mut self, occurrence: PhiOccurrenceIndex) -> Self {
         self.subject_frame = (occurrence.0 + 1) as i32;
@@ -274,6 +287,7 @@ impl BlastpHsp {
             num_positives,
             comp_adjustment_method: 0,
             seqalign_ends_from_ops: false,
+            engine_uncounted: false,
             num: 1,
         }
     }
@@ -430,20 +444,6 @@ const COMPO_HEAP_INITIAL_CAPACITY: usize = 100;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:63-64
 pub(crate) const COMPO_HEAP_EVALUE_STRETCH: f64 = 5.0;
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1389-1403
-pub(crate) fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
-    const EPSILON: f64 = 1.0e-180;
-    if evalue1 < EPSILON && evalue2 < EPSILON {
-        Ordering::Equal
-    } else if evalue1 < evalue2 {
-        Ordering::Less
-    } else if evalue1 > evalue2 {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
-}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:81-97
 fn compo_heap_record_compare(place1: &BlastCompoHeapRecord, place2: &BlastCompoHeapRecord) -> bool {
@@ -713,13 +713,7 @@ pub(crate) fn hit_list_to_seqalign_order(hit_list: &mut BlastpHitList) {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1739-1749
 pub(crate) fn update_best_evalue<H: HitListHsp>(list: &mut BlastpHspList<H>) {
-    let mut best = i32::MAX as f64;
-    for hsp in &list.hsps {
-        if hsp.e_value() < best {
-            best = hsp.e_value();
-        }
-    }
-    list.best_evalue = best;
+    list.best_evalue = crate::common::best_evalue(list.hsps.iter().map(|hsp| hsp.e_value()));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1976-1977,2049-2067
@@ -1023,6 +1017,18 @@ impl BlastCompoHeap {
             .unwrap_or(&[])
     }
 
+    /// Whether one of the heap's records holds a list without HSPs (psiblast's Smith-Waterman redo
+    /// under an `-evalue` of DBL_MAX or an infinite one, `pssm_search::redo1`), on which NCBI's
+    /// clean-up crashes.
+    pub(crate) fn holds_list_without_hsps(&self) -> bool {
+        self.records().iter().any(|record| {
+            record
+                .hsplist
+                .as_ref()
+                .is_some_and(|list| list.hsps.is_empty())
+        })
+    }
+
     /// Whether `more` insertions can fill the heap to its cutoff (`filled_to_cutoff`): the bound
     /// that the window redo's look ahead uses (`x_redo_par::x_end_above`). No NCBI counterpart.
     #[cfg_attr(
@@ -1182,9 +1188,11 @@ impl<H: HitListHsp> BlastpHitList<H> {
             }
             self.hsplist_array.push(hsp_list);
             self.hsplist_count += 1;
-            self.worst_evalue = self
-                .worst_evalue
-                .max(self.hsplist_array.last().unwrap().best_evalue);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3263-3264
+            self.worst_evalue = crate::common::ncbi_max_evalue(
+                self.hsplist_array.last().unwrap().best_evalue,
+                self.worst_evalue,
+            );
             if let Some(score) = self
                 .hsplist_array
                 .last()
@@ -1232,6 +1240,23 @@ impl<H: HitListHsp> BlastpHitList<H> {
     pub(crate) fn sort_by_evalue(&mut self) {
         if self.hsplist_count > 1 {
             self.hsplist_array[..self.hsplist_count].sort_unstable_by(compare_hsp_lists);
+        }
+        self.purge();
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203
+    /// Ascending subject OID order (empty lists purged): the order in which `BlastHSPStreamRead`
+    /// pops lists closed without `sort_by_score` (`-comp_based_stats 0 -use_sw_tback`).
+    pub(crate) fn sort_by_oid(&mut self) {
+        if self.hsplist_count > 1 {
+            self.hsplist_array[..self.hsplist_count].sort_unstable_by(|a, b| {
+                match (a.hsps.is_empty(), b.hsps.is_empty()) {
+                    (true, true) => Ordering::Equal,
+                    (true, false) => Ordering::Greater,
+                    (false, true) => Ordering::Less,
+                    (false, false) => a.oid.cmp(&b.oid),
+                }
+            });
         }
         self.purge();
     }

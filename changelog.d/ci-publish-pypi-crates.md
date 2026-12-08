@@ -1,4 +1,5 @@
-- Publication on PyPI and crates.io, by hand on the release's commit (the tag is checked, not checked out):
+- Publication on PyPI and crates.io, started by hand on the release's tag (each run checks that its
+  commit is the tag's source):
   the `Python wheels` workflow also builds the sdist of pylosat (and a wheel from it, which runs the frozen
   search) and uploads the five wheels and the sdist by PyPI Trusted Publishing (no stored token) from the
   environment `pypi`, or to TestPyPI as a rehearsal; the new workflow `Publish crate` packages the crate

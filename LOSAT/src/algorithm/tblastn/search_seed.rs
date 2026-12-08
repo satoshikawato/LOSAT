@@ -12,6 +12,7 @@ use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, build_ncbi_lookup_for
 #[cfg(test)]
 use crate::algorithm::tblastx::translation::generate_frames;
 use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::cli::NativeError;
 use crate::config::ScoringMatrix;
 #[cfg(test)]
 use crate::stats::lookup_protein_params_ungapped;
@@ -165,10 +166,14 @@ pub(super) enum XPlanLookup {
 
 /// The compressed lookup table of a query set (word sizes 5 to 7), kept for all its subjects as
 /// `XQuerySide` keeps the standard table: the first subject that needs it builds it while the
-/// others wait. A refusal is returned to that subject and leaves nothing behind.
+/// others wait. A build that fails with LOSAT's own failure (`NativeError`: out of memory, where
+/// the table's cells cannot grow) keeps that failure, and every later subject returns it without
+/// building again. A refusal (no table of these options) is returned to that subject and leaves
+/// nothing behind.
 #[derive(Default)]
 pub(super) struct XCompressedSide {
-    table: std::sync::OnceLock<std::sync::Arc<XCompressedLookup>>,
+    /// The outcome of the query set's one build: the table, or the build's `NativeError`.
+    table: std::sync::OnceLock<Result<std::sync::Arc<XCompressedLookup>, NativeError>>,
     /// Held while `table` is being built (on the builder's thread alone: no pool task waits on
     /// it while it runs others).
     in_progress: std::sync::Mutex<()>,
@@ -181,18 +186,21 @@ impl XCompressedSide {
         &self,
         build: impl FnOnce() -> Result<XCompressedLookup>,
     ) -> Result<std::sync::Arc<XCompressedLookup>> {
-        if let Some(table) = self.table.get() {
-            return Ok(std::sync::Arc::clone(table));
+        if let Some(outcome) = self.table.get() {
+            return Ok(outcome.clone()?);
         }
         let _in_progress = self
             .in_progress
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(table) = self.table.get() {
-            return Ok(std::sync::Arc::clone(table));
+        if let Some(outcome) = self.table.get() {
+            return Ok(outcome.clone()?);
         }
-        let built = std::sync::Arc::new(build()?);
-        Ok(std::sync::Arc::clone(self.table.get_or_init(|| built)))
+        let outcome = match build() {
+            Ok(built) => Ok(std::sync::Arc::new(built)),
+            Err(error) => Err(error.downcast::<NativeError>()?),
+        };
+        Ok(self.table.get_or_init(|| outcome).clone()?)
     }
 }
 
@@ -202,8 +210,10 @@ impl XCompressedSide {
 /// (`x_scan_plan`), their concatenation and lookup segments as the standard table takes them (the
 /// coordinates of the word finder's query, `x_lookup_query_for_profile`), and
 /// blastp-fast's builders of NCBI's one table of the query batch (`x_tbn_build_compressed_lookup`:
-/// the flat table, or the reference one with `LOSAT_X_BPCLUT=0`) on this thread. A matrix other
-/// than BLOSUM62 takes the same builders with its own words (`x_tbn_build_compressed_lookup_of`).
+/// the flat table, or the reference one with `LOSAT_X_BPCLUT=0`) on this thread, with as many
+/// overflow banks as its words need (approved exception Q-BANK, `compressed_list_get_new_cell`). A
+/// matrix other than BLOSUM62 takes the same builders with its own words
+/// (`x_tbn_build_compressed_lookup_of`).
 fn x_build_compressed(
     queries: &[&[u8]],
     seg: Option<&SegParams>,
@@ -226,38 +236,18 @@ fn x_build_compressed(
     };
     let (query, locations) =
         crate::algorithm::tblastx::lookup::x_lookup_query_for_profile(&query_frames, word_length);
-    let tables = [0..locations.len()];
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1303-1310
     // Dispatch point: the words of BLOSUM62 (the default) or of the search's other matrix.
     let built = if matrix == ScoringMatrix::Blosum62 {
-        x_tbn_build_compressed_lookup(word_length, threshold, &query, &locations, &tables)
+        x_tbn_build_compressed_lookup(word_length, threshold, &query, &locations)
     } else {
-        x_tbn_build_compressed_lookup_of(
-            matrix,
-            word_length,
-            threshold,
-            &query,
-            &locations,
-            &tables,
-            1,
-        )
+        x_tbn_build_compressed_lookup_of(matrix, word_length, threshold, &query, &locations, 1)
     };
-    built
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "-word_size {word_length} (the compressed lookup table) is not supported by LOSAT's TBLASTN"
-            )
-        })?
-        .map_err(|_| {
-            // NCBI builds the table of each query batch in its search (`CLocalBlast`), after it
-            // has printed the reports of the batches before: the refusal of its heap's corruption
-            // comes after them (`blastinput::app::ErrorAfterBatchReports`).
-            anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
-                "-threshold {} with the compressed lookup table of -word_size {} is not supported by LOSAT's TBLASTN: the neighboring words of a query batch fill NCBI BLAST+'s 1024 overflow banks, past which NCBI BLAST+ 2.17.0 writes and corrupts its heap",
-                f64::from(threshold) / 100.0,
-                word_length
-            )))
-        })
+    Ok(built.ok_or_else(|| {
+        anyhow::anyhow!(
+            "-word_size {word_length} (the compressed lookup table) is not supported by LOSAT's TBLASTN"
+        )
+    })??)
 }
 
 /// The compressed table of a scan plan (`x_scan_plan`, word sizes 5 to 7) and its longest chain,

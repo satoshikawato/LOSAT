@@ -393,6 +393,50 @@ fn the_logfile_is_a_file_of_the_run() {
             assert_eq!(messages_place(&streams), Some(place), "{program} {value:?}");
             assert_eq!(streams.get(&6), plain.get(&6), "{program} {value:?}");
         }
+        // `/dev/full`, `/dev/fuse` and `/dev/net/tun`: the command line's file of each fails its
+        // writes (`run_files::LogName::Failing`). TBLASTX's warning goes there and fails: the run
+        // ends with LOSAT's error of a failed write, once, as the command line's run ends with
+        // exit status 6 and the outputs it wrote (RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T
+        // item W2i); a run that posts nothing there (the other programs, whose warning is on
+        // stream 3, and TBLASTX without it) completes as before. No file of the run, and the
+        // messages' place is the file of `-logfile`, as the library's on disk.
+        for device in ["/dev/full", "/dev/fuse", "/dev/net/tun"] {
+            let mut words = plain_words.clone();
+            words.extend(["-logfile", device]);
+            validate(&words).unwrap();
+            let (result, streams) = run_of(&words);
+            assert_eq!(run_files(&streams), None, "{program} {device}");
+            assert_eq!(streams.get(&6), plain.get(&6), "{program} {device}");
+            assert_eq!(messages_place(&streams), Some(place), "{program} {device}");
+            if to_log {
+                let failure = losat::web_adapter::losat_text("BLAST failed to write output\n");
+                assert_eq!(
+                    result.unwrap_err().trim_end(),
+                    failure.trim_end(),
+                    "{program} {device}"
+                );
+                assert_eq!(
+                    stream_text(&streams, STREAM_DIAGNOSTICS),
+                    "",
+                    "{program} {device}"
+                );
+                let quiet = argv(program, &["-outfmt", "6", "-logfile", device]);
+                let (result, streams) = run_of(&quiet);
+                result.unwrap();
+                assert_eq!(
+                    stream_text(&streams, STREAM_DIAGNOSTICS),
+                    "",
+                    "{program} {device} no post"
+                );
+            } else {
+                result.unwrap();
+                assert_eq!(
+                    stream_text(&streams, STREAM_DIAGNOSTICS),
+                    warning,
+                    "{program} {device}"
+                );
+            }
+        }
         // The command line opens the file of `-logfile` before it prints its help and its
         // version: a name in a folder present in the run's directory (`-query d/q.fa`) makes that
         // file empty, while one in a missing folder makes none (line WQA's D14 and D19).
@@ -1663,13 +1707,70 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
              run's files and writes none of them) is not supported by LOSAT's BLASTN"
         )
     };
-    // The files that a search of the sequences opens, found or not, are refused as the command
-    // line refuses them (line WQA D26: string, GI and trace-id indexes are content-dependent and
-    // refused for every search; a version 4 volume has no LMDB file).
-    for name in ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"] {
+    // A search opens the id indexes whose two files the volume has, for the lookups of the ids
+    // that the database holds (line WQA D26 part 2, with line WQA D41's rule: an id index is
+    // opened only where the other file of its pair is there, and for a `-logfile` that names a
+    // file of a pair only where the volume's headers hold an id of its kind; a version 4 volume
+    // has no LMDB file). v has none of them, so these names are the run's log.
+    let id_indexes = ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"];
+    for name in id_indexes {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
         let owned = words(path);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("{name} without the index: {error}"));
+        run_db_of(&words)
+            .0
+            .unwrap_or_else(|error| panic!("{name} without the index: run: {error}"));
+    }
+    // With a string and a GI index beside v (both pairs complete), these names stay allowed as
+    // the run's log: v's headers hold only `gnl|BL_ORD_ID|n` ids (makeblastdb without
+    // -parse_seqids), which NCBI takes as the OID itself and looks up in no id index (NCBI
+    // reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2294-2297,
+    // seqdbvol.cpp:2712-2715), so the run opens no file of either pair, and a `-logfile` that
+    // names a file of a complete pair is an input only where the volume's headers hold an id of
+    // its kind (line WQA D41, DECISIONS 163). The absent trace-id pair (neither .nti nor .ntd
+    // exists) is opened by no run (DECISIONS 78).
+    let placeholders = ["v.nsi", "v.nsd", "v.nni", "v.nnd"];
+    for name in placeholders {
+        std::fs::write(tmp_dir.join(name), b"x").unwrap();
+    }
+    for name in placeholders.into_iter().chain(["v.ntd", "v.nti"]) {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let owned = words(path);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: {error}"));
+        run_db_of(&words)
+            .0
+            .unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: run: {error}"));
+    }
+    for name in placeholders {
+        std::fs::remove_file(tmp_dir.join(name)).unwrap();
+    }
+    // The same pairs beside a volume whose headers hold string ids and GIs (the database n4 of
+    // LOSAT/tests/fixtures/logfile_id_isam: makeblastdb -parse_seqids, GIs 1001..) are opened for
+    // the lookups of those ids, so their names are refused as on the command line; the absent
+    // trace-id pair stays allowed.
+    let held = format!(
+        "{}/../../LOSAT/tests/fixtures/logfile_id_isam/db/n4/db",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
+        std::fs::copy(format!("{held}.{ext}"), tmp_dir.join(format!("g.{ext}"))).unwrap();
+    }
+    let g = tmp_dir.join("g");
+    let g = g.to_str().unwrap();
+    let words_g = |log: &str| -> Vec<String> {
+        words(log)
+            .into_iter()
+            .map(|word| if word == db { g.to_string() } else { word })
+            .collect()
+    };
+    for name in ["g.nsi", "g.nsd", "g.nni", "g.nnd"] {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let owned = words_g(path);
         let words: Vec<&str> = owned.iter().map(String::as_str).collect();
         assert_eq!(
             validate(&words).unwrap_err(),
@@ -1677,6 +1778,16 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             "{name}: validate"
         );
         assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
+    }
+    for name in ["g.ntd", "g.nti"] {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let owned = words_g(path);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("{name} without the pair: {error}"));
+    }
+    for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
+        std::fs::remove_file(tmp_dir.join(format!("g.{ext}"))).unwrap();
     }
     let plain_validate = |path: &str, name: &str| {
         let owned = words(path);
@@ -1850,7 +1961,10 @@ fn registered_run_files_uses_one_reader_regardless_of_parse() {
 /// `-logfile out/x.asn -export_search_strategy out/x.asn` without folder `out` (line WQA D19 round
 /// R1, line RG item F1w-r2): the command line opens neither, so `-logfile` stays on stderr
 /// (`Unopened`) and `-export_search_strategy out/x.asn` is NCBI's error, at once, with no file; with
-/// folder `out` present, `-logfile` opens `out/x.asn` and the strategy is refused as its file.
+/// folder `out` present, `-logfile` opens `out/x.asn` and the strategy file is that file too (line
+/// WQA D37): one file of the run, the strategy file, which writes over the warning that the log
+/// took before the strategy's first write, as on the command line (NCBI 2.17.0 tblastx
+/// `-max_target_seqs 1 -logfile L -export_search_strategy L`: `L` is the strategy file).
 #[test]
 fn strategy_target_sees_runs_files_for_logfile() {
     let words = [
@@ -1879,7 +1993,7 @@ fn strategy_target_sees_runs_files_for_logfile() {
     assert!(run_files(&streams).is_none_or(|files| files.is_empty()));
 
     // With folder `out` present via a registered `-conffile out/d19_r1_strat.ini`, `-logfile
-    // out/x.asn` opens a file, so `-export_search_strategy out/x.asn` is refused.
+    // out/x.asn` opens a file, which `-export_search_strategy out/x.asn` empties and writes.
     let _conf = Registered::new("out/d19_r1_strat.ini", b"[BLAST]\n");
     let with_folder = [
         "tblastx",
@@ -1899,13 +2013,8 @@ fn strategy_target_sees_runs_files_for_logfile() {
         "out/x.asn",
     ];
     validate(&with_folder).unwrap();
-    let (res, _streams) = run_of(&with_folder);
-    assert_eq!(
-        res.unwrap_err(),
-        "-export_search_strategy out/x.asn (the file of -logfile too, whose bytes the command \
-         line's strategy file replaces or mixes with its own) is not supported in the browser; \
-         give a file name of the run's own"
-    );
+    let (res, shared) = run_of(&with_folder);
+    res.unwrap();
     // The registered `-conffile` is a file of the run, which the command line's strategy file
     // empties after the start read it: LOSAT Web's refusal, as of `-logfile` (line RG item
     // F1w-r2); a new name in its folder is the strategy file.
@@ -1926,12 +2035,12 @@ fn strategy_target_sees_runs_files_for_logfile() {
     validate(&beside).unwrap();
     let (res, streams) = run_of(&beside);
     res.unwrap();
-    let names: Vec<String> = run_files(&streams)
-        .unwrap()
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect();
+    let beside = run_files(&streams).unwrap();
+    let names: Vec<&str> = beside.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["out/x.asn", "run.log"]);
+    assert!(beside[0].1.starts_with("Blast4-request ::= {"));
+    assert!(!beside[1].1.is_empty(), "the warning in the log");
+    assert_eq!(run_files(&shared).unwrap(), beside[..1].to_vec());
 }
 
 /// NCBI's error for an argv without `-subject` and `-db`, which the command line raises after
@@ -2197,6 +2306,23 @@ fn the_start_json_tells_the_files_and_the_dry_run() {
         .unwrap(),
         r#"{"conffile":null,"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":false,"register_inputs":false,"prints":null,"database":false,"query_file":"seed.pssm","out_pssm":"out.asn","out_ascii_pssm":"out.ascii","save_each_pssm":true}"#
     );
+    // A PSSM file that is a standard stream is the run's
+    // stream 8 file of that stream, as `-logfile /dev/stdout` is.
+    assert_eq!(
+        start_json(&[
+            "psiblast",
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-out_pssm",
+            "/dev/fd/1",
+            "-out_ascii_pssm",
+            "/dev/stderr",
+        ])
+        .unwrap(),
+        r#"{"conffile":null,"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":false,"register_inputs":false,"prints":null,"database":false,"query_file":null,"out_pssm":"/dev/stdout","out_ascii_pssm":"/dev/stderr","save_each_pssm":false}"#
+    );
     assert_eq!(
         start_json(&["tblastn", "-in_pssm", "seed.pssm", "-db", "nt"]).unwrap(),
         r#"{"conffile":null,"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":false,"register_inputs":false,"prints":null,"database":true,"query_file":"seed.pssm","out_pssm":null,"out_ascii_pssm":null,"save_each_pssm":false}"#
@@ -2205,6 +2331,54 @@ fn the_start_json_tells_the_files_and_the_dry_run() {
         start_json(&["rpsblast"]).unwrap_err(),
         "rpsblast is not available in the browser (ABI v2)"
     );
+}
+
+// A tool's *start* (ABI 18, line WQA WSR-B2, 2026-12-01): what the run prints in place of its run,
+// its `-conffile` and its dry run; no file of a search's.
+#[test]
+fn the_start_json_of_a_tool_tells_what_it_prints() {
+    let tool_start = |conffile: &str, dry_run: bool, prints: &str| {
+        format!(
+            r#"{{"conffile":{conffile},"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":{dry_run},"register_inputs":false,"prints":{prints},"database":false,"query_file":null,"out_pssm":null,"out_ascii_pssm":null,"save_each_pssm":false}}"#
+        )
+    };
+    assert_eq!(
+        start_json(&["windowmasker", "-in", "g.fa", "-mk_counts", "-out", "c"]).unwrap(),
+        tool_start("null", false, "null")
+    );
+    assert_eq!(
+        start_json(&["windowmasker", "-in", "g.fa", "-help"]).unwrap(),
+        tool_start("null", false, r#""help""#)
+    );
+    // `-out -help` names the file `-help`; a version word is read wherever it stands.
+    assert_eq!(
+        start_json(&["windowmasker", "-out", "-help"]).unwrap(),
+        tool_start("null", false, "null")
+    );
+    assert_eq!(
+        start_json(&["segmasker", "-conffile", "c.ini", "-out", "-version"]).unwrap(),
+        tool_start("null", false, r#""version""#)
+    );
+    assert_eq!(
+        start_json(&["dustmasker", "-conffile", "c.ini", "-dryrun", "-h"]).unwrap(),
+        tool_start(r#""c.ini""#, false, r#""help""#)
+    );
+    assert_eq!(
+        start_json(&["dustmasker", "-conffile", "c.ini", "-dryrun"]).unwrap(),
+        tool_start(r#""c.ini""#, true, "null")
+    );
+    for tool in crate::tool::TOOLS {
+        assert_eq!(
+            start_json(&[tool, "-xmlhelp"]).unwrap(),
+            tool_start("null", false, r#""help""#),
+            "{tool}"
+        );
+    }
+    assert_eq!(
+        start_json(&["makeblastdb", "-dbtype", "nucl", "-help-full"]).unwrap(),
+        tool_start("null", false, r#""help""#)
+    );
+    assert!(start_json(&["no_such_tool", "-help"]).is_err());
 }
 
 // NCBI BLAST+ 2.17.0 (probes `log_warn`, `log_engine_err` of line RG `E/SURVEY_E1.md`): TBLASTX

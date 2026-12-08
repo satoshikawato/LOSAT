@@ -11,7 +11,7 @@ import pytest
 from conftest import FASTA
 
 BF_DIR = FASTA.parent / "blast_formatter"
-OUTFMTS = ("8", "9", "12")
+OUTFMTS = ("5", "8", "9", "12", "15", "16")
 
 
 @pytest.fixture(scope="session")
@@ -99,7 +99,7 @@ def test_roundtrip_from_pylosat_search_outfmt_11(losat_bin):
         ("-rid", ""),
         ("-rid", "ABCDEFGH01R"),
         ("-rid", "ABCDEFGH01R", "-archive", "in/bn.asn"),
-        ("-archive", "in/bn.asn", "-outfmt", "5"),
+        ("-archive", "in/pdq_acc.asn", "-outfmt", "5"),
         ("-archive", "in/empty.asn", "-outfmt", "8"),
         ("-archive", "in/cut2.asn", "-outfmt", "8"),
         ("-archive", "in/no_such_file.asn", "-outfmt", "8"),

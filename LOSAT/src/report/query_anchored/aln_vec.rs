@@ -10,7 +10,7 @@
 
 use std::io;
 
-use super::{internal, Denseg, SeqKey, Sequences};
+use super::{Denseg, SeqKey, Sequences};
 
 /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:321-325
 #[derive(Clone, Copy)]
@@ -584,7 +584,8 @@ impl<'d> AlnMap<'d> {
 
     /// `GetWholeAlnSeqString` of `row` and `buffer`, with the insert alignment starts, starts and
     /// lengths, `scrn_width`, and the screen lefts and rights (`whole_aln_seq_string`, outfmt 1-4), the
-    /// letters read by `seq_string` (`GetSeqString`), or, without `letters`, its per-line
+    /// letters read by `seq_string` (`GetSeqString`, added after the bytes `buffer` holds:
+    /// `aln_letters_into`), or, without `letters`, its per-line
     /// coordinates alone (`screen_coords`, outfmt 0): the one owner of the coordinates of a
     /// row's lines. The gap character is `-` and the end character a space (`x_PrepareRowData`,
     /// showalign.cpp:1209-1215). `emit(left, right)` gets each screen's entries of `scrn_lefts`
@@ -595,7 +596,7 @@ impl<'d> AlnMap<'d> {
     /// `int` are `i32`, and a quotient stored in an `int` is cut to 32 bits.) A row of width 3 counts
     /// its alignment positions and screens in its nucleotides (`scrn_width` multiplied by `width`). Without
     /// `letters` the insert pointers are null (`record_inserts` is false) and no letter is read:
-    /// the coordinates do not depend on them. Inlined into its two callers, so that the one without
+    /// the coordinates do not depend on them. Inlined into its callers, so that the one without
     /// letters (`screen_coords`) has no code of theirs.
     #[inline(always)]
     fn aln_seq_string(
@@ -613,7 +614,6 @@ impl<'d> AlnMap<'d> {
         let scrn_width = scrn_width.wrapping_mul(width);
         let record_coords = scrn_width != 0;
         if let Some(letters) = letters.as_mut() {
-            letters.buffer.clear();
             letters
                 .buffer
                 .reserve(self.aln_stop().wrapping_add(1) as usize);
@@ -778,6 +778,24 @@ impl<'d> AlnMap<'d> {
         Ok(out)
     }
 
+    /// The letters of `GetWholeAlnSeqString` of row `row` (`whole_aln_seq_string`'s `buffer`, of
+    /// screens of width 0: the XML reports'), added to `out` after the bytes it holds, so that the
+    /// rows of many HSPs share one buffer (`blast_formatter::structured`'s made `Hit`s).
+    pub(crate) fn aln_letters_into(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+    ) -> io::Result<()> {
+        let mut inserts = std::collections::VecDeque::new();
+        let letters = Letters {
+            sequences,
+            buffer: out,
+            inserts: &mut inserts,
+        };
+        self.aln_seq_string(row, 0, Some(letters), |_, _| {})
+    }
+
     /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular
     /// formats'): `GetSeqString` of each segment that the row is in, in order, from its start to
     /// its start plus its length less 1 (`seq_from - 1` for a segment of 0 letters, in the
@@ -814,7 +832,9 @@ impl<'d> AlnMap<'d> {
     }
 
     /// `GetSeqString` of `buffer`, `row`, `seq_from` and `seq_to`: the letters `seq_from..=seq_to` of the row's
-    /// sequence (`Sequences::letters`, its plus strand), reverse-complemented on a minus-strand row
+    /// sequence (`Sequences::letters`, its plus strand; where the sequence's vector has a size,
+    /// `Sequences::size`, those that `GetSeqData` reads of it, `row_letters::seq_string_range`:
+    /// none on a minus-strand row whose `seq_to` is at or past its end), reverse-complemented on a minus-strand row
     /// (the `eStrand_Minus` sequence vector, `x_GetSeqVector`), translated on a row of width 3
     /// with the row's genetic code (`Sequences::genetic_code`; `SetGenCode`, showalign.cpp:
     /// 2100-2101).
@@ -828,7 +848,8 @@ impl<'d> AlnMap<'d> {
     /// `GetSeqData` interval is empty (`seq_to + 1` is `seq_from` in the unsigned `TSeqPos`, also
     /// at position 0): no letter, and still a translation, which `GetTransTable` makes of the
     /// row's genetic code (`Sequences::genetic_code`, row 0's or the database's): without one
-    /// (`None`, BLASTX's code 0) it throws (`UnknownGeneticCode`).
+    /// (`None`: BLASTX's database code 0; the XML2 and JSON reports' code 0 of a side that the
+    /// program does not translate) it throws (`UnknownGeneticCode`).
     pub(crate) fn seq_string(
         &self,
         row: usize,
@@ -839,28 +860,40 @@ impl<'d> AlnMap<'d> {
     ) -> io::Result<()> {
         let key = self.ds.ids[row];
         let plus = self.is_positive_strand(row);
-        let empty = seq_to.wrapping_add(1) == seq_from;
+        let read = match sequences.size(key) {
+            Some(size) => {
+                crate::report::row_letters::seq_string_range(size, !plus, seq_from, seq_to)
+                    .map(|(from, end)| (from, end - 1))
+            }
+            None => (seq_to.wrapping_add(1) != seq_from).then_some((seq_from, seq_to)),
+        };
         if self.width(row) == 3 {
             let mut nucleotides = Vec::new();
-            if !empty {
-                sequences.letters(key, seq_from, seq_to, &mut nucleotides);
+            if let Some((from, to)) = read {
+                sequences.letters(key, from, to, &mut nucleotides);
             }
             if nucleotides.len() % 3 != 0 {
                 return Err(io::Error::other(TranslateNaToAa));
             }
             let Some(code) = sequences.genetic_code(row == 0) else {
-                return Err(if row == 0 {
-                    internal("a translated query row without a genetic code")
-                } else {
-                    io::Error::other(UnknownGeneticCode)
-                });
+                return Err(io::Error::other(UnknownGeneticCode));
             };
             code.translate(&nucleotides, !plus, out);
-        } else if !empty {
+        } else if let Some((from, to)) = read {
             let first = out.len();
-            sequences.letters(key, seq_from, seq_to, out);
+            sequences.letters(key, from, to, out);
             if !plus {
-                crate::algorithm::blastn::lookup::reverse_complement_in_place(&mut out[first..]);
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:532-556
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1150-1158
+                // A minus segment is read reversed; its table complements only a coding with a
+                // complement (`GetIndexComplement` throws for a protein coding: no complement).
+                if sequences.is_protein(key) {
+                    out[first..].reverse();
+                } else {
+                    crate::algorithm::blastn::lookup::reverse_complement_in_place(
+                        &mut out[first..],
+                    );
+                }
             }
         }
         Ok(())

@@ -71,7 +71,7 @@ use std::io;
 use std::sync::{Arc, OnceLock};
 
 use super::pairwise::PairwiseHit;
-use super::query_warnings::{QueryWarnings, ReportHook, ReportPlace};
+use super::query_warnings::{QueryWarnings, ReportHook, ReportHooks, ReportPlace};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
 use crate::utils::threading::SearchPool;
@@ -259,6 +259,9 @@ impl<'h> QueryGroup<'h> {
     /// `x_DisplayDeflines` and `PruneSeqalign` read the sorted Seq-align set. Nothing is done
     /// (or allocated) when `sort` sorts nothing.
     pub(crate) fn sort(&mut self, sort: super::hit_sort::ReportSort, tblastx: bool) {
+        if !sort.sorts() {
+            return;
+        }
         let Some(sorted) = sort_group(
             &self.subject_order,
             &self.subject_hits,
@@ -330,9 +333,57 @@ impl<'h> QueryGroup<'h> {
         first(&self.subject_order, num_alignments)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3097
+    /// The order in which one query's pairwise report reads its HSPs, for the models made before
+    /// the rows exist (`blast_formatter`'s Std-seg Seq-aligns that do not convert): the HSPs
+    /// `s_idxs` (each one's subject, in the order of the rows) with their values `scores`, grouped
+    /// as [`Self::new`] groups the rows (`joins`) and sorted as [`Self::sort`] sorts them (`sort`,
+    /// `tblastx`), as the groups in their order, each the indices of its HSPs (into `s_idxs`) in
+    /// their order, and the first HSP of which the sort read what does not read (its alignment
+    /// length while it is unconverted, or the range of a row that does not read), with what it
+    /// read (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
+    pub(crate) fn sorted_reads(
+        s_idxs: &[u32],
+        scores: &[super::hit_sort::HspScores],
+        joins: impl Fn(u32, u32) -> bool,
+        sort: super::hit_sort::ReportSort,
+        tblastx: bool,
+    ) -> Option<(
+        Vec<Vec<usize>>,
+        Option<(usize, super::hit_sort::FailedRead)>,
+    )> {
+        let mut order: Vec<u32> = Vec::new();
+        let mut grouped: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (at, shown) in shown_subjects(s_idxs.iter().copied(), joins)
+            .into_iter()
+            .enumerate()
+        {
+            grouped
+                .entry(shown)
+                .or_insert_with(|| {
+                    order.push(shown);
+                    Vec::new()
+                })
+                .push(at);
+        }
+        let sorted = sort_group(&order, &grouped, |&at| scores[at], sort, tblastx)?;
+        let hsp = |group: usize, k: usize| grouped[&order[group]][k];
+        let groups = sorted
+            .hits
+            .iter()
+            .map(|&group| sorted.hsps[group].iter().map(|&k| hsp(group, k)).collect())
+            .collect();
+        Some((
+            groups,
+            sorted
+                .unconverted_read
+                .map(|(group, k, read)| (hsp(group, k), read)),
+        ))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
     /// What one query's pairwise report reads, for the models of the reads that are made before
-    /// the rows exist (the loads, `report::db_subject::HitLoads::of`; the texts of the reads,
+    /// the rows exist (the loads, `report::db_subject::HitLoads::of_call`; the texts of the reads,
     /// `common::database::subject_read_texts`): `hits`, each HSP of the query's hit list with its
     /// subject as the report's rows name it, in the order of the rows, are grouped as
     /// [`Self::new`] groups the rows (`joins`), and the groups and each group's HSPs put in the
@@ -534,7 +585,7 @@ pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
 /// and whose hits `joins(previous, s_idx)` shows in `previous`'s hit, the subject that shows
 /// `previous`'s (asked where the subject changes, once per subject). [`QueryGroup::new`] and
 /// [`QueryGroup::read_order`] group by it.
-fn shown_subjects(
+pub(crate) fn shown_subjects(
     s_idxs: impl IntoIterator<Item = u32>,
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
@@ -615,7 +666,7 @@ pub(crate) trait QuerySections: Sync {
         writer: &mut W,
         q_idx: usize,
         group: Option<&QueryGroup<'_>>,
-        place: ReportHook<'_, W>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()>;
 
     /// The alignments of the HSPs `part` of subject `s_idx` of the query (`group`), the
@@ -629,7 +680,7 @@ pub(crate) trait QuerySections: Sync {
         group: &QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: ReportHook<'_, W>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()>;
 
     /// The run's `-html` links (`PairwiseConfig::html_links`), whose reads of NCBI's formatter
@@ -663,6 +714,16 @@ pub(crate) trait QuerySections: Sync {
     /// description line and alignments are written as NCBI's `catch`es write them, and the
     /// query's alignments may end the run there (`alignment_end`).
     fn thrown(&self, _s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        None
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+    /// The exception of NCBI's conversion to a Dense-seg (`CreateDensegFromStdseg`) that the
+    /// alignment display throws at the first of the query's HSPs marked
+    /// `PairwiseEdge::unconverted` (`unconverted_at`), where `blast_formatter` read a Std-seg
+    /// Seq-align that NCBI cannot convert and that the description table does not read;
+    /// `None` by default (every HSP converts).
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
         None
     }
 
@@ -734,7 +795,7 @@ pub(crate) fn write<S: QuerySections, W: ReportWrite>(
     pool: Option<&SearchPool<'_>>,
 ) -> io::Result<()> {
     let written = match pool {
-        Some(pool) if probe.is_none() => {
+        Some(pool) if probe.is_none() && sections.unconverted().is_none() => {
             crate::utils::xreach::x_reach!("LOSAT_X_PAIRWISEPAR", true);
             write_parallel(
                 writer,
@@ -774,7 +835,7 @@ pub(crate) fn write<S: QuerySections, W: ReportWrite>(
 /// view does after a throw, with `-html` where the report has its links,
 /// `PairwiseView::after_throw`, the answer that the model of the loads takes too,
 /// `FormatThrow::of`, and of the loads of its aligned subjects, `QuerySections::thrown`).
-fn alignment_end<'s, S: QuerySections>(
+pub(crate) fn alignment_end<'s, S: QuerySections>(
     sections: &'s S,
     group: &QueryGroup<'_>,
 ) -> Option<(usize, &'s crate::ncbi_exception::NcbiException)> {
@@ -815,6 +876,29 @@ pub(super) fn end_here(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
+/// Where the alignment display throws the conversion of the query's HSPs that NCBI cannot
+/// convert (`QuerySections::unconverted`) at aligned subject `s_idx` of `group`: the position of
+/// its first HSP marked `PairwiseEdge::unconverted` (the HSPs before it convert and are shown
+/// whole) and the exception. The writers return it there (`unconverted_end`), where NCBI makes
+/// that HSP's Dense-seg, after the load of its subject (the first alignment's, by `GetDbType`)
+/// and before its alignment.
+fn unconverted_at(group: &QueryGroup<'_>, s_idx: u32) -> Option<usize> {
+    group.subject_hits[&s_idx]
+        .iter()
+        .position(|hit| hit.edge.as_unconverted().is_some())
+}
+
+/// The end of the run at an unconverted HSP: the writer's flushed text, then the exception.
+fn unconverted_end<W: ReportWrite>(
+    writer: &mut W,
+    exception: &crate::ncbi_exception::NcbiException,
+) -> io::Result<()> {
+    writer.flush()?;
+    Err(exception.clone().into_io_error())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881-1885
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1907-1914
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1921-1934
@@ -830,29 +914,29 @@ pub(super) fn end_here(
 /// makes the Dense-segs of the HSPs of the aligned subjects that `html_links_densegs` does not
 /// pass over, for its links (`x_PreProcessSeqAlign`, `QuerySections::subject_densegs`), which
 /// can throw, before any alignment. One order for both writers (line RG T4b review a B1, N3).
-fn alignment_start<S: QuerySections, W: ReportWrite>(
+pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
     sections: &S,
     group: &QueryGroup<'_>,
     end: Option<(usize, &crate::ncbi_exception::NcbiException)>,
     position: usize,
     s_idx: u32,
     writer: &mut W,
-    place: ReportHook<'_, W>,
+    place: ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
     if position > 0 || sections.html_links().is_none() {
         end_here(end, position)?;
-        return place(ReportPlace::Load(s_idx), writer);
+        return place.load(s_idx, writer);
     }
     let ncbirc = ReportPlace::Html(super::html_ids::HtmlPost::Ncbirc);
     if sections.alignment_id_is_local(s_idx) {
-        place(ncbirc, writer)?;
+        place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)?;
         end_here(end, position)?;
-        place(ReportPlace::Load(s_idx), writer)
+        place.load(s_idx, writer)
     } else {
         end_here(end, position)?;
-        place(ReportPlace::Load(s_idx), writer)?;
-        place(ncbirc, writer)?;
+        place.load(s_idx, writer)?;
+        place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)
     }
 }
@@ -875,6 +959,7 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
     if sections.merges_alignments() {
         return Ok(());
     }
+    let unconverted_err = sections.unconverted();
     let mut last: [Vec<u8>; 2] = Default::default();
     for &s_idx in group.aligned(sections.num_alignments()) {
         let Some(texts) = sections.alignment_id_texts(s_idx) else {
@@ -885,17 +970,25 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
             continue;
         }
         sections.subject_densegs(writer, group, s_idx)?;
+        if let Some(exception) = unconverted_err {
+            if unconverted_at(group, s_idx).is_some() {
+                return unconverted_end(writer, exception);
+            }
+        }
         last = texts;
     }
     Ok(())
 }
 
 /// What the report of query `query` writes to the run's diagnostics at `place`, after the report
-/// written so far (`writer`, flushed first): a load's text (`QueryWarnings::subject_read`) or what
-/// a `-html` read of NCBI's formatter registries posts (`html_at_place`). Inlined at each hook of
-/// the writers: the plain report's places are the loads that it reads alone (line RG T4a2 fix
-/// round 2, review c C5: an out-of-line call at each load of a plain run).
-#[inline]
+/// written so far (`writer`, flushed first): a load's text (`QueryWarnings::subject_read`), the
+/// posts of the formatter's reads of a definition line (`title_reads`) or what a `-html` read of
+/// NCBI's formatter registries posts (`html_at_place`). Always inlined at each hook of the
+/// writers: the plain report's places are the loads that it reads alone (line RG T4a2 fix round 2,
+/// review c C5: an out-of-line call at each load of a plain run), and with the arm of the reads of
+/// the definition lines the hint alone left it out of line (line RG-KB item 9b-2, PR2's cost run
+/// fx3f: +2.4k instructions in BLASTN's outfmt 0 run, +18.8k in TBLASTX's).
+#[inline(always)]
 pub(crate) fn at_place<W: io::Write>(
     warnings: Option<&mut QueryWarnings<'_>>,
     links: Option<&super::html_ids::HtmlLinks>,
@@ -908,8 +1001,29 @@ pub(crate) fn at_place<W: io::Write>(
             Some(warnings) => warnings.subject_read(query, s_idx, writer),
             None => Ok(()),
         },
+        ReportPlace::Titles(s_idx, reads) => match warnings {
+            Some(warnings) => title_reads(warnings, s_idx, reads, writer),
+            None => Ok(()),
+        },
         ReportPlace::Html(post) => html_at_place(warnings, links, post, writer),
     }
+}
+
+/// `at_place` of `reads` reads of the definition line of subject `s_idx` (`ReportPlace::Titles`),
+/// out of line: the hooks call it only where a read of some subject's posts
+/// (`ReportHooks::takes_titles`), and `at_place` stays small enough to inline at each load.
+#[cold]
+#[inline(never)]
+fn title_reads<W: io::Write>(
+    warnings: &mut QueryWarnings<'_>,
+    s_idx: u32,
+    reads: u8,
+    writer: &mut W,
+) -> io::Result<()> {
+    if !warnings.title_posts(s_idx) {
+        return Ok(());
+    }
+    (0..reads).try_for_each(|_| warnings.title_read(s_idx, writer))
 }
 
 /// `at_place` of a `-html` read `post`: what it writes (`HtmlLinks::posts_of` of the run's `links`
@@ -948,6 +1062,7 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
+    let unconverted_err = sections.unconverted();
     for (q_idx, query_hits) in (first_query..).zip(hits_by_query) {
         // The query's warnings (and those of its batch's reading) come before its preamble
         // (`QueryWarnings`).
@@ -960,9 +1075,14 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
         // (`QueryWarnings::subject_read`); with `-html` its formatter reads its registries
         // (`ReportPlace::Html`).
         let links = sections.html_links();
-        let mut place = |place: ReportPlace, writer: &mut W| {
+        let loads = warnings
+            .as_deref()
+            .is_some_and(|warnings| warnings.reads_loads(q_idx));
+        let titles = warnings.as_deref().is_some_and(QueryWarnings::reads_titles);
+        let mut at = |place: ReportPlace, writer: &mut W| {
             at_place(warnings.as_deref_mut(), links, q_idx, place, writer)
         };
+        let mut place = ReportHooks::new(&mut at, titles).with_loads(loads);
         sections.head(writer, q_idx, group.as_ref(), &mut place)?;
         if let Some(group) = &group {
             let mut display = DisplaySeqalign::default();
@@ -987,6 +1107,11 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                             &mut place,
                         )?;
                         sections.subject_densegs(writer, group, s_idx)?;
+                        if let Some(exception) = unconverted_err {
+                            if unconverted_at(group, s_idx).is_some() {
+                                return unconverted_end(writer, exception);
+                            }
+                        }
                     }
                     display.enter(writer)?;
                     sections.alignments(writer, q_idx, group)?;
@@ -998,6 +1123,41 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                 for (position, &s_idx) in
                     group.aligned(sections.num_alignments()).iter().enumerate()
                 {
+                    if let Some(exception) = unconverted_err {
+                        // NCBI converts each HSP's Seq-align as it reaches it: an HSP that does
+                        // not convert ends the run before its subject's load, or, for the first
+                        // alignment's subject, which `GetDbType` has loaded, after it.
+                        let unconverted = unconverted_at(group, s_idx);
+                        if unconverted == Some(0) && position > 0 {
+                            return unconverted_end(writer, exception);
+                        }
+                        alignment_start(
+                            sections,
+                            group,
+                            end,
+                            position,
+                            s_idx,
+                            &mut *writer,
+                            &mut place,
+                        )?;
+                        display.enter(writer)?;
+                        let hsps = group.subject_hits[&s_idx].len();
+                        let shown = unconverted.unwrap_or(hsps);
+                        if shown > 0 {
+                            sections.subject(
+                                writer,
+                                probe.as_deref_mut(),
+                                group,
+                                s_idx,
+                                0..shown,
+                                &mut place,
+                            )?;
+                        }
+                        if unconverted.is_some() {
+                            return unconverted_end(writer, exception);
+                        }
+                        continue;
+                    }
                     alignment_start(
                         sections,
                         group,
@@ -1216,22 +1376,26 @@ fn pieces<S: QuerySections>(
 
 /// One piece into its own buffer, by the serial writer's calls; with the places in the buffer
 /// where the serial writer writes to the diagnostics (`ReportPlace`, `at_place`; only when
-/// `marks`), what a failed call left in the buffer (the serial writer has written it before the
-/// error) and the error.
+/// `marks`, those of the reads of the definition lines only when `titles` too), what a failed
+/// call left in the buffer (the serial writer has written it before the error) and the error.
 fn format_piece<S: QuerySections>(
     sections: &S,
     group: Option<&QueryGroup<'_>>,
     piece: Piece,
-    marks: bool,
+    (marks, titles): (bool, bool),
 ) -> Formatted {
     let mut buffer = crate::report::ostream::CutBuffer::default();
     let mut places: Vec<(usize, ReportPlace)> = Vec::new();
-    let mut mark = |place: ReportPlace, buffer: &mut crate::report::ostream::CutBuffer| {
+    let mut at = |place: ReportPlace, buffer: &mut crate::report::ostream::CutBuffer| {
         if marks {
             places.push((buffer.bytes.len(), place));
         }
         Ok(())
     };
+    // The reads of the definition lines are marked only where some subject's read posts
+    // (`titles`, `QueryWarnings::reads_titles`): a piece marked for its texts or its `-html`
+    // posts alone makes no call for them (`ReportHooks`; review 5 of line RG-KB item 9b-2, R5b-N1).
+    let mut mark = ReportHooks::new(&mut at, marks && titles).with_loads(marks);
     let result = (|| match piece.part {
         Part::Head => sections.head(&mut buffer, piece.query, group, &mut mark),
         Part::Alignments((first, first_hsp), (last, end_hsp)) => {
@@ -1407,22 +1571,26 @@ fn write_parallel_with<S: QuerySections, W: ReportWrite>(
                 to += 1;
             }
             let chunk = &planned[at..to];
-            // The pieces of a query whose reads write texts, and of a `-html` report, mark where
+            // The pieces of a query whose reads write texts, of a report whose reads of the
+            // titles post (`QueryWarnings::reads_titles`), and of a `-html` report, mark where
             // the serial writer writes to the diagnostics; the texts are written there
             // (`at_place`).
             let links = sections.html_links();
+            let titles = warnings.as_deref().is_some_and(QueryWarnings::reads_titles);
             let marked: Vec<bool> = chunk
                 .iter()
                 .map(|piece| {
                     links.is_some()
+                        || titles
                         || warnings
                             .as_deref()
-                            .is_some_and(|warnings| warnings.reads_with_texts(piece.query))
+                            .is_some_and(|warnings| warnings.reads_loads(piece.query))
                 })
                 .collect();
             let indexed: Vec<(Piece, bool)> = chunk.iter().copied().zip(marked).collect();
             let buffers = map(pool, &indexed, |&(piece, marks)| {
-                format_piece(sections, groups[piece.query - first].as_ref(), piece, marks)
+                let group = groups[piece.query - first].as_ref();
+                format_piece(sections, group, piece, (marks, titles))
             });
             for (piece, formatted) in chunk.iter().zip(buffers) {
                 match piece.part {

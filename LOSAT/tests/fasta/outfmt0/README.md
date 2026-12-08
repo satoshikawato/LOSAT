@@ -41,3 +41,13 @@ letters is kept in the repository; the commit is the one that added the files.
   `seg.blastx.subj.6`, `x2.tblastx.lc.6` and `sml.blastp.mixlc.0`; origin not recorded.
 - `twidth_q.faa`, `twidth_s.fna`: written by `docs/evidence/losat_web_e2a/make_inputs.py` (commit 63ddf7380, 2026-09-29),
   row `width.tblastn`.
+- `dxs_na_pq.fna`, `dxs_na_r.fna`, `dxs_s.fna` (line RG series D, item xml-stream, 2026-11-27): `na` of `xsb_na.fna`
+  then a query of its letters titled `, ,`, or then `r`, 120 letters of a fixed generator that hit only the subject titled `, ,`
+  of `dxs_s.fna` (beside `pa`); rows `db.dxs.blastn.*` of `tests/db_search_manifest/blastn.dxs.tsv`.
+- `dxs_pq_na.fna`, `dxs_na_nb.fna`, `dxs_na_nb_pq_nc.fna` (line RG series D, item xml-stream, review fix round, 2026-11-27):
+  records of the 93 letters of `na` of `xsb_na.fna` titled `, ,` then `na`; `na` then `nb`; `na`, `nb`, `, ,` and `nc`; rows
+  `db.dxs.blastn.{ttf,nanb,tmb}.*` of `tests/db_search_manifest/blastn.dxs.tsv`.
+- `pd_lcl_sub_q.faa`, `pd_lcl_sub_p.faa`, `pd_lcl_sub_q.fna`, `pd_lcl_sub_n.fna` (line PS, PS15b-7, 2026-12-07): a query and
+  four subjects of the same letters whose definition lines hold `lcl|Subject_<n>` after a `gi`, `gnl` or `ref` id (the fourth
+  untitled); the nucleotide letters are the first 140 bases of `pd_sub_q.fna`, the origin of the 62 protein letters is not
+  recorded; rows `pd.lcl.{blastp,blastn}.{5,15,16}`.

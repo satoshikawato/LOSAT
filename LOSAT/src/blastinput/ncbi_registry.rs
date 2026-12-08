@@ -55,13 +55,15 @@ pub(crate) struct RepeatedEntry {
 }
 
 /// NCBI's warning of a `RepeatedEntry`, posted while `program` runs (its diagnostics' prefix,
-/// `running_syntax_error_notice`). NCBI BLAST+ 2.17.0 on 2026-11-12 (line NP M3c review, `d1`):
+/// `running_syntax_error_notice`; `None`: blast_formatter, which sets none, `Warning: (110.8) Found
+/// multiple [FOO] a settings; using the one from line 3`, NCBI BLAST+ 2.17.0 on 2026-12-01). NCBI BLAST+ 2.17.0 on 2026-11-12 (line NP M3c review, `d1`):
 /// `Warning: (110.8) [blastn] Found multiple [WINDOW_MASKER] WINDOW_MASKER_PATH settings; using
 /// the one from line 3`. `CMetaRegistry` reads a file without its path (`in_path` empty,
 /// `error_reading_post`).
-pub(crate) fn repeated_entry_post(entry: &RepeatedEntry, program: &str) -> String {
+pub(crate) fn repeated_entry_post(entry: &RepeatedEntry, program: Option<&str>) -> String {
+    let prefix = program.map_or_else(String::new, |program| format!("[{program}] "));
     format!(
-        "Warning: (110.8) [{program}] Found multiple [{}] {} settings; using the one from line {}\n",
+        "Warning: (110.8) {prefix}Found multiple [{}] {} settings; using the one from line {}\n",
         entry.section, entry.name, entry.line
     )
 }
@@ -119,10 +121,15 @@ pub(crate) fn running_syntax_error_notice(error: &NcbiException, program: &str) 
 fn syntax_error_post(error: &NcbiException, program: &str, prefix: &str) -> String {
     let what = error.what_in(crate::ncbi_exception::build_root(program));
     let what = what.split(|&byte| byte == 0).next().unwrap_or_default();
+    // The post's own words in LOSAT's words (`crate::wording::internal_names_text`,
+    // `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), as `what` is: every load that posts it
+    // (the start, blastn's `-window_masker_taxid`, rpsbproc) writes LOSAT's words.
+    let head = format!(
+        "Critical: (110.6) {prefix}CNcbiRegistry: Syntax error in system-wide configuration file: "
+    );
     registry_text(
         [
-            format!("Critical: (110.6) {prefix}CNcbiRegistry: Syntax error in system-wide configuration file: ")
-                .as_bytes(),
+            crate::wording::internal_names_text(&head).as_bytes(),
             what,
             b"\n",
         ]

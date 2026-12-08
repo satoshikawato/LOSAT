@@ -90,6 +90,8 @@ mod blastn_query_stream;
 mod blastn_report_stream;
 #[path = "../blastn_seed_piece.rs"]
 mod blastn_seed_piece;
+#[path = "../blastn_sort_in_place.rs"]
+mod blastn_sort_in_place;
 #[path = "../blastn_strand.rs"]
 mod blastn_strand;
 #[path = "../blastn_subject_store.rs"]
@@ -100,5 +102,7 @@ mod blastn_subject_stream;
 mod blastn_tab_par;
 #[path = "../blastn_window_masker.rs"]
 mod blastn_window_masker;
+#[path = "../blastn_xml_stream.rs"]
+mod blastn_xml_stream;
 #[path = "../run_local_blastn.rs"]
 mod run_local_blastn;

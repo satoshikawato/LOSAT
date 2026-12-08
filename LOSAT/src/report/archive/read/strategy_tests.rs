@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use super::options::{import_request, EProgram, SeqRange, Setter};
-use super::queries::{render_queries, Text};
+use super::queries::{render_queries, RenderError, Text};
 use super::request::{ParamSet, Queries, Request};
 use crate::report::archive::fields;
 use crate::report::serial::asn_input::Names;
@@ -145,7 +145,7 @@ fn every_ncbi_strategy_file_builds_the_setters_it_records() {
         .filter(|path| path.extension().is_some_and(|e| e == "ss"))
         .collect();
     paths.sort();
-    let (mut built, mut refused, mut rendered) = (0, 0, 0);
+    let (mut built, mut refused, mut rendered, mut repeated) = (0, 0, 0, 0);
     for path in paths {
         let case = path.file_name().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read(&path).unwrap();
@@ -156,10 +156,21 @@ fn every_ncbi_strategy_file_builds_the_setters_it_records() {
         let request = request(&text).unwrap_or_else(|| panic!("{case}: not read"));
         // The queries NCBI's FASTA reader made (`CFastaReader` titles and user objects, local
         // ids, every coding it stores) are each written again.
+        // A set that holds one id twice (NCBI's export of a run whose queries repeat an id, one
+        // batch: `*.pd.dup.one`, `*.dupid.b3`) fails as NCBI's import of it does
+        // (`tests/fixtures/strategy_queries/n_dup`: `Duplicate Seq-id lcl|dup2 in FASTA output`).
         if let Queries::BioseqSet(set) = &request.queries {
-            render_queries(V::new(named::BIOSEQ_SET, set), Text::held())
-                .unwrap_or_else(|error| panic!("{case}: {error:?}"));
-            rendered += 1;
+            match render_queries(V::new(named::BIOSEQ_SET, set), Text::held()) {
+                Ok(_) => rendered += 1,
+                Err(RenderError::Exception(error))
+                    if error.get_msg().starts_with(b"Duplicate Seq-id ")
+                        && error.get_msg().ends_with(b" in FASTA output") =>
+                {
+                    assert_eq!(error.kind(), "CObjmgrUtilException::eBadLocation", "{case}");
+                    repeated += 1;
+                }
+                Err(error) => panic!("{case}: {error:?}"),
+            }
         }
         let imported = import_request(&request);
         if request.params().iter().any(|param| {
@@ -231,8 +242,8 @@ fn every_ncbi_strategy_file_builds_the_setters_it_records() {
         built += 1;
     }
     assert!(
-        built >= 400 && refused >= 5 && rendered >= 370,
-        "{built} built, {refused} refused, {rendered} query sets rendered"
+        built >= 400 && refused >= 5 && rendered >= 370 && repeated >= 5,
+        "{built} built, {refused} refused, {rendered} query sets rendered, {repeated} repeat an id"
     );
 }
 
@@ -625,6 +636,7 @@ fn a_strategy_names_what_its_run_reads() {
         window_masker_taxid: None,
         window_masker_db: None,
         mb_index: None,
+        template: false,
     };
     assert_eq!(
         read("blastp.db.ss", false),

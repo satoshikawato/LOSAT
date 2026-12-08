@@ -21,13 +21,12 @@ import {
   makeblastdbOptionSections,
   toolLabel,
   toolOutputDownloadName,
-  toolPrintsKind,
   toolRunTitle,
   toolWritesDirectory,
 } from '../../src/domain/tools';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeEngine } from '../../src/infra/fake/fake-engine';
+import { FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
 import { NodeInflater } from './support/node-inflater';
@@ -193,7 +192,7 @@ describe('MakeblastdbDraft', () => {
   function setup() {
     const fake = new FakeEngine();
     const validateTool = vi.fn((...args: Parameters<ToolEngine['validateTool']>) => fake.validateTool(args[0]));
-    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool };
+    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) };
     const queued: ToolRequest[] = [];
     const enqueueToolAll = vi.fn(async (requests: readonly ToolRequest[]): Promise<EnqueueAllResult> => {
       queued.push(...requests);
@@ -547,13 +546,12 @@ describe('the results of a makeblastdb run', () => {
   function makeCoordinator(engine: FakeEngine = new FakeEngine()) {
     let tok = 0;
     const data = new DataService({
-      store: new MemoryBlockStore(),
+      session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
       digest: sha256Hex,
       newToken: () => `t-${++tok}`,
-      cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
     });
     const saved: { readonly name: string; readonly blob: Blob }[] = [];
     let id = 0;

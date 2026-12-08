@@ -28,6 +28,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod thread_freeze_support;
+
 fn path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
 }
@@ -343,7 +345,10 @@ fn a_split_batch_without_a_valid_chunk_meets_the_tracebacks_setup() {
         // psiblast: the first query's chunks read nothing and it is reported; the next query
         // reads the missing sequence file (NCBI 2.17.0 probe `p6_gapvalid_nopsq2` of line RG item
         // X-bpgap: the database's error, exit status 2, after the first query's report). The
-        // error names the file's absolute path, which no frozen row can hold.
+        // error names the file's absolute path, which no frozen row can hold. At 4 threads NCBI
+        // posts the multithreaded scan's error instead (same report and status; probe of line
+        // RG-D2 item 5, 2026-11-30), checked on a host of 4 CPUs or more, where NCBI and LOSAT
+        // run 4 threads (`thread_freeze_support`).
         let next = search_in(
             "psiblast",
             "tests/fasta/x4/chunk_gapvalid_first.faa",
@@ -364,13 +369,21 @@ fn a_split_batch_without_a_valid_chunk_meets_the_tracebacks_setup() {
             "n{threads}: {}",
             next.stdout
         );
-        assert!(
-            next.stderr
-                .starts_with("LOSAT database error: Error: File (")
-                && next.stderr.ends_with("arch_sprot_nopsq.psq) not found.\n"),
-            "n{threads}: {}",
-            next.stderr
-        );
+        if threads == 1 {
+            assert!(
+                next.stderr
+                    .starts_with("LOSAT database error: Error: File (")
+                    && next.stderr.ends_with("arch_sprot_nopsq.psq) not found.\n"),
+                "n{threads}: {}",
+                next.stderr
+            );
+        } else if thread_freeze_support::usable_cpus() >= threads {
+            assert_eq!(
+                next.stderr,
+                "LOSAT database error: Database memory map file error - Database memory map file error\n",
+                "n{threads}"
+            );
+        }
     }
 }
 
@@ -421,7 +434,8 @@ fn a_later_split_batch_reads_the_missing_file_after_the_reports_before() {
 // 0 letters) the average subject length fails before the search's read without the Gumbel block
 // (`-searchsp`, an ungapped search) and the read fails with it; an ungapped search, which NCBI never
 // splits, is searched whole with sizes that would split it; a count of 0, on which NCBI crashes,
-// keeps the batch's refusal.
+// is LOSAT's refusal of the count (the batch's repeat is searched as NCBI searches it since line
+// RG-KB item 7d).
 #[test]
 fn a_refused_batch_meets_the_setup_checks_before_the_search_read() {
     #[track_caller]
@@ -456,7 +470,9 @@ fn a_refused_batch_meets_the_setup_checks_before_the_search_read() {
     let count_0 = refused(&["-db", "tests/db_search/aliaskeys/p_nseq0"], true, &[]);
     assert_eq!(count_0.code, Some(1), "{}", count_0.stderr);
     assert!(
-        count_0.stderr.contains("two query records have the Seq-id"),
+        count_0
+            .stderr
+            .contains("the statistics count 0 sequences of the database"),
         "{}",
         count_0.stderr
     );

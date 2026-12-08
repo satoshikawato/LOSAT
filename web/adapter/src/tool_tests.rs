@@ -437,11 +437,11 @@ fn a_tool_run_prints_and_fails_as_the_command_line() {
     assert_eq!(joined(&emitted(), STREAM_PRINTED), stdout);
 }
 
-/// The validation of a tool's argv (D-WW3-7, D-WW3-10): the command line's checks before the tool
-/// reads its input or opens a file pass a good argv (also one of a missing input, which the run
-/// reads, and one whose error comes after a file: the masking's `-ids` with `-exclude_ids`, after
-/// `-in`; `-infmt seqids` after the id list), and refuse the others with the command line's error:
-/// its standard error, without the last line end; nothing emitted.
+/// The validation of a tool's argv (D-WW3-7, D-WW3-10): the command line's checks up to where the
+/// tool reads an input past its start pass a good argv (also one of a missing input, which the run
+/// reads after `-out`, and one whose error comes after a file: the masking's `-ids` with
+/// `-exclude_ids`, after `-in` and `-out`; `-infmt seqids` after the id list), and refuse the others
+/// with the command line's error: its standard error, without the last line end; nothing emitted.
 #[test]
 fn a_tool_s_argv_is_checked_as_the_command_line_checks_it() {
     emitted();
@@ -449,12 +449,13 @@ fn a_tool_s_argv_is_checked_as_the_command_line_checks_it() {
         validate(&["windowmasker", "-mk_counts", "-in", "missing.fa"]),
         Ok(())
     );
+    let fasta = fixture("winmask/fasta/dm2L_3k.fa");
     for passed in [
         &[
             "-ustat",
             "c",
             "-in",
-            "missing.fa",
+            fasta.as_str(),
             "-ids",
             "a",
             "-exclude_ids",
@@ -708,12 +709,14 @@ fn the_masking_tools_print_and_fail_as_the_command_line() {
     }
 }
 
-/// The validation of the masking tools' argv (line NP WW4c): the command line's checks before the
-/// tool opens a file pass a good argv (also one of a missing input, which the run opens) and a help
-/// or version word, refuse NCBI's errors of the arguments with the command line's standard error
-/// (an unknown option; convert2blastmask's mandatory `-masking_algorithm`), and refuse an `-out` that
-/// is a file of the run's directory or the standard error and a `-logfile` that is the tool's input,
-/// as the run does once it reaches `-out` (an input it opens: review of WW4c, F1); nothing emitted.
+/// The validation of the masking tools' argv (line NP WW4c): the command line's checks up to the
+/// tool's opening of `-out` pass a good argv and a help or version word, refuse NCBI's errors of the
+/// arguments with the command line's standard error (an unknown option; convert2blastmask's
+/// mandatory `-masking_algorithm`), and refuse an `-out` that is a file of the run's directory or
+/// the standard error and a `-logfile` that is the tool's input, as the run does once it reaches
+/// `-out` (an input it opens: review of WW4c, F1); nothing emitted. A missing input is the
+/// check's too, as the run meets it before it reads (line NP WW4f:
+/// `the_check_ends_as_the_run_s_first_steps_end`).
 #[test]
 fn the_masking_tools_argv_is_checked_as_the_command_line_checks_it() {
     emitted();
@@ -730,20 +733,24 @@ fn the_masking_tools_argv_is_checked_as_the_command_line_checks_it() {
         });
         let input = input.as_str();
         for passed in [
-            &["-in", "ww4c-missing.fa"][..],
+            &["-in", input][..],
             &[
                 "-in",
-                "x.fa",
+                input,
                 "-outfmt",
                 "maskinfo_asn1_bin",
                 "-out",
-                "x.asnb",
+                "ww4f-x.asnb",
             ],
-            &["-in", "x.fa", "-logfile", "run.log"],
+            &["-in", input, "-logfile", "ww4f-run.log"],
         ] {
             let words = [&[tool][..], passed, extra].concat();
             assert_eq!(validate(&words), Ok(()), "{tool} {passed:?}");
         }
+        assert!(
+            validate(&[&[tool, "-in", "ww4c-missing.fa"][..], extra].concat()).is_err(),
+            "{tool}: a missing input"
+        );
         for word in ["-h", "-help", "-xmlhelp", "-version"] {
             assert_eq!(validate(&[tool, word]), Ok(()), "{tool} {word}");
         }
@@ -773,17 +780,20 @@ fn the_masking_tools_argv_is_checked_as_the_command_line_checks_it() {
             "{tool}: {error}"
         );
         // dustmasker opens -out before -in: an -out that names its missing -in is refused, as
-        // the command line would make -in empty; segmasker and convert2blastmask read -in first.
+        // the command line would make -in empty; segmasker and convert2blastmask read -in first,
+        // and end there with NCBI's error of the missing input, in the check too.
         let same = validate(&[&[tool, "-in", "m.fa", "-out", "m.fa"][..], extra].concat());
-        if tool == "dustmasker" {
-            assert!(
-                same.as_ref()
-                    .is_err_and(|error| error.contains("an output file 'm.fa'")),
-                "{tool}: {same:?}"
-            );
-        } else {
-            assert_eq!(same, Ok(()), "{tool}");
-        }
+        let refused_out = same
+            .as_ref()
+            .is_err_and(|error| error.contains("an output file 'm.fa'"));
+        let input_error = same
+            .as_ref()
+            .is_err_and(|error| error.contains("Argument \"in\". File is not accessible:  `m.fa'"));
+        assert_eq!(
+            (refused_out, input_error),
+            (tool == "dustmasker", tool != "dustmasker"),
+            "{tool}: {same:?}"
+        );
     }
     let missing = ["-in", "x.fa", "-masking_options", "o"];
     let error = validate(&[&["convert2blastmask"][..], &missing].concat()).unwrap_err();
@@ -826,12 +836,15 @@ fn a_masking_tool_s_database_refuses_the_taxonomy_files_that_it_looks_for() {
     assert!(emitted().is_empty());
 }
 
-/// Review of WW4c, F1: a run that opens its input before `-out` (segmasker, convert2blastmask,
-/// windowmasker's masking, blast_formatter's `-archive`) ends with NCBI's error of an input that it
-/// cannot open, before it reaches `-out`; the check takes the run's steps in its order, so it leaves
-/// such an argv to the run (D-WW3-10) instead of refusing its `-out`. dustmasker opens `-out` first
-/// and refuses it there, in the check too. Where the run reaches `-out` (an input that opens), the
-/// check refuses what the run refuses (above, and `ustat missing -out same` below).
+/// Review of WW4c, F1, and line NP WW4f: a run that opens its input before `-out` (segmasker,
+/// convert2blastmask, windowmasker's masking, blast_formatter's `-archive`) ends with NCBI's error of
+/// an input that it cannot open, before it reaches `-out`. The check takes the run's steps in its
+/// order, through the run's own functions, up to where it reads a file's contents: it ends with the
+/// run's error of the input that the masking tools open (LOSAT Web's check has their input in the
+/// run's directory), and leaves blast_formatter's archive, whose contents it does not read, to the
+/// run (D-WW3-10); neither refuses the `-out` that the run does not reach. dustmasker opens `-out`
+/// first and refuses it there, in the check too. Where the run reaches `-out` (an input that
+/// opens), the check refuses what the run refuses.
 #[test]
 fn the_check_refuses_out_only_where_the_run_reaches_it() {
     emitted();
@@ -881,7 +894,7 @@ fn the_check_refuses_out_only_where_the_run_reaches_it() {
                 1,
             ),
         ] {
-            assert_eq!(validate(&words), Ok(()), "{label} {out}: validate");
+            let checked = validate(&words);
             run(&words).unwrap();
             let calls = emitted();
             assert_eq!(
@@ -897,6 +910,12 @@ fn the_check_refuses_out_only_where_the_run_reaches_it() {
                 diag.contains("f1-missing") && !diag.contains("an output file"),
                 "{label} {out}: {diag}"
             );
+            if label == "blast_formatter" {
+                assert_eq!(checked, Ok(()), "{label} {out}: validate");
+            } else {
+                let error = diag.strip_suffix('\n').unwrap_or(&diag).to_string();
+                assert_eq!(checked, Err(error), "{label} {out}");
+            }
             assert!(frames(&calls).is_empty(), "{label} {out}: no file");
         }
         // dustmasker opens `-out` before `-in`: its refusal, in the check and the run.
@@ -935,6 +954,226 @@ fn the_check_refuses_out_only_where_the_run_reaches_it() {
     }
 }
 
+/// Line NP WW4f (2026-11-28): the check ends as the run's steps before it reads a file past its
+/// start end, with the run's standard error (without its last line end) for the run's failure. An
+/// `-out` that does not open (in a folder that the run's directory does not have, also before `..`;
+/// through a file; a name ending in `/`; a folder; `.`) is NCBI's `File is not accessible` in the
+/// four tools that open it there (dustmasker first; segmasker, convert2blastmask and windowmasker's
+/// masking after their input); an input that they cannot open or read (missing, a name ending in
+/// `/`, a folder, the empty name) is NCBI's error of it (dustmasker's after `-out` and its writer);
+/// dustmasker's `-hard_masking` with `-outfmt interval` is its writer's exception. Where the run
+/// passes those steps the check passes: `-mk_counts`, whose counts to an `-out` that does not open
+/// are lost without an error, as NCBI's `ofstream` loses them. Before WW4f the check passed every
+/// one of these argvs.
+#[test]
+fn the_check_ends_as_the_run_s_first_steps_end() {
+    emitted();
+    let counts = fixture("winmask/counts/dm2L_u9.binary");
+    let c2b = ["-masking_algorithm", "dust", "-masking_options", "o"];
+    let wm = ["-ustat", counts.as_str()];
+    let check_err = |diag: &str| Err(diag.strip_suffix('\n').unwrap_or(diag).to_string());
+    let tools = [
+        ("dustmasker", fixture("dustmasker/in/basic.fa"), &[][..]),
+        ("segmasker", fixture("segmasker/in/basic.fa"), &[][..]),
+        (
+            "convert2blastmask",
+            fixture("convert2blastmask/in/lc.fa"),
+            &c2b[..],
+        ),
+        ("windowmasker", fixture("winmask/fasta/dm2L_3k.fa"), &wm[..]),
+    ];
+    // The run of `words`: its exit status and standard error; the check's result.
+    let ends = |words: &[&str]| {
+        let checked = validate(words);
+        run(words).unwrap();
+        let calls = emitted();
+        let (code, response) = calls.last().unwrap();
+        assert_eq!(*code, STREAM_RESPONSE, "{words:?}");
+        let status = String::from_utf8_lossy(response).into_owned();
+        let diag = String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)).into_owned();
+        (checked, status, diag, !frames(&calls).is_empty())
+    };
+    let assert_check_matches_run = |words: &[&str], label: &str| -> (String, String) {
+        let (checked, status, diag, _) = ends(words);
+        assert_eq!(checked, check_err(&diag), "{label}");
+        (status, diag)
+    };
+    for (tool, input, extra) in &tools {
+        for out in [
+            "ww4f-nosub/m.out",
+            "ww4f-nosub/../m.out",
+            "Cargo.toml/../m.out",
+            "Cargo.toml/m.out",
+            "ww4f-m.out/",
+            "src",
+            "src/",
+            ".",
+        ] {
+            let words = [&[*tool, "-in", input.as_str(), "-out", out][..], extra].concat();
+            let (checked, status, diag, files) = ends(&words);
+            assert_eq!(
+                (status.as_str(), files),
+                ("{\"status\":1}", false),
+                "{tool} -out {out}"
+            );
+            assert!(
+                diag.contains(&format!(
+                    "Argument \"out\". File is not accessible:  `{out}'"
+                )),
+                "{tool} -out {out}: {diag}"
+            );
+            assert_eq!(checked, check_err(&diag), "{tool} -out {out}");
+        }
+        let slashed = format!("{input}/");
+        for name in ["ww4f-missing.fa", slashed.as_str(), "src", ""] {
+            let words = [&[*tool, "-in", name, "-out", "ww4f-m.out"][..], extra].concat();
+            let (status, _) = assert_check_matches_run(&words, &format!("{tool} -in {name:?}"));
+            assert_ne!(status, "{\"status\":0}", "{tool} -in {name:?}");
+        }
+    }
+    let dust = &tools[0].1;
+    let words = [
+        "dustmasker",
+        "-in",
+        dust,
+        "-outfmt",
+        "interval",
+        "-hard_masking",
+        "-out",
+        "ww4f-m.out",
+    ];
+    let (status, diag) = assert_check_matches_run(&words, "dustmasker hard_masking");
+    assert_eq!(status, "{\"status\":3}", "{diag}");
+    assert!(
+        diag.contains("Hard masking can only be applied for fasta output"),
+        "{diag}"
+    );
+    let fasta = &tools[3].1;
+    let words = [
+        "windowmasker",
+        "-mk_counts",
+        "-in",
+        fasta,
+        "-unit",
+        "5",
+        "-out",
+        "ww4f-nosub/c.counts",
+    ];
+    let (checked, status, _, files) = ends(&words);
+    assert_eq!(
+        (checked, status.as_str(), files),
+        (Ok(()), "{\"status\":0}", false)
+    );
+    // Review R0 of WW4f, N1 (R2: NCBI 2.17.0's rows `ww4f_noin_*_full` of
+    // LOSAT/tests/dustmasker/cases.tsv): where `-in` fails, dustmasker's run writes the object of a
+    // `maskinfo_*` writer to `-out` as the input's exception leaves `Run`; with `-out /dev/full` its
+    // serial stream posts the failed flush of that object, then the input's error is reported. The
+    // check, which writes nothing to `-out`, ends with that error.
+    for outfmt in ["maskinfo_asn1_text", "maskinfo_asn1_bin", "maskinfo_xml"] {
+        let words = [
+            "dustmasker",
+            "-in",
+            "in/does_not_exist.fa",
+            "-outfmt",
+            outfmt,
+            "-out",
+            "/dev/full",
+        ];
+        let (checked, status, diag, _) = ends(&words);
+        let ncbi = std::fs::read(fixture(&format!(
+            "dustmasker/ncbi/ww4f_noin_{outfmt}_full.err"
+        )))
+        .unwrap();
+        let ncbi = String::from_utf8(losat::web_adapter::losat_bytes(&ncbi).into_owned()).unwrap();
+        assert_eq!(
+            (status.as_str(), diag.as_str()),
+            ("{\"status\":1}", ncbi.as_str()),
+            "{outfmt}"
+        );
+        let posts: String = ncbi.split_inclusive('\n').take(4).collect();
+        assert!(
+            posts.contains("cannot close output stream") && !posts.contains("in/does_not_exist.fa"),
+            "{outfmt}: {posts}"
+        );
+        assert_eq!(checked, check_err(&ncbi[posts.len()..]), "{outfmt}");
+    }
+}
+
+/// Review R0 of WW4f, F1: an empty FASTA input passes each masking tool's check, and its run reads
+/// it as the command line does (exit status 0).
+#[test]
+fn an_empty_input_passes_the_check_and_the_run() {
+    emitted();
+    let folder = folder("empty-input");
+    let empty = folder.join("input.fa");
+    std::fs::write(&empty, b"").unwrap();
+    let empty = empty.to_str().unwrap();
+    let ustat = fixture("winmask/counts/dm2L_u9.binary");
+    for words in [
+        &["dustmasker", "-in", empty][..],
+        &[
+            "dustmasker",
+            "-in",
+            empty,
+            "-outfmt",
+            "maskinfo_asn1_bin",
+            "-out",
+            "ww4f-m.out",
+        ],
+        &["segmasker", "-in", empty],
+        &[
+            "convert2blastmask",
+            "-in",
+            empty,
+            "-masking_algorithm",
+            "dust",
+            "-masking_options",
+            "o",
+        ],
+        &["windowmasker", "-ustat", ustat.as_str(), "-in", empty],
+    ] {
+        assert_eq!(validate(words), Ok(()), "{words:?}");
+        run(words).unwrap();
+        let calls = emitted();
+        assert_eq!(
+            calls.last().unwrap(),
+            &(STREAM_RESPONSE, b"{\"status\":0}".to_vec()),
+            "{words:?}: {}",
+            String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS))
+        );
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Review R1 of WW4f, F1: the check of a form that has no input yet. LOSAT Web's form names no `-in`
+/// then (web/app `checkArgvWithoutInput`: the run's `-in` is the default `-`, the empty standard
+/// input of the check), without the `-infmt` of a database, which would open `-` as one; counts not
+/// chosen are the name `''` (`-ustat` of masking, read after `-out`; `-in` of `-convert`). Those
+/// argvs pass the check, `-out` named as a file the run could make too; the `-infmt blastdb` that
+/// the form drops is refused.
+#[test]
+fn the_empty_form_s_check_argvs_pass() {
+    emitted();
+    for words in [
+        &["dustmasker"][..],
+        &["dustmasker", "-out", "input.fa"],
+        &["segmasker", "-out", "input.fa"],
+        &[
+            "convert2blastmask",
+            "-masking_algorithm",
+            "dust",
+            "-masking_options",
+            "o",
+        ],
+        &["windowmasker", "-ustat", "", "-out", "counts.ascii"],
+        &["windowmasker", "-convert", "-in", "", "-out", "x"],
+        &["windowmasker", "-mk_counts", "-out", "input.fa"],
+    ] {
+        assert_eq!(validate(words), Ok(()), "{words:?}");
+    }
+    assert!(validate(&["dustmasker", "-infmt", "blastdb"]).is_err());
+}
+
 /// Review of WW4c, F5: the output file names of `tests/standard_output_names.tsv`, which the app's
 /// `isStandardOutputName` reads too, are the run's standard output (the data on stream 11, no file)
 /// exactly where the list says `stdout`; else a file, lost bytes or the run's error.
@@ -967,7 +1206,7 @@ fn the_standard_output_names_are_the_engines() {
         assert_eq!(to_stdout, kind == "stdout", "{name}");
         rows += 1;
     }
-    assert_eq!(rows, 24);
+    assert_eq!(rows, 35);
 }
 
 /// Tool runs and tool validation read `-logfile` against the run's real files (line WQA D19):
@@ -1494,18 +1733,20 @@ fn taken(folder: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>
     files
 }
 
-/// The report of a makeblastdb run without what changes from one run to the next: the seconds of
-/// its time ("Building a new DB, current time: ...") and the time it took ("added N sequences in
-/// T seconds.").
+/// The report of a makeblastdb run without what changes from one run to the next: the digits of
+/// its time ("Building a new DB, current time: 12/01/2026 03:19:35", whose second or minute two
+/// runs can straddle) and the time it took ("added N sequences in T seconds.").
 fn report_masked(report: &[u8]) -> String {
+    const TIME: &str = "Building a new DB, current time: ";
     let text = String::from_utf8_lossy(report);
     let mut masked = String::new();
     for line in text.split_inclusive('\n') {
-        if line.starts_with("Building a new DB, current time: ") {
-            let end = line.trim_end_matches('\n');
-            masked.push_str(&end[..end.len().saturating_sub(2)]);
-            masked.push_str("##");
-            masked.push_str(&line[end.len()..]);
+        if let Some(time) = line.strip_prefix(TIME) {
+            masked.push_str(TIME);
+            masked.extend(
+                time.chars()
+                    .map(|c| if c.is_ascii_digit() { '#' } else { c }),
+            );
         } else if let (Some(at), Some(to)) = (line.find(" sequences in "), line.rfind(" seconds."))
         {
             masked.push_str(&line[..at + " sequences in ".len()]);
@@ -1516,6 +1757,23 @@ fn report_masked(report: &[u8]) -> String {
         }
     }
     masked
+}
+
+/// Two reports a second apart (PR #1824's red Web run, 2026-12-01: 03:19:35 and 03:19:36), here
+/// across a minute, compare equal masked, and a different word on the time's line still shows.
+#[test]
+fn a_masked_report_hides_the_build_s_time_and_nothing_else() {
+    let at = |time: &str| format!("Building a new DB, current time: {time}\nNew DB name: db\n");
+    let first = report_masked(at("12/01/2026 03:19:59").as_bytes());
+    assert_eq!(first, report_masked(at("12/01/2026 03:20:00").as_bytes()));
+    assert_eq!(
+        first,
+        "Building a new DB, current time: ##/##/#### ##:##:##\nNew DB name: db\n"
+    );
+    assert_ne!(
+        first,
+        report_masked(at("12/01/2026 03:19:59 PM").as_bytes())
+    );
 }
 
 /// The minute of makeblastdb's report (`Building a new DB, current time: 11/27/2026 13:55:02`),
@@ -1681,7 +1939,8 @@ fn a_makeblastdb_run_builds_the_command_line_s_database() {
 /// `-xmlhelp` on stream 11 with the exit status 0, the version, an argument error of NCBI's reader
 /// (no `-dbtype`: its usage and error on stream 3, the exit status 1), an input that is missing
 /// and mask data that is not mask data (an options error, 1; observed with the command line,
-/// 2026-11-27), as the library's run of the same words writes them.
+/// 2026-11-27), as the library's run of the same words writes them (but the digits of the
+/// build's time, `report_masked`).
 #[test]
 fn a_makeblastdb_run_prints_and_fails_as_the_command_line() {
     emitted();
@@ -1728,8 +1987,18 @@ fn a_makeblastdb_run_prints_and_fails_as_the_command_line() {
             "{words:?}: {}",
             String::from_utf8_lossy(&stderr)
         );
-        assert_eq!(joined(&calls, STREAM_PRINTED), stdout, "{words:?}");
-        assert_eq!(joined(&calls, STREAM_DIAGNOSTICS), stderr, "{words:?}");
+        // The -mask_data case prints the build's time before it fails; the two runs can be a
+        // second apart.
+        assert_eq!(
+            report_masked(&joined(&calls, STREAM_PRINTED)),
+            report_masked(&stdout),
+            "{words:?}"
+        );
+        assert_eq!(
+            report_masked(&joined(&calls, STREAM_DIAGNOSTICS)),
+            report_masked(&stderr),
+            "{words:?}"
+        );
         let _ = taken(&folder);
         std::fs::write(folder.join("garbage.asnb"), b"not mask data\n").unwrap();
     }
@@ -1806,12 +2075,191 @@ fn a_makeblastdb_argv_is_checked_as_the_command_line_checks_it() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// A case of `assert_makeblastdb_check_refusal`.
+struct MakeblastdbRefusal<'a> {
+    words: &'a [&'a str],
+    /// The run's folder, which neither the check nor the run fills.
+    folder: &'a std::path::Path,
+    /// The file of the diagnostics that the run may make in the working directory.
+    made: &'a std::path::Path,
+    /// The run's response, else any but `{"status":0}`.
+    exact_status: Option<&'a [u8]>,
+    /// Whether the run makes `made`, else either.
+    expect_log_file: Option<bool>,
+    /// A part of the check's refusal.
+    expected_text: &'a str,
+    label: &'a str,
+}
+
+/// Shared assertion for `makeblastdb` check-vs-run refusal parity (WW4f): `validate` refuses with
+/// `expected_text` without making any file, `run` exits non-zero (matching `exact_status` when
+/// given) with no output files and writes the same diagnostics (plus `made` if opened).
+fn assert_makeblastdb_check_refusal(case: MakeblastdbRefusal<'_>) {
+    let MakeblastdbRefusal {
+        words,
+        folder,
+        made,
+        exact_status,
+        expect_log_file,
+        expected_text,
+        label,
+    } = case;
+    let _ = std::fs::remove_file(made);
+    let error = validate(words).unwrap_err();
+    assert!(error.contains(expected_text), "{label}: {error}");
+    assert!(
+        taken(folder).is_empty() && !made.exists(),
+        "{label}: no file at the check"
+    );
+    run(words).unwrap();
+    let calls = emitted();
+    if let Some(status) = exact_status {
+        assert_eq!(
+            calls.last().unwrap(),
+            &(STREAM_RESPONSE, status.to_vec()),
+            "{label}"
+        );
+    } else {
+        assert_ne!(
+            calls.last().unwrap(),
+            &(STREAM_RESPONSE, b"{\"status\":0}".to_vec()),
+            "{label}"
+        );
+    }
+    assert!(frames(&calls).is_empty(), "{label}: no file of the run's");
+    let mut written = joined(&calls, STREAM_DIAGNOSTICS);
+    let diagnostics = std::fs::read(made).ok();
+    let _ = std::fs::remove_file(made);
+    if let Some(expected_file) = expect_log_file {
+        assert_eq!(
+            diagnostics.is_some(),
+            expected_file,
+            "{label}: the file of the diagnostics"
+        );
+    }
+    written.extend(diagnostics.unwrap_or_default());
+    assert_eq!(format!("{error}\n").into_bytes(), written, "{label}");
+    assert!(taken(folder).is_empty(), "{label}: no file at the run");
+}
+
+/// Line NP WW4f (2026-11-28): the check of makeblastdb takes the build's steps up to the log's
+/// opening of `-logfile`, which it resolves as the run's opening does without opening it: a log
+/// that does not open (in a folder that the run's directory does not have, also before `..`;
+/// through a file; ending in `/`; a folder; `.`) is NCBI's `File is not accessible`, after the
+/// checks of the database's name (a name with a space comes first), with what the run writes for
+/// it: its standard error, then the file of the diagnostics, which only a name ending in `/` makes
+/// (NCBI's diagnostics open it without the `/`, in the run's directory: the native rows
+/// `makeblastdb.logfile.c_trailing_slash`), and which the check keeps in memory. Before WW4f the
+/// check passed them all and the run failed.
+#[test]
+fn a_makeblastdb_check_ends_where_the_run_opens_its_log() {
+    emitted();
+    // The file of the diagnostics of `-logfile ww4f-mk.log/`: the adapter's makeblastdb writes the
+    // files of its working directory (this test's) through the file system.
+    let made = std::path::Path::new("ww4f-mk.log");
+    let folder = folder("makeblastdb-ww4f");
+    let db = folder.join("db");
+    let db = db.to_str().unwrap();
+    let prot = fixture("seqdb/prot.faa");
+    for (log, out) in [
+        ("ww4f-nosub/mk.log", db),
+        ("ww4f-nosub/../mk.log", db),
+        ("Cargo.toml/../mk.log", db),
+        ("Cargo.toml/mk.log", db),
+        ("ww4f-mk.log/", db),
+        ("src", db),
+        (".", db),
+        ("ww4f-nosub/mk.log", "my db"),
+    ] {
+        let words = [
+            "makeblastdb",
+            "-in",
+            &prot,
+            "-dbtype",
+            "prot",
+            "-out",
+            out,
+            "-logfile",
+            log,
+        ];
+        let first = if out == "my db" {
+            "Please provide a database name using -out".to_string()
+        } else {
+            format!("Argument \"logfile\". File is not accessible:  `{log}'")
+        };
+        assert_makeblastdb_check_refusal(MakeblastdbRefusal {
+            words: &words,
+            folder: &folder,
+            made,
+            exact_status: Some(b"{\"status\":1}"),
+            expect_log_file: Some(log.ends_with('/')),
+            expected_text: &first,
+            label: &format!("{log} {out}"),
+        });
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Review R0 of WW4f, N5: the check of makeblastdb takes the build's checks of the database's name
+/// and title (`database_names`) with the run's error, before the log's opening (also of a log that
+/// does not open): an input database without `-title` that is missing (the build reads its title
+/// first), one input database named as the database, `-randomize` without `-input_type blastdb`,
+/// and the title `-`. Neither the check nor the run makes a file.
+#[test]
+fn a_makeblastdb_check_takes_the_build_s_name_checks() {
+    emitted();
+    let made = std::path::Path::new("ww4f-names.log");
+    let dir = folder("makeblastdb-names");
+    let db = dir.join("db");
+    let db = db.to_str().unwrap();
+    let prot = fixture("seqdb/prot.faa");
+    let blastdb = ["-input_type", "blastdb", "-dbtype", "prot"];
+    let cases: [(Vec<&str>, &str); 4] = [
+        (
+            [&["-in", "ww4f-missing-db", "-out", db][..], &blastdb].concat(),
+            "No alias or index file found for protein database [ww4f-missing-db]",
+        ),
+        (
+            [&["-in", "ww4f-db", "-out", "ww4f-db"][..], &blastdb].concat(),
+            "Cannot create a BLAST database from an existing one without changing the output name",
+        ),
+        (
+            vec!["-in", &prot, "-dbtype", "prot", "-randomize", "-out", db],
+            "Option randomize is only applicable to blastdb input type",
+        ),
+        (
+            vec!["-in", &prot, "-dbtype", "prot", "-title", "-", "-out", db],
+            "Please provide a title using -title",
+        ),
+    ];
+    for (argv, first) in &cases {
+        for log in [
+            &[][..],
+            &["-logfile", "ww4f-nosub/mk.log"],
+            &["-logfile", "ww4f-names.log"],
+        ] {
+            let words = [&["makeblastdb"][..], argv, log].concat();
+            assert_makeblastdb_check_refusal(MakeblastdbRefusal {
+                words: &words,
+                folder: &dir,
+                made,
+                exact_status: None,
+                expect_log_file: None,
+                expected_text: first,
+                label: &format!("{words:?}"),
+            });
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The `-logfile` of a makeblastdb tool run follows the device model of docs/web/abi_v2.md §4
 /// (line NP WW4b1 R2, finding 1, 2026-11-28), as the command line writes the log of the library's
 /// run on the disk (`mk.log`): `/dev/stdout` puts it on stream 11 and `/dev/stderr` on stream 3,
 /// each line as it is written; the null device loses it; `/dev/full` fails its writes as the
-/// system's (the library's run of `-logfile /dev/full`); a file outside the working directory is a
-/// file of stream 12 under its name, with the log's bytes, and nothing is written there.
+/// system's (the library's run of `-logfile /dev/full`), and the run ends with exit status 6; a
+/// file outside the working directory is a file of stream 12 under its name, with the log's
+/// bytes, and nothing is written there.
 #[test]
 fn a_makeblastdb_log_goes_where_the_command_line_writes_it() {
     emitted();
@@ -1903,14 +2351,13 @@ fn a_makeblastdb_log_goes_where_the_command_line_writes_it() {
         }
         assert!(!taken(&folder).contains_key("mk.log"));
     }
+    // The failed write of the log ends the run with exit status 6, as the command line's run ends.
     let (ok, stdout, stderr) = library("/dev/full");
+    assert!(!ok, "/dev/full: the library's run fails");
     let calls = tool("/dev/full");
     assert_eq!(
         status(&calls),
-        (
-            STREAM_RESPONSE,
-            format!("{{\"status\":{}}}", if ok { 0 } else { 1 }).into_bytes()
-        ),
+        (STREAM_RESPONSE, b"{\"status\":6}".to_vec()),
         "/dev/full"
     );
     assert_eq!(
@@ -2400,6 +2847,9 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
     );
     let bn = format!("{bf_dir}/in/bn.asn");
     let batch = format!("{bf_dir}/in/batch.asn");
+    // An archive of queries given as locations (NCBI BLAST+ reads them from its servers): the
+    // structured formats (5, 13 to 16) refuse it.
+    let located = format!("{bf_dir}/in/pdq_acc.asn");
 
     for (label, words) in [
         (
@@ -2431,8 +2881,8 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
         ("version", vec!["-version"]),
         ("rid refusal", vec!["-rid", "ABCDEFGH01R"]),
         (
-            "unsupported outfmt 5",
-            vec!["-archive", &bn, "-outfmt", "5"],
+            "structured outfmt 5 of queries given as locations",
+            vec!["-archive", &located, "-outfmt", "5"],
         ),
         (
             "missing archive",

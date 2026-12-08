@@ -454,7 +454,10 @@ fn heading_of(title: &[u8]) -> String {
         &[0],
         0..1,
         None,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         |writer: &mut Vec<u8>, _, _| writer.write_all(b"<hsp>\n"),
     )
     .unwrap();
@@ -1330,6 +1333,7 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
                     None,
                     None,
                     &crate::report::db_subject::HitLoads::default(),
+                    FoundRecords::default(),
                 )
                 .unwrap();
                 written
@@ -1358,11 +1362,11 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
 /// no file for the id links.
 fn html_links_with(ncbirc: Option<&[u8]>) -> crate::report::html_ids::HtmlLinks {
     crate::report::html_ids::HtmlLinks {
-        registry: crate::report::formatter_registry::InitConfig::of("blastp", None).unwrap(),
+        registry: crate::report::formatter_registry::InitConfig::of(Some("blastp"), None).unwrap(),
         db_name: Vec::new(),
         nucleotide: false,
         ncbirc: crate::report::formatter_registry::FormatterNcbirc::of(
-            "blastp",
+            Some("blastp"),
             ncbirc.map(<[u8]>::to_vec),
         )
         .unwrap(),
@@ -1554,11 +1558,14 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
     masks.set_row(
         0,
         0,
-        query.as_bytes(),
-        |_| true,
-        (0, 259),
-        true,
-        1,
+        crate::report::query_anchored::LocRow {
+            letters: query.as_bytes(),
+            residue: |_: usize| true,
+            seq_range: (0, 259),
+            plus: true,
+            width: 1,
+        },
+        crate::report::query_anchored::NO_ROW,
         [(0, 69, 0), (70, 79, 0)],
     );
     let rows = |masks: Option<&crate::report::query_anchored::HspMasks>| {
@@ -1679,12 +1686,13 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 rank: 1,
                 posts: &posts,
             };
-            let mut hook = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
+            let mut at = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
                 if let ReportPlace::Html(post) = place {
                     placed.push((writer.len(), post));
                 }
                 Ok(())
             };
+            let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
             write_database_subject_alignments_part(
                 &mut out,
                 None,
@@ -1798,12 +1806,13 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                 rank: 1,
                 posts: &posts,
             };
-            let mut hook = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
+            let mut at = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
                 if let ReportPlace::Html(post) = place {
                     placed.push((writer.len(), post));
                 }
                 Ok(())
             };
+            let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
             if is_db {
                 write_database_subject_alignments_part(
                     &mut out,
@@ -1942,14 +1951,14 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
     assert_eq!(exc_right.site().line, 753);
     assert!(exc_right
         .to_string()
-        .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+        .contains("Alignment row stop: Invalid Dense-seg: Row 1 contains gaps only."));
 
     let err_left = check(PairwiseView::Pairwise, true).unwrap_err();
     let exc_left = crate::ncbi_exception::NcbiException::of_io_error(&err_left).unwrap();
     assert_eq!(exc_left.site().line, 732);
     assert!(exc_left
         .to_string()
-        .contains("CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+        .contains("Alignment row start: Invalid Dense-seg: Row 1 contains gaps only."));
 
     // Outfmt 1-4 (`merges_alignments`): `CreateDensegFromStdseg` succeeds without reading row 1's start.
     check(
@@ -2022,5 +2031,159 @@ fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
         std::mem::size_of::<BlastnPairwiseQuery>() <= 128,
         "BlastnPairwiseQuery grew to {} bytes",
         std::mem::size_of::<BlastnPairwiseQuery>()
+    );
+}
+
+// Line DBID item S7 (NCBI BLAST+ 2.17.0's blastp with `-subject -parse_deflines`, probes
+// `blastdb-ids-20261021/R/ad63/s7wk/p1/`): the reports show the hits of `-subject` records whose
+// Seq-align ids match (`emb||LOCUSY`, `gb||LOCUSY`) in the first one's hit, so `-num_alignments 1`
+// aligns both records' HSPs, each in its own row. The crash models join as the report does
+// (`section_joins`): an ungapped HSP of length 0 of the second record, which a model that did not
+// join cut away, is in the section whose merge frees its segment (`blastp_section_frees`), and
+// not where the cut falls before the family or the records do not join.
+#[test]
+fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
+    let believed = |id: crate::seqid::model::ParsedSeqId| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![id],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
+    let name = |kind: fn(crate::seqid::model::TextseqId) -> crate::seqid::model::ParsedSeqId,
+                name: &str| {
+        kind(crate::seqid::model::TextseqId {
+            name: Some(name.as_bytes().to_vec()),
+            ..Default::default()
+        })
+    };
+    use crate::seqid::model::ParsedSeqId::{Embl, Genbank};
+    let records = |second: &str| -> Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>> {
+        [
+            name(Embl, "LOCUSY"),
+            name(Genbank, second),
+            name(Genbank, "OTHER"),
+        ]
+        .into_iter()
+        .map(|id| {
+            Some(Arc::new(
+                crate::report::db_subject::ParsedSubject::of_record(&believed(id), b"t"),
+            ))
+        })
+        .collect()
+    };
+    let (joined, apart) = (records("LOCUSY"), records("LOCUSZ"));
+    // The first record's HSP over query 1-30, the second's of length 0 at query 7, the third's.
+    let hit = |s_idx: u32, (q_start, q_end): (usize, usize), raw_score: i32| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start,
+            q_end,
+            s_start: q_start,
+            s_end: q_end,
+            length: q_end + 1 - q_start,
+            raw_score,
+            bit_score: f64::from(raw_score),
+            e_value: 1.0 / f64::from(raw_score),
+            ..make_hit()
+        })
+    };
+    let rows = [
+        hit(0, (1, 30), 300),
+        hit(1, (7, 6), 200),
+        hit(2, (40, 60), 100),
+    ];
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    type Parsed = [Option<Arc<crate::report::db_subject::ParsedSubject>>];
+    let group = |parsed: &Parsed| {
+        blastp_report_group(
+            view.report_sort(sort),
+            0,
+            &rows,
+            &titles,
+            section_joins(parsed),
+        )
+        .expect("hits")
+    };
+    let family = group(&joined);
+    assert_eq!(family.aligned(1), [0]);
+    assert_eq!(family.subject_hits[&0].len(), 2);
+    assert_eq!(group(&apart).aligned(1), [0]);
+    assert_eq!(group(&apart).subject_hits[&0].len(), 1);
+    let frees = |num_alignments: usize, parsed: &Parsed| {
+        blastp_section_frees(view, sort, num_alignments, 0, &rows, &titles, parsed)
+            .expect("a merge")
+    };
+    assert!(frees(1, &joined[..]));
+    assert!(!frees(1, &apart[..]));
+    assert!(frees(2, &apart[..]));
+    assert!(!frees(0, &joined[..]));
+}
+
+#[test]
+fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
+    let mut hit = PairwiseHit::from(Hit {
+        identity: 100.0,
+        length: 10,
+        mismatch: 0,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 10,
+        s_start: 1,
+        s_end: 10,
+        e_value: 1e-5,
+        bit_score: 50.0,
+        num_ident: 10,
+        query_frame: 1,
+        query_length: 10,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 100,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: None,
+        num_positives: 10,
+    });
+    hit.query_seq = Some("ACDEFGHIKL".to_string());
+    hit.subject_seq = Some("ACDEFGHIKL".to_string());
+    hit.positives = Some(10);
+
+    for program in ["rpstblastn", "psitblastn", "blastp"] {
+        let mut out = Vec::new();
+        let config = PairwiseConfig {
+            program: program.to_string(),
+            show_frame: false,
+            ..PairwiseConfig::default()
+        };
+        write_hsp_identities(&mut out, &hit, &config).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("Positives = 10/10 (100%)"),
+            "{program} dropped Positives: {text:?}"
+        );
+    }
+
+    let mut out = Vec::new();
+    let config = PairwiseConfig {
+        program: "blastn".to_string(),
+        show_frame: false,
+        ..PairwiseConfig::default()
+    };
+    write_hsp_identities(&mut out, &hit, &config).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        !text.contains("Positives"),
+        "blastn showed Positives: {text:?}"
+    );
+    assert!(
+        text.contains("Strand=Plus/Plus"),
+        "blastn missing Strand: {text:?}"
     );
 }

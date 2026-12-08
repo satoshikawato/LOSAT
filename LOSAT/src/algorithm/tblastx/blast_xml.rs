@@ -64,23 +64,49 @@ fn gap_costs(matrix: Option<&std::ffi::OsStr>) -> (i32, i32) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:85-101
 /// The messages of a query's result (the warnings the other formats write to standard error,
-/// `report::query_warning`): the Karlin-Altschul message of a batch NCBI did not search (a
-/// translated query posts it only when no context of the batch is valid) and the message of a
-/// record without letters. TBLASTX posts nothing for an invalid query of a searched batch
-/// (blast_stat.c:2783-2790).
-fn query_messages(query: &FastaRecord, searched: bool, filtered_empty: bool) -> Vec<String> {
-    let mut messages = Vec::new();
+/// `report::query_warning`; `run_batch_loop` makes them for both): those of its set-up
+/// (`setup_messages`; `past_first`: the query's read past its earlier record), the
+/// Karlin-Altschul message of a batch NCBI did not search (a translated query posts it only when
+/// no context of the batch is valid, for every query of the batch, the query read past its
+/// earlier record too) and the message of a list that left the database empty. TBLASTX posts
+/// nothing for an invalid query of a searched batch (blast_stat.c:2783-2790), the query read past
+/// its earlier record included.
+pub(super) fn query_messages(
+    query: &FastaRecord,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
+    searched: bool,
+    filtered_empty: bool,
+) -> Vec<String> {
+    let mut messages = setup_messages(query, past_first);
     if !searched {
         messages.push(INVALID_QUERY_MESSAGE.to_string());
-    }
-    if query.seq().is_empty() {
-        messages.push(crate::algorithm::blastn::blast_engine::NO_DATA_MESSAGE.to_string());
     }
     if filtered_empty && searched {
         messages.push(EMPTY_DATABASE_MESSAGE.to_string());
     }
     messages
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
+/// The messages of a query's set-up (`SetupQueries_OMF`, kept by the query's id): the failure of
+/// the read of a query whose interval passes the end of its earlier record
+/// (`query_batch::RepeatQuery::message`, `past_first`), else `Sequence contains no data` of a
+/// record without letters.
+pub(super) fn setup_messages(
+    query: &FastaRecord,
+    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
+) -> Vec<String> {
+    use crate::report::query_warnings::{messages_of, QueryRead};
+    messages_of(
+        query.seq(),
+        QueryRead::Translated,
+        repeat,
+        true,
+        false,
+        false,
+    )
 }
 
 /// The `Statistics` of a query: the first valid context's length adjustment, effective search
@@ -131,6 +157,7 @@ pub(crate) fn xml2_run(run: &TblastxReportRun<'_>) -> Xml2Run {
         query_gencode: Some(i32::from(run.args.query_gencode)),
         db_gencode: Some(i32::from(run.args.db_gencode)),
         program_type: None,
+        query_dropped: false,
     }
 }
 
@@ -157,14 +184,15 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
     // The name in LOSAT's refusals: the running application's.
     let program = args.app().name();
     let taxa = run.xml_taxa;
-    let (db_name, db_num, db_len, db_len_overflow) = match &run.database {
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match &run.database {
         Some(database) => (
             database.name,
             database.pairwise.num_sequences,
             database.pairwise.total_letters,
             database.pairwise.total_letters_overflow,
+            database.pairwise.reopen_cerr.as_slice(),
         ),
-        None => (b"".as_slice(), 0, 0, false),
+        None => (b"".as_slice(), 0, 0, false, [].as_slice()),
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2206-2243 (XML2
     // and JSON) and :2242-2243 (BLAST XML)
@@ -199,11 +227,12 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         gap_extend,
         reward_penalty: None,
         filter: &filter,
+        pattern: None,
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         positives: positives.as_ref(),
-        mask_char: b'X',
     };
     let queries = run.queries;
     let query_placements = &run.ranges.input.placements;
@@ -237,7 +266,12 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         .iter()
         .enumerate()
         .map(|(q_idx, query)| {
-            let messages = query_messages(query, run.searched[q_idx], run.filtered_empty);
+            let messages = query_messages(
+                query,
+                run.query_scopes.and_then(|scopes| scopes.repeat(q_idx)),
+                run.searched[q_idx],
+                run.filtered_empty,
+            );
             let has_hits = !query_hits[q_idx].is_empty();
             // A query whose names no written result shows (`names_unshown_in`) has its message.
             if crate::blastinput::query_batch::names_unshown_in(
@@ -258,6 +292,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 query.local_id.as_bytes(),
                 query.warning_id(),
                 query.believed(),
+                query.seq_loc_believed(),
                 query.title(),
                 false,
                 &messages,
@@ -279,6 +314,10 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed: &database.reported.parsed,
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
+            found: crate::report::blast_xml::FoundHits {
+                query_bioseqs: database.seen,
+                protein: false,
+            },
         },
         None => XmlSubjects::Records {
             records: run.subjects,
@@ -337,7 +376,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         }
         let text = &texts[q_idx];
         let searched_length = query.seq().len();
-        let record_length = query_placements.length(q_idx, searched_length) as i32;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:132-135,251-253
+        // The length of the query's Bioseq (`GetBioseqLength`), which the minus frame is read in.
+        let record_length = run.query_bioseq_length(q_idx, searched_length) as i32;
         let query_start = query_hits[q_idx].start;
         let query_hits = &hits[query_hits[q_idx].clone()];
         masks.clear();
@@ -353,16 +394,18 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         }
         // The query whose id, title and length the result shows (`XmlShow::label`).
         let label = show.label.unwrap_or(q_idx);
+        let shown_id = queries[label].names().query_id();
         let xml_query = XmlQuery {
-            id: texts[label].query_id(queries[label].local_id.as_bytes()),
+            id: texts[label].query_id(&shown_id),
             title: &texts[label].title,
             len: i32::try_from(queries[label].seq().len())?,
             stats: query_stats(&run.query_stats[q_idx], run.numbers),
             message: text.message.as_deref(),
             // Read by XML2 alone.
-            searched: run.searched[q_idx],
+            result: crate::report::blast_xml::ResultSet::of_batch(run.searched[q_idx]),
             masks: &masks,
             joins_held: show.joins_held,
+            found: false,
         };
         // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of the
         // subjects that the query's report reads one by one (`QueryWarnings::subject_read`) and
@@ -373,6 +416,10 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 .is_some_and(|warnings| warnings.reads_with_texts(q_idx)),
         );
         let posting = warnings.is_some();
+        // NCBI's posts of the formatter's read of each `Hit`'s definition line.
+        let titles = warnings
+            .as_deref()
+            .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
         let written = document.query(&xml_run, &xml_query, &mut buf, |sink| {
             let mut first = 0usize;
             while first < query_hits.len() {
@@ -388,13 +435,16 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                     end += 1;
                 }
-                let subject = cache.get(s_idx as usize, program)?.names()?;
-                let subject_record_length = subjects.length(s_idx as usize);
+                let (subject, subject_record_length) =
+                    cache.hit(Some(q_idx), s_idx as usize, program)?;
+                // The rows of a sequence whose Bioseq the scope finds as a query read that
+                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
+                let found = subjects.found(q_idx, s_idx as usize);
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
                 // (nothing for the other formats).
-                posts.hit(sink.position(), &hit, s_idx, |texts| {
+                posts.hit(sink.position(), &hit, s_idx, titles, |texts| {
                     if posting {
                         taxdb_printer.at_names(subject, texts)
                     } else {
@@ -417,15 +467,26 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                         )])? {
                             continue;
                         }
-                        run.subject_letters.rows_into(
-                            hsp,
-                            query.seq(),
-                            &query_code,
-                            &db_code,
-                            &mut window,
-                            &mut query_row,
-                            &mut subject_row,
-                        );
+                        match found {
+                            Some(found) => super::report::found_rows_into(
+                                hsp,
+                                query.seq(),
+                                found.letters(),
+                                &query_code,
+                                &db_code,
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                            None => run.subject_letters.rows_into(
+                                hsp,
+                                query.seq(),
+                                &query_code,
+                                &db_code,
+                                &mut window,
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                        }
                         let hit = &hsp.hit;
                         // The Seq-align's endpoints, lower first: the tabular order of a
                         // minus frame is not the XML's.
@@ -438,6 +499,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                             hit.s_start.max(hit.s_end) as i32,
                         );
                         let plus = hit.query_frame > 0;
+                        // The HSP's frame is read in its own record: a later record of a
+                        // joined `Hit` keeps its length (the `Hit`'s is the first record's).
+                        let own_record_length = subjects.length(hit.s_idx as usize);
                         hsps.hsp(&XmlHsp {
                             score: hit.raw_score,
                             bit_score: hit.bit_score,
@@ -456,8 +520,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                                 hsp.subject_frame > 0,
                                 hit_from,
                                 hit_to,
-                                subject_record_length,
+                                own_record_length,
                             ),
+                            framed: [true, true],
                             qrow: &query_row,
                             srow: &subject_row,
                             ops: None,
@@ -466,6 +531,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                             // where the row runs backwards.
                             query_first: if plus { query_from - 1 } else { query_to - 1 },
                             query_step: if plus { 3 } else { -3 },
+                            blastn: false,
                             alignment_identities: identities,
                         })?;
                     }

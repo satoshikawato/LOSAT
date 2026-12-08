@@ -99,7 +99,7 @@ pub(super) fn read_paths(
         .as_deref()
         .and_then(|path| read_num_vols(&path_of_bytes(path)))
         .unwrap_or(0);
-    for vol in 0..num_vols.max(0) as u32 {
+    for vol in 0..u32::try_from(num_vols).unwrap_or(0) {
         let file = data_file_name(name, num_vols, vol);
         match search.resolve_file(&file) {
             Some(resolved) => {
@@ -557,8 +557,8 @@ impl GiMaskFiles {
         let offsets = MappedFile::open(&path_of_bytes(&offset_path), OFFSET_FILE)?;
         let fields = read_fields(&index)?;
         let mut data = Vec::new();
-        for vol in 0..fields.num_vols.max(0) {
-            let file = data_file_name(name, fields.num_vols, vol as u32);
+        for vol in 0..u32::try_from(fields.num_vols).unwrap_or(0) {
+            let file = data_file_name(name, fields.num_vols, vol);
             let Some(path) = search.resolve_file(&file) else {
                 return Err(SeqDbError::MemoryMap(super::oid_list::not_a_file(b"")));
             };

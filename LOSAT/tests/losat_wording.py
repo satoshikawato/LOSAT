@@ -55,6 +55,34 @@ def _constants() -> dict[str, str]:
 
 
 _C = _constants()
+
+
+def _rust_string(literal: str) -> bytes:
+    """The bytes of a Rust string literal's body (the escapes `\\`, `\"`, `\n` and `\t`)."""
+    out = re.sub(r'\\(.)', lambda m: {"\\": "\\", '"': '"', "n": "\n", "t": "\t"}[m.group(1)], literal)
+    return out.encode()
+
+
+def _internal_names() -> list[tuple[bytes, bytes]]:
+    """`wording::INTERNAL_NAMES`: NCBI's texts that name NCBI's C++ Toolkit and LOSAT's words for each,
+    section by section in the table's order."""
+    text = WORDING_RS.read_text(encoding="utf-8")
+    table = re.search(r"^const INTERNAL_NAMES: \[&\[\(&str, &str\)\]; \d+\] = \[([^\]]*)\];$", text, re.M)
+    if table is None:
+        raise RuntimeError(f"{WORDING_RS}: cannot read INTERNAL_NAMES")
+    pairs = []
+    for name in re.findall(r"[A-Z_]+", table.group(1)):
+        section = re.search(rf"^const {name}: &\[\(&str, &str\)\] = &\[(.*?)\];$", text, re.M | re.S)
+        if section is None:
+            raise RuntimeError(f"{WORDING_RS}: cannot read the section {name} of INTERNAL_NAMES")
+        literals = [_rust_string(lit) for lit in re.findall(r'"((?:[^"\\]|\\.)*)"', section.group(1))]
+        if len(literals) % 2:
+            raise RuntimeError(f"{WORDING_RS}: the section {name} of INTERNAL_NAMES holds an odd number of texts")
+        pairs += list(zip(literals[::2], literals[1::2]))
+    return pairs
+
+
+INTERNAL_NAMES = _internal_names()
 USER_MANUAL_FOOTER = _C["USER_MANUAL_FOOTER"].encode()
 NCBI_USER_MANUAL_FOOTER = _C["NCBI_USER_MANUAL_FOOTER"].encode()
 _HEADER = _C["NCBI_EXCEPTION_HEADER"].encode()
@@ -114,7 +142,7 @@ def _tag(text: bytes, i: int) -> tuple[int, bytes] | None:
         return None
     k += 1
     f = k
-    while f < len(text) and (text[f : f + 1].isalnum() and text[f] < 128 or text[f : f + 1] in (b"_", b":", b"~")):
+    while f < len(text) and (text[f : f + 1].isalnum() and text[f] < 128 or text[f : f + 1] in (b"_", b":", b"~", b"{", b"}")):
         f += 1
     if f > k:
         if text[k:f].endswith(b"::operator") and text.startswith(b"()", f):
@@ -235,7 +263,9 @@ def _xmlhelp_version(out: bytearray, text: bytes, i: int) -> int | None:
     return m.end() if m else None
 
 
-_BAD_CHAR_LINE = re.compile(rb"Bad char \[0x([0-9A-F]{1,2})\] in string at (?:line|byte) [0-9]+[\n ]")
+# The start of a byte post (`wording::quoted_piece`).
+_BAD_CHAR_START = b"Bad char [0x"
+_BAD_CHAR_LINE = re.compile(re.escape(_BAD_CHAR_START) + rb"([0-9A-F]{1,2})\] in string at (?:line|byte) [0-9]+[\n ]")
 
 
 def _quoted_piece(text: bytes, i: int) -> int | None:
@@ -249,22 +279,151 @@ def _quoted_piece(text: bytes, i: int) -> int | None:
     return end if int(m.group(1), 16) in text[m.end():end] else None
 
 
+# NCBI's FASTA reader's warnings that quote a gap line's modifier value or name (`wording::GAP_MODIFIER_POSTS`).
+_GAP_MODIFIER_POSTS = (b"Unknown gap-type: ", b"Unknown linkage-evidence: ", b"Unknown gap modifier name(s): ")
+
+
+def _quoted_modifier(text: bytes, i: int) -> int | None:
+    """The end of a FASTA reader's warning at `i` that quotes a gap modifier, up to the end of its line
+    (`wording::quoted_modifier`), or None."""
+    post = next((post for post in _GAP_MODIFIER_POSTS if text.startswith(post, i)), None)
+    if post is None:
+        return None
+    end = text.find(b"\n", i + len(post))
+    return len(text) if end < 0 else end
+
+
+def _kept_piece(text: bytes, i: int, before: bytes) -> int | None:
+    """The end of the piece at `i` that a message quotes from the input and that stays as it is, with
+    `before` the byte written before it (empty at the start; `wording::kept_piece`), or None."""
+    if text.startswith(b"B", i) and before in (b"", b"\n", b" "):
+        return _quoted_piece(text, i)
+    if text.startswith(b"U", i):
+        return _quoted_modifier(text, i)
+    return None
+
+
+# Where a kept piece can start: built from the starts above, so that each is spelled once.
+_KEPT_PIECE_START = re.compile(b"|".join(re.escape(start) for start in (_BAD_CHAR_START, *_GAP_MODIFIER_POSTS)))
+
+
+def _outside_kept(text: bytes) -> list[tuple[bool, bytes]]:
+    """`text` cut into its parts, each with whether it is a piece that a message quotes from the input
+    (`_kept_piece`): such a piece is the same in NCBI's and in LOSAT's words."""
+    parts: list[tuple[bool, bytes]] = []
+    at = 0
+    for m in _KEPT_PIECE_START.finditer(text):
+        if m.start() < at:
+            continue
+        end = _kept_piece(text, m.start(), text[m.start() - 1 : m.start()])
+        if end is not None:
+            parts += [(False, text[at : m.start()]), (True, text[m.start() : end])]
+            at = end
+    return parts + [(False, text[at:])]
+
+
+# NCBI's serial getters (`wording::serial_getter`, rule S): `C<Type>::Get<Variant>(): ` before the choice's or
+# the member's sentence, the class spelling the ASN.1 type (and, for a member, the method spelling the member). The
+# class of a choice may be nested (`CUser_field::C_Data`, the type `User-field.data`); the type of a member is a name
+# without `.`.
+_SERIAL_GETTER = re.compile(rb"C([A-Za-z0-9_]*(?:::C_[A-Za-z0-9_]*)*)::Get([A-Z][A-Za-z0-9_]*)\(\): "
+                            rb"(Invalid choice selection: |Attempt to get unassigned member )([A-Za-z0-9-]*)::")
+_ASN1_NAME = re.compile(rb"[A-Za-z0-9-]*")
+_MEMBER_NAME = re.compile(rb"[a-z0-9-]*")
+_LOSAT_CHOICE = re.compile(rb"Invalid choice selection: ([A-Za-z0-9-]+)::([A-Za-z0-9.-]*)\.(not set|[a-z0-9-]*) "
+                           rb"\(expected ([A-Za-z0-9-]+)\)")
+_LOSAT_UNASSIGNED = re.compile(rb"(?<!\(\): )Attempt to get unassigned member ([A-Za-z0-9-]+)::([A-Za-z0-9-]*)\.([a-z0-9-]+)")
+
+
+def serial_identifier(name: bytes) -> bytes:
+    """NCBI's C++ spelling of an ASN.1 type or member name (`wording::serial_identifier`, `SPrintIdentifier`):
+    `_` for `-`, the first letter and the one after each `.` in capitals, `::C_` for each `.`, and a name that ends
+    in `.E` after another `.` without the `.E`, its last `.` before it `::C_E_`."""
+    size, e_pos = len(name), -1
+    if size > 2 and name.endswith(b".E"):
+        e_pos = name.rfind(b".", 0, size - 2)
+        if e_pos >= 0:
+            size -= 2
+    out, capitalize = bytearray(), True
+    for i, c in enumerate(name[:size]):
+        if c == ord("."):
+            out += b"::C_E_" if i == e_pos else b"::C_"
+            capitalize = True
+            continue
+        c = bytes([ord("_") if c == ord("-") else c])
+        out += c.upper() if capitalize else c
+        capitalize = False
+    return bytes(out)
+
+
+def _serial_getter(text: bytes, i: int) -> tuple[int, bytes] | None:
+    """The end of the message of an NCBI serial getter at `i` and LOSAT's words for it
+    (`wording::serial_getter`), or None."""
+    m = _SERIAL_GETTER.match(text, i)
+    if m is None or not m.group(4):
+        return None
+    cls, getter, at = m.group(1), m.group(2), m.end()
+    if m.group(3) == b"Attempt to get unassigned member ":
+        type_end = _ASN1_NAME.match(text, at).end()
+        if text[type_end : type_end + 1] != b".":
+            return None
+        member = _MEMBER_NAME.match(text, type_end + 1).group(0)
+        if not member or cls != serial_identifier(text[at:type_end]) or getter != serial_identifier(member):
+            return None
+        return m.start(3), b""
+    # The choice's type: the shortest `<Type>(.<member>)*` that the class spells.
+    type_end = at
+    while True:
+        type_end = _ASN1_NAME.match(text, type_end).end()
+        if text[type_end : type_end + 1] != b".":
+            return None
+        if serial_identifier(text[at:type_end]) == cls:
+            break
+        type_end += 1
+    end = type_end + 1 + (len(b"not set") if text.startswith(b"not set", type_end + 1)
+                          else len(_MEMBER_NAME.match(text, type_end + 1).group(0)))
+    variant = getter[:1].lower() + getter[1:].replace(b"_", b"-")
+    return end, text[m.start(3) : end] + b" (expected " + variant + b")"
+
+
+def _internal_name_starts(text: bytes) -> dict[int, tuple[bytes, bytes]]:
+    """Each position of `text` where an NCBI text of `INTERNAL_NAMES` starts, with the first such entry
+    of the table (`wording::internal_name`)."""
+    starts: dict[int, tuple[bytes, bytes]] = {}
+    for pair in INTERNAL_NAMES:
+        at = text.find(pair[0])
+        while at >= 0:
+            starts.setdefault(at, pair)
+            at = text.find(pair[0], at + 1)
+    return starts
+
+
 def losat_bytes(text: bytes) -> bytes:
     """LOSAT's text of NCBI's `text` (`wording::losat_bytes`)."""
     needles = (NCBI_USER_MANUAL_FOOTER, _HEADER, _NCBI_POSITION, b"::", NCBI_VERSION, b" error:", _RPSBPROC_TITLE,
                _XMLHELP_PROGRAM)
-    if not any(needle in text for needle in needles):
+    names = _internal_name_starts(text)
+    if not names and not any(needle in text for needle in needles):
         return text
     out = bytearray()
     i = 0
     while i < len(text):
-        if text.startswith(b"B", i) and (not out or out[-1:] in (b"\n", b" ")):
-            # The piece that a byte's post quotes (the input's bytes) is copied as it is.
-            end = _quoted_piece(text, i)
-            if end is not None:
-                out += text[i:end]
-                i = end
-                continue
+        # The piece that a byte's post or a gap line's warning quotes (the input's bytes) is copied as it is.
+        end = _kept_piece(text, i, out[-1:])
+        if end is not None:
+            out += text[i:end]
+            i = end
+            continue
+        name = names.get(i)
+        if name is not None:
+            out += name[1]
+            i += len(name[0])
+            continue
+        getter = _serial_getter(text, i) if text.startswith(b"C", i) else None
+        if getter is not None:
+            out += getter[1]
+            i = getter[0]
+            continue
         if text.startswith(NCBI_VERSION, i) and out.endswith(bytes([_BER_VISIBLE_STRING, len(NCBI_VERSION)])):
             out[-1] = len(LOSAT_VERSION)
             out += LOSAT_VERSION
@@ -419,8 +578,84 @@ def _output_mapping(output: bytes, positions: bool) -> bytes:
 
 
 def _moved_words(text: bytes, positions: bool, words) -> bytes:
-    """`wording::moved_words`."""
-    return words(_move_positions(text, IDENT_GROWTH) if positions else text)
+    """`wording::moved_words` (`wording::archive_positions`: the positions of a binary archive's stream and
+    the write faults of an error archive)."""
+    return words(_error_archive_faults(_move_positions(text, IDENT_GROWTH), _same, losat_bytes) if positions else text)
+
+
+# `wording::error_archive_fault`: NCBI's post (802.5) of a write fault outside every object, here of an
+# ASN.1 text error archive written into a failed report stream, at the bytes of the archive.
+_EMPTY_STACK_FAULT = re.compile(rb"(CObjectOStream: error at byte )(\d+)(?=: stack is empty: write fault)")
+_FAILED_WRITE = b"BLAST failed to write output"  # `wording::FAILED_WRITE`
+# `report::diag_log::severity_header`: eDiag_Warning 1, eDiag_Error 2, eDiag_Critical 3.
+_SEVERITY_HEADERS = ((b"Warning: ", 1), (b"Error: ", 2), (b"Critical: ", 3))
+
+
+def _same(text: bytes) -> bytes:
+    return text
+
+
+def _sanitize(text: bytes) -> bytes:
+    """`report::diag_log::sanitize`: a printable ASCII byte stays, any other becomes a space, runs of
+    spaces become one, the spaces at both ends go."""
+    return re.sub(rb" +", b" ", bytes(b if 0x20 <= b <= 0x7E else 0x20 for b in text)).strip(b" ")
+
+
+def _saved_posts(text: bytes) -> list[tuple[int, bytes]]:
+    """`wording::saved_posts`: the messages of the posts of standard error `text` (whole lines)."""
+    posts: list[tuple[int, bytearray]] = []
+    for line in text.split(b"\n")[:-1]:
+        header = next((severity for name, severity in _SEVERITY_HEADERS if line.startswith(name)), None)
+        if posts and header is None and line != _FAILED_WRITE:
+            posts[-1][1].extend(b"\n" + line)
+        else:
+            posts.append((2 if header is None else header, bytearray(line)))
+    return [(code, _sanitize(bytes(post))) for code, post in posts]
+
+
+# The size of the output buffer of NCBI's object streams at first (`report::serial::out_buffer`, `COStreamBuffer`).
+_OUT_BUFFER_SIZE = 4096
+
+
+def _error_archive_fault(messages: list[tuple[int, bytes]]) -> int | None:
+    """The fault of the ASN.1 text error archive of `messages` (`report::archive::writer::write_error_document`,
+    `error_archive_pieces`): the bytes of its buffer's first write, as `wording::error_archive_fault` takes them
+    (`first.size + first.leave`). An archive whose document (the archive without its separator) fits the buffer is
+    written whole by that write, so the fault is the document's length (the Rust test
+    `an_error_archive_that_fits_the_buffer_faults_at_its_document` holds the two to it). A larger one's first write
+    ends where a call of the buffer does not fit, which this module does not follow (`out_buffer`'s model has one
+    owner, in Rust): None, no fault is placed, so the number stays as it is and the comparison shows it (no frozen
+    file holds such an archive)."""
+    out = (b'Blast4-archive ::= {\n  request {\n    body get-request-info {\n      request-id "Error"\n    }\n'
+           b"  },\n  results {\n  }")
+    if messages:
+        out += b",\n  messages {\n" + b",\n".join(
+            b"    {\n      code %d,\n" % code + visible_string_line(b"      message ", text) + b"\n    }"
+            for code, text in messages) + b"\n  }"
+    document = len(out) + len(b"\n}")
+    return document if document <= _OUT_BUFFER_SIZE else None
+
+
+def _error_archive_faults(text: bytes, words, moved_words) -> bytes:
+    """`wording::error_archive_fault`: each write fault of an error archive whose fault the archive of the
+    last posts before it, in `words`, puts at its number, moved to the fault of their archive in
+    `moved_words` (LOSAT's from NCBI's: `_same`, `losat_bytes`; NCBI's from LOSAT's: `losat_bytes`, `_same`)."""
+    if b"stack is empty: write fault" not in text:
+        return text
+
+    def moved(m: re.Match) -> bytes:
+        n = int(m.group(2))
+        posts = _saved_posts(text[:text.rfind(b"\n", 0, m.start()) + 1])
+        for count in range(1, len(posts) + 1):
+            run = posts[-count:]
+            at = _error_archive_fault([(code, words(post)) for code, post in run])
+            if at is None or at > n:
+                break
+            if at == n:
+                to = _error_archive_fault([(code, moved_words(post)) for code, post in run])
+                return m.group(0) if to is None else m.group(1) + str(to).encode()
+        return m.group(0)
+    return _EMPTY_STACK_FAULT.sub(moved, text)
 
 
 def _ber_archive(output: bytes, positions: bool) -> tuple[bytes, int] | None:
@@ -606,10 +841,13 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
     `losat_output_bytes(freeze)` instead. Pair it with `names_ncbi` so that an output that still writes
     NCBI's words is not taken for LOSAT's. Without `positions`, the positions of a binary archive's byte
     posts stay LOSAT's (`_output_words`, a run whose shorter title takes up the bytes the version adds)."""
-    out = losat.replace(_RPSBPROC_TITLE + b" " + REPORT_VERSION, _NCBI_RPSBPROC_BANNER)
+    # LOSAT's words for NCBI's internal names first: the positions below are read in NCBI's words. A piece
+    # that a message quotes from the input stays as it is (`_kept_piece`).
+    out = b"".join(part if kept else _ncbi_names(part) for kept, part in _outside_kept(losat))
+    out = out.replace(_RPSBPROC_TITLE + b" " + REPORT_VERSION, _NCBI_RPSBPROC_BANNER)
     out = _XMLHELP_LOSAT.sub(lambda m: m.group(1) + _ncbi_xmlhelp_version(m.group(2)) + m.group(3), out)
     if positions:
-        out = _move_positions(out, -IDENT_GROWTH)
+        out = _error_archive_faults(_move_positions(out, -IDENT_GROWTH), losat_bytes, _same)
     out = out.replace(bytes([_BER_VISIBLE_STRING, len(LOSAT_VERSION)]) + LOSAT_VERSION,
                       bytes([_BER_VISIBLE_STRING, len(NCBI_VERSION)]) + NCBI_VERSION)
     out = out.replace(REPORT_VERSION, NCBI_VERSION).replace(LOSAT_VERSION, NCBI_VERSION)
@@ -618,14 +856,33 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
     return out.replace(USER_MANUAL_FOOTER, NCBI_USER_MANUAL_FOOTER)
 
 
+def _ncbi_names(losat: bytes) -> bytes:
+    """NCBI's internal names (`INTERNAL_NAMES`, the serial getters) for LOSAT's words in `losat`."""
+    out = losat
+    for ncbi, ours in INTERNAL_NAMES:
+        out = out.replace(ours, ncbi)
+    out = _LOSAT_UNASSIGNED.sub(lambda m: b"C" + serial_identifier(m.group(2)) + b"::Get" + serial_identifier(m.group(3))
+                                + b"(): " + m.group(0), out)
+    return _LOSAT_CHOICE.sub(lambda m: b"C" + serial_identifier(m.group(2)) + b"::Get" + serial_identifier(m.group(4))
+                             + b"(): Invalid choice selection: " + m.group(1) + b"::" + m.group(2) + b"." + m.group(3), out)
+
+
 def names_ncbi(output: bytes) -> bytes | None:
     """The first of NCBI's words that LOSAT no longer writes (its version, a `BLAST ... error:` prefix,
-    the BLAST+ user-manual footer) found in LOSAT's `output`, or None."""
-    for needle in (NCBI_VERSION, NCBI_USER_MANUAL_FOOTER, *(ncbi for ncbi, _ in ERROR_PREFIXES)):
-        at = output.find(needle)
-        # NCBI's package names (`ncbi-blast-2.17.0+-x64-linux.tar.gz`) are not version statements.
-        if at >= 0 and not (needle == NCBI_VERSION and output[max(0, at - 11) : at] == b"ncbi-blast-"):
-            return needle
+    the BLAST+ user-manual footer, an NCBI text of `INTERNAL_NAMES`) found in LOSAT's `output` outside the
+    pieces that a message quotes from the input (`_kept_piece`), or None."""
+    for kept, part in _outside_kept(output):
+        if kept:
+            continue
+        getter = next((m for m in _SERIAL_GETTER.finditer(part) if _serial_getter(part, m.start())), None)
+        if getter is not None:
+            return getter.group(0)
+        for needle in (NCBI_VERSION, NCBI_USER_MANUAL_FOOTER, *(ncbi for ncbi, _ in ERROR_PREFIXES),
+                       *(ncbi for ncbi, _ in INTERNAL_NAMES)):
+            at = part.find(needle)
+            # NCBI's package names (`ncbi-blast-2.17.0+-x64-linux.tar.gz`) are not version statements.
+            if at >= 0 and not (needle == NCBI_VERSION and part[max(0, at - 11) : at] == b"ncbi-blast-"):
+                return needle
     return None
 
 
@@ -640,6 +897,10 @@ def unescape_sample(field: str) -> str:
     return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), field)
 
 
+# An exception's `(<class>::<code>) ` tag, which `ncbi_hash_form` cannot read back.
+_EXCEPTION_TAG = re.compile(rb"\(\w+::[\w ]+\)")
+
+
 def check_samples() -> int:
     count = 0
     for line in SAMPLES.read_text(encoding="utf-8").splitlines():
@@ -649,10 +910,16 @@ def check_samples() -> int:
         if losat_text(ncbi) != losat or losat_text(losat) != losat:
             raise RuntimeError(f"{SAMPLES}: {ncbi!r} maps to {losat_text(ncbi)!r}, not {losat!r}")
         # Without an exception report, LOSAT's text reads back as NCBI's (`ncbi_hash_form`).
-        plain = not any(needle in ncbi.encode() for needle in (_HEADER, _NCBI_POSITION, b"::"))
+        plain = not any(needle in ncbi.encode() for needle in (_HEADER, _NCBI_POSITION)) and not _EXCEPTION_TAG.search(
+            ncbi.encode())
         if plain and ncbi_hash_form(losat.encode()) != ncbi.encode():
             raise RuntimeError(f"{SAMPLES}: {losat!r} reads back as {ncbi_hash_form(losat.encode())!r}, not {ncbi!r}")
         count += 1
+    # Each text of the table reads back as NCBI's, inside a message and alone (`::` included).
+    for ncbi, losat in INTERNAL_NAMES:
+        for text in (ncbi, b"Error: " + ncbi + b"\n"):
+            if losat_bytes(text) != text.replace(ncbi, losat) or ncbi_hash_form(losat_bytes(text)) != text:
+                raise RuntimeError(f"INTERNAL_NAMES: {text!r} does not read back through {losat!r}")
     return count
 
 

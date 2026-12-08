@@ -190,12 +190,12 @@ pub struct BlastxArgs {
     /// records are the whole input. A later call's prefetch has no record of the loads of the
     /// calls before (`common::database::TaxdbRun::note_calls_before`). Not a public option.
     pub first_query_ordinal: usize,
-    /// LOSAT's refusal of a record of these records with the id of a query of an earlier call of
-    /// the run (`query_batch::ScopeRefusal`), where the library searches each query batch as a call
-    /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
-    /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
-    /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
 }
 
 impl BlastxArgs {
@@ -270,7 +270,7 @@ impl BlastxArgs {
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
             first_query_ordinal: Default::default(),
-            scope_refusal: Default::default(),
+            batch_scope: Default::default(),
         })
     }
 }
@@ -894,16 +894,23 @@ impl BlastxArgs {
         ) {
             return Err(SemanticOptionsError::from(message).into());
         }
-        // LOSAT's limit, for values that NCBI's checks above accept: an e-value that is not
-        // finite (`+inf`, `1e999`, `-nan`; NCBI's argument reads `inf` and `nan` without a sign as
-        // no number). Every word size of NCBI's, 2 to 7, runs (item SC9 of line NP).
-        if !self.evalue.is_finite() {
-            bail!(
-                "an -evalue that is not finite ({}) is not supported by LOSAT's {}",
-                self.evalue,
-                self.program().refusal
-            );
-        }
+        // LOSAT's limit, for values that NCBI's checks above accept: an infinite e-value (`+inf`,
+        // `1e999`) or DBL_MAX with BLASTX's composition-based redo (decision D12,
+        // `protein_options_check::check_evalue_limit`). NaN (`-nan`, `+nan`; NCBI's argument
+        // reads `inf` and `nan` without a sign as no number), both values without the redo and
+        // with RPSTBLASTN's, whose traceback drops an empty list itself
+        // (`protein_options_check::composition_redo_reads_empty_lists`), run as NCBI runs them
+        // (line RG item X-evalue-nan; until then the infinities and NaN were refused, and DBL_MAX
+        // ran with the redo).
+        // Every word size of NCBI's, 2 to 7, runs (item SC9 of line NP).
+        crate::blastinput::protein_options_check::check_evalue_limit(
+            self.evalue,
+            crate::blastinput::protein_options_check::composition_redo_reads_empty_lists(
+                composition != 0,
+                self.rpstblastn.is_some(),
+            ),
+            self.program().refusal,
+        )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_handle.cpp:429-433
         let fast = self.task == "blastx-fast";
         let word_size = self.word_size.unwrap_or(if fast { 5 } else { 3 });

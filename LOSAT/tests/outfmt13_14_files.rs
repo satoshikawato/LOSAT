@@ -541,8 +541,11 @@ fn a_failed_batch_keeps_the_db_files_and_loses_the_held_subject_file() {
                 let output = run_in(&dir, &args, &[("BATCH_SIZE", "100")]);
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(output.status.code(), Some(1), "{mode} {format}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    stderr.starts_with("LOSAT query error: CFastaReader: Near line 10"),
+                    stderr.starts_with(&*losat::wording::losat_text(
+                        "LOSAT query error: CFastaReader: Near line 10"
+                    )),
                     "{mode} {format}: {stderr}"
                 );
                 assert!(output.stdout.is_empty(), "{mode} {format}");
@@ -635,7 +638,11 @@ fn equals_frozen_files(
         if stderr_start.is_empty() {
             assert_eq!(stderr, "", "{label}");
         } else {
-            assert!(stderr.starts_with(stderr_start), "{label}: {stderr}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            assert!(
+                stderr.starts_with(&*losat::wording::losat_text(stderr_start)),
+                "{label}: {stderr}"
+            );
         }
         assert_eq!(names(&work), expected, "{label}: the files");
         for name in &expected {
@@ -778,7 +785,11 @@ fn a_first_batch_that_fails_to_read_leaves_an_empty_master_and_no_side_file() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let label = format!("{program} {format} {target:?}");
                 assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
-                assert!(stderr.starts_with(BAD_BATCH), "{label}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+                assert!(
+                    stderr.starts_with(&*losat::wording::losat_text(BAD_BATCH)),
+                    "{label}: {stderr}"
+                );
                 assert!(output.stdout.is_empty(), "{label}");
                 assert_eq!(names(&work), ["o.out"], "{label}");
                 assert_eq!(fs::read(&out).unwrap(), b"", "{label}");
@@ -1040,64 +1051,75 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
     }
 }
 
-/// DECISIONS 22 for 13 and 14: BLASTX reads a query that is not a regular file once only, so it is refused before
-/// the search with nothing written (the master file is created empty before: NCBI opens `-out` with its
-/// arguments).
+/// DECISIONS 22 (superseded 2026-12-01) for 13 and 14: BLASTX copies a query that is not a regular file
+/// into an unnamed temporary file before the search (the read of the titles, DECISIONS 21) and writes
+/// the files of the same query as a regular file, as NCBI does: the master and the side files, by
+/// `-query -` and by `-query /dev/stdin` on a pipe.
 #[cfg(unix)]
 #[test]
-fn a_blastx_query_that_is_not_a_regular_file_is_refused_in_13_and_14() {
-    use std::io::Write;
-    let work = temp_dir("pipe");
+fn a_blastx_query_that_is_not_a_regular_file_writes_the_regular_files_in_13_and_14() {
     let text = b">q1 plain\nATGGATTTCGAACAGCGGCATGAACCGTAA\n".to_vec();
+    let subject = inputs().join("sprot.faa");
     for format in ["13", "14"] {
-        let out = work.join(format!("o{format}.out"));
-        let (mut command, _files) = command(&[]);
-        let mut child = command
-            .args([
+        let reference_dir = temp_dir("pipe_reference");
+        fs::write(reference_dir.join("q.fa"), &text).unwrap();
+        let reference = run_in(
+            &reference_dir,
+            &[
                 "blastx",
                 "-query",
-                "/dev/stdin",
+                "q.fa",
                 "-subject",
-                inputs().join("sprot.faa").to_str().unwrap(),
+                subject.to_str().unwrap(),
                 "-outfmt",
                 format,
                 "-out",
-                out.to_str().unwrap(),
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("run LOSAT");
-        let mut stdin = child.stdin.take().expect("stdin");
-        let text = text.clone();
-        let writer = std::thread::spawn(move || {
-            let _ = stdin.write_all(&text);
-        });
-        let output = child.wait_with_output().expect("wait");
-        writer.join().expect("writer thread");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{format}: {stderr}");
-        assert!(output.stdout.is_empty(), "{format}");
-        assert!(
-            stderr.contains(&format!(
-                "unsupported BLASTX query input for -outfmt {format}: use a regular file"
-            )),
-            "{format}: {stderr}"
+                "o.out",
+            ],
+            &[],
         );
-        assert_eq!(
-            fs::read(&out).unwrap(),
-            b"",
-            "{format}: the master is empty"
-        );
+        assert_ok(&reference, &format!("{format}: the regular file"));
+        let mut expected = names(&reference_dir);
+        expected.retain(|name| name != "q.fa");
+        assert!(expected.contains(&"o.out".to_string()), "{format}");
+        for query in ["-", "/dev/stdin"] {
+            let work = temp_dir("pipe");
+            let output = run_with_stdin(
+                &work,
+                &[
+                    "blastx",
+                    "-query",
+                    query,
+                    "-subject",
+                    subject.to_str().unwrap(),
+                    "-outfmt",
+                    format,
+                    "-out",
+                    "o.out",
+                ],
+                &text,
+            );
+            let label = format!("{format} {query}");
+            assert_ok(&output, &label);
+            assert_eq!(output.stdout, reference.stdout, "{label}");
+            assert_eq!(output.stderr, reference.stderr, "{label}");
+            assert_eq!(names(&work), expected, "{label}");
+            for name in &expected {
+                assert_eq!(
+                    fs::read(work.join(name)).unwrap(),
+                    fs::read(reference_dir.join(name)).unwrap(),
+                    "{label}: {name}"
+                );
+            }
+            fs::remove_dir_all(work).ok();
+        }
+        fs::remove_dir_all(reference_dir).ok();
     }
-    assert_eq!(names(&work), ["o13.out", "o14.out"]);
-    fs::remove_dir_all(work).ok();
 }
 
 /// An empty query file is `Query is Empty!` and an empty master; an empty pipe (TBLASTN, TBLASTX) a master with
-/// no entry (run against NCBI BLAST+ 2.17.0 for the OF5c part 2 report). BLASTX does not read a query from
-/// standard input at all (its own message for every format), so it has no pipe case.
+/// no entry (run against NCBI BLAST+ 2.17.0 for the OF5c part 2 report; BLASTX's too, probed 2026-12-01 for
+/// line RG-KB item 7e: its copy of a pipe keeps the pipe's rule, `IsIStreamEmpty` never calls it empty).
 #[test]
 fn an_empty_query_gives_an_empty_master_or_a_master_with_no_entry_in_the_other_programs() {
     let master14 = "<?xml version=\"1.0\"?>\n<BlastXML2\nxmlns=\"http://www.ncbi.nlm.nih.gov\"\nxmlns:xi=\"http://www.w3.org/2003/XInclude\"\nxmlns:xs=\"http://www.w3.org/2001/XMLSchema-instance\"\nxs:schemaLocation=\"http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd\">\n</BlastXML2>\n";
@@ -1122,22 +1144,13 @@ fn an_empty_query_gives_an_empty_master_or_a_master_with_no_entry_in_the_other_p
                     args.extend(["-num_threads", threads, "-outfmt", format, "-out", "o.out"]);
                     let output = run_with_stdin(&root, &args, b"");
                     let label = format!("{program} {format} {target:?}");
-                    if program == "blastx" {
-                        assert_eq!(output.status.code(), Some(1), "{label}");
-                        assert!(
-                            String::from_utf8_lossy(&output.stderr)
-                                .contains("unsupported BLASTX query input for -outfmt"),
-                            "{label}"
-                        );
-                    } else {
-                        assert_ok(&output, &label);
-                        assert_eq!(names(&root), ["o.out"], "{label}");
-                        assert_eq!(
-                            String::from_utf8_lossy(&fs::read(root.join("o.out")).unwrap()),
-                            expected,
-                            "{label}"
-                        );
-                    }
+                    assert_ok(&output, &label);
+                    assert_eq!(names(&root), ["o.out"], "{label}");
+                    assert_eq!(
+                        String::from_utf8_lossy(&fs::read(root.join("o.out")).unwrap()),
+                        expected,
+                        "{label}"
+                    );
                     fs::remove_dir_all(root).ok();
                 }
             }
@@ -1487,13 +1500,16 @@ fn blastx_hold_with_free_side_files_writes_them_all_and_the_check_leaves_nothing
     }
 }
 
-/// A write to a side file that fails after it was opened (the file is a link to `/dev/full`) ends as NCBI 2.17.0's
-/// in all five programs and in BLASTX with and without a hold (line RG item T6a, survey T6 D8; PD exception 7
+/// A write to a side file that fails after it was opened (the file is a link to `/dev/full`) posts NCBI 2.17.0's
+/// errors in all five programs and in BLASTX with and without a hold (line RG item T6a, survey T6 D8; PD exception 7
 /// withdrawn): a document that NCBI's file buffer writes before its end fails there, the buffer's write fault
 /// (`Error: (802.5) [<program>] CObjectOStream: error at byte <N>: stack is empty: write fault`), and the run stops
-/// with exit status 0, an empty master and no side file after the failed one; a document that the file's buffer holds
-/// to its end fails at its last flush, posts NCBI's chain of `cannot close output stream`, and the run goes on (exit
-/// status 0, the master written). Linux only: macOS and Windows have no `/dev/full`.
+/// with an empty master and no side file after the failed one; a document that the file's buffer holds to its end
+/// fails at its last flush, posts NCBI's chain of `cannot close output stream`, and the run goes on (the master
+/// written). NCBI's run ends with exit status 0 in both; LOSAT's ends as a failed write: exit status 6 and "BLAST
+/// failed to write output" once after NCBI's posts (`cli::NativeError::write_failure`; Owner decision RGCUT-1,
+/// 2026-12-04).
+/// Linux only: macOS and Windows have no `/dev/full`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_side_file_write_error_gives_one_answer_in_every_program() {
@@ -1615,11 +1631,23 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let output = run_in(&inputs(), &args, &[]);
             let what = format!("{label} {format}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            let full_stderr = String::from_utf8_lossy(&output.stderr);
             let program = args[0];
-            assert_eq!(output.status.code(), Some(0), "{what}: {stderr}");
+            assert_eq!(output.status.code(), Some(6), "{what}: {full_stderr}");
             assert!(output.stdout.is_empty(), "{what}");
-            let fault = format!("Error: (802.5) [{program}] CObjectOStream: error at byte ");
+            // NCBI's posts, then LOSAT's end of the failed write once.
+            let stderr = full_stderr
+                .strip_suffix("BLAST failed to write output\n")
+                .unwrap_or_else(|| panic!("{what}: {full_stderr}"));
+            assert!(
+                !stderr.contains("BLAST failed to write output"),
+                "{what}: {full_stderr}"
+            );
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            let fault = losat::wording::losat_text(&format!(
+                "Error: (802.5) [{program}] CObjectOStream: error at byte "
+            ))
+            .into_owned();
             let at = stderr
                 .find(&fault)
                 .unwrap_or_else(|| panic!("{what}: {stderr}"));

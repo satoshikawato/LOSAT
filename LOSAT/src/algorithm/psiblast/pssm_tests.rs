@@ -35,6 +35,7 @@ fn options(save_last: bool, save_each: bool, ascii: Option<&str>) -> PsiblastPss
         rounds: None,
         run_files: Default::default(),
         phi_pattern: None,
+        phi_pattern_bytes: None,
     }
 }
 
@@ -174,7 +175,7 @@ fn row_letters(row: &[PsiMsaCell]) -> Vec<Option<u8>> {
 fn the_msa_has_a_row_per_qualifying_subject_in_seq_align_order() {
     let query = [1, 2, 3, 4, 5, 6];
     let subjects: [&[u8]; 3] = [&[10, 11, 12, 13, 14, 15, 16], &[20, 21, 22], &[7, 8, 9, 10]];
-    let subject = |s_idx: u32| Ok(Some(subjects[s_idx as usize].to_vec()));
+    let subject = |s_idx: u32| Ok(Some(Cow::Owned(subjects[s_idx as usize].to_vec())));
     let gapped = [
         GapEditOp::Sub(2),
         GapEditOp::Ins(1),
@@ -229,7 +230,8 @@ fn an_unread_seq_align_makes_its_row_the_query() {
             1 => Some(vec![20, 21]),
             2 => None,
             _ => Some(vec![30, 31, 32, 33, 34, 35, 36]),
-        })
+        }
+        .map(Cow::Owned))
     };
     let key = |s_idx: u32| SetKey::Index(if s_idx == 1 { 0 } else { s_idx });
     // Two query letters over three subject letters: the range is 0..3.
@@ -268,7 +270,7 @@ fn an_unread_seq_align_makes_its_row_the_query() {
 #[test]
 fn an_alignment_past_the_last_row_is_refused() {
     let query = [1, 2, 3];
-    let subject = |_: u32| Ok(Some(vec![4, 5, 6]));
+    let subject = |_: u32| Ok(Some(Cow::Owned(vec![4, 5, 6])));
     // Subject 1 is not counted but comes first: subject 0's HSP takes index 2 of 2 rows.
     let alignments = [
         alignment(1, 1.0, 0, 0, 3, None),
@@ -335,7 +337,7 @@ fn following_seq_aligns_whose_ids_match_share_a_row() {
         &[9, 10, 11, 12],
         &[13, 14, 15, 16],
     ];
-    let subject = |s_idx: u32| Ok(Some(subjects[s_idx as usize].to_vec()));
+    let subject = |s_idx: u32| Ok(Some(Cow::Owned(subjects[s_idx as usize].to_vec())));
     // Copies of one record (subjects 0 and 1): one handle, one row; the copy fills only the
     // cells that the first left unaligned.
     let key = key_of(&[
@@ -442,7 +444,7 @@ fn following_seq_aligns_whose_ids_match_share_a_row() {
 #[test]
 fn an_e_value_from_10_on_counts_as_10() {
     let query = [1, 2];
-    let subject = |_: u32| Ok(Some(vec![3, 4]));
+    let subject = |_: u32| Ok(Some(Cow::Owned(vec![3, 4])));
     for (e_value, threshold, rows) in [
         (9.0, 10.0, 2),
         (9.0, 9.0, 1),
@@ -482,7 +484,9 @@ fn fixed_formats_as_the_c_library() {
         (f64::INFINITY, 4, "inf"),
         (f64::NEG_INFINITY, 4, "-inf"),
     ] {
-        assert_eq!(fixed(value, precision), text, "{value}");
+        let mut out = super::super::pssm_save::InsertedText::default();
+        out.fixed(value, precision);
+        assert_eq!(out.bytes, text.as_bytes(), "{value}");
     }
 }
 
@@ -503,26 +507,33 @@ fn a_block_of_a_lambda_below_zero_or_not_a_number_is_left_out_of_the_footer() {
     let all = PssmAncillary {
         ungapped: BLOSUM62_11_1,
         gapped: BLOSUM62_11_1,
-        psi_ungapped: BLOSUM62_11_1,
-        psi_gapped: BLOSUM62_11_1,
+        psi_ungapped: Some(BLOSUM62_11_1),
+        psi_gapped: Some(BLOSUM62_11_1),
     };
     assert_eq!(labels(all).len(), 4);
+    // After PHI-BLAST's round 1 (item PS8b): no PSI blocks.
+    let phi = PssmAncillary {
+        psi_ungapped: None,
+        psi_gapped: None,
+        ..all
+    };
+    assert_eq!(labels(phi), ["Standard Ungapped", "Standard Gapped"]);
     for lambda in [f64::NEG_INFINITY, f64::NAN, -1.0] {
         let gapped_out = PssmAncillary {
             gapped: block(lambda),
-            psi_gapped: block(lambda),
+            psi_gapped: Some(block(lambda)),
             ..all
         };
         assert_eq!(labels(gapped_out), ["Standard Ungapped", "PSI Ungapped"]);
         let ungapped_out = PssmAncillary {
             ungapped: block(lambda),
-            psi_ungapped: block(lambda),
+            psi_ungapped: Some(block(lambda)),
             ..all
         };
         assert_eq!(labels(ungapped_out), ["Standard Gapped", "PSI Gapped"]);
     }
     let infinite = PssmAncillary {
-        psi_gapped: block(f64::INFINITY),
+        psi_gapped: Some(block(f64::INFINITY)),
         ..all
     };
     assert_eq!(labels(infinite).len(), 4);
@@ -556,7 +567,7 @@ fn the_ascii_pssm_has_ncbis_columns() {
         },
     };
     let query = [ncbistdaa::A, ncbistdaa::X];
-    let text = String::from_utf8(print_ascii_pssm(&pssm, &query, ANCILLARY)).unwrap();
+    let text = String::from_utf8(print_ascii_pssm(&pssm, &query, ANCILLARY).bytes).unwrap();
     let mut expected = String::from("\nLast position-specific scoring matrix computed, weighted observed percentages rounded down, information per position, and relative weight of gapless real matches to pseudocounts\n         ");
     for letter in "ARNDCQEGHILKMFPSTWYV".chars() {
         expected.push_str(&format!("{letter:>4}"));
@@ -611,12 +622,12 @@ const ANCILLARY: PssmAncillary = PssmAncillary {
         h: 0.4,
     },
     gapped: BLOSUM62_11_1,
-    psi_ungapped: KarlinBlk {
+    psi_ungapped: Some(KarlinBlk {
         lambda: 0.31998,
         k: 0.13697,
         h: 0.4,
-    },
-    psi_gapped: BLOSUM62_11_1,
+    }),
+    psi_gapped: Some(BLOSUM62_11_1),
 };
 
 const SCORING: PssmScoring<'static> = PssmScoring {
@@ -632,7 +643,7 @@ fn run_query_pssm(
     inclusion_ethresh: f64,
     letters: &[u8],
     alignments: &[PssmAlignment<'_>],
-    subject: &dyn Fn(u32) -> Result<Option<Vec<u8>>>,
+    subject: &dyn Fn(u32) -> Result<Option<Cow<'static, [u8]>>>,
 ) -> Result<QueryPssm> {
     let id = crate::seqid::ParsedSeqId::Local(crate::report::serial::pssm::ObjectId::Str(
         b"Query_1".to_vec(),
@@ -654,7 +665,7 @@ fn run_query_pssm_of(
     letters: &[u8],
     id: &crate::seqid::ParsedSeqId,
     alignments: &[PssmAlignment<'_>],
-    subject: &dyn Fn(u32) -> Result<Option<Vec<u8>>>,
+    subject: &dyn Fn(u32) -> Result<Option<Cow<'static, [u8]>>>,
 ) -> Result<QueryPssm> {
     query_pssm(
         request,
@@ -699,7 +710,7 @@ fn a_pssm_query_read_with_parse_deflines_has_its_seq_align_id() {
         ))
     );
     let letters = std::str::from_utf8(TK_1_40).unwrap();
-    let subject = |_: u32| Ok(Some(ncbistdaa_letters(TK_1_40)));
+    let subject = |_: u32| Ok(Some(Cow::Owned(ncbistdaa_letters(TK_1_40))));
     let alignments = [alignment(0, 1e-20, 0, 0, 40, None)];
     let request = PssmRequest {
         asn_path: Some(std::path::PathBuf::from("p.asn")),
@@ -757,7 +768,7 @@ fn an_o_in_the_query_prints_as_x() {
     for (position, letter) in [(4, b'A'), (14, b'I'), (24, b'S')] {
         subject_letters[position] = letter;
     }
-    let subject = |_: u32| Ok(Some(ncbistdaa_letters(&subject_letters)));
+    let subject = |_: u32| Ok(Some(Cow::Owned(ncbistdaa_letters(&subject_letters))));
     let alignments = [alignment(0, 1e-20, 0, 0, 40, None)];
     let query = crate::algorithm::blastp::encoding::encode_protein_sequence(&record);
     let query = &query.aa_seq[1..=query.aa_len];
@@ -780,10 +791,14 @@ fn an_o_in_the_query_prints_as_x() {
         run_query_pssm(&pssm_request(0), 0.002, &record, &alignments, &subject)
             .unwrap()
             .ascii
-            .unwrap(),
+            .unwrap()
+            .bytes,
     )
     .unwrap();
-    assert_eq!(text.as_bytes(), print_ascii_pssm(&pssm, query, ANCILLARY));
+    assert_eq!(
+        text.as_bytes(),
+        print_ascii_pssm(&pssm, query, ANCILLARY).bytes
+    );
     let line = text
         .lines()
         .find(|line| line.starts_with("   30 "))
@@ -806,7 +821,7 @@ fn an_o_in_the_query_prints_as_x() {
 // first, then the inclusion threshold.
 #[test]
 fn the_pssm_engine_checks_the_pseudocount_then_the_inclusion_threshold() {
-    let subject = |_: u32| Ok(Some(ncbistdaa_letters(TK_1_40)));
+    let subject = |_: u32| Ok(Some(Cow::Owned(ncbistdaa_letters(TK_1_40))));
     let alignments = [alignment(0, 1e-20, 0, 0, 40, None)];
     let run = |pseudocount: i32, inclusion_ethresh: f64| {
         run_query_pssm(
@@ -862,16 +877,44 @@ fn asn_request(path: &std::path::Path, save_each: bool) -> PssmRequest {
 }
 
 /// The PSSM files of `request` for the queries' PSSMs `asn` and `ascii` (one entry per query),
-/// written after the "reports".
+/// saved after the "reports", then the call's end (`PssmFiles::end`, as the search's end after
+/// its posts: a failed ASCII save ends the call with the write failure). The last ASCII stream
+/// writes when the request is dropped.
 fn write_files(request: &PssmRequest, asn: &[&[u8]], ascii: &[&[u8]]) -> Result<()> {
-    let mut files = PssmFiles::new(request);
+    let mut files = PssmFiles::new(request, "psiblast");
     for query in 0..asn.len().max(ascii.len()) {
         files.add(
-            asn.get(query).copied(),
-            ascii.get(query).map(|pssm| pssm.to_vec()),
-        )?;
+            query,
+            asn.get(query).map(|pssm| pssm.to_vec()),
+            None,
+            ascii
+                .get(query)
+                .map(|pssm| super::super::pssm_save::InsertedText::whole(pssm.to_vec())),
+        );
     }
-    files.commit()
+    save_all(&mut files)?;
+    files.end()
+}
+
+/// Writes the posts of `files` (`PssmFiles::take_read_warnings`), which make its saves. A failed
+/// save comes as the posts' write error, which carries the save's (`diag_log::SaveEnd`: read by
+/// `caught_text`, as the run's end reads it).
+fn save_all(files: &mut PssmFiles) -> Result<()> {
+    for (_, posts) in files.take_read_warnings() {
+        posts.write(&mut Vec::new(), None)?;
+    }
+    Ok(())
+}
+
+/// The end of a run by `error` as the command line's end and the library's message read it
+/// (`NativeError::caught`, also through a failed save among the posts): its exit status and the
+/// text that leaves LOSAT (`NativeError::text`, NCBI's texts in LOSAT's words).
+fn caught_text(error: &anyhow::Error) -> (i32, String) {
+    let native = crate::cli::NativeError::caught(error).unwrap_or_else(|| panic!("{error}"));
+    (
+        native.exit,
+        String::from_utf8_lossy(&native.text()).into_owned(),
+    )
 }
 
 /// The names in `dir`, sorted.
@@ -902,9 +945,14 @@ fn each_pssm_replaces_the_file_or_gets_a_numbered_one() {
     assert_eq!(std::fs::read(dir.join("a.txt.1")).unwrap(), b"first\n");
     assert_eq!(std::fs::read(dir.join("a.txt.2")).unwrap(), b"second\n");
     assert_eq!(std::fs::read(&file).unwrap(), b"second\n");
-    // An ASCII file that cannot be opened is not reported.
+    // An ASCII file that cannot be opened ends the call with the write failure (exit 6; Owner
+    // decision RGCUT-1, 2026-12-04), and no file is made.
     let missing = dir.join("nodir").join("a.txt");
-    write_files(&request(&missing, false), &[], &pssms).unwrap();
+    let error = write_files(&request(&missing, false), &[], &pssms).unwrap_err();
+    assert_eq!(
+        native(&error),
+        (6, "BLAST failed to write output\n".to_string())
+    );
     assert!(!missing.exists());
     // The same name for both files: each query's ASN.1 file, then its ASCII one.
     let both = PssmRequest {
@@ -912,56 +960,9 @@ fn each_pssm_replaces_the_file_or_gets_a_numbered_one() {
         ..request(&file, false)
     };
     write_files(&both, &[b"asn 1\n", b"asn 2\n"], &pssms).unwrap();
+    // The last ASCII save's buffer is written at the run's end (its argument object's deletion).
+    drop(both);
     assert_eq!(std::fs::read(&file).unwrap(), b"second\n");
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321 (cited at
-// `run_resolved_in_pool`'s end): a run that fails before `SavePssmToFile` leaves every PSSM file
-// as it was (NCBI 2.17.0, `-out /dev/full`: the earlier file stays, none is made).
-#[test]
-fn staged_asn_files_change_no_target_before_the_commit() {
-    let dir = scratch("staged");
-    let file = dir.join("p.asn");
-    // Dropped (a run that fails before its reports): no file is made, none is left.
-    let mut files = PssmFiles::new(&asn_request(&file, false));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    // The second PSSM's staging file replaces the first one's.
-    assert_eq!(names(&dir).len(), 1);
-    assert!(!file.exists());
-    drop(files);
-    assert!(names(&dir).is_empty());
-    // An existing file stays until the commit, which replaces it.
-    std::fs::write(&file, b"previous file\n").unwrap();
-    let mut files = PssmFiles::new(&asn_request(&file, false));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    drop(files);
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    assert_eq!(names(&dir), ["p.asn"]);
-    let mut files = PssmFiles::new(&asn_request(&file, false));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    files.commit().unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"pssm 2\n");
-    assert_eq!(names(&dir), ["p.asn"]);
-    // Numbered files: each staged, F.1 truncated in place by the commit, F.2 made.
-    std::fs::write(dir.join("p.asn.1"), b"previous file\n").unwrap();
-    let mut files = PssmFiles::new(&asn_request(&file, true));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    assert_eq!(names(&dir).len(), 4);
-    assert_eq!(
-        std::fs::read(dir.join("p.asn.1")).unwrap(),
-        b"previous file\n"
-    );
-    assert!(!dir.join("p.asn.2").exists());
-    files.commit().unwrap();
-    assert_eq!(names(&dir), ["p.asn", "p.asn.1", "p.asn.2"]);
-    assert_eq!(std::fs::read(dir.join("p.asn.1")).unwrap(), b"pssm 1\n");
-    assert_eq!(std::fs::read(dir.join("p.asn.2")).unwrap(), b"pssm 2\n");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1304-1318 (cited at
@@ -998,7 +999,7 @@ fn the_runs_numbers_go_on_over_the_calls_that_share_them() {
         );
         assert_eq!(first.versions.next(), [4, 1]);
         let checked = |request: &PssmRequest, queries| {
-            check_pssm_files(request, queries, None, "psiblast").map_err(|error| error.to_string())
+            check_pssm_files(request, queries, "psiblast").map_err(|error| error.to_string())
         };
         assert_eq!(checked(&first, 1), Err(refusal.clone()));
         let fresh = asn_request(&file, true);
@@ -1034,60 +1035,10 @@ fn the_commit_makes_or_truncates_the_file_as_ncbi() {
     assert_eq!(std::fs::read(dir.join("p.asn.1")).unwrap(), b"pssm\n");
 }
 
-// NCBI 2.17.0 `err.baddir.p`: an -out_pssm file that cannot be opened stops the run after that
-// query's report (`PssmFiles::add`); `-out_pssm /dev/full`: one that cannot be written (the review
-// probe of PS3).
-#[test]
-fn an_asn_file_that_cannot_be_written_is_refused_when_staged() {
-    let dir = scratch("refused");
-    let refused = |path: &std::path::Path, save_each: bool| -> String {
-        let mut files = PssmFiles::new(&asn_request(path, save_each));
-        files.add(Some(b"pssm\n"), None).unwrap_err().to_string()
-    };
-    let cannot = "a -out_pssm file that cannot be written (";
-    assert!(refused(&dir.join("nodir").join("p.asn"), false).starts_with(cannot));
-    std::fs::create_dir(dir.join("d")).unwrap();
-    assert!(refused(&dir.join("d"), false).starts_with(cannot));
-    assert_eq!(names(&dir), ["d"]);
-    // Earlier queries' files are written by the commit after a refused one.
-    let file = dir.join("p.asn");
-    let mut files = PssmFiles::new(&asn_request(&file, true));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    std::fs::create_dir(dir.join("p.asn.2")).unwrap();
-    assert!(files
-        .add(Some(b"pssm 2\n"), None)
-        .unwrap_err()
-        .to_string()
-        .starts_with(cannot));
-    files.commit().unwrap();
-    assert_eq!(std::fs::read(dir.join("p.asn.1")).unwrap(), b"pssm 1\n");
-    assert_eq!(names(&dir), ["d", "p.asn.1", "p.asn.2"]);
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(dir.join("missing"), dir.join("link")).unwrap();
-        assert_eq!(
-            refused(&dir.join("link"), false),
-            format!(
-                "an -out_pssm file that is a symbolic link to a missing file ({}) is not supported by LOSAT's PSIBLAST",
-                dir.join("link").display()
-            )
-        );
-    }
-    #[cfg(target_os = "linux")]
-    {
-        assert!(refused(std::path::Path::new("/dev/full"), false)
-            .starts_with("a -out_pssm file that cannot be written (/dev/full: "));
-        write_files(
-            &asn_request(std::path::Path::new("/dev/null"), false),
-            &[b"pssm\n"],
-            &[],
-        )
-        .unwrap();
-    }
-}
-
 // A file that cannot be opened for writing: version 0 removes it when its directory allows
-// (`CDirEntry::RemoveEntry`), a numbered file is opened in place and fails.
+// (`CDirEntry::RemoveEntry`), a numbered file is opened in place and fails: NCBI's post of the
+// object stream's first write, then `BLAST failed to write output`, exit status 6 (Owner
+// decision 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A); the file is left as it was.
 #[cfg(unix)]
 #[test]
 fn a_read_only_file_is_replaced_only_with_version_0() {
@@ -1100,13 +1051,16 @@ fn a_read_only_file_is_replaced_only_with_version_0() {
     }
     // Root opens any file for writing.
     if std::fs::OpenOptions::new().write(true).open(&file).is_err() {
-        let mut files = PssmFiles::new(&asn_request(&file, true));
-        assert!(files
-            .add(Some(b"pssm\n"), None)
-            .unwrap_err()
-            .to_string()
-            .starts_with("a -out_pssm file that cannot be written ("));
-        drop(files);
+        let error = write_files(&asn_request(&file, true), &[b"pssm\n"], &[]).unwrap_err();
+        // NCBI's post in LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+        assert_eq!(
+            caught_text(&error),
+            (
+                6,
+                "Error: (802.5) [psiblast] Output stream: error at byte 5: stack is empty: write fault\nBLAST failed to write output\n"
+                    .to_string()
+            )
+        );
         assert_eq!(
             std::fs::read(dir.join("p.asn.1")).unwrap(),
             b"previous file\n"
@@ -1115,146 +1069,6 @@ fn a_read_only_file_is_replaced_only_with_version_0() {
     write_files(&asn_request(&file, false), &[b"pssm\n"], &[]).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"pssm\n");
     assert_eq!(names(&dir), ["p.asn", "p.asn.1"]);
-}
-
-// The re-review of PS3 (RS1): the staging file's name is short, so a target name that NCBI can
-// make (up to NAME_MAX, 255 bytes here) is staged; a longer one fails as NCBI's open does
-// (`ENAMETOOLONG` from the target's `stat`).
-#[cfg(unix)]
-#[test]
-fn a_long_target_name_is_staged_and_a_too_long_one_refused() {
-    let dir = scratch("longname");
-    let long = dir.join("L".repeat(245));
-    write_files(&asn_request(&long, false), &[b"pssm\n"], &[]).unwrap();
-    assert_eq!(std::fs::read(&long).unwrap(), b"pssm\n");
-    let mut files = PssmFiles::new(&asn_request(&dir.join("L".repeat(300)), false));
-    assert!(files
-        .add(Some(b"pssm\n"), None)
-        .unwrap_err()
-        .to_string()
-        .starts_with("a -out_pssm file that cannot be written ("));
-    drop(files);
-    assert_eq!(names(&dir), ["L".repeat(245)]);
-}
-
-// The re-review of PS3 (RS2): an existing file that opens for writing in a directory that takes no
-// new file is written in place after the reports, as NCBI's version 0 (which cannot remove its
-// name) and numbered files are (NCBI 2.17.0 `rodir`); nothing changes before the commit.
-#[cfg(unix)]
-#[test]
-fn an_existing_file_in_a_directory_that_takes_no_file_is_written_in_place() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let dir = scratch("rodir");
-    let ro = dir.join("ro");
-    std::fs::create_dir(&ro).unwrap();
-    for name in ["p.asn", "p.asn.1"] {
-        std::fs::write(ro.join(name), b"previous file\n").unwrap();
-    }
-    let inode = |name: &str| std::fs::metadata(ro.join(name)).unwrap().ino();
-    let (before, before_1) = (inode("p.asn"), inode("p.asn.1"));
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
-    // Root makes files in any directory: then the files are staged as elsewhere.
-    let in_place = std::fs::File::create(ro.join("probe")).is_err();
-    let file = ro.join("p.asn");
-    let mut files = PssmFiles::new(&asn_request(&file, false));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    drop(files);
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    write_files(&asn_request(&file, false), &[b"pssm 1\n", b"pssm 2\n"], &[]).unwrap();
-    write_files(&asn_request(&file, true), &[b"pssm 1\n"], &[]).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"pssm 2\n");
-    assert_eq!(std::fs::read(ro.join("p.asn.1")).unwrap(), b"pssm 1\n");
-    assert_eq!(inode("p.asn.1"), before_1);
-    if in_place {
-        assert_eq!(inode("p.asn"), before);
-    }
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let _ = std::fs::remove_file(ro.join("probe"));
-    assert_eq!(names(&ro), ["p.asn", "p.asn.1"]);
-}
-
-// The re-review of PS3 (RN1): `/dev/null` keeps no PSSM bytes; another device keeps them for the
-// commit. RN2: `EPERM` from the test open (an immutable or append-only file) is not removable.
-#[cfg(target_os = "linux")]
-#[test]
-fn dev_null_keeps_no_bytes_and_eperm_is_immutable() {
-    let mut files = PssmFiles::new(&asn_request(std::path::Path::new("/dev/null"), false));
-    files.add(Some(b"pssm\n"), None).unwrap();
-    assert!(matches!(files.pending[0].asn, Some((_, Staged::Null))));
-    files.commit().unwrap();
-    let mut files = PssmFiles::new(&asn_request(std::path::Path::new("/dev/zero"), false));
-    files.add(Some(b"pssm\n"), None).unwrap();
-    assert!(matches!(files.pending[0].asn, Some((_, Staged::Device(_)))));
-    // Linux's EPERM and EACCES.
-    assert!(immutable(&std::io::Error::from_raw_os_error(1)));
-    assert!(!immutable(&std::io::Error::from_raw_os_error(13)));
-}
-
-// The review of PS3 (B2): NCBI writes a PSSM file that is also a report stream among the reports'
-// bytes, in an order of their buffers; refused before the search.
-#[test]
-fn a_pssm_file_that_is_a_report_stream_is_refused() {
-    let dir = scratch("alias");
-    let out = dir.join("out.txt");
-    std::fs::write(&out, b"").unwrap();
-    let check = |request: &PssmRequest, queries: usize| {
-        check_pssm_files(request, queries, Some(&out), "psiblast")
-            .map_err(|error| error.to_string())
-    };
-    assert_eq!(
-        check(&asn_request(&out, false), 1),
-        Err(format!(
-            "an -out_pssm file that is also the -out file ({}) is not supported by LOSAT's PSIBLAST",
-            out.display()
-        ))
-    );
-    assert!(check(&request(&out, false), 1)
-        .unwrap_err()
-        .starts_with("an -out_ascii_pssm file that is also the -out file"));
-    // With -save_each_pssm, every numbered name up to the number of queries.
-    let base = dir.join("p.asn");
-    std::fs::write(dir.join("p.asn.2"), b"").unwrap();
-    assert!(check(&asn_request(&base, true), 2).is_ok());
-    assert!(check(&asn_request(&base, false), 2).is_ok());
-    let numbered = check_pssm_files(
-        &asn_request(&base, true),
-        2,
-        Some(&dir.join("p.asn.2")),
-        "psiblast",
-    );
-    assert!(numbered
-        .unwrap_err()
-        .to_string()
-        .starts_with("an -out_pssm file that is also the -out file"));
-    assert!(check_pssm_files(
-        &asn_request(&base, true),
-        1,
-        Some(&dir.join("p.asn.2")),
-        "psiblast"
-    )
-    .is_ok());
-    // `/dev/null` shows no order: it is no report stream (`report_stream_of`).
-    assert!(check(&asn_request(std::path::Path::new("/dev/null"), false), 1).is_ok());
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let null = std::fs::metadata("/dev/null").unwrap().rdev();
-        let is_null = |name: &str| std::fs::metadata(name).is_ok_and(|file| file.rdev() == null);
-        if !is_null("/dev/stdout") {
-            let stdout = check(&asn_request(std::path::Path::new("/dev/stdout"), false), 1);
-            assert!(stdout
-                .unwrap_err()
-                .starts_with("an -out_pssm file that is also the standard output (/dev/stdout)"));
-        }
-        if !is_null("/dev/stderr") {
-            let stderr = check(&request(std::path::Path::new("/dev/stderr"), false), 1);
-            assert!(stderr
-                .unwrap_err()
-                .starts_with("an -out_ascii_pssm file that is also the standard "));
-        }
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:302-321 and 440-450
@@ -1287,7 +1101,7 @@ fn a_reads_taxonomy_texts_come_before_its_warnings_and_after_those_before_it() {
 #[test]
 fn a_querys_read_messages_keep_the_order_of_the_queries() {
     let dir = scratch("read-messages");
-    let mut files = PssmFiles::new(&request(&dir.join("p.txt"), false));
+    let mut files = PssmFiles::new(&request(&dir.join("p.txt"), false), "psiblast");
     let mut warning = PssmReadMessages::default();
     warning.push(0, b"warn q1\n".to_vec());
     files.add_read_warnings(1, warning);
@@ -1374,6 +1188,210 @@ fn a_pssm_title_outside_the_visible_range_is_written_with_ncbis_posts() {
     .into_bytes();
     want.extend_from_slice(b"t\xe9tle\n");
     assert_eq!(file_posts("psiblast", &replaced).text(), want);
+}
+
+/// A `-out_pssm` name that LOSAT Web cannot open ends the run as the command line's does
+/// (`report::ostream::write_object_file`): NCBI's post of the object stream's first write of its
+/// buffer (`error at byte N`; the command line's open error has no word of its own), then `BLAST
+/// failed to write output`, exit status 6 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A, and
+/// 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), in the save of a search's PSSM after its
+/// report and in the rounds' files alike. `/dev/full` opens and fails at `Close`, as on the command
+/// line: NCBI's chain of posts on the run's diagnostics, the run goes on, and its end after its
+/// reports is the write failure (`PssmFiles::end`, `RoundFiles::end`). A deltablast run's posts
+/// name deltablast.
+#[test]
+fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure() {
+    use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::report::archive::RunDiagnostics;
+    use crate::report::run_files::{FileReceiver, RunFiles};
+    use std::sync::Arc;
+
+    struct Nothing(Vec<Vec<u8>>);
+
+    impl FileReceiver for Nothing {
+        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn registered_files(&self) -> &[Vec<u8>] {
+            &self.0
+        }
+    }
+
+    let run_files = RunFiles::receiver(Arc::new(Nothing(vec![b"in.fa".to_vec()])));
+    let request = |name: &str| PssmRequest {
+        asn_path: Some(std::path::PathBuf::from(name)),
+        ascii_path: None,
+        save_each: false,
+        pseudocount: 0,
+        versions: Default::default(),
+        run_files: run_files.clone(),
+    };
+    // The text of three bytes is one write of the object stream's buffer. NCBI's posts leave
+    // LOSAT in LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+    let fault = |program: &str| {
+        format!(
+            "Error: (802.5) [{program}] Output stream: error at byte 3: stack is empty: write fault\nBLAST failed to write output\n"
+        )
+    };
+    let chain = crate::report::ostream::close_failure_posts("psiblast", 3).concat();
+    let write_failure = |error: anyhow::Error, want: &str, name: &str| {
+        assert_eq!(caught_text(&error), (6, want.to_string()), "{name}");
+    };
+    let asn = || {
+        Some(crate::algorithm::psiblast::pssm_save::AsnText::of(
+            b"asn", None,
+        ))
+    };
+    for name in [
+        "sub/x.asn",
+        "nodir/deeper/x.asn",
+        "<b>bold</b>.asn",
+        "in.fa/x.asn",
+        "sub/",
+        "..",
+        "/root/../x.asn",
+        "/dev/full",
+        // Line WQA D34 review r1: L1, L2, L3.
+        "/home/x.asn",
+        "/root/x/",
+        "/dev/fd/3",
+        "/proc/x.asn",
+    ] {
+        let mut files = PssmFiles::new(&request(name), "psiblast");
+        files.add(0, Some(b"asn".to_vec()), None, None);
+        let mut rounds = RoundFiles::new(&request(name), "psiblast");
+        if name == "/dev/full" {
+            let mut diagnostics = Vec::new();
+            for (_, posts) in files.take_read_warnings() {
+                posts.write(&mut diagnostics, None).unwrap();
+            }
+            assert_eq!(diagnostics, chain, "{name}");
+            write_failure(
+                files.end().unwrap_err(),
+                "BLAST failed to write output\n",
+                name,
+            );
+            let mut diagnostics = Vec::new();
+            rounds
+                .write(
+                    asn(),
+                    None,
+                    &mut RunDiagnostics::new(&mut diagnostics, None),
+                )
+                .unwrap();
+            assert_eq!(diagnostics, chain, "{name}");
+            write_failure(
+                rounds.end().unwrap_err(),
+                "BLAST failed to write output\n",
+                name,
+            );
+            continue;
+        }
+        write_failure(save_all(&mut files).unwrap_err(), &fault("psiblast"), name);
+        let mut diagnostics = Vec::new();
+        let error = rounds
+            .write(
+                asn(),
+                None,
+                &mut RunDiagnostics::new(&mut diagnostics, None),
+            )
+            .unwrap_err();
+        write_failure(error, &fault("psiblast"), name);
+        assert!(diagnostics.is_empty(), "{name}");
+    }
+    let mut rounds = RoundFiles::new(&request("sub/x.asn"), "deltablast");
+    let error = rounds
+        .write(asn(), None, &mut RunDiagnostics::new(&mut Vec::new(), None))
+        .unwrap_err();
+    write_failure(error, &fault("deltablast"), "deltablast");
+}
+
+/// An `-out_ascii_pssm` name that LOSAT Web cannot write (`/dev/full`, or one that the command
+/// line cannot open) gets nothing and the run goes on, as with NCBI's unchecked `ofstream`; the
+/// run then ends with LOSAT's write failure (`pssm_save::AsciiStream::failure`, exit status 6;
+/// Owner decision RGCUT-1, 2026-12-04), from the file of one round (`PssmFiles::end`) and from the
+/// rounds' files (`RoundFiles::end`). The null device takes the bytes.
+#[test]
+fn a_receivers_ascii_pssm_file_that_fails_ends_with_the_write_failure() {
+    use crate::algorithm::psiblast::pssm_save::InsertedText;
+    use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::report::run_files::{FileReceiver, RunFiles};
+    use std::sync::Arc;
+
+    struct Nothing;
+
+    impl FileReceiver for Nothing {
+        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn registered_files(&self) -> &[Vec<u8>] {
+            &[]
+        }
+    }
+
+    let run_files = RunFiles::receiver(Arc::new(Nothing));
+    let request = |name: &str| PssmRequest {
+        asn_path: None,
+        ascii_path: Some(std::path::PathBuf::from(name)),
+        save_each: false,
+        pseudocount: 0,
+        versions: Default::default(),
+        run_files: run_files.clone(),
+    };
+    let write_failure = |result: Result<()>, name: &str| {
+        let error = result.unwrap_err();
+        let native = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .unwrap_or_else(|| panic!("{name}: {error}"));
+        assert_eq!(native.exit, 6, "{name}");
+        assert_eq!(&*native.text(), b"BLAST failed to write output\n", "{name}");
+    };
+    for (name, fails) in [
+        ("/dev/full", true),
+        ("sub/x.txt", true),
+        ("/dev/null", false),
+        ("x.txt", false),
+    ] {
+        check_pssm_files(&request(name), 2, "PSIBLAST").unwrap();
+        let mut files = PssmFiles::new(&request(name), "psiblast");
+        files.add(
+            0,
+            None,
+            None,
+            Some(InsertedText::whole(b"ascii-1".to_vec())),
+        );
+        files.add(
+            1,
+            None,
+            None,
+            Some(InsertedText::whole(b"ascii-2".to_vec())),
+        );
+        save_all(&mut files).unwrap();
+        let mut rounds = RoundFiles::new(&request(name), "psiblast");
+        rounds
+            .write(
+                None,
+                Some(&InsertedText::whole(b"r1".to_vec())),
+                &mut crate::report::archive::RunDiagnostics::new(&mut Vec::new(), None),
+            )
+            .unwrap();
+        rounds
+            .write(
+                None,
+                Some(&InsertedText::whole(b"r2".to_vec())),
+                &mut crate::report::archive::RunDiagnostics::new(&mut Vec::new(), None),
+            )
+            .unwrap();
+        if fails {
+            write_failure(files.end(), name);
+            write_failure(rounds.end(), name);
+        } else {
+            files.end().unwrap();
+            rounds.end().unwrap();
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:598-602
@@ -1471,20 +1489,25 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         versions: Default::default(),
         run_files: run_files.clone(),
     };
-    check_pssm_files(&req, 2, None, "PSIBLAST").unwrap();
-    let mut files = PssmFiles::new(&req);
-    files
-        .add(Some(b"asn-1"), Some(b"ascii-1".to_vec()))
-        .unwrap();
-    files
-        .add(Some(b"asn-2"), Some(b"ascii-2".to_vec()))
-        .unwrap();
-    files.commit().unwrap();
+    check_pssm_files(&req, 2, "PSIBLAST").unwrap();
+    let mut files = PssmFiles::new(&req, "psiblast");
+    for (query, n) in [(0, "1"), (1, "2")] {
+        files.add(
+            query,
+            Some(format!("asn-{n}").into_bytes()),
+            None,
+            Some(super::super::pssm_save::InsertedText::whole(
+                format!("ascii-{n}").into_bytes(),
+            )),
+        );
+    }
+    save_all(&mut files).unwrap();
+    // Each query's ASN.1 file, then its ASCII one: out.pssm is closed first.
     assert_eq!(
         drain(&run_files),
         vec![
-            ("out.ascii".to_string(), b"ascii-2".to_vec()),
             ("out.pssm".to_string(), b"asn-2".to_vec()),
+            ("out.ascii".to_string(), b"ascii-2".to_vec()),
         ]
     );
 
@@ -1498,9 +1521,19 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         versions: Default::default(),
         run_files: run_files.clone(),
     };
-    let mut round_files = RoundFiles::new(&each_req, None, "PSIBLAST");
-    round_files.write(Some(b"r1-asn"), Some(b"r1-asc")).unwrap();
-    round_files.write(Some(b"r2-asn"), Some(b"r2-asc")).unwrap();
+    let mut round_files = RoundFiles::new(&each_req, "PSIBLAST");
+    for (asn, ascii) in [(b"r1-asn", b"r1-asc"), (b"r2-asn", b"r2-asc")] {
+        let ascii = crate::algorithm::psiblast::pssm_save::InsertedText::whole(ascii.to_vec());
+        round_files
+            .write(
+                Some(crate::algorithm::psiblast::pssm_save::AsnText::of(
+                    asn, None,
+                )),
+                Some(&ascii),
+                &mut crate::report::archive::RunDiagnostics::new(&mut Vec::new(), None),
+            )
+            .unwrap();
+    }
     assert_eq!(
         drain(&run_files),
         vec![
@@ -1522,10 +1555,10 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         versions: Default::default(),
         run_files: run_files.clone(),
     };
-    check_pssm_files(&linked, 1, None, "PSIBLAST").unwrap();
-    let mut files = PssmFiles::new(&linked);
-    files.add(Some(b"asn-linked"), None).unwrap();
-    files.commit().unwrap();
+    check_pssm_files(&linked, 1, "PSIBLAST").unwrap();
+    let mut files = PssmFiles::new(&linked, "psiblast");
+    files.add(0, Some(b"asn-linked".to_vec()), None, None);
+    save_all(&mut files).unwrap();
     assert_eq!(
         drain(&run_files),
         vec![("/tmp/linked.pssm".to_string(), b"asn-linked".to_vec())]
@@ -1545,7 +1578,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         versions: Default::default(),
         run_files,
     };
-    assert!(check_pssm_files(&collision, 1, None, "PSIBLAST").is_err());
+    assert!(check_pssm_files(&collision, 1, "PSIBLAST").is_err());
 
     // Host name normalization helper matches RunFiles::log_host_name semantics.
     assert_eq!(
@@ -1564,7 +1597,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
 #[test]
 fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
     let query = [1, 2, 3, 4, 5, 6];
-    let subject = |s_idx: u32| Ok(Some(vec![10 + s_idx as u8; 8]));
+    let subject = |s_idx: u32| Ok(Some(Cow::Owned(vec![10 + s_idx as u8; 8])));
     let gapped = [GapEditOp::Sub(1), GapEditOp::Del(1), GapEditOp::Sub(1)];
     let sets: [Vec<PssmAlignment<'_>>; 3] = [
         vec![

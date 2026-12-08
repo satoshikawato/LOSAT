@@ -19,8 +19,9 @@
 //! streamed alike. Where LOSAT refuses a tabular row whose lookup fails (a subject's id or a
 //! failed lookup) or a lookup of an empty `taxdb.btd` (where NCBI dies at the batch's load, line
 //! DBID item rf-1), both paths write the reports of the batches before and then the refusal, as
-//! NCBI does; where LOSAT refuses another sequence that a later batch reports (a stored title,
-//! ambiguity data, a parsed Seq-id, a taxonomy record), the switch writes the reports of the
+//! NCBI does; where LOSAT refuses another sequence that a later batch reports (a stored title
+//! without the prefetch, ambiguity data, a parsed Seq-id, a taxonomy record), the switch writes
+//! the reports of the
 //! batches before and then the same refusal (drop-in DECISIONS 44): those reports begin the
 //! reports of the same search not refused. That the bytes equal NCBI's is the business
 //! of the blastn fixtures.
@@ -50,6 +51,10 @@ const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
 const SWITCH: (&str, &str) = ("LOSAT_X_RPTSTREAM", "1");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const TASKS: [&str; 3] = ["megablast", "blastn", "dc-megablast"];
+/// NCBI's message for the second sequence's title of the `title` databases (its fourth byte
+/// 0xE9).
+const TITLE_POST: &[u8] =
+    b"Error: (803.7) [blastn] Blast-def-line-set.E.title\nBad char [0xE9] in string at byte 27\nLC7\xE98874part second\n";
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -270,11 +275,13 @@ fn take_stats_lines(run: &mut Run) -> (u64, String) {
             .to_string()
     };
     let numbers = (field("batches=").parse().unwrap(), field("off="));
-    let rest: Vec<&str> = text
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("[X_STATS] "))
+    // The other lines as bytes: NCBI's posts of a stored title keep its bytes outside UTF-8.
+    let rest: Vec<&[u8]> = run
+        .stderr
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| !line.starts_with(b"[X_STATS] "))
         .collect();
-    run.stderr = rest.concat().into_bytes();
+    run.stderr = rest.concat();
     numbers
 }
 
@@ -558,8 +565,9 @@ fn errors_after_earlier_batches_give_the_off_bytes() {
             let what = format!("{task} outfmt {outfmt} {query:?}");
             let (off, (batches, reason)) = same_two(&what, &args, threads, &[], None);
             assert_eq!(off.status, Some(status), "{what}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
             assert!(
-                String::from_utf8_lossy(&off.stderr).contains(error),
+                String::from_utf8_lossy(&off.stderr).contains(&*losat::wording::losat_text(error)),
                 "{what}: {}",
                 String::from_utf8_lossy(&off.stderr)
             );
@@ -641,13 +649,15 @@ fn database(dir: &TempDir, name: &str, patch: impl FnOnce(&str)) -> String {
 }
 
 /// The same database search, intact and refused by LOSAT where a later batch reports a sequence:
-/// the second sequence's title holding a byte outside ' ' ..= '~' in its header file, or its
-/// ambiguity count raised by one in the sequence file. Both are refused when a batch reports the
-/// sequence (its title) or traces it back (its ambiguity data), which only the last batches do:
-/// without the switch the refusal comes before every report, with it after the rows of the
-/// batches before (drop-in DECISIONS 44; nothing is read before the search). The intact database
-/// streams, with its ambiguity data decoded by the traceback, and so do the refused ones for
-/// queries that do not reach the second sequence.
+/// the second sequence's title holding a byte outside ' ' ..= '~' in its header file (refused
+/// without the prefetch, `PRE_FETCH_SEQS_LIMIT=0`), or its ambiguity count raised by one in the
+/// sequence file. Both are refused when a batch reports the sequence (its title) or traces it back
+/// (its ambiguity data), which only the last batches do: without the switch the refusal comes
+/// before every report, with it after the rows of the batches before (drop-in DECISIONS 44;
+/// nothing is read before the search). The intact database streams, with its ambiguity data
+/// decoded by the traceback, and so do the refused ones for queries that do not reach the second
+/// sequence, and the title's with the prefetch (NCBI's `Bad char` messages where the batch loads
+/// the sequence).
 #[test]
 fn a_database_search_refused_in_a_later_batch_writes_the_batches_before() {
     let dir = TempDir::new("dbrefuse");
@@ -745,18 +755,38 @@ fn a_database_search_refused_in_a_later_batch_writes_the_batches_before() {
             );
         }
     }
-    for (db, refusal) in [
-        (&title, "has a stored title with a byte outside"),
+    // The title with the prefetch: the batch that loads the sequence posts NCBI's messages.
+    for (outfmt, threads) in [("6", 1), ("6", 4), ("17", 1), ("17", 4)] {
+        let (off, (batches, reason)) = run(&query, &title, outfmt, threads);
+        let what = format!("stored title, outfmt {outfmt} threads {threads}");
+        assert_eq!(off.status, Some(0), "{what}: {off:?}");
+        assert!(batches >= 8 && reason == "none", "{what}");
+        assert!(
+            off.stderr
+                .windows(TITLE_POST.len())
+                .any(|w| w == TITLE_POST),
+            "{what}: {}",
+            String::from_utf8_lossy(&off.stderr)
+        );
+    }
+    const NO_PREFETCH: &[(&str, &str)] = &[("PRE_FETCH_SEQS_LIMIT", "0")];
+    for (db, refusal, extra) in [
+        (
+            &title,
+            "has a stored title with a byte outside",
+            NO_PREFETCH,
+        ),
         (
             &ambiguity,
             "the ambiguity data are shorter than their count",
+            &[][..],
         ),
     ] {
         for threads in [1, 4] {
             let what = format!("-db {db} threads {threads}");
             let tabular = args(&query, db, "6");
             let tabular: Vec<&str> = tabular.iter().map(String::as_str).collect();
-            let (off, on, _) = refused_late(&what, &tabular, threads, &[]);
+            let (off, on, _) = refused_late(&what, &tabular, threads, extra);
             assert!(
                 String::from_utf8_lossy(&off.stderr).contains(refusal),
                 "{what}: {}",
@@ -774,7 +804,7 @@ fn a_database_search_refused_in_a_later_batch_writes_the_batches_before() {
                 let sam = args(&query, db, "17");
                 let sam: Vec<&str> = sam.iter().map(String::as_str).collect();
                 let what = format!("{what} outfmt 17");
-                let (off, on, _) = refused_late(&what, &sam, threads, &[]);
+                let (off, on, _) = refused_late(&what, &sam, threads, extra);
                 assert!(
                     off.report.is_empty() && on.report.is_empty(),
                     "{what}: {on:?}"
@@ -1090,12 +1120,13 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         assert!(batches >= 2, "{what}");
     }
     // `-parse_deflines`: the same queries under ids of their own stream; under their own ids (the
-    // database's) a batch's report refuses a sequence with the id of one of that batch's queries
-    // (`refuse_id_of_a_query`: NCBI empties its scope after each batch, line RG, Q1c). Every query
-    // reports the database's last sequences (`-max_target_seqs 3`), so with the records in reverse
-    // order the third batch holds their ids and its report refuses them, after the reports of the
-    // first two with the switch; in their own order no batch of them reports its own (a later
-    // batch's refusal).
+    // database's) the reports of a batch write NCBI's bytes for a sequence with the id of one of
+    // that batch's queries (NCBI empties its scope after each batch, line RG, Q1c): the tables
+    // the found query's letters in `sseq` too (line RG-XT item X7-2b), the pairwise report
+    // (outfmt 0) the found query's record and letters (line RG item X7-3). Every query reports
+    // the database's last sequences (`-max_target_seqs 3`), so with the records in reverse order
+    // the third batch holds their ids and its reports write them as found; in their own order no
+    // batch of them reports its own.
     let reversed = dir.path("reversed.fna");
     {
         let text = std::fs::read_to_string(&query).unwrap();
@@ -1133,8 +1164,8 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         (renamed, "0", 1, false),
         (renamed, "17", 4, false),
         (late_reversed, "7", 4, false),
-        (late_reversed, "7 qseqid sseqid sseq", 4, true),
-        (late_reversed, "0", 1, true),
+        (late_reversed, "7 qseqid sseqid sseq", 4, false),
+        (late_reversed, "0", 1, false),
     ] {
         let path = ids("nucl_v5");
         let mut args = [
@@ -1390,9 +1421,10 @@ fn where_the_switch_must_not_act_the_counters_name_why() {
 /// report decodes them, the taxonomy database's lookups and their texts), and on NCBI's errors in
 /// the first batch, where outfmt 20's line of the field names comes before the search in both. A
 /// subject's tabular-id refusal in a later batch comes after the rows of the batches before in
-/// both paths; where a later batch's report is refused otherwise (a stored title, a header or
-/// taxonomy record of a database with parsed Seq-ids) the refusal comes after the rows of the
-/// batches before with the switch (drop-in DECISIONS 44).
+/// both paths; where a later batch's report is refused otherwise (a stored title without the
+/// prefetch, a header or taxonomy record of a database with parsed Seq-ids) the refusal comes
+/// after the rows of the batches before with the switch (drop-in DECISIONS 44). With the prefetch
+/// the stored title's rows stream with NCBI's `Bad char` messages.
 #[test]
 fn custom_tabular_reports_give_the_off_bytes() {
     let dir = TempDir::new("custom");
@@ -1516,7 +1548,17 @@ fn custom_tabular_reports_give_the_off_bytes() {
             .replace(intact.as_str(), title.as_str());
         args[5] = &title;
         let what = format!("-db {title} outfmt {outfmt}");
-        let (off, on, _) = refused_late(&what, &args, threads, &[]);
+        let (posted, (batches, reason)) = same_two(&what, &args, threads, &[], None);
+        streamed(&what, &posted, batches, &reason);
+        assert!(
+            posted
+                .stderr
+                .windows(TITLE_POST.len())
+                .any(|w| w == TITLE_POST),
+            "{what}: {}",
+            String::from_utf8_lossy(&posted.stderr)
+        );
+        let (off, on, _) = refused_late(&what, &args, threads, &[("PRE_FETCH_SEQS_LIMIT", "0")]);
         // No row without the switch; outfmt 20's line of the field names came before the search
         // (NCBI's `PrintProlog`), as in the reference.
         let names = if outfmt.starts_with("20 ") {

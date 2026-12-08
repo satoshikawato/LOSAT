@@ -406,6 +406,22 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
         (sum, |_| unreachable!()),
     );
     assert!(off.loads_one_by_one(3) && !off.report_read(3, 0).prefetch_fails);
+    // Line DBID item S7 (review 1 B1): each batch, with whether its reports load their subjects
+    // one by one (the refusal of a weak family, `report::db_subject::refuse_weak_batches`): the
+    // second (off under limit 3, or failing), both (limit 0), none (no limit); a query of no batch
+    // range (4) is a batch of its own, taken both ways.
+    let batches = |prefetch: &BatchPrefetch| prefetch.report_batches().collect::<Vec<_>>();
+    let limited = BatchPrefetch::at(Some(3), table, 5, 0, &[0..2, 2..5], (sum, never));
+    assert_eq!(batches(&limited), [(0..2, false), (2..5, true)]);
+    assert_eq!(batches(&failing), [(0..2, false), (2..5, true)]);
+    assert_eq!(batches(&off), [(0..2, true), (2..5, true)]);
+    let every = BatchPrefetch::at(None, table, 5, 0, &[0..2, 2..5], (sum, never));
+    assert_eq!(batches(&every), [(0..2, false), (2..5, false)]);
+    let beyond = BatchPrefetch::at(Some(3), table, 5, 0, &[0..2, 2..4], (sum, never));
+    assert_eq!(
+        batches(&beyond),
+        [(0..2, false), (2..4, false), (4..5, true)]
+    );
     let shown = ParsedShown {
         prefetched: true,
         ..ParsedShown::default()
@@ -467,11 +483,11 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
             hits: &hits,
             spans: &[0..2, 2..4, 4..6],
             format: table,
+            limit,
             rows: Never,
             cuts,
         }
-        .subjects_at(
-            limit,
+        .subjects(
             |hits, span| hits.get(span),
             |span, hits| {
                 counted.borrow_mut().push(span);
@@ -1038,47 +1054,60 @@ fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
     assert!(check(null_mapped, HitLoad::Throws).is_ok());
 }
 
-// RG-KB 9(b): only NCBI's Seq-aligns read a reported subject's definition line where every
+// RG-KB 9(b), 9b-2: only NCBI's Seq-aligns read a reported subject's definition line where every
 // format writes them as they are (outfmt 8, 9, 11, 12) and the first does not prefetch the
 // subjects (8, 9 and 12 prefetch with a PRE_FETCH_SEQS_LIMIT of INT_MAX, which the test process
-// may set), for the five search programs (not psiblast, rpsblast or rpstblastn);
-// the others read it again (`TitleReads::Reports`, LOSAT's refusal).
+// may set), for the five search programs (not psiblast, rpsblast or rpstblastn); a run of one
+// format (any: LOSAT writes NCBI's posts of every formatter's reads) whose batches all prefetch
+// is `TitleReads::Prefetched`; the others read it again (`TitleReads::Reports`, LOSAT's refusal).
 #[test]
 fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     use crate::report::archive::options::RequestKind;
-    for app in [
+    // The run's limit, which the caller reads once (review 3 of line RG-KB item 9b-2, R3-L2):
+    // unset, 0, a positive count and `INT_MAX`.
+    let limits = [None, Some(0), Some(3), Some(i32::MAX)];
+    for (app, limit) in [
         RequestKind::Blastn,
         RequestKind::Blastp,
         RequestKind::Blastx,
         RequestKind::Tblastn,
         RequestKind::Tblastx,
-    ] {
-        let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied());
+    ]
+    .into_iter()
+    .flat_map(|app| limits.map(|limit| (app, limit)))
+    {
+        let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied(), limit);
         assert_eq!(of(&[11]), TitleReads::SeqAligns, "{app:?}");
         assert_eq!(of(&[11, 11]), TitleReads::SeqAligns, "{app:?}");
-        for outfmts in [
-            &[][..],
-            &[0],
-            &[3],
-            &[5],
-            &[6],
-            &[7],
-            &[10],
-            &[13],
-            &[17],
-            &[18],
-            &[11, 6],
-            &[11, 0],
-        ] {
+        for outfmts in [&[][..], &[11, 6], &[11, 0], &[6, 6], &[6, 11], &[0, 0]] {
             assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
         }
+        // Every batch prefetches where the limit is unset or `INT_MAX`; a positive count or 0 may
+        // turn a batch's prefetch off. The tables 10 and 20 and the organism report 18 prefetch as
+        // 6 does; the pairwise reports read at their lines, the structured ones at their `Hit`s
+        // (the expected values are written out, not made by the helpers under test: review 5 of
+        // line RG-KB item 9b-2, R5b-N2).
+        let every_batch = match limit {
+            None | Some(i32::MAX) => TitleReads::Prefetched,
+            Some(_) => TitleReads::Reports,
+        };
+        for outfmt in [6, 7, 10, 20, 18, 17, 0, 1, 2, 3, 4, 5, 13, 14, 15, 16] {
+            assert_eq!(of(&[outfmt]), every_batch, "{app:?} {outfmt} {limit:?}");
+        }
+        // Only `INT_MAX` prefetches the Seq-aligns 8, 9 and 12, and every batch then; alone they
+        // read the titles there, with the archive 11 (written without the prefetch) again; at any
+        // other limit only their Seq-aligns read them.
+        let (alone, with_archive) = match limit {
+            Some(i32::MAX) => (TitleReads::Prefetched, TitleReads::Reports),
+            _ => (TitleReads::SeqAligns, TitleReads::SeqAligns),
+        };
         for outfmt in [8, 9, 12] {
-            let expected = if prefetches_subjects(Some(PrefetchFormat::of(outfmt, false))) {
-                TitleReads::Reports
-            } else {
-                TitleReads::SeqAligns
-            };
-            assert_eq!(of(&[outfmt, 11]), expected, "{app:?} {outfmt}");
+            assert_eq!(of(&[outfmt]), alone, "{app:?} {outfmt} {limit:?}");
+            assert_eq!(
+                of(&[outfmt, 11]),
+                with_archive,
+                "{app:?} {outfmt} {limit:?}"
+            );
         }
     }
     // psiblast, deltablast, rpsblast and rpstblastn always stay `TitleReads::Reports`.
@@ -1090,7 +1119,7 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     ] {
         for outfmts in [&[][..], &[8], &[9], &[11], &[12], &[8, 11], &[0], &[6]] {
             assert_eq!(
-                TitleReads::of_outfmts(app, outfmts.iter().copied()),
+                TitleReads::of_outfmts(app, outfmts.iter().copied(), None),
                 TitleReads::Reports,
                 "{app:?} {outfmts:?}"
             );
@@ -1164,6 +1193,7 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
             error: anyhow::anyhow!("unreadable"),
             utf8: None,
             title_reads,
+            prefetch_posts: Default::default(),
         })
     };
     // The reads of the batch's Seq-aligns before the first read of the failed one, then it.
@@ -1286,8 +1316,10 @@ fn a_loaded_line_holds_the_seq_align_id_in_other_letter_case() {
 }
 
 // Line DBID hr-2 (rows db.hr2.bp.zpA.{txbm,txbm0,txoe}.*): a load looks the positive tax ids of
-// its record's lines up, so a taxonomy database's texts of opening need one in the held subject's
-// or the holder's lines, and its offset error one of the error tax id's slot (`taxid & 255`).
+// its record's lines up, so the texts of a taxonomy database's opening differ between the held
+// subject's load and the holder's where one of them looks a tax id up and the other none (both:
+// the text at the same load), its offset error where one holds the error tax id; line DBID item
+// pcnc (review of session 5, F1): the holder writer asks the shared check's question.
 #[test]
 fn taxonomy_texts_need_a_tax_id_that_a_load_looks_up() {
     let record = |name: &str, ordinal: u32| {
@@ -1295,33 +1327,42 @@ fn taxonomy_texts_need_a_tax_id_that_a_load_looks_up() {
             .join("tests/db_search/hr2")
             .join(name);
         let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
-        crate::report::db_subject::ParsedSubject::new(db.defline_set(ordinal).unwrap()).unwrap()
+        crate::report::db_subject::ParsedSubject::new(db.defline_set(ordinal).unwrap())
+            .unwrap()
+            .volume_taxids()
     };
     // pP4 and zpApP4 have no tax id; pPt4 has 100001, zpApPt4 100002 and 100003.
     let (plain, holder) = (record("pP4", 1), record("zpApP4", 0));
     let (taxed, taxed_holder) = (record("pPt4", 1), record("zpApPt4", 0));
+    assert_eq!(
+        (&taxed[..], &taxed_holder[..]),
+        (&[100_001][..], &[100_002, 100_003][..])
+    );
     let open = LookupTexts {
         open: true,
         ..LookupTexts::default()
     };
-    assert!(!open.written_at([&plain, &holder]));
-    assert!(open.written_at([&plain, &taxed_holder]));
-    assert!(open.written_at([&taxed, &holder]));
+    assert!(!open.differ(&plain, &holder));
+    assert!(open.differ(&plain, &taxed_holder));
+    assert!(open.differ(&taxed, &holder));
+    assert!(!open.differ(&taxed, &taxed_holder));
     let unknown = LookupTexts {
         unknown: true,
         ..LookupTexts::default()
     };
-    assert!(!unknown.written_at([&plain, &holder]));
-    assert!(unknown.written_at([&taxed, &taxed_holder]));
-    let slot = |taxid| LookupTexts {
+    assert!(!unknown.differ(&plain, &holder));
+    assert!(unknown.differ(&taxed, &taxed_holder));
+    let error = |taxid| LookupTexts {
         offset_error_taxid: Some(taxid),
         ..LookupTexts::default()
     };
-    // 100003 & 255 = 163: the holder's second line; 100001 + 256 shares pPt4's slot.
-    assert!(slot(100_003).written_at([&plain, &taxed_holder]));
-    assert!(slot(100_001 + 256).written_at([&taxed, &holder]));
-    assert!(!slot(100_004).written_at([&taxed, &taxed_holder]));
-    assert!(!LookupTexts::default().written_at([&taxed, &taxed_holder]));
+    assert!(error(100_003).differ(&plain, &taxed_holder));
+    assert!(error(100_001).differ(&taxed, &holder));
+    // Another tax id of the error's slot (`100_001 + 256`) differs only under a taxonomy cache
+    // collision (`PrefetchLookups::differ`).
+    assert!(!error(100_001 + 256).differ(&taxed, &holder));
+    assert!(!error(100_004).differ(&taxed, &taxed_holder));
+    assert!(!LookupTexts::default().differ(&taxed, &taxed_holder));
 }
 
 #[test]
@@ -1387,4 +1428,599 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         assert_eq!(tables(&[Some(&ids)]).search_identities, search);
         assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
     }
+}
+
+// Review 1 of item DBID hr2c3, fix round 1 (probe tn/tx.0aP_a.3, 0mP_m.3): a query-anchored row
+// of a holder (751 bases, ordinal 0) and its copy (600 bases, its letters placed at 600) reads the
+// holder's store, which holds the holder's HSPs past base 600; of two placed copies of an
+// unreported holder, the one that holds more of its letters; a sequence of its own reads itself.
+#[test]
+fn a_bioseq_is_read_from_the_rank_that_holds_most_of_it() {
+    assert_eq!(bioseq_ranks(&[(0, 751), (0, 600)]), [0, 0]);
+    assert_eq!(bioseq_ranks(&[(0, 600), (0, 751)]), [1, 1]);
+    assert_eq!(
+        bioseq_ranks(&[(5, 520), (5, 751), (5, 751), (3, 9)]),
+        [1, 1, 1, 3]
+    );
+    assert!(bioseq_ranks(&[]).is_empty());
+}
+
+// Line DBID hr2dl, review B1 and N1: the refusal of a description line's display id that is a
+// query's id reads the record that the reports write. A subject `gi|9001|ref|XX_000001.1|` whose
+// Seq-align id `gi|9001` the holder's line `gi|9001|ref|XX_000009.1|` holds is written as that
+// line: a query `ref|XX_000009.1|` is refused (NCBI writes the query's title there), a query
+// `ref|XX_000001.1|`, the subject's own display id, is not (NCBI writes the holder's line).
+#[test]
+fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
+    use crate::blastinput::query_batch::index_of_shown_records;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::shown_bioseq::ShownBioseq;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let refseq = |accession: &str| {
+        ParsedSeqId::Other(TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let record = |lines: Vec<Vec<ParsedSeqId>>| {
+        ParsedSubject::new(DeflineSet {
+            deflines: lines
+                .into_iter()
+                .map(|ids| BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids,
+                    ..BlastDefline::default()
+                })
+                .collect(),
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let alignment_id = ParsedSeqId::Gi(9001);
+    let own = record(vec![vec![alignment_id.clone(), refseq("XX_000001")]]);
+    let holder = crate::seqdb::DbSequence::of_unrestricted(1);
+    let holder_record = record(vec![
+        vec![refseq("YA_000001")],
+        vec![alignment_id.clone(), refseq("XX_000009")],
+    ])
+    .in_database(holder);
+    let held = [(
+        0,
+        ShownBioseq::new(&holder_record, holder, 1, &own).unwrap(),
+    )];
+    let parsed = [Some(std::sync::Arc::new(own))];
+    let query = |id: &str| {
+        let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false)
+            .with_parse_deflines(true);
+        let fasta = format!(">ref|{id}| q\n{}\n", "A".repeat(60));
+        let mut source =
+            crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
+        let records =
+            crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
+        index_of_shown_records(&records)
+    };
+    let refuse = |scope: &crate::seqid::relation::QueryIndex, held: &[(usize, ShownBioseq)]| {
+        refuse_display_ids_of_queries(
+            0..1,
+            |_| vec![0],
+            |_| Ok(vec![0]),
+            (&parsed, held),
+            |_| crate::seqdb::Oid::of_unrestricted(2),
+            |_| crate::seqid::relation::QueryFinds::Index(scope),
+            false,
+            "BLASTP",
+        )
+    };
+    let (holders, owns) = (query("XX_000009.1"), query("XX_000001.1"));
+    let refused = refuse(&holders, &held).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("has the display id ref|XX_000009.1|"),
+        "{refused:#}"
+    );
+    refuse(&owns, &held).unwrap();
+    // Without a holder's record (BLASTN, BLASTX, TBLASTN and TBLASTX place the written records
+    // in `parsed` themselves), the subject's own display id is read.
+    refuse(&holders, &[]).unwrap();
+    assert!(refuse(&owns, &[]).is_err());
+}
+
+// blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by
+// start, merged unless it starts more than 1024 bases after the range before.
+#[test]
+fn partial_ranges_are_ncbis() {
+    assert_eq!(x_partial_ranges_padded([], 100, 1024), vec![]);
+    assert_eq!(
+        x_partial_ranges_padded([(10, 20)], 100, 1024),
+        vec![(0, 100)]
+    );
+    // 3976..7024, 5476..8024, 8976..11124: each within 1024 of the one before.
+    assert_eq!(
+        x_partial_ranges_padded([(6500, 7000), (5000, 6000), (10000, 10100)], 20000, 1024),
+        vec![(3976, 11124)]
+    );
+    // 0..1124 and 3172..6124: 3172 > 1124 + 1024.
+    assert_eq!(
+        x_partial_ranges_padded([(4196, 5100), (0, 100)], 5500, 1024),
+        vec![(0, 1124), (3172, 5500)]
+    );
+    // 0..1124 and 2148..: exactly 1024 apart merges.
+    assert_eq!(
+        x_partial_ranges_padded([(0, 100), (3172, 3200)], 10000, 1024),
+        vec![(0, 4224)]
+    );
+    // A range inside the one before.
+    assert_eq!(
+        x_partial_ranges_padded([(5000, 9000), (6000, 6100)], 20000, 1024),
+        vec![(3976, 10024)]
+    );
+}
+
+// blast_traceback.c:1346-1363: a translated HSP's span, turned over the sequence for a frame
+// below 0, clipped to it.
+#[test]
+fn translated_partial_spans_are_ncbis() {
+    assert_eq!(translated_partial_span(10, 20, 1, 100), (24, 66));
+    assert_eq!(translated_partial_span(0, 20, 2, 100), (0, 66));
+    assert_eq!(translated_partial_span(10, 33, 3, 100), (24, 100));
+    // 24..66 turned over 100 bases.
+    assert_eq!(translated_partial_span(10, 20, -1, 100), (34, 76));
+    assert_eq!(translated_partial_span(0, 31, -3, 100), (1, 100));
+}
+
+#[test]
+fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
+    // A plus range [4465, 4705) of 70,000 bases: read as it is, flipped by a prefetch to end at
+    // L - s + 2, mirrored by a minus subject row's strings to end at L - s.
+    let read = |prefetch, strings| {
+        let mut parts = LoadedParts::default();
+        parts.add((4465, 4705), prefetch, strings);
+        parts.to(70_000)
+    };
+    assert_eq!(LoadedParts::default().to(70_000), 0);
+    assert_eq!(read(Some(false), None), 4705);
+    assert_eq!(read(Some(true), None), 65_537);
+    assert_eq!(read(None, Some(false)), 4705);
+    assert_eq!(read(None, Some(true)), 65_535);
+    // A flipped prefetch reads no plus range; the ends stay inside the sequence.
+    let mut right = LoadedParts::default();
+    right.add((65_400, 65_640), Some(true), None);
+    assert_eq!(right.to(70_000), 4602);
+    right.add((0, 240), Some(true), None);
+    assert_eq!(right.to(70_000), 70_000);
+    let mut merged = LoadedParts::default();
+    merged.merge(right);
+    assert_eq!(merged, right);
+}
+
+/// A lookup's error that the refusal of a Seq-align id's other holders quotes (`error_words`):
+/// NCBI's message in LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12); LOSAT's
+/// own error as it is.
+#[test]
+fn a_lookups_error_is_quoted_in_losats_words() {
+    let mapped = SeqDbError::MemoryMap(
+        b"CMemoryFile: Cannot memory map file '/d/x.pin':Permission denied".to_vec(),
+    );
+    assert_eq!(
+        error_words(&mapped),
+        "Database memory map file error - Cannot memory map file '/d/x.pin':Permission denied"
+    );
+    let own = SeqDbError::Internal("a lookup file that ends early".to_owned());
+    assert_eq!(error_words(&own), "a lookup file that ends early");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+// `x_GetOid` serves the sequence its lookup gives only where one of its ids compares equal to the
+// asked id (`CSeq_id::Compare` gives `e_YES`); else the scope asks its next loader (review 1 of
+// line DBID item dlz, B1: probes `pl` and `pll`). A sequence without parsed Seq-ids holds its
+// `gnl|BL_ORD_ID|n` alone.
+#[test]
+fn loader_keeps_header_compares_as_x_get_oid() {
+    use crate::seqdb::{OrdinalDefline, SequenceHeader};
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let id = |text: &str| -> ParsedSeqId {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap()
+    };
+    let parsed = |text: &str| {
+        let set = DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![id(text)],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        };
+        SequenceHeader::Parsed(set)
+    };
+    // `lcl|AB000001` for `gb|AB000001|`: the line that NCBI builds the Bioseq of holds it (its local
+    // form of the content label), but no id compares equal, so `-db` answers (probe `pl`).
+    let local = parsed("lcl|AB000001");
+    let SequenceHeader::Parsed(set) = &local else {
+        unreachable!()
+    };
+    assert!(set.bioseq_defline(&id("gb|AB000001|")).is_some());
+    assert!(!loader_keeps_header(&local, &id("gb|AB000001|")));
+    // `gb|AB000001.1|` for `lcl|AB000001` (probe `pll`).
+    assert!(!loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("lcl|AB000001")
+    ));
+    // An accession without a version compares equal to the versioned one.
+    assert!(loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("gb|AB000001|")
+    ));
+    assert!(loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("gb|AB000001.1|")
+    ));
+    // A sequence without parsed Seq-ids is asked for by its `gnl|BL_ORD_ID|n`.
+    let ordinal = SequenceHeader::Ordinal(vec![OrdinalDefline {
+        title: b"t".to_vec(),
+        bl_ord_id: 7,
+        replaced_title_bytes: 0,
+        taxid: 0,
+        utf8: false,
+    }]);
+    assert!(loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|7")));
+    assert!(!loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|8")));
+    assert!(!loader_keeps_header(&ordinal, &id("lcl|7")));
+}
+
+/// The first Seq-id of `text`, as the loader tests ask for it.
+fn loader_test_id(text: &str) -> crate::seqid::ParsedSeqId {
+    crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+        .clone()
+        .unwrap()
+}
+
+/// The protein databases `names` of `tests/db_search`, opened as one list.
+fn loader_test_db(names: &[&str]) -> SeqDb {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let list: Vec<String> = names
+        .iter()
+        .map(|name| dir.join(name).to_str().unwrap().to_owned())
+        .collect();
+    SeqDb::open(&list.join(" "), SeqType::Protein).unwrap()
+}
+
+/// [`loader_oid`] of `db` for the handle of the Seq-id `text` (`db_subject::loader_seq_id`).
+fn loader_test_answer(
+    db: &SeqDb,
+    lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
+    text: &str,
+    utf8_posted: bool,
+) -> LoaderOid {
+    let id = loader_test_id(text);
+    let loader_id = crate::report::db_subject::loader_seq_id(&id);
+    loader_oid(db, lookup, &id, &loader_id, utf8_posted).unwrap()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
+/// `loader_oid` where several sequences hold the id (review 36 of line RG item X7-2c, m1):
+/// `x_GetOid` tests the first OID of the lookup (`SeqidToOid`) alone. `ids/pshare_v5`'s `lcl|555`
+/// (OIDs 0 and 1) is OID 0's, which it keeps, with the Bioseq of its definition line.
+#[test]
+fn loader_oid_keeps_the_lookups_first_oid_of_several_holders() {
+    let db = loader_test_db(&["ids/pshare_v5"]);
+    let lookup = db.seqid_lookup().unwrap();
+    assert_eq!(
+        lookup
+            .seqid_to_oids(&loader_test_id("lcl|555"), true)
+            .unwrap(),
+        vec![0, 1]
+    );
+    let answer = loader_test_answer(&db, &lookup, "lcl|555", false);
+    let LoaderOid::Kept(KeptOid {
+        oid: 0,
+        ordinal: 0,
+        header: KeptHeader::Parsed(set, read),
+    }) = &answer
+    else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(set.deflines.len(), 1);
+    assert_eq!(
+        (read.blob, read.bioseq, read.throws),
+        (Some(0), crate::seqid::relation::LoadedFind::Found, false)
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-425
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2219-2241
+/// `loader_oid` and `KeptHeader::into_bioseq` of a sequence without parsed Seq-ids (line RG-KB
+/// item 12i-b, carried into the loader's front end by slice M5 of line RG item X7-2c):
+/// `multidb/pU`'s OID 1 (`ptitle 3 of the protein set`) for `gnl|BL_ORD_ID|1`, whose ordinal id
+/// compares equal. The loader keeps it and builds its Bioseq of its whole set, whose line holds
+/// the id (NCBI BLAST+ 2.17.0 shows it as `BL_ORD_ID:1` with that title for a dropped query of
+/// that id, probe `o1.15` of slice M5), so the dropped query's find serves it.
+#[test]
+fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
+    use crate::report::query_bioseq::{LoaderLoads, ScopeDatabase, Served, DATABASE_SEQUENCE};
+    let db = loader_test_db(&["multidb/pU"]);
+    let lookup = db.seqid_lookup().unwrap();
+    let header = match loader_test_answer(&db, &lookup, "gnl|BL_ORD_ID|1", false) {
+        LoaderOid::Kept(KeptOid {
+            oid: 1,
+            ordinal: 1,
+            header: header @ KeptHeader::Ordinal(_),
+        }) => header,
+        answer => panic!("{answer:?}"),
+    };
+    let id = loader_test_id("gnl|BL_ORD_ID|1");
+    let (set, read) = header.into_bioseq(&db, 1, &id).unwrap();
+    assert_eq!(set.deflines.len(), 1);
+    assert_eq!(set.deflines[0].ids, vec![id.clone()]);
+    assert_eq!(
+        set.deflines[0].title.as_deref(),
+        Some(&b"ptitle 3 of the protein set"[..])
+    );
+    assert_eq!(
+        (read.blob, read.bioseq, read.throws),
+        (Some(1), crate::seqid::relation::LoadedFind::Found, false)
+    );
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &db,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    for several_batches in [false, true] {
+        assert_eq!(
+            database
+                .serves(&id, LoaderLoads::of_batches(several_batches))
+                .unwrap(),
+            Served::Kept(1)
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+/// `loader_oid` where the lookup's first OID is a sequence that `x_GetOid` does not keep and a
+/// later one holds the id (the layout of cell `s1.lcl.f15` of review 36 of line RG item X7-2c,
+/// m1): the loader tries no other OID. In the list `dlz/pq dlz/pz` (NCBI's `blastdbcmd -entry`
+/// gives the same OIDs for either order), `lcl|QUERY_1` is the key of `pq`'s `gb|QUERY_1|` (OID
+/// 0: makeblastdb writes the accession in upper case) and the upper-case key of `pz`'s
+/// `lcl|Query_1` (OID 4), which compares equal to it (local string ids compare in any letter
+/// case): the lookup gives OID 0 first, which the loader does not keep, so the scope asks its next
+/// loader; in a run of several query batches the dropped query's find is unsure of OID 4
+/// (`ScopeDatabase::serves`). `gb|Query_1|` gives OID 0 too, which the loader keeps, and
+/// `lcl|Query_1` OID 4 alone; `gb|AB000001|` gives `pq`'s `lcl|AB000001` (OID 1) alone, which it
+/// does not keep.
+#[test]
+fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
+    use crate::report::query_bioseq::{
+        LoaderLoads, ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE,
+    };
+    let db = loader_test_db(&["dlz/pq", "dlz/pz"]);
+    let lookup = db.seqid_lookup().unwrap();
+    assert_eq!(
+        lookup
+            .seqid_to_oids(&loader_test_id("lcl|QUERY_1"), true)
+            .unwrap(),
+        vec![0, 4]
+    );
+    let answer = loader_test_answer(&db, &lookup, "lcl|QUERY_1", false);
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
+    for (text, oid) in [("gb|Query_1|", 0), ("lcl|Query_1", 4)] {
+        let answer = loader_test_answer(&db, &lookup, text, false);
+        assert!(
+            matches!(answer, LoaderOid::Kept(KeptOid { oid: kept, .. }) if kept == oid),
+            "{text}: {answer:?}"
+        );
+    }
+    assert_eq!(
+        lookup
+            .seqid_to_oid(&loader_test_id("gb|AB000001|"))
+            .unwrap(),
+        Some(1)
+    );
+    let answer = loader_test_answer(&db, &lookup, "gb|AB000001|", false);
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
+    let answer = loader_test_answer(&db, &lookup, "lcl|Query_9", false);
+    assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &db,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    let serves = |several_batches: bool| {
+        database
+            .serves(
+                &loader_test_id("lcl|QUERY_1"),
+                LoaderLoads::of_batches(several_batches),
+            )
+            .unwrap()
+    };
+    assert_eq!(serves(false), Served::Nothing);
+    assert_eq!(serves(true), Served::Unsure(Unsure::OtherBatch(4)));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:404-416
+/// `loader_oid` where the header of the lookup's first OID holds a UTF8String (review 36 of line
+/// RG item X7-2c, B1): `dlz/u8dom`'s OID 0 (`lcl|Query_1`, whose lookup `gb|Query_1|` gives too).
+/// `GetSeqIDs` posts NCBI's warning before the test of the ids, so the answer is that record while
+/// the run has not posted it, kept or not; once it has, the test's.
+#[test]
+fn loader_oid_answers_the_header_utf8_string_before_the_test() {
+    let db = loader_test_db(&["dlz/u8dom"]);
+    let lookup = db.seqid_lookup().unwrap();
+    let record = crate::seqdb::VolumeRecord::of_one_volume(0);
+    for text in ["lcl|Query_1", "gb|Query_1|"] {
+        let answer = loader_test_answer(&db, &lookup, text, false);
+        assert!(
+            matches!(answer, LoaderOid::HeaderUtf8(at) if at == record),
+            "{text}: {answer:?}"
+        );
+    }
+    let answer = loader_test_answer(&db, &lookup, "lcl|Query_1", true);
+    assert!(
+        matches!(answer, LoaderOid::Kept(KeptOid { oid: 0, .. })),
+        "{answer:?}"
+    );
+    assert_eq!(
+        lookup.seqid_to_oid(&loader_test_id("gb|Query_1|")).unwrap(),
+        Some(0)
+    );
+    let answer = loader_test_answer(&db, &lookup, "gb|Query_1|", true);
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
+    // OID 1 holds no UTF8String.
+    let answer = loader_test_answer(&db, &lookup, "lcl|myprof", false);
+    assert!(
+        matches!(answer, LoaderOid::Kept(KeptOid { oid: 1, .. })),
+        "{answer:?}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2789
+/// `loader_oid` where the lookup itself reads a header with a UTF8String (review 36b of line RG
+/// item X7-2c, F1): the version check of an accession in a version 4 database (`x_CheckVersions`)
+/// reads each candidate's header, and NCBI posts its warning there whether the lookup then gives
+/// a sequence or not. `tests/blastdbcmd/db/d4` with the title of OID 1 (`XP_800001.1`) made a
+/// UTF8String: `ref|XP_800001.3|`, a version that no sequence holds, answers that record while the
+/// run has not posted the warning, and no sequence once it has; the note is taken either way, and
+/// a note of an earlier lookup is no answer of the next. The dropped query's find
+/// (`ScopeDatabase::serves`) is unsure of it.
+#[cfg(unix)]
+#[test]
+fn loader_oid_answers_the_lookups_own_utf8_string_read() {
+    use crate::report::query_bioseq::{
+        LoaderLoads, ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE,
+    };
+    // The title tag of OID 1 (`XP_800001.1 dup one a`) made a UTF8String's.
+    let dir = crate::utils::test_dir::d4_with_utf8_title("loader-oid-utf8");
+    let db = SeqDb::open(dir.join("d4").to_str().unwrap(), SeqType::Protein).unwrap();
+    let lookup = db.seqid_lookup().unwrap();
+    let record = crate::seqdb::VolumeRecord::of_one_volume(1);
+    let answer = loader_test_answer(&db, &lookup, "ref|XP_800001.3|", false);
+    assert!(
+        matches!(answer, LoaderOid::LookupUtf8(at) if at == record),
+        "{answer:?}"
+    );
+    assert!(lookup.take_utf8().is_none());
+    let answer = loader_test_answer(&db, &lookup, "ref|XP_800001.3|", true);
+    assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
+    assert!(lookup.take_utf8().is_none());
+    // A note that an earlier lookup left is not this ask's.
+    assert!(lookup
+        .seqid_to_oid(&loader_test_id("ref|XP_800001.3|"))
+        .unwrap()
+        .is_none());
+    let answer = loader_test_answer(&db, &lookup, "ref|XP_999999.1|", false);
+    assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &db,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    for several_batches in [false, true] {
+        assert_eq!(
+            database
+                .serves(
+                    &loader_test_id("ref|XP_800001.3|"),
+                    LoaderLoads::of_batches(several_batches)
+                )
+                .unwrap(),
+            Served::Unsure(Unsure::Utf8(record))
+        );
+        assert!(lookup.take_utf8().is_none());
+    }
+}
+
+// Line RG-KB item 12i-c: what the scope gets by a Seq-align id in the Bioseq of the database
+// sequence that `x_GetOid` keeps (`kept_bioseq`). The Bioseq is built from the first line that
+// holds the id or its local form (`lcl|AB12` for `pir|AB12|`); NCBI 2.17.0's scope gets it for
+// `pir|AB12|` by the name alone `gb||AB12` of that line where the tree of that name holds no
+// unpacked accession of the prefix `AB`: one on a line of the sequence (`gb|AB34|NAMEX`, whose
+// handle the load registers) blocks it; else the handles of the rest of the run decide
+// (`unsure`, refused).
+#[test]
+fn kept_bioseq_finds_the_id_in_the_line_it_builds_the_bioseq_of() {
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let id = |text: &str| -> ParsedSeqId {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let set = |lines: &[&[&str]]| DeflineSet {
+        deflines: lines
+            .iter()
+            .map(|ids| BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: ids.iter().map(|&text| id(text)).collect(),
+                ..BlastDefline::default()
+            })
+            .collect(),
+        utf8: false,
+    };
+    use crate::seqid::relation::LoadedFind::{self, Found, NotFound, Unsure};
+    let read = |bioseq: LoadedFind, throws: bool| ScopeBioseq {
+        blob: Some(3),
+        bioseq,
+        throws,
+    };
+    let pir = id("pir|AB12|");
+    let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
+    assert_eq!(
+        kept_bioseq(&set(&[name_alone, &["pir|AB12|"]]), 3, &pir),
+        read(Unsure, false)
+    );
+    // Its reader gets no sure answer, which it refuses (`scope_bioseq`).
+    assert_eq!(
+        kept_bioseq(&set(&[name_alone, &["pir|AB12|"]]), 3, &pir).sure(),
+        None
+    );
+    assert_eq!(
+        kept_bioseq(
+            &set(&[name_alone, &["pir|AB12|"], &["gb|AB34|NAMEX"]]),
+            3,
+            &pir
+        ),
+        read(NotFound, false)
+    );
+    // An accession that does not pack: the weak match surely holds.
+    let pirw = id("pir|PIRW1|");
+    assert_eq!(
+        kept_bioseq(
+            &set(&[&["lcl|PIRW1", "gb||PIRW1"], &["pir|PIRW1|"]]),
+            3,
+            &pirw
+        ),
+        read(Found, false)
+    );
+    // Its own handle on the first line that holds it.
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000001.1|")),
+        read(Found, false)
+    );
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000001.1|")).sure(),
+        Some(ScopeBioseq {
+            blob: Some(3),
+            bioseq: true,
+            throws: false,
+        })
+    );
+    // A local form's line that holds no id the scope takes (`lcl|888 ^A gi|888`), and no line
+    // that holds the id or its local form (the load throws).
+    assert_eq!(
+        kept_bioseq(&set(&[&["lcl|888"], &["gi|888"]]), 3, &id("gi|888")),
+        read(NotFound, false)
+    );
+    assert_eq!(
+        kept_bioseq(&set(&[&["gb|AB000001.1|"]]), 3, &id("gb|AB000002|")),
+        read(NotFound, true)
+    );
 }

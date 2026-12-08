@@ -2,8 +2,9 @@
 // thread ends it to cancel a search or to renew the instance; it keeps no working state
 // that cannot be rebuilt from the Data worker (design D01). This module is the worker's
 // composition root.
+import { failureText } from '../../domain/failure.js';
 import { InputMismatchError, runFilesOf, runOutputFailedOf } from '../../ports/engine.js';
-import type { OutputStream } from '../../ports/run-output.js';
+import type { OutputStream, RunOutputMessage, RunOutputSink } from '../../ports/run-output.js';
 import { EngineStoppedError } from '../reactor/abi.js';
 import { loadReactor } from '../reactor/instance.js';
 import { RunOutputWriter } from '../run-output/writer.js';
@@ -38,6 +39,8 @@ let previous: Promise<unknown> = Promise.resolve();
 // The latest preparation that waits for its turn: newer ones replace it, and a search drops
 // it (the search prepares for itself).
 let pending: WorkerPrepare | undefined;
+// The threaded module, once the Gateway gave it (`threads`, before the first search or preparation of more than one thread).
+let threadsSource: ModuleSource | undefined;
 
 function inTurn(work: () => Promise<unknown>): void {
   const turn = previous.then(work);
@@ -54,6 +57,9 @@ function queuePrepare(command: WorkerPrepare): void {
     if (latest !== undefined) await prepare(latest.threads, latest.argv);
   });
 }
+
+/** Why a threaded instance cannot start in a worker that the Gateway gave no threaded module (it always gives one first). */
+const NO_THREADED_MODULE = 'the Engine worker was not given the threaded module';
 
 async function moduleOf(source: ModuleSource) {
   return 'module' in source ? source : loadReactor(source.asset);
@@ -116,24 +122,27 @@ function init(command: EngineInit): void {
   let threads: ReturnType<typeof moduleOf> | undefined;
   const use = command.use === undefined ? undefined : new InstanceUse(command.use);
   runtime = new EngineRuntime({
-    serial: async () => (await (serial ??= moduleOf(command.modules.serial))).module,
-    threads: () => (threads ??= moduleOf(command.modules.threads)),
+    serial: async () => (await (serial ??= moduleOf(command.serial))).module,
+    // The Gateway posts the threaded module before any command that needs it; without it the runtime runs serially and says why.
+    threads: () => (threadsSource === undefined ? Promise.reject(new Error(NO_THREADED_MODULE)) : (threads ??= moduleOf(threadsSource))),
     builds: command.builds,
-    main: {
-      // One end to the main thread, the other to the thread worker or the keeper (link.ts).
-      link: (role) => {
-        const channel = new MessageChannel();
-        scope.postMessage({ type: 'link', generation: command.generation, role, port: channel.port2 }, [channel.port2]);
-        return channel.port1;
-      },
-      fault: (fault) => scope.postMessage({ ...fault, generation: command.generation }),
-    },
     use,
     ...(__LOSAT_TEST_HOOKS__ ? { beforeOutput: stopIfArmed, onUse: () => holdIfArmed(use) } : {}),
   });
 }
 
+/** The failure a worker posts for `error`: total for any reason (a revoked Proxy, a throwing getter, no prototype). */
 function toWorkerError(error: unknown): WorkerError {
+  try {
+    return typedWorkerError(error);
+  } catch {
+    // A reason whose `instanceof` or fields throw: its plain words (failureText never throws), nothing typed.
+    const { name, message } = failureText(error);
+    return { name, message };
+  }
+}
+
+function typedWorkerError(error: unknown): WorkerError {
   if (error instanceof InputMismatchError) {
     const prefix = `The ${error.role} records that the engine read differ from the record table: `;
     return { name: error.name, message: error.message, role: error.role, detail: error.message.slice(prefix.length) };
@@ -148,7 +157,7 @@ function toWorkerError(error: unknown): WorkerError {
       ...(runOutputFailedOf(error) ? { outputFailed: true } : {}),
     };
   }
-  return { name: 'Error', message: String(error) };
+  return { name: 'Error', message: failureText(error).message };
 }
 
 async function prepare(threads: number, argv: readonly string[] | undefined): Promise<void> {
@@ -169,11 +178,14 @@ async function run(command: WorkerRun): Promise<void> {
   const { runId } = command;
   try {
     if (runtime === undefined) throw new Error('the Engine worker was not initialized');
-    const result = await runtime.run(command, (phase) => scope.postMessage({ type: 'phase', generation, runId, phase }));
+    // The page gives each message to the run's sink (gateway.ts, Engine.run's `output`).
+    const output: RunOutputSink = {
+      postMessage: (message, transfer) => scope.postMessage({ type: 'output', generation, runId, message }, transfer),
+    };
+    const result = await runtime.run(command, output, (phase) => scope.postMessage({ type: 'phase', generation, runId, phase }));
     scope.postMessage({ type: 'done', generation, runId, ok: true, result });
   } catch (error) {
     // A run that fails sends no `end`; the data layer discards what arrived.
-    command.output.close();
     scope.postMessage({ type: 'done', generation, runId, ok: false, error: toWorkerError(error) });
   }
 }
@@ -211,13 +223,16 @@ async function validateTool(command: WorkerToolValidate): Promise<void> {
 
 // Test builds drive the worker's run output writer directly, so that the run output
 // contract (web/app/tests/contract/run-output.contract.ts) runs with the writer in this worker.
-const testWriters = new Map<number, { readonly writer: RunOutputWriter; readonly port: MessagePort }>();
+const testWriters = new Map<number, { readonly writer: RunOutputWriter; readonly output: RunOutputSink }>();
 
 function test(command: WorkerTestCommand): void {
   try {
     if (command.type === 'test-open') {
       const id = testWriters.size + 1;
-      testWriters.set(id, { writer: new RunOutputWriter(command.port), port: command.port });
+      const output: RunOutputSink = {
+        postMessage: (message, transfer) => scope.postMessage({ type: 'test-output', writer: id, message }, transfer),
+      };
+      testWriters.set(id, { writer: new RunOutputWriter(output), output });
       scope.postMessage({ type: 'test-reply', id: command.id, ok: true, value: id });
       return;
     }
@@ -225,7 +240,7 @@ function test(command: WorkerTestCommand): void {
     if (entry === undefined) throw new Error(`unknown writer ${command.writer}`);
     if (command.type === 'test-write') entry.writer.write(command.stream as OutputStream, command.bytes);
     else if (command.type === 'test-end') entry.writer.end();
-    else entry.port.postMessage(command.message);
+    else entry.output.postMessage(command.message as RunOutputMessage, []);
     scope.postMessage({ type: 'test-reply', id: command.id, ok: true });
   } catch (error) {
     scope.postMessage({ type: 'test-reply', id: command.id, ok: false, error: toWorkerError(error) });
@@ -235,6 +250,7 @@ function test(command: WorkerTestCommand): void {
 scope.onmessage = (event) => {
   const command = event.data;
   if (command.type === 'init') init(command);
+  else if (command.type === 'threads') threadsSource ??= command.module;
   else if (command.type === 'run') {
     pending = undefined;
     inTurn(() => run(command));

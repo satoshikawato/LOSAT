@@ -44,21 +44,21 @@ pub struct Volume {
     read_failure: Option<super::oid_list::OidListError>,
 }
 
-/// A list's rule for the definition lines of a volume's sequences, with the volume's first OID in
+/// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule
 /// reads the Seq-ids (`Volume::line_mask`).
 #[derive(Debug)]
 struct LineRule {
     rule: std::sync::Arc<DeflineRule>,
-    volume_start: u32,
+    volume_start: i32,
 }
 
-/// The alias files' id lists attached to a volume, with the volume's first OID in the database,
+/// The alias files' id lists attached to a volume, with the volume's `OIDStart` in the database,
 /// which NCBI adds to the tag of each `BL_ORD_ID` before the lists read the Seq-ids.
 #[derive(Debug)]
 struct AliasLines {
     lists: Vec<std::sync::Arc<super::id_list::AliasIdList>>,
-    volume_start: u32,
+    volume_start: i32,
 }
 
 /// File name of `base` with the three-letter extension `{p|n}{ext}`.
@@ -91,6 +91,35 @@ pub enum VolumeHeader {
 #[inline]
 pub(crate) const fn ncbi_protein_length(residues: u32) -> i32 {
     residues as i32
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
+/// The whole bytes of the packed bases of a nucleotide whose bases start at offset `start` and
+/// whose ambiguity data start at offset `amb`, as NCBI's `GetSeqLengthApprox`,
+/// `GetSeqLengthExact` and `x_GetSequence` take them: the offsets' 64-bit difference less one,
+/// narrowed to a signed 32-bit `int` (a defined conversion, kept as a protein's length keeps it:
+/// `ncbi_protein_length`). It is negative where `amb <= start` and where the offsets lie `2^31`
+/// bytes or more apart.
+#[inline]
+pub(crate) const fn ncbi_whole_bytes(start: u32, amb: u32) -> i32 {
+    (amb as i32).wrapping_sub(start as i32).wrapping_sub(1)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
+/// The length of a nucleotide of NCBI's `whole_bytes` (`ncbi_whole_bytes`) whose last byte holds
+/// `remainder` more bases (its two low bits; `oid & 3` in `GetSeqLengthApprox`): four bases a
+/// whole byte plus the remainder, in 64 bits. NCBI multiplies in its 32-bit `int`, which
+/// overflows (undefined in C++; NCBI's build wraps) from `2^29` whole bytes on, the sequences of
+/// `2^31` bases or more; LOSAT keeps the value (PD-LOSAT-NCBI-DEFECTS approved exception 40,
+/// Owner 2026-11-28, Q-D2T-APPROX=B). Every nucleotide length of the database readers is this
+/// one: the approximate length of the list scan's totals, the exact one, `x_GetSequence`'s and
+/// the multithreaded scan's stop. It is negative exactly where `whole_bytes` is (a remainder
+/// adds at most 3), which keeps NCBI's rules for a negative length.
+#[inline]
+pub(crate) const fn ncbi_nucleotide_length(whole_bytes: i32, remainder: u8) -> i64 {
+    whole_bytes as i64 * 4 + (remainder & 3) as i64
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323 (cited at
@@ -190,9 +219,20 @@ impl Volume {
         &self.index
     }
 
-    /// Number of sequences in the volume.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
+    // NCBI gives the volume the OIDs `[start, start + GetNumOIDs())`: none for a negative count
+    // (a stored count of 2^31 or more), whose loops `0..GetNumOIDs()` run zero times and whose
+    // `FindVol` finds no OID (line RG item T8m).
+    /// The number of sequences the volume holds as NCBI reads them: its count
+    /// ([`Volume::ncbi_num_oids`]), 0 when that is negative.
     pub fn num_oids(&self) -> u32 {
-        self.index.num_oids
+        u32::try_from(self.ncbi_num_oids()).unwrap_or(0)
+    }
+
+    /// `CSeqDBVol::GetNumOIDs`: the count of the index file as NCBI's `int`
+    /// ([`IndexFile::ncbi_num_oids`]), negative for a stored count of 2^31 or more.
+    pub fn ncbi_num_oids(&self) -> i32 {
+        self.index.ncbi_num_oids()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
@@ -218,9 +258,10 @@ impl Volume {
         self.lazy_file(&self.seq, "sq")
     }
 
-    /// Makes every read of the sequence file fail with `failure`, the failure of NCBI's OID
-    /// list of the database, before which a search reads no sequence, or no read fail where
-    /// the list is built (`None`; `SeqDb::fail_search_reads_with_oid_list`).
+    /// Makes every read of a sequence fail with `failure`, the failure of NCBI's OID list of the
+    /// database, before which a search reads no sequence, or no read fail where the list is
+    /// built (`None`; `SeqDb::fail_search_reads_with_oid_list`). The read of a length
+    /// (`nucleotide_length_i64`, NCBI's `GetSeqLength`) builds no list and meets no failure.
     pub(super) fn set_sequence_read_failure(
         &mut self,
         failure: Option<super::oid_list::OidListError>,
@@ -234,15 +275,23 @@ impl Volume {
         self.seq_file().map(|_| ())
     }
 
+    /// The failure of NCBI's OID list that every read of a sequence of the volume meets
+    /// (`set_sequence_read_failure`), none where the list is built.
+    pub(super) fn sequence_read_failure(&self) -> Option<SeqDbError> {
+        self.read_failure
+            .as_ref()
+            .map(super::oid_list::OidListError::to_error)
+    }
+
     pub(super) fn hdr_file(&self) -> Result<&DbFile, SeqDbError> {
         self.lazy_file(&self.hdr, "hr")
     }
 
     fn check_range(&self, first: u32, end: u32) -> Result<(), SeqDbError> {
-        if first >= end || end > self.index.num_oids {
+        if first >= end || end > self.num_oids() {
             return Err(SeqDbError::Range(format!(
                 "sequences {first}..{end} are not a non-empty range of the {} sequences of {}",
-                self.index.num_oids,
+                self.num_oids(),
                 self.base.display()
             )));
         }
@@ -256,6 +305,17 @@ impl Volume {
             SeqType::Protein => 1,
             SeqType::Nucleotide => 0,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1804
+    /// The first byte of the sequence file that a block or a retrieval reads for a first
+    /// sequence that starts at `start`: `start - lead()`, or 0 where the protein's residues start
+    /// the file (`start` 0, no byte before them; NCBI's copying readers, `GetBioseq`,
+    /// `GetSequenceAsString` and blastdbcheck's, read the residues only, so its letters are the
+    /// file's first bytes, the leading NUL included). The one owner of that byte; a search refuses
+    /// a protein at `start` 0 (`x_protein_read_range`).
+    fn block_start(&self, start: u64) -> u64 {
+        start.saturating_sub(self.lead())
     }
 
     /// The number of residues of protein `oid` (volume-relative), read
@@ -311,17 +371,18 @@ impl Volume {
         Err(self.x_empty_file_crash())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1804
-    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:755-758
-    /// The bytes of `file` that NCBI's consumer reads for protein `named` (its OID in the
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375-380
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4281-4287
+    /// The bytes of `file` that NCBI's search reads in place for protein `named` (its OID in the
     /// messages) of positive NCBI length `len` that starts at offset `start`: the residues with
-    /// the sentinel bytes around them, `start - 1 .. start + len + 1`. NCBI crashes where the file
-    /// has no bytes (`x_empty_file_crash`) and where `start` is 0 (the leading sentinel lies
-    /// before the mapping). NCBI reads no byte of a protein whose length is not positive. Read
-    /// as source, the cited lines return -1 for a protein whose leading sentinel is the null
-    /// pointer (start offset 1 of a file of no bytes, the first protein of a volume), but the
-    /// NCBI BLAST+ 2.17.0 binary has that test compiled away and crashes there (the frozen row
-    /// `p2_emptyv1_skipfirst_t2` of `nonasc_xprog`, `SIGSEGV`); LOSAT follows the binary.
+    /// the sentinel bytes around them, `start - 1 .. start + len + 1` (the preliminary stage's
+    /// left extension reads the leading sentinel, `B[-1]`, where its band reaches the first
+    /// residue). The copying readers' refusals hold (`x_protein_copy_range`). At `start` 0 the
+    /// file has no byte before the residues for the leading sentinel that LOSAT's search block
+    /// holds, refused here in LOSAT's words alone: what NCBI BLAST+ 2.17.0 does there depends on
+    /// the search (in blastp, blastx and psiblast its read of the byte before the mapping ends by
+    /// `SIGSEGV` where the extension reaches it, and the search completes where none does; its
+    /// rpstblastn completes; probe of line RG item T8p).
     fn x_protein_read_range(
         &self,
         file: &DbFile,
@@ -329,19 +390,17 @@ impl Volume {
         len: i32,
         named: u64,
     ) -> Result<(u64, u64), SeqDbError> {
-        if file.is_empty() {
-            return Err(self.x_empty_file_crash());
-        }
+        let (_, read_end) = self.x_protein_copy_range(file, start, len)?;
         let Some(lead_start) = start.checked_sub(1) else {
-            return Err(SeqDbError::NcbiCrashes {
+            return Err(SeqDbError::Unsupported {
                 path: file.path().to_path_buf(),
                 message: format!(
-                    "sequence {named}: start offset 0 causes NCBI to read before the start of the \
-                     sequence file mapping"
+                    "sequence {named}: start offset 0 leaves no byte before the sequence for the \
+                     leading sentinel of LOSAT's search"
                 ),
             });
         };
-        Ok((lead_start, start + len as u64 + 1))
+        Ok((lead_start, read_end))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
@@ -373,11 +432,13 @@ impl Volume {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:694-710
-    /// Relative index of the first nucleotide in `first..end` whose NCBI `x_GetSequence` length is
-    /// negative, or `None`. Checks that the byte NCBI reads (`file[start + whole_bytes]`) lies
-    /// within the mapped readable length for every scanned OID, reading the byte only when
-    /// `whole_bytes >= 2^29` can overflow 32-bit `whole_bytes * 4`. A sequence file of no bytes
-    /// maps a null pointer, which decides at the first OID (`x_empty_file_nucleotide`).
+    /// Relative index of the first nucleotide in `first..end` whose `x_GetSequence` length
+    /// (`ncbi_nucleotide_length`) is negative, or `None`. Checks that the byte NCBI reads
+    /// (`file[start + whole_bytes]`) lies within the mapped readable length for every scanned OID;
+    /// the byte's value never decides, as the length is negative exactly where the whole bytes
+    /// are (NCBI's 32-bit product, which wraps from `2^29` whole bytes on, is not kept: approved
+    /// exception 40). A sequence file of no bytes maps a null pointer, which decides at the first
+    /// OID (`x_empty_file_nucleotide`).
     pub(super) fn x_first_negative_nucleotide_in(
         &self,
         first: u32,
@@ -399,7 +460,7 @@ impl Volume {
         let readable = file.readable_len();
         for (i, &amb) in amb_offsets.iter().enumerate() {
             let start = seq_offsets[i];
-            let whole_bytes = (amb as i32).wrapping_sub(start as i32).wrapping_sub(1);
+            let whole_bytes = ncbi_whole_bytes(start, amb);
             let last_pos = i64::from(start) + i64::from(whole_bytes);
             if last_pos < 0 {
                 return Err(SeqDbError::NcbiCrashes {
@@ -414,17 +475,8 @@ impl Volume {
             if (last_pos as u64) >= readable {
                 file.x_check_range(last_pos as u64, last_pos as u64 + 1)?;
             }
-            if !(0..(1 << 29)).contains(&whole_bytes) {
-                if whole_bytes < 0 {
-                    return Ok(Some(i as u32));
-                }
-                let last = file.with_range(last_pos as u64, last_pos as u64 + 1, |b| b[0])?;
-                let len_i32 = whole_bytes
-                    .wrapping_mul(4)
-                    .wrapping_add(i32::from(last & 3));
-                if len_i32 < 0 {
-                    return Ok(Some(i as u32));
-                }
+            if whole_bytes < 0 {
+                return Ok(Some(i as u32));
             }
         }
         Ok(None)
@@ -462,9 +514,9 @@ impl Volume {
     /// Opens `.psq` and returns NCBI's `x_GetSequence` signed 32-bit length for protein `oid`
     /// (volume-relative). When `length <= 0`, NCBI performs only pointer arithmetic without
     /// dereferencing `.psq` (also where the file has no bytes); when `length > 0`, the bytes that
-    /// NCBI's consumer reads (`x_protein_read_range`: refused where the file has no bytes, as the
-    /// 2.17.0 binary crashes there also at start offset 1, or `start == 0`) are checked against
-    /// the mapped 4 KiB page.
+    /// NCBI's copying readers read (`x_protein_copy_range`: refused where the file has no bytes,
+    /// as the 2.17.0 binary crashes there also at start offset 1) are checked against the mapped
+    /// 4 KiB page. Its reader is blastdbcheck's `GetSequence` and `GetBioseq`.
     pub fn protein_sequence_len_i32(&self, oid: u32) -> Result<i32, SeqDbError> {
         assert!(
             self.index.seqtype == SeqType::Protein,
@@ -476,9 +528,31 @@ impl Volume {
         if len <= 0 {
             return Ok(len);
         }
-        let (lead_start, read_end) = self.x_protein_read_range(file, start, len, u64::from(oid))?;
-        file.x_check_range(lead_start, read_end)?;
+        let (first, read_end) = self.x_protein_copy_range(file, start, len)?;
+        file.x_check_range(first, read_end)?;
         Ok(len)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1804
+    /// The bytes of `file` that a copying reader of NCBI's (`GetBioseq`, `GetSequenceAsString`,
+    /// blastdbcheck) reads for a protein of positive NCBI length `len` that starts at offset
+    /// `start`, with the sentinel bytes that LOSAT's block holds around them where the file has
+    /// them: `block_start(start) .. start + len + 1`. NCBI crashes where the file has no bytes
+    /// (`x_empty_file_crash`) and reads no byte of a protein whose length is not positive. Read as
+    /// source, the cited lines return -1 for a protein whose leading sentinel is the null pointer
+    /// (start offset 1 of a file of no bytes, the first protein of a volume), but the NCBI BLAST+
+    /// 2.17.0 binary has that test compiled away and crashes there (the frozen row
+    /// `p2_emptyv1_skipfirst_t2` of `nonasc_xprog`, `SIGSEGV`); LOSAT follows the binary.
+    fn x_protein_copy_range(
+        &self,
+        file: &DbFile,
+        start: u64,
+        len: i32,
+    ) -> Result<(u64, u64), SeqDbError> {
+        if file.is_empty() {
+            return Err(self.x_empty_file_crash());
+        }
+        Ok((self.block_start(start), start + len as u64 + 1))
     }
 
     fn checked_protein_range(&self, oid: u32) -> Result<(&DbFile, u64, u64), SeqDbError> {
@@ -488,11 +562,11 @@ impl Volume {
         );
         self.check_range(oid, oid.saturating_add(1))?;
         let (start, end) = self.index.sequence_range(oid)?;
-        if start < 1 || end <= start {
+        if end <= start {
             return Err(self.index.sequence_changed(oid, 2));
         }
         let file = self.seq_file()?;
-        file.x_check_range(start - 1, end)?;
+        file.x_check_range(self.block_start(start), end)?;
         Ok((file, start, end))
     }
 
@@ -530,6 +604,31 @@ impl Volume {
         file.read_range(start + offset, start + slice_end)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
+    /// No NCBI counterpart (only where the bytes are kept): the first `end` residues of protein
+    /// `oid` (volume-relative; all of them where it has fewer) between two `sentinel` bytes, in a
+    /// new buffer of exactly those bytes, or of `least` residues and the two bytes where that is
+    /// more, with the protein's number of residues. The checks of `protein_length`, then those of
+    /// the whole protein's range in `.psq` (`read_protein_slice`'s, as `x_GetSequence` makes
+    /// them), before the buffer is allocated; then the read of those residues alone.
+    pub(crate) fn x_read_protein_head(
+        &self,
+        oid: u32,
+        end: usize,
+        (sentinel, least): (u8, usize),
+    ) -> Result<(Vec<u8>, usize), SeqDbError> {
+        let residues = self.protein_length(oid)? as usize;
+        let (file, start, _) = self.checked_protein_range(oid)?;
+        let read = residues.min(end);
+        let mut bytes = Vec::new();
+        bytes.reserve_exact(read.max(least) + 2);
+        bytes.push(sentinel);
+        bytes.resize(read + 1, 0);
+        file.read_exact_at(&mut bytes[1..], start)?;
+        bytes.push(sentinel);
+        Ok((bytes, residues))
+    }
+
     /// Bytes of the sequence file that a block of the sequences `first..end`
     /// occupies (protein: with the sentinel bytes around them; nucleotide:
     /// with their ambiguity data).
@@ -539,8 +638,8 @@ impl Volume {
             self.index.sequence_start(first)?,
             self.index.sequence_start(end)?,
         );
-        // Ascending when the arrays are held (checked at open); read from the file, the two
-        // entries can disagree only if the file changed after the open.
+        // The open does not check that the offsets ascend: a pair that does not is refused here,
+        // where the block is read (`checked_sub`), as the offsets are read from the file.
         let bytes = stop.checked_sub(start).ok_or_else(|| {
             self.index
                 .sequence_changed(first, (end - first) as usize + 1)
@@ -668,7 +767,9 @@ impl Volume {
     // NCBI points into the mapped file one sequence at a time; LOSAT copies
     // the bytes of a contiguous range of sequences with one positioned read.
     // The protein range starts one byte early, so every sequence of the block
-    // has its sentinel byte on both sides as in NCBI's buffer.
+    // has its sentinel byte on both sides as in NCBI's buffer, except a first
+    // protein at offset 0 of the file, which has no byte before it
+    // (`block_start`; the searches read `read_protein_search_block`).
     /// Reads the sequences `first..end` (volume-relative, non-empty) as one
     /// block. `first_ordinal` is the database ordinal id of `first`, `first_oid` its OID in the
     /// database, which the block's messages name (the sequences of a block have consecutive OIDs).
@@ -728,8 +829,10 @@ impl Volume {
         )
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `read_block` with the bytes in a buffer of
-    /// `File::x_read_range_mapped`.
+    /// No NCBI counterpart (only where the bytes are kept): `read_block` with the bytes in a
+    /// buffer of `DbFile::x_read_range_mapped` (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on 64-bit glibc; a new buffer otherwise). Used by `LOSAT_X_BNMAPPED` and
+    /// `SeqDb::x_read_sequence_pooled`.
     pub fn x_read_block_mapped(
         &self,
         first: u32,
@@ -742,7 +845,7 @@ impl Volume {
 
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): `read_block` with the bytes in the
     /// worker's buffer `kept` (`File::x_read_range_into`; `SequenceBlock::x_into_kept` gives the
-    /// buffer back).
+    /// buffer back). Also `SeqDb::x_read_sequence_into`'s read.
     pub fn x_read_block_into(
         &self,
         first: u32,
@@ -854,8 +957,8 @@ impl Volume {
         // only computes pointer arithmetic without dereferencing `.psq`; negative lengths end
         // iteration in multithreaded DB-split mode (`seqdbimpl.cpp:699-707`), length 0 is skipped
         // in both single-thread and multithreaded modes, and a positive length is refused where
-        // the consumer's read crashes NCBI (`x_protein_read_range`: a file of no bytes, or
-        // `start == 0`, where the leading sentinel lies before the mapping).
+        // the file has no bytes (NCBI crashes) or no byte before it (`start == 0`: no leading
+        // sentinel) (`x_protein_read_range`).
         let count = seq_offsets.len() - 1;
         let mut data = vec![0u8];
         let mut packed_offsets = Vec::with_capacity(seq_offsets.len());
@@ -1048,7 +1151,7 @@ impl Volume {
                 self.x_empty_file_nucleotide(start)?;
                 -1
             } else {
-                let whole_bytes = (amb as i32).wrapping_sub(start as i32).wrapping_sub(1);
+                let whole_bytes = ncbi_whole_bytes(start, amb);
                 let last_pos = i64::from(start) + i64::from(whole_bytes);
                 if last_pos < 0 {
                     return Err(SeqDbError::NcbiCrashes {
@@ -1139,9 +1242,7 @@ impl Volume {
     ) -> Result<SequenceBlock, SeqDbError> {
         let seqtype = self.index.seqtype;
         let valid_seq = match seqtype {
-            SeqType::Protein => {
-                seq_offsets[0] >= 1 && seq_offsets.windows(2).all(|pair| pair[0] < pair[1])
-            }
+            SeqType::Protein => seq_offsets.windows(2).all(|pair| pair[0] < pair[1]),
             SeqType::Nucleotide => seq_offsets.windows(2).all(|pair| pair[0] <= pair[1]),
         };
         if !valid_seq {
@@ -1149,10 +1250,12 @@ impl Volume {
         }
         // For `amb <= start`, NCBI reads byte `start - 1` (inside the mapping when `amb >= 1`,
         // before the mapping when `amb == 0`); for `amb > next`, NCBI reads into the next
-        // sequence's bytes (and multithreaded `blastn` aborts on traceback). `read_block` (used
-        // by `tblastn` and `tblastx`) refuses any `!(start < amb <= next)` (see `refusals.md`);
-        // `blastn`, `blastdbcmd`, and `blastdbcheck` use `read_nucleotide_search_block` /
-        // `nucleotide_length_i32`.
+        // sequence's bytes (and multithreaded `blastn` aborts on traceback). `read_block` refuses
+        // any `!(start < amb <= next)` (see `refusals.md`); of its callers `SeqDb::read_block` and
+        // `SeqDb::read_sequence_at`, only `makeblastdb -input_type blastdb`
+        // (`writedb::raw_source`) reads nucleotides. `blastn`, `tblastn`, `tblastx`, `blastdbcmd`,
+        // and `blastdbcheck` use `read_nucleotide_search_block` /
+        // `read_nucleotide_search_sequence` / `nucleotide_length_i64`.
         if !amb_offsets
             .iter()
             .enumerate()
@@ -1178,7 +1281,7 @@ impl Volume {
         buffer: BlockBuffer<'_>,
     ) -> Result<SequenceBlock, SeqDbError> {
         let seqtype = self.index.seqtype;
-        let data_start = u64::from(seq_offsets[0]) - self.lead();
+        let data_start = self.block_start(u64::from(seq_offsets[0]));
         let data_end = u64::from(seq_offsets[seq_offsets.len() - 1]);
         let file = self.seq_file()?;
         let data = match buffer {
@@ -1222,6 +1325,72 @@ impl Volume {
         self.check_range(first, end)?;
         let seq_offsets = self.index.sequence_offsets(first, end)?;
         let amb_offsets = self.index.ambiguity_offsets(first, end)?;
+        self.x_nucleotide_check_offsets(first, first_ordinal, first_oid, &seq_offsets, &amb_offsets)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841,2350-2363
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+    /// What `read_nucleotide_search_block_mt(first, end, first_ordinal, first_oid,
+    /// stop_at_negative)` of one nucleotide (`end == first + 1`) gives `nucleotide_len(0)` and
+    /// `ambiguity_runs(0)`, or `None` where that read stops (`stopped_at_negative`). A sequence
+    /// whose ambiguity offset lies inside its data, in a sequence file with bytes, is checked as
+    /// `x_nucleotide_check` checks it, without its 2-bit data; any other is that read itself (a
+    /// negative length is a sequence of no bases, which NCBI's search skips, an ambiguity offset
+    /// past the next sequence gives ambiguity data that cannot be read, and a sequence file of no
+    /// bytes is read as NCBI maps it), so the rules of the irregular offsets have one owner.
+    pub fn x_nucleotide_search_check(
+        &self,
+        first: u32,
+        end: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+        stop_at_negative: bool,
+    ) -> Result<Option<(usize, SequenceBlock)>, SeqDbError> {
+        assert!(
+            self.index.seqtype == SeqType::Nucleotide && end == first.wrapping_add(1),
+            "the check of one nucleotide"
+        );
+        self.check_range(first, end)?;
+        let seq_offsets = self.index.sequence_offsets(first, end)?;
+        let amb_offsets = self.index.ambiguity_offsets(first, end)?;
+        if seq_offsets[0] < amb_offsets[0]
+            && amb_offsets[0] <= seq_offsets[1]
+            && !self.seq_file()?.is_empty()
+        {
+            return self
+                .x_nucleotide_check_offsets(
+                    first,
+                    first_ordinal,
+                    first_oid,
+                    &seq_offsets,
+                    &amb_offsets,
+                )
+                .map(Some);
+        }
+        let block = self.read_nucleotide_search_block_mt(
+            first,
+            end,
+            first_ordinal,
+            first_oid,
+            stop_at_negative,
+        )?;
+        if block.stopped_at_negative() {
+            return Ok(None);
+        }
+        let length = block.nucleotide_len(0)?;
+        Ok(Some((length, block)))
+    }
+
+    /// `x_nucleotide_check` of the one nucleotide `first` whose offsets `seq_offsets` (its start
+    /// and the next one's) and `amb_offsets` (its ambiguity offset) the index gave.
+    fn x_nucleotide_check_offsets(
+        &self,
+        first: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+        seq_offsets: &[u32],
+        amb_offsets: &[u32],
+    ) -> Result<(usize, SequenceBlock), SeqDbError> {
         let (start, amb_start, next) = (seq_offsets[0], amb_offsets[0], seq_offsets[1]);
         if start > next {
             return Err(self.index.sequence_changed(first, seq_offsets.len()));
@@ -1264,7 +1433,8 @@ impl Volume {
         self.check_range(first, end)?;
         let offsets = self.index.sequence_offsets(first, end)?;
         // The residues end before the sentinel byte at the start of the next sequence's offset;
-        // read from the file, the entries can break that only if the file changed after the open.
+        // the open does not check the order of the offsets, so a pair that breaks it (or leaves
+        // no room for the sentinel) is refused here, where the lengths are read.
         offsets
             .windows(2)
             .map(|pair| {
@@ -1408,12 +1578,12 @@ impl Volume {
     }
 
     /// Restricts the definition lines that the reads of this volume give to those `rule`
-    /// keeps (`SeqDb::restrict_taxids`, `restrict_seqids`); `volume_start` is the volume's first
-    /// OID in the database.
+    /// keeps (`SeqDb::restrict_taxids`, `restrict_seqids`); `volume_start` is the volume's
+    /// `OIDStart` in the database (`VolumeRange::start`).
     pub(super) fn set_defline_rule(
         &mut self,
         rule: std::sync::Arc<DeflineRule>,
-        volume_start: u32,
+        volume_start: i32,
     ) {
         self.defline_rule = Some(LineRule { rule, volume_start });
     }
@@ -1446,11 +1616,12 @@ impl Volume {
     }
 
     /// Attaches the alias files' id lists that reach this volume (`SeqDb::read_alias_tree`), or
-    /// clears them when `lists` is empty; `volume_start` is the volume's first OID in the database.
+    /// clears them when `lists` is empty; `volume_start` is the volume's `OIDStart` in the
+    /// database (`VolumeRange::start`).
     pub(super) fn set_alias_lists(
         &mut self,
         lists: Vec<std::sync::Arc<super::id_list::AliasIdList>>,
-        volume_start: u32,
+        volume_start: i32,
     ) {
         self.alias_lines = (!lists.is_empty()).then_some(AliasLines {
             lists,
@@ -1550,7 +1721,7 @@ impl Volume {
         };
         let reads_seqids = alias.is_some() || user.is_some_and(|rule| rule.rule.reads_seqids());
         let adjusted;
-        let set = if volume_start > 0 && super::has_ordinal_tag(set) {
+        let set = if volume_start != 0 && super::has_ordinal_tag(set) {
             let mut copy = set.clone();
             match super::adjust_ordinal_tags(&mut copy, volume_start) {
                 Ok(_) => {
@@ -1561,7 +1732,10 @@ impl Volume {
                 // exception and changes none of its tests, and the reports adjust the kept lines
                 // again where they read them.
                 Err(super::OrdinalTagError::PastSigned32) if !reads_seqids => set,
-                Err(error) => return Err(error.error(&self.base, volume_start + oid)),
+                Err(error) => {
+                    let named = i64::from(volume_start) + i64::from(oid);
+                    return Err(error.error(&self.base, named));
+                }
             }
         } else {
             set
@@ -1883,80 +2057,98 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
-    /// Signed 32-bit exact length of nucleotide `oid` (volume-relative; `named` its OID in the
-    /// database) as NCBI's `GetSeqLengthExact` computes it (`GetSeqLength`: blastdbcmd's
-    /// `-outfmt %l` and `-exact_length`, the first OID's length of a search). It copies the last
-    /// byte of the packed bases out of the file, which crashes NCBI on a file of no bytes at any
-    /// offset (`x_empty_file_crash`); otherwise [`Self::x_nucleotide_length_from_last_byte`].
-    pub fn nucleotide_length_i32(&self, oid: u32, named: u32) -> Result<i32, SeqDbError> {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+    // `GetSeqLength` finds the volume and reads the length; it builds no OID list, so a list that
+    // fails to build (an alias file's missing `OIDLIST`) does not fail it: a search's setup reads
+    // OID 0's length there, and the search fails at its first read of a sequence (line RG T8n,
+    // review B1).
+    /// The exact length of nucleotide `oid` (volume-relative; `named` its OID in the database) as
+    /// NCBI's `GetSeqLengthExact` computes it (`GetSeqLength`: blastdbcmd's `-outfmt %l` and
+    /// `-exact_length`, the first OID's length of a search), without the overflow of its 32-bit
+    /// product (`ncbi_nucleotide_length`). It copies the byte before the ambiguity offset
+    /// (`end_offset - 1`) out of the file, which crashes NCBI on a file of no bytes at any offset
+    /// (`x_empty_file_crash`); for an ambiguity offset of 0 that byte lies before the mapping, an
+    /// undefined read (what NCBI gives there depends on the memory before the mapping), refused. It
+    /// opens the sequence file without the failure of the search's OID list
+    /// (`set_sequence_read_failure`), which NCBI's read of a length does not meet.
+    pub fn nucleotide_length_i64(&self, oid: u32, named: u32) -> Result<i64, SeqDbError> {
         let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
-        let file = self.seq_file()?;
+        let file = self.lazy_file(&self.seq, "sq")?;
         if file.is_empty() {
             return Err(self.x_empty_file_crash());
         }
-        self.x_nucleotide_length_from_last_byte(file, start, amb_start, named)
+        let at = i64::from(amb_start) - 1;
+        self.x_nucleotide_length_from_byte(file, start, amb_start, at, named)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
-    /// Signed 32-bit length of nucleotide `oid` (volume-relative; `named` its OID in the
-    /// database) as NCBI's `x_GetSequence` gives it to the readers of the letters (`GetBioseq`,
-    /// `x_GetAmbigSeq`): [`Self::nucleotide_sequence_or_null_i32`], with NCBI's null pointer
-    /// as its length of -1.
-    pub fn nucleotide_sequence_len_i32(&self, oid: u32, named: u32) -> Result<i32, SeqDbError> {
-        Ok(self
-            .nucleotide_sequence_or_null_i32(oid, named)?
-            .unwrap_or(-1))
+    /// The length of nucleotide `oid` (volume-relative; `named` its OID in the database) as
+    /// NCBI's `x_GetSequence` gives it to the readers of the letters (`GetBioseq`,
+    /// `x_GetAmbigSeq`, the maskers' and SAM's IUPAC readers): [`Self::nucleotide_sequence_or_null_i64`],
+    /// with NCBI's null pointer as its length of -1. A positive length past NCBI's signed 32-bit
+    /// `int` is refused: LOSAT's readers of the letters, as NCBI's, hold a position in 32 bits
+    /// (NCBI's own length wraps there, `ncbi_nucleotide_length`).
+    pub fn nucleotide_letters_len(&self, oid: u32, named: u32) -> Result<i64, SeqDbError> {
+        let length = self
+            .nucleotide_sequence_or_null_i64(oid, named)?
+            .unwrap_or(-1);
+        if length > i64::from(i32::MAX) {
+            return Err(self.x_longer_than_int(named));
+        }
+        Ok(length)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
     /// NCBI's `x_GetSequence` of nucleotide `oid` (volume-relative; `named` its OID in the
     /// database): `None` where it returns the null pointer (with a length of -1), which a file of
     /// no bytes maps at offset 0, the crash at any other offset of that file
-    /// (`x_empty_file_nucleotide`); otherwise the signed 32-bit length
-    /// ([`Self::x_nucleotide_length_from_last_byte`]). The one owner of the reader, for the callers
-    /// that test the pointer itself (`GetSequence` in blastdbcheck).
-    pub fn nucleotide_sequence_or_null_i32(
+    /// (`x_empty_file_nucleotide`); otherwise the length of [`ncbi_nucleotide_length`] from the
+    /// byte NCBI reads, `file[start + whole_bytes]` (before the sequence's start where its offsets
+    /// lie `2^31` bytes or more apart, so NCBI crashes there). The one owner of the reader, for
+    /// the callers that test the pointer itself (`GetSequence` in blastdbcheck).
+    pub fn nucleotide_sequence_or_null_i64(
         &self,
         oid: u32,
         named: u32,
-    ) -> Result<Option<i32>, SeqDbError> {
+    ) -> Result<Option<i64>, SeqDbError> {
         let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
         let file = self.seq_file()?;
         if file.is_empty() {
             self.x_empty_file_nucleotide(start)?;
             return Ok(None);
         }
-        self.x_nucleotide_length_from_last_byte(file, start, amb_start, named)
+        let at = i64::from(start) + i64::from(ncbi_whole_bytes(start, amb_start));
+        self.x_nucleotide_length_from_byte(file, start, amb_start, at, named)
             .map(Some)
     }
 
-    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative).
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:671-681
+    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative), read
+    /// as NCBI's `GetSeqStartEnd` reads them ([`IndexFile::nucleotide_words`]): the sequence
+    /// offset, then the ambiguity offset, so an offset past the index file's mapping is refused
+    /// at the first one NCBI reads there.
     fn x_nucleotide_start_and_ambiguity(&self, oid: u32) -> Result<(u32, u32), SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
-        let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
-        let seq = self.index.sequence_offsets(oid, oid + 1)?;
-        Ok((seq[0], amb[0]))
+        self.index.nucleotide_words(oid)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-323
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
-    /// The signed 32-bit length of a nucleotide that starts at `start` of the non-empty `file`
-    /// and whose ambiguity data starts at `amb_start`:
-    /// `whole_bytes * 4 + (file[start + whole_bytes] & 3)` where `whole_bytes = int(amb - start - 1)`.
-    /// Refuses offsets whose `start + whole_bytes < 0` (e.g. `amb == 0`), where NCBI reads before
-    /// the sequence file mapping and crashes.
-    fn x_nucleotide_length_from_last_byte(
+    /// The length of a nucleotide that starts at `start` of the non-empty `file` and whose
+    /// ambiguity data starts at `amb_start`, where NCBI reads the byte of the bases' count at
+    /// `at` (`GetSeqLengthExact`: `amb_start - 1`; `x_GetSequence`: `start + whole_bytes`):
+    /// [`ncbi_nucleotide_length`] of the whole bytes and that byte. Refuses an `at` before the
+    /// sequence file mapping (e.g. `amb_start == 0`), an undefined read in NCBI (a crash or
+    /// not, from the memory before the mapping), or past its end, where NCBI crashes.
+    fn x_nucleotide_length_from_byte(
         &self,
         file: &DbFile,
         start: u32,
         amb_start: u32,
+        at: i64,
         named: u32,
-    ) -> Result<i32, SeqDbError> {
-        let whole_bytes = (amb_start as i32)
-            .wrapping_sub(start as i32)
-            .wrapping_sub(1);
-        let last_pos = i64::from(start) + i64::from(whole_bytes);
-        if last_pos < 0 {
+    ) -> Result<i64, SeqDbError> {
+        if at < 0 {
             return Err(SeqDbError::NcbiCrashes {
                 path: file.path().to_path_buf(),
                 message: format!(
@@ -1965,24 +2157,22 @@ impl Volume {
                 ),
             });
         }
-        // NCBI's `GetSeqLengthExact` and `x_GetSequence` do pointer arithmetic on `start` and
-        // dereference only `file[start + whole_bytes]`.
-        let last = file.with_range(last_pos as u64, last_pos as u64 + 1, |b| b[0])?;
-        if whole_bytes >= 0 {
-            let length = (whole_bytes as u64) * 4 + u64::from(last & 3);
-            if length > i32::MAX as u64 {
-                return Err(SeqDbError::Format {
-                    path: file.path().to_path_buf(),
-                    message: format!(
-                        "sequence {named}: the sequence is longer than a signed 32-bit length"
-                    ),
-                });
-            }
-            return Ok(length as i32);
+        let last = file.with_range(at as u64, at as u64 + 1, |b| b[0])?;
+        Ok(ncbi_nucleotide_length(
+            ncbi_whole_bytes(start, amb_start),
+            last,
+        ))
+    }
+
+    /// The refusal of a nucleotide (`named`: its OID in the database) whose length passes NCBI's
+    /// signed 32-bit `int`, which LOSAT's readers of a nucleotide's letters hold (as NCBI's do).
+    fn x_longer_than_int(&self, named: u32) -> SeqDbError {
+        SeqDbError::Format {
+            path: with_extension(&self.base, self.index.seqtype, "sq"),
+            message: format!(
+                "sequence {named}: the sequence is longer than a signed 32-bit length"
+            ),
         }
-        Ok(whole_bytes
-            .wrapping_mul(4)
-            .wrapping_add(i32::from(last & 3)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323 (quoted
@@ -2004,56 +2194,86 @@ impl Volume {
         let last = file.with_range(amb_start - 1, amb_start, |last| last[0])?;
         let length = packed_length(start, amb_start, last);
         if length > i32::MAX as u64 {
-            return Err(SeqDbError::Format {
-                path: file.path().to_path_buf(),
-                message: format!(
-                    "sequence {named}: the sequence is longer than a signed 32-bit length"
-                ),
-            });
+            return Err(self.x_longer_than_int(named));
         }
         Ok(length as usize)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1647
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1424
     /// The IUPAC letters `[from, to)` of nucleotide `oid` (volume-relative; `named` its OID in
-    /// the database, which the messages name), as its stored data give them: the 2-bit bases of the range and the ambiguity runs that overlap
-    /// it. Only the bytes of the range and the sequence's ambiguity data are read.
+    /// the database, which the messages name), as its stored data give them: the 2-bit bases of
+    /// the range and the ambiguity runs that overlap it, as NCBI's `rebuild` writes them:
+    /// `RebuildDna::Na8` rebuilds the region up to `to` (`GetAmbigSeq` of a range), `Na4` the
+    /// whole sequence (`GetBioseq`, whose letters of the range are written). Only the bytes of the
+    /// range and the sequence's ambiguity data are read.
     pub fn nucleotide_iupac_range(
         &self,
         oid: u32,
         named: u32,
         from: usize,
         to: usize,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, SeqDbError> {
-        let ambiguity = self.nucleotide_ambiguity(oid, named)?;
+        let region_end = match rebuild {
+            RebuildDna::Na8 => Some(to),
+            RebuildDna::Na4 => None,
+        };
+        let ambiguity = self.x_nucleotide_ambiguity(oid, named, rebuild, region_end)?;
         self.nucleotide_iupac_range_with(oid, named, from, to, &ambiguity)
     }
 
     /// The IUPAC letters of the whole nucleotide `oid` (volume-relative; `named` its OID in the
-    /// database): [`Volume::nucleotide_iupac_range`] of `[0, length)` with the length that
-    /// [`Volume::nucleotide_ambiguity`] reads, not read a second time.
-    pub fn nucleotide_iupac(&self, oid: u32, named: u32) -> Result<Vec<u8>, SeqDbError> {
-        let ambiguity = self.nucleotide_ambiguity(oid, named)?;
+    /// database) as NCBI's `rebuild` writes them: [`Volume::nucleotide_iupac_range`] of
+    /// `[0, length)` with the length that [`Volume::nucleotide_ambiguity`] reads, not read a second
+    /// time.
+    pub fn nucleotide_iupac(
+        &self,
+        oid: u32,
+        named: u32,
+        rebuild: RebuildDna,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        let ambiguity = self.nucleotide_ambiguity(oid, named, rebuild)?;
         self.nucleotide_iupac_range_with(oid, named, 0, ambiguity.length, &ambiguity)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1647,2350-2386
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:652-662
     /// The length of nucleotide `oid` (volume-relative; `named` its OID in the database), as
-    /// `x_GetSequence` gives it ([`Volume::nucleotide_sequence_len_i32`]), and its decoded
-    /// ambiguity runs, read once for any number of [`Volume::nucleotide_iupac_range_with`] calls
-    /// on the same sequence.
+    /// `x_GetSequence` gives it to the readers of the letters ([`Volume::nucleotide_letters_len`]),
+    /// and the ambiguity runs that NCBI's `rebuild` of the whole sequence writes
+    /// (`decode_ambiguity_runs`), read once for any number of
+    /// [`Volume::nucleotide_iupac_range_with`] calls on the same sequence.
     pub fn nucleotide_ambiguity(
         &self,
         oid: u32,
         named: u32,
+        rebuild: RebuildDna,
     ) -> Result<NucleotideAmbiguity, SeqDbError> {
-        let length_i32 = self.nucleotide_sequence_len_i32(oid, named)?;
+        self.x_nucleotide_ambiguity(oid, named, rebuild, None)
+    }
+
+    /// [`Volume::nucleotide_ambiguity`] of the rebuild of the bases before `region_end` (none:
+    /// the whole sequence), at most the length.
+    fn x_nucleotide_ambiguity(
+        &self,
+        oid: u32,
+        named: u32,
+        rebuild: RebuildDna,
+        region_end: Option<usize>,
+    ) -> Result<NucleotideAmbiguity, SeqDbError> {
+        let length = self.nucleotide_letters_len(oid, named)?;
         let file = self.seq_file()?;
         let seq = self.index.sequence_offsets(oid, oid + 1)?;
-        if length_i32 < 1 {
-            return Ok(NucleotideAmbiguity::new(0, u64::from(seq[0]), Vec::new()));
+        if length < 1 {
+            return Ok(NucleotideAmbiguity::new(
+                0,
+                u64::from(seq[0]),
+                Vec::new(),
+                None,
+            ));
         }
-        let length = length_i32 as usize;
+        let length = length as usize;
         let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
         let (packed_start, amb_start, next) = (seq[0], amb[0], seq[1]);
         if amb_start > next {
@@ -2062,7 +2282,7 @@ impl Volume {
                 message: super::AMBIGUITY_DATA_ERROR.to_string(),
             });
         }
-        let mut runs = Vec::new();
+        let (mut runs, mut reach) = (Vec::new(), None);
         if u64::from(amb_start) < u64::from(next) {
             let words: Vec<u32> =
                 file.with_range(u64::from(amb_start), u64::from(next), |data| {
@@ -2070,16 +2290,26 @@ impl Volume {
                         .map(|word| u32::from_be_bytes([word[0], word[1], word[2], word[3]]))
                         .collect()
                 })?;
-            runs = decode_ambiguity_runs(&words).map_err(|message| SeqDbError::Format {
-                path: file.path().to_path_buf(),
-                message: format!("sequence {named}: {message}"),
-            })?;
+            let end = region_end.map_or(length, |end| end.min(length));
+            (runs, reach) = x_decode_ambiguity_runs(&words, rebuild, end)
+                .map_err(|message| x_sequence_format_error(file.path(), named, message))?;
         }
         Ok(NucleotideAmbiguity::new(
             length,
             u64::from(packed_start),
             runs,
+            reach,
         ))
+    }
+
+    /// The error of a read of nucleotide `oid` (`named` its OID in the database) whose rebuild
+    /// reads past its ambiguity data (`NucleotideAmbiguity::reach`), the error of
+    /// `decode_ambiguity_runs` there.
+    fn x_overrun_error(&self, named: u32) -> SeqDbError {
+        match self.seq_file() {
+            Ok(file) => x_sequence_format_error(file.path(), named, AMBIGUITY_OVERRUN),
+            Err(error) => error,
+        }
     }
 
     /// [`Volume::nucleotide_iupac_range`] with the length and the ambiguity runs that
@@ -2093,12 +2323,94 @@ impl Volume {
         to: usize,
         ambiguity: &NucleotideAmbiguity,
     ) -> Result<Vec<u8>, SeqDbError> {
-        let length = ambiguity.length;
-        if from > to || to > length {
-            return Err(SeqDbError::Range(format!(
-                "letters {from}..{to} are outside sequence {named}, which has {length}"
-            )));
+        // The rebuild of the region that `ambiguity` was read for reads past the data.
+        if ambiguity.reach.is_some() {
+            return Err(self.x_overrun_error(named));
         }
+        self.x_iupac_range(oid, named, from, to, ambiguity)
+    }
+
+    /// The letters `[from, to)` of `ambiguity`'s rebuild, without the test of its reach.
+    fn x_iupac_range(
+        &self,
+        oid: u32,
+        named: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        x_check_letters(named, from, to, ambiguity.length)?;
+        let mut letters = self.x_iupac_bases(oid, from, to, ambiguity)?;
+        ambiguity.overlay(from, to, &mut letters);
+        Ok(letters)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
+    /// [`Volume::nucleotide_iupac_range_with`] as NCBI's formatters read a database nucleotide
+    /// (its data loader, `CCachedSequence::SplitSeqData` with fixed slices): in the slices of
+    /// `loader_slices`, each rebuilt as its own region (`GetAmbigSeq` of the slice,
+    /// `x_overlay_runs_in_ranges`) and read whole; where those letters are the whole sequence's
+    /// (`loader_slices` gives none), `nucleotide_iupac_range_with`'s. Ambiguity data shorter than
+    /// their count fail where the slices up to the one that holds the range's last base read past
+    /// them (`loader_read_check`); the slices before give their letters.
+    pub fn loader_iupac_range_with(
+        &self,
+        oid: u32,
+        named: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        if from < to {
+            self.loader_read_check(named, to, ambiguity)?;
+        }
+        let length = ambiguity.length;
+        if !x_loader_sliced(length, || ambiguity.descend) || from >= to {
+            return self.x_iupac_range(oid, named, from, to, ambiguity);
+        }
+        x_check_letters(named, from, to, length)?;
+        // The slices that hold the range, read whole: each is its own region.
+        let (first, end) = ambiguity.loader_span(from, to);
+        let mut letters = self.x_iupac_bases(oid, first, end, ambiguity)?;
+        ambiguity.loader_overlay(first, end, &mut letters);
+        letters.truncate(to - first);
+        letters.drain(..from - first);
+        Ok(letters)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
+    /// NCBI's data loader's read of the bases before `to` of the nucleotide whose `ambiguity`
+    /// [`Volume::nucleotide_ambiguity`] read (`named` its OID in the database): its slices up to
+    /// the one that holds base `to - 1` (`loader_end`) read ambiguity data shorter than their
+    /// count up to their end, an error where they read past them (`AmbiguityReach::reads_past`),
+    /// as NCBI's loader does. The one test of such reads (`loader_iupac_range_with`, and the
+    /// searches' checks of the sequences their reports show).
+    pub fn loader_read_check(
+        &self,
+        named: u32,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<(), SeqDbError> {
+        let length = ambiguity.length;
+        match ambiguity.reach {
+            Some(reach) if reach.reads_past(loader_end(length, to.min(length))) => {
+                Err(self.x_overrun_error(named))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The IUPAC letters of the 2-bit bases `[from, to)` (inside the sequence) of nucleotide `oid`
+    /// of `ambiguity`, without its runs: one read of the range's packed bytes.
+    fn x_iupac_bases(
+        &self,
+        oid: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
         let first_byte = (from / 4) as u64;
         let end_byte = (to as u64).div_ceil(4);
@@ -2106,14 +2418,12 @@ impl Volume {
             ambiguity.packed_start + first_byte,
             ambiguity.packed_start + end_byte,
         )?;
-        let mut letters: Vec<u8> = (from..to)
+        Ok((from..to)
             .map(|at| {
                 let byte = packed[at / 4 - first_byte as usize];
                 b"ACGT"[usize::from((byte >> (6 - 2 * (at % 4))) & 3)]
             })
-            .collect();
-        ambiguity.overlay(from, to, &mut letters);
-        Ok(letters)
+            .collect())
     }
 
     /// EXPERIMENT (LOSAT_X_DBIDXREAD): calls `visit(oid, self.deflines(oid))`
@@ -2342,7 +2652,8 @@ pub(super) fn held_block_end(offsets: &[u32], first: u32, max_bytes: u64, lead: 
 enum BlockBuffer<'a> {
     /// A new buffer (`read_block`).
     New,
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `File::x_read_range_mapped`'s buffer.
+    /// `DbFile::x_read_range_mapped`'s buffer (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on 64-bit glibc; a new buffer otherwise).
     Mapped,
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer
     /// (`File::x_read_range_into`).
@@ -2386,6 +2697,64 @@ pub struct AmbiguityRun {
     pub ncbi4na: u8,
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/data_loaders/blastdb/bdbloader.hpp:67
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The bases of a slice of NCBI's data loader (`kSequenceSliceSize`; fixed slices, its default),
+/// `loader_slices`.
+const LOADER_SLICE: usize = 65_536;
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The slices of NCBI's data loader, through which its formatters read a database nucleotide of
+/// `length` bases whose ambiguity runs are `runs` (in stored order, as `decode_ambiguity_runs`
+/// gives them): `LOADER_SLICE` bases each from the start, the last one cut at the end, each
+/// rebuilt as its own region (`x_overlay_runs_in_ranges`). `None` where those letters are the
+/// whole sequence's: a sequence of at most `LOADER_SLICE` bases (one region, the whole
+/// sequence) or whose runs' offsets do not decrease (`na8_runs_descend` false; makeblastdb
+/// writes them so). Every reader of the letters that LOSAT's reports show takes the slices from
+/// here (`Volume::loader_iupac_range_with`, `PackedNucleotide::loader`).
+pub fn loader_slices(length: usize, runs: &[AmbiguityRun]) -> Option<Vec<(usize, usize)>> {
+    x_loader_sliced(length, || na8_runs_descend(runs)).then(|| x_loader_slices_in(0, length))
+}
+
+/// Whether the slices of NCBI's data loader of a sequence of `length` bases can give other letters
+/// than the whole sequence's (`loader_slices`), where `descend` tells whether its runs' offsets
+/// decrease (`na8_runs_descend`), asked only of a sequence of more than one slice (a shorter one
+/// skips the scan of its runs).
+fn x_loader_sliced(length: usize, descend: impl FnOnce() -> bool) -> bool {
+    length > LOADER_SLICE && descend()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The end of the last slice of NCBI's data loader (`loader_slices`) that holds the bases before
+/// `to` (`0 < to <= length`) of a sequence of `length` bases: the end of the region that its
+/// rebuild of the slices reads the ambiguity data to (`AmbiguityReach::reads_past`; a sequence of
+/// at most `LOADER_SLICE` bases is one region, its own).
+pub fn loader_end(length: usize, to: usize) -> usize {
+    to.div_ceil(LOADER_SLICE)
+        .saturating_mul(LOADER_SLICE)
+        .min(length)
+}
+
+/// The slices of NCBI's data loader (`loader_slices`) from base `first` (a slice's start) to the
+/// base `end` (a slice's end, or the sequence's).
+fn x_loader_slices_in(first: usize, end: usize) -> Vec<(usize, usize)> {
+    (first..end)
+        .step_by(LOADER_SLICE)
+        .map(|start| (start, (start + LOADER_SLICE).min(end)))
+        .collect()
+}
+
+/// The error of a read of the letters `[from, to)` of sequence `named` of `length` bases outside
+/// it.
+fn x_check_letters(named: u32, from: usize, to: usize, length: usize) -> Result<(), SeqDbError> {
+    if from > to || to > length {
+        return Err(SeqDbError::Range(format!(
+            "letters {from}..{to} are outside sequence {named}, which has {length}"
+        )));
+    }
+    Ok(())
+}
+
 /// The length of one nucleotide sequence and its ambiguity runs, read once by
 /// [`Volume::nucleotide_ambiguity`] for any number of range reads
 /// ([`Volume::nucleotide_iupac_range_with`]).
@@ -2400,24 +2769,41 @@ pub struct NucleotideAmbiguity {
     /// them: then the runs that overlap a range are found by binary search. Otherwise every run
     /// is applied in stored order.
     ordered: bool,
+    /// Whether some run starts before an earlier one (`na8_runs_descend`): only then can a
+    /// region's rebuild leave out a run (`Volume::loader_iupac_range_with`).
+    descend: bool,
+    /// Where `Na8`'s rebuild reads past ambiguity data shorter than their count, when the
+    /// rebuild of the region read (the whole sequence, or up to the end of a range) does
+    /// (`x_decode_ambiguity_runs`; `runs` are then every entry the data hold): the readers of
+    /// that region fail (`Volume::nucleotide_iupac_range_with`), those of NCBI's data loader where
+    /// their slices read past them (`Volume::loader_iupac_range_with`).
+    reach: Option<AmbiguityReach>,
 }
 
 impl NucleotideAmbiguity {
     /// The ambiguity of a sequence without letters, which nothing reads (`seqmasks_io`'s record of
     /// a sequence that NCBI's `GetBioseq` gives no Bioseq for).
     pub(crate) fn none() -> Self {
-        Self::new(0, 0, Vec::new())
+        Self::new(0, 0, Vec::new(), None)
     }
 
-    fn new(length: usize, packed_start: u64, runs: Vec<AmbiguityRun>) -> Self {
+    fn new(
+        length: usize,
+        packed_start: u64,
+        runs: Vec<AmbiguityRun>,
+        reach: Option<AmbiguityReach>,
+    ) -> Self {
         let ordered = runs.windows(2).all(|pair| {
             u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
         });
+        let descend = !ordered && na8_runs_descend(&runs);
         Self {
             length,
             packed_start,
             runs,
             ordered,
+            descend,
+            reach,
         }
     }
 
@@ -2426,10 +2812,42 @@ impl NucleotideAmbiguity {
         self.length
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    /// The bases that NCBI's data loader reads without reading past ambiguity data shorter than
+    /// their count: the end of its slices (`loader_end`) before the first that reads past them
+    /// (`AmbiguityReach::reads_past`; `Volume::loader_read_check`), the whole sequence where none
+    /// does.
+    pub fn loader_readable(&self) -> usize {
+        match self.reach {
+            Some(reach) if reach.reads_past(self.length) => (1..)
+                .map(|slices: usize| slices * LOADER_SLICE)
+                .take_while(|&end| end < self.length && !reach.reads_past(end))
+                .last()
+                .unwrap_or(0),
+            _ => self.length,
+        }
+    }
+
     /// Writes the IUPAC letters of the runs that overlap `[from, to)` into `letters`, which
     /// holds the bases of that range.
     fn overlay(&self, from: usize, to: usize, letters: &mut [u8]) {
         overlay_ambiguity_runs(&self.runs, self.ordered, from, to, letters);
+    }
+
+    /// The bases `[first, end)` of the slices of NCBI's data loader (`LOADER_SLICE` bases from
+    /// the sequence's start, the last one cut at its end) that hold the bases `[from, to)`
+    /// (`from < to`, inside the sequence).
+    fn loader_span(&self, from: usize, to: usize) -> (usize, usize) {
+        let first = from / LOADER_SLICE * LOADER_SLICE;
+        (first, loader_end(self.length, to))
+    }
+
+    /// Writes the IUPAC letters of the runs into `letters`, which holds the bases `[first, end)`
+    /// of `loader_span`, as NCBI's rebuild of each slice as its own region writes them
+    /// (`x_overlay_runs_in_ranges`).
+    fn loader_overlay(&self, first: usize, end: usize, letters: &mut [u8]) {
+        let slices = x_loader_slices_in(first, end);
+        x_overlay_runs_in_ranges(&self.runs, &slices, letters, first, &NCBI4NA_TO_IUPAC, true);
     }
 }
 
@@ -2460,42 +2878,92 @@ fn overlay_ambiguity_runs(
     }
 }
 
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): the ambiguity codes of `runs` over the bases of `ranges`
-/// (sorted, disjoint) in `seq` (the whole sequence's bases): the runs in stored order, with the
-/// whole decode's tests (`nucleotide_blastna_in`: a run that ends before the sequence is skipped,
-/// the first one that starts at or after its end stops the loop), each run written over the
-/// ranges it overlaps. So a range's bytes are the whole decode's for ordered and unordered runs.
-/// A run writes `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for the decode that maps every
-/// byte to BLASTNA after it, `NCBINA8_TO_BLASTNA8` (its BLASTNA letter) for `x_blastna_by_byte`.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1574-1589
+// NCBI's loop over a region skips a run that ends at or before the region's start and stops at
+// the first run that starts at or after its end; a skipped run starts before the end, so the loop
+// of region `[begin, end)` writes run `j` exactly when the highest start of runs `0..=j` is below
+// `end` and the run overlaps the region. One pass over the runs in stored order applies each to
+// the ranges that pass that test (later runs overwrite earlier ones, as in each region's loop).
+/// The ambiguity codes of `runs` (in stored order) over the bases of `ranges` (sorted, disjoint,
+/// non-empty) in `seq` (the whole sequence's bases), with NCBI's region tests: each range is its
+/// own region when `slices` (the slices of NCBI's partial fetch, `GetAmbigPartialSeq`; the chunks
+/// of its formatter's reads), the whole sequence otherwise (NCBI's whole fetch, kept in `ranges`).
+/// When the runs' offsets do not decrease (`na8_runs_descend` false; makeblastdb writes them so),
+/// the highest start is the run's own and both give the same bytes. A run writes
+/// `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for the decode that maps every byte to
+/// BLASTNA after it, `NCBINA8_TO_BLASTNA8` (its BLASTNA letter) for `x_blastna_by_byte`.
+/// `seq` holds the bases `[origin, origin + seq.len())` of the sequence (`origin` 0: all of them;
+/// the ranges lie inside it, and the whole-sequence test needs all of them).
 fn x_overlay_runs_in_ranges(
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
+    origin: usize,
     letter: &[u8; 16],
+    slices: bool,
 ) {
-    let region_end = seq.len() as i64;
+    debug_assert!(slices || origin == 0);
+    let region_end = (origin + seq.len()) as i64;
+    let last_end = match ranges.last() {
+        Some(&(_, to)) if slices => to as i64,
+        _ => region_end,
+    };
+    let mut highest = i64::MIN;
     for run in runs {
         let position = i64::from(run.offset as i32);
-        let row_len = i64::from(run.length);
-        if position + row_len <= 0 {
-            continue;
-        }
-        if position >= region_end {
+        highest = highest.max(position);
+        if highest >= last_end {
             break;
         }
-        let run_from = position.max(0) as usize;
-        let run_to = (position + row_len).min(region_end) as usize;
-        let first = ranges.partition_point(|r| r.1 <= run_from);
+        let row_end = position + i64::from(run.length);
+        if row_end <= 0 {
+            continue;
+        }
+        let run_from = position.max(0);
+        let run_to = row_end.min(region_end) as usize;
+        let past = (if slices {
+            highest.max(run_from)
+        } else {
+            run_from
+        }) as usize;
+        let first = ranges.partition_point(|r| r.1 <= past);
+        let letter = letter[usize::from(run.ncbi4na & 0xF)];
         for &(from, to) in &ranges[first..] {
             if from >= run_to {
                 break;
             }
-            let letter = letter[usize::from(run.ncbi4na & 0xF)];
-            for at in run_from.max(from)..run_to.min(to) {
-                seq[at] = letter;
-            }
+            seq[from.max(run_from as usize) - origin..to.min(run_to) - origin].fill(letter);
         }
     }
+}
+
+/// Whether some run of `runs` (in stored order, as `decode_ambiguity_runs` gives them) starts
+/// before an earlier one: only then can NCBI's rebuild of a region that ends before the
+/// sequence does (a slice of its partial fetch, a chunk of its formatter's reads) leave out a
+/// run that the whole sequence's rebuild writes there (`x_overlay_runs_in_ranges`). With
+/// offsets that never decrease, every run after the first one that starts at or past a region's
+/// end starts there too, so it writes no base of the region. No NCBI counterpart: the test
+/// that tells LOSAT's readers of the whole sequence when its letters are a region's.
+pub fn na8_runs_descend(runs: &[AmbiguityRun]) -> bool {
+    runs.windows(2)
+        .any(|pair| (pair[1].offset as i32) < (pair[0].offset as i32))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
+/// The NCBI4na codes of the bases `[from, to)` of a stored sequence (`packed`: four bases per
+/// byte from the high bits, as `SequenceBlock::nucleotide_packed`; `runs`: its ambiguity runs in
+/// stored order, as `decode_ambiguity_runs` gives them) as one slice of NCBI's partial fetch
+/// (`GetAmbigPartialSeq`) reads them: each base `1 << p` from its two bits, then the runs with the
+/// slice's own region tests (`x_overlay_runs_in_ranges`). One byte per base, `to - from` bytes.
+pub fn na8_slice_codes(packed: &[u8], runs: &[AmbiguityRun], from: usize, to: usize) -> Vec<u8> {
+    let mut codes: Vec<u8> = (from..to)
+        .map(|position| 1 << ((packed[position >> 2] >> (6 - 2 * (position & 3))) & 3))
+        .collect();
+    if from < to {
+        x_overlay_runs_in_ranges(runs, &[(from, to)], &mut codes, from, &X_NCBI4NA, true);
+    }
+    codes
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:590-607
@@ -2565,11 +3033,12 @@ fn x_blastna_by_byte(
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
+    slices: bool,
 ) {
     for &(from, to) in ranges {
         x_blastna_bases(packed, from, to, seq);
     }
-    x_overlay_runs_in_ranges(runs, ranges, seq, &NCBINA8_TO_BLASTNA8);
+    x_overlay_runs_in_ranges(runs, ranges, seq, 0, &NCBINA8_TO_BLASTNA8, slices);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:455-471
@@ -2621,7 +3090,7 @@ pub(crate) fn unpack_ambiguities(packed: &[u8], ambig: &[u8]) -> Result<Vec<u8>,
         .chunks_exact(4)
         .map(|word| u32::from_be_bytes([word[0], word[1], word[2], word[3]]))
         .collect();
-    let runs = decode_ambiguity_runs(&words)?;
+    let runs = decode_ambiguity_runs(&words, RebuildDna::Na8, base_length)?;
     let mut na8 = vec![0u8; base_length];
     ncbi4na_by_base(packed, &runs, &mut na8);
     Ok(na8)
@@ -2644,6 +3113,7 @@ fn x_blastna_by_base_ranges(
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
+    slices: bool,
 ) {
     for &(from, to) in ranges {
         for (position, base) in seq[from..to].iter_mut().enumerate() {
@@ -2652,7 +3122,7 @@ fn x_blastna_by_base_ranges(
             *base = 1 << code;
         }
     }
-    x_overlay_runs_in_ranges(runs, ranges, seq, &X_NCBI4NA);
+    x_overlay_runs_in_ranges(runs, ranges, seq, 0, &X_NCBI4NA, slices);
     for &(from, to) in ranges {
         for base in &mut seq[from..to] {
             *base = NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];
@@ -2731,39 +3201,166 @@ pub const BLASTNA_SENTINEL: u8 = 15;
 /// the byte around each range of a partly decoded sequence (`x_nucleotide_blastna_ranges`).
 pub const FENCE_SENTRY: u8 = 201;
 
-/// The ambiguity runs of the ambiguity words of one sequence, in stored order
-/// (`SequenceBlock::ambiguity_runs`); the error is its message.
-fn decode_ambiguity_runs(words: &[u32]) -> Result<Vec<AmbiguityRun>, &'static str> {
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:728-786
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-832
+/// NCBI's two rebuilds of a nucleotide's letters from its ambiguity data, which read a different
+/// number of the data's entries (`decode_ambiguity_runs`, the one reader of the data).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RebuildDna {
+    /// `s_SeqDBRebuildDNA_NA4`, the NCBI4na `Seq-data` of `GetBioseq` (blastdbcmd's FASTA,
+    /// blastdbcheck, and the `-infmt blastdb` readers of windowmasker, dustmasker and
+    /// makembindex): every entry of the count, each written into the sequence's buffer of
+    /// `(length + 1) / 2` bytes, without a test of its offset.
+    Na4,
+    /// `s_SeqDBRebuildDNA_NA8` (`GetAmbigSeq`, `GetAmbigPartialSeq`, `SeqDB_UnpackAmbiguities`:
+    /// the searches, the formatter, blastdbcmd's `%s` and `%h`, makeblastdb's `-hash_index`): the
+    /// entries up to the first one that starts at or past the end of its region, where its loop
+    /// stops; the bases of a run outside the region are not written.
+    Na8,
+}
+
+/// The text of the error of ambiguity data that NCBI's rebuild reads past (`decode_ambiguity_runs`).
+const AMBIGUITY_OVERRUN: &str = "the ambiguity data are shorter than their count";
+
+/// The error `message` of the ambiguity data of nucleotide `named` (its OID in the database) of
+/// the sequence file `path` (`Volume::nucleotide_ambiguity`).
+fn x_sequence_format_error(path: &Path, named: u32, message: &str) -> SeqDbError {
+    SeqDbError::Format {
+        path: path.to_path_buf(),
+        message: format!("sequence {named}: {message}"),
+    }
+}
+
+/// Where NCBI's `Na8` rebuild of a sequence whose ambiguity data are shorter than their count
+/// reads past the data (`x_decode_ambiguity_runs`): the rebuild of a region that ends at `end`
+/// reads past them unless some entry of the data starts at or past `end`, where its loop stops
+/// (`reads_past`). `R`, one past the greatest offset of the entries the data hold (the region
+/// ends from `R` on read past them; every region does where the data hold no entry); `R` is at
+/// most the sequence's length, so a fetch of the whole sequence always reads past them. No NCBI
+/// counterpart: NCBI reads past its vector; LOSAT refuses each read that does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AmbiguityReach(i64);
+
+impl AmbiguityReach {
+    /// Whether NCBI's rebuild of a region that ends at base `end` reads past the ambiguity data
+    /// (a region of no base reads nothing).
+    pub fn reads_past(self, end: usize) -> bool {
+        end > 0 && end as i64 >= self.0
+    }
+}
+
+/// The ambiguity entry of `words` at word `index` (`index + 1` and `index + 2` must be in
+/// `words` in the new format): its NCBI4na code, its number of bases and its offset (NCBI's
+/// signed `Int4`, widened to 64 bits).
+fn ambiguity_entry(words: &[u32], index: usize, new_format: bool) -> (u8, i64, i64) {
+    let word = words[index];
+    let ncbi4na = ((word >> 28) & 0xF) as u8;
+    let (length, offset) = if new_format {
+        (((word >> 16) & 0xFFF) + 1, words[index + 1])
+    } else {
+        (((word >> 24) & 0xF) + 1, word & 0x00FF_FFFF)
+    };
+    (ncbi4na, i64::from(length), i64::from(offset as i32))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:642-713
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:728-786
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-832
+/// The ambiguity runs that NCBI's `rebuild` writes over the bases `[0, end)` of one sequence
+/// from its ambiguity words (`SequenceBlock::ambiguity_runs`), in stored order, each cut to the
+/// bases it writes there: `end` is the sequence's length, or for `Na8` the end of the region
+/// rebuilt (the last of its slices). Every reader of the runs applies them over that range the
+/// same way, a later run over an earlier one. The entries are read as NCBI's loop reads them:
+/// `Na8` reads up to the first that starts at or past `end` (its `break`) and skips one that ends
+/// at or before 0; `Na4` reads every entry of the count, and the error is NCBI's write outside its
+/// buffer (an entry whose bases leave the `(end + 1) / 2` bytes; an offset of -1 writes from the
+/// second base, as NCBI's half of a signed offset rounds to 0). Both read nothing of a sequence
+/// of no base (NCBI rebuilds none). An entry to read past the data is NCBI's read past its
+/// vector (`x_decode_ambiguity_runs`). The offsets are widened to 64 bits (`Int4` sums in NCBI).
+/// The error is its message.
+fn decode_ambiguity_runs(
+    words: &[u32],
+    rebuild: RebuildDna,
+    end: usize,
+) -> Result<Vec<AmbiguityRun>, &'static str> {
+    match x_decode_ambiguity_runs(words, rebuild, end)? {
+        (runs, None) => Ok(runs),
+        (_, Some(_)) => Err(AMBIGUITY_OVERRUN),
+    }
+}
+
+/// `decode_ambiguity_runs` with the read past the data of `Na8` (NCBI's read past its vector,
+/// `AMBIGUITY_OVERRUN`) given as the runs of every entry the data hold (all start before `end`)
+/// and where a rebuild reads past them (`AmbiguityReach`), for the readers of NCBI's slices,
+/// which read the data up to their own end. `Na4`'s read past them is the error.
+fn x_decode_ambiguity_runs(
+    words: &[u32],
+    rebuild: RebuildDna,
+    end: usize,
+) -> Result<(Vec<AmbiguityRun>, Option<AmbiguityReach>), &'static str> {
     let mut runs = Vec::new();
     let Some(&first) = words.first() else {
-        return Ok(runs);
+        return Ok((runs, None));
     };
+    if end == 0 {
+        return Ok((runs, None));
+    }
     let new_format = first & 0x8000_0000 != 0;
     let amb_num = (first & 0x7FFF_FFFF) as usize;
     let words_per_entry = if new_format { 2 } else { 1 };
     runs.reserve(amb_num.min(words.len()) / words_per_entry);
+    let end = end as i64;
     let mut index = 1;
     // In the new format the loop above advances `i` by two per entry, so
     // there `amb_num` counts 32-bit words, not entries.
     while index < amb_num + 1 {
         if index + words_per_entry > words.len() {
-            return Err("the ambiguity data are shorter than their count");
+            if rebuild == RebuildDna::Na4 {
+                return Err(AMBIGUITY_OVERRUN);
+            }
+            // Every entry the data hold was read, each before `end` (no `break`): the region
+            // ends that read past them are those past every offset.
+            let reach = words[1..]
+                .chunks_exact(words_per_entry)
+                .map(|entry| ambiguity_entry(entry, 0, new_format).2)
+                .max()
+                .map_or(i64::MIN, |offset| offset + 1);
+            return Ok((runs, Some(AmbiguityReach(reach))));
         }
-        let word = words[index];
-        let ncbi4na = ((word >> 28) & 0xF) as u8;
-        let (length, offset) = if new_format {
-            (((word >> 16) & 0xFFF) + 1, words[index + 1])
-        } else {
-            (((word >> 24) & 0xF) + 1, word & 0x00FF_FFFF)
-        };
-        runs.push(AmbiguityRun {
-            offset,
-            length,
-            ncbi4na,
-        });
+        let (ncbi4na, length, position) = ambiguity_entry(words, index, new_format);
         index += words_per_entry;
+        let start = match rebuild {
+            RebuildDna::Na8 => {
+                if position + length <= 0 {
+                    continue;
+                }
+                if position >= end {
+                    break;
+                }
+                position
+            }
+            RebuildDna::Na4 => {
+                // NCBI's byte `position / 2` (rounded toward 0), from its high half for an even
+                // offset, its low half for an odd one.
+                let byte = position / 2;
+                let start = 2 * byte + (position & 1);
+                if byte < 0 || (start + length - 1) / 2 >= (end + 1) / 2 {
+                    return Err("an ambiguity entry writes outside NCBI's buffer of the sequence");
+                }
+                start
+            }
+        };
+        // The half byte after the last base of an odd length (`Na4`) is no base.
+        let (from, to) = (start.max(0), (start + length).min(end));
+        if from < to {
+            runs.push(AmbiguityRun {
+                offset: from as u32,
+                length: (to - from) as u32,
+                ncbi4na,
+            });
+        }
     }
-    Ok(runs)
+    Ok((runs, None))
 }
 
 impl SequenceBlock {
@@ -2771,7 +3368,7 @@ impl SequenceBlock {
     /// buffer of `File::x_read_range_mapped` of 1 MiB or more; smaller ones are dropped). No NCBI
     /// counterpart: only where the bytes go.
     pub fn x_recycle(mut self) {
-        crate::utils::x_mapped::X_BYTES.give(&mut self.data);
+        self.x_give_back();
     }
 
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): gives the buffer of a block of
@@ -2780,6 +3377,40 @@ impl SequenceBlock {
     /// the bytes are kept.
     pub fn x_into_kept(self, kept: &mut Vec<u8>) {
         crate::utils::x_mapped::X_BYTES.x_keep(kept, self.data);
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): the residues of the block's one
+    /// protein between two `sentinel` bytes, in the block's own buffer, without a copy: the byte
+    /// before the residues and the one after them (the file's sentinels, NUL in a well-formed
+    /// volume) are set to `sentinel`. Where the residues start the sequence file (no byte before
+    /// them, `Volume::block_start`; a search refuses such a protein) the buffer moves them one
+    /// byte up, in place when its capacity holds one byte more (a buffer of
+    /// `SeqDb::x_read_sequence_into` with room for the residues and two bytes), else growing as
+    /// `x_reserve_mapped` grows a buffer.
+    pub(crate) fn x_into_protein_between(mut self, sentinel: u8) -> Vec<u8> {
+        self.expect(SeqType::Protein);
+        assert_eq!(self.len(), 1, "the residues of a block of one protein");
+        let start = u64::from(self.seq_offsets[0]);
+        let residues = (u64::from(self.seq_offsets[1]) - 1 - start) as usize;
+        // `[lead][residues][sentinel]`: the block reads its last protein's sentinel byte.
+        let mut bytes = std::mem::take(&mut self.data);
+        if self.data_start == start {
+            crate::utils::x_mapped::x_reserve_mapped(&mut bytes, 1);
+            bytes.insert(0, sentinel);
+        }
+        debug_assert_eq!(bytes.len(), residues + 2);
+        bytes[0] = sentinel;
+        bytes[residues + 1] = sentinel;
+        bytes
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): gives the block's buffer to
+    /// `utils::x_mapped::X_BYTES` when its capacity is `X_MAPPED_FROM` bytes or more
+    /// (`XPool::give`; the block is left without bytes). Must only be called on a block read with
+    /// `BlockBuffer::Mapped` or `BlockBuffer::Given` (whose long buffer was mapped with
+    /// `x_mapped_capacity`), never on a cloned or `read_sequence` block.
+    fn x_give_back(&mut self) {
+        crate::utils::x_mapped::X_BYTES.give(&mut self.data);
     }
 
     /// The bytes of a block of one nucleotide cut to its 2-bit
@@ -2909,7 +3540,13 @@ impl SequenceBlock {
     }
 
     /// Protein `i` with the sentinel byte (NUL in a well-formed volume)
-    /// before and after its residues, as NCBI's buffer has them.
+    /// before and after its residues, as NCBI's buffer has them. A block of a
+    /// search has them for every protein (`Volume::read_protein_search_block`
+    /// refuses a protein at offset 0 of the file, which has no byte before it).
+    ///
+    /// # Panics
+    /// For protein 0 of a block of `read_block` whose first protein starts the
+    /// sequence file (no byte before it, `Volume::block_start`).
     pub fn protein_with_sentinels(&self, i: usize) -> &[u8] {
         self.expect(SeqType::Protein);
         self.slice(
@@ -2922,7 +3559,8 @@ impl SequenceBlock {
     // NCBI's search reads these bytes in place, and so does LOSAT's (a block
     // is a private copy of them in the layout of the file).
     /// The bytes of a protein block as read: the sentinel byte before the
-    /// first sequence, then every sequence followed by its sentinel byte
+    /// first sequence (none where `read_block` read a first sequence at offset 0
+    /// of the file), then every sequence followed by its sentinel byte
     /// (`protein_with_sentinels(i)` is a window of them).
     pub fn protein_bytes(&self) -> &[u8] {
         self.expect(SeqType::Protein);
@@ -2988,12 +3626,40 @@ impl SequenceBlock {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:642-713
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:810-832
-    // The entry count comes from the data; a count that passes the end of the
+    // The entry count comes from the data; an entry that `rebuild` reads past the end of the
     // ambiguity data, where NCBI reads past its vector, is a format error.
-    /// The ambiguity runs of nucleotide `i`, in stored order.
-    pub fn ambiguity_runs(&self, i: usize) -> Result<Vec<AmbiguityRun>, SeqDbError> {
+    /// The ambiguity runs that NCBI's `rebuild` writes over the bases `[0, end)` of nucleotide
+    /// `i` (`end`: its length, or for `Na8` the end of the region rebuilt), in stored order
+    /// (`decode_ambiguity_runs`).
+    pub fn ambiguity_runs(
+        &self,
+        i: usize,
+        rebuild: RebuildDna,
+        end: usize,
+    ) -> Result<Vec<AmbiguityRun>, SeqDbError> {
         self.check_amb_valid(i)?;
-        decode_ambiguity_runs(&self.ambiguity_words(i)).map_err(|message| self.format(i, message))
+        decode_ambiguity_runs(&self.ambiguity_words(i), rebuild, end)
+            .map_err(|message| self.format(i, message))
+    }
+
+    /// `ambiguity_runs` of `Na8` with ambiguity data that NCBI's rebuild reads past given as the
+    /// runs of every entry they hold and where a rebuild reads past them
+    /// (`x_decode_ambiguity_runs`; `overrun_error` is the error of such a read), for a reader of
+    /// NCBI's slices, which read the data up to their own end.
+    pub fn ambiguity_runs_reach(
+        &self,
+        i: usize,
+        end: usize,
+    ) -> Result<(Vec<AmbiguityRun>, Option<AmbiguityReach>), SeqDbError> {
+        self.check_amb_valid(i)?;
+        x_decode_ambiguity_runs(&self.ambiguity_words(i), RebuildDna::Na8, end)
+            .map_err(|message| self.format(i, message))
+    }
+
+    /// The error of a read of nucleotide `i` that NCBI's rebuild reads past its ambiguity data
+    /// (`ambiguity_runs`' error, `ambiguity_runs_reach`).
+    pub fn overrun_error(&self, i: usize) -> SeqDbError {
+        self.format(i, AMBIGUITY_OVERRUN)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1707
@@ -3057,7 +3723,7 @@ impl SequenceBlock {
         }
         // The bases of the last stored byte up to the length, the bits after them cleared.
         let last = (remainder != 0).then(|| packed[whole] & (0xFFu8 << (8 - 2 * remainder)));
-        let runs = self.ambiguity_runs(i)?;
+        let runs = self.ambiguity_runs(i, RebuildDna::Na4, length)?;
         let mut data = Vec::with_capacity(length.div_ceil(2));
         for &byte in &packed[..whole] {
             data.extend_from_slice(&PACKED_TO_NCBI4NA[usize::from(byte)]);
@@ -3087,11 +3753,26 @@ impl SequenceBlock {
     /// same order: the length, a sequence without bases, the ambiguity data), for a store of the
     /// stored data (`PackedNucleotide::from_stored`) that gives the same letters.
     pub fn nucleotide_stored(&self, i: usize) -> Result<(usize, Vec<AmbiguityRun>), SeqDbError> {
+        match self.nucleotide_stored_reach(i)? {
+            (base_length, runs, None) => Ok((base_length, runs)),
+            (_, _, Some(_)) => Err(self.overrun_error(i)),
+        }
+    }
+
+    /// `nucleotide_stored` with ambiguity data that NCBI's rebuild reads past given as the runs
+    /// of every entry they hold and where a rebuild reads past them (`ambiguity_runs_reach`): a
+    /// fetch of the whole sequence reads past them, NCBI's slices that end before
+    /// `AmbiguityReach` do not.
+    pub fn nucleotide_stored_reach(
+        &self,
+        i: usize,
+    ) -> Result<(usize, Vec<AmbiguityRun>, Option<AmbiguityReach>), SeqDbError> {
         let base_length = self.nucleotide_len(i)?;
         if base_length < 1 {
             return Err(self.format(i, "Error: could not get sequence or range."));
         }
-        Ok((base_length, self.ambiguity_runs(i)?))
+        let (runs, reach) = self.ambiguity_runs_reach(i, base_length)?;
+        Ok((base_length, runs, reach))
     }
 
     /// EXPERIMENT (LOSAT_X_BNMAPPED): `nucleotide_blastna` in a buffer taken from or sized
@@ -3102,10 +3783,11 @@ impl SequenceBlock {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
-    // The ambiguity runs are applied in stored order, each to the ranges it overlaps, with the
-    // whole decode's tests (`nucleotide_blastna_in`), so every byte of a range is the whole
-    // decode's (NCBI's slices stop at the first run past each slice).
-    /// EXPERIMENT (LOSAT_X_BNTBRANGE): `nucleotide_blastna` of the bases of `ranges` only
+    // Each range is rebuilt in turn with its own end (`x_overlay_runs_in_ranges`): the runs are
+    // read up to the last range's end, and each range's loop stops at the first run at or past
+    // its end.
+    /// `nucleotide_blastna` of the bases of `ranges` only, NCBI's partial fetch
+    /// (`GetAmbigPartialSeq`; the traceback of BLASTN, and EXPERIMENT LOSAT_X_BNTBRANGE)
     /// (`[from, to)`, sorted and disjoint, as NCBI's partial-fetch ranges are; a range past the
     /// end is cut there), with `FENCE_SENTRY` before and after
     /// each range that does not reach an end of the sequence (`GetAmbigPartialSeq`): `len + 2`
@@ -3117,6 +3799,7 @@ impl SequenceBlock {
         &self,
         i: usize,
         ranges: &[(usize, usize)],
+        slices: bool,
     ) -> Result<Vec<u8>, SeqDbError> {
         debug_assert!(ranges.windows(2).all(|pair| pair[0].1 <= pair[1].0));
         let packed = self.nucleotide_packed(i);
@@ -3139,12 +3822,18 @@ impl SequenceBlock {
                     seq[to] = FENCE_SENTRY;
                 }
             }
+            // NCBI's slices read the runs up to the last range's end, each range's loop stopping
+            // at its own; its whole fetch reads them up to the sequence's end.
+            let end = match slices {
+                true => ranges.clone().map(|r| r.1).max().unwrap_or(0),
+                false => base_length,
+            };
             let ranges: Vec<(usize, usize)> = ranges.filter(|r| r.0 < r.1).collect();
-            let runs = self.ambiguity_runs(i)?;
+            let runs = self.ambiguity_runs(i, RebuildDna::Na8, end)?;
             if x_bn_decode() {
-                x_blastna_by_byte(packed, &runs, &ranges, seq);
+                x_blastna_by_byte(packed, &runs, &ranges, seq, slices);
             } else {
-                x_blastna_by_base_ranges(packed, &runs, &ranges, seq);
+                x_blastna_by_base_ranges(packed, &runs, &ranges, seq, slices);
             }
         }
         buffer[0] = BLASTNA_SENTINEL;
@@ -3153,11 +3842,21 @@ impl SequenceBlock {
     }
 
     fn nucleotide_blastna_in(&self, i: usize, mapped: bool) -> Result<Vec<u8>, SeqDbError> {
+        let (base_length, runs) = self.nucleotide_stored(i)?;
+        Ok(self.nucleotide_blastna_of(i, mapped, base_length, &runs))
+    }
+
+    /// `nucleotide_blastna` (`mapped`: `x_nucleotide_blastna_mapped`) of nucleotide `i` from its
+    /// length and runs as `nucleotide_stored` reads them (with their errors), for a caller that
+    /// reads the runs first (the traceback of BLASTN: `na8_runs_descend`).
+    pub fn nucleotide_blastna_of(
+        &self,
+        i: usize,
+        mapped: bool,
+        base_length: usize,
+        runs: &[AmbiguityRun],
+    ) -> Vec<u8> {
         let packed = self.nucleotide_packed(i);
-        let base_length = self.nucleotide_len(i)?;
-        if base_length < 1 {
-            return Err(self.format(i, "Error: could not get sequence or range."));
-        }
         let mut buffer = if mapped {
             let mut buffer = Vec::new();
             crate::utils::x_mapped::X_BYTES.reserve(&mut buffer, base_length + 2);
@@ -3168,16 +3867,53 @@ impl SequenceBlock {
         };
         {
             let seq = &mut buffer[1..=base_length];
-            let runs = self.ambiguity_runs(i)?;
             if x_bn_decode() {
-                x_blastna_by_byte(packed, &runs, &[(0, base_length)], seq);
+                x_blastna_by_byte(packed, runs, &[(0, base_length)], seq, false);
             } else {
-                x_blastna_by_base(packed, &runs, seq);
+                x_blastna_by_base(packed, runs, seq);
             }
         }
         buffer[0] = BLASTNA_SENTINEL;
         buffer[base_length + 1] = BLASTNA_SENTINEL;
-        Ok(buffer)
+        buffer
+    }
+}
+
+/// No NCBI counterpart (only where the bytes are kept): a [`SequenceBlock`] returned by
+/// [`super::SeqDb::x_read_sequence_pooled`] for a transient single-sequence read. On 64-bit glibc,
+/// a read of `utils::x_mapped::X_MAPPED_FROM` bytes or more uses a mapped buffer from
+/// `utils::x_mapped::X_BYTES` and returns it to the pool on drop; smaller reads (and all reads on
+/// other targets) use a normal buffer that is freed on drop. Intentionally not `Clone` so an
+/// unpadded copy cannot enter `X_BYTES`.
+#[derive(Debug)]
+pub(crate) struct XPooledBlock(SequenceBlock);
+
+impl XPooledBlock {
+    /// Wraps a block produced by `Volume::x_read_block_mapped`.
+    pub(super) fn new(block: SequenceBlock) -> Self {
+        Self(block)
+    }
+}
+
+impl std::ops::Deref for XPooledBlock {
+    type Target = SequenceBlock;
+
+    #[inline]
+    fn deref(&self) -> &SequenceBlock {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for XPooledBlock {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut SequenceBlock {
+        &mut self.0
+    }
+}
+
+impl Drop for XPooledBlock {
+    fn drop(&mut self) {
+        self.0.x_give_back();
     }
 }
 

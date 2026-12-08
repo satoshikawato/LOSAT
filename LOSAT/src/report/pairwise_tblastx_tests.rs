@@ -276,15 +276,14 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         .map(|q_idx| TblastxPairwiseQuery {
             query_name: format!("q{q_idx} query {q_idx}").into_bytes(),
             query_length: 300,
-            karlin: Some(karlin),
-            effective_search_space: 10_000,
+            ancillary: TblastxPairwiseQuery::of_search(Some(karlin), 10_000),
         })
         .collect();
     let report = TblastxPairwiseReport {
         database_name: b"subjects".to_vec(),
         database_num_sequences: 3,
         database_total_letters: 900,
-        matrix_name: "BLOSUM62".to_string(),
+        matrix_name: Some("BLOSUM62".to_string()),
         word_threshold: 13.0,
         window_size: 40,
         num_descriptions: 500,
@@ -478,7 +477,7 @@ fn html_description_rows_are_ncbis() {
     .collect();
     let rows = |file: Option<&[u8]>| {
         let registry = crate::report::formatter_registry::InitConfig::of(
-            "blastp",
+            Some("blastp"),
             file.map(|bytes| (".ncbirc".into(), bytes.to_vec())),
         )
         .unwrap();
@@ -495,13 +494,17 @@ fn html_description_rows_are_ncbis() {
             &[0, 2],
             true,
             &hits,
+            GivenRows::none(),
             &titles,
             &[],
             &[],
             false,
             true,
             None,
-            &mut crate::report::query_warnings::no_places,
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
             Some((
                 &report,
                 crate::report::db_subject::AfterThrow::SkipsAlignment { html: true },
@@ -558,13 +561,17 @@ fn description_table_shows_the_linked_set_column() {
         &[0, 1],
         true,
         &hits,
+        GivenRows::none(),
         &titles,
         &[],
         &[],
         true,
         false,
         None,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         None,
         &crate::report::db_subject::HitLoads::default(),
         None,
@@ -627,13 +634,17 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         &[0, 1],
         true,
         &hits,
+        GivenRows::none(),
         &titles,
         &[],
         &[],
         false,
         true,
         columns,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         None,
         &crate::report::db_subject::HitLoads::default(),
         None,
@@ -678,13 +689,17 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         &[0],
         true,
         &hits,
+        GivenRows::none(),
         &titles,
         &[],
         &[],
         true,
         false,
         columns,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         None,
         &crate::report::db_subject::HitLoads::default(),
         None,
@@ -724,13 +739,17 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         &[0],
         true,
         &hits,
+        GivenRows::none(),
         &titles,
         &[],
         &[],
         false,
         true,
         columns,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         None,
         &crate::report::db_subject::HitLoads::default(),
         None,
@@ -775,13 +794,17 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
             order,
             last_row_counted,
             &hits,
+            GivenRows::none(),
             &titles,
             &[],
             &[],
             false,
             true,
             columns,
-            &mut crate::report::query_warnings::no_places,
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
             None,
             &crate::report::db_subject::HitLoads::default(),
             None,
@@ -790,16 +813,126 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
     };
     let error = table(&[0, 1], true, columns).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-    assert_eq!(error.to_string(), TotalScoreRefusal.to_string());
-    assert!(is_total_score_refusal(&error.into()));
-    assert!(!is_total_score_refusal(
+    assert_eq!(error.to_string(), SortColumnRefusal::Total.to_string());
+    assert!(is_sort_column_refusal(&error.into()));
+    assert!(!is_sort_column_refusal(
         &io::Error::new(io::ErrorKind::Unsupported, "other").into()
     ));
-    assert!(!is_total_score_refusal(&anyhow::anyhow!("other")));
+    assert!(!is_sort_column_refusal(&anyhow::anyhow!("other")));
     assert!(table(&[0, 1], true, None).is_ok());
     // Not the last subject of the list, or an earlier total as wide: written.
     assert!(table(&[0, 1], false, columns).is_ok());
     assert!(table(&[1, 1], true, columns).is_ok());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,966-973: a
+// row from a Seq-align's `seq_` scores (blast_formatter) whose cover has more than 4 characters,
+// or whose shown identity (the identity plus one half cast to an `int`) more than 9 or none
+// defined (outside `int`, NaN), pads its column with a negative `size_t`: refused before the
+// header, as a last total above 99999 bits, which comes first in the row (fix-d43/probe-r6a,
+// line WQA D43 M1).
+#[test]
+fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
+    use crate::report::serial::seqalign_read::TableValues;
+    let a = tblastx_hit(1);
+    let mut b = a.clone();
+    b.hit.s_idx = 1;
+    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+        [(0, vec![&a]), (1, vec![&b])].into_iter().collect();
+    let titles: std::collections::HashMap<u32, Vec<u8>> =
+        [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
+            .into_iter()
+            .collect();
+    // Subject 1's first HSP (index 1) gives its row.
+    let first: std::collections::HashMap<u32, Vec<usize>> =
+        [(0, vec![0]), (1, vec![1])].into_iter().collect();
+    let table = |values: TableValues, columns: bool| {
+        let given = [(1, values)];
+        let mut out = Vec::new();
+        write_blastn_description_table(
+            &mut out,
+            &[0, 1],
+            true,
+            &hits,
+            GivenRows::of(&given, &first),
+            &titles,
+            &[],
+            &[],
+            false,
+            true,
+            columns.then_some(SortColumns {
+                query_length: 300,
+                tblastx: false,
+            }),
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            None,
+            &crate::report::db_subject::HitLoads::default(),
+            None,
+        )
+        .map(|()| String::from_utf8(out).unwrap())
+    };
+    let row = |percent_coverage: i64, percent_identity: f64| TableValues {
+        hsp_num: 1,
+        evalue: 1e-5,
+        bit_score: 50.0,
+        total_bit_score: 50.0,
+        percent_coverage,
+        percent_identity,
+        sum_n: -1,
+    };
+    let refused = |values: TableValues| {
+        let error = table(values, true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        let text = error.to_string();
+        assert!(is_sort_column_refusal(&error.into()));
+        text
+    };
+    // The widest that NCBI writes: 4 characters of cover, 9 of identity (-99999999, from
+    // -100000000), 99 for every identity above 100 in `int`.
+    for (cover, identity, shown) in [
+        (9999, 50.0, "50"),
+        (-999, -100_000_000.0, "-99999999"),
+        (1000, 2_147_483_647.0, "99"),
+    ] {
+        let text = table(row(cover, identity), true).unwrap();
+        let line = text
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some("s1"))
+            .unwrap();
+        assert!(line.contains(&format!("  {cover}%  ")), "{text}");
+        assert!(line.contains(&format!("  {shown}%")), "{text}");
+    }
+    let tail = ", where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits";
+    for cover in [10000, -1000] {
+        assert_eq!(
+            refused(row(cover, 50.0)),
+            format!(
+                "-sorthits: the query cover of a subject of the description table is wider than \
+                 its column (seq_percent_coverage {cover} of the BLAST archive: more than 4 \
+                 characters){tail}"
+            )
+        );
+    }
+    for identity in [-100_000_001.0, 2_147_483_647.5, 3e9, f64::NAN] {
+        assert_eq!(
+            refused(row(50, identity)),
+            format!(
+                "-sorthits: the max identity of a subject of the description table is wider than \
+                 its column (seq_percent_identity {identity} of the BLAST archive: more than 9 \
+                 characters as an int){tail}"
+            )
+        );
+    }
+    // The cover comes before the identity in the row, the last row's total before both.
+    assert!(refused(row(10000, 3e9)).starts_with("-sorthits: the query cover "));
+    let mut wide = row(10000, 3e9);
+    wide.total_bit_score = 100_000.0;
+    assert_eq!(refused(wide), SortColumnRefusal::Total.to_string());
+    // Without -sorthits no column of either is written.
+    assert!(table(row(10000, 3e9), false).is_ok());
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4259,4299-4302: BLASTX's row
@@ -833,10 +966,14 @@ fn blastx_description_row_is_the_highest_bit_score() {
             &[0],
             true,
             &hits,
+            GivenRows::none(),
             &ids,
             show_sum_n,
             None,
-            &mut crate::report::query_warnings::no_places,
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
             None,
             None,
         )
@@ -1140,13 +1277,17 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
         &[0],
         true,
         &hits,
+        GivenRows::none(),
         &titles,
         &[],
         &[],
         false,
         false,
         None,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         None,
         &crate::report::db_subject::HitLoads::default(),
         None,
@@ -1166,7 +1307,10 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
         &[0, 1],
         0..hits[&0].len(),
         None,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         |_, _, _| panic!("no HSP is written"),
     )
     .unwrap();
@@ -1250,13 +1394,17 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         &[0, 1],
         true,
         &hits,
+        GivenRows::none(),
         &titles,
         &parsed,
         &[],
         false,
         false,
         None,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         None,
         &loads,
         None,
@@ -1275,7 +1423,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     );
     // With `-html` the row's link loads the subject again in the `catch` (`HtmlRows::end`):
     // the run ends at the second row with the load's exception, after the first row.
-    let registry = crate::report::formatter_registry::InitConfig::of("blastn", None).unwrap();
+    let registry = crate::report::formatter_registry::InitConfig::of(Some("blastn"), None).unwrap();
     let links = Arc::new(crate::report::html_ids::HtmlLinks {
         registry,
         db_name: Vec::new(),
@@ -1289,13 +1437,17 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         &[0, 1],
         true,
         &hits,
+        GivenRows::none(),
         &titles,
         &parsed,
         &[],
         false,
         false,
         None,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         Some((&report, AfterThrow::SkipsAlignment { html: true })),
         &loads,
         None,
@@ -1322,7 +1474,10 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         &[1, 2],
         0..2,
         None,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         |_, _, _| panic!("no HSP is written"),
     )
     .unwrap();
@@ -1421,6 +1576,9 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         unreadable_query: None,
         html: None,
         section: None,
+        unconverted: None,
+        table_values: Vec::new(),
+        rows_nucleotide: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];
     let write = |range: std::ops::Range<usize>, rows: &[PairwiseHit], out: &mut Vec<u8>| {
@@ -1444,6 +1602,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             None,
             None,
             &crate::report::db_subject::HitLoads::default(),
+            crate::report::pairwise::FoundRecords::default(),
         )
         .unwrap();
     };
@@ -1495,6 +1654,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
                     found_before,
                 },
                 None,
+                crate::report::pairwise::FoundRecords::default(),
             )
             .unwrap();
         };
@@ -1619,6 +1779,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
                 found_before: None,
             },
             None,
+            crate::report::pairwise::FoundRecords::default(),
         )
         .unwrap();
         String::from_utf8(out).unwrap()
@@ -1776,6 +1937,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
             found_before: Some(&[true, false, false]),
         },
         None,
+        crate::report::pairwise::FoundRecords::default(),
     )
     .unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -1902,11 +2064,14 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
     let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
     let run_round = |found_before: &[bool]| -> (String, usize) {
         let links = Arc::new(HtmlLinks {
-            registry: InitConfig::of("psiblast", Some((".ncbirc".into(), repeated.to_vec())))
-                .unwrap(),
+            registry: InitConfig::of(
+                Some("psiblast"),
+                Some((".ncbirc".into(), repeated.to_vec())),
+            )
+            .unwrap(),
             db_name: b"db".to_vec(),
             nucleotide: false,
-            ncbirc: FormatterNcbirc::of("psiblast", Some(repeated.to_vec())).unwrap(),
+            ncbirc: FormatterNcbirc::of(Some("psiblast"), Some(repeated.to_vec())).unwrap(),
         });
         let config = PairwiseConfig {
             program: "psiblast".to_string(),
@@ -1936,6 +2101,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
                 found_before: Some(found_before),
             },
             None,
+            crate::report::pairwise::FoundRecords::default(),
         )
         .unwrap();
         drop(warnings);

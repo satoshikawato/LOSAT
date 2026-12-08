@@ -28,7 +28,7 @@ const HELP: &str = include_str!("help.txt");
 
 /// makeprofiledb as NCBI's application runs it (`ncbi_app`): no prefix on its diagnostics; its
 /// `Init` reads its parameters (`work::dry_run` with `-dryrun`).
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "makeprofiledb",
     refusal_name: PROGRAM,
     help: HELP,
@@ -37,6 +37,7 @@ static TOOL: Tool = Tool {
     help_full: None,
     short_description: None,
     dry_run: Some(work::dry_run),
+    closed_pipe_ends_run: true,
 };
 
 /// Runs `makeprofiledb` with `words` (the command line after `losat makeprofiledb`), after its

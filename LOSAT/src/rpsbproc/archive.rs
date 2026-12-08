@@ -147,16 +147,29 @@ pub(crate) enum AnnotTitle {
     NullElement(&'static str),
 }
 
+/// The first failure that `ObtainUserDeflineFromBioseq` meets as it walks a query's descriptors
+/// in order, and the `User-field`s of each `CFastaReader` `User-object` among them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeflineError {
+    /// A `DefLine` field whose `User-field.data` holds a non-string variant, by ASN.1 variant
+    /// name (NCBI's `CUser_field::C_Data::GetStr()` throws `CInvalidChoiceSelection::eFail`).
+    NonString(&'static str),
+    /// A `NULL` `User-field` element (NCBI dereferences it with a stack trace).
+    NullField,
+    /// A `NULL` `Seqdesc` element of `Bioseq.descr` (NCBI dereferences it with a stack trace).
+    NullSeqdesc,
+}
+
 /// A query `Bioseq`, with what `FillSequenceFromBioseq` takes from it.
 #[derive(Debug, Default)]
 pub(crate) struct Query {
     pub(crate) ids: Vec<ParsedSeqId>,
     /// The first `title` descriptor.
     pub(crate) title: Option<Vec<u8>>,
-    /// The first descriptor that LOSAT does not read for this query: a `CFastaReader` user
-    /// object whose `DefLine` field is not a string (`ObtainUserDeflineFromBioseq` asks for its
-    /// string).
-    pub(crate) unread_descriptor: Option<&'static str>,
+    /// The first failure, in document order, that `ObtainUserDeflineFromBioseq` meets when the
+    /// query has a local id: a `NULL` `Seqdesc` in `Bioseq.descr`, or a `NULL` `User-field`
+    /// element or a non-string `DefLine` field of a `CFastaReader` `User-object`.
+    pub(crate) defline_error: Option<DeflineError>,
     /// What `GetDescrTitleFromBioseq` takes from `annot` when `title` is `None`.
     pub(crate) annot_title: AnnotTitle,
     /// `inst.mol`.
@@ -173,13 +186,11 @@ pub(crate) struct Query {
     /// Whether `Bioseq.descr` holds a `NULL` `Seqdesc` (`Some`), and whether the first one comes
     /// before the first `title` or before the first `source` whose `org` gives a non-zero taxid
     /// (`true`): NCBI dereferences each descriptor up to the first title
-    /// (`GetDescrTitleFromBioseq`) and up to that source (`CBioseq::GetTaxId`), and every
-    /// descriptor of a query with a local id (`ObtainUserDeflineFromBioseq`), so a `NULL` after
-    /// both is reached only for such a query.
+    /// (`GetDescrTitleFromBioseq`) and up to that source (`CBioseq::GetTaxId`), so such a `NULL`
+    /// is reached for any query. A `NULL` after both is reached only by
+    /// `ObtainUserDeflineFromBioseq`, for a query with a local id, and only when no failure comes
+    /// before it in document order (`defline_error`).
     pub(crate) descr_null: Option<bool>,
-    /// A `NULL` `User-field` element inside a `CFastaReader` `User-object` (NCBI dereferences it
-    /// in `ObtainUserDeflineFromBioseq` when the query has a local id).
-    pub(crate) cfasta_null: bool,
     /// A `NULL` `Delta-seq` element inside `inst.ext delta` (NCBI dereferences it in
     /// `Get1LetterSeqData` when `inst.seq-data` is absent).
     pub(crate) delta_null: bool,
@@ -202,12 +213,19 @@ pub(crate) struct Align {
     pub(crate) e_value: Option<f64>,
     pub(crate) bit_score: Option<f64>,
     pub(crate) num_ident: Option<i32>,
-    /// The first of those scores whose value is not of the type rpsbproc asks for
-    /// (`CScore::C_Value::GetInt` or `GetReal` would throw).
-    pub(crate) score_of_other_type: Option<&'static str>,
-    /// A `NULL` `Score` element in `Seq-align.score` (NCBI's `ParseAlignScores` dereferences it
-    /// with a stack trace).
-    pub(crate) null_score: bool,
+    /// The first element of `Seq-align.score`, in list order, at which `ParseAlignScores` stops:
+    /// a `NULL` `Score` or one of those scores whose value is not of the type rpsbproc asks for.
+    pub(crate) score_problem: Option<ScoreProblem>,
+}
+
+/// Where `ParseAlignScores` stops in a score list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScoreProblem {
+    /// A `NULL` `Score` element (NCBI dereferences it with a stack trace).
+    Null,
+    /// A `score`, `num_ident`, `e_value` or `bit_score`, by name, whose value is of the other
+    /// variant (`CScore::C_Value::GetInt` or `GetReal` throws).
+    OtherType(&'static str),
 }
 
 impl Align {
@@ -218,8 +236,7 @@ impl Align {
             e_value: None,
             bit_score: None,
             num_ident: None,
-            score_of_other_type: None,
-            null_score: false,
+            score_problem: None,
         }
     }
 }
@@ -1710,7 +1727,8 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         }
     }
 
-    /// A `Seq-descr`, its first title and the descriptors LOSAT does not read noted in
+    /// A `Seq-descr`: its first title, and where its `NULL` elements and the failures of its
+    /// `CFastaReader` `DefLine`s stand (`Query::descr_null`, `Query::defline_error`), noted in
     /// `query`. An empty one is NCBI's error.
     // NCBI reference (598d8ae6): c++/src/objects/seq/Seq_descr.cpp:62-68
     // (`OBJECTS_SEQ_DESCR_ALLOW_EMPTY` is false unless the environment sets it, which LOSAT's
@@ -1729,6 +1747,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
             let Some(variant) = self.pointer(named::SEQDESC, at, variant)? else {
                 if track_null {
                     null.get_or_insert(position);
+                    query.defline_error.get_or_insert(DeflineError::NullSeqdesc);
                 }
                 continue;
             };
@@ -1747,13 +1766,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     }
                 }
                 "user" => {
-                    let (bad_defline, cfasta_null) = self.user_object(&variant)?;
-                    if bad_defline && query.unread_descriptor.is_none() {
-                        query.unread_descriptor = Some(
-                            "a user object of type CFastaReader whose DefLine is not a string",
-                        );
+                    if let Some(error) = self.user_object(&variant)? {
+                        query.defline_error.get_or_insert(error);
                     }
-                    query.cfasta_null |= cfasta_null;
                 }
                 _ => self.typed_member(named::SEQDESC, &variant)?,
             }
@@ -1768,18 +1783,18 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         Ok(())
     }
 
-    /// A descriptor's `User-object` (whose `CFastaReader` DefLine rpsbproc reads): returns
-    /// `(bad_defline, cfasta_null)` — whether it is a `CFastaReader` object with a non-string
-    /// `DefLine` field or with a `NULL` `User-field` element.
+    /// A descriptor's `User-object` (whose `CFastaReader` DefLine rpsbproc reads): returns the
+    /// first `DeflineError` in a `CFastaReader` object (either a non-string `DefLine` field with
+    /// its ASN.1 variant name or a `NULL` `User-field` element).
     // NCBI reference (598d8ae6): c++/src/objects/general/general.asn:128-148
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:504-523
     // The fields are read as the module has them; a `str` or `strs` is a UTF8String, which NCBI
     // reads with any byte (`Reader::utf8_string`).
-    fn user_object(&mut self, at: &Frame<'_>) -> Result<(bool, bool)> {
+    fn user_object(&mut self, at: &Frame<'_>) -> Result<Option<DeflineError>> {
         let mut members =
             self.begin_members::<{ named::USER_OBJECT }>(at, &["class", "type", "data"])?;
-        let (mut fasta_reader, mut type_seen, mut data_seen, mut bad_defline, mut cfasta_null) =
-            (false, false, false, false, false);
+        let (mut fasta_reader, mut type_seen, mut data_seen, mut error) =
+            (false, false, false, None);
         while let Some(index) = self.next_member(&mut members)? {
             match index {
                 0 => {
@@ -1797,13 +1812,15 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     while self.r().next_item(&mut items)? {
                         let at = items.at();
                         let field = |s: &mut Self| s.user_field(at, fasta_reader);
-                        let Some(bad) = self.pointer(named::USER_FIELD, at, field)? else {
+                        let Some(non_string) = self.pointer(named::USER_FIELD, at, field)? else {
                             if fasta_reader {
-                                cfasta_null = true;
+                                error.get_or_insert(DeflineError::NullField);
                             }
                             continue;
                         };
-                        bad_defline |= bad;
+                        if let Some(variant) = non_string {
+                            error.get_or_insert(DeflineError::NonString(variant));
+                        }
                     }
                     self.r().end_block()?;
                 }
@@ -1812,21 +1829,22 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if !(type_seen && data_seen) {
             return Err(self.r().error("a mandatory member is missing"));
         }
-        Ok((bad_defline, cfasta_null))
+        Ok(error)
     }
 
     /// A `User-field` of a descriptor's `User-object` (above); `fasta_reader`: the object is a
-    /// `CFastaReader` object. Returns whether it is a `DefLine` field whose value is not a string.
+    /// `CFastaReader` object. Returns the ASN.1 variant name of `User-field.data` when it is a
+    /// `DefLine` field whose value is not a `str`.
     /// A value that holds User-objects or User-fields (`object`, `fields`, `objects`), which
     /// rpsbproc does not read, is read by the typed reader, to any depth (the module's comment).
-    fn user_field(&mut self, at: &Frame<'_>, fasta_reader: bool) -> Result<bool> {
+    fn user_field(&mut self, at: &Frame<'_>, fasta_reader: bool) -> Result<Option<&'static str>> {
         const FIELD_DATA: [&str; 12] = [
             "str", "int", "real", "bool", "os", "object", "strs", "ints", "reals", "oss", "fields",
             "objects",
         ];
         let mut members =
             self.begin_members::<{ named::USER_FIELD }>(at, &["label", "num", "data"])?;
-        let (mut defline, mut label, mut data, mut bad_defline) = (false, false, false, false);
+        let (mut defline, mut label, mut data, mut non_string) = (false, false, false, None);
         while let Some(index) = self.next_member(&mut members)? {
             match index {
                 0 => {
@@ -1841,8 +1859,11 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     data = true;
                     let variant =
                         self.choice::<{ member::user_field::DATA.ty }>(members.at(), &FIELD_DATA)?;
-                    bad_defline = fasta_reader && defline && variant.index() != 0;
-                    match FIELD_DATA[variant.index()] {
+                    let variant_name = FIELD_DATA[variant.index()];
+                    if fasta_reader && defline && variant.index() != 0 {
+                        non_string = Some(variant_name);
+                    }
+                    match variant_name {
                         "str" => {
                             self.r().utf8_string()?;
                         }
@@ -1882,7 +1903,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if !(label && data) {
             return Err(self.r().error("a mandatory member is missing"));
         }
-        Ok(bad_defline)
+        Ok(non_string)
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:262-297
@@ -2028,11 +2049,12 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     while self.r().next_item(&mut items)? {
                         let at = items.at();
                         // `pointer` of each Score, its value read in place (no `Option` per
-                        // Score): the pointer's other forms only where the value fails.
+                        // Score): the pointer's other forms only where the value fails. A
+                        // problem is kept only when it is the list's first (`get_or_insert`).
                         if let Err(error) = self.align_score(at, &mut align) {
                             let score = |s: &mut Self| s.align_score(at, &mut align);
                             if self.pointer_form(error, named::SCORE, at, score)?.is_none() {
-                                align.null_score = true;
+                                align.score_problem.get_or_insert(ScoreProblem::Null);
                             }
                         }
                     }
@@ -2129,9 +2151,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     } else {
                         self.r().int4()?;
                     }
-                    if align.score_of_other_type.is_none() {
-                        align.score_of_other_type = Some(name);
-                    }
+                    align
+                        .score_problem
+                        .get_or_insert(ScoreProblem::OtherType(name));
                 }
             }
         }

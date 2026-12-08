@@ -1,0 +1,162 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "gi|123",
+          "lcl:Subject_2",
+          "NP_000001.1",
+          "gi|124"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "q1",
+            "query_title": "query one",
+            "query_len": 62,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gi|124|unnamed",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 62,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 118.627,
+                    "score": 296,
+                    "evalue": 3.82353e-42,
+                    "identity": 62,
+                    "positive": 62,
+                    "query_from": 1,
+                    "query_to": 62,
+                    "hit_from": 1,
+                    "hit_to": 62,
+                    "align_len": 62,
+                    "gaps": 0,
+                    "qseq": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS",
+                    "hseq": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS",
+                    "midline": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "ref|NP_000001.1|",
+                    "accession": "NP_000001",
+                    "title": "w3 three"
+                  }
+                ],
+                "len": 62,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 118.627,
+                    "score": 296,
+                    "evalue": 3.82353e-42,
+                    "identity": 62,
+                    "positive": 62,
+                    "query_from": 1,
+                    "query_to": 62,
+                    "hit_from": 1,
+                    "hit_to": 62,
+                    "align_len": 62,
+                    "gaps": 0,
+                    "qseq": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS",
+                    "hseq": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS",
+                    "midline": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS"
+                  }
+                ]
+              },
+              {
+                "num": 3,
+                "description": [
+                  {
+                    "id": "other",
+                    "title": "other words here"
+                  }
+                ],
+                "len": 62,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 118.627,
+                    "score": 296,
+                    "evalue": 3.82353e-42,
+                    "identity": 62,
+                    "positive": 62,
+                    "query_from": 1,
+                    "query_to": 62,
+                    "hit_from": 1,
+                    "hit_to": 62,
+                    "align_len": 62,
+                    "gaps": 0,
+                    "qseq": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS",
+                    "hseq": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS",
+                    "midline": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS"
+                  }
+                ]
+              },
+              {
+                "num": 4,
+                "description": [
+                  {
+                    "id": "gi|123|myword",
+                    "title": "myword rest of title"
+                  }
+                ],
+                "len": 62,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 118.627,
+                    "score": 296,
+                    "evalue": 3.82353e-42,
+                    "identity": 62,
+                    "positive": 62,
+                    "query_from": 1,
+                    "query_to": 62,
+                    "hit_from": 1,
+                    "hit_to": 62,
+                    "align_len": 62,
+                    "gaps": 0,
+                    "qseq": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS",
+                    "hseq": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS",
+                    "midline": "MKVLAAGIVGLLLAAPAWAQEKTSPLEGKAVLVTGASSGIGRATALELAKRGANVVINYASS"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 12,
+              "eff_space": 10000,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

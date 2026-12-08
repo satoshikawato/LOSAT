@@ -382,13 +382,14 @@ pub struct Xml2Document<F: SideFiles = NoSideFiles> {
     /// others' reports before the warnings of their first query, `StructuredXml::start`), else
     /// with the first report or the epilog.
     started: bool,
-    /// A `-subject` run (`m_IsBl2Seq`): a report is written when the next one arrives.
+    /// Reports are held (`reports_held`: a `-subject` run, `m_IsBl2Seq`, or an iterative
+    /// program's, `m_IsIterative`): a report is written when the next one arrives.
     delayed: bool,
     pending: Vec<u8>,
     pending_made: MadeReport,
     has_pending: bool,
-    /// The held report of a `-subject` run failed with this exception (`CaughtException`): NCBI
-    /// makes it, and fails, when it writes it.
+    /// The held report (`delayed`) failed with this exception (`CaughtException`): NCBI makes it,
+    /// and fails, when it writes it.
     pending_failure: Option<crate::ncbi_exception::NcbiException>,
     /// The `Search`es of the held report (`HeldSearches`).
     held: HeldSearches,
@@ -451,18 +452,6 @@ pub struct Xml2Carry {
 }
 
 impl Xml2Carry {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
-    /// The held report's `Hit` threw where a later call made the report, at the next query's
-    /// arrival or the epilog (`db_subject::HitLoads::held_failure`): the report fails with
-    /// `exception` where it is written (`Xml2Document::report`, `Xml2Document::epilog`), as one
-    /// whose making threw. A report that already failed keeps its first exception.
-    pub fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
-        if self.has_pending && self.pending_failure.is_none() {
-            self.pending_failure = Some(exception);
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
     /// The start of a document of kind `kind` where the run stops with an error of NCBI's before any
     /// call wrote it (NCBI's exit flushes the start that `PrintProlog` wrote): appended to `out`
@@ -522,6 +511,18 @@ impl Xml2Carries {
 }
 
 impl<F: SideFiles> Xml2Document<F> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    /// The held report's `Hit` threw where NCBI made the report, at the next query's arrival or
+    /// the epilog (`db_subject::HitLoads::held_failure`): the report fails with `exception` where
+    /// it is written (`report`, `epilog`), as one whose making threw. A report that already failed
+    /// keeps its first exception.
+    pub fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
+        if self.has_pending && self.pending_failure.is_none() {
+            self.pending_failure = Some(exception);
+        }
+    }
+
     /// Takes the state of the run so far, leaving the document as new. A later call's document
     /// takes it up with [`Xml2Document::resume`].
     pub fn take_carry(&mut self) -> Xml2Carry {
@@ -615,8 +616,9 @@ impl<F: SideFiles> Xml2Document<F> {
     /// framing appends that report to `out`; `report` is left empty. NCBI writes the separator
     /// (`x_WriteXML2`, blast_format.cpp:2337-2342) before `s_FillBlastOutput` loads the report's
     /// subjects, and writes the report after those loads: what they post comes between the two.
-    /// The report is held (a `-subject` run's, the only one made whole: a report that is not held
-    /// is written in parts while it is made, `start_report_in_parts`) and the one held before it
+    /// The report is held (a `-subject` run's or an iterative program's, `reports_held`, the only
+    /// ones made whole: a report that is not held is written in parts while it is made,
+    /// `start_report_in_parts`) and the one held before it
     /// is written, with what `make` handed with it (`MadeReport`: its posts come when it is
     /// written, after what the call posted before). A failure of `make` returns it with the
     /// framing's bytes in `out` (the caller truncates `out`) and the document's count of reports
@@ -766,7 +768,8 @@ impl<F: SideFiles> Xml2Document<F> {
         self.files.write_file(self.written, &[])
     }
 
-    /// Whether a report is held back until the next one arrives (a `-subject` run).
+    /// Whether a report is held back until the next one arrives (`reports_held`: a `-subject`
+    /// run or an iterative program's).
     pub fn holds_back(&self) -> bool {
         self.delayed
     }
@@ -837,9 +840,10 @@ impl<F: SideFiles> Xml2Document<F> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2416
     /// The arrival of a result whose report LOSAT refuses (`refusal`). A document that writes each
-    /// report at once (a `-db` run) refuses it now (`refused`): NCBI makes the report here, after
-    /// the reports before it. A document that holds each report back (a `-subject` run): NCBI makes
-    /// the accumulated report, and crashes on it, only where it writes it (when the result of another
+    /// report at once (a `-db` run of a program that is not iterative) refuses it now (`refused`):
+    /// NCBI makes the report here, after the reports before it. A document that holds each report
+    /// back (`reports_held`: a `-subject` run or an iterative program's): NCBI makes the
+    /// accumulated report, and crashes on it, only where it writes it (when the result of another
     /// query arrives, in a later batch too, or in the epilog), so the refusal is held in the
     /// report's place and returned there (`release_held`); a run that stops before never makes it.
     /// As at a report's arrival, `out` gets the report held before it (`write_held`, with the
@@ -913,14 +917,20 @@ impl<F: SideFiles> Xml2Document<F> {
         // NCBI makes the held report now: its `Hit`s post here (`arrive`).
         self.arrive(None);
         self.has_pending = false;
-        let pending = std::mem::take(&mut self.pending);
+        let mut pending = std::mem::take(&mut self.pending);
         let made = std::mem::take(&mut self.pending_made);
         self.prolog(out);
         self.separator(out);
         if let Some(exception) = self.pending_failure.take() {
             return self.failed(made, exception, out.len());
         }
-        self.write(&pending, made, out)
+        self.write(&mut pending, made, out)
+    }
+
+    /// The held database report that its writer made where NCBI makes it (`StructuredXml::write_made`),
+    /// written now as `report` writes the report held before an arriving one (`write_held`).
+    pub fn write_made(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        self.write_held(out)
     }
 
     /// The `Search`es of the report that the next report call holds (`HeldSearches`), which its
@@ -973,15 +983,17 @@ impl<F: SideFiles> Xml2Document<F> {
     /// the output's place before them, then `Close`'s chain; a side file whose report threw is
     /// written up to the failing byte, and the exception ends the run after the report's posts
     /// (`DocumentPosts::ends_run`, handed back by the writer of the posts; the master file stays
-    /// empty: `epilog` writes no end).
-    fn write(&mut self, report: &[u8], made: MadeReport, out: &mut Vec<u8>) -> Result<()> {
+    /// empty: `epilog` writes no end). The report's bytes go into the stream from their buffer
+    /// (`take_report`), which is left empty.
+    fn write(&mut self, report: &mut Vec<u8>, made: MadeReport, out: &mut Vec<u8>) -> Result<()> {
         use crate::report::ostream::{report_pieces, Site};
         let MadeReport { posts, ends_run } = made;
         if !self.kind.is_files() {
             debug_assert!(ends_run.is_none(), "16 and 15 catch their exceptions");
             let site = self.begin_report(out);
             let pieces = report_pieces(site, report);
-            self.report_part(report, pieces, &[], posts, true, out)?;
+            self.place_part(report.len(), pieces, &[], posts, true, out.len());
+            take_report(out, report);
             return self.end_report(out, None);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-777
@@ -1001,6 +1013,7 @@ impl<F: SideFiles> Xml2Document<F> {
             _ => Vec::new(),
         };
         self.report_part(report, pieces, &[], posts, true, out)?;
+        report.clear();
         self.end_report(out, ends_run)
     }
 
@@ -1055,7 +1068,6 @@ impl<F: SideFiles> Xml2Document<F> {
         last: bool,
         out: &mut Vec<u8>,
     ) -> Result<()> {
-        use crate::report::ostream::Cut;
         let base = out.len();
         if self.kind.is_files() {
             // A part after a failed one: NCBI's report ended there.
@@ -1086,6 +1098,23 @@ impl<F: SideFiles> Xml2Document<F> {
             }
             return Ok(());
         }
+        self.place_part(bytes.len(), pieces, after, posts, last, base);
+        out.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// The posts and the cuts of a part of a report of outfmt 16 or 15 (`report_part`), `len`
+    /// bytes that start at `base` of the output, where the caller puts them.
+    fn place_part(
+        &mut self,
+        len: usize,
+        pieces: Vec<crate::report::serial::out_buffer::BufferPiece>,
+        after: &[u8],
+        posts: Vec<DocumentPost>,
+        last: bool,
+        base: usize,
+    ) {
+        use crate::report::ostream::Cut;
         self.posts
             .posts
             .extend(posts.into_iter().map(|post| DocumentPost {
@@ -1097,7 +1126,7 @@ impl<F: SideFiles> Xml2Document<F> {
         // (`ostream::CutCursor::region_failed`), as for an object a held output replays. Only a
         // part that starts or ends inside the report has writes its bytes cannot give.
         let whole = last && self.posts.cuts.declares_region_at(base);
-        let end_of_part = base + bytes.len();
+        let end_of_part = base + len;
         let mut end = base;
         for piece in &pieces {
             end += piece.size;
@@ -1113,8 +1142,6 @@ impl<F: SideFiles> Xml2Document<F> {
         if !whole {
             self.posts.cuts.object_pieces(base, pieces, after);
         }
-        out.extend_from_slice(bytes);
-        Ok(())
     }
 
     /// The end of the report that `begin_report` started, after its last part (`report_part`):
@@ -1180,7 +1207,7 @@ impl<F: SideFiles> Xml2Document<F> {
         if self.has_pending {
             self.arrive(None);
             self.has_pending = false;
-            let pending = std::mem::take(&mut self.pending);
+            let mut pending = std::mem::take(&mut self.pending);
             let made = std::mem::take(&mut self.pending_made);
             self.separator(out);
             match self.pending_failure.take() {
@@ -1190,7 +1217,7 @@ impl<F: SideFiles> Xml2Document<F> {
                     }
                     result => result?,
                 },
-                None => self.write(&pending, made, out)?,
+                None => self.write(&mut pending, made, out)?,
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
             // No `catch`: the held report's exception, or its side file's failed write, leaves
@@ -1237,4 +1264,27 @@ impl<F: SideFiles> Xml2Document<F> {
             None => Ok(()),
         }
     }
+}
+
+/// Puts the report `report` after the bytes of the output `out` and leaves `report` empty. Where
+/// the output holds more bytes than the report, the report is copied after them; else the
+/// report's own buffer becomes the output, with the output's bytes copied in front of the
+/// report's, which move within their buffer (where the output holds none, nothing is copied or
+/// moved), so no second buffer of the report is made, and `report` keeps the output's buffer. A
+/// report written whole (`Xml2Document::write`: a held one) mostly holds more bytes than its
+/// output holds before it (the document's start, outfmt 15's separator).
+fn take_report(out: &mut Vec<u8>, report: &mut Vec<u8>) {
+    if out.len() > report.len() {
+        out.extend_from_slice(report);
+        report.clear();
+        return;
+    }
+    let (before, len) = (out.len(), report.len());
+    if before > 0 {
+        report.resize(before + len, 0);
+        report.copy_within(..len, before);
+        report[..before].copy_from_slice(out);
+    }
+    out.clear();
+    std::mem::swap(out, report);
 }

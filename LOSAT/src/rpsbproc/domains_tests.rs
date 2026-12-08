@@ -23,8 +23,7 @@ fn align() -> Align {
         e_value: Some(1e-5),
         bit_score: Some(40.5),
         num_ident: None,
-        score_of_other_type: None,
-        null_score: false,
+        score_problem: None,
     }
 }
 

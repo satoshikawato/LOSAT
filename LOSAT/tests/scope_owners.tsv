@@ -77,6 +77,7 @@ typed	held	BatchQueries::held (whether the refusal of a sequence found by a gene
 typed	note	QueryBioseqs::note (notes the query the scope finds for a database sequence); a common name of other types (about 70 calls in LOSAT/src)	-
 not-a-site	QueryScopesFrom::first	the index of a call's first query (a getter); std's name (about 320 calls)	-
 not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of other types	-
+not-a-site	QueryScopes::read_items	the scope's numbers of the queries read, from the end of the run's first batch (a getter of a range); it decides nothing (SubjectFinds::resolve decides with it)	feature/rg-xt-x76
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-
@@ -107,6 +108,7 @@ not-a-site	shown.named	the shown record's own `named`	-
 not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
 not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
 not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
+not-a-site	showing_gis().after_calls	the search databases' own `after_calls` (BlastnDatabase, BlastpDatabase, BlastxDatabase, TblastnDatabase and TblastxDatabase: whether a later call's database record holds the taxdb loads of the calls before), counted by the name of QueryScopes::after_calls	feature/rg-xt-x76
 not-a-site	record.loaded_before	the load record's own `loaded_before` (db_subject.rs's LoadsBefore reads it)	-
 not-a-site	subjects.found	XmlSubjects::found (report/blast_xml/subjects.rs), the BLAST XML/XML2/JSON rows' read of the found query Bioseq that FoundFrom answers, counted where it reads FoundFrom (`found.queries.any`/`of`)	feature/rg-xt-x72c
 not-a-site	maker.found	ReportMaker::found (report/query_bioseq.rs), DroppedReport::hit's ask of the batch that makes a held XML2/JSON report, counted where it asks that batch's QueryFinds (`scope.found`)	feature/rg-xt-x72c

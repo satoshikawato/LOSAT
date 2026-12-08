@@ -1455,3 +1455,96 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1292-1294
+// The mask data of `-mask_data` is read before the entries, and the classes of what its reader
+// reads are in the registry when the entries are read: after a mask of `int`, `:Seq-interval` in
+// an entry's Seq-id is the class Seq-interval, read where a Seq-id belongs, and `:Packed-seqint`
+// is not found; after a mask of `packed-int` both are (Packed-seqint is not a Seq-id's type).
+// NCBI 2.17.0 makeblastdb, exit status 255, its standard error in LOSAT's words (cells
+// mb1_{Seq-interval,Packed-seqint}_{nomask,mask_int,mask_pk} of probe c1 of line WQA-AR item D60,
+// decision 179 (a) of the line).
+#[test]
+fn the_classes_that_the_mask_data_builds_are_in_the_registry_of_the_entries() {
+    let int = "Blast-db-mask-info ::= {\n  algo-id 0,\n  algo-program seg,\n  algo-options \
+               \"window=12; locut=2.2; hicut=2.5\",\n  masks {\n    masks {\n      int {\n        \
+               from 0,\n        to 2,\n        id local str \"ok\"\n      }\n    },\n    more \
+               FALSE\n  }\n}\n";
+    let packed = "Blast-db-mask-info ::= {\n  algo-id 0,\n  algo-program seg,\n  algo-options \
+                  \"window=12; locut=2.2; hicut=2.5\",\n  masks {\n    masks {\n      packed-int \
+                  {\n        {\n          from 0,\n          to 2,\n          id local str \"ok\"\n\
+                  \x20       }\n      }\n    },\n    more FALSE\n  }\n}\n";
+    let entry = |name: &str| {
+        format!(
+            "Seq-entry ::= seq {{ id {{ :{name} {{ }} }}, inst {{ repr raw, mol aa, length 4, \
+             seq-data ncbieaa \"ACDE\" }} }}\n"
+        )
+    };
+    let no_match = "Error: [makeblastdb] No sequences matched any of the masks provided.\n\
+                    Please ensure that the -parse_seqids option is used in the\n\
+                    filtering program as well as makeblastdb.\n";
+    let not_found = |name: &str| {
+        format!(
+            "Error: class not found: {name} ( at [].[])\n    error while reading id ( at \
+             Seq-entry.seq.id.[].[])\n\n"
+        )
+    };
+    let interval = "Error: line 1: member from expected ( at [].[].Seq-interval)\n    error while \
+                    reading id ( at Seq-entry.seq.id.[].[].Seq-interval)\n\n";
+    let incompatible = "Error: line 1: incompatible member type ( at [].[])\n    error while \
+                        reading id ( at Seq-entry.seq.id.[].[])\n\n";
+    let dir = TempDir::unique("asn1-mask-data-classes");
+    std::fs::write(dir.join("int.asn"), int).unwrap();
+    std::fs::write(dir.join("packed.asn"), packed).unwrap();
+    let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    for (name, mask, want) in [
+        ("Seq-interval", None, not_found("Seq-interval")),
+        (
+            "Seq-interval",
+            Some("int.asn"),
+            [interval, no_match].concat(),
+        ),
+        (
+            "Seq-interval",
+            Some("packed.asn"),
+            [interval, no_match].concat(),
+        ),
+        (
+            "Packed-seqint",
+            Some("int.asn"),
+            not_found("Packed-seqint") + no_match,
+        ),
+        (
+            "Packed-seqint",
+            Some("packed.asn"),
+            [incompatible, no_match].concat(),
+        ),
+    ] {
+        let input = format!("{name}.asn");
+        std::fs::write(dir.join(&input), entry(name)).unwrap();
+        let out = TempDir::unique("asn1-mask-data-classes-db");
+        let mut words: Vec<String> = vec![
+            "-in".into(),
+            path(&input),
+            "-input_type".into(),
+            "asn1_txt".into(),
+            "-dbtype".into(),
+            "prot".into(),
+            "-out".into(),
+            out.join("db").to_string_lossy().into_owned(),
+        ];
+        if let Some(mask) = mask {
+            words.extend(["-mask_data".into(), path(mask)]);
+        }
+        let env = MakedbEnv {
+            skip_unverified: false,
+            scan_cfastareader: true,
+        };
+        let (rc, _, stderr) = run_case(&words, env, &[]);
+        assert_eq!(
+            (rc, String::from_utf8_lossy(&stderr).into_owned()),
+            (255, want),
+            "{name} after the mask {mask:?}"
+        );
+    }
+}

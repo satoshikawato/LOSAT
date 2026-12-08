@@ -3003,17 +3003,26 @@ impl PrefetchFormat {
         self,
         rows: crate::report::tabular::SubjectFetch,
     ) -> crate::report::tabular::SubjectFetch {
-        use crate::blastinput::app::output_format::{
-            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
-        };
-        if matches!(
-            self.outfmt,
-            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
-        ) {
+        if self.reports_load_no_subject() {
             crate::report::tabular::SubjectFetch::Never
         } else {
             rows
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:713-723
+    /// Whether the format's reports load no subject: the Seq-annots (8, 9 and 12) and the archive
+    /// (11), which `s_IsPrefetchFormat` leaves out and whose writers read no Bioseq of a subject
+    /// (`report_rows`), so that blast_formatter builds no definition line class when it formats
+    /// an object in them (its build point, line WQA-AR item D60).
+    pub(crate) fn reports_load_no_subject(self) -> bool {
+        use crate::blastinput::app::output_format::{
+            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
+        };
+        matches!(
+            self.outfmt,
+            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
+        )
     }
 
     /// Whether a batch's prefetch reads its Seq-aligns (their subject ids and ranges,

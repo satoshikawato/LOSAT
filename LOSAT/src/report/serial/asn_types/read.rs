@@ -768,10 +768,12 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
 /// declared one (`:OtherType`) depends on the classes its process has built, and reads such a
 /// value as NCBI does (`TypedReader::registered_other`): rpsbproc, makeblastdb's entries and
 /// definition lines, the search strategy of `-import_search_strategy`, the PSSM of `-in_pssm`
-/// and blast_formatter's archive. A reader that keeps none (makeprofiledb's, the mask data of
-/// makeblastdb's `-mask_data`, a delayed member read again) refuses such a value
-/// (`TypedReader::other_type`). A program's streams read with one registry, as NCBI's registry
-/// is its process's (`&mut Built` is the registry of a stream that the program goes on with).
+/// and blast_formatter's archive. A reader that keeps none (makeprofiledb's, a delayed member
+/// read again) refuses such a value (`TypedReader::other_type`), as does the reader of the mask
+/// data of makeblastdb's `-mask_data` ([`NotingClasses`]), which notes the classes of what it
+/// reads in the run's registry all the same. A program's streams read with one registry, as
+/// NCBI's registry is its process's (`&mut Built` is the registry of a stream that the program
+/// goes on with).
 pub(crate) trait Classes {
     /// Whether the registry is kept.
     const KEPT: bool;
@@ -797,6 +799,35 @@ impl Classes for NoClasses {
     fn value(&mut self, _: u16) {}
     #[inline(always)]
     fn missing(&mut self, _: &Member) {}
+    fn class_named(&self, _: &[u8]) -> Option<u16> {
+        None
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1292-1294
+/// The registry of the reader of makeblastdb's `-mask_data` files: the classes of the values it
+/// reads are noted in the run's registry (the `Built` it holds, which the program lends it for
+/// each read), which the entries read after the mask data look in, as NCBI's mask reader builds
+/// them in its process's registry before the entries are read; a value of another type than the
+/// declared one in the mask data itself is refused as by a reader that keeps none (`KEPT`
+/// false; DECISIONS 171 (d) and 179 (a) of line WQA-AR).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NotingClasses(pub(crate) Built);
+
+impl Classes for NotingClasses {
+    const KEPT: bool = false;
+    #[inline(always)]
+    fn resolve(&mut self, ty: u16) {
+        self.0.resolve(ty);
+    }
+    #[inline(always)]
+    fn value(&mut self, ty: u16) {
+        self.0.value(ty);
+    }
+    #[inline(always)]
+    fn missing(&mut self, member: &Member) {
+        self.0.missing(member);
+    }
     fn class_named(&self, _: &[u8]) -> Option<u16> {
         None
     }
@@ -1102,15 +1133,21 @@ impl ClassSet {
         ClassSet::of(&[named::BLAST_DEF_LINE_SET, named::BLAST_DEF_LINE]);
 
     /// The classes of the XML of `-outfmt 5` (`BlastOutput` and the classes it is written with),
-    /// built by blast_formatter once it has formatted an object of that format.
+    /// built by blast_formatter once it has formatted an object of that format, its hits'
+    /// classes aside ([`BLAST_OUTPUT_HITS`](Self::BLAST_OUTPUT_HITS)).
     pub(crate) const BLAST_OUTPUT: ClassSet = ClassSet::of(&[
         named::BLASTOUTPUT,
         named::PARAMETERS,
         named::ITERATION,
-        named::HIT,
-        named::HSP,
         named::STATISTICS,
     ]);
+
+    /// The classes of the hits of the XML of `-outfmt 5`, which its formatter makes for each
+    /// subject's Seq-aligns: built once blast_formatter has formatted an object whose results
+    /// hold a Seq-align in that format, none for an object without (NCBI 2.17.0's registry after
+    /// such an archive, `built_sets.tsv`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:460-470
+    pub(crate) const BLAST_OUTPUT_HITS: ClassSet = ClassSet::of(&[named::HIT, named::HSP]);
 
     /// The classes that blast_formatter has built once it has formatted a search object, whatever
     /// its format and subjects: the walk of a Seq-entry ([`SEQ_ENTRY_WALK`](Self::SEQ_ENTRY_WALK))

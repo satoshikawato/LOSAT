@@ -36,5 +36,7 @@ before the program reads its input; `after_entry` (makeblastdb) is what the regi
 first entry; `after_archive` (blast_formatter) is what formatting one archive added, `after_archive_db_hits`
 what it added more when the hits came from a database, and `after_archive_outfmt5` what an `-outfmt 5`
 archive added. The probe directory is `web-qa-20261119/fix-d60/b` (`sweep-b.tsv`, generator
-`sets.py`; this file is its `sets.tsv` without the last column). Read by
+`sets.py`; this file is its `sets.tsv` without the last column), but for `after_archive_outfmt5_no_hits`,
+what an `-outfmt 5` archive without a Seq-align added (`Hit` and `Hsp` not among them), measured by the same
+sweep in `web-qa-20261119/fix-d60/c1` (`sweep-c1.tsv`, cell `bfRNmf5` against `bfRNmf0`). Read by
 `src/report/serial/asn_types/built_sets_tests.rs`.

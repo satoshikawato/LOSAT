@@ -116,9 +116,10 @@ pub struct BuildDatabase<'a> {
     /// process): the mask files (`mask_data::process`) and the input database's headers
     /// (`raw_source::scan_leaf_tax_ids`) post it once between them.
     utf8_once: Utf8TagOnce,
-    /// NCBI's registry of classes of the run (one process): what the ASN.1 entries of
-    /// `-input_type asn1_txt`/`asn1_bin` and their Bioseqs' definition lines have built, for a
-    /// value of another class (`:OtherType`) read after them (`read::Built`).
+    /// NCBI's registry of classes of the run (one process): what the mask data of `-mask_data`
+    /// (read first), the ASN.1 entries of `-input_type asn1_txt`/`asn1_bin` and their Bioseqs'
+    /// definition lines have built, for a value of another class (`:OtherType`) read after them
+    /// (`read::Built`).
     built: Built,
 }
 
@@ -1334,6 +1335,13 @@ impl<'a> BuildDatabase<'a> {
     /// The run's flag of the UTF8String warning, which posts once in a run.
     pub(crate) fn utf8_once(&mut self) -> &mut Utf8TagOnce {
         &mut self.utf8_once
+    }
+
+    /// The run's registry of classes (`built`), for the reader of the mask data, which notes in
+    /// it the classes of what it reads before the entries are read
+    /// (`MaskFileReader::noting`).
+    pub(crate) fn classes_mut(&mut self) -> &mut Built {
+        &mut self.built
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:428-442

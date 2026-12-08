@@ -92,6 +92,7 @@ fn the_fixture_holds_the_points_these_tests_check() {
             ("blast_formatter", "after_archive"),
             ("blast_formatter", "after_archive_db_hits"),
             ("blast_formatter", "after_archive_outfmt5"),
+            ("blast_formatter", "after_archive_outfmt5_no_hits"),
             ("blast_formatter", "start"),
             ("blastp", "import_start"),
             ("makeblastdb", "after_entry"),
@@ -159,7 +160,7 @@ fn makeblastdb_builds_the_walk_of_an_entry_and_the_classes_of_its_definition_lin
 
 // blast_formatter, after each archive it formats: the walk of a Seq-entry's types and the genetic
 // code singleton's classes; the definition lines' where the hits come from a database; the XML's
-// after an archive of `-outfmt 5`. The measure holds all of the first set but the 18 classes that
+// after an archive of `-outfmt 5`, its hits' only where the archive holds a Seq-align. The measure holds all of the first set but the 18 classes that
 // the reading of each archive probed had built before it was formatted.
 #[test]
 fn blast_formatter_builds_the_walk_and_the_genetic_code_after_each_archive_it_formats() {
@@ -187,19 +188,33 @@ fn blast_formatter_builds_the_walk_and_the_genetic_code_after_each_archive_it_fo
     );
     let deflines = names(&ClassSet::DEFLINES);
     let xml = names(&ClassSet::BLAST_OUTPUT);
+    let hits = names(&ClassSet::BLAST_OUTPUT_HITS);
     assert_eq!(
         &deflines,
         &sets[&("blast_formatter", "after_archive_db_hits")]
     );
-    assert_eq!(&xml, &sets[&("blast_formatter", "after_archive_outfmt5")]);
+    assert_eq!(
+        &xml,
+        &sets[&("blast_formatter", "after_archive_outfmt5_no_hits")]
+    );
+    assert_eq!(
+        &xml.union(&hits).copied().collect::<BTreeSet<_>>(),
+        &sets[&("blast_formatter", "after_archive_outfmt5")]
+    );
     assert!(formatted.is_disjoint(&deflines) && formatted.is_disjoint(&xml));
+    assert!(formatted.is_disjoint(&hits) && xml.is_disjoint(&hits));
     assert_eq!(
         names(
             &ClassSet::EMPTY
                 .union(ClassSet::DEFLINES)
                 .union(ClassSet::BLAST_OUTPUT)
+                .union(ClassSet::BLAST_OUTPUT_HITS)
         ),
-        deflines.union(&xml).copied().collect::<BTreeSet<_>>()
+        deflines
+            .union(&xml)
+            .chain(&hits)
+            .copied()
+            .collect::<BTreeSet<_>>()
     );
 }
 

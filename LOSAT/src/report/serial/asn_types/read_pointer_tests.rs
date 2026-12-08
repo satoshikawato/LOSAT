@@ -266,8 +266,8 @@ fn an_object_index_and_another_class_are_ncbis_errors() {
         &pdb_ber(Some(&other_outside)),
     ));
     assert!(e.contains("class not found: Object-id"), "{e}");
-    // A reader that keeps no registry (`NoClasses`: makeprofiledb's, the mask data's) refuses a
-    // value of another class, whatever it is.
+    // A reader that keeps no registry (`NoClasses`: makeprofiledb's; and the mask data's,
+    // `NotingClasses`) refuses a value of another class, whatever it is.
     let refused = |result: Result<Value, ReadError>| match result {
         Err(ReadError::Unsupported(what)) => what,
         other => panic!("not refused: {other:?}"),

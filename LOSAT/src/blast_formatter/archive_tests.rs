@@ -1367,24 +1367,10 @@ fn the_classes_built_by_formatting_an_archive_are_in_the_registry_of_the_next() 
         (BN, "Blast-def-line", "0", false),
     ] {
         let (value, at) = value_of(name);
-        let second = format!(
-            "Blast4-archive ::= {{ request {{ body get-request-info {{ request-id \"Error\" }} }}, \
-             results {{ }}, messages {{ :{name} {value} }} }}\n"
-        );
-        let archive = [first, "\n", &second].concat();
+        let (archive, line) = after_archive_with_message(first, name, value);
         let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", outfmt]);
-        // Archive 2 is on the line after the blank one that follows archive 1.
-        let line = first.matches('\n').count() + 2;
-        let posts: String = if found {
-            [0xC3_u8, 0xA9]
-                .iter()
-                .map(|byte| {
-                    format!(
-                        "Error: (803.7) Blast4-archive.messages.E.{at}\n\
-                         Bad char [0x{byte:X}] in string at line {line}\né\n"
-                    )
-                })
-                .collect()
+        let posts = if found {
+            bad_char_posts(at, line)
         } else {
             String::new()
         };
@@ -1393,5 +1379,97 @@ fn the_classes_built_by_formatting_an_archive_are_in_the_registry_of_the_next() 
             (1, posts + &invalid),
             "{name} after -outfmt {outfmt}"
         );
+    }
+}
+
+/// NCBI's posts of the `é` (0xC3 0xA9) of a message's first VisibleString, at the place `at` of
+/// the value as NCBI's post traces it, on line `line` of the archive file.
+fn bad_char_posts(at: &str, line: usize) -> String {
+    [0xC3_u8, 0xA9]
+        .iter()
+        .map(|byte| {
+            format!(
+                "Error: (803.7) Blast4-archive.messages.E.{at}\n\
+                 Bad char [0x{byte:X}] in string at line {line}\né\n"
+            )
+        })
+        .collect()
+}
+
+/// An Error archive whose message is the value `value` of the class `name`, after the archive
+/// `first` and a blank line, and the line of the archive file that it starts on (the line after
+/// the blank one).
+fn after_archive_with_message(first: &str, name: &str, value: &str) -> (String, usize) {
+    let second = format!(
+        "Blast4-archive ::= {{ request {{ body get-request-info {{ request-id \"Error\" }} }}, \
+         results {{ }}, messages {{ :{name} {value} }} }}\n"
+    );
+    (
+        [first, "\n", &second].concat(),
+        first.matches('\n').count() + 2,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:713-723
+// The formats whose reports load no subject (the Seq-annots 8, 9 and 12 and the archive 11, which
+// `s_IsPrefetchFormat` leaves out) read no definition line of the database: after a database
+// archive with hits formatted in one of them, a definition line of the next archive is not found,
+// where after -outfmt 0 or 6 it is (NCBI 2.17.0 blast_formatter: cells bfR_Blast-def-line_f{0,6,
+// 11,12} of probe c2 of line WQA-AR item D60; 8 and 9 by the same rule).
+#[test]
+fn the_formats_that_load_no_subject_build_no_definition_line_class() {
+    let first = fixture_archive("db");
+    let (archive, line) = after_archive_with_message(&first, "Blast-def-line", "{ title \"é\" }");
+    for (outfmt, found) in [
+        ("0", true),
+        ("6", true),
+        ("8", false),
+        ("9", false),
+        ("11", false),
+        ("12", false),
+    ] {
+        let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", outfmt]);
+        let posts = if found {
+            bad_char_posts("title", line)
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            (status, err),
+            (1, posts + &invalid_archive_text()),
+            "-outfmt {outfmt}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:460-470
+// The XML of -outfmt 5 makes its hits' classes (Hit, Hsp) only for an object whose results hold a
+// Seq-align: after an archive without one, a Hit or an Hsp of the next archive is not found, where
+// BlastOutput is (NCBI 2.17.0 blast_formatter: cells bf{R,RN}_{Hit,Hsp}_f5 of probe c2 of line
+// WQA-AR item D60, values as there).
+#[test]
+fn the_xml_builds_its_hit_classes_only_after_an_archive_with_hits() {
+    let hsp = "{ num 1, bit-score { 1, 10, 0 }, score { 1, 10, 0 }, evalue { 1, 10, 0 }, \
+               query-from 1, query-to 1, hit-from 1, hit-to 1, qseq \"é\" }";
+    let without = String::from_utf8(bn_with(&[])).unwrap();
+    for (first, hits) in [(BN, true), (without.as_str(), false)] {
+        for (name, value, at, found) in [
+            ("Hit", "{ num 1, id \"é\" }", "id", hits),
+            ("Hsp", hsp, "qseq", hits),
+            ("BlastOutput", "{ program \"é\" }", "program", true),
+        ] {
+            let (archive, line) = after_archive_with_message(first, name, value);
+            let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", "5"]);
+            let posts = if found {
+                bad_char_posts(at, line)
+            } else {
+                String::new()
+            };
+            assert_eq!(
+                (status, err),
+                (1, posts + &invalid_archive_text()),
+                "{name} after an archive with hits: {hits}"
+            );
+        }
     }
 }

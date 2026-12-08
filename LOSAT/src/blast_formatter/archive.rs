@@ -29,10 +29,11 @@ use super::search_program::{blast_type, program_type};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
     database_error, database_error_of, list_warning_line, open_search_database, pairwise_database,
-    TaxdbRun,
+    PrefetchFormat, TaxdbRun,
 };
 use crate::blastinput::app::{
-    engine_error, options_error_bytes, output_format, prefetch_seqs_limit, xinclude_check_for,
+    engine_error, options_error_bytes, output_format, parse_formatting_string, prefetch_seqs_limit,
+    xinclude_check_for,
 };
 use crate::blastinput::db_mask::name_mask_error;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -172,15 +173,20 @@ fn each_object(
 /// (its build point after each archive; line WQA-AR item D60, decision 176 of the line): those of
 /// every object formatted ([`ClassSet::ARCHIVE_FORMATTED`]), the definition lines' where the
 /// object's hits come from a database (`db_hits`: an object formatted against a database whose
-/// results hold a Seq-align), and those of the XML of `-outfmt 5` where the object was formatted
-/// in that document (`xml5`). An error archive builds none ([`ClassSet::EMPTY`]).
-fn formatted_classes(db_hits: bool, xml5: bool) -> ClassSet {
+/// results hold a Seq-align, in a format whose reports load subjects), and those of the XML of
+/// `-outfmt 5` where the object was formatted in that document (`xml5`), its hits' classes only
+/// where the object's results hold a Seq-align (`has_alignments`). An error archive builds none
+/// ([`ClassSet::EMPTY`]).
+fn formatted_classes(db_hits: bool, xml5: bool, has_alignments: bool) -> ClassSet {
     let mut built = ClassSet::ARCHIVE_FORMATTED;
     if db_hits {
         built = built.union(ClassSet::DEFLINES);
     }
     if xml5 {
         built = built.union(ClassSet::BLAST_OUTPUT);
+        if has_alignments {
+            built = built.union(ClassSet::BLAST_OUTPUT_HITS);
+        }
     }
     built
 }
@@ -788,12 +794,20 @@ impl<'r, 'o> Run<'r, 'o> {
             self.algorithm_options = Some(RemoteOptions::built(&options));
             self.search_options = Some(options);
         }
+        // The formats whose reports load no subject (`PrefetchFormat::reports_load_no_subject`)
+        // read no definition line of the database (`formatted_classes`).
+        let db_hits = self.database.is_some()
+            && has_alignments
+            && parse_formatting_string(&self.options.outfmt).is_ok_and(|choice| {
+                !PrefetchFormat::of(choice.number, false).reports_load_no_subject()
+            });
         let printed = self.print(search, diag);
         let built = formatted_classes(
-            self.database.is_some() && has_alignments,
+            db_hits,
             self.structured
                 .as_ref()
                 .is_some_and(|document| document.is_xml5()),
+            has_alignments,
         );
         if self.structured.is_some() {
             // The document's formatter lives until the archive's end (`run_all`).
@@ -848,7 +862,8 @@ impl<'r, 'o> Run<'r, 'o> {
             }
             None => None,
         };
-        let db_hits = database.is_some() && search.results.has_alignments();
+        let has_alignments = search.results.has_alignments();
+        let db_hits = database.is_some() && has_alignments;
         let request = &search.request;
         let sets = search
             .results
@@ -878,7 +893,11 @@ impl<'r, 'o> Run<'r, 'o> {
             subject_index: &self.subject_index,
         };
         document.object(&args, None, &mut self.output, diag)?;
-        Ok(formatted_classes(db_hits, document.is_xml5()))
+        Ok(formatted_classes(
+            db_hits,
+            document.is_xml5(),
+            has_alignments,
+        ))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1733-1737

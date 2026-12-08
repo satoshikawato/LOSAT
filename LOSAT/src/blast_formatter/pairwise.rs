@@ -3073,7 +3073,15 @@ fn validate_object_hits<'r>(
                     .hsp_queries
                     .iter()
                     .any(|query| matches!(query, SeqKey::Subject(_)));
-            let check_frees = ungapped && !nucleotide && zero_len_queries[q];
+            // An ungapped HSP of length 0 (BLASTX `-ungapped -window_size 0`), whose section is
+            // checked with BLASTP's model. Not TBLASTX's: its re-evaluation deletes an HSP of
+            // score 0, below the word cutoff, so NCBI never writes one, and a TBLASTX section
+            // keeps the writer's model (`ArchiveSection::Tblastx` below).
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:453,688
+            let check_frees = ungapped
+                && !nucleotide
+                && zero_len_queries[q]
+                && translated != Some(Translated::Tblastx);
             // The query rows of the other molecule than the subjects' (`other_query_rows`), whose
             // merge NCBI may not finish (`refuse_other_row_section`).
             let other_rows = other_query_rows(

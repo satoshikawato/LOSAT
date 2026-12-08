@@ -571,6 +571,11 @@ fn ncbi_frame_matches_get_frame_formula() {
     assert_eq!(ncbi_frame(false, 659, 52), 0);
     assert_eq!(ncbi_frame(false, 360, 220), 1);
     assert_eq!(ncbi_frame(false, 360, 221), 0);
+    // Subject starts of 2^31 or more (line RG-D2 item ls): the same formula in 64 bits.
+    assert_eq!(ncbi_frame(true, (1 << 31) + 1, 50), 3);
+    assert_eq!(ncbi_frame(true, 1 << 32, 50), 1);
+    assert_eq!(ncbi_frame(true, (1 << 33) + 6, 50), 2);
+    assert_eq!(ncbi_frame(false, 1 << 32, 50), 1);
     assert_eq!(ncbi_frame(false, 360, 222), -1);
     assert_eq!(ncbi_frame(false, 194, 220), -3);
 }
@@ -4154,11 +4159,7 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
     assert_eq!(hit, DroppedHit::DomainUtf8(Some(0)));
     assert_eq!(report.hit(&subject("lcl|myprof")), DroppedHit::Domain);
     let refusal = hit
-        .refuse(
-            &held,
-            || crate::seqdb::Oid::of_unrestricted(7),
-            "DELTABLAST",
-        )
+        .refuse(|| crate::seqdb::Oid::of_unrestricted(7), "DELTABLAST")
         .unwrap_err()
         .to_string();
     for words in [
@@ -4217,12 +4218,13 @@ fn a_dropped_report_asks_the_domain_database_only_for_a_sequence_found_as_a_quer
 /// - `Caught`: the query has no find and the sequence's Seq-align id has the own key of the
 ///   query's Seq-loc id (an id that differs in letter case alone: the first id of
 ///   `ref|NP_999999.1|lcl|myprot` is the Seq-loc's, so `lcl|myprot` is no catch);
-/// - `Query(found)`: the batch that makes the report holds the id, own or weak, before anything;
 /// - `Domain`: the data loader of deltablast's `-show_domain_hits` domain database may serve a
-///   sequence for the id (`ScopeDatabase::serves`).
+///   sequence for the id (`ScopeDatabase::serves`), before the catch.
+///
+/// (A sequence that a query of the batch that makes the report holds is that query's record,
+/// which the held report's walk makes: `blastp::held_report::MadeRecord::of_found`.)
 #[test]
-fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_database() {
-    use crate::seqid::relation::{Found, QueryFinds};
+fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
     let query = |text: &str, find: Option<DroppedFind>| DroppedQuery::new(&id(text), find, None);
     fn report_of(query: &DroppedQuery) -> DroppedReport<'_> {
         DroppedReport {
@@ -4283,47 +4285,8 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
         DroppedHit::Database
     );
 
-    // The queries of the batch that makes the report: own and weak, before the catch.
-    let (first_id, second_id) = (id("lcl|MyProt"), id("gb|AAQ00001.1|"));
-    let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &first_id), (1, &second_id)]);
-    let maker = DroppedReport {
-        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
-        ..report_of(&plain)
-    };
-    assert_eq!(
-        maker.hit(&subject("lcl|myprot")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 0,
-                weak: false,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(
-        maker.hit(&subject("gb|AAQ00001.1|")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 1,
-                weak: false,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(
-        maker.hit(&subject("gb|AAQ00001|")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 1,
-                weak: true,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(maker.hit(&subject("lcl|other")), DroppedHit::Database);
-
     // The domain database (`x7r/domqid`: lcl|Query_1, lcl|myprof, lcl|Query_2) before `-db`'s
-    // sequence; the maker's query comes before it.
+    // sequence.
     let domain_db = open_protein_db("x7r/domqid");
     let domain_lookup = domain_db.seqid_lookup().ok();
     let domain = ScopeDatabase {
@@ -4348,16 +4311,11 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
         with_domain.hit(&subject("lcl|Query_3")),
         DroppedHit::Database
     );
-    let scope = crate::blastinput::query_batch::index_of_bioseq_ids(&[id("lcl|Query_1")]);
     let both = DroppedReport {
-        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
         domain: Some(&domain),
         query: Some(&plain),
     };
-    assert!(matches!(
-        both.hit(&subject("lcl|Query_1")),
-        DroppedHit::Query { .. }
-    ));
+    assert_eq!(both.hit(&subject("lcl|Query_1")), DroppedHit::Domain);
     assert_eq!(both.hit(&subject("lcl|Query_2")), DroppedHit::Domain);
     // Past the domain database, the query's own catch.
     assert_eq!(both.hit(&subject("lcl|MyProt")), DroppedHit::Caught);
@@ -4369,11 +4327,9 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
 /// and the before-drop `dom/probe2/qfunv.mv1.dunv`): deltablast's `-show_domain_hits` domain call is
 /// a report of the dropped query with no domain database of its own (`domain: None`), and the query
 /// has left the scope. A domain database sequence with the query's own id (`gb|AB000001.1|`) or
-/// its weak form (`gb|AB000001|`) is the database's record, which the report writes plainly; the
-/// id that a query of the maker batch holds stays that query's.
+/// its weak form (`gb|AB000001|`) is the database's record, which the report writes plainly.
 #[test]
 fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database() {
-    use crate::seqid::relation::{Found, QueryFinds};
     // The query gb|AB000001.1| has a find (parse_deflines: the domain database's record).
     let query = DroppedQuery::new(
         &id("gb|AB000001.1|"),
@@ -4395,161 +4351,17 @@ fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database(
             "{text}"
         );
     }
-    // A query of the maker batch (the next batch) that holds the id, own or weak, keeps it.
-    let maker_id = id("gb|AB000001.1|");
-    let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &maker_id)]);
-    let maker_report = DroppedReport {
-        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
-        ..domain_report
-    };
-    assert_eq!(
-        maker_report.hit(&subject("gb|AB000001.1|")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 0,
-                weak: false,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(
-        maker_report.hit(&subject("gb|AB000001|")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 0,
-                weak: true,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(
-        maker_report.hit(&subject("gb|AB000002.1|")),
-        DroppedHit::Database
-    );
 }
 
-/// `DroppedReport::hit` of a run without `-parse_deflines` (review 30 of line RG item X7-2c, C1:
-/// `ga.ps.serp_lig.f15`, the database's `lcl|Query_2` in the first query's report is the second
-/// query): the input records of the batch that makes the report (`ReportMaker::Generated`, the
-/// records 1 and 2, `Query_2` and `Query_3`) find a reported sequence by its generated id
-/// `lcl|Query_N` in any letter case, before the query's own catch; a generated id of a record
-/// outside that batch (the dropped batch's `Query_1`, a later batch's `Query_4`), a number with a
-/// leading zero and other ids are the database's.
+/// `DroppedHit::refuse`: the answers that the report writes are `Ok`; the domain database with
+/// `-show_domain_hits` refuses, naming the sequence's OID.
 #[test]
-fn a_dropped_reports_hit_by_a_generated_id_is_a_query_of_the_maker_batch_alone() {
-    use crate::seqid::relation::Found;
-    let maker = DroppedReport {
-        maker: Some(ReportMaker::Generated { first: 1, end: 3 }),
-        ..DroppedReport::default()
-    };
-    for (text, item) in [("lcl|Query_2", 0), ("lcl|query_2", 0), ("lcl|QUERY_3", 1)] {
-        assert_eq!(
-            maker.hit(&subject(text)),
-            DroppedHit::Query {
-                found: Found::Query { item, weak: false },
-                generated: true,
-            },
-            "{text}"
-        );
-    }
-    for text in [
-        "lcl|Query_1",
-        "lcl|Query_4",
-        "lcl|Query_02",
-        "lcl|Query_",
-        "lcl|myprot",
-        "gb|AAQ00001.1|",
-    ] {
-        assert_eq!(maker.hit(&subject(text)), DroppedHit::Database, "{text}");
-    }
-    // The dropped query `lcl|Query_1` with no find: its own id in another case is the catch's,
-    // the maker batch's query still comes first.
-    let dropped = DroppedQuery::new(&id("lcl|Query_1"), None, None);
-    let with_query = DroppedReport {
-        query: Some(&dropped),
-        ..maker
-    };
-    assert_eq!(with_query.hit(&subject("lcl|query_1")), DroppedHit::Caught);
-    assert!(matches!(
-        with_query.hit(&subject("lcl|Query_2")),
-        DroppedHit::Query {
-            generated: true,
-            ..
-        }
-    ));
-}
-
-/// `DroppedHit::refuse`: the answers that the report writes are `Ok`; a later batch's query
-/// refuses with the words of the query batch whose result makes the report, a weak find with the
-/// weak form, and the domain database with `-show_domain_hits`, each naming the sequence's OID.
-#[test]
-fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
-    use crate::seqid::relation::Found;
-    let reported = subject("lcl|MyProt");
+fn a_dropped_hits_refusals_name_the_domain_database() {
     let oid = || crate::seqdb::Oid::of_unrestricted(7);
-    assert!(DroppedHit::Database
-        .refuse(&reported, oid, "PSIBLAST")
-        .is_ok());
-    assert!(DroppedHit::Caught
-        .refuse(&reported, oid, "PSIBLAST")
-        .is_ok());
-    let own = DroppedHit::Query {
-        found: Found::Query {
-            item: 1,
-            weak: false,
-        },
-        generated: false,
-    }
-    .refuse(&reported, oid, "PSIBLAST")
-    .unwrap_err()
-    .to_string();
-    for words in [
-        "database sequence 7 has the Seq-id of a query read with -parse_deflines",
-        "the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16",
-        "this is not supported by LOSAT's PSIBLAST",
-    ] {
-        assert!(own.contains(words), "{words}: {own}");
-    }
-    let weak = DroppedHit::Query {
-        found: Found::Query {
-            item: 1,
-            weak: true,
-        },
-        generated: false,
-    }
-    .refuse(&subject("gb|AAQ00001|"), oid, "DELTABLAST")
-    .unwrap_err()
-    .to_string();
-    for words in [
-        "database sequence 7 has the Seq-align id gb|AAQ00001|",
-        "match weakly",
-        "the query batch whose result makes its XML2 and JSON report",
-        "LOSAT's DELTABLAST",
-    ] {
-        assert!(weak.contains(words), "{words}: {weak}");
-    }
-    // A query found by its generated id: named as the generated id's refusals name it.
-    let generated = DroppedHit::Query {
-        found: Found::Query {
-            item: 0,
-            weak: false,
-        },
-        generated: true,
-    }
-    .refuse(&subject("lcl|Query_2"), oid, "PSIBLAST")
-    .unwrap_err()
-    .to_string();
-    for words in [
-        "database sequence 7 has the Seq-id lcl|Query_2, the id of a query (generated, or the \
-         PSSM's) in the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16",
-        "NCBI BLAST+ shows the query for it)",
-        "LOSAT's PSIBLAST",
-    ] {
-        assert!(generated.contains(words), "{words}: {generated}");
-    }
-    assert!(!generated.contains("-parse_deflines"), "{generated}");
+    assert!(DroppedHit::Database.refuse(oid, "PSIBLAST").is_ok());
+    assert!(DroppedHit::Caught.refuse(oid, "PSIBLAST").is_ok());
     let domain = DroppedHit::Domain
-        .refuse(&reported, oid, "DELTABLAST")
+        .refuse(oid, "DELTABLAST")
         .unwrap_err()
         .to_string();
     for words in [

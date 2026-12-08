@@ -1961,10 +1961,11 @@ impl BlastnDatabase {
         hit_lists: &mut [Option<BlastnHitList>],
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
         prefetch: bool,
+        hits_only: bool,
     ) -> Result<()> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
-        let read = read_titles(self, hit_lists, earlier, titles);
+        let read = read_titles(self, hit_lists, earlier, titles, hits_only);
         let first = shared::Utf8Read::of_read(&read, Option::as_ref);
         let warning =
             shared::Utf8Read::post_of(first, &self.db, self.taxdb.prefix("blastn").as_deref());
@@ -2043,6 +2044,7 @@ pub(super) fn read_titles(
     hit_lists: &[Option<BlastnHitList>],
     earlier: shared::EarlierUtf8,
     titles: &mut DatabaseTitles,
+    hits_only: bool,
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
@@ -2055,7 +2057,13 @@ pub(super) fn read_titles(
             if titles.contains_key(&hsp_list.oid) {
                 continue;
             }
-            let title = shared::read_header(&headers, hsp_list.oid, query, database.program)?;
+            // The search of the repeats of `-filtering_db` (`hits_only`) has no data loader: its
+            // titles are read without the lookup of their Seq-ids (no id index is opened).
+            let title = if hits_only {
+                shared::read_header_without_lookup(&headers, hsp_list.oid, query, database.program)
+            } else {
+                shared::read_header(&headers, hsp_list.oid, query, database.program)
+            }?;
             titles.insert(hsp_list.oid, title);
         }
     }

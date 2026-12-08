@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 157] = [
+const REFUSED_ROWS: [RefusedRow; 164] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1673,6 +1673,78 @@ const REFUSED_ROWS: [RefusedRow; 157] = [
         ncbi_status: -11,
         ncbi_err: "",
         losat_err: "the title of the query that its display id names, of punctuation",
+    },
+    // A query Bioseq among its own subjects in a BLASTP archive (line RG-KB item 12g): NCBI's merge
+    // of the query-anchored section, which keeps each sequence's rows, leaves out the rows of the
+    // query's own subject and aborts (SIGABRT) in outfmt 1 to 4.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_bp_selfseg3_1",
+        kind: "NotCovered",
+        ncbi_status: -6,
+        ncbi_err: "double free or corruption",
+        losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
+    },
+    // A TBLASTN or BLASTX database sequence whose Seq-id names a query's record, its own query's
+    // or another's (line RG-KB item 12g, DECISIONS KB-12g-3 and KB-12g-4): NCBI's scope finds that
+    // query's Bioseq for the subject. TBLASTN's shows its protein letters on the subject's rows at
+    // protein positions, where LOSAT's rows translate a nucleotide record (outfmt 0 to 4);
+    // BLASTX's query-anchored section (outfmt 1 to 4) merges the query's HSPs by record, leaving
+    // out a subject that names another query's record (outfmt 0, each alignment on its own, is
+    // LOSAT's: kb12g_bx_x5_db_0). NCBI writes the report (exit status 0); LOSAT does not write it
+    // yet (line RG-KB item 12h). The query's own sequence on the plus strand from its first letter
+    // (kb12g_tn_s1_db_1), another query's (kb12g_tn_x_db_2), the query's own on the minus strand
+    // (kb12g_tn_x3_db_0 and _1); BLASTX: another query's record and, in that query's section, its
+    // own one that the merge does not throw on (kb12g_bx_x5_db_1 and _4). Only a subject whose
+    // alignment is shown is refused; one with a description line alone is written as NCBI's
+    // (kb12g_tn_d7_db_0, kb12g_bx_d7_db_3).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_tn_s1_db_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a database sequence whose Seq-id names a query's record",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_tn_x_db_2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a database sequence whose Seq-id names a query's record",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_tn_x3_db_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a database sequence whose Seq-id names a query's record",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_tn_x3_db_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a database sequence whose Seq-id names a query's record",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_bx_x5_db_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a database sequence whose Seq-id names a query's record",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_bx_x5_db_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a database sequence whose Seq-id names a query's record",
     },
     // An archive whose masks name more queries than the top-level entries of its query
     // Bioseq-set (`NESTED_MASKED_ROWS`): NCBI's `GetMasks` stores a mask after the end of its

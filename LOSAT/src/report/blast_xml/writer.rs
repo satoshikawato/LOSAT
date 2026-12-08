@@ -19,6 +19,7 @@ use super::hsp::{mask_query_row, recount, round6, MaskLetter};
 use super::names::NO_DEFINITION_LINE;
 use super::records::{QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::common::GapEditOp;
+use crate::core::subject_pos::SubjectPos;
 use crate::ncbi_exception::program_prefix;
 
 pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: &[u8]) {
@@ -30,6 +31,14 @@ pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value:
 pub(crate) fn int_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: i32) {
     enc.member(name, tag);
     enc.int(value);
+    enc.end_member();
+}
+
+/// A member of a subject's length or position ([`SubjectPos`]: NCBI's `Int4`, written as the real
+/// value past 2^31 - 1; Owner 2026-11-30 Q-LS-OUT=A). Below 2^31 it is `int_member`'s text.
+pub(crate) fn subject_pos_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: SubjectPos) {
+    enc.member(name, tag);
+    enc.big_int(value);
     enc.end_member();
 }
 
@@ -481,6 +490,34 @@ pub trait StructuredXml {
     /// holds no report.
     fn arrive(&mut self, arrival: Option<&crate::report::blast_xml2::framing::HeldArrival>) {
         let _ = arrival;
+    }
+
+    /// Writes to `out` the held database report that the writer made where NCBI makes it (the
+    /// arrival of a result that does not join it, after `arrive`), as the arriving result's report
+    /// would write it (`blast_xml2::Xml2Document::write_held`). BLAST XML holds no report.
+    fn write_made(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        let _ = out;
+        Ok(())
+    }
+
+    /// The held report that the writer makes fails with `exception` where it is written: a `Hit`
+    /// of it threw where NCBI made it (`blast_xml2::Xml2Document::fail_held`). BLAST XML holds
+    /// no report.
+    fn fail_held(&mut self, exception: crate::ncbi_exception::NcbiException) {
+        let _ = exception;
+    }
+
+    /// The parameters of the run that the writer writes in each report's head (XML2 and JSON:
+    /// `blast_xml2::Xml2Run`); `None` for BLAST XML, which writes them once.
+    fn run_params(&self) -> Option<&crate::report::blast_xml2::Xml2Run> {
+        None
+    }
+
+    /// Exchanges the writer's run parameters (`run_params`) with `params`: a held report's head is
+    /// written with those of the call that found its first `Search`
+    /// (`held_report::with_head_params`). Nothing for BLAST XML.
+    fn swap_params(&mut self, params: &mut crate::report::blast_xml2::Xml2Run) {
+        let _ = params;
     }
 
     /// An empty buffer for a call's output (the `out` of the other methods): the one that
@@ -970,7 +1007,7 @@ impl HitWrite for Xml5Hits<'_> {
             } else {
                 hit.len
             };
-            int_member(&mut enc, "len", 4, len);
+            subject_pos_member(&mut enc, "len", 4, len);
             enc.member("hsps", 5);
             enc.begin_list(false);
             let mut writer = Xml5Hsps {
@@ -1248,8 +1285,8 @@ impl HspWrite for Xml5Hsps<'_, '_> {
         real_member(enc, "evalue", 3, round6(hsp.evalue));
         int_member(enc, "query-from", 4, hsp.query_from);
         int_member(enc, "query-to", 5, hsp.query_to);
-        int_member(enc, "hit-from", 6, hsp.hit_from);
-        int_member(enc, "hit-to", 7, hsp.hit_to);
+        subject_pos_member(enc, "hit-from", 6, hsp.hit_from);
+        subject_pos_member(enc, "hit-to", 7, hsp.hit_to);
         int_member(enc, "query-frame", 10, hsp.query_frame);
         int_member(enc, "hit-frame", 11, hsp.hit_frame);
         int_member(enc, "identity", 12, counts.identity);

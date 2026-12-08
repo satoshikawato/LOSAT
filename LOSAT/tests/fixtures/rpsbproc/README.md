@@ -46,7 +46,7 @@ Inputs and frozen NCBI outputs for `losat rpsbproc` (NCBI rpsbproc 0.5.1, the 20
 
 ## CASES.tsv
 
-`case`, `use` (`compare`: LOSAT must give the same stdout, stderr and exit code; `linux`: the same, on Linux only; `device`: the same on Linux with a stream on a device that fails, the mode the case's first word (`full`, `closed`, `errclosed`, `errfull`, `merged`; `tests/rpsbproc_fixtures.rs`, `rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams`), where NCBI's process is ended by SIGPIPE (`rc` `-13`) and LOSAT's exits with 0 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10); `refuse`: LOSAT refuses, exit 1, with
+`case`, `use` (`compare`: LOSAT must give the same stdout, stderr and exit code; `linux`: the same, on Linux only; `device`: the same on Linux with a stream on a device that fails, the mode the case's first word (`full`, `closed`, `errclosed`, `errfull`, `merged`; `tests/rpsbproc_fixtures.rs`, `rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams`); where NCBI's run ends with exit status 0 after a failed write of the report (the `linux` rows `full_o_*`, the `device` mode `full`) or NCBI's process is ended by SIGPIPE (`rc` `-13`), LOSAT's ends with `BLAST failed to write output` on standard error (not where standard error is the closed pipe) and exit status 6, and the rest is compared (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10); `refuse`: LOSAT refuses, exit 1, with
 the bytes of `refused/<case>.{out,err,rc}`: the refusals of PS16b, PS16c and PS16d below; `widened` and `tied`: LOSAT's
 bytes of `widened/` and `tied/`, below), `stdin` (`-` = empty), `setup`
 (`data-without:<file>`: a directory `data_missing/` holding the data files except that one; `data-with:<dir>`: a
@@ -54,6 +54,10 @@ directory `<dir>/` holding the data files with those of `data_with/<dir>/` in th
 same with those of `data_with/<a>/` first, then those of `data_with/<dir>/`), `arguments` (split on
 spaces). PS16a's cases of `-t feats`, `-t both` and the default `-t` (named `refuse_*` until PS16b) are `t_feats`,
 `t_both` and `t_default`.
+
+Every file of `oracle/`, `refused/`, `tied/` and `widened/` is `<case>.<suffix>` of a row whose `use` reads it there, or
+one of the tables `tied/CLASSES.tsv` and `widened/PAIRS.tsv`: the test `every_frozen_file_belongs_to_a_row` names each file
+that no row reads, so a removed row's files go with it.
 
 ## Sites and motifs (PS16b)
 
@@ -92,6 +96,11 @@ spaces). PS16a's cases of `-t feats`, `-t both` and the default `-t` (named `ref
     the report cut as for a parse error (NCBI run under `prlimit --as=4294967296`).
   - `arch/mfirst_delta.asn`: `mfirst.asn` with its query as `repr delta`, the residues in two `ext delta` literals
     (NCBIeaa, 100 and 85 residues); case `both.mfirst_delta` with `sites/`.
+  - `arch/mfirst_stdaa28.asn`: `mfirst.asn` with its residues as NCBIstdaa codes, residue 49 the code 28 and
+    residue 62 the code 255; `arch/mfirst_ncbi8aa.asn`: as NCBI8aa codes, residue 51 the code 200 (cases
+    `both.mfirst_stdaa28` and `both.mfirst_ncbi8aa`, with `sites/`). NCBI converts both encodings with one table,
+    which gives every code from 28 the byte 0xff: the site lines print that byte in place of the letter, and the
+    `HKY` site of the NCBIstdaa query, whose `H` is residue 62, fails its motif and does not print.
 - The cases of the second PS16b review (2026-11-12, oracle O2 on ws: NCBI's binary and Bioconda's 0.5.1, the same
   bytes), as above: `rd15` `Hx(4611686018427387903)K` and `rd18` `Hx(9223372036854775806)K`, minimal maps of 2^62 and
   2^63 - 1 letters, which NCBI's C++20 builds allocate (`max_size()` is 2^63 - 1) and fail with `std::bad_alloc`
@@ -108,7 +117,8 @@ spaces). PS16a's cases of `-t feats`, `-t both` and the default `-t` (named `ref
     1 GiB while the old buffer lives (as rd19 on NCBI).
   - `refuse_nodata`: `arch/q_nodata.asn`, `mfirst.asn` without the query's `seq-data` (review oracle R19), with
     `sites/`: the site's positions are outside the (empty) residues, where NCBI reads memory outside the string
-    (its two builds print different bytes).
+    (its two builds print different bytes). The same for a query whose `seq-data` is `gap`:
+    `refuse_gap_query_sites` and `refuse_nt_gap_query_sites` (below).
 
 ## Nucleotide queries (PS16c)
 
@@ -449,3 +459,91 @@ reading without a message. The rows below are `arch/one.asn` edited; NCBI's offi
 - `refuse_descr_null_before_taxid.asn` and `refuse_descr_null_before_title.asn` (`refused/`): the query of
   `first_level_descr_null_after_title_taxid.asn` with the `NULL` between the title and the `source`, and between the
   `source` and the title (the title last). NCBI stops on it with a NULL pointer stack trace (refused by LOSAT).
+
+## A `DefLine` that is not a string
+
+For a query with a local id, rpsbproc asks for the `DefLine` field of each `CFastaReader` user object as a string. A
+value of another kind ends the run with exit status 3 and NCBI's invalid choice selection
+(`CUser_field::C_Data::GetStr()`, naming the kind). The rows below are `arch/one.asn` edited, with NCBI's 0.5.1 bytes:
+
+- `defline_non_string_int.asn`, `defline_non_string_fields.asn`, `defline_non_string_object.asn` and
+  `defline_non_string_objects.asn`: the `DefLine` value is an `int`, `fields`, `object` or `objects`.
+- `defline_str_then_int.asn`: a `str` `DefLine` and then an `int` one in the same object; the second one ends the run.
+- `defline_non_string_nonlocal.asn`: an `int` `DefLine` on a query whose id is `other` (not local): the query is
+  processed (exit status 0).
+- `defline_int_no_length.asn` (no `inst.length`) and `defline_int_ncbipaa.asn` (`seq-data ncbipaa`), each with an
+  `int` `DefLine`: rpsbproc reads the residues and the length first, so the run ends with the error of the length
+  (`CSeq_inst::GetLength()`) or of the conversion (`Requested conversion not implemented`).
+- `defline_int_stdaa28.asn`: an `int` `DefLine` on a query whose `seq-data` is NCBIstdaa `'1C1C'H`: the codes from
+  28 convert to the byte 0xff, and the `DefLine` ends the run.
+- `defline_int_gap.asn`: an `int` `DefLine` on a query whose `seq-data` is `gap`: rpsbproc converts `gap` data to no
+  residues without an error, so the `DefLine` ends the run (without such an error, the query is read as one without
+  residues: "A query whose `seq-data` is `gap`", below).
+- `defline_int_before_descr_null.asn`: the descriptors are a title, a `source` whose organism gives a taxon id, a
+  `CFastaReader` object with an `int` `DefLine`, then `NULL`. rpsbproc reads every descriptor of a local-id query in
+  order for its `DefLine`, and the `int` one ends the run before the `NULL`.
+- `refuse_descr_null_before_defline_int.asn` and `refuse_descr_null_before_taxid_local.asn` (`refused/`): the query of
+  `defline_int_before_descr_null.asn` with the `NULL` before the `CFastaReader` object, and without the `source`
+  (rpsbproc's search for a taxon id reaches the `NULL` before the `DefLine`). NCBI stops on the `NULL` with a NULL
+  pointer stack trace (refused by LOSAT).
+
+## A Dense-seg without ids, and a score of the other value type
+
+rpsbproc asks each alignment that it reads for its query's id (`CSeq_align::GetSeq_id` of row 0); a Dense-seg without
+ids ends the run with exit status 3 and NCBI's `CSeqalignException` (`CDense_seg::GetSeq_id()`). It reads the scores
+of a hit that it keeps in list order, `score` and `num_ident` as integers and `e_value` and `bit_score` as reals: the
+first of them whose value is of the other kind (`real` or `int`) ends the run with exit status 3 and NCBI's invalid
+choice selection (`CScore::C_Value::GetInt()` or `GetReal()`, naming the kind). The rows below are `arch/one.asn`
+edited (`nt_e_value_int.asn.gz`: `arch/nt63.asn.gz`), with NCBI's 0.5.1 bytes:
+
+- `denseg_no_ids.asn`: the alignment's `ids` is empty.
+- `denseg_no_ids_second_align.asn` and `denseg_no_ids_before_score_type.asn`: the alignment without ids comes after
+  one of the same query, which has right scores or a `score` of kind `real`: rpsbproc reads every alignment of the
+  query for its id before it reads any scores, so the ids end the run.
+- `denseg_no_ids_unreached.asn`: the alignment without ids comes after one of another query (`Query_2`), where
+  rpsbproc stops reading the query's alignments: it is never read (exit status 0).
+- `denseg_no_ids_query_without_ids.asn`: the query has no ids either: the alignment's ids end the run first.
+- `score_real.asn`, `num_ident_real.asn`, `e_value_int.asn` and `bit_score_int.asn`: one score of the other kind.
+  `nt_e_value_int.asn.gz`: a nucleotide query's first alignment (a Std-seg) has an `e_value` of kind `int`.
+- `score_types_num_ident_first.asn`: a `num_ident` of kind `real` before an `e_value` of kind `int`: the first one in
+  the list ends the run.
+- `score_type_before_null.asn`: a `score` of kind `real` before a `NULL` `Score`: the score ends the run before
+  rpsbproc reaches the `NULL`.
+- `score_real_then_int.asn` and `score_int_then_real.asn`: `score` twice, of the other kind first and then of the
+  right kind, and the reverse: either one ends the run.
+- `score_type_unread_name.asn`: a score of a name rpsbproc does not read (`blast_score`) of the other kind: the query
+  is processed (exit status 0).
+- `score_type_pssm_id_0.asn`: a `score` of kind `real` on a hit whose PSSM-ID is 0: rpsbproc drops the hit without
+  reading its scores (exit status 0).
+- `score_type_hit_local.asn`: a `score` of kind `real` on a hit whose id is `local`: the id's error
+  (`CSeq_id::GetGeneral()`) ends the run before the scores are read.
+- `refuse_denseg_one_id.asn` and `refuse_score_null_before_type.asn` (`refused/`): a Dense-seg whose `ids` has only
+  the query's id (rpsbproc reads past it), and a `NULL` `Score` before a `score` of kind `real`. NCBI stops with a NULL
+  pointer stack trace (refused by LOSAT).
+
+## A query whose `seq-data` is `gap`
+
+rpsbproc converts the query's `seq-data`, or else the literals of its `ext delta`, to one-letter residues. `gap` data
+has no conversion: it gives no residues and no error, and a literal of `gap` data is skipped. The query is then read as
+one without residues whose length is its `inst.length`: its domain hits are printed; a site line, which reads the
+residues (or the translations of the bases), and a protein query's motif line, which reads the residues, read outside
+them; a nucleotide query's motif line prints only positions (`TranslateAll` translates no bases: six empty
+translations). The rows below are `arch/one.asn`, `arch/mfirst.asn`, `arch/nt63.asn.gz`, `arch/nt67.asn.gz` and
+`arch/nt68.asn.gz` with the query's `seq-data` replaced by `gap { type unknown }`, with NCBI's 0.5.1 bytes (each case
+run twice, with the same bytes):
+
+- `gap_query.asn` (`-t doms`, `-t both`, `-t feats -m full -f`): the hit of `one.asn` is printed.
+- `gap_query_nohit.asn`: `gap_query.asn` without its alignment: the query is printed without domains.
+- `gap_query_no_length.asn`: `gap_query.asn` without `inst.length`: the length's error (`CSeq_inst::GetLength()`) ends
+  the run.
+- `delta_gap_query.asn`: `one.asn` without `seq-data` and with an `ext delta` of two literals of `gap` data: the output
+  is that of `gap_query.asn`.
+- `gap_query_sites.asn` (`mfirst.asn`, with `sites/`, `-t doms`), `nt_gap_query.asn.gz` (`nt63.asn.gz`, whose hits
+  have no sites, `-t both -m rep`) and `nt_gap_query_sites.asn.gz` (`nt67.asn.gz`, `-t doms -m rep`), with `nt/` for
+  the nucleotide ones: the hits are printed.
+- `nt_gap_query_motifs.asn.gz` (`nt68.asn.gz`, `-t feats -m std`, with `ntmot/` as `ntmotifmax.feats.std`: motifs
+  and no sites): the MOTIFS lines are printed.
+- `refuse_gap_query_sites` (`gap_query_sites.asn` with `-t both`) and `refuse_nt_gap_query_sites`
+  (`nt_gap_query_sites.asn.gz` with `-t both -m rep`) (`refused/`): the sites' positions are outside the empty
+  residues and the empty translations, where NCBI reads memory outside the string (its two runs printed different
+  bytes), as in `refuse_nodata` (refused by LOSAT).

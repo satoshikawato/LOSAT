@@ -1,0 +1,255 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/multidb/lkH tests/db_search/multidb/lkS tests/db_search/multidb/lkT"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "q2 T letters",
+              "query_len": 160,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gi|5301|ref|NP_100001.1|",
+                      "accession": "NP_100001",
+                      "title": "htitle holder H"
+                    }
+                  ],
+                  "len": 160,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 221.982,
+                      "score": 564,
+                      "evalue": 8.33457e-80,
+                      "identity": 12,
+                      "positive": 31,
+                      "query_from": 1,
+                      "query_to": 160,
+                      "hit_from": 1,
+                      "hit_to": 160,
+                      "align_len": 160,
+                      "gaps": 0,
+                      "qseq": "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI",
+                      "hseq": "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY",
+                      "midline": "M       W   V      Q +   +    +    ++   W   + YT    +   +           +   +                 +  T          I+   +     +L       D            ++     + A+     +      "
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gi|5301|ref|NP_100001.1|",
+                      "accession": "NP_100001",
+                      "title": "htitle holder H"
+                    }
+                  ],
+                  "len": 160,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 221.982,
+                      "score": 564,
+                      "evalue": 8.33457e-80,
+                      "identity": 12,
+                      "positive": 31,
+                      "query_from": 1,
+                      "query_to": 160,
+                      "hit_from": 1,
+                      "hit_to": 160,
+                      "align_len": 160,
+                      "gaps": 0,
+                      "qseq": "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI",
+                      "hseq": "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY",
+                      "midline": "M       W   V      Q +   +    +    ++   W   + YT    +   +           +   +                 +  T          I+   +     +L       D            ++     + A+     +      "
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "ref|NP_100001.1|",
+                      "accession": "NP_100001",
+                      "title": "stitle subject S"
+                    },
+                    {
+                      "id": "ref|NP_200001.1|",
+                      "accession": "NP_200001",
+                      "title": "stitle second line of S"
+                    }
+                  ],
+                  "len": 160,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 214.278,
+                      "score": 544,
+                      "evalue": 1.06501e-76,
+                      "identity": 12,
+                      "positive": 31,
+                      "query_from": 1,
+                      "query_to": 160,
+                      "hit_from": 1,
+                      "hit_to": 160,
+                      "align_len": 160,
+                      "gaps": 0,
+                      "qseq": "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI",
+                      "hseq": "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY",
+                      "midline": "M       W   V      Q +   +    +    ++   W   + YT    +   +           +   +                 +  T          I+   +     +L       D            ++     + A+     +      "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 480,
+                "hsp_len": 24,
+                "eff_space": 55488,
+                "kappa": 0.0381904398462769,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "Query_1 q2 T letters:  Query_1 q2 T letters: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics "
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "q2 T letters",
+              "query_len": 160,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gi|5301|ref|NP_100001.1|",
+                      "accession": "NP_100001",
+                      "title": "htitle holder H"
+                    }
+                  ],
+                  "len": 160,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 221.982,
+                      "score": 564,
+                      "evalue": 8.33457e-80,
+                      "identity": 12,
+                      "positive": 31,
+                      "query_from": 1,
+                      "query_to": 160,
+                      "hit_from": 1,
+                      "hit_to": 160,
+                      "align_len": 160,
+                      "gaps": 0,
+                      "qseq": "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI",
+                      "hseq": "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY",
+                      "midline": "M       W   V      Q +   +    +    ++   W   + YT    +   +           +   +                 +  T          I+   +     +L       D            ++     + A+     +      "
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gi|5301|ref|NP_100001.1|",
+                      "accession": "NP_100001",
+                      "title": "htitle holder H"
+                    }
+                  ],
+                  "len": 160,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 221.982,
+                      "score": 564,
+                      "evalue": 8.33457e-80,
+                      "identity": 12,
+                      "positive": 31,
+                      "query_from": 1,
+                      "query_to": 160,
+                      "hit_from": 1,
+                      "hit_to": 160,
+                      "align_len": 160,
+                      "gaps": 0,
+                      "qseq": "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI",
+                      "hseq": "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY",
+                      "midline": "M       W   V      Q +   +    +    ++   W   + YT    +   +           +   +                 +  T          I+   +     +L       D            ++     + A+     +      "
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "ref|NP_100001.1|",
+                      "accession": "NP_100001",
+                      "title": "stitle subject S"
+                    },
+                    {
+                      "id": "ref|NP_200001.1|",
+                      "accession": "NP_200001",
+                      "title": "stitle second line of S"
+                    }
+                  ],
+                  "len": 160,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 214.278,
+                      "score": 544,
+                      "evalue": 1.06501e-76,
+                      "identity": 12,
+                      "positive": 31,
+                      "query_from": 1,
+                      "query_to": 160,
+                      "hit_from": 1,
+                      "hit_to": 160,
+                      "align_len": 160,
+                      "gaps": 0,
+                      "qseq": "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI",
+                      "hseq": "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY",
+                      "midline": "M       W   V      Q +   +    +    ++   W   + YT    +   +           +   +                 +  T          I+   +     +L       D            ++     + A+     +      "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 3,
+                "db_len": 480,
+                "hsp_len": 24,
+                "eff_space": 55488,
+                "kappa": 0.0381904398462769,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

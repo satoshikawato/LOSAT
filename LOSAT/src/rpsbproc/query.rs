@@ -4,7 +4,10 @@
 //! (`FillSequenceFromBioseq`), and the masks of the results
 //! (`ConvertBlastMaskListToSeqLocInfoVector`, which rpsbproc reads but does not print).
 
-use super::archive::{Align, AnnotTitle, Mask, MaskLocation, Query, QueryRowId, Segs, SeqEntry};
+use super::archive::{
+    Align, AnnotTitle, DeflineError, Mask, MaskLocation, Query, QueryRowId, ScoreProblem, Segs,
+    SeqEntry,
+};
 use super::data::{compute_pseudo_pssm_id, CddData};
 use super::domains::{
     calculate, parse_align, parse_std_align, sort_reading_frames, AlignIndex, DomAlign,
@@ -13,6 +16,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
+use crate::wording::serial_identifier;
 
 /// A failure while the queries of an archive are processed.
 #[derive(Debug)]
@@ -32,8 +36,7 @@ pub(crate) enum ProcessError {
 /// The `CInvalidChoiceSelection` message of `C<type>::Get<variant>()` on a CHOICE of
 /// `module::type` that holds `current`.
 // NCBI reference (598d8ae6): c++/src/serial/exception.cpp:122-150
-// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-118 (`SPrintIdentifier`: `-` is
-// `_`, the first letter and each one after `.` upper-cased)
+// (`SPrintIdentifier` spells the class and the method: `wording::serial_identifier`.)
 // (NCBI's rpsbproc printed `CSeq_id::GetGeneral(): Invalid choice selection:
 // NCBI-Seqloc::Seq-id.local` for a profile database with `lcl|` ids, PS16a probe 2.)
 // (The exception is thrown by the generated `C<type>_Base::ThrowInvalidSelection`, whose place
@@ -48,27 +51,10 @@ pub(crate) fn choice_selection(
         ThrowSite::generated("CInvalidChoiceSelection::eFail"),
         format!(
             "C{}::Get{}(): Invalid choice selection: {module}::{type_name}.{current}",
-            identifier(type_name),
-            identifier(required)
+            serial_identifier(type_name),
+            serial_identifier(required)
         ),
     ))
-}
-
-/// `SPrintIdentifier` of a type or member name without `.`: `-` read as `_`, the first letter
-/// upper-cased.
-fn identifier(name: &str) -> String {
-    let mut out = String::new();
-    let mut capitalize = true;
-    for c in name.chars() {
-        let c = if c == '-' { '_' } else { c };
-        if capitalize {
-            out.extend(c.to_uppercase());
-            capitalize = false;
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// The `CUnassignedMember` exception of `C<type>::Get<member>()` on a SEQUENCE of
@@ -80,8 +66,8 @@ pub(crate) fn unassigned_member(module: &str, type_name: &str, member: &str) -> 
         UNASSIGNED_MEMBER,
         format!(
             "C{}::Get{}(): Attempt to get unassigned member {module}::{type_name}.{member}",
-            identifier(type_name),
-            identifier(member)
+            serial_identifier(type_name),
+            serial_identifier(member)
         ),
     ))
 }
@@ -98,7 +84,8 @@ pub(crate) struct DomQuery {
     /// `m_bIsNa`: `inst.mol` is not `aa`.
     pub(crate) is_na: bool,
     /// `m_strSeqData`: the residues (or bases) as one-letter codes (`Get1LetterSeqData`); empty
-    /// when the query has neither `seq-data` nor literals of `ext delta` with data.
+    /// when the query's `seq-data` is `gap`, or when it has no `seq-data` and no literal of
+    /// `ext delta` with letters.
     pub(crate) residues: Vec<u8>,
     pub(crate) aligns: Vec<DomAlign>,
     /// `m_dimSplitAligns`: the classification of the hits of each reading frame (index 0 only
@@ -209,41 +196,50 @@ fn query_title(query: &mut Query) -> Result<Vec<u8>, ProcessError> {
     }
 }
 
+/// What a query that reaches a `NULL` `Seqdesc` reaches, in the refusal's words.
+const NULL_SEQDESC: &str = "a NULL Seqdesc in Bioseq.descr";
+
+/// The refusal of a query whose reading reaches `what`, a `NULL` element.
+fn null_reached(what: &str) -> ProcessError {
+    ProcessError::Unsupported(format!(
+        "a query Bioseq that reaches {what} (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc"
+    ))
+}
+
 /// `FillSequenceFromBioseq` for the members that rpsbproc prints: the label, the title, the
 /// length and the residues (or bases) of a query.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:952-983
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:248-253
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:297-366
 // NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:184-195
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:497-530,1034
 // `Get1LetterSeqData` converts the residues, then asks for `inst.length` whether it is set or
 // not: `GetLength` of an unset member throws `CUnassignedMember`, which ends rpsbproc as NCBI's
 // does (exit 3, after the `SESSION` line). The residues serve the site output (PS16b; a
 // nucleotide query's are translated, PS16c). A query without a title descriptor takes its title
 // from `annot` (`query_title`), refusing only a `NULL` `Seq-annot` or `Seq-feat` reached before a
-// match (where NCBI prints a host-dependent stack trace), and a `CFastaReader` DefLine that is not
-// a string is refused (`Query::unread_descriptor`).
+// match (where NCBI prints a host-dependent stack trace).
 // `GetTaxId` (biodata_core.cpp:977, `CBioseq::GetTaxId`) reads the descriptors up to the first
 // `source` whose `org` gives a non-zero taxid and never throws otherwise; the taxid is not
-// printed. A `NULL` `Seqdesc` is reached (and refused) when the query has a local id
-// (`ObtainUserDeflineFromBioseq` reads every descriptor), or when it comes before the first
-// `title` (`GetDescrTitleFromBioseq`) or before that `source`; one after both is never read.
+// printed. A `NULL` `Seqdesc` before the first `title` (`GetDescrTitleFromBioseq`) or before
+// that `source` is reached by those scans, before the title is taken: refused for any query
+// (`Query::descr_null`). For a query with a local id, `ObtainUserDeflineFromBioseq` then walks
+// every descriptor in order, and the first failure it meets (`Query::defline_error`) ends the
+// query: a `DefLine` that is not a string throws NCBI's `CInvalidChoiceSelection`, a `NULL`
+// `User-field` or a later `NULL` `Seqdesc` is refused. Another query never reads a `NULL`
+// `Seqdesc` after both.
 // The title and the residues, where there are any, are taken out of `query`, which nothing reads
 // again (NCBI copies them from its Bioseq, which it keeps): a long title or sequence is not held
 // twice.
 fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), ProcessError> {
     // `SeqDataTo1LtrSeq` (biodata_core.cpp:149-197) converts the encodings with
-    // `CSeqportUtil::Convert`, which LOSAT ports for every encoding but NCBI8aa and NCBIstdaa
-    // codes from 28 (refused, before the length, as the conversion comes first; NCBIpaa and
-    // NCBIpna throw NCBI's exception), for the `seq-data` and for each literal of `ext delta`
-    // (`Get1LetterSeqData` converts each, in order).
-    let residues = one_letter_residues(query).map_err(|(what, name)| {
-        if name == UNCONVERTIBLE {
-            return ProcessError::Std(UNCONVERTIBLE.to_string());
-        }
-        ProcessError::Unsupported(format!(
-            "a query whose {what} is {name} is not supported by LOSAT's rpsbproc"
-        ))
-    })?;
+    // `CSeqportUtil::Convert` (`one_letter`; NCBIpaa and NCBIpna throw NCBI's exception), for the
+    // `seq-data` and for each literal of `ext delta` (`Get1LetterSeqData` converts each, in
+    // order). The conversion comes first: its exception comes before those of the length, the
+    // title and the `DefLine`. `gap` data has no conversion and throws nothing: it gives no
+    // letters, so a query whose `seq-data` is `gap` goes on as one without letters (its length is
+    // still `inst.length`).
+    let mut residues = one_letter_residues(query)?;
     if query.seq_data.is_none() && query.delta_null {
         return Err(ProcessError::Unsupported(
             "a query Bioseq without seq-data whose ext delta reaches a NULL Delta-seq (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
@@ -256,30 +252,36 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
         .ids
         .iter()
         .any(|id| matches!(id, ParsedSeqId::Local(_)));
-    let descr_null_reached = query.descr_null.is_some_and(|early| local || early);
     let null_element = query
         .null_element
-        .or(descr_null_reached.then_some("a NULL Seqdesc in Bioseq.descr"));
+        .or((query.descr_null == Some(true)).then_some(NULL_SEQDESC));
     if let Some(what) = null_element {
-        return Err(ProcessError::Unsupported(format!(
-            "a query Bioseq that reaches {what} (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc"
-        )));
+        return Err(null_reached(what));
     }
     let title = query_title(query)?;
-    if query.cfasta_null && local {
-        return Err(ProcessError::Unsupported(
-            "a query Bioseq whose defline User-object reaches a NULL User-field (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
-        ));
-    }
-    if let Some(what) = query.unread_descriptor {
-        // `ObtainUserDeflineFromBioseq` runs for a query with a local id only.
-        if local {
-            return Err(ProcessError::Unsupported(format!(
-                "a query Bioseq with {what} is not supported by LOSAT's rpsbproc"
-            )));
+    // `ObtainUserDeflineFromBioseq` runs for a query with a local id only: a non-string `DefLine`
+    // throws `CInvalidChoiceSelection::eFail` (`CUser_field::C_Data::GetStr()`), and a `NULL`
+    // `User-field` or `Seqdesc` is refused cleanly where NCBI prints a NULL pointer stack trace.
+    if local {
+        match query.defline_error {
+            None => {}
+            Some(DeflineError::NonString(variant)) => {
+                // `CUser_field::C_Data::GetStr()`.
+                return Err(choice_selection(
+                    "NCBI-General",
+                    "User-field.data",
+                    "str",
+                    variant,
+                ));
+            }
+            Some(DeflineError::NullField) => {
+                return Err(ProcessError::Unsupported(
+                    "a query Bioseq whose defline User-object reaches a NULL User-field (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                ));
+            }
+            Some(DeflineError::NullSeqdesc) => return Err(null_reached(NULL_SEQDESC)),
         }
     }
-    let mut residues = residues;
     // `Get1LetterSeqData` cuts the letters to `inst.length` (`GetLength`).
     residues.truncate(length as usize);
     Ok((query_accession(query), title, length, residues))
@@ -289,41 +291,46 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
 /// nucleotide ones.
 type LetterType = u8;
 
-/// `SeqDataTo1LtrSeq`: the letters and their kind, or the name of an encoding that LOSAT does
-/// not convert. (`gap` data, type -1, is refused as a `seq-data`, as in PS16a: the reader does
-/// not check its grammar; the archive reader leaves the literals of `gap` data out.)
+/// `SeqDataTo1LtrSeq`: the letters and their kind; `None` for `gap` data, which has no
+/// conversion (its `default`: no letters, type -1); or NCBI's exception of an encoding that
+/// `CSeqportUtil` does not convert.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:149-197
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:367-374,651-658,777-784
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1504-1507
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:886-893,950-958
-// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1822-1826
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:176,203-217
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_shared.cpp:41-55
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1822-1855
 // The tables `C2naToIupacna` and `C4naToIupacna` (sequtil_tables.cpp:498, 1094) spell the
 // bases of each byte from its high bits: NCBI2na codes 0 to 3 are `ACGT`, NCBI4na codes 0 to
 // 15 are `NACMGRSVTWYHKDBN` (code 0, a gap, is `N`); NCBI8na codes 16 and up are the byte
 // 0xff. A whole number of bytes is converted (`AdjustLength` keeps every base of the data), and
-// `Get1LetterSeqData` cuts the result to `inst.length`. iupacaa to ncbieaa copies the letters;
-// ncbistdaa codes 0 to 27 are the characters `-ABCDEFGHIKLMNPQRSTVWXYZU*OJ` and the other
-// codes, 0xff, are refused as in PS16a, and so is NCBI8aa (PS16a). NCBIpaa and NCBIpna have no
-// conversion in `CSeqportUtil`: NCBI's `runtime_error` (`UNCONVERTIBLE`).
-fn one_letter(data: (&'static str, Vec<u8>)) -> Result<(LetterType, Vec<u8>), &'static str> {
+// `Get1LetterSeqData` cuts the result to `inst.length`. iupacaa to ncbieaa copies the letters.
+// NCBIstdaa and NCBI8aa (which `CSeqConvert` converts as NCBIstdaa) go through the table
+// `CStdaaToEaa`, indexed by the byte as unsigned: codes 0 to 27 are the characters
+// `-ABCDEFGHIKLMNPQRSTVWXYZU*OJ`, every other code the byte 0xff, as for NCBI8na. Every later
+// reader of the residues takes 0xff as a byte like any other, so nothing is refused for it: the
+// site lines print `toupper` of it (0xff, `EOF` as a signed `char`), the motif check compares
+// it with the motif's letters, and a nucleotide query's translation reads it as no base
+// (`sm_BaseToIdx`, indexed as `unsigned char`) while its complement leaves it out.
+// NCBIpaa and NCBIpna have no conversion in `CSeqportUtil`: NCBI's `runtime_error`
+// (`UNCONVERTIBLE`).
+fn one_letter(
+    data: (&'static str, Vec<u8>),
+) -> Result<Option<(LetterType, Vec<u8>)>, ProcessError> {
     const STDAA_TO_EAA: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
     const NA2: &[u8; 4] = b"ACGT";
     const NA4: &[u8; 16] = b"NACMGRSVTWYHKDBN";
     let (name, bytes) = data;
-    Ok(match name {
+    Ok(Some(match name {
         "ncbieaa" | "iupacaa" => (0, bytes),
-        "ncbistdaa" => {
-            if bytes.iter().any(|&code| code >= 28) {
-                return Err(name);
-            }
-            (
-                0,
-                bytes
-                    .iter()
-                    .map(|&code| STDAA_TO_EAA[code as usize])
-                    .collect(),
-            )
-        }
+        "ncbistdaa" | "ncbi8aa" => (
+            0,
+            bytes
+                .iter()
+                .map(|&code| STDAA_TO_EAA.get(usize::from(code)).map_or(0xff, |&b| b))
+                .collect(),
+        ),
         "iupacna" => (1, bytes),
         "ncbi2na" => (
             1,
@@ -346,9 +353,10 @@ fn one_letter(data: (&'static str, Vec<u8>)) -> Result<(LetterType, Vec<u8>), &'
                 .map(|&b| if b < 16 { NA4[usize::from(b)] } else { 0xff })
                 .collect(),
         ),
-        "ncbipna" | "ncbipaa" => return Err(UNCONVERTIBLE),
-        _ => return Err(name),
-    })
+        "ncbipna" | "ncbipaa" => return Err(ProcessError::Std(UNCONVERTIBLE.to_string())),
+        // `gap`, the only other variant of `Seq-data`.
+        _ => return Ok(None),
+    }))
 }
 
 /// `CSeqportUtil`'s exception for an encoding without a conversion (NCBIpna, NCBIpaa): a
@@ -358,22 +366,25 @@ fn one_letter(data: (&'static str, Vec<u8>)) -> Result<(LetterType, Vec<u8>), &'
 // NCBI reference (598d8ae6): c++/src/objects/seq/seqport_util.cpp:1947-1959
 const UNCONVERTIBLE: &str = "Requested conversion not implemented";
 
-/// `Get1LetterSeqData` before its cut to `inst.length`: the `seq-data`, else the literals of
-/// `ext delta` of the kind of the first one with letters, one after another; or what to refuse
-/// (the place and the encoding).
+/// `Get1LetterSeqData` before its cut to `inst.length`: the letters of the `seq-data` (none for
+/// `gap` data), else those of the literals of `ext delta` of the kind of the first one with
+/// letters, one after another (`gap` data skipped); or NCBI's exception of the first encoding
+/// without a conversion.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:199-246
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:248-253
-fn one_letter_residues(query: &mut Query) -> Result<Vec<u8>, (&'static str, &'static str)> {
+// (A `seq-data` is converted whatever its kind, and `ext` is not read when it is set.)
+fn one_letter_residues(query: &mut Query) -> Result<Vec<u8>, ProcessError> {
     if let Some((name, bytes)) = &mut query.seq_data {
-        return Ok(one_letter((*name, std::mem::take(bytes)))
-            .map_err(|name| ("Seq-data", name))?
-            .1);
+        return Ok(one_letter((*name, std::mem::take(bytes)))?
+            .map(|(_, letters)| letters)
+            .unwrap_or_default());
     }
     let mut residues = Vec::new();
     let mut literal_type = None;
     for (name, bytes) in &mut query.delta_literals {
-        let (kind, letters) = one_letter((*name, std::mem::take(bytes)))
-            .map_err(|name| ("Seq-data of a delta literal", name))?;
+        let Some((kind, letters)) = one_letter((*name, std::mem::take(bytes)))? else {
+            continue;
+        };
         if *literal_type.get_or_insert(kind) == kind {
             residues.extend_from_slice(&letters);
         }
@@ -408,6 +419,12 @@ fn pssm_id(id: &ParsedSeqId) -> Result<u32, ProcessError> {
 // there are fewer: refused. The reading frames of a nucleotide query's hits are the classes of
 // `domains::sort_reading_frames`; its exception for a query of length 0 is NCBI's, after the
 // hits are read.)
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_blast.cpp:214-262
+// (`ParseAlignScores` reads the scores of a kept hit only, after its PSSM-ID, in list order:
+// `score` and `num_ident` with `GetInt`, `e_value` and `bit_score` with `GetReal`, so the first
+// of them whose value is of the other variant throws NCBI's `CInvalidChoiceSelection`, whatever
+// comes after it, and a `NULL` `Score` before it is dereferenced with a NULL pointer stack trace
+// (refused): the reader keeps the first of the two in list order, `Align::score_problem`.)
 fn process_cd_query(
     aligns: &[Align],
     query: &mut DomQuery,
@@ -416,7 +433,8 @@ fn process_cd_query(
     for align in aligns {
         let (dom, hit) = match &align.segs {
             Segs::Denseg(seg) => {
-                // (`process_blast_results` refuses a Dense-seg without ids or with NULL id[0] before this.)
+                // (`process_blast_results` throws NCBI's exception for a Dense-seg without ids and
+                // refuses one with NULL id[0] before this.)
                 if seg.null_id.is_some() {
                     return Err(ProcessError::Unsupported(
                         "a Dense-seg whose subject id is NULL (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
@@ -454,15 +472,27 @@ fn process_cd_query(
         if pssm_id == 0 {
             continue;
         }
-        if align.null_score {
-            return Err(ProcessError::Unsupported(
-                "a Seq-align whose score list reaches a NULL Score (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
-            ));
-        }
-        if let Some(name) = align.score_of_other_type {
-            return Err(ProcessError::Unsupported(format!(
-                "a Seq-align whose {name} score has a value of another type is not supported by LOSAT's rpsbproc"
-            )));
+        match align.score_problem {
+            None => {}
+            Some(ScoreProblem::Null) => {
+                return Err(ProcessError::Unsupported(
+                    "a Seq-align whose score list reaches a NULL Score (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                ));
+            }
+            Some(ScoreProblem::OtherType(name)) => {
+                // `CScore::C_Value::GetInt()` or `GetReal()`.
+                let (required, current) = if matches!(name, "e_value" | "bit_score") {
+                    ("real", "int")
+                } else {
+                    ("int", "real")
+                };
+                return Err(choice_selection(
+                    "NCBI-Seqalign",
+                    "Score.value",
+                    required,
+                    current,
+                ));
+            }
         }
         // (A NaN E-value or bit score, `NOT-A-NUMBER` in the text, is kept: `domains::calculate`
         // sorts it after every number; the DOMAINS line prints it `-nan`, `ncbi_str::NCBI_NAN`.)
@@ -504,6 +534,8 @@ fn process_cd_query(
 /// not look up).
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:317-358
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:390-398
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:154-162
+// (A Dense-seg without ids throws `CDense_seg::GetSeq_id`'s exception, a `const` method too.)
 // (A `null` location has no id; `empty`, `whole`, `int` and `pnt` have theirs. The exceptions
 // end rpsbproc as its other `CException`s of a session do: PS16c oracles `noids2` and
 // `packed`, the two `Error:` lines, exit 3. `GetSeq_id` is a `const` method, so the report names
@@ -511,16 +543,19 @@ fn process_cd_query(
 // NCBI's `ParseAlignSegs` has a branch for them, which this exception keeps it from reaching.
 // `dendiag`, `disc`, `spliced` and `sparse` segments, which `GetSeq_id` reads, are refused.)
 fn query_row_id(align: &Align) -> Result<&ParsedSeqId, ProcessError> {
-    let seqalign_exception = |line: u32, kind: &'static str, message: &str| {
+    let exception = |file: &'static str, line: u32, kind: &'static str, message: &str| {
         ProcessError::Exception(NcbiException::new(
             ThrowSite {
-                file: "src/objects/seqalign/Seq_align.cpp",
+                file,
                 line,
                 kind,
                 function: None,
             },
             message.to_string(),
         ))
+    };
+    let seqalign_exception = |line: u32, kind: &'static str, message: &str| {
+        exception("src/objects/seqalign/Seq_align.cpp", line, kind, message)
     };
     match &align.segs {
         Segs::Denseg(seg) => {
@@ -529,9 +564,13 @@ fn query_row_id(align: &Align) -> Result<&ParsedSeqId, ProcessError> {
                     "a Dense-seg whose first id is NULL (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
                 ));
             }
+            // (`ids` holds the ids that are not `NULL`: a list of `NULL`s has one at index 0.)
             seg.ids.first().ok_or_else(|| {
-                ProcessError::Unsupported(
-                    "a Dense-seg without ids (NCBI's reading of its Seq-ids throws) is not supported by LOSAT's rpsbproc".to_string(),
+                exception(
+                    "src/objects/seqalign/Dense_seg.cpp",
+                    159,
+                    "CSeqalignException::eInvalidRowNumber",
+                    "CDense_seg::GetSeq_id(): can not get seq-id for the row requested.",
                 )
             })
         }

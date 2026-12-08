@@ -799,8 +799,8 @@ fn tools_refuse_self_referencing_logfile() {
 
 // Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
 // mask column of a masked database is read with `-db_soft_mask` only, the id-lookup files with an
-// id list or a taxonomy option, an id index only where the volume has it (part 2, R4: the lookups
-// of the ids that the database holds), the RPS files by `rpsblast` and `rpstblastn`: a plain
+// id list or a taxonomy option, an id index only where the volume has both files of its pair (line
+// WQA D41: the lookups of the ids that the database holds), the RPS files by `rpsblast` and `rpstblastn`: a plain
 // `blastn` or `blastp` search of a database made without `-parse_seqids` may name them as its
 // `-logfile` (the refusals with the option are the tests above).
 #[test]
@@ -895,8 +895,9 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         );
     }
     // The files that the same searches do open stay refused, and the GI index of a database that
-    // has one (part 2, R4: the lookups of the ids that the database holds open the id indexes that
-    // the volume has, by content).
+    // has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
+    // whose two files the volume has; for a `-logfile` that names a file of a pair, by what the
+    // headers hold, DECISIONS 163).
     for (args, name) in [
         (
             [
@@ -1832,6 +1833,393 @@ fn a_logfile_naming_the_converted_gi_list_gets_ncbis_bytes() {
         }
     }
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn id_isam_half_pair_and_output_db_logfile_rules() {
+    let dir = fresh_dir("id_isam_half_pair");
+    // Build a version 4 nucleotide DB with no GIs (`gnl|x|n0..n2`) and one with GIs (`gi|1001|...`).
+    let nogi_fa = dir.join("nogi.fa");
+    fs::write(
+        &nogi_fa,
+        b">gnl|x|n0 seq0\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n\
+          >gnl|x|n1 seq1\nTGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA\n",
+    )
+    .unwrap();
+    let gi_fa = dir.join("gi.fa");
+    fs::write(
+        &gi_fa,
+        b">gi|1001|gb|AA1001.1| seq0\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n\
+          >gi|1002|gb|AA1002.1| seq1\nTGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA\n",
+    )
+    .unwrap();
+    let query = dir.join("q.fa");
+    fs::write(
+        &query,
+        b">q\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n",
+    )
+    .unwrap();
+
+    for (fa, out) in [("nogi.fa", "h4"), ("gi.fa", "gi4")] {
+        let mk = run_in(
+            &dir,
+            &[
+                "makeblastdb",
+                "-in",
+                fa,
+                "-dbtype",
+                "nucl",
+                "-parse_seqids",
+                "-blastdb_version",
+                "4",
+                "-out",
+                out,
+            ],
+            &[],
+        );
+        assert_eq!(mk.status.code(), Some(0), "makeblastdb {out}");
+    }
+    // Remove `h4.nsd` so `h4` has a string-ISAM half pair (index present, data absent).
+    fs::remove_file(dir.join("h4.nsd")).unwrap();
+
+    let assert_refused = |args: &[&str], label: &str| {
+        let out = run_in(&dir, args, &[]);
+        assert_eq!(out.status.code(), Some(1), "{label}: expected refusal");
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("that is also an input file read by this run"),
+            "{label}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    // The half-pair refusals (string, GI, TI; search, `-entry`, `blastdbcheck`) and the runs that
+    // are let through (absent pairs, a kind the run does not look up) are the byte rows of
+    // `id_isam_logfile_rows_equal_ncbi_or_are_refused`.
+    // `blastdbcmd -db h4 -entry gnl|x|n0` cannot resolve any OID from `h4` (its string index has no
+    // `h4.nsd`, so it is not opened; NCBI BLAST+ 2.17.0 opens only `h4.nin` there, the probe row
+    // `n4-onlysi-gnl` of line WQA D41), so neither `h4.nsi` nor `h4.nhr`/`h4.nsq` is refused: the
+    // run ends as NCBI's, exit status 1 with the two lines of an entry not found appended to the
+    // log (the lines of NCBI's log in fixture row `n4-str-I0-entry`, for this id) and nothing on
+    // the standard streams.
+    for file in ["h4.nsi", "h4.nhr", "h4.nsq"] {
+        let copy = fresh_dir(&format!("half4_entry_{file}"));
+        for entry in fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
+            }
+        }
+        let mut log = fs::read(copy.join(file)).unwrap();
+        let out = run_in(
+            &copy,
+            &[
+                "blastdbcmd",
+                "-db",
+                "h4",
+                "-entry",
+                "gnl|x|n0",
+                "-logfile",
+                file,
+            ],
+            &[],
+        );
+        assert_eq!(
+            (
+                out.status.code(),
+                out.stdout.as_slice(),
+                out.stderr.as_slice()
+            ),
+            (Some(1), &b""[..], &b""[..]),
+            "half4-entry {file}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        log.extend_from_slice(
+            b"Error: [blastdbcmd] Entry not found: gnl|x|n0\n\
+              Error: [blastdbcmd] Entry or entries not found in BLAST database\n",
+        );
+        assert!(
+            fs::read(copy.join(file)).unwrap() == log,
+            "half4-entry {file}: the log is the file's bytes and the two lines"
+        );
+        let _ = fs::remove_dir_all(&copy);
+    }
+
+    // Repeat filtering (`-filtering_db h4` with `h4.nsd` absent) runs (exit status 0, no
+    // `-logfile`): a regression test of an intermediate head of line WQA D41 that stopped here
+    // (exit status only). That the repeat search opens no id index of the filter database is the
+    // test `the_repeat_search_reads_titles_without_the_seqid_lookup` of
+    // `blastn/blast_engine/database_tests.rs`, and its bytes against NCBI's with a half pair named
+    // by `-logfile` are the row `n5-filt-halfpair-nsd` of
+    // `id_isam_logfile_rows_equal_ncbi_or_are_refused`.
+    let repeat = run_in(
+        &dir,
+        &[
+            "blastn",
+            "-db",
+            "gi4",
+            "-query",
+            "q.fa",
+            "-filtering_db",
+            "h4",
+            "-outfmt",
+            "6",
+        ],
+        &[],
+    );
+    assert_eq!(
+        repeat.status.code(),
+        Some(0),
+        "filtering_db h4: {}",
+        String::from_utf8_lossy(&repeat.stderr)
+    );
+
+    // The exception of the repeat search: an id list of the filter database's alias files (`GILIST`
+    // of `fa` over `g2` here) is mapped to the database's sequences through the GI index when the
+    // database is opened, so `-logfile g2.nni` is refused with `fa` as the filter database (and
+    // leaves `g2.nni` as it was), and runs with `g2` itself, whose repeat search looks up no id
+    // (NCBI BLAST+ 2.17.0 opens no `.nni` there).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:457-462
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2501-2550
+    let mk = run_in(
+        &dir,
+        &[
+            "makeblastdb",
+            "-in",
+            "gi.fa",
+            "-dbtype",
+            "nucl",
+            "-parse_seqids",
+            "-blastdb_version",
+            "4",
+            "-out",
+            "g2",
+        ],
+        &[],
+    );
+    assert_eq!(mk.status.code(), Some(0), "makeblastdb g2");
+    fs::write(dir.join("g.txt"), b"1001\n").unwrap();
+    let gil = run_in(
+        &dir,
+        &[
+            "blastdb_aliastool",
+            "-gi_file_in",
+            "g.txt",
+            "-gi_file_out",
+            "g.gil",
+        ],
+        &[],
+    );
+    assert_eq!(gil.status.code(), Some(0), "blastdb_aliastool g.gil");
+    fs::write(dir.join("fa.nal"), "TITLE fa\nDBLIST g2\nGILIST g.gil\n").unwrap();
+    let nni = fs::read(dir.join("g2.nni")).unwrap();
+    let filtered = |filter: &'static str| {
+        [
+            "blastn",
+            "-db",
+            "gi4",
+            "-query",
+            "q.fa",
+            "-filtering_db",
+            filter,
+            "-outfmt",
+            "6",
+            "-logfile",
+            "g2.nni",
+        ]
+    };
+    assert_refused(&filtered("fa"), "filtering_db fa (GILIST), -logfile g2.nni");
+    assert!(
+        fs::read(dir.join("g2.nni")).unwrap() == nni,
+        "filtering_db fa: g2.nni changed"
+    );
+    let plain = run_in(&dir, &filtered("g2"), &[]);
+    assert_eq!(
+        plain.status.code(),
+        Some(0),
+        "filtering_db g2, -logfile g2.nni: {}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+
+    // `makeblastdb` refuses `-logfile <out>.nal` and `-logfile index.alx`.
+    for log in ["mk.nal", "index.alx"] {
+        assert_refused(
+            &[
+                "makeblastdb",
+                "-in",
+                "nogi.fa",
+                "-dbtype",
+                "nucl",
+                "-out",
+                "mk",
+                "-logfile",
+                log,
+            ],
+            log,
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `tests/fixtures/logfile_id_isam`: rows of NCBI BLAST+ 2.17.0 runs frozen with the databases of
+/// `db/` (README.md of the directory).
+fn id_isam_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/logfile_id_isam")
+}
+
+/// Builds the run directory of a row of `cases.tsv`: the files of `db/<form>/`, then the row's edits
+/// (`rm:<file>`, `add:<file>=<path under db/>`, `filt:<form>` = the database files of `db/<form>/` in
+/// `f/`, `frm:<file>` = delete `f/<file>`).
+fn prepare_id_isam_row(fix: &Path, form: &str, edits: &str, run: &Path) {
+    for entry in fs::read_dir(fix.join("db").join(form)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), run.join(entry.file_name())).unwrap();
+    }
+    if edits == "-" {
+        return;
+    }
+    for edit in edits.split(';') {
+        let (op, arg) = edit.split_once(':').unwrap();
+        match op {
+            "rm" => fs::remove_file(run.join(arg)).unwrap(),
+            "add" => {
+                let (dst, src) = arg.split_once('=').unwrap();
+                fs::copy(fix.join("db").join(src), run.join(dst)).unwrap();
+            }
+            "filt" => {
+                fs::create_dir_all(run.join("f")).unwrap();
+                for entry in fs::read_dir(fix.join("db").join(arg)).unwrap() {
+                    let entry = entry.unwrap();
+                    if entry.file_name().to_string_lossy().starts_with("db.") {
+                        fs::copy(entry.path(), run.join("f").join(entry.file_name())).unwrap();
+                    }
+                }
+            }
+            "frm" => fs::remove_file(run.join("f").join(arg)).unwrap(),
+            _ => panic!("unknown edit {edit}"),
+        }
+    }
+}
+
+/// Every file under `dir` (relative path, bytes), to see that a refused run changed nothing.
+fn id_isam_tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(base: &Path, at: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for entry in fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else {
+                let rel = path.strip_prefix(base).unwrap().display().to_string();
+                out.push((rel, fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+/// D41 (WQA DECISIONS 78) against NCBI BLAST+ 2.17.0's frozen bytes. The log takes the name of an
+/// id-ISAM file; NCBI opens the log first, so a run that looks that kind of id up reads its own log
+/// as the index (the probe of I-D41a/b: SIGSEGV, or a wrong answer). `class same` rows (the pair is
+/// absent on both sides or the run never looks that kind up, `-filtering_db`'s repeat search, the
+/// log elsewhere, blastn's `db.pin`/`db.pal`): the row's runs (run 1 makes the log, run 2
+/// appends) give NCBI's exit status, standard output, standard error and log bytes. `class refuse`
+/// rows (a half pair of the kind the run looks up, or a file of a complete pair that the run reads
+/// as the index, such as the string index after a bare number misses the GI index, DECISIONS 166):
+/// LOSAT exits 1 with the self-reference refusal and changes nothing in the run directory, in each
+/// run.
+#[test]
+fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
+    let fix = id_isam_fixture();
+    let cases = fs::read_to_string(fix.join("cases.tsv")).unwrap();
+    let mut same = 0;
+    let mut refused = 0;
+    for line in cases.lines().skip(1) {
+        let f: Vec<&str> = line.split('\t').collect();
+        let (id, class, form, edits, argv) = (f[0], f[1], f[2], f[3], f[4]);
+        let runs: usize = f[5].parse().unwrap();
+        let dir = fresh_dir(&format!("id-isam-{id}"));
+        let run = fs::canonicalize(&dir).unwrap();
+        prepare_id_isam_row(&fix, form, edits, &run);
+        let words: Vec<&str> = argv.split(' ').collect();
+        let log = words[words.iter().position(|w| *w == "-logfile").unwrap() + 1];
+        let ncbi = fix.join("ncbi").join(id);
+        let ncbi_rcs: Vec<i32> = fs::read_to_string(ncbi.join("rc"))
+            .unwrap()
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let mask = |bytes: &[u8]| -> Vec<u8> {
+            let text = run.display().to_string();
+            let mut out = Vec::new();
+            let mut at = 0;
+            while at < bytes.len() {
+                if bytes[at..].starts_with(text.as_bytes()) {
+                    out.extend_from_slice(b"<RUN>");
+                    at += text.len();
+                } else {
+                    out.push(bytes[at]);
+                    at += 1;
+                }
+            }
+            out
+        };
+        for n in 1..=runs {
+            let before = id_isam_tree(&run);
+            let out = run_in(&run, &words, &[]);
+            let label = format!("{id} run {n}");
+            match class {
+                "same" => {
+                    assert_eq!(
+                        out.status.code(),
+                        Some(ncbi_rcs[n - 1]),
+                        "{label}: exit status; stderr={}",
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    for (what, got) in [("out", &out.stdout), ("err", &out.stderr)] {
+                        let want = fs::read(ncbi.join(format!("{what}{n}"))).unwrap();
+                        assert_eq!(
+                            String::from_utf8_lossy(&mask(got)),
+                            String::from_utf8_lossy(&want),
+                            "{label}: standard {what}"
+                        );
+                    }
+                    let made = run.join(log);
+                    match fs::read(ncbi.join(format!("log{n}"))) {
+                        Ok(want) => assert_eq!(
+                            String::from_utf8_lossy(&mask(&fs::read(&made).unwrap())),
+                            String::from_utf8_lossy(&want),
+                            "{label}: the log {log}"
+                        ),
+                        Err(_) => assert!(!made.exists(), "{label}: {log} was made"),
+                    }
+                    same += 1;
+                }
+                "refuse" => {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    assert_eq!(out.status.code(), Some(1), "{label}: {err}");
+                    assert!(
+                        err.contains(&format!(
+                            "a -logfile file '{log}' that is also an input file read by this run"
+                        )),
+                        "{label}: {err}"
+                    );
+                    assert!(out.stdout.is_empty(), "{label}: standard output");
+                    assert!(
+                        id_isam_tree(&run) == before,
+                        "{label}: the run directory changed"
+                    );
+                    refused += 1;
+                }
+                other => panic!("{id}: unknown class {other}"),
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // The count keeps a row dropped from the loop (or a changed header) from passing unseen.
+    assert_eq!((same, refused), (38, 22), "runs made");
 }
 
 // `blastdbcmd -list` with a `-list_outfmt` letter that opens the databases it lists,

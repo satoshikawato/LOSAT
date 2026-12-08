@@ -4620,15 +4620,28 @@ impl ListedTitles<'_> {
     /// `ParsedSubject::tabular_ids`; `report::tabular::row_stop_end`). A subject with rows
     /// whose id LOSAT cannot write as NCBI is an error before any format is written where a
     /// tabular report `reads` the subject (`report::tabular::reads_subject`), else its ids are
-    /// empty: a table of fields that read nothing of the subject prints none of them.
+    /// empty: a table of fields that read nothing of the subject prints none of them. The holders'
+    /// records that the reports of some query batches only write (`scoped`,
+    /// `ShownRecords::scoped`, line DBID hlb), whose ids the tables of those batches' queries read
+    /// (`report_prep::HeldLetters::batch_holder`), are refused there as a subject's own.
     pub(super) fn tabular_subject_ids(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         reads: bool,
+        scoped: &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
     ) -> Result<(
         Vec<crate::algorithm::common::tabular::SubjectId>,
         Vec<Option<[Arc<[u8]>; 2]>>,
     )> {
+        for (rank, _, bioseq) in scoped {
+            super::super::tabular::parsed_tabular_ids(&bioseq.record, reads).map_err(|problem| {
+                shared::parsed_refusal(
+                    self.oids.oid(self.listed.ordinals[*rank]),
+                    &format!("has {problem}"),
+                    self.program,
+                )
+            })?;
+        }
         let reported = Self::reported(hit_lists);
         let ranks = self.listed.ordinals.len();
         let mut ids: Vec<crate::algorithm::common::tabular::SubjectId> = Vec::with_capacity(ranks);
@@ -4647,24 +4660,14 @@ impl ListedTitles<'_> {
             }
             let ordinal = self.listed.ordinals[rank];
             if let Some(subject) = self.parsed_subject(rank) {
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
-                // No ids where the scope gets no Bioseq (`scope_finds_none`) or the lookup throws
-                // (`ParsedSubject::tabular_ids`).
-                let found = if subject.scope_finds_none() {
-                    None
-                } else {
-                    match subject.tabular_ids(true) {
-                        Ok(ids) => ids,
-                        Err(_) if !reads => Some(Default::default()),
-                        Err(problem) => {
-                            return Err(shared::parsed_refusal(
-                                self.oids.oid(ordinal),
-                                &format!("has {problem}"),
-                                self.program,
-                            ))
-                        }
-                    }
-                };
+                let found =
+                    super::super::tabular::parsed_tabular_ids(subject, reads).map_err(|problem| {
+                        shared::parsed_refusal(
+                            self.oids.oid(ordinal),
+                            &format!("has {problem}"),
+                            self.program,
+                        )
+                    })?;
                 ids.push(found.as_ref().map(|[id, _, _]| Arc::from(id.as_slice())));
                 if accessions.is_empty() {
                     accessions = vec![None; ranks];

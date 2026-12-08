@@ -1764,7 +1764,7 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
     );
     assert_eq!(listed.encoded[3].aa_len, 300);
     // The tabular ids of the subjects with rows, the stored titles for `stitle`.
-    let (ids, accessions) = titles.tabular_subject_ids(&hit_lists, true).unwrap();
+    let (ids, accessions) = titles.tabular_subject_ids(&hit_lists, true, &[]).unwrap();
     assert!(accessions.is_empty());
     assert_eq!(
         ids.iter().map(|id| id.as_deref()).collect::<Vec<_>>(),
@@ -1915,8 +1915,8 @@ fn lean_titles_are_the_records_titles_and_letters() {
     assert!(lean.title(2).is_empty() && lean.title(3).is_empty());
     assert!(Arc::ptr_eq(&lean_titles[2], &lean_titles[3]));
     assert_eq!(
-        lean.tabular_subject_ids(&hit_lists, true).unwrap(),
-        records.tabular_subject_ids(&hit_lists, true).unwrap()
+        lean.tabular_subject_ids(&hit_lists, true, &[]).unwrap(),
+        records.tabular_subject_ids(&hit_lists, true, &[]).unwrap()
     );
     lean.check_shown_titles(
         &database,

@@ -2090,6 +2090,10 @@ pub(super) fn write_custom_tabular(
             .as_ref()
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
+    // The holders that the reports of some query batches only write for a subject, by the pair
+    // of a query of those batches and the subject (line DBID hlb).
+    let batch_length =
+        |q_idx: usize, s_idx: usize| Some(view.held.batch_holder(q_idx, s_idx)?.1);
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
             ids: subject_ids,
@@ -2105,6 +2109,10 @@ pub(super) fn write_custom_tabular(
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),
+            held: view.held.reads_pairs().then_some((
+                view.held.found_records(),
+                &batch_length as &dyn Fn(_, _) -> _,
+            )),
         },
         _ => tabular::TabularSubjects::Records {
             records: subject_records,
@@ -2495,7 +2503,7 @@ pub(super) fn write_phi_text(
                     subject_ids,
                     subject_accessions,
                     view.listed_titles.as_ref(),
-                    view.hit_loads,
+                    (view.hit_loads, view.held),
                     &[no_set],
                     None,
                     context,
@@ -2562,7 +2570,7 @@ pub(super) fn write_text(
         subject_ids,
         subject_accessions,
         view.listed_titles.as_ref(),
-        view.hit_loads,
+        (view.hit_loads, view.held),
         no_alignment_set,
         psiblast_hits_found.as_deref(),
         context,

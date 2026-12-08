@@ -2063,15 +2063,13 @@ fn check_listed_reports(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 /// LOSAT's refusal of a record that the reports of some query batches only write for a subject
 /// (`database::ShownRecords::scoped`; line DBID hlb) where a format of the run reads a subject's
-/// record by rank for the whole call (`ListedTitles::show_holders`, `HeldLetters::length`,
-/// `tabular_subject_ids`, `stitles`, `SubjectNameCache`), which would write one record for every
-/// batch. The pairwise report and the query-anchored formats (outfmt 0 to 4, `format_plans`'
-/// `BlastpReport::Pairwise`) read it by the pair of a query and a subject
-/// (`HeldLetters::found_records`, `HeldLetters::subject`, `HitLoads::describes_thrown_in`,
-/// `HitLoads::anchored_row_in`) and are not refused. The one place that the later steps of line
-/// DBID hlb narrow as each other format reads a subject's record by query (2c: the tables; 2d:
-/// XML2 and JSON; the archive and the Seq-align formats, 8 to 11, until it is shown that they read
-/// no subject's record).
+/// record by rank for the whole call (`reads_records_by_rank`), which would write one record for
+/// every batch. The pairwise report and the query-anchored formats (outfmt 0 to 4) read it by the
+/// pair of a query and a subject (`HeldLetters::found_records`, `HeldLetters::subject`,
+/// `HitLoads::describes_thrown_in`, `HitLoads::anchored_row_in`), and so do the tables of the ids,
+/// titles and lengths (outfmt 6, 7, 10 and the custom ones, `HeldLetters::batch_holder`); they
+/// are not refused. The one place that the later steps of line DBID hlb narrow as each other format
+/// reads a subject's record by query.
 pub(super) fn refuse_scoped_records(
     titles: &database::ListedTitles<'_>,
     records: &database::ShownRecords,
@@ -2093,12 +2091,24 @@ pub(super) fn refuse_scoped_records(
 }
 
 /// Whether a format of `format_plans` reads a subject's record by rank for the whole call
-/// (`refuse_scoped_records`): every one but the pairwise report and the query-anchored formats
-/// (outfmt 0 to 4).
+/// (`refuse_scoped_records`): every one but the pairwise report, the query-anchored formats
+/// (outfmt 0 to 4) and the tables (outfmt 6, 7, 10 and the custom ones) whose fields look no
+/// taxonomy name up. Those are looked up before the report from each rank's taxids
+/// (`database::BlastpDatabase::tabular_names` of `ListedTitles::tabular_taxonomy`), and the
+/// organism report (outfmt 18, `tax_report::report_batch`) reads the subjects' records by rank.
+/// BLAST XML2 and JSON (13 to 16) read the names of each rank (`SubjectNameCache`), and the
+/// Seq-align formats and the archive (8 to 11) each rank's record in the subject's place
+/// (`report::record::SubjectNames::record`: `use_this_seqid`, the Seq-align id).
 pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
-    format_plans
-        .iter()
-        .any(|outfmt| !matches!(outfmt, BlastpReport::Pairwise(_)))
+    format_plans.iter().any(|outfmt| match outfmt {
+        BlastpReport::Pairwise(_)
+        | BlastpReport::Text(OutputFormat::Tabular | OutputFormat::TabularWithComments) => false,
+        BlastpReport::CustomTabular(spec) => {
+            spec.kind == crate::report::tabular::TabularKind::TaxReport
+                || spec.needs().taxonomy_names
+        }
+        _ => true,
+    })
 }
 
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in
@@ -3291,6 +3301,37 @@ impl HeldLetters {
     /// (`report::pairwise::FoundRecords`; empty where the scope finds no reported subject).
     pub(super) fn found_records(&self) -> crate::report::pairwise::FoundRecords<'_> {
         crate::report::pairwise::FoundRecords::new(&self.found_records)
+    }
+
+    /// Whether the reports read the letters of a pair of a query and a subject (`found`: a found
+    /// query's or a batch holder's), so that `batch_holder` can answer.
+    pub(super) fn reads_pairs(&self) -> bool {
+        !self.found.is_empty()
+    }
+
+    /// The record and length of the holder that the reports of the call's query `q_idx`'s batch
+    /// only write for the subject `s_idx` (a batch holder, `batch_pairs`, line DBID hlb), which
+    /// the tables read in the subject's place as the pairwise reports read it
+    /// (`found_records`). A found query's pair answers that query's record too: the tables ask
+    /// the found query first (`database::ListedTitles::found_at`,
+    /// `tabular::TabularSubjects::seen_at`), and a pair is never both (`join_batch_pairs`).
+    /// `None` at one test where the reports read no pair.
+    pub(super) fn batch_holder(
+        &self,
+        q_idx: usize,
+        s_idx: usize,
+    ) -> Option<(&std::sync::Arc<crate::report::db_subject::ParsedSubject>, usize)> {
+        if self.found.is_empty() {
+            return None;
+        }
+        let pair = (u32::try_from(q_idx).ok()?, u32::try_from(s_idx).ok()?);
+        let letters = &self.found[self
+            .found
+            .binary_search_by_key(&pair, |&(found, _)| found)
+            .ok()?]
+        .1;
+        let record = self.found_records().record(q_idx, pair.1)?;
+        Some((record, letters.aa_len))
     }
 
     /// Whether the query Bioseq that the scope of the call's query `q_idx` finds for the subject

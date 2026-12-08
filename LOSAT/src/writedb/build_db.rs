@@ -591,7 +591,7 @@ fn format_seconds(value: f64) -> String {
 }
 
 impl<'a> BuildDatabase<'a> {
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114,1133
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1270-1273
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1094
     /// The constructor, then `SetMembBits` with no bits and the lines' own kept, as makeblastdb

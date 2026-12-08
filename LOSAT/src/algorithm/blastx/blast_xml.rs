@@ -1334,6 +1334,9 @@ pub(super) fn scan_queries(
     // that the document holds back (the last query's, with those before it whose results it
     // joins, `XmlShow::joins_held`), made when that report is written.
     let mut written = 0usize;
+    // The input records of the batches added to the scopes (`input::scope_records`), whose
+    // numbers the finds of the `-subject` records read.
+    let mut inputs = 0usize;
     let mut held: Vec<Result<()>> = Vec::new();
     // The batches added to the scopes, and the refusals of the batches: those that the run's XML
     // failure for its matrix name may take (`ScopeRefusal::xml_takes`), after which the read goes
@@ -1353,10 +1356,14 @@ pub(super) fn scan_queries(
                 written,
             );
             if let Some((ids, subjects)) = subject_finds {
-                if subjects.resolve(ids, scopes, batch, written).is_err() {
+                if subjects
+                    .resolve(ids, scopes, (batch, &ordered), (written, inputs))
+                    .is_err()
+                {
                     anyhow::bail!("LOSAT refuses this batch");
                 }
             }
+            inputs += ordered.len();
             if let Err(error) = added {
                 let xml_takes = crate::blastinput::query_batch::ScopeRefusal::of(&error)
                     .is_some_and(crate::blastinput::query_batch::ScopeRefusal::xml_takes);

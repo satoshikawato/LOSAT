@@ -689,6 +689,40 @@ pub(crate) fn set_found_identities<S: TbxScore>(
     }
 }
 
+/// The rows `rows` of the HSPs `hits` (the same HSPs in the same order, `pairwise_hits`) of a
+/// sequence whose Bioseq the scope finds as a query (`found`), as the tables' columns read them
+/// (`set_found_identities`): the subject row reads that query's letters (`found_rows_into`), with
+/// its counts and the query's length.
+pub(crate) fn set_found_rows<S: TbxScore>(
+    rows: &mut [PairwiseHit],
+    hits: &[TblastxHsp],
+    queries: &[FastaRecord],
+    found: FoundIds<'_>,
+    (query_code, db_code): (&GeneticCode, &GeneticCode),
+    sc: S,
+) {
+    let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
+    for (row, hsp) in rows.iter_mut().zip(hits) {
+        let Some(found) = found.of_hsp(hsp) else {
+            continue;
+        };
+        found_rows_into(
+            hsp,
+            queries[hsp.hit.q_idx as usize].seq(),
+            found.letters(),
+            query_code,
+            db_code,
+            &mut query_row,
+            &mut subject_row,
+        );
+        let (identities, positives) = row_counts(sc, &query_row, &subject_row);
+        set_counts(&mut row.hit, identities, positives);
+        row.positives = Some(positives);
+        row.subject_length = Some(found.length());
+        row.subject_seq = Some(row_string(std::mem::take(&mut subject_row)));
+    }
+}
+
 /// The display counts of an HSP of `length` residues: its identities, positives, mismatches and
 /// percent identity.
 fn set_counts(hit: &mut crate::common::Hit, identities: usize, positives: usize) {

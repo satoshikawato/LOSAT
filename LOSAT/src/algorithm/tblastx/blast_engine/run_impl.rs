@@ -3181,7 +3181,7 @@ fn rows_up_front(
 fn report_counts<S: TbxScore>(
     sc: S,
     hits: &mut [TblastxHsp],
-    outputs: &ReportOutputs<'_>,
+    outputs: &mut ReportOutputs<'_>,
     run: &TblastxReportRun<'_>,
     output_formats: &[report::TblastxOutputFormat],
     query_code: &GeneticCode,
@@ -3241,6 +3241,11 @@ fn report_counts<S: TbxScore>(
             .as_ref()
             .is_some_and(|database| database.reported.loads.any_throws());
     let seqalign_identities = (rows_read || xml_thrown).then(|| report::seqalign_identities(hits));
+    // The rows of a sequence whose Bioseq the scope finds as a query read that query's letters
+    // (line RG item X7-2b, `report::found_rows_into`): the display counts and the caller's hit
+    // records (line RG-XT item X7-6).
+    let found = found_ids(run);
+    let finds = found.any();
     // The display counts are read by the outfmt 0, 6 and 7 reports and the caller's hit
     // records only.
     if outputs.hits.is_some()
@@ -3268,10 +3273,7 @@ fn report_counts<S: TbxScore>(
                 sc,
             ),
         }
-        // The rows of a sequence whose Bioseq the scope finds as a query read that query's
-        // letters (line RG item X7-2b, `report::found_rows_into`).
-        let found = found_ids(run);
-        if found.any() {
+        if finds {
             report::set_found_identities(hits, run.queries, found, query_code, db_code, sc);
         }
     }
@@ -3319,6 +3321,20 @@ fn report_counts<S: TbxScore>(
                 pairwise_masks.as_mut(),
             ),
         });
+    // The caller's hit records of such a sequence are the tables' columns: its rows read the
+    // query's letters (`report::set_found_rows`) and its id and length are the query's
+    // (`FormatObserver::found_subjects`, line RG-XT item X7-6).
+    if let (true, Some(rows)) = (finds, pairwise.as_mut()) {
+        report::set_found_rows(rows, hits, run.queries, found, (query_code, db_code), sc);
+        if let (Some(_), Some(observer)) = (outputs.hits.as_ref(), outputs.observer.as_deref_mut())
+        {
+            let subjects =
+                crate::api::local_blast::FoundSubject::of_hits(rows, |q, s| found.of_pair(q, s));
+            if !subjects.is_empty() {
+                observer.found_subjects(subjects);
+            }
+        }
+    }
     // The rows count BLOSUM62's positives (`report::set_row_positives`).
     if !S::BLOSUM62 {
         if let Some(rows) = pairwise.as_mut() {

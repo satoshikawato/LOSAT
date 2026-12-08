@@ -6,4 +6,4 @@ FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 15: 3
 FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 16: 2-3, 5, 15, 26, 29, 36-37, 45, 48-51, 55, 58
 FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 17: 7, 11-12, 14, 17, 21, 23, 25, 30, 37, 40-41, 45-47, 56-57
 FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 18: 3-4, 8, 14, 17, 24, 27
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a query with two hits of one subject Bioseq (ids of it that do not match), whose query-anchored rows NCBI BLAST+ makes per Bioseq are not supported by LOSAT's BLAST_FORMATTER
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a query with one subject Bioseq in two hits, whose query-anchored rows NCBI BLAST+ makes per Bioseq are not supported by LOSAT's BLAST_FORMATTER

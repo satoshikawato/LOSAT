@@ -306,8 +306,8 @@ struct PlannedQuery<'a> {
     joined_aligns: Vec<(usize, usize)>,
     /// Whether the subjects' ids do not give the hits, which are then the runs alone
     /// (`subjects_parsed`): a hit shows the Seq-aligns of other `-subject` Bioseqs
-    /// (`joined_aligns`), or one Bioseq is the subject of several hits (ids of it that do not
-    /// match, `refuse_bioseq_in_hits`).
+    /// (`joined_aligns`), or one Bioseq is in several hits (`bioseq_in_hits`,
+    /// `refuse_bioseq_in_hits`).
     hits_by_runs: bool,
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
@@ -470,6 +470,12 @@ impl<'a> JoinedBioseqs<'a> {
         };
         self.aligns.push((align, at));
         self.joined[at].2
+    }
+
+    /// The (run, source) of each Bioseq noted: the hits that show it besides their first
+    /// Seq-align's Bioseq.
+    fn hit_sources(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        self.joined.iter().map(|&(run, source, _)| (run, source))
     }
 
     /// Appends the Bioseqs' sources and ids to the query's `runs` and `run_ids` (past its hits)
@@ -1202,8 +1208,17 @@ pub(super) fn print_object(
                 Some(SubjectSource::NoBioseq(_))
             )
         };
-        let held_runs: Vec<u32> = runs.iter().copied().filter(|&at| held(at)).collect();
-        let held_in_hits = bioseq_in_hits(&held_runs);
+        // Each hit's sources: its first Seq-align's and the `-subject` Bioseqs shown in it
+        // (`JoinedBioseqs`), as `CAlnMix` makes one sequence per Bioseq whichever hit shows it
+        // (NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose ids match and the
+        // first of a later hit: its longer segment's row first; review 17 B1 of line DBID).
+        let held_in_hits = bioseq_in_hits(
+            runs.iter()
+                .copied()
+                .enumerate()
+                .chain(joined.hit_sources())
+                .filter(|&(_, source)| held(source)),
+        );
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits {
@@ -1211,7 +1226,7 @@ pub(super) fn print_object(
             let apart_in_rows = view != PairwiseView::Pairwise;
             refuse_bioseq_in_hits(apart_in_rows, sort)?;
         } else if sort.sorts()
-            && bioseq_in_hits(&runs)
+            && bioseq_in_hits(runs.iter().copied().enumerate())
             && sorted_hits_join(
                 (&aligns, &align_s_idx),
                 (&sorted_failures, &range_failures),
@@ -1222,9 +1237,10 @@ pub(super) fn print_object(
         {
             catch_up_tables!(runs.len());
             return Err(refused(
-                "a query with two hits of one subject that no sequence holds (a local or SRA \
-                 Seq-id), which the sort of -sorthits or -sorthsps (1 to 4) puts next to each \
-                 other, where NCBI BLAST+ joins them in one hit",
+                "a query in which a subject that no sequence holds (a local or SRA Seq-id) is in \
+                 two hits, with two hits of matching subject ids that the sort of -sorthits or \
+                 -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
+                 hit",
             ));
         }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
@@ -2477,44 +2493,51 @@ fn write_query_range(
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
 }
 
-/// Whether one subject is that of several of a query's hits (`hit_sources`, the hits' sources
-/// `PlannedQuery::runs`, or those of them that a sequence holds).
-fn bioseq_in_hits(hit_sources: &[u32]) -> bool {
-    let mut sources = hit_sources.to_vec();
-    sources.sort_unstable();
-    sources.windows(2).any(|pair| pair[0] == pair[1])
+/// Whether one subject is in several of a query's hits: `hit_sources` gives (hit, source) pairs,
+/// each hit's first Seq-align's (`PlannedQuery::runs`) and the `-subject` Bioseqs shown in it
+/// (`JoinedBioseqs::hit_sources`), or those of them that a sequence holds.
+fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
+    let mut in_hits: Vec<(u32, usize)> = hit_sources
+        .into_iter()
+        .map(|(hit, source)| (source, hit))
+        .collect();
+    in_hits.sort_unstable();
+    in_hits.dedup();
+    in_hits.windows(2).any(|pair| pair[0].0 == pair[1].0)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:160-180
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
-/// Refuses the reports in which a query's hits of one Bioseq (ids of it that do not match, or
-/// other hits between them; `PlannedQuery::hits_by_runs`) do not stay the hits that LOSAT shows:
-/// the query-anchored formats (`apart_in_rows`, -outfmt 1 to 4), whose rows NCBI's `CAlnMix`
-/// makes per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits, whose first
-/// row takes the segment that its sort by length places first; LOSAT's rows are per hit, in the
-/// hits' order: NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`, AB000013 of a
-/// database, whose second AB000013 segment is the longer, shows it first; review 16 B1 of line
-/// DBID ad-DBID-96), and the sorts (`-sorthits`, `-sorthsps` 1 to 4, `ReportSort::sorts`), after
-/// which NCBI's description table and alignments join the Seq-aligns that follow each other where
-/// their ids match, which can make those hits one (NCBI BLAST+ 2.17.0 on an archive of the ids
-/// `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with `-sorthits 4`; review 3 S1 of
-/// line DBID s7wk-a11). The pairwise format unsorted shows each hit as NCBI does.
+/// Refuses the reports in which one Bioseq in two of a query's hits (ids of it that do not match,
+/// other hits between them, or a `-subject` Bioseq shown in the hit of another whose ids match and
+/// in a hit of its own: `bioseq_in_hits`; `PlannedQuery::hits_by_runs`) does not stay in the hits
+/// that LOSAT shows: the query-anchored formats (`apart_in_rows`, -outfmt 1 to 4), whose rows
+/// NCBI's `CAlnMix` makes per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits,
+/// whose first row takes the segment that its sort by length places first; LOSAT's rows are per
+/// hit, in the hits' order: NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`,
+/// AB000013 of a database, whose second AB000013 segment is the longer, shows it first; review 16
+/// B1 of line DBID ad-DBID-96), and the sorts (`-sorthits`, `-sorthsps` 1 to 4,
+/// `ReportSort::sorts`), after which NCBI's description table and alignments join the Seq-aligns
+/// that follow each other where their ids match, which can make those hits one (NCBI BLAST+ 2.17.0
+/// on an archive of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with
+/// `-sorthits 4`; review 3 S1 of line DBID s7wk-a11). The pairwise format unsorted shows each hit
+/// as NCBI does.
 fn refuse_bioseq_in_hits(
     apart_in_rows: bool,
     sort: crate::report::hit_sort::ReportSort,
 ) -> Result<()> {
     if apart_in_rows {
         return Err(refused(
-            "a query with two hits of one subject Bioseq (ids of it that do not match), whose \
-             query-anchored rows NCBI BLAST+ makes per Bioseq",
+            "a query with one subject Bioseq in two hits, whose query-anchored rows NCBI BLAST+ \
+             makes per Bioseq",
         ));
     }
     if sort.sorts() {
         return Err(refused(
-            "a query with two hits of one subject Bioseq (ids of it that do not match) under a \
-             sort of -sorthits or -sorthsps (1 to 4), after which NCBI BLAST+ joins the \
-             Seq-aligns of matching ids that follow each other",
+            "a query with one subject Bioseq in two hits under a sort of -sorthits or -sorthsps \
+             (1 to 4), after which NCBI BLAST+ joins the Seq-aligns of matching ids that follow \
+             each other",
         ));
     }
     Ok(())

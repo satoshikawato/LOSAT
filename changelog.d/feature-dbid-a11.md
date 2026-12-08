@@ -33,11 +33,15 @@
   sequence together, and kept the hits apart where a sort puts them next to each other and NCBI BLAST+ joins them.
 - `blast_formatter` `-outfmt 0` to `4` with `-sorthits` or `-sorthsps` (`1` to `4`) on an archive where a query has
   two hits of a subject that no sequence holds (a local or SRA Seq-id that neither the database nor the `-subject`
-  sequences hold) and the sort puts them next to each other: refused by name, where NCBI BLAST+ joins the two in one
-  hit. LOSAT showed two hits. Unsorted, and where the sort keeps them apart, the report is NCBI's as before.
-- `blast_formatter` `-outfmt 1` to `4` on an archive where a query has two hits of one subject that the database or
-  the `-subject` sequences hold, also where their ids match and only hits of a subject that no sequence holds lie
-  between them: refused by name. NCBI BLAST+ makes the rows of one sequence of all its hits, the first of them that
-  of its longest segment, where LOSAT's rows are per hit: LOSAT wrote other rows than NCBI BLAST+, as where the
-  later hit's segment is the longer (and NCBI's where the two segments are of one length; those are refused too).
-  The hits of a subject that no sequence holds make no rows and do not count.
+  sequences hold) and the sort puts two hits whose subject ids match next to each other (those two or others):
+  refused by name, where NCBI BLAST+ joins the two in one hit. LOSAT showed two hits. Unsorted, and where the sort
+  keeps them apart, the report is NCBI's as before.
+- `blast_formatter` `-outfmt 1` to `4` on an archive where one subject that the database or the `-subject` sequences
+  hold is in two hits of a query, also where their ids match and only hits of a subject that no sequence holds lie
+  between them: refused by name. A `-subject` sequence that the hit of another `-subject` sequence whose ids match
+  shows (one hit of both, as NCBI BLAST+ shows them) counts as in that hit, so one that a later hit shows too is
+  refused there, and under the sorts of `-sorthits` and `-sorthsps` (`1` to `4`). NCBI BLAST+ makes the rows of one
+  sequence of all the hits that show it, the first of them that of its longest segment, where LOSAT's rows are per
+  hit: LOSAT wrote other rows than NCBI BLAST+, as where the later hit's segment is the longer (and NCBI's where the
+  two segments are of one length; those are refused too). The hits of a subject that no sequence holds make no rows
+  and do not count.

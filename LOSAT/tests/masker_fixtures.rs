@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 161] = [
+const REFUSED_ROWS: [RefusedRow; 162] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1250,7 +1250,7 @@ const REFUSED_ROWS: [RefusedRow; 161] = [
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "two hits of one subject Bioseq",
+        losat_err: "one subject Bioseq in two hits",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1258,7 +1258,7 @@ const REFUSED_ROWS: [RefusedRow; 161] = [
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "two hits of one subject Bioseq",
+        losat_err: "one subject Bioseq in two hits",
     },
     // Two hits of a query whose subject no sequence holds (the local id `nowhere`, apart in the
     // archive), which `-sorthits 1` puts next to each other: NCBI joins them in one hit after the
@@ -1269,7 +1269,7 @@ const REFUSED_ROWS: [RefusedRow; 161] = [
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "two hits of one subject that no sequence holds",
+        losat_err: "two hits of matching subject ids that the sort",
     },
     // A held subject (AB000013) in two hits of a query with only a hit of a subject that no
     // sequence holds (`nowhere`) between them, at -outfmt 1: NCBI's `CAlnMix` makes one sequence
@@ -1288,6 +1288,18 @@ const REFUSED_ROWS: [RefusedRow; 161] = [
     RefusedRow {
         program: "blast_formatter",
         name: "nb_aba_x4_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    // A `-subject` Bioseq (gb||LOCUSZ one) shown in the hit of another whose ids match (emb||LOCUSZ
+    // two) and the first of a later hit, at -outfmt 1: NCBI's `CAlnMix` makes one sequence of it
+    // whichever hit shows it, whose first row is its longer segment (the later hit's), where
+    // LOSAT's rows are per hit (line DBID #1936 fix 17, review 17 B1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_jh2_1",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

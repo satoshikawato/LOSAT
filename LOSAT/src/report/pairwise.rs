@@ -1371,7 +1371,7 @@ fn write_subject_part<'h, W: Write>(
         &group.subject_hits[&s_idx],
         &group.subject_hit_indices[&s_idx],
     );
-    if group.continues(s_idx, &id_of) {
+    if group.continues(s_idx, id_of) {
         let skip_id = || heading_of(s_idx).skip_id(records, oids, s_idx);
         return write_continued_part(writer, probe, skip_id, hits, indices, part, write_hsp);
     }
@@ -1380,7 +1380,7 @@ fn write_subject_part<'h, W: Write>(
         report,
         s_idx,
         rank: group.heading_rank(s_idx, |subject| {
-            if group.continues(subject, &id_of) {
+            if group.continues(subject, id_of) {
                 super::x_pairwise_par::HeadingStarts::Never
             } else {
                 heading_of(subject).starts(protein)
@@ -1390,7 +1390,8 @@ fn write_subject_part<'h, W: Write>(
     });
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
     // The line in place of an alignment of another subject shown in the hit (`joins_in_hit`)
-    // names that alignment's own Seq-id (`avRef->GetSeqId(1)`) where its load fails too.
+    // names that alignment's own Seq-id (the subject row of its alignment vector) where its
+    // load fails too.
     let own_skip = |hit: &PairwiseHit| {
         if hit.hit.s_idx == s_idx {
             return None;

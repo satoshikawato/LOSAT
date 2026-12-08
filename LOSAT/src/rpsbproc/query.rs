@@ -5,7 +5,8 @@
 //! (`ConvertBlastMaskListToSeqLocInfoVector`, which rpsbproc reads but does not print).
 
 use super::archive::{
-    Align, AnnotTitle, DeflineError, Mask, MaskLocation, Query, QueryRowId, Segs, SeqEntry,
+    Align, AnnotTitle, DeflineError, Mask, MaskLocation, Query, QueryRowId, ScoreProblem, Segs,
+    SeqEntry,
 };
 use super::data::{compute_pseudo_pssm_id, CddData};
 use super::domains::{
@@ -419,6 +420,12 @@ fn pssm_id(id: &ParsedSeqId) -> Result<u32, ProcessError> {
 // there are fewer: refused. The reading frames of a nucleotide query's hits are the classes of
 // `domains::sort_reading_frames`; its exception for a query of length 0 is NCBI's, after the
 // hits are read.)
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_blast.cpp:214-262
+// (`ParseAlignScores` reads the scores of a kept hit only, after its PSSM-ID, in list order:
+// `score` and `num_ident` with `GetInt`, `e_value` and `bit_score` with `GetReal`, so the first
+// of them whose value is of the other variant throws NCBI's `CInvalidChoiceSelection`, whatever
+// comes after it, and a `NULL` `Score` before it is dereferenced with a NULL pointer stack trace
+// (refused): the reader keeps the first of the two in list order, `Align::score_problem`.)
 fn process_cd_query(
     aligns: &[Align],
     query: &mut DomQuery,
@@ -427,7 +434,8 @@ fn process_cd_query(
     for align in aligns {
         let (dom, hit) = match &align.segs {
             Segs::Denseg(seg) => {
-                // (`process_blast_results` refuses a Dense-seg without ids or with NULL id[0] before this.)
+                // (`process_blast_results` throws NCBI's exception for a Dense-seg without ids and
+                // refuses one with NULL id[0] before this.)
                 if seg.null_id.is_some() {
                     return Err(ProcessError::Unsupported(
                         "a Dense-seg whose subject id is NULL (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
@@ -465,15 +473,27 @@ fn process_cd_query(
         if pssm_id == 0 {
             continue;
         }
-        if align.null_score {
-            return Err(ProcessError::Unsupported(
-                "a Seq-align whose score list reaches a NULL Score (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
-            ));
-        }
-        if let Some(name) = align.score_of_other_type {
-            return Err(ProcessError::Unsupported(format!(
-                "a Seq-align whose {name} score has a value of another type is not supported by LOSAT's rpsbproc"
-            )));
+        match align.score_problem {
+            None => {}
+            Some(ScoreProblem::Null) => {
+                return Err(ProcessError::Unsupported(
+                    "a Seq-align whose score list reaches a NULL Score (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                ));
+            }
+            Some(ScoreProblem::OtherType(name)) => {
+                // `CScore::C_Value::GetInt()` or `GetReal()`.
+                let (required, current) = if matches!(name, "e_value" | "bit_score") {
+                    ("real", "int")
+                } else {
+                    ("int", "real")
+                };
+                return Err(choice_selection(
+                    "NCBI-Seqalign",
+                    "Score.value",
+                    required,
+                    current,
+                ));
+            }
         }
         // (A NaN E-value or bit score, `NOT-A-NUMBER` in the text, is kept: `domains::calculate`
         // sorts it after every number; the DOMAINS line prints it `-nan`, `ncbi_str::NCBI_NAN`.)
@@ -515,6 +535,8 @@ fn process_cd_query(
 /// not look up).
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:317-358
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:390-398
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:154-162
+// (A Dense-seg without ids throws `CDense_seg::GetSeq_id`'s exception, a `const` method too.)
 // (A `null` location has no id; `empty`, `whole`, `int` and `pnt` have theirs. The exceptions
 // end rpsbproc as its other `CException`s of a session do: PS16c oracles `noids2` and
 // `packed`, the two `Error:` lines, exit 3. `GetSeq_id` is a `const` method, so the report names
@@ -522,16 +544,19 @@ fn process_cd_query(
 // NCBI's `ParseAlignSegs` has a branch for them, which this exception keeps it from reaching.
 // `dendiag`, `disc`, `spliced` and `sparse` segments, which `GetSeq_id` reads, are refused.)
 fn query_row_id(align: &Align) -> Result<&ParsedSeqId, ProcessError> {
-    let seqalign_exception = |line: u32, kind: &'static str, message: &str| {
+    let exception = |file: &'static str, line: u32, kind: &'static str, message: &str| {
         ProcessError::Exception(NcbiException::new(
             ThrowSite {
-                file: "src/objects/seqalign/Seq_align.cpp",
+                file,
                 line,
                 kind,
                 function: None,
             },
             message.to_string(),
         ))
+    };
+    let seqalign_exception = |line: u32, kind: &'static str, message: &str| {
+        exception("src/objects/seqalign/Seq_align.cpp", line, kind, message)
     };
     match &align.segs {
         Segs::Denseg(seg) => {
@@ -540,9 +565,13 @@ fn query_row_id(align: &Align) -> Result<&ParsedSeqId, ProcessError> {
                     "a Dense-seg whose first id is NULL (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
                 ));
             }
+            // (`ids` holds the ids that are not `NULL`: a list of `NULL`s has one at index 0.)
             seg.ids.first().ok_or_else(|| {
-                ProcessError::Unsupported(
-                    "a Dense-seg without ids (NCBI's reading of its Seq-ids throws) is not supported by LOSAT's rpsbproc".to_string(),
+                exception(
+                    "src/objects/seqalign/Dense_seg.cpp",
+                    159,
+                    "CSeqalignException::eInvalidRowNumber",
+                    "CDense_seg::GetSeq_id(): can not get seq-id for the row requested.",
                 )
             })
         }

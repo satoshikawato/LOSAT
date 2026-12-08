@@ -15,6 +15,7 @@
 //! NCBI's `std::sort` leaves in an order of its own (PD-LOSAT-NCBI-DEFECTS 1.67), which differ
 //! from NCBI's frozen bytes only as `tied/CLASSES.tsv` counts. NCBI is not run here.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -373,7 +374,7 @@ fn compare_rows(stem: &str, usage: &str, expected: &str) -> usize {
 
 #[test]
 fn rpsbproc_gives_ncbis_bytes() {
-    assert_eq!(compare_rows("compare", "compare", "oracle"), 442);
+    assert_eq!(compare_rows("compare", "compare", "oracle"), 454);
 }
 
 // The rows where LOSAT's order of hits is its own (PD-LOSAT-NCBI-DEFECTS 1.67, the Owner's decision
@@ -776,7 +777,74 @@ fn rpsbproc_refuses_what_it_does_not_give() {
         assert_same(&expected, &case, &out, &err, status);
         refused += 1;
     }
-    assert_eq!(refused, 24);
+    assert_eq!(refused, 26);
+}
+
+/// The frozen files that the tests read for a row of CASES.tsv: its `use`, the directory and the
+/// suffixes of `<case>.<suffix>` there.
+const FROZEN: [(&str, &str, &[&str]); 7] = [
+    ("compare", "oracle", RUN),
+    ("linux", "oracle", RUN),
+    ("device", "oracle", RUN),
+    ("tied", "oracle", STREAMS),
+    ("tied", "tied", RUN),
+    ("widened", "widened", RUN),
+    ("refuse", "refused", STREAMS),
+];
+
+/// The files of a run that `compare_rows` and
+/// `rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams` read: standard output, standard error
+/// and exit status, and `outfile` and `log` where the run makes `out.txt` or `log.txt`.
+const RUN: &[&str] = &["out", "err", "rc", "outfile", "log"];
+
+/// The files that `rpsbproc_refuses_what_it_does_not_give` reads of `refused/`, and
+/// `tied_rows_differ_from_ncbi_only_in_the_order_of_tied_hits` of `oracle/` for a `tied` row.
+const STREAMS: &[&str] = &["out", "err", "rc"];
+
+// Every file of the directories of frozen bytes is `<case>.<suffix>` of a row of CASES.tsv whose
+// `use` reads it there (`FROZEN`), or a table that a test reads by name: a file that no row reads
+// (the files of a removed row) fails the test, named. Every other directory of the fixtures holds
+// inputs. The other way round, a row without its `out`, `err` or `rc` fails the test that reads it.
+#[test]
+fn every_frozen_file_belongs_to_a_row() {
+    const INPUTS: [&str; 5] = ["arch", "conf", "data", "data_with", "root"];
+    let mut read: BTreeSet<String> = ["tied/CLASSES.tsv", "widened/PAIRS.tsv"]
+        .map(String::from)
+        .into();
+    for [case, usage, ..] in cases() {
+        for (_, dir, suffixes) in FROZEN.iter().filter(|(kind, ..)| *kind == usage) {
+            for suffix in *suffixes {
+                read.insert(format!("{dir}/{case}.{suffix}"));
+            }
+        }
+    }
+    let mut unread = Vec::new();
+    for entry in fs::read_dir(fixtures()).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let dir = entry.file_name().to_string_lossy().into_owned();
+        if !FROZEN.iter().any(|(_, frozen, _)| *frozen == dir) {
+            assert!(
+                INPUTS.contains(&dir.as_str()),
+                "{dir}/: a directory of the fixtures that is neither of inputs nor in FROZEN"
+            );
+            continue;
+        }
+        for file in fs::read_dir(entry.path()).unwrap() {
+            let name = format!("{dir}/{}", file.unwrap().file_name().to_string_lossy());
+            if !read.contains(&name) {
+                unread.push(name);
+            }
+        }
+    }
+    unread.sort();
+    assert!(
+        unread.is_empty(),
+        "frozen files that no row of CASES.tsv reads:\n{}",
+        unread.join("\n")
+    );
 }
 
 // The command line outside NCBI's report (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`): `-version`

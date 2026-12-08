@@ -1205,6 +1205,9 @@ pub(crate) struct DatabaseFiles {
     /// The other files that reading the database opens: those of the alias files, the GI masks
     /// and the volumes found.
     pub(crate) found: Vec<Vec<u8>>,
+    /// The files that it opens only if what the check has not read says so
+    /// (`DbReadPaths::pending`, line WQA D41), with their paths as `found`'s.
+    pub(crate) pending: Vec<super::PendingRead>,
 }
 
 /// The files that reading `dbname` (`seqtype`) along the engine's own
@@ -1222,13 +1225,31 @@ pub(crate) fn database_files(
     let read = super::SeqDb::read_paths(dbname, seqtype, &search, db_use);
     let cwd = fix_delimiters(&search.cwd);
     let norm_cwd = normalize_path(&cwd);
-    let mut seen = std::collections::HashSet::with_capacity(read.files.len());
-    let mut files = DatabaseFiles::default();
-    for (index, path) in read.files.iter().enumerate() {
-        let relative = strip_dir_prefix(path, &norm_cwd)
+    let relative_of = |path: &[u8]| {
+        strip_dir_prefix(path, &norm_cwd)
             .or_else(|| strip_dir_prefix(path, &cwd))
-            .unwrap_or(path.as_slice())
-            .to_vec();
+            .unwrap_or(path)
+            .to_vec()
+    };
+    let mut seen = std::collections::HashSet::with_capacity(read.files.len());
+    let mut files = DatabaseFiles {
+        pending: read
+            .pending
+            .into_iter()
+            .map(|mut pending| {
+                let relative = relative_of(pending.file());
+                match &mut pending {
+                    super::PendingRead::Headers { file, .. }
+                    | super::PendingRead::EntryBatch { file }
+                    | super::PendingRead::GiMiss { file, .. } => *file = relative,
+                }
+                pending
+            })
+            .collect(),
+        ..DatabaseFiles::default()
+    };
+    for (index, path) in read.files.iter().enumerate() {
+        let relative = relative_of(path);
         if !seen.insert(relative.clone()) {
             continue;
         }
@@ -1241,18 +1262,56 @@ pub(crate) fn database_files(
     files
 }
 
-/// Every file of [`database_files`] for `dbname`, the looked-up ones first.
+/// Every file of [`database_files`] for `dbname`, the looked-up ones first, then those of its
+/// `pending` files that the run's `-logfile` (`log`, its name as the argv gives it) may name (the
+/// same last path component, which the run's own check of the name then compares in full) and
+/// that the run reads ([`super::PendingRead::read`]; an `-entry_batch` that LOSAT Web does not
+/// read counts every kind, and a bare number counts as no GI): a run without such a `-logfile`
+/// reads no header for them (line WQA D41). A file of a complete id-index pair
+/// (`PendingRead::in_files`) is among the files already and leaves them only where the
+/// `-logfile` names that file (the same path from the working directory, normalized) and the run
+/// does not read it.
 pub(crate) fn database_lookup_files(
     dbname: &[u8],
     seqtype: SeqType,
     blastdb: Option<&[u8]>,
     db_use: super::DbUse,
+    log: Option<&[u8]>,
 ) -> Vec<Vec<u8>> {
     let DatabaseFiles {
         mut looked_up,
         found,
+        pending,
     } = database_files(dbname, seqtype, blastdb, db_use);
     looked_up.extend(found);
+    let last_component = |path: &[u8]| -> Vec<u8> {
+        let path = fix_delimiters(path);
+        match path.iter().rposition(|&byte| byte == SEPARATOR) {
+            Some(at) => path[at + 1..].to_vec(),
+            None => path,
+        }
+    };
+    if let Some(log) = log {
+        let cwd = fix_delimiters(SearchPath::from_environment(blastdb).cwd_bytes());
+        let full = |path: &[u8]| normalize_path(&combine_path(&cwd, &fix_delimiters(path)));
+        let (log_name, log_full) = (last_component(log), full(log));
+        let mut added = Vec::new();
+        let mut dropped = std::collections::HashSet::new();
+        for read in pending
+            .iter()
+            .filter(|read| last_component(read.file()) == log_name)
+        {
+            if read.in_files() {
+                if full(read.file()) == log_full && !read.read(|| true, |_| true) {
+                    dropped.insert(read.file());
+                }
+            } else if read.read(|| true, |_| true) {
+                added.push(read.file().to_vec());
+            }
+        }
+        looked_up.retain(|file| !dropped.contains(file.as_slice()));
+        looked_up.extend(added);
+    }
     looked_up
 }
 
@@ -1558,6 +1617,26 @@ pub(crate) fn find_volume_paths(
     let mut alias_files = std::collections::BTreeSet::new();
     collect_alias_files(&tree.root, &mut alias_files);
     Ok((tree.volumes, alias_files.into_iter().collect()))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1594
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1517-1532
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
+/// The paths that `DeleteBlastDb` (`makeblastdb`, `makeprofiledb`) checks or reads for the output
+/// database name `db_base`: `CSeqDB::FindVolumePaths` resolves it as any database name is
+/// resolved (`resolve_in_recording`: the name split at spaces and double quotes, the group alias
+/// file `index.alx` of its directory looked for first, then its alias file and index file in the
+/// directories of `search`, the alias files and volumes it names, the volume of the same base
+/// name in the current directory), and ignores the error of a name that does not resolve. The
+/// files are recorded up to that error, as NCBI looks for them.
+pub(crate) fn output_db_read_paths(
+    db_base: &[u8],
+    seqtype: SeqType,
+    search: &SearchPath,
+) -> Vec<Vec<u8>> {
+    let mut recorded = Vec::new();
+    let _ = resolve_in_recording(db_base, seqtype, search, Some(&mut recorded), None);
+    recorded
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1578-1592

@@ -174,8 +174,9 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
 // directory is the C library's (wasi-libc's `getcwd`), which the command sets
 // from the `PWD` that its host gives (`cli::main_entry`) and which is `/`
 // when the host gives none.
-/// `CDirEntry::CreateAbsolutePath` of `dbname`.
-fn create_absolute_path(dbname: &[u8]) -> Vec<u8> {
+/// `CDirEntry::CreateAbsolutePath` of `dbname`. makeblastdb's `-logfile` check takes the output
+/// database's name from here too (`report::log_inputs`), as the build's removal and opening use it.
+pub(crate) fn create_absolute_path(dbname: &[u8]) -> Vec<u8> {
     // `NormalizePath` leaves no separator at the end of a path that is not a
     // root, so `-out sub/` names the database `sub` on every platform.
     #[cfg(windows)]
@@ -596,7 +597,7 @@ fn format_seconds(value: f64) -> String {
 }
 
 impl<'a> BuildDatabase<'a> {
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114,1133
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1270-1273
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1094
     /// The constructor, then `SetMembBits` with no bits and the lines' own kept, as makeblastdb

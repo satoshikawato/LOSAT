@@ -1,0 +1,113 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 425 total letters
+
+
+
+Query= first
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p1 first                                                              427     1e-159
+p2 second                                                             414     2e-154
+
+
+
+p1  1    DIHHKEHWGSLRFSPRRPNKHIWTSTYMNPLFADLPLSFTQWMGKQQCFCRETLIGHEVP  60
+p1  1    ............................................................  60
+p2  1    ............................................................  60
+
+p1  61   TSLYDHFIPTKTNHFHVEIKCVVRESYTGWCQLASPNPDDVTRVVPVATNQFAMDTYKLI  120
+p1  61   ............................................................  120
+p2  61   ............................................................  145
+                                                 \                   
+                                                 |                   
+                         PPPPPQQQQQPPPPPQQQQQSSSSS
+
+p1  121  LQKTPTDCLNLNDECEFDYFFTVGGVNIPAFLRWRMGKALQQHGAYNNLEYSNQNMCWLV  180
+p1  121  ............................................................  180
+p2  146  ............................................................  205
+
+p1  181  TYVALYVMFCMIVHEDDYGQ  200
+p1  181  ....................  200
+p2  206  ....................  225
+
+
+Lambda      K        H
+   0.325    0.138    0.472 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 64902
+
+
+Query= second
+
+Length=225
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p2 second                                                             417     5e-155
+p1 first                                                              413     1e-153
+
+
+
+p2  1    DIHHKEHWGSLRFSPRRPNKHIWTSTYMNPLFADLPLSFTQWMGKQQCFCRETLIGHEVP  60
+p2  1    ............................................................  60
+p1  1    ............................................................  60
+
+p2  61   TSLYDHFIPTKTNHFHVEIKCVVRESYTGWCQLASPNPDDPPPPPQQQQQPPPPPQQQQQ  120
+p2  61   ............................................................  120
+p1  61   ........................................--------------------  100
+
+p2  121  SSSSSVTRVVPVATNQFAMDTYKLILQKTPTDCLNLNDECEFDYFFTVGGVNIPAFLRWR  180
+p2  121  ............................................................  180
+p1  101  -----.......................................................  155
+
+p2  181  MGKALQQHGAYNNLEYSNQNMCWLVTYVALYVMFCMIVHEDDYGQ  225
+p2  181  .............................................  225
+p1  156  .............................................  200
+
+
+Lambda      K        H
+   0.325    0.138    0.472 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 64902
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 425
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

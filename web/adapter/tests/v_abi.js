@@ -1601,8 +1601,9 @@ async function checkLogfileRunFiles(engine, native, scratch) {
     { id: "s2-db-nal", program: "blastn", query: ["q.fa", Q], db: "db/wm", work: { "db/wm.nin": Buffer.from("") }, logfile: "db/wm.nal", expect: "refusal", cliRefuses: "db/wm.nal" },
     // D41: a run opens an id index only where the other file of its pair exists and it looks that kind of id up; the
     // headers of `x` hold no string id (`BL_ORD_ID` only), so the run reads neither file of its string-index pair and the
-    // CLI appends the log to `x.nsd` (as NCBI BLAST+ 2.17.0); LOSAT Web refuses it as an existing file of the run's
-    // directory, which it writes none of (as `s2-other`).
+    // CLI takes `x.nsd` as its log (as NCBI BLAST+ 2.17.0; BLASTN writes no line to it here, its warning goes to
+    // standard error); LOSAT Web refuses it as an existing file of the run's directory, which it writes none of (as
+    // `s2-other`).
     { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliAppends: "db/x.nsd" },
     // D26: the files of a `-db` that the run checks or opens, missing ones too, are refused by LOSAT Web and the CLI
     // alike (one producer): the group alias file, a lookup candidate of a database that does not resolve, with a mask option
@@ -1689,14 +1690,21 @@ async function checkLogfileRunFiles(engine, native, scratch) {
             assert.ok(!fs.existsSync(outPath), `${label}: o.txt not created`);
           } else {
             assert.equal(cli.status, 0, `${label}: native CLI append: ${cli.stderr}`);
+            assert.ok(fs.existsSync(outPath), `${label}: o.txt created`);
             const afterBytes = fs.readFileSync(targetPath);
-            assert.ok(
-              afterBytes.length > beforeBytes.length && afterBytes.subarray(0, beforeBytes.length).equals(beforeBytes),
-              `${label}: native CLI appends to ${targetRel}`,
-            );
-            // `-max_target_seqs 1` (T) warns: TBLASTX sends it to the log, the other programs to standard error.
-            const cliWarning = c.program === "tblastx" ? "" : `Warning: [${c.program}] Examining 5 or more matches is recommended\n`;
-            assert.equal(cli.stderr.toString(), cliWarning, `${label}: native CLI stderr`);
+            // `-max_target_seqs 1` (T) warns: TBLASTX sends it to the log, which grows by it; the other programs send it
+            // to standard error and write nothing to the log, whose bytes the run keeps as they were.
+            if (c.program === "tblastx") {
+              assert.ok(
+                afterBytes.length > beforeBytes.length && afterBytes.subarray(0, beforeBytes.length).equals(beforeBytes),
+                `${label}: native CLI appends to ${targetRel}`,
+              );
+              assert.equal(cli.stderr.toString(), "", `${label}: native CLI stderr`);
+            } else {
+              assert.ok(afterBytes.equals(beforeBytes), `${label}: native CLI keeps the bytes of ${targetRel} (writes no log line)`);
+              assert.equal(cli.stderr.toString(), `Warning: [${c.program}] Examining 5 or more matches is recommended\n`,
+                           `${label}: native CLI stderr`);
+            }
           }
         }
       } else {

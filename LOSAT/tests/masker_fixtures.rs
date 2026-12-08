@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 157] = [
+const REFUSED_ROWS: [RefusedRow; 158] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1785,6 +1785,17 @@ const REFUSED_ROWS: [RefusedRow; 157] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_d64_ev1st_s1_sh3_nd0",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // A score without an id in the only Seq-align of an archive, whose subject no sequence holds,
+    // under `-sorthits 1` with the description table (line WQA D63 review r5m L1): NCBI's table
+    // reads it and ends with an invalid archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_r5_noid1_sh1",
         kind: "NotCovered",
         ncbi_status: 1,
         ncbi_err: "Invalid input format for BLAST Archive.",

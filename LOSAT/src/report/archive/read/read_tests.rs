@@ -1729,11 +1729,17 @@ fn a_dense_seg_starts_list_is_held_as_int4s_until_a_wide_subject_start() {
 fn request_error(bytes: &[u8]) -> Option<ReadError> {
     let guessed = guess_encoding(bytes);
     let mut reader = match guessed.encoding {
-        Ok(Encoding::Text) => ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE)),
-        Ok(Encoding::Binary) => ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE)),
-        Ok(Encoding::Xml) => {
-            ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE))
+        Ok(Encoding::Text) => {
+            ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE, archive_classes()))
         }
+        Ok(Encoding::Binary) => {
+            ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE, archive_classes()))
+        }
+        Ok(Encoding::Xml) => ArchiveReader::xml(guessed.into_xml(
+            XmlStyle::Asn,
+            Names::BLAST_ARCHIVE,
+            archive_classes(),
+        )),
         other => panic!("{other:?}"),
     };
     while let Some(read) = reader.next_request() {
@@ -2571,7 +2577,11 @@ fn an_xml_dense_seg_start_is_read_as_its_text_is() {
         let edited = xml.replacen(&starts(0, 50), &starts(query, subject), 1);
         let guessed = guess_encoding(edited.as_bytes());
         assert_eq!(guessed.encoding.as_ref().ok(), Some(&Encoding::Xml));
-        let mut reader = ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE));
+        let mut reader = ArchiveReader::xml(guessed.into_xml(
+            XmlStyle::Asn,
+            Names::BLAST_ARCHIVE,
+            archive_classes(),
+        ));
         let (archive, posts) = reader.next_archive().expect("an object");
         assert!(posts.is_empty(), "{posts:?}");
         archive
@@ -2639,7 +2649,11 @@ fn an_xml_std_seg_interval_is_read_as_its_text_is() {
     let read = |edited: &str| {
         let guessed = guess_encoding(edited.as_bytes());
         assert_eq!(guessed.encoding.as_ref().ok(), Some(&Encoding::Xml));
-        let mut reader = ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE));
+        let mut reader = ArchiveReader::xml(guessed.into_xml(
+            XmlStyle::Asn,
+            Names::BLAST_ARCHIVE,
+            archive_classes(),
+        ));
         let (archive, posts) = reader.next_archive().expect("an object");
         assert!(posts.is_empty(), "{posts:?}");
         archive

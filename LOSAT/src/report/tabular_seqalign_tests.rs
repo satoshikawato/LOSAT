@@ -5,6 +5,7 @@ use super::*;
 use crate::blastinput::app::FormatChoice;
 use crate::report::archive::read::ArchiveReader;
 use crate::report::serial::asn_input::Names;
+use crate::report::serial::asn_types::read::Built;
 use crate::report::serial::asn_types::stream::guess_encoding;
 use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::view::V;
@@ -592,7 +593,10 @@ fn rpstblastn_archive() -> String {
 /// row's Std-seg interval may hold a position past 2^32 - 1 only there).
 fn first_archive_align<R>(text: &str, row: impl FnOnce(&ReadAlign<'_>) -> R) -> R {
     let guessed = guess_encoding(text.as_bytes());
-    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
+    let mut reader = ArchiveReader::new(guessed.into_text(
+        Names::BLAST_ARCHIVE,
+        Built::starting(Names::BLAST_ARCHIVE.start),
+    ));
     let (archive, posts) = reader.next_archive().expect("an archive");
     assert!(posts.is_empty(), "{posts:?}");
     let archive = archive.expect("archive read");

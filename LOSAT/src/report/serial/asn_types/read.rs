@@ -755,6 +755,10 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
     utf8_once: Utf8TagOnce,
     /// What LOSAT's messages call the document, the reader and NCBI's part that allocates.
     names: Names,
+    /// The root type of the document being read (`document`; `NO_TYPE` outside a document read):
+    /// a subject row reads a position past NCBI's storage only below a BLAST archive's root
+    /// (`hold_dim`, `count_place`, `position_past`, `read_integer`).
+    root: u16,
     /// The levels of the nest that `typed::nest` reads, outermost first: NCBI's recursion of
     /// `ReadChoiceSimple` and `ReadContainer` as a list on the heap (`NestLevel`).
     pub(super) nest: Vec<NestLevel>,
@@ -1768,6 +1772,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
             saw_autodef: false,
             utf8_once: Utf8TagOnce::default(),
             names,
+            root: NO_TYPE,
             nest: Vec::new(),
             held_members: Vec::new(),
             held_elements: Vec::new(),
@@ -1811,6 +1816,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         self.recent_ids = [None, None];
         self.null_element = false;
         self.saw_autodef = false;
+        self.root = NO_TYPE;
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/objstack.cpp:122-145
@@ -1959,6 +1965,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     /// `stream >> object` of the root type `root`: `SkipFileHeader`, then `Read` (here `read`),
     /// each in a named frame of its own.
     fn document<T>(&mut self, root: u16, read: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.root = root;
         self.note_resolved(root);
         self.push(FrameKind::Named, root, false);
         let header = self.file_header(super::type_info(root).name());

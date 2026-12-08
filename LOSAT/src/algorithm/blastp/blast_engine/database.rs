@@ -4906,8 +4906,8 @@ impl ListedTitles<'_> {
                         ordinal,
                     );
                     // Not where a held report's making loads the subject: that load asks the
-                    // database's loader (`HitLoads::seen_by_scope`).
-                    let seen_by_scope = loads.seen_by_scope(rank, finds.every);
+                    // database's loader (`HitLoads::load_seen`).
+                    let (load, seen_by_scope) = loads.load_seen(rank, finds.every);
                     let domain_record = domain
                         .binary_search_by_key(&rank, |&(shown, _)| shown)
                         .ok()
@@ -4925,7 +4925,7 @@ impl ListedTitles<'_> {
                     let written = crate::report::shown_bioseq::Written::of(
                         shown.as_ref(),
                         (ordinal, subject),
-                        || loads.load_seen(rank, seen_by_scope),
+                        || load,
                     );
                     written
                         .record

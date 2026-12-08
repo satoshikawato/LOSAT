@@ -8932,7 +8932,7 @@ pub struct HitLoads {
     /// (`CallReads::making_reads`: at an arrival or the epilog whose scope finds no query for its
     /// Seq-align id, or by a later call after NCBI drops the batch): that load asks the BLAST
     /// database data loader, so the scope's find does not spare them what the lookup finds
-    /// ([`HitLoads::seen_by_scope`]). Empty where no reported subject is found.
+    /// ([`HitLoads::load_seen`]). Empty where no reported subject is found.
     made_reads: rustc_hash::FxHashSet<usize>,
     /// The found subjects whose Bioseq is a sequence of deltablast's domain database
     /// ([`CallReads::domain`]): loaded, though `-db`'s loader is not asked for them.
@@ -10944,35 +10944,31 @@ impl HitLoads {
         }
     }
 
-    /// [`HitLoads::load`] of the subject `key` where `seen_by_scope`: the scope of every query
-    /// that reports it finds a query for its Seq-align id (`report::query_bioseq`: a
-    /// `-parse_deflines` id or a generated one), whose Bioseq NCBI's scope gives before its data
-    /// loader is asked. No other sequence that NCBI's places would give for the id is then
-    /// loaded (the holder whose record the writers would write, [`HitLoads::written_holder`], and
-    /// one that the walk's loads give in some place only, which `note_shown` cleared): the
-    /// subject's place is the query's, checked as any subject's
-    /// (`ParsedSubject::fetched_with_scope`; probe L-a of line DBID hr-2a: NCBI's BLASTP, BLASTN,
-    /// TBLASTN and TBLASTX write the query's record; review 2 of phase B, M2).
-    pub fn load_seen(&self, key: usize, seen_by_scope: bool) -> HitLoad {
-        if seen_by_scope {
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `ParsedSubject::hidden_by_query`)
+    /// What the reports do at the `Hit` of the subject `key`, and whether the scope's find spares
+    /// it what the lookup of its Seq-align id finds (`ParsedSubject::fetched_with_scope`), of
+    /// `every`: whether the scope of every query that reports it finds a query for the id
+    /// (`report::query_bioseq::ScopeFinds::every`: a `-parse_deflines` id or a generated one),
+    /// whose Bioseq NCBI's scope gives before its data loader is asked. Where it does, the load is
+    /// the subject's own (`HitLoads::own_load`): no other sequence that NCBI's places would give
+    /// for the id is then loaded (the holder whose record the writers would write,
+    /// [`HitLoads::written_holder`], and one that the walk's loads give in some place only, which
+    /// `note_shown` cleared); the subject's place is the query's, checked as any subject's (probe
+    /// L-a of line DBID hr-2a: NCBI's BLASTP, BLASTN, TBLASTN and TBLASTX write the query's
+    /// record; review 2 of phase B, M2). Else [`HitLoads::load`]. Never where the making of a held
+    /// report loads the subject ([`HitLoads::made_reads`]): that load is made in a scope that
+    /// finds no query for the id, so the BLAST database data loader is asked, and what it finds is
+    /// read there (a Bioseq whose build throws, which NCBI's `Hit` catches, or which a call whose
+    /// formats refuse a throw refuses; another sequence).
+    pub fn load_seen(&self, key: usize, every: bool) -> (HitLoad, bool) {
+        let seen_by_scope = every && !self.made_reads.contains(&key);
+        let load = if seen_by_scope {
             self.own_load(key)
         } else {
             self.load(key)
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
-    // `ParsedSubject::hidden_by_query`)
-    /// Whether the scope's find spares the subject `key` what the lookup of its Seq-align id
-    /// finds ([`HitLoads::load_seen`], `ParsedSubject::fetched_with_scope`), of `every`: whether
-    /// the scope of every query that reports it finds a query for the id
-    /// (`report::query_bioseq::ScopeFinds::every`). Not where the making of a held report loads it
-    /// ([`HitLoads::made_reads`]): that load is made in a scope that finds no query for the id,
-    /// so the BLAST database data loader is asked, and what it finds is read there (a Bioseq whose
-    /// build throws, which NCBI's `Hit` catches, or which a call whose formats refuse a throw
-    /// refuses; another sequence).
-    pub fn seen_by_scope(&self, key: usize, every: bool) -> bool {
-        every && !self.made_reads.contains(&key)
+        };
+        (load, seen_by_scope)
     }
 
     /// Notes the subjects `keys` (a held report's `Hit`, with its copies) that the making of the

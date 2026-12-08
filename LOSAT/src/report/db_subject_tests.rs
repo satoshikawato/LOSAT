@@ -6244,7 +6244,7 @@ fn both_walks_read_a_found_hit_where_its_held_report_is_made() {
 // with a found `Hit` Q whose Bioseq's build throws (a PDB Seq-align id whose handle changes the
 // chain, `ParsedSubject::bioseq_load_throws`; a query read with -parse_deflines that holds the
 // id). Where the making of the held report loads Q (`CallReads::making_reads`), that load asks
-// the database's loader, which the scope's find does not spare (`HitLoads::seen_by_scope`): the
+// the database's loader, which the scope's find does not spare (`HitLoads::load_seen`): the
 // walk of a run of one format (outfmt 15 alone) gives NCBI's catch, and a call whose formats
 // refuse a throw (`ThrowRefusal::Mixed`: a library call of psiblast that writes outfmt 15 and 6)
 // refuses Q before any byte, with the words of every other subject whose Bioseq load throws in
@@ -6348,8 +6348,8 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught_or_refu
                     loads.thrown(0)
                 ));
             }
-            let seen = loads.seen_by_scope(0, true);
-            let check = q.fetched_with_scope(reads, loads.load_seen(0, seen), seen);
+            let (load, seen) = loads.load_seen(0, true);
+            let check = q.fetched_with_scope(reads, load, seen);
             let refused = check.as_ref().err().is_some_and(|words| {
                 words.contains(ThrowRefusal::Mixed.words())
                     && words.contains("whose Bioseq load in the database throws")
@@ -6477,15 +6477,15 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     assert!(!held.writes_shown_records(0) && held.written_holder(0).is_none());
     // Probe L-a of line DBID hr-2a: where the scope of every query that reports 1 finds a query
     // for its id, NCBI's scope gives that query; the check takes 1's own load (`load_seen`).
-    assert_eq!(held.load_seen(1, true), HitLoad::Loaded);
-    assert_eq!(held.load_seen(1, false), held.load(1));
-    assert_eq!(held.load_seen(0, true), held.load(0));
+    assert_eq!(held.load_seen(1, true).0, HitLoad::Loaded);
+    assert_eq!(held.load_seen(1, false).0, held.load(1));
+    assert_eq!(held.load_seen(0, true).0, held.load(0));
     // 1 itself in an earlier batch's scope, the holder in the next: two answers, refused.
     let own_first = loads(vec![report(0, &[1]), report(1, &[0]), report(1, &[1])]);
     assert!(matches!(own_first.load(1), HitLoad::Shown(_)));
     // Where the scope of every query that reports 1 finds a query for its id, no place's answer
     // is read: its own load (review 2 of line DBID hr-2a phase B, M2).
-    assert_eq!(own_first.load_seen(1, true), HitLoad::Loaded);
+    assert_eq!(own_first.load_seen(1, true).0, HitLoad::Loaded);
     assert!(!own_first.writes_shown_records(1) && !own_first.loaded(1));
     assert!(!own_first.writes_any_shown());
     // 2's lookup throws in one report and finds the holder in a later one of the same scope.

@@ -351,7 +351,7 @@ NCBI's errors for a missing `.aux`, `.loo` or `.rps` file and for an empty `.aux
 | Input | What happens |
 | :--- | :--- |
 | A motif match whose result depends on bytes that NCBI reads beyond the residues of a site | Refused. |
-| A site or motif at a position outside the query's residues (other than their end) | Refused. NCBI reads memory outside the string. |
+| A site, or a protein query's motif, at a position outside the query's residues or its frame's translation (other than their end) | Refused. NCBI reads memory outside the string. A nucleotide query's motif lines print only positions and are written. |
 | A `[datafiles]` entry of a registry file (`rpsbproc.ini` or the file of `-conffile`) | Refused. |
 | A `.ncbirc` with a syntax error | Refused. NCBI reports it with the name of a source file of its own build. |
 | The environment variable `OBJECTS_SEQ_DESCR_ALLOW_EMPTY` | Refused. |

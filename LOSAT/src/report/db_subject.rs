@@ -9140,7 +9140,7 @@ pub enum HeldKey {
 /// to the one that threw; `HitLoad::Loaded` for a `Hit` that no format of the run reads, and for
 /// one without parsed Seq-ids: the record that the writers write for the `Hit` at the made point,
 /// a `Key`'s and a `Carried` one's alike; empty for a run whose formats refuse a lookup that
-/// throws, whose held reports load nothing, `HitLoads::held_unordered`), and the place among them
+/// throws, whose loads come in any order, `HitLoads::held_unordered`), and the place among them
 /// of the `Hit` whose load threw (`thrown`) and its exception (`exception`): no `Hit` after it is
 /// loaded, and the report fails there (outfmt 15 and 16 leave it out with the exception's post,
 /// 13 and 14 end the run). `made_first`: the walk made it as it entered its first batch, before
@@ -9246,6 +9246,24 @@ impl CallReads {
     /// query for its `Hit` `hit` ([`CallReads::later_found`]): the prediction loads nothing of it.
     fn later_found(&self, hit: HeldKey) -> bool {
         !self.later_found.is_empty() && self.later_found.contains(&hit)
+    }
+
+    /// Whether the making of a held report loads its `Hit` `hit`, so that the call reads the
+    /// `Hit`'s subjects there (their records, whose taxids the reports look up,
+    /// [`HitLoads::loaded`]), though the scope of their batch found them as a query: at the
+    /// arrival of report `at` (`Some`; the number of the reports for the epilog) unless the scope
+    /// of that arrival finds a query for its Seq-align id ([`CallReads::held_found`]); by the
+    /// later call to which the call hands it on (`None`) where that call makes it after NCBI drops
+    /// the call's batch (`dropped`) and the scope there finds no query for it
+    /// ([`CallReads::later_found`]): a making in the batch's scope finds what the batch found. The
+    /// one rule of both walks of the held reports (`HitLoads::make_held`,
+    /// `HitLoads::hand_held_on`, `HitLoads::held_unordered`), as
+    /// [`CallReads::arrival_makes_held`].
+    fn making_reads(&self, at: Option<usize>, hit: HeldKey) -> bool {
+        match at {
+            Some(at) => !self.held_found(at, hit),
+            None => self.dropped && !self.later_found(hit),
+        }
     }
 
     /// Whether the `Hit` at `place` of the held report `made` is one whose Seq-align id the scope
@@ -9483,10 +9501,12 @@ impl HitLoads {
             FormatThrow::Writes(run) => Some(run),
             FormatThrow::Refused(why) => {
                 loads.refused = Some(why);
-                if call.held {
-                    loads.held_unordered(&reports, call, &parsed, why);
-                }
-                loads.unordered(walk, (&reports, call), &parsed);
+                let made_reads = if call.held {
+                    loads.held_unordered(&reports, call, &parsed, why)
+                } else {
+                    Default::default()
+                };
+                loads.unordered(walk, (&reports, call, &made_reads), &parsed);
                 // Their order unknown, such loads give the record nothing sure.
                 walk.take_held();
                 return loads;
@@ -10154,7 +10174,7 @@ impl HitLoads {
                 // The scope of the arrival gives a query for the id: no load, nothing held,
                 // nothing thrown (`CallReads::held_found`), for a call's own `Hit` and a carried
                 // one alike; the report writes that query's record (`held_report::MadeRecord`).
-                hit if call.held_found(at, hit) => {
+                hit if !call.making_reads(Some(at), hit) => {
                     answers.push(HitLoad::Unread);
                     if let HeldKey::Carried(carried) = hit {
                         self.carried[carried] = HitLoad::Unread;
@@ -10245,9 +10265,9 @@ impl HitLoads {
     /// sequence than written and fails the report at the first that throws there.
     ///
     /// Returns the call's subjects (with their copies) whose `Hit` that making loads as itself or
-    /// as another sequence after NCBI drops the call's batch (`CallReads::dropped`): read by the
-    /// call, as the epilog's loads (`make_held`) are, though the scope of the batch found them as
-    /// a query (`HitLoads::loaded`: NCBI loads the database record there and looks its taxids
+    /// as another sequence after NCBI drops the call's batch (`CallReads::making_reads`): read by
+    /// the call, as the epilog's loads (`make_held`) are, though the scope of the batch found them
+    /// as a query (`HitLoads::loaded`: NCBI loads the database record there and looks its taxids
     /// up). A making in the batch's scope finds what the batch found, and reads none of them.
     fn hand_held_on<'p>(
         &mut self,
@@ -10312,7 +10332,7 @@ impl HitLoads {
                 if let Some(exception) = exception {
                     self.throws.insert(key, exception);
                     passed.extend(keys.iter().copied().filter(|&other| other != key));
-                } else if call.dropped {
+                } else if call.making_reads(None, *hit) {
                     reads.extend(keys.iter().copied());
                 }
             }
@@ -10378,15 +10398,37 @@ impl HitLoads {
     /// them, with no load of their own; each `Hit` handed on from the calls before is loaded with
     /// the refusal's reason `why` (`HitLoad::Refused`), as the call's own subjects are, unless
     /// `HitLoads::unordered` finds another sequence for it where this call makes its report.
+    ///
+    /// Returns the call's subjects (with their copies) whose `Hit` the making of its report loads
+    /// at an arrival or the epilog, or by the later call to which the call hands it on
+    /// (`CallReads::making_reads`, the rule of `HitLoads::make_held` and `HitLoads::hand_held_on`):
+    /// read by the call, though the scope of their batch found them as a query
+    /// (`found_only_unordered`).
     fn held_unordered<'p>(
         &mut self,
         reports: &[(ReportRead, ReportKeys)],
         call: &CallReads,
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
         why: ThrowRefusal,
-    ) {
+    ) -> rustc_hash::FxHashSet<usize> {
         self.carried = vec![HitLoad::Refused(why); call.held_in.len()];
-        let mut pending: Vec<HeldKey> = (0..call.held_in.len()).map(HeldKey::Carried).collect();
+        let mut pending: Vec<(HeldKey, Vec<usize>)> = (0..call.held_in.len())
+            .map(|place| (HeldKey::Carried(place), Vec::new()))
+            .collect();
+        let mut reads = rustc_hash::FxHashSet::default();
+        // The `Hit`s of a making at the arrival of report `at` (`None`: by a later call), whose
+        // loads read their subjects where `CallReads::making_reads` says so.
+        let mut make = |at: Option<usize>, pending: Vec<(HeldKey, Vec<usize>)>| -> Vec<HeldKey> {
+            pending
+                .into_iter()
+                .map(|(hit, keys)| {
+                    if call.making_reads(at, hit) {
+                        reads.extend(keys);
+                    }
+                    hit
+                })
+                .collect()
+        };
         for (report, (_, keys)) in reports.iter().enumerate() {
             // Made as the walk enters the call's first batch where a result of another database
             // made it before the call (`CallReads::held_made_first`, as `HitLoads::after`), else
@@ -10395,7 +10437,7 @@ impl HitLoads {
             if (first || call.arrival_makes_held(report)) && !pending.is_empty() {
                 self.made.push(HeldMade {
                     at: report,
-                    hits: std::mem::take(&mut pending),
+                    hits: make(Some(report), std::mem::take(&mut pending)),
                     answers: Vec::new(),
                     thrown: None,
                     exception: None,
@@ -10403,21 +10445,22 @@ impl HitLoads {
                 });
             }
             if let ReportKeys::Entries(subjects) = keys {
-                pending.extend(held_hits(subjects, parsed).into_iter().map(|(hit, _)| hit));
+                pending.extend(held_hits(subjects, parsed));
             }
         }
         match call.held_end() {
             HeldEnd::Epilog if !pending.is_empty() => self.made.push(HeldMade {
                 at: reports.len(),
-                hits: pending,
+                hits: make(Some(reports.len()), pending),
                 answers: Vec::new(),
                 thrown: None,
                 exception: None,
                 made_first: false,
             }),
-            HeldEnd::Later => self.held_out = pending,
+            HeldEnd::Later => self.held_out = make(None, pending),
             HeldEnd::Epilog | HeldEnd::Never => {}
         }
+        reads
     }
 
     /// The loads of a run whose formats refuse a lookup that throws (`FormatThrow::Refused`):
@@ -10436,16 +10479,21 @@ impl HitLoads {
     fn unordered<'p>(
         &mut self,
         walk: &mut ScopeWalk,
-        (reports, call): (&[(ReportRead, ReportKeys)], &CallReads),
+        (reports, call, made_reads): (
+            &[(ReportRead, ReportKeys)],
+            &CallReads,
+            &rustc_hash::FxHashSet<usize>,
+        ),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
     ) {
         let mut subjects: Vec<(usize, &ParsedSubject)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut prefetched = None;
         // Every other subject is loaded: those that the scope finds as a query in each report
-        // that shows them, which no read of a report reads, are not (`HitLoads::loaded`).
+        // that shows them, which no read of a report and no making of a held report reads
+        // (`made_reads`, `HitLoads::held_unordered`), are not (`HitLoads::loaded`).
         if !call.found.is_empty() {
-            self.found_only = found_only_unordered(reports, call);
+            self.found_only = found_only_unordered(reports, call, made_reads);
         }
         for (report, (read, keys)) in reports.iter().enumerate() {
             walk.enter(read.batch);
@@ -11529,14 +11577,17 @@ fn batch_prefetch_set(
 }
 
 /// The keys of `reports` that every report showing them finds as a query and no prefetch or
-/// after-report read of `call` reads (`HitLoads::unordered`).
+/// after-report read of `call` reads, nor the making of a held report (`made_reads`: the keys
+/// that `HitLoads::held_unordered` returns, by the rule of the ordered walk's `loaded`)
+/// (`HitLoads::unordered`).
 #[cold]
 fn found_only_unordered(
     reports: &[(ReportRead, ReportKeys)],
     call: &CallReads,
+    made_reads: &rustc_hash::FxHashSet<usize>,
 ) -> std::collections::HashSet<usize> {
     let mut found = std::collections::HashSet::new();
-    let mut read = std::collections::HashSet::new();
+    let mut read: std::collections::HashSet<usize> = made_reads.iter().copied().collect();
     for (report, (_, keys)) in reports.iter().enumerate() {
         for key in keys.keys() {
             if call.found(report, key) {

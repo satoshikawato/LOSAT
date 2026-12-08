@@ -2544,9 +2544,9 @@ fn x_release_pages<T>(buffer: &Vec<T>, from: usize, to: usize) -> usize {
 /// `x_release_pages` on the buffer at address `base` of `capacity` entries (a record block read by
 /// the partition's run items, `XReadBlock`).
 fn x_release_raw<T>(base: usize, capacity: usize, from: usize, to: usize) -> usize {
+    let size = std::mem::size_of::<T>();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
-        let size = std::mem::size_of::<T>();
         let to = to.min(capacity);
         if !crate::utils::x_mapped::x_is_mapped(capacity * size) || from >= to {
             return from;
@@ -2573,7 +2573,7 @@ fn x_release_raw<T>(base: usize, capacity: usize, from: usize, to: usize) -> usi
     }
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     {
-        let _ = (base, capacity, to);
+        let _ = (base, capacity, size, to);
         from
     }
 }

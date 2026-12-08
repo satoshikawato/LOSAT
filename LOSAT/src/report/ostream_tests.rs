@@ -1471,6 +1471,7 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
             size: 4016,
             leave: 80,
             byte_block_trace: Some(trace.to_string()),
+            raw_eols: 0,
         },
         BufferPiece::new(951, 0),
         BufferPiece::new(1, 0),
@@ -1505,6 +1506,7 @@ fn an_object_files_write_fault_inside_a_byte_block_posts_its_line_and_trace() {
         size,
         leave,
         byte_block_trace: Some(trace.to_string()),
+        raw_eols: 0,
     };
     // NCBI's post at the line of the document's byte `position`, in LOSAT's words.
     let want = |position: usize| {
@@ -2710,6 +2712,31 @@ fn an_xml2_report_in_parts_fails_at_the_device_where_the_report_written_whole_do
             "room {room}: {} vs {} bytes",
             parts.0.len(),
             whole.0.len()
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139-1161
+/// A write fault inside a byte block is posted at NCBI's line, which leaves out the ends of line
+/// before the block that its line count does not count (those of a delay buffer's or a string's
+/// bytes, `BufferPiece::raw_eols`).
+#[test]
+fn a_write_faults_line_leaves_out_the_ends_of_line_that_the_line_count_does_not_count() {
+    // 12 ends of line before the buffer's end, byte 72.
+    let doc = b"line1\nline2\n".repeat(10);
+    let trace = "PssmWithParameters.pssm.query.seq.inst.seq-data.ncbistdaa";
+    for raw_eols in [0, 1, 3] {
+        let piece = BufferPiece {
+            size: 60,
+            leave: 12,
+            byte_block_trace: Some(trace.to_string()),
+            raw_eols,
+        };
+        let post = String::from_utf8(write_fault_post("psiblast", &doc, 60, &piece)).unwrap();
+        let line = 13 - raw_eols;
+        assert!(
+            post.contains(&format!(" error at line {line}: {trace}: write fault\n")),
+            "{raw_eols}: {post}"
         );
     }
 }

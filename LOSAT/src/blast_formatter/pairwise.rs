@@ -5393,6 +5393,20 @@ fn empty_rows_hit(
     })
 }
 
+/// The positives of an HSP's rows for `pairwise_hit` (`display_positives`). Out of line, so that
+/// the positives loop stays out of `pairwise_hit` as it was before 12h: inlined there, it reloads
+/// `pairwise_hit`'s values from the stack after each call of the matrix's score (-outfmt 0
+/// measured +0.12..+0.15 % instructions over #1955's head).
+#[inline(never)]
+fn row_positives(
+    query_row: &[u8],
+    subject_row: &[u8],
+    matrix: ScoringMatrix,
+    query_case: crate::report::row_letters::QueryCase,
+) -> usize {
+    crate::report::row_letters::display_positives(query_row, subject_row, matrix, query_case)
+}
+
 fn pairwise_hit(
     align: &ReadAlign<'_>,
     ds: &PairDenseg,
@@ -5440,14 +5454,8 @@ fn pairwise_hit(
         } else {
             crate::report::row_letters::QueryCase::Masked
         };
-        let positives = (!context.nucleotide).then(|| {
-            crate::report::row_letters::display_positives(
-                &query_row,
-                &subject_row,
-                context.matrix,
-                query_case,
-            )
-        });
+        let positives = (!context.nucleotide)
+            .then(|| row_positives(&query_row, &subject_row, context.matrix, query_case));
         let [q_gaps, s_gaps] = if context.rows_nucleotide {
             [Vec::new(), Vec::new()]
         } else {

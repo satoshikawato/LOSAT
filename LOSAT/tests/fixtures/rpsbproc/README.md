@@ -113,7 +113,8 @@ spaces). PS16a's cases of `-t feats`, `-t both` and the default `-t` (named `ref
     1 GiB while the old buffer lives (as rd19 on NCBI).
   - `refuse_nodata`: `arch/q_nodata.asn`, `mfirst.asn` without the query's `seq-data` (review oracle R19), with
     `sites/`: the site's positions are outside the (empty) residues, where NCBI reads memory outside the string
-    (its two builds print different bytes).
+    (its two builds print different bytes). The same for a query whose `seq-data` is `gap`:
+    `refuse_gap_query_sites` and `refuse_nt_gap_query_sites` (below).
 
 ## Nucleotide queries (PS16c)
 
@@ -472,7 +473,8 @@ value of another kind ends the run with exit status 3 and NCBI's invalid choice 
 - `defline_int_stdaa28.asn`: an `int` `DefLine` on a query whose `seq-data` is NCBIstdaa `'1C1C'H`: the codes from
   28 convert to the byte 0xff, and the `DefLine` ends the run.
 - `defline_int_gap.asn`: an `int` `DefLine` on a query whose `seq-data` is `gap`: rpsbproc converts `gap` data to no
-  residues without an error, so the `DefLine` ends the run (without such an error, LOSAT refuses a `gap` query).
+  residues without an error, so the `DefLine` ends the run (without such an error, the query is read as one without
+  residues: "A query whose `seq-data` is `gap`", below).
 - `defline_int_before_descr_null.asn`: the descriptors are a title, a `source` whose organism gives a taxon id, a
   `CFastaReader` object with an `int` `DefLine`, then `NULL`. rpsbproc reads every descriptor of a local-id query in
   order for its `DefLine`, and the `int` one ends the run before the `NULL`.
@@ -514,3 +516,30 @@ edited (`nt_e_value_int.asn.gz`: `arch/nt63.asn.gz`), with NCBI's 0.5.1 bytes:
 - `refuse_denseg_one_id.asn` and `refuse_score_null_before_type.asn` (`refused/`): a Dense-seg whose `ids` has only
   the query's id (rpsbproc reads past it), and a `NULL` `Score` before a `score` of kind `real`. NCBI stops with a NULL
   pointer stack trace (refused by LOSAT).
+
+## A query whose `seq-data` is `gap`
+
+rpsbproc converts the query's `seq-data`, or else the literals of its `ext delta`, to one-letter residues. `gap` data
+has no conversion: it gives no residues and no error, and a literal of `gap` data is skipped. The query is then read as
+one without residues whose length is its `inst.length`: its domain hits are printed; a site line, which reads the
+residues (or the translations of the bases), and a protein query's motif line, which reads the residues, read outside
+them; a nucleotide query's motif line prints only positions (`TranslateAll` translates no bases: six empty
+translations). The rows below are `arch/one.asn`, `arch/mfirst.asn`, `arch/nt63.asn.gz`, `arch/nt67.asn.gz` and
+`arch/nt68.asn.gz` with the query's `seq-data` replaced by `gap { type unknown }`, with NCBI's 0.5.1 bytes (each case
+run twice, with the same bytes):
+
+- `gap_query.asn` (`-t doms`, `-t both`, `-t feats -m full -f`): the hit of `one.asn` is printed.
+- `gap_query_nohit.asn`: `gap_query.asn` without its alignment: the query is printed without domains.
+- `gap_query_no_length.asn`: `gap_query.asn` without `inst.length`: the length's error (`CSeq_inst::GetLength()`) ends
+  the run.
+- `delta_gap_query.asn`: `one.asn` without `seq-data` and with an `ext delta` of two literals of `gap` data: the output
+  is that of `gap_query.asn`.
+- `gap_query_sites.asn` (`mfirst.asn`, with `sites/`, `-t doms`), `nt_gap_query.asn.gz` (`nt63.asn.gz`, whose hits
+  have no sites, `-t both -m rep`) and `nt_gap_query_sites.asn.gz` (`nt67.asn.gz`, `-t doms -m rep`), with `nt/` for
+  the nucleotide ones: the hits are printed.
+- `nt_gap_query_motifs.asn.gz` (`nt68.asn.gz`, `-t feats -m std`, with `ntmot/` as `ntmotifmax.feats.std`: motifs
+  and no sites): the MOTIFS lines are printed.
+- `refuse_gap_query_sites` (`gap_query_sites.asn` with `-t both`) and `refuse_nt_gap_query_sites`
+  (`nt_gap_query_sites.asn.gz` with `-t both -m rep`) (`refused/`): the sites' positions are outside the empty
+  residues and the empty translations, where NCBI reads memory outside the string (its two runs printed different
+  bytes), as in `refuse_nodata` (refused by LOSAT).

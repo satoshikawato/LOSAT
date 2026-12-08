@@ -1766,13 +1766,20 @@ pub(crate) fn check(
         if finds.display_found(keys).is_some()
             && run.writers.is_some_and(FoundWriters::describes_found)
         {
-            let _ = seen.note_described(
+            let noted = seen.note_described(
                 (query, ordinal),
                 (subject, keys),
                 (scopes.span_of(query), run.known.clone()),
                 run.record,
                 run.protein,
             );
+            // A `-subject` record has no description table that refuses what the line does not
+            // note (several queries, a weak or name-only find that NCBI's exact rule does not
+            // surely take, a query whose tabular ids LOSAT refuses): the check refuses it, as
+            // the read did before line RG-XT item X7-6 (fix round F2, review R-a2 B1).
+            if let (Err(_), Named::Record(id)) = (noted, named) {
+                return Err(crate::seqid::id_scope::subject_find_refusal(id, program));
+            }
         }
         return Ok(());
     };

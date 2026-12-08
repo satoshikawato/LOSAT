@@ -4309,7 +4309,7 @@ fn x_cursor_prefix<'a>(
 // No NCBI counterpart: Pass 2 of one wave (counting sort from per-worker `XRecord`s into `hits`).
 // Computes `bucket_starts` and each run's `cursors` in strict `0..run_count` run order so every
 // bucket's entries lie in serial order (`x_cursor_prefix`, in `parts` bucket ranges); then one item
-// per run, largest first (line RG-X 85), reads the run's entries from its worker's `XRecord` from
+// per run, from the last slot down (line RG-X 85), reads the run's entries from its worker's `XRecord` from
 // the last to the first (`KEEP = true` keeps the blocks for later waves; `KEEP = false` returns
 // their pages as they are read, `XReadPages`).
 #[allow(clippy::too_many_arguments)]
@@ -4353,7 +4353,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
         parts,
         passes,
     );
-    // Line RG-X 85: the pass's items are the runs, largest first, not the workers' records (whose
+    // Line RG-X 85: the pass's items are the runs, not the workers' records (whose
     // sizes Pass 1's split decides: the largest record was the pass's wall). A run's cursors and
     // slots are its own, so any thread may read any run; its entries are its range of its worker's
     // record (the runs in claim order, the last on top). A record's pages go back as they are read
@@ -4403,7 +4403,10 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
         }
         records.push(read);
     }
-    runs.sort_by(|a, b| (b.3 - b.2).cmp(&(a.3 - a.2)).then(a.1.part.cmp(&b.1.part)));
+    // From the last slot down (as each worker read its runs): runs read at the same time write
+    // neighbouring slots of each bucket, so the pages of `hits` they touch fill as they are touched
+    // (largest first touched more of them at once: q20k 4 t max RSS +6 %).
+    runs.sort_by(|a, b| b.1.part.cmp(&a.1.part));
     let items: Vec<Mutex<Option<(usize, XClaimedRun, usize, usize)>>> =
         runs.into_iter().map(|run| Mutex::new(Some(run))).collect();
     let (records, items) = (&records, &items);

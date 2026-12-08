@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 165] = [
+const REFUSED_ROWS: [RefusedRow; 167] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1872,6 +1872,28 @@ const REFUSED_ROWS: [RefusedRow; 165] = [
         ncbi_status: 1,
         ncbi_err: "Invalid input format for BLAST Archive.",
         losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // A database sequence whose Seq-id names a query's record, shown first with `-num_alignments 1`
+    // under `-sorthits 3` by the `seq_percent_identity` of the hits' first Seq-aligns (line WQA
+    // D63 review r7m L1; the rule of kb12g_tn_s1_db_1): TBLASTN's query's own record, and in each
+    // query's BLASTX section the other query's record, the query's own one second. Ordered by the
+    // identities computed from the alignments, each would come second (BLASTX's own record first,
+    // on which NCBI's merge throws). NCBI writes the report (exit status 0).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d63r7_tn_p2_pi_sh3_na1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a database sequence whose Seq-id names a query's record",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d63r7_bx_db_pi_qa1_sh3_na1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a database sequence whose Seq-id names a query's record",
     },
     // An archive whose Seq-align's query id names a query sequence of the other molecule than
     // its subjects (line RG-F3 item L2Q, hand-made: a BLASTP Seq-align of a nucleotide query row

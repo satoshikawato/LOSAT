@@ -1110,3 +1110,19 @@ fn same_bytes_is_slice_equality() {
         );
     }
 }
+
+/// A read that keeps no values (`ArchiveReader::next_request`'s results,
+/// `ObjectStream::read_value`) reads whole only the values that a hook reads
+/// (`hooks::reads_its_value`): a Dense-seg (`pre_read_member`), a Seq-descr and a Variation-ref
+/// (`post_read`). The reading of a subject row's positions builds no Dense-diag or Std-seg there:
+/// it holds their `dim` and the count of a Std-seg's locations in their frames
+/// (`TypedReader::hold_dim`, `TypedReader::count_place`).
+#[test]
+fn a_read_that_keeps_no_values_reads_whole_only_what_a_hook_reads() {
+    let whole: Vec<u16> = (0..super::table::TYPES.len() as u16)
+        .filter(|&ty| super::hooks::reads_its_value(ty))
+        .collect();
+    let mut expected = [named::DENSE_SEG, named::SEQ_DESCR, named::VARIATION_REF];
+    expected.sort_unstable();
+    assert_eq!(whole, expected);
+}

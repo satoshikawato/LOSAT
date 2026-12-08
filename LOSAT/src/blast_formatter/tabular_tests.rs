@@ -69,6 +69,20 @@ fn only_the_covered_programs_are_written() {
     assert!(!covered(EProgram::PhiBlastn));
 }
 
+// A Seq-align of the prefetch (`PrefetchEntry`) keeps dev's 40 bytes with its 64-bit range: the
+// subject's index is held one up, so that `Option` takes no tag of its own.
+#[test]
+fn a_prefetch_entry_keeps_forty_bytes() {
+    use std::num::NonZeroUsize;
+    assert_eq!(
+        std::mem::size_of::<Option<NonZeroUsize>>(),
+        std::mem::size_of::<usize>()
+    );
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(std::mem::size_of::<PrefetchEntry<'static>>(), 40);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:986-1117
 /// The prefetch's `CanResolveRange` makes the map of each subject it reaches and stops at the

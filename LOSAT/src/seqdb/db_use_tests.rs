@@ -1,0 +1,263 @@
+use std::ffi::OsStr;
+
+use super::{DbUse, HeldIdKinds, IndexRead};
+use crate::seqdb::id_list::IdListKind;
+
+/// The use of `program` with the options `options` (a name and its value, `None` for a flag),
+/// once they are all read.
+fn use_of(program: &str, options: &[(&str, Option<&str>)]) -> DbUse {
+    let mut db_use = DbUse::of_program(program);
+    for (name, value) in options {
+        db_use.note_option(name, value.map(OsStr::new));
+    }
+    db_use.resolved()
+}
+
+/// [`DbUse::reads_id_index`] of the six id index files of a volume that has the files `present`
+/// (extensions without the molecule letter), as `(ext, read)`.
+fn id_reads(db_use: DbUse, version5: bool, present: &[&str]) -> Vec<(&'static str, IndexRead)> {
+    let has = |ext: &str| present.contains(&ext);
+    ["si", "sd", "ni", "nd", "ti", "td"]
+        .into_iter()
+        .map(|ext| (ext, db_use.reads_id_index(ext, version5, &has)))
+        .collect()
+}
+
+fn reads(rows: &[(&'static str, IndexRead)], want: IndexRead) -> Vec<&'static str> {
+    rows.iter()
+        .filter(|(_, read)| *read == want)
+        .map(|(ext, _)| *ext)
+        .collect()
+}
+
+// Line WQA D41 (DECISIONS 78, 163): an id index file is opened only where the other file of its
+// pair is there. A search (Held) opens a file of a complete pair unless the volume's headers hold
+// no id of its kind (`UnlessUnheld`, decided later, for a `-logfile` that names it), and the
+// missing file of a half pair only where the headers hold that kind (`IfHeld`, decided later); a
+// lookup that an option asks (Asked) opens a file whose mate is there, whether the file is there
+// or not. A version 5 volume opens no string index and no trace-id index (but for an alias
+// `TILIST`).
+#[test]
+fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
+    use IndexRead::{IfGiMisses, IfHeld, No, UnlessUnheld, Yes};
+    let search = use_of("blastp", &[]);
+    let complete = ["si", "sd", "ni", "nd", "ti", "td"];
+    assert_eq!(
+        reads(&id_reads(search, false, &complete), UnlessUnheld),
+        complete
+    );
+    assert_eq!(
+        reads(&id_reads(search, false, &complete), Yes),
+        Vec::<&str>::new()
+    );
+    // Half pairs: the missing file waits for the headers; the file whose mate is missing is not
+    // opened.
+    let half = id_reads(search, false, &["sd", "ni", "td"]);
+    assert_eq!(reads(&half, IfHeld), ["si", "nd", "ti"]);
+    assert_eq!(reads(&half, Yes), Vec::<&str>::new());
+    assert_eq!(reads(&half, No), ["sd", "ni", "td"]);
+    // No pair: nothing (natural version 4 database without trace ids).
+    assert_eq!(reads(&id_reads(search, false, &[]), No), complete);
+    // Version 5: only the GI index.
+    let v5 = id_reads(search, true, &complete);
+    assert_eq!(reads(&v5, UnlessUnheld), ["ni", "nd"]);
+    assert_eq!(reads(&id_reads(search, true, &["nd"]), IfHeld), ["ni"]);
+    // blastdbcheck and blast_formatter look up what the sequences hold, as a search does.
+    for program in ["blastdbcheck", "blast_formatter"] {
+        let held = id_reads(use_of(program, &[]), false, &["sd", "ni", "nd"]);
+        assert_eq!(reads(&held, IfHeld), ["si"], "{program}");
+        assert_eq!(reads(&held, UnlessUnheld), ["ni", "nd"], "{program}");
+    }
+
+    // Asked: blastdbcmd's -entry asks the kinds of its ids.
+    let accession = use_of("blastdbcmd", &[("entry", Some("n3"))]);
+    let rows = id_reads(accession, false, &["sd", "nd", "td"]);
+    assert_eq!(reads(&rows, Yes), ["si"]);
+    let rows = id_reads(accession, false, &complete);
+    assert_eq!(reads(&rows, Yes), ["si", "sd"]);
+    assert_eq!(
+        reads(&id_reads(accession, false, &[]), Yes),
+        Vec::<&str>::new()
+    );
+    let gi = use_of("blastdbcmd", &[("entry", Some("gi|1001"))]);
+    assert_eq!(reads(&id_reads(gi, false, &complete), Yes), ["ni", "nd"]);
+    assert_eq!(reads(&id_reads(gi, true, &["ni"]), Yes), ["nd"]);
+    // A bare number looks GIs up, and the string index where the database finds it as no GI
+    // (DECISIONS 166): decided later, for a `-logfile` that names a file of a string pair, the
+    // missing file of a half pair as well as a file of a complete pair.
+    let number = use_of("blastdbcmd", &[("entry", Some("1001"))]);
+    let rows = id_reads(number, false, &complete);
+    assert_eq!(reads(&rows, Yes), ["ni", "nd"]);
+    assert_eq!(reads(&rows, IfGiMisses), ["si", "sd"]);
+    let rows = id_reads(number, false, &["si", "sd", "nd"]);
+    assert_eq!(reads(&rows, Yes), ["ni"]);
+    assert_eq!(reads(&rows, IfGiMisses), ["si", "sd"]);
+    let rows = id_reads(number, false, &["sd", "ni", "nd"]);
+    assert_eq!(reads(&rows, IfGiMisses), ["si"]);
+    assert_eq!(reads(&rows, No), ["sd", "ti", "td"]);
+    assert_eq!(
+        reads(&id_reads(number, true, &complete), IfGiMisses),
+        Vec::<&str>::new()
+    );
+    // A trace id looks the trace-id index up, and the string index where that pair is not
+    // complete; a version 5 volume opens neither for it.
+    let ti = use_of("blastdbcmd", &[("entry", Some("gnl|ti|7"))]);
+    assert_eq!(reads(&id_reads(ti, false, &complete), Yes), ["ti", "td"]);
+    assert_eq!(
+        reads(&id_reads(ti, false, &["si", "sd", "td"]), Yes),
+        ["si", "sd", "ti"]
+    );
+    assert_eq!(
+        reads(&id_reads(ti, true, &complete), Yes),
+        Vec::<&str>::new()
+    );
+    // An ordinal id reads no index.
+    let oid = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|3"))]);
+    assert_eq!(
+        reads(&id_reads(oid, false, &complete), Yes),
+        Vec::<&str>::new()
+    );
+
+    // An alias file's TILIST opens the trace-id index of a version 5 volume too.
+    let mut tilist = DbUse::of_program("blastp");
+    tilist.note_list(IdListKind::Ti);
+    let tilist = tilist.resolved();
+    let rows = id_reads(tilist, true, &complete);
+    assert_eq!(reads(&rows, Yes), ["ti", "td"]);
+    assert_eq!(reads(&rows, UnlessUnheld), ["ni", "nd"]);
+    assert_eq!(reads(&id_reads(tilist, true, &["ti"]), Yes), ["td"]);
+
+    // A tool that none of the others is opens every file.
+    assert_eq!(reads(&id_reads(DbUse::TOOL, true, &[]), Yes), complete);
+}
+
+#[test]
+fn the_held_kinds_open_the_indexes_of_their_ids() {
+    let only = |string, gi, ti| HeldIdKinds { string, gi, ti };
+    let opened_with = |kinds: HeldIdKinds, ti_pair: bool| -> Vec<&str> {
+        ["si", "sd", "ni", "nd", "ti", "td"]
+            .into_iter()
+            .filter(|ext| kinds.open(ext, ti_pair))
+            .collect()
+    };
+    let opened = |kinds| opened_with(kinds, false);
+    assert_eq!(opened(only(true, false, false)), ["si", "sd"]);
+    assert_eq!(opened(only(false, true, false)), ["ni", "nd"]);
+    // A trace id is looked up in the string index too where the trace-id index is missing, and
+    // in the trace-id index alone where its pair is complete (review r1a L1).
+    assert_eq!(opened(only(false, false, true)), ["si", "sd", "ti", "td"]);
+    assert_eq!(opened_with(only(false, false, true), true), ["ti", "td"]);
+    assert_eq!(
+        opened_with(only(true, false, true), true),
+        ["si", "sd", "ti", "td"]
+    );
+    assert_eq!(opened(HeldIdKinds::default()), Vec::<&str>::new());
+    assert_eq!(opened(HeldIdKinds::ALL).len(), 6);
+    assert_eq!(opened_with(HeldIdKinds::ALL, true).len(), 6);
+}
+
+// Line WQA D41 step 2 (plan point 3): the use of `-entry_batch FILE` does not read the file: its
+// ids ask every kind until `with_entry_batch` gives the kinds read (`PendingRead::EntryBatch`). The
+// standard input asks every kind at once (only the run reads it).
+#[test]
+fn an_entry_batch_file_is_not_read_by_the_use() {
+    use IndexRead::Yes;
+    let complete = ["si", "sd", "ni", "nd", "ti", "td"];
+    // A file that does not exist: read, it would ask no kind (the run stops before a lookup).
+    let mut batch = DbUse::of_program("blastdbcmd");
+    batch.note_option(
+        "entry_batch",
+        Some(OsStr::new("/nonexistent/d41/batch.txt")),
+    );
+    assert!(batch.has_unread_entry_batch());
+    assert_eq!(
+        reads(&id_reads(batch.resolved(), false, &complete), Yes),
+        complete
+    );
+    // Its kinds, once read, decide.
+    let gi_only = crate::blastdbcmd::entry_kinds(b"gi|1001");
+    let read = batch.with_entry_batch(gi_only);
+    assert!(!read.has_unread_entry_batch());
+    assert_eq!(
+        reads(&id_reads(read.resolved(), false, &complete), Yes),
+        ["ni", "nd"]
+    );
+    let none = batch.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
+    assert_eq!(
+        reads(&id_reads(none.resolved(), false, &complete), Yes),
+        Vec::<&str>::new()
+    );
+    // A bare number in a batch looks the string index up before the GI index (but with
+    // `-get_dups`, where it looks one line at a time as `-entry` does, the string index only
+    // where the database finds the number as no GI: DECISIONS 166).
+    let number = crate::blastdbcmd::entry_kinds(b"1001");
+    let read = batch.with_entry_batch(number);
+    assert_eq!(
+        reads(&id_reads(read.resolved(), false, &complete), Yes),
+        ["si", "sd", "ni", "nd"]
+    );
+    let mut dups = batch;
+    dups.note_option("get_dups", None);
+    let read = dups.with_entry_batch(number);
+    let rows = id_reads(read.resolved(), false, &complete);
+    assert_eq!(reads(&rows, Yes), ["ni", "nd"]);
+    assert_eq!(reads(&rows, IndexRead::IfGiMisses), ["si", "sd"]);
+    // The standard input.
+    let stdin = use_of("blastdbcmd", &[("entry_batch", Some("-"))]);
+    assert!(!stdin.has_unread_entry_batch());
+    assert_eq!(reads(&id_reads(stdin, false, &complete), Yes), complete);
+    // Another program has no batch.
+    let search = DbUse::of_program("blastn");
+    assert!(!search.has_unread_entry_batch());
+    assert_eq!(search.with_entry_batch(gi_only), search);
+}
+
+// `blastdbcmd -entry`/`-entry_batch` that finds no id in a volume opens neither its header nor
+// its sequence file: a volume yields entries where an asked kind has a complete index (or an
+// ordinal id in a version 4 volume, or a version 5 volume for string and trace ids, or an index
+// header that does not read).
+#[test]
+fn a_volume_without_an_index_of_the_asked_kinds_yields_no_entries() {
+    let yields = |db_use: DbUse, version5: bool, lmdb_known: bool, present: &[&str]| {
+        let has = |ext: &str| present.contains(&ext);
+        db_use.volume_can_yield_entries(version5, lmdb_known, &has)
+    };
+    let gi = use_of("blastdbcmd", &[("entry", Some("gi|1001"))]);
+    assert!(yields(gi, false, true, &["ni", "nd"]));
+    assert!(!yields(gi, false, true, &["nd", "si", "sd"]));
+    assert!(yields(gi, false, false, &[]), "index header unread");
+    // Version 5 looks `gi|N` up as the accession `N` of its LMDB file where no GI index finds
+    // it (review r1a L4); a version 4 volume has no such fallback.
+    assert!(
+        yields(gi, true, true, &[]),
+        "version 5: `N` in the LMDB file"
+    );
+    assert!(!yields(gi, false, true, &[]));
+    let accession = use_of("blastdbcmd", &[("entry", Some("n3"))]);
+    assert!(yields(accession, false, true, &["si", "sd"]));
+    assert!(!yields(accession, false, true, &["si"]));
+    assert!(
+        yields(accession, true, true, &[]),
+        "version 5: the LMDB file"
+    );
+    let oid = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|3"))]);
+    assert!(yields(oid, false, true, &[]));
+    assert!(
+        !yields(oid, true, true, &[]),
+        "version 5: an ordinal id is no LMDB key (n5-full-ord)"
+    );
+    assert!(yields(oid, true, false, &[]), "index header unread");
+    let oid_and_acc = use_of("blastdbcmd", &[("entry", Some("gnl|BL_ORD_ID|3,n3"))]);
+    assert!(
+        yields(oid_and_acc, true, true, &[]),
+        "the accession asks the LMDB"
+    );
+    let ti = use_of("blastdbcmd", &[("entry", Some("gnl|ti|7"))]);
+    assert!(yields(ti, false, true, &["ti", "td"]));
+    assert!(yields(ti, false, true, &["si", "sd"]), "string fallback");
+    assert!(!yields(ti, false, true, &["ti"]));
+    // `-entry all` and other runs read every volume.
+    let all = use_of("blastdbcmd", &[("entry", Some("all"))]);
+    assert!(yields(all, false, true, &[]));
+    assert!(yields(use_of("blastn", &[]), false, true, &[]));
+}

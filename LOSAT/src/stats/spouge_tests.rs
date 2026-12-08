@@ -583,7 +583,7 @@ fn unbounded_etos(
     kbp: &KarlinParams,
     gbp: &BlastGumbelBlk,
     m: i32,
-    n: i32,
+    n: i64,
 ) -> Option<i128> {
     let stoe = |score: i128| spouge_stoe_at(score as f64, kbp, gbp, m, n);
     let db_scale_factor = if gbp.db_length != 0 {
@@ -678,7 +678,7 @@ fn the_cutoff_search_is_ncbi_s_without_the_int4_overflow() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:5236-5269
 #[test]
 fn ncbi_s_cutoff_searches_of_the_rnd_pssm_widened() {
-    let etos = |lambda: f64, subject_length: i32, db_length: i64| {
+    let etos = |lambda: f64, subject_length: i64, db_length: i64| {
         let kbp = KarlinParams {
             lambda,
             k: 0.045959763921667597,
@@ -732,7 +732,7 @@ fn a_nan_or_infinite_evalue_gives_ncbi_s_cutoff_of_0() {
         alpha: 1.9,
         beta: -30.0,
     };
-    let scanned = |evalue: f64, m: i32, n: i32| {
+    let scanned = |evalue: f64, m: i32, n: i64| {
         (0..1_000_000)
             .take_while(|&score| spouge_stoe_at(f64::from(score), &kbp, &gbp, m, n) > evalue)
             .last()

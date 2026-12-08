@@ -564,3 +564,37 @@ fn the_binary_stream_copies_its_own_delay_buffers_and_json_writes_none() {
         Some(SerialError::Unwritten("a member read into a delay buffer"))
     );
 }
+
+/// An INTEGER is written as its true value whatever its storage: a number that LOSAT made past
+/// the Int4 of its C++ member (an `int`, here a Dense-seg's `numseg`) is written as `WriteInt8`
+/// writes it, never cut to 32 bits (line RG-D2 item ls, Owner 2026-11-30 Q-LS-OUT=A); one that
+/// the Int4 holds as before.
+#[test]
+fn an_int4_member_past_int4_is_written_as_its_value() {
+    use super::table::member::dense_seg::NUMSEG;
+    let text = "Dense-seg ::= { numseg 1, ids { local id 1, local id 2 }, starts { 0, 0 }, \
+                lens { 5 } }";
+    for (number, digits) in [
+        (1, "numseg 1,"),
+        (i64::from(i32::MAX), "numseg 2147483647,"),
+        (1 << 31, "numseg 2147483648,"),
+        ((1 << 33) + 5, "numseg 8589934597,"),
+    ] {
+        let mut value = read(named::DENSE_SEG, text);
+        let Value::Sequence(members) = &mut value else {
+            panic!("a SEQUENCE");
+        };
+        let numseg = members
+            .iter_mut()
+            .find(|(at, _)| *at == NUMSEG.at)
+            .expect("numseg");
+        numseg.1 = Value::Int(number);
+        let mut out = Vec::new();
+        let mut enc = AsnTextEncoder::new(&mut out);
+        write_document(&mut enc, named::DENSE_SEG, &value);
+        assert_eq!(enc.error(), None);
+        drop(enc);
+        let out = String::from_utf8(out).expect("UTF-8");
+        assert!(out.contains(digits), "{number}: {out}");
+    }
+}

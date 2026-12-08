@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::db_subject::{HitDescription, ParsedSubject};
 
 use super::names::{self, Refusal};
@@ -624,10 +625,10 @@ impl XmlSubjects<'_> {
     }
 
     /// `Hit_len` of subject `s_idx`.
-    pub fn length(&self, s_idx: usize) -> i32 {
+    pub fn length(&self, s_idx: usize) -> SubjectPos {
         match self {
             XmlSubjects::Records { length, .. } | XmlSubjects::Database { length, .. } => {
-                length(s_idx) as i32
+                length(s_idx) as SubjectPos
             }
         }
     }
@@ -787,7 +788,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         q_idx: Option<usize>,
         s_idx: usize,
         program: &str,
-    ) -> Result<(&SubjectNames, i32)> {
+    ) -> Result<(&SubjectNames, SubjectPos)> {
         if let Some((q_idx, bioseq)) =
             q_idx.and_then(|q_idx| Some((q_idx, self.subjects.found(q_idx, s_idx)?)))
         {
@@ -803,7 +804,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
                     )))
                 }
             };
-            return Ok((names.names()?, bioseq.length() as i32));
+            return Ok((names.names()?, bioseq.length() as SubjectPos));
         }
         let length = self.subjects.length(s_idx);
         Ok((self.get(s_idx, program)?.names()?, length))
@@ -872,7 +873,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         q_idx: Option<usize>,
         query: Option<&crate::report::query_bioseq::DroppedQuery>,
         s_idx: usize,
-    ) -> Result<(&HitNames, i32)> {
+    ) -> Result<(&HitNames, SubjectPos)> {
         if let Some((q_idx, bioseq)) =
             q_idx.and_then(|q_idx| Some((q_idx, self.subjects.found(q_idx, s_idx)?)))
         {
@@ -880,7 +881,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
                 "LOSAT internal error: the found query's names of a held report's subject were \
                  not made",
             )?;
-            return Ok((names, bioseq.length() as i32));
+            return Ok((names, bioseq.length() as SubjectPos));
         }
         let length = self.subjects.length(s_idx);
         if self.caught(query, s_idx).is_none() {

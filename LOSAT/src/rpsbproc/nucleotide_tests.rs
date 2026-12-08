@@ -1,7 +1,7 @@
-//! The refusals of a nucleotide query's SITES and MOTIFS lines (NCBI's `TranslateAll` of fewer
-//! than 3 bases or reverse-complement letters, a site residue outside its frame's translation),
-//! and the codon and motif positions whose `int` arithmetic overflows (computed as their values,
-//! PD-LOSAT-NCBI-DEFECTS exception 12).
+//! The refusals of a nucleotide query's SITES and MOTIFS lines (NCBI's `TranslateAll` of 1 or 2
+//! bases or of fewer than 3 reverse-complement letters, a site residue outside its frame's
+//! translation), and the codon and motif positions whose `int` arithmetic overflows (computed as
+//! their values, PD-LOSAT-NCBI-DEFECTS exception 12).
 
 use super::*;
 use crate::rpsbproc::archive::{Align, Segs, StdLoc, StdPair};
@@ -61,9 +61,10 @@ fn hit(from: u32, to: u32, strand: i32) -> DomAlign {
 }
 
 // biodata_core.cpp:113-145 (cited at `frames::translate_all`): NCBI's `TranslateAll` erases
-// the first byte of a translation made from fewer than 3 bases, or from fewer than 3 letters of
-// the reverse complement (which drops what is not an IUPACna letter): an empty string, which
-// crashes NCBI (PS16c oracle `short2`, 2 bases: segmentation fault). Refused.
+// the first byte of a translation made from 1 or 2 bases, or from fewer than 3 letters of
+// the reverse complement of bases (which drops what is not an IUPACna letter): an empty string,
+// which crashes NCBI (PS16c oracle `short2`, 2 bases: segmentation fault). Refused. Without bases
+// NCBI translates nothing: six empty translations, no refusal.
 #[test]
 fn translations_of_fewer_than_3_bases_or_letters() {
     assert_eq!(
@@ -75,6 +76,7 @@ fn translations_of_fewer_than_3_bases_or_letters() {
         "a nucleotide query of 3 bases whose reverse complement has 2 IUPACna letters, fewer than 3 in either (NCBI's translation of the six frames erases from an empty string, undefined), is not supported by LOSAT's rpsbproc"
     );
     assert_eq!(value(translations(b"ATGAAA"))[0], b"MK");
+    assert!(value(translations(b"")).iter().all(Vec::is_empty));
 }
 
 // rpsbproc_main.cpp:1457 (cited at `codon`): `toupper` of `dimTranslated[rfidx][iterRP->curr]`,

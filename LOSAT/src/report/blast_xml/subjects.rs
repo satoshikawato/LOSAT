@@ -240,7 +240,8 @@ impl SubjectNames {
     }
 
     /// The names of a `-subject` record whose ids `-parse_deflines` read (`ParsedSubject::of_record`):
-    /// its id list, its generated title and the accession of its best id; those of `of_record` for a
+    /// its id list with the title's first word for an `lcl|Subject_` id among them, its generated
+    /// title and the accessions of `ParsedSubject::record_xml_ids`; those of `of_record` for a
     /// record shown as one without the option (`ParsedSubject::shown_as_record`). Like a record
     /// without the option it has one `HitDescr` of these (no definition lines).
     pub fn of_believed(
@@ -258,36 +259,34 @@ impl SubjectNames {
     /// Blast-def-line (`ParsedSubject::of_record`): a `-subject` record read with
     /// `-parse_deflines` (`of_believed`), and a query that the scope finds for a database
     /// sequence (`report::shown_bioseq::FoundBioseq`, line RG item X7-2c; a generated id
-    /// `lcl|Query_N` is a local id, written `Query_N`): its id list, its generated title and the
-    /// accession of its best id, where `GenerateDefline` throws the `catch`'s (`of_unknown` of
-    /// the Seq-align id).
+    /// `lcl|Query_N` is a local id, written `Query_N`): its id list (with the title's first word
+    /// for an `lcl|Subject_` id among them, `ParsedSubject::record_xml_ids`), its generated title
+    /// and the accession of its best id, where `GenerateDefline` throws the `catch`'s
+    /// (`of_unknown` of the Seq-align id).
     pub fn of_bioseq_record(subject: &ParsedSubject, protein: bool) -> Result<Self, Refusal> {
-        let (id, accession) = subject.record_xml_ids();
         let Ok(title) = subject.bioseq_title(protein, false) else {
             return Ok(Self::of_unknown(subject.alignment_fasta()));
         };
         if title.reads_past_end {
             return Err(Refusal::ReadsPastEnd);
         }
+        let xml_ids = subject.record_xml_ids(&title.text);
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
-        // The one XML2 `HitDescr` of a Bioseq without a Blast-def-line has the accession of its
-        // best id where that is not local (a database search's `Hit` writes the accession of its
-        // names where it has no `HitDescr`, `blast_xml2::writer`).
+        // The one XML2 `HitDescr` of a Bioseq without a Blast-def-line has the accession of the
+        // best of its listed ids where that is not local (a database search's `Hit` writes the
+        // accession of its names where it has no `HitDescr`, `blast_xml2::writer`; a `-subject`
+        // record's `HitDescr` without an accession is the one that the writer makes of its names).
         let descriptions = vec![HitDescription {
-            id: id.clone(),
-            accession: if subject.has_local_best_id() {
-                Vec::new()
-            } else {
-                accession.clone()
-            },
+            id: xml_ids.id.clone(),
+            accession: xml_ids.listed_accession.unwrap_or_default(),
             title: Some(title.text.clone()),
             taxid: 0,
             taxonomy: HitTaxonomy::Unnamed,
         }];
         Ok(SubjectNames {
-            id,
+            id: xml_ids.id,
             title: title.text,
-            accession,
+            accession: xml_ids.accession,
             taxid: 0,
             taxonomy: HitTaxonomy::Unnamed,
             descriptions,
@@ -296,6 +295,56 @@ impl SubjectNames {
             unloaded: false,
             lookup_throws: None,
             given_length: None,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:156-190,212-243
+    /// The names that XML2 and JSON write for a `Hit` whose Seq-align id (of FASTA form
+    /// `alignment_fasta`) NCBI's scope answers with the Bioseq of the query `query` (a protein
+    /// where `protein`): a Bioseq without Blast-def-lines, so one `HitDescr` of its ids
+    /// (`GetSeqIdList`, which takes the title's first word for an `lcl|Subject_` id alone, and
+    /// `GetSeqIdListString`: a local best id's content, e.g. `Query_1` of a generated id), the
+    /// accession of a best id that is not local, and its generated title (`GenerateDefline`),
+    /// without taxid. Where `GenerateDefline` throws, the `catch`'s `HitDescr` of the Seq-align
+    /// id alone. The caller writes the query's length (`GetBioseqLength`, `sequence::GetLength`
+    /// in the `catch`).
+    pub fn of_found_query(
+        query: crate::report::query_bioseq::QueryRecordRef<'_>,
+        protein: bool,
+        alignment_fasta: Vec<u8>,
+    ) -> Result<Self, Refusal> {
+        let names = match query.believed {
+            Some(ids) => Self::of_believed(ids, query.title, protein)?,
+            None => match names::xml_query_title(query.title, protein)? {
+                Some(title) => SubjectNames {
+                    id: query.local_id.as_bytes().to_vec(),
+                    title,
+                    descriptions: Vec::new(),
+                    defline_thrown: false,
+                    ..Self::of_unknown(Vec::new())
+                },
+                None => return Ok(Self::of_unknown(alignment_fasta)),
+            },
+        };
+        if names.defline_thrown {
+            return Ok(Self::of_unknown(alignment_fasta));
+        }
+        if !names.descriptions.is_empty() {
+            return Ok(names);
+        }
+        // A local best id: no accession (blastxml2_format.cpp:395-401).
+        Ok(SubjectNames {
+            descriptions: vec![HitDescription {
+                id: names.id.clone(),
+                accession: Vec::new(),
+                title: Some(names.title.clone()),
+                taxid: 0,
+                taxonomy: HitTaxonomy::Unnamed,
+            }],
+            defline_thrown: false,
+            accession: Vec::new(),
+            ..names
         })
     }
 
@@ -401,12 +450,45 @@ impl SubjectNames {
 /// which each document's writer writes or raises, `XmlHit::lookup_throws`); or nothing for a
 /// subject that no report loads (its names are not made, so that nothing NCBI never reads is
 /// refused). The names are boxed: a `Hit` that no report loads holds nothing.
+#[derive(Clone)]
 pub enum HitNames {
     Names(Box<SubjectNames>),
     Unread,
 }
 
 impl HitNames {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+    /// The names that a held XML2 or JSON report keeps until NCBI makes it
+    /// (`held_report::HeldSearchHit`): what its writer reads (`blast_xml2::writer`), which writes
+    /// the `HitDescr` list of a subject with parsed Seq-ids (`SubjectNames::descriptions`) in
+    /// place of outfmt 5's `id`, `title` (the joined title of every definition line) and
+    /// `accession`: those are kept only for a subject without the list.
+    pub fn xml2_kept(&self) -> Self {
+        let HitNames::Names(names) = self else {
+            return HitNames::Unread;
+        };
+        let outfmt5 = |field: &Vec<u8>| {
+            if names.descriptions.is_empty() {
+                field.clone()
+            } else {
+                Vec::new()
+            }
+        };
+        HitNames::Names(Box::new(SubjectNames {
+            id: outfmt5(&names.id),
+            title: outfmt5(&names.title),
+            accession: outfmt5(&names.accession),
+            taxid: names.taxid,
+            taxonomy: names.taxonomy.clone(),
+            descriptions: names.descriptions.clone(),
+            volume_taxids: names.volume_taxids.clone(),
+            defline_thrown: names.defline_thrown,
+            unloaded: names.unloaded,
+            lookup_throws: names.lookup_throws.clone(),
+            given_length: names.given_length,
+        }))
+    }
+
     /// The names of the subject `key` of `loads` as its `Hit` shows them: those of NCBI's `catch`
     /// for a `Hit` that throws (`HitLoad::Throws`, `SubjectNames::of_thrown` of `parsed`, the
     /// subject with parsed Seq-ids, which every subject whose lookup throws is), nothing for a
@@ -436,7 +518,10 @@ impl HitNames {
 
     /// The names that the `Hit` shows. The `Hit` of a subject that no report loads is LOSAT's
     /// internal error: the hit loop ends at the `Hit` that throws before it (outfmt 13 to 16,
-    /// whose writers raise its exception), as `HitLoads` does.
+    /// whose writers raise its exception), as `HitLoads` does, and a held report's `Hit` whose
+    /// Seq-align id the scope where the report is made finds as a query writes that query's
+    /// record without reading these (`held_report::MadeRecord`, also in a report that fails; the
+    /// find of the scope of the call's query, `SubjectNameCache::held`).
     pub fn names(&self) -> Result<&SubjectNames> {
         match self {
             HitNames::Names(names) => Ok(names),
@@ -616,11 +701,11 @@ pub struct SubjectNameCache<'s, 'a> {
     subjects: &'s XmlSubjects<'a>,
     names: Vec<Option<HitNames>>,
     /// The names of the found queries' `Hit`s by (call's query, subject), made at their first
-    /// use (`hit`).
-    found: std::collections::HashMap<(usize, usize), SubjectNames>,
-    /// The catch's names of the subjects that a dropped query's report ties to it, by subject,
-    /// made at their first use (`dropped_hit`).
-    caught: std::collections::HashMap<usize, SubjectNames>,
+    /// use (`hit`; before the first byte for a held report's `Hit`s, which `held` reads).
+    found: std::collections::HashMap<(usize, usize), HitNames>,
+    /// The catch's names of the subjects that a dropped query's held report ties to it, by
+    /// subject, made before the first byte (`make_dropped`).
+    caught: std::collections::HashMap<usize, HitNames>,
 }
 
 /// The names that a `SubjectNameCache` made (`SubjectNameCache::into_made`), for the cache of a
@@ -677,55 +762,102 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
             let XmlSubjects::Database { found, .. } = self.subjects else {
                 unreachable!("only a database search finds a query for a subject")
             };
-            let names = match self.found.entry((q_idx, s_idx)) {
+            let names: &HitNames = match self.found.entry((q_idx, s_idx)) {
                 std::collections::hash_map::Entry::Occupied(names) => names.into_mut(),
-                std::collections::hash_map::Entry::Vacant(slot) => slot.insert(
-                    SubjectNames::of_bioseq_record(&bioseq.record, found.protein)
-                        .map_err(|refusal| refusal.error(program, "a query title"))?,
-                ),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(HitNames::Names(Box::new(
+                        SubjectNames::of_bioseq_record(&bioseq.record, found.protein)
+                            .map_err(|refusal| refusal.error(program, "a query title"))?,
+                    )))
+                }
             };
-            return Ok((names, bioseq.length() as i32));
+            return Ok((names.names()?, bioseq.length() as i32));
         }
         let length = self.subjects.length(s_idx);
         Ok((self.get(s_idx, program)?.names()?, length))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
-    /// [`hit`](Self::hit) of subject `s_idx` in a report that NCBI's formatter makes after it
-    /// dropped the queries from its scope, as `dropped` shows it
-    /// (`report::query_bioseq::DroppedReport::hit` of the subject's definition lines): the
-    /// database's names (`hit` of no query), or the catch's names of its Seq-align id
-    /// (`of_unknown`) with `XmlSubjects::length` where the scope's handle of the query's id ties
-    /// the sequence to the query (line RG item X7-2c); LOSAT's refusal of what the report cannot
-    /// show (`DroppedHit::refuse`).
-    pub(crate) fn dropped_hit(
-        &mut self,
-        dropped: &crate::report::query_bioseq::DroppedReport<'_>,
+    /// The subject `s_idx` where the held report of the dropped query `query` (its record,
+    /// `DroppedQueries::of`) shows it by the catch's names (`DroppedReport::hit` of no domain
+    /// database: `DroppedHit::Caught`, line RG item X7-2c; the call's prefetch refused the
+    /// sequences that the report cannot show, `ListedTitles::refuse_dropped_hits`).
+    fn caught(
+        &self,
+        query: Option<&crate::report::query_bioseq::DroppedQuery>,
         s_idx: usize,
-        program: &str,
-    ) -> Result<(&SubjectNames, i32)> {
-        use crate::report::query_bioseq::DroppedHit;
-        let subjects = self.subjects;
-        if let XmlSubjects::Database {
-            parsed,
-            ordinals,
-            oids,
-            ..
-        } = subjects
-        {
-            if let Some(subject) = parsed.get(s_idx).and_then(Option::as_deref) {
-                let hit = dropped.hit(subject);
-                hit.refuse(subject, || oids.oid(ordinals[s_idx]), program)?;
-                if hit == DroppedHit::Caught {
-                    let names = self
-                        .caught
-                        .entry(s_idx)
-                        .or_insert_with(|| SubjectNames::of_unknown(subject.alignment_fasta()));
-                    return Ok((names, subjects.length(s_idx)));
-                }
-            }
+    ) -> Option<&'a ParsedSubject> {
+        let XmlSubjects::Database { parsed, .. } = self.subjects else {
+            return None;
+        };
+        let parsed: &'a [Option<Arc<ParsedSubject>>] = parsed;
+        let subject = parsed.get(s_idx).and_then(Option::as_deref)?;
+        let report = crate::report::query_bioseq::DroppedReport {
+            query: Some(query?),
+            domain: None,
+        };
+        (report.hit(subject) == crate::report::query_bioseq::DroppedHit::Caught).then_some(subject)
+    }
+
+    /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of
+    /// the dropped query `query` where it shows the catch's names (`caught`: its Seq-align id
+    /// alone, `SubjectNames::of_unknown`), which `held` reads where the report is made.
+    pub(crate) fn make_dropped(
+        &mut self,
+        query: Option<&crate::report::query_bioseq::DroppedQuery>,
+        s_idx: usize,
+    ) {
+        if let Some(subject) = self.caught(query, s_idx) {
+            self.caught.entry(s_idx).or_insert_with(|| {
+                HitNames::Names(Box::new(SubjectNames::of_unknown(
+                    subject.alignment_fasta(),
+                )))
+            });
         }
-        self.hit(None, s_idx, program)
+    }
+
+    /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of
+    /// the call's query `q_idx` where the scope of that query finds a query for it (`hit`'s, which
+    /// `held` reads where the report is made); a query title NCBI crashes on is refused here.
+    pub(crate) fn make_found(&mut self, q_idx: usize, s_idx: usize, program: &str) -> Result<()> {
+        if self.subjects.found(q_idx, s_idx).is_some() {
+            self.hit(Some(q_idx), s_idx, program)?;
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    /// The names and `Hit_len` of subject `s_idx`'s `Hit` in a held report of the call's query
+    /// `q_idx` (`None` where the document drops the queries, as `hit`'s) whose query's record is
+    /// `query` (`None`: a query that the report does not drop), as `hit` gives them where the
+    /// report is not held: the found query's record and length where the scope of the call's
+    /// query finds one (`XmlSubjects::found`, the find that the `Hit`'s rows read; made before the
+    /// first byte, `make_found`), the catch's names where the report ties the subject to the
+    /// dropped query (`make_dropped`), else those that `get` made (`made`), with
+    /// `XmlSubjects::length`.
+    pub(crate) fn held(
+        &self,
+        q_idx: Option<usize>,
+        query: Option<&crate::report::query_bioseq::DroppedQuery>,
+        s_idx: usize,
+    ) -> Result<(&HitNames, i32)> {
+        if let Some((q_idx, bioseq)) =
+            q_idx.and_then(|q_idx| Some((q_idx, self.subjects.found(q_idx, s_idx)?)))
+        {
+            let names = self.found.get(&(q_idx, s_idx)).context(
+                "LOSAT internal error: the found query's names of a held report's subject were \
+                 not made",
+            )?;
+            return Ok((names, bioseq.length() as i32));
+        }
+        let length = self.subjects.length(s_idx);
+        if self.caught(query, s_idx).is_none() {
+            return Ok((self.made(s_idx)?, length));
+        }
+        let names = self.caught.get(&s_idx).context(
+            "LOSAT internal error: the catch's names of a held report's subject were not made",
+        )?;
+        Ok((names, length))
     }
 
     /// The names made so far, for the cache of the run's next report call (`resume`).
@@ -747,6 +879,15 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
                 .context("HSP of an unknown subject")? = Some(made);
         }
         Ok(self.names[s_idx].as_ref().expect("made above"))
+    }
+
+    /// The names of subject `s_idx` that `get` made (a report held until a later point reads the
+    /// names that its call made before the first byte).
+    pub fn made(&self, s_idx: usize) -> Result<&HitNames> {
+        self.names
+            .get(s_idx)
+            .and_then(Option::as_ref)
+            .context("LOSAT internal error: the names of a held report's subject were not made")
     }
 }
 

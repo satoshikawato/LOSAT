@@ -83,9 +83,20 @@ fn set_of(names: &[&'static str]) -> BTreeSet<&'static str> {
     names.iter().copied().collect()
 }
 
+// The points of probe P-D60m1 (the archives of a PSSM and of a Seq-loc-list, `read_archive_<A>` and
+// `after_archive_<A>_outfmt<n>`) are checked where blast_formatter notes them
+// (`blast_formatter::archive`'s tests).
 #[test]
 fn the_fixture_holds_the_points_these_tests_check() {
-    let points: Vec<(&str, &str)> = measured().into_keys().collect();
+    let points: Vec<(&str, &str)> = measured()
+        .into_keys()
+        .filter(|(_, point)| {
+            !point.starts_with("read_archive_")
+                && !point
+                    .strip_prefix("after_archive_")
+                    .is_some_and(|rest| rest.contains("_outfmt"))
+        })
+        .collect();
     assert_eq!(
         points,
         [
@@ -241,4 +252,59 @@ fn reading_an_archive_builds_the_classes_of_the_walk_that_the_measure_left_out()
         .filter(|class| !built.contains(class))
         .collect();
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:355-372
+// A `CTypeConstIterator` builds the types of a class's members in order up to the first that is or
+// may contain the type it looks for, and no member after it (`ClassSet::search`): the pairwise
+// report's search of a Dense-seg in a Seq-align stops at `segs.denseg`, before `std` (Std-seg and
+// its Seq-locs); the query-anchored reports' search of a Seq-align stops at `segs.disc`, before
+// `spliced` and `sparse`; neither enters a Seq-feat. The classes that formatting added at -outfmt 0
+// and 1 after the PSSM's archive of probe P-D60m1 are those (`after_archive_P1_outfmt<n>`).
+#[test]
+fn the_search_of_a_type_builds_the_members_up_to_the_first_that_may_hold_it() {
+    let sets = measured();
+    let pairwise = names(&ClassSet::PAIRWISE);
+    let anchored = names(&ClassSet::QUERY_ANCHORED);
+    assert!(pairwise.is_subset(&anchored));
+    for class in [
+        "Seq-align",
+        "Score",
+        "Dense-diag",
+        "Seq-id",
+        "Textseq-id",
+        "Date",
+        "Dense-seg",
+    ] {
+        assert!(pairwise.contains(class), "{class}");
+    }
+    for class in ["Std-seg", "Seq-loc", "Packed-seg", "Seq-align-set"] {
+        assert!(
+            !pairwise.contains(class) && anchored.contains(class),
+            "{class}"
+        );
+    }
+    for class in ["Spliced-seg", "Sparse-seg", "Seq-feat", "User-object"] {
+        assert!(!anchored.contains(class), "{class}");
+    }
+    let added = |point: &str| {
+        sets[&("blast_formatter", point)]
+            .difference(&names(&ClassSet::OPTIONS.union(ClassSet::DEFLINES)))
+            .copied()
+            .collect::<BTreeSet<_>>()
+    };
+    let f0 = added("after_archive_P1_outfmt0");
+    let f1 = added("after_archive_P1_outfmt1");
+    assert!(f0.is_subset(&pairwise) && f1.is_subset(&anchored));
+    // What the query-anchored search adds is what -outfmt 1 added, but the classes that the
+    // reading of the archive had built (Seq-align-set, Int-fuzz).
+    let read = &sets[&("blast_formatter", "read_archive_P1")];
+    assert_eq!(
+        anchored
+            .difference(&pairwise)
+            .filter(|class| !read.contains(*class))
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        f1.difference(&f0).copied().collect::<BTreeSet<_>>()
+    );
 }

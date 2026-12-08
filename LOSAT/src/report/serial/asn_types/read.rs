@@ -357,7 +357,11 @@ pub(super) fn read_ber_value(bytes: &[u8], ty: u16) -> Read<Value> {
 /// reader kept of it in `encoding` (`Value::Delayed`), as NCBI's `CDelayBuffer::Update` reads
 /// them before a stream of another format writes the member (`write`): a new stream of that
 /// format over the bytes (its line or byte count starts at them), under a class frame of `class`
-/// and a member frame of `member` (`UpdateDelayedBuffer`), with what it posts.
+/// and a member frame of `member` (`UpdateDelayedBuffer`), with what it posts. It reads without
+/// the program's registry of classes ([`NoClasses`]): a value of another type in the bytes
+/// (`:Name`), which the first read skipped where the registry found its class, is refused here,
+/// where NCBI reads it with its registry and fails with `incompatible member type` (line WQA-AR
+/// item D60, review r1a L2: both end the run; LOSAT's text is its refusal).
 pub(super) fn read_delayed(
     encoding: Encoding,
     bytes: &[u8],

@@ -1473,3 +1473,117 @@ fn the_xml_builds_its_hit_classes_only_after_an_archive_with_hits() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:199-220
+// Line WQA-AR item D60, fix round 1 (decision 185 of the line): what blast_formatter builds once it
+// has formatted an archive whose queries are a PSSM or a Seq-loc-list (no walk of a Seq-entry),
+// measured with NCBI 2.17.0 (probe P-D60m1: points `after_archive_<A>_outfmt<n>` of
+// `tests/fixtures/asn1/built_sets.tsv`, with what the reading of the archive built before,
+// `read_archive_<A>`): every measured class is in `formatted_classes`, and every class of it that
+// the measure left out is one the reading built. The archives searched a database with the
+// prefetch's variable unset, so the definition lines of the hits are built wherever a format
+// reads a subject (`Run::read_subjects`): all but the Seq-annots and the archive.
+#[test]
+fn the_classes_built_after_pssm_and_seq_loc_list_archives_are_those_measured() {
+    use crate::report::serial::asn_types::{table::TYPES, type_info};
+    use std::collections::{BTreeMap, BTreeSet};
+    let fixture = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/asn1/built_sets.tsv"
+    ))
+    .unwrap();
+    let mut sets: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for line in fixture.lines().skip(1) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if let ["blast_formatter", point, class] = fields[..] {
+            sets.entry(point).or_default().insert(class);
+        }
+    }
+    let names = |set: ClassSet| -> BTreeSet<&'static str> {
+        (0..TYPES.len() as u16)
+            .filter(|&ty| set.contains(ty))
+            .map(|ty| type_info(ty).name())
+            .filter(|name| !name.is_empty())
+            .collect()
+    };
+    for (archive, queries, has_alignments) in [
+        ("P1", QueryKind::Pssm, true),
+        ("P2", QueryKind::Pssm, false),
+        ("L", QueryKind::SeqLocList, true),
+        ("Ln", QueryKind::SeqLocList, true),
+        ("L0", QueryKind::SeqLocList, false),
+    ] {
+        let read = &sets[format!("read_archive_{archive}").as_str()];
+        let prefix = format!("after_archive_{archive}_outfmt");
+        let mut cells = 0;
+        for (point, measured) in &sets {
+            let Some(outfmt) = point.strip_prefix(prefix.as_str()) else {
+                continue;
+            };
+            let outfmt: i32 = outfmt.parse().unwrap();
+            let db_hits = has_alignments && !matches!(outfmt, 8 | 9 | 11 | 12);
+            let built = names(formatted_classes(queries, outfmt, has_alignments, db_hits));
+            let missing: Vec<_> = measured.difference(&built).collect();
+            let unread: Vec<_> = built
+                .difference(measured)
+                .filter(|class| !read.contains(*class))
+                .collect();
+            assert!(
+                missing.is_empty() && unread.is_empty(),
+                "{point}: not built {missing:?}, built but not measured {unread:?}"
+            );
+            cells += 1;
+        }
+        assert!(cells >= 3, "{archive}: {cells} cells");
+    }
+}
+
+// The walk of a Seq-entry is built only for queries of a Bioseq-set: after an archive of a PSSM
+// or of a Seq-loc-list, `:Seq-feat`, `:Delta-ext`, `:Seq-annot` and `:Seq-entry` of the next
+// archive are not found at `-outfmt` 0 and 6 (NCBI 2.17.0: cells bfP1/bfL `Seq-feat` f0 and f6
+// of probe P-D60m1), where they are after a Bioseq-set's.
+#[test]
+fn only_the_queries_of_a_bioseq_set_build_the_walk_of_a_seq_entry() {
+    for outfmt in [0, 6] {
+        for (queries, walked) in [
+            (QueryKind::BioseqSet, true),
+            (QueryKind::Pssm, false),
+            (QueryKind::SeqLocList, false),
+        ] {
+            let built = formatted_classes(queries, outfmt, true, true);
+            for class in [
+                named::SEQ_FEAT,
+                named::DELTA_EXT,
+                named::SEQ_ANNOT,
+                named::SEQ_ENTRY,
+            ] {
+                assert_eq!(
+                    built.contains(class),
+                    walked,
+                    "{queries:?} -outfmt {outfmt} class {class}"
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:201-209
+// The queries of a Seq-loc-list are fetched from the database, which builds their data and their
+// definition lines' classes whatever the hits, but in the Seq-annots 8, 9 and 12 (NCBI 2.17.0:
+// cells L `Blast-def-line` f11 and L0 f0, f11 of probe P-D60m1), and no subject is needed.
+#[test]
+fn the_queries_of_a_seq_loc_list_build_their_definition_lines_but_in_the_seq_annots() {
+    for outfmt in 0..=18 {
+        for has_alignments in [false, true] {
+            let built = formatted_classes(QueryKind::SeqLocList, outfmt, has_alignments, false);
+            assert!(built.contains(named::SEQ_DATA), "-outfmt {outfmt}");
+            assert_eq!(
+                built.contains(named::BLAST_DEF_LINE),
+                !matches!(outfmt, 8 | 9 | 12),
+                "-outfmt {outfmt}, alignments {has_alignments}"
+            );
+        }
+    }
+    let pssm = formatted_classes(QueryKind::Pssm, 11, false, false);
+    assert!(!pssm.contains(named::BLAST_DEF_LINE) && pssm.contains(named::BIOSEQ_SET));
+}

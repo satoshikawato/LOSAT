@@ -178,7 +178,7 @@ pub(super) fn refuse_anchored_reports(
             let rows = rows_of_query(q_idx)?;
             let aborts = crate::report::pairwise::section_aborts(
                 view,
-                sort,
+                (sort, false),
                 report.num_alignments,
                 q_idx,
                 (&rows, &[]),

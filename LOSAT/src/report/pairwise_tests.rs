@@ -2420,7 +2420,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
     type Parsed = [Option<Arc<crate::report::db_subject::ParsedSubject>>];
     let group = |parsed: &Parsed| {
         blastp_report_group(
-            view.report_sort(sort),
+            (view.report_sort(sort), false),
             0,
             (&rows, &[]),
             &titles,
@@ -2471,7 +2471,7 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
         hsps: None,
     };
     let order = |seq: &[(u32, [f64; 2])]| {
-        blastp_report_group(sort, 0, (&rows, seq), &titles, |_, _| false)
+        blastp_report_group((sort, false), 0, (&rows, seq), &titles, |_, _| false)
             .expect("hits")
             .aligned(3)
             .to_vec()

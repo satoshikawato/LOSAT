@@ -1,0 +1,82 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 150 total letters
+
+
+
+Query= probe record
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+r60 probe record                                                      126     3e-35  1
+
+
+
+For reading frame +1 of query sequence:
+
+r60  1    SQDVN*RNQLCRDQVPRFCNPFPRSVFLNTSQDLN*MNQLCRDEVPMFCK  150
+r60  1                                  ...V.*R......Q..R..   57
+r60  91   ...L.*M......E..M..                                 147
+
+For reading frame +2 of query sequence:
+
+r60  2    LKT*TKGINYAVIRFRGFVILSQEAFS*ILLKT*TK*INSAVMRFRCFV  148
+r60  2                                  ...*..G..Y..I...G..  58
+r60  92   ...*..*..S..M...C..                                148
+
+For reading frame +3 of query sequence:
+
+r60  3    SRRKLKESTMP*SGSEVL*SFPKKRFLEYFSRLKLNESTLP**GSDVL*  149
+r60  3                                  ..R..K...M.*S..E..*  59
+r60  93   ..L..N...L.**..D..*                                149
+
+For reading frame -1 of query sequence:
+
+r60  150  FTKHRNLITAELIHLV*VLRSIQENASWERITKPRNLITA*LIPLVYVLR  1
+r60  147                                 ..H......E..H..*...  91
+r60  57    ..P......*..P..Y...                                1
+
+For reading frame -2 of query sequence:
+
+r60  149  LQNIGTSSRQS*FI*FKS*EVFKKTLLGKGLQNLGT*SRHS*FL*FTS*  3
+r60  149                                ...I..S..Q.*.I*.K.*  93
+r60  59   ...L..*..H.*.L*.T.*                                3
+
+For reading frame -3 of query sequence:
+
+r60  148  YKTSEPHHGRVDSFSLSLEKYSRKRFLGKDYKTSEPDHGIVDSFSLRLE  2
+r60  148                                ......H..R......S..  92
+r60  58   ......D..I......R..                                2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 1600
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 150
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

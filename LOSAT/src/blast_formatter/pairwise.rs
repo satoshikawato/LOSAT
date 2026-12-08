@@ -58,7 +58,7 @@ use crate::report::pairwise::{
     write_blastp_epilog, write_blastp_pairwise_prolog, write_blastp_pairwise_window,
     write_blastx_epilog, write_blastx_pairwise_report, write_blastx_prolog,
     write_tblastn_pairwise_prolog, write_tblastn_pairwise_report, write_tblastx_pairwise_prolog,
-    write_tblastx_pairwise_report, Ancillary, BlastnIntro, BlastnPairwiseQuery,
+    write_tblastx_pairwise_report, Ancillary, ArchiveSection, BlastnIntro, BlastnPairwiseQuery,
     BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport, BlastxPairwiseOptions,
     PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView,
     TblastxPairwiseQuery, TblastxPairwiseReport,
@@ -3113,6 +3113,17 @@ fn validate_object_hits<'r>(
                 None,
                 (&mut q_hits, &mut q_seq),
             )?;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
+            // The writer of the query's sections: TBLASTX's for a TBLASTX archive (its program's
+            // writer, `object_rows`), whose query row is the block query's record (`Length=`).
+            let section = match translated {
+                Some(Translated::Tblastx) => ArchiveSection::Tblastx {
+                    query_length: usize::try_from(lookups.entry(queries, pq.block).length)
+                        .unwrap_or(0),
+                },
+                _ if nucleotide => ArchiveSection::Blastn,
+                _ => ArchiveSection::Blastp { rows_nucleotide },
+            };
             refuse_anchored_aborts(
                 view,
                 report_sort,
@@ -3122,7 +3133,7 @@ fn validate_object_hits<'r>(
                 (&q_hits, &q_seq),
                 &q_subject_titles,
                 &q_run_parsed,
-                (nucleotide, rows_nucleotide),
+                section,
                 &other_rows,
                 check_frees,
                 has_self_hit,
@@ -3135,7 +3146,7 @@ fn validate_object_hits<'r>(
                 (&q_hits, &q_seq),
                 &q_subject_titles,
                 &q_run_parsed,
-                (nucleotide, rows_nucleotide),
+                section,
                 |s_idx| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false),
                 |hsp| pq.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query),
                 &other_rows,
@@ -4190,8 +4201,9 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// `pairwise::blastp_section_frees`) with the writer's HSPs (`pairwise::archive_section_aborts`):
 /// a section with a self-hit, whose merge leaves out the subject's rows, and an ungapped protein
 /// section whose HSP of length 0 the merge frees and reads. `parsed` holds the runs' subjects
-/// with parsed Seq-ids, whose hits join as the report's; the HSPs are the writer's (with the
-/// `seq_` scores that `-sorthits 3` compares, `build_query_hits`), its query rows
+/// with parsed Seq-ids, whose hits join as the report's; the HSPs are the writer's (`section`, a
+/// TBLASTX archive's TBLASTX's, grouped by the query's frame; with the `seq_` scores that
+/// `-sorthits 3` compares, `build_query_hits`), its query rows
 /// of the other molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's
 /// self-hit section at width 1 hid NCBI's abort), so a merge that fails on such a row gets the
 /// writer's refusal (`query_anchored::ncbi_aborts`).
@@ -4205,7 +4217,7 @@ fn refuse_anchored_aborts(
     hits: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<ParsedSubject>>],
-    (nucleotide, rows_nucleotide): (bool, bool),
+    section: ArchiveSection,
     other_rows: &[(SeqKey, bool)],
     check_frees: bool,
     has_self_hit: bool,
@@ -4222,7 +4234,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             parsed,
-            (nucleotide, rows_nucleotide),
+            section,
             is_query,
             query_of,
             other_rows,

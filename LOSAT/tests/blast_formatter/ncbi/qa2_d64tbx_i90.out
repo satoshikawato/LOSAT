@@ -1,0 +1,82 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 210 total letters
+
+
+
+Query= probe record
+
+Length=210
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+i90 probe record                                                      169     8e-48  1
+
+
+
+For reading frame +1 of query sequence:
+
+i90  1    ECPLWRVIDMDL*PQCAPLLCGTQRRHTI*RRNILSPSYRVDGRSSLSTAKQGSTLSSEI  180
+
+i90  181  NIYIPPDRTL  210
+
+For reading frame +2 of query sequence:
+
+i90  2    SVLSGGL*IWISDLSVHPCCAVLRDDIPSNAEISYLLVIG*MVGRLSVPQSRGPH*AQRS  181
+
+i90  182  ISISLQTGH  208
+
+For reading frame +3 of query sequence:
+
+i90  3    VSSLEGYRYGSLTSVCTPAVRYSETTYHLTPKYLIS*L*GRW*VVSQYRKAGVHTELRDQ  182
+
+i90  183  YLYPSRQDT  209
+
+For reading frame -1 of query sequence:
+
+i90  210  ECPVWRDIDIDL*AQCGPLLCGTErrptiypitrr*DISALDGMSSLSTAQQGCTLRSEI  31
+
+i90  30   HIYNPPERTL  1
+
+For reading frame -2 of query sequence:
+
+i90  209  SVLSGGI*ILISELSVDPCFAVLRDDLPSTL*LGDKIFRR*MVCRL*VPHSRGAH*GQRS  30
+
+i90  29   ISITLQRGH  3
+
+For reading frame -3 of query sequence:
+
+i90  208  VSCLEGYRY*SLSSVWTPALRY*ETTYHLPYN*EIRYFGVRWYVVSEYRTAGVHTEVRDP  29
+
+i90  28   YL*PSREDT  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 3364
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 210
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

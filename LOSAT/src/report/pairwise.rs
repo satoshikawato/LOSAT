@@ -4227,9 +4227,36 @@ fn tblastn_row_segments(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
+/// `section_hsps` of a TBLASTX section, of a query whose record has `query_length` nucleotides:
+/// Dense-segs of two translated nucleotide rows in their frames of their records
+/// (`tblastx_row_segments`), grouped by the query's frame and added with `fForceTranslation`
+/// (`Hsps::of_translated_nucleotides`). The one producer of the section for the writer
+/// (`TblastxSections::alignments`) and for blast_formatter's checks of a TBLASTX archive before
+/// the object's first byte (`archive_section_hsps`).
+fn tblastx_section_hsps(
+    num_alignments: usize,
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    parsed: (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        Option<&crate::report::db_subject::HitLoads>,
+    ),
+    is_query: impl Fn(u32) -> bool,
+    query_length: usize,
+) -> super::query_anchored::Hsps {
+    section_hsps(
+        super::query_anchored::Hsps::of_translated_nucleotides(),
+        num_alignments,
+        group,
+        parsed,
+        is_query,
+        |hit, segments| tblastx_row_segments(hit, query_length, segments),
+    )
+}
+
 /// The Dense-seg segments of a TBLASTX HSP of a query whose record has `query_length`
 /// nucleotides, for its rows in outfmt 0 (`write_tblastx_alignment`) and 1 to 4
-/// (`TblastxSections::alignments`): `seqalign::translated_row_segments` of two nucleotide rows of
+/// (`tblastx_section_hsps`): `seqalign::translated_row_segments` of two nucleotide rows of
 /// width 3 in the hit's frames of their records.
 fn tblastx_row_segments(
     hit: &PairwiseHit,
@@ -4340,7 +4367,7 @@ pub(crate) fn blastp_section_aborts(
 ) -> io::Result<bool> {
     section_aborts(
         view,
-        sort,
+        (sort, false),
         num_alignments,
         q_idx,
         (rows, &[]),
@@ -4379,7 +4406,7 @@ pub(crate) fn blastp_section_frees(
         return Ok(false);
     }
     let Some(group) = blastp_report_group(
-        view.report_sort(sort),
+        (view.report_sort(sort), false),
         q_idx,
         rows,
         subject_titles,
@@ -4414,7 +4441,8 @@ fn section_joins(
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx`
 /// (`query_anchored::ncbi_aborts`), `rows` the rows of its hits in the final
 /// order: the section of the report (`QuerySections::alignments`), whose group is sorted by
-/// `sort` (`PairwiseView::report_sort`), whose aligned subjects are the first `num_alignments`
+/// `sort` (`PairwiseView::report_sort`; with TBLASTX's lengths where `tblastx`, as
+/// `QuerySections::sort` gives them), whose aligned subjects are the first `num_alignments`
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
 /// `-parse_deflines`: a `-subject` record, or a database sequence for which the scope of the query
@@ -4425,7 +4453,7 @@ fn section_joins(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_aborts(
     view: PairwiseView,
-    sort: super::hit_sort::ReportSort,
+    (sort, tblastx): (super::hit_sort::ReportSort, bool),
     num_alignments: usize,
     q_idx: usize,
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
@@ -4438,7 +4466,7 @@ pub(crate) fn section_aborts(
         return Ok(false);
     }
     let Some(group) = blastp_report_group(
-        view.report_sort(sort),
+        (view.report_sort(sort), tblastx),
         q_idx,
         rows,
         subject_titles,
@@ -4462,9 +4490,8 @@ pub(crate) fn section_aborts(
 /// checkable result (`query_anchored::refuse_other_row_merge`). The section is the report's, as
 /// for `section_aborts`: `rows` the rows of its hits in the final order, sorted by `sort`, the
 /// first `num_alignments` subjects aligned, joined by `parsed`; its HSPs are those of the
-/// writer's sections (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
-/// `rows_nucleotide`), the subjects that are the query's own record `is_query` and each HSP's
-/// query row `query_of`. Asked before the object's first byte.
+/// writer's sections (`archive_section_hsps` of `section`), the subjects that are the query's own
+/// record `is_query` and each HSP's query row `query_of`. Asked before the object's first byte.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_other_row_section(
     view: PairwiseView,
@@ -4474,7 +4501,7 @@ pub(crate) fn refuse_other_row_section(
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (nucleotide, rows_nucleotide): (bool, bool),
+    section: ArchiveSection,
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     other_rows: &[(super::query_anchored::SeqKey, bool)],
@@ -4483,7 +4510,7 @@ pub(crate) fn refuse_other_row_section(
         return Ok(());
     }
     let Some(group) = blastp_report_group(
-        view.report_sort(sort),
+        (view.report_sort(sort), section.tblastx()),
         q_idx,
         rows,
         subject_titles,
@@ -4495,16 +4522,17 @@ pub(crate) fn refuse_other_row_section(
         num_alignments,
         &group,
         parsed,
-        (nucleotide, rows_nucleotide),
+        section,
         (is_query, query_of),
         other_rows,
     ))
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// blast_formatter archive (`section_aborts`), whose HSPs are the writer's
-/// (`archive_section_hsps`: its query rows of the other molecule `other_rows` too, which the
-/// merge reads at their own width). The arguments are those of `refuse_other_row_section`.
+/// blast_formatter archive (`section_aborts`), whose group is sorted and whose HSPs are made as
+/// the writer's (`archive_section_hsps` of `section`: its query rows of the other molecule
+/// `other_rows` too, which the merge reads at their own width). The arguments are those of
+/// `refuse_other_row_section`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn archive_section_aborts(
     view: PairwiseView,
@@ -4514,14 +4542,14 @@ pub(crate) fn archive_section_aborts(
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (nucleotide, rows_nucleotide): (bool, bool),
+    section: ArchiveSection,
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     other_rows: &[(super::query_anchored::SeqKey, bool)],
 ) -> io::Result<bool> {
     section_aborts(
         view,
-        sort,
+        (sort, section.tblastx()),
         num_alignments,
         q_idx,
         rows,
@@ -4533,7 +4561,7 @@ pub(crate) fn archive_section_aborts(
                 num_alignments,
                 group,
                 parsed,
-                (nucleotide, rows_nucleotide),
+                section,
                 (&is_query, &query_of),
                 other_rows,
             )
@@ -4541,34 +4569,65 @@ pub(crate) fn archive_section_aborts(
     )
 }
 
+/// The writer of the query-anchored sections of a blast_formatter archive's query
+/// (`archive_section_hsps`), which the checks before the object's first byte model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArchiveSection {
+    /// BLASTN's (`blastn_section_hsps`).
+    Blastn,
+    /// BLASTP's (`blastp_section_hsps`), whose rows are those of an untranslated nucleotide query
+    /// where `rows_nucleotide` (`PairwiseConfig::nucleotide_rows`).
+    Blastp { rows_nucleotide: bool },
+    /// TBLASTX's (`tblastx_section_hsps`), of a query whose record has `query_length`
+    /// nucleotides.
+    Tblastx { query_length: usize },
+}
+
+impl ArchiveSection {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1525-1528
+    /// Whether the report is TBLASTX's, whose sorts read its alignment lengths in nucleotides
+    /// (`PairwiseConfig::tblastx`, `QuerySections::sort`).
+    pub(crate) fn tblastx(self) -> bool {
+        matches!(self, Self::Tblastx { .. })
+    }
+}
+
 /// The HSPs of the query-anchored section `group` of a blast_formatter archive as its writer
-/// makes them (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
-/// `rows_nucleotide`), with the query rows `other_rows` of the other molecule than the subjects'
-/// marked (`Hsps::set_other_query_rows`, as `write_anchored_section` marks them): one producer
-/// for the checks before the object's first byte (`archive_section_aborts`,
-/// `refuse_other_row_section`).
+/// makes them (`section`: `blastn_section_hsps`, `blastp_section_hsps` or
+/// `tblastx_section_hsps`, whose query rows are all the query's, as TBLASTX's writer makes
+/// them), with the query rows `other_rows` of the other molecule than the subjects' marked
+/// (`Hsps::set_other_query_rows`, as `write_anchored_section` marks them): one producer for the
+/// checks before the object's first byte (`archive_section_aborts`, `refuse_other_row_section`).
 fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (nucleotide, rows_nucleotide): (bool, bool),
+    section: ArchiveSection,
     (is_query, query_of): (
         impl Fn(u32) -> bool,
         impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     ),
     other_rows: &[(super::query_anchored::SeqKey, bool)],
 ) -> super::query_anchored::Hsps {
-    let mut hsps = if nucleotide {
-        blastn_section_hsps(num_alignments, group, (parsed, None), is_query, query_of)
-    } else {
-        blastp_section_hsps(
+    let mut hsps = match section {
+        ArchiveSection::Blastn => {
+            blastn_section_hsps(num_alignments, group, (parsed, None), is_query, query_of)
+        }
+        ArchiveSection::Blastp { rows_nucleotide } => blastp_section_hsps(
             num_alignments,
             group,
             (parsed, None),
             is_query,
             query_of,
             rows_nucleotide,
-        )
+        ),
+        ArchiveSection::Tblastx { query_length } => tblastx_section_hsps(
+            num_alignments,
+            group,
+            (parsed, None),
+            is_query,
+            query_length,
+        ),
     };
     hsps.set_other_query_rows(|query| {
         other_rows
@@ -4580,13 +4639,14 @@ fn archive_section_hsps(
 }
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
-/// calls; BLASTP's and BLASTN's), `rows` the rows
+/// calls; BLASTP's and BLASTN's, and a TBLASTX archive's), `rows` the rows
 /// of the call's hits in the final order, with the `seq_` scores of an archive's that
 /// `-sorthits 3` compares (`PairwiseConfig::seq_scores`, as the writer's; none for a search's):
 /// its subjects grouped by `joins` (copies of a database record, `QuerySections::joins`) and
-/// sorted by `sort` (`PairwiseConfig::sort`). `None` for a query without hits.
+/// sorted by `sort` (`PairwiseConfig::sort`), with TBLASTX's lengths where `tblastx`
+/// (`QuerySections::sort`). `None` for a query without hits.
 fn blastp_report_group<'h>(
-    sort: super::hit_sort::ReportSort,
+    (sort, tblastx): (super::hit_sort::ReportSort, bool),
     q_idx: usize,
     (rows, seq_scores): (&'h [PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
@@ -4602,7 +4662,7 @@ fn blastp_report_group<'h>(
         subject_titles,
         joins,
         sort,
-        (false, seq_scores),
+        (tblastx, seq_scores),
     )
 }
 
@@ -4624,9 +4684,10 @@ pub(crate) fn blastp_described_subjects(
     rows: &[PairwiseHit],
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
-    blastp_report_group(sort, q_idx, (rows, &[]), &[], joins).map_or_else(Vec::new, |group| {
-        group.described_subjects(num_descriptions, found_before)
-    })
+    blastp_report_group((sort, false), q_idx, (rows, &[]), &[], joins)
+        .map_or_else(Vec::new, |group| {
+            group.described_subjects(num_descriptions, found_before)
+        })
 }
 
 impl BlastpSections<'_> {
@@ -7208,13 +7269,12 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // The query record's length (`Length=`), also with `-query_loc`.
         let query_length = self.queries[q_idx].query_length;
         write_anchored_section(writer, self.config, self.anchored, q_idx, |sequences| {
-            section_hsps(
-                super::query_anchored::Hsps::of_translated_nucleotides(),
+            tblastx_section_hsps(
                 self.report.num_alignments,
                 group,
                 (&self.report.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
-                |hit, segments| tblastx_row_segments(hit, query_length, segments),
+                query_length,
             )
         })
     }

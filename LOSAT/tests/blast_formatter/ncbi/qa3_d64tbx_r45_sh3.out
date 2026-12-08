@@ -1,0 +1,76 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 120 total letters
+
+
+
+Query= probe record
+
+Length=120
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
+
+r45 probe record                                                      102      721    100%   3e-28  1  33%       
+
+
+
+For reading frame +1 of query sequence:
+
+r45  1    S*SGCLR*SEADALLQ*GSNIL*NCS*CGCIRCSEGDAVL  120
+
+For reading frame +2 of query sequence:
+
+r45  2    RDLAAYDDQRQTLCSSKAVIYYETARDVAAYDAQRETLC  118
+r45  2                             ..L....D..Q...  43
+r45  77   ..V....A..E...                           118
+
+For reading frame +3 of query sequence:
+
+r45  3    VIWLLTMIRGRRSAPVRQ*YTMKLLVMWLHTMLRGRRCA  119
+r45  3                             .I..L..I....S.  44
+r45  78   .M..H..L....C.                           119
+
+For reading frame -1 of query sequence:
+
+r45  120  EHSVSL*ASYAATSRAVS*YITALLEQSVCL*SS*AARSR  1
+
+For reading frame -2 of query sequence:
+
+r45  119  STASPSEHRMQPHHEQFHSILLPYWSRASASDHRKQPDH  3
+r45  119                           .T..P.E..M..H.  78
+r45  44   .R..A.D..K..D.                           3
+
+For reading frame -3 of query sequence:
+
+r45  118  AQRLPLSIVCSHITSSFIVYYCLTGAERLPLIIVSSQIT  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 1024
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

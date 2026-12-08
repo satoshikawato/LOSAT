@@ -5102,6 +5102,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
+            described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: true,

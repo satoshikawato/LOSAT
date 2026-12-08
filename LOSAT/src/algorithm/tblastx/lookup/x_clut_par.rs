@@ -789,6 +789,8 @@ struct XGangSlot {
     /// The open pass's item loop; `None` between passes.
     take: Option<XTake>,
     closed: bool,
+    /// Spawns the helpers (`x_with_gang`), taken by the first pass posted.
+    spawn: Option<XTake>,
 }
 
 /// A pass's item loop with its lifetime erased: `XGang::pass` keeps the loop alive while a helper
@@ -808,6 +810,7 @@ impl XGang {
                 generation: 0,
                 take: None,
                 closed: false,
+                spawn: None,
             }),
             posted: Condvar::new(),
             left: Condvar::new(),
@@ -974,15 +977,21 @@ impl XGang {
             let take = XTake(unsafe {
                 std::mem::transmute::<*const (dyn Fn() + Sync + '_), *const (dyn Fn() + Sync)>(take)
             });
-            {
+            let spawn = {
                 let mut slot = self.lock();
                 slot.generation += 1;
                 slot.take = Some(take);
                 slot.closed |= last;
                 self.generation.store(slot.generation, Ordering::Release);
-            }
+                slot.spawn.take()
+            };
             let _open = XGangPassOpen(self);
             self.posted.notify_all();
+            if let Some(spawn) = spawn {
+                // SAFETY: `x_with_gang` keeps the spawn alive while its body (which posts every
+                // pass) runs, and takes it back before the body's end.
+                unsafe { (*spawn.0)() };
+            }
             take_items();
         }
     }
@@ -1012,30 +1021,130 @@ struct XGangClose<'g>(&'g XGang);
 
 impl Drop for XGangClose<'_> {
     fn drop(&mut self) {
-        {
-            let mut slot = self.0.lock();
-            slot.closed = true;
-            slot.generation += 1;
-            self.0.generation.store(slot.generation, Ordering::Release);
-        }
-        self.0.posted.notify_all();
+        self.0.release();
+        self.0.lock().spawn = None;
         self.0.wait_for_none(&self.0.alive);
     }
 }
 
+impl XGang {
+    /// Closes the gang to its helpers: those between passes end, and none joins a later pass.
+    fn release(&self) {
+        {
+            let mut slot = self.lock();
+            slot.closed = true;
+            slot.generation += 1;
+            self.generation.store(slot.generation, Ordering::Release);
+        }
+        self.posted.notify_all();
+    }
+
+    /// Whether its helpers may still join a pass (`release`).
+    fn open(&self) -> bool {
+        !self.lock().closed
+    }
+}
+
 // No NCBI counterpart: scheduling only (item SC9i of line NP, `XGang`).
-/// `body` with a gang of `threads - 1` helpers of the current pool, closed when `body` returns or
-/// unwinds.
+/// `body` with a gang of `threads - 1` helpers of the current pool, spawned when `body` posts its
+/// first pass (line RG-X 85: a gang opened before its first pass, `x_with_build_gang`, holds no
+/// thread until then), closed when `body` returns or unwinds.
 pub(super) fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> R + Send) -> R {
     let gang = XGang::new(threads);
     let gang = &gang;
     rayon::scope(move |scope| {
-        for _ in 1..gang.threads {
-            scope.spawn(move |_| gang.serve());
-        }
+        let spawn = move || {
+            for _ in 1..gang.threads {
+                scope.spawn(move |_| gang.serve());
+            }
+        };
+        let spawn: *const (dyn Fn() + Sync + '_) = &spawn;
+        // SAFETY: only the lifetime is erased; `_close` (dropped before `spawn`, also when `body`
+        // unwinds) takes the pointer back, and only a pass that `body` posts calls it.
+        gang.lock().spawn = Some(XTake(unsafe {
+            std::mem::transmute::<*const (dyn Fn() + Sync + '_), *const (dyn Fn() + Sync)>(spawn)
+        }));
         let _close = XGangClose(gang);
         body(gang)
     })
+}
+
+// No NCBI counterpart: scheduling only (line RG-X 85, hs 16 t).
+/// The gang of a block build (`x_with_build_gang`): Pass 1's passes and, where the block search
+/// before it has given its table when Pass 1 ends (`keep`), Phase 2's.
+pub(super) struct XBuildGang<'a> {
+    gang: &'a XGang,
+    keep: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl XBuildGang<'_> {
+    /// The gang, while its helpers may join a pass.
+    pub(super) fn gang(&self) -> Option<&XGang> {
+        self.gang.open().then_some(self.gang)
+    }
+
+    /// At the end of Pass 1: the helpers leave unless Phase 2 follows at once (`keep`: the search
+    /// beside Pass 1 has given its table), so that the search keeps the threads it needs.
+    pub(super) fn end_pass1(&self) {
+        if !(self.keep)() {
+            self.gang.release();
+        }
+    }
+}
+
+thread_local! {
+    /// The build gang of the block build that this thread runs (`x_with_build_gang`), while no
+    /// pass of the build takes it (`x_take_build_gang`).
+    static X_BUILD_GANG: std::cell::Cell<*const XBuildGang<'static>> =
+        const { std::cell::Cell::new(std::ptr::null()) };
+}
+
+/// Puts a build gang back into `X_BUILD_GANG` when dropped.
+struct XBuildGangBack(*const XBuildGang<'static>);
+
+impl Drop for XBuildGangBack {
+    fn drop(&mut self) {
+        X_BUILD_GANG.with(|cell| cell.set(self.0));
+    }
+}
+
+// No NCBI counterpart: scheduling only (line RG-X 85, hs 16 t).
+/// `body` (a block build ahead of the search: its Pass 1, then where the search has given its table
+/// its Phase 2) with a gang of `threads - 1` helpers that its Pass 1 and Phase 2 take
+/// (`x_take_build_gang`): the threads that join Pass 1's first pass go on into Phase 2 at its start
+/// where Phase 2 follows at once (`keep` at Pass 1's end, `XBuildGang::end_pass1`), instead of
+/// Phase 2's helpers waiting behind the jobs of the search's later steps; else they leave at Pass
+/// 1's end. A thread that joins a later pass serves that one (`XGang::serve`).
+pub(super) fn x_with_build_gang<R: Send>(
+    threads: usize,
+    keep: &(dyn Fn() -> bool + Sync),
+    body: impl FnOnce() -> R + Send,
+) -> R {
+    if threads <= 1 {
+        return body();
+    }
+    x_with_gang(threads, |gang| {
+        let build = XBuildGang { gang, keep };
+        let build: *const XBuildGang<'_> = &build;
+        // SAFETY: only the lifetime is erased; `_back` puts the one before back (also when `body`
+        // unwinds) before `build` is dropped, and `x_take_build_gang` lends it only within this
+        // call, on this thread.
+        let build = unsafe {
+            std::mem::transmute::<*const XBuildGang<'_>, *const XBuildGang<'static>>(build)
+        };
+        let _back = XBuildGangBack(X_BUILD_GANG.with(|cell| cell.replace(build)));
+        body()
+    })
+}
+
+/// `f` with the build gang of the block build that this thread runs (`x_with_build_gang`; `None`
+/// where there is none), which this thread's other jobs do not see while `f` runs.
+pub(super) fn x_take_build_gang<R>(f: impl FnOnce(Option<&XBuildGang<'_>>) -> R) -> R {
+    let build = X_BUILD_GANG.with(|cell| cell.replace(std::ptr::null()));
+    let _back = XBuildGangBack(build);
+    // SAFETY: a non-null pointer is that of `x_with_build_gang`'s gang on this thread, whose call
+    // encloses this one (it puts the pointer back before it ends).
+    f(unsafe { build.as_ref() })
 }
 
 // No NCBI counterpart: scheduling only (line NP, SC9e).

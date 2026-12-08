@@ -154,6 +154,11 @@ mod x_clut_block;
 ))]
 #[path = "x_clut_par.rs"]
 mod x_clut_par;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) use x_clut_block::x_bp_with_build_gang;
 pub(crate) use x_clut_block::{
     x_bp_build_compressed_block, x_bp_compressed_block_finish, x_bp_compressed_block_pass1,
     XBlockCarry, XCompressedBlockPass1,
@@ -3882,6 +3887,42 @@ mod x_bucket_passes {
                 body(XBucketPasses::Single)
             }
         }
+
+        /// A block's Pass 1 passes (`x_pass1_close_block`): on the gang of the build that this
+        /// thread runs (`x_clut_par::x_with_build_gang`) where it has one, its helpers leaving at
+        /// the end unless Phase 2 follows at once (`XBuildGang::end_pass1`); else on a gang of
+        /// their own (`with_gang`).
+        pub(super) fn with_pass1_gang<R: Send>(
+            parts: usize,
+            body: impl FnOnce(XBucketPasses<'_>) -> R + Send,
+        ) -> R {
+            if parts <= 1 {
+                return body(XBucketPasses::Single);
+            }
+            x_clut_par::x_take_build_gang(|build| {
+                match build.and_then(|build| build.gang().map(|gang| (build, gang))) {
+                    Some((build, gang)) => {
+                        let out = body(XBucketPasses::Gang(gang, None));
+                        build.end_pass1();
+                        out
+                    }
+                    None => Self::with_gang(parts, body),
+                }
+            })
+        }
+
+        /// A block's Phase 2 passes (prefix, partition, fill): on the gang of the build that this
+        /// thread runs where its helpers stayed from Pass 1 (`with_pass1_gang`), else one-latch
+        /// passes.
+        pub(super) fn with_phase2_passes<R>(
+            parts: usize,
+            body: impl FnOnce(XBucketPasses<'_>) -> R,
+        ) -> R {
+            x_clut_par::x_take_build_gang(|build| match build.and_then(|build| build.gang()) {
+                Some(gang) if parts > 1 => body(XBucketPasses::Gang(gang, None)),
+                _ => body(Self::latched(parts, None)),
+            })
+        }
     }
 }
 
@@ -3918,6 +3959,20 @@ mod x_bucket_passes {
         pub(super) fn with_gang<R: Send>(
             _parts: usize,
             body: impl FnOnce(XBucketPasses<'_>) -> R + Send,
+        ) -> R {
+            body(Self(std::marker::PhantomData))
+        }
+
+        pub(super) fn with_pass1_gang<R: Send>(
+            _parts: usize,
+            body: impl FnOnce(XBucketPasses<'_>) -> R + Send,
+        ) -> R {
+            body(Self(std::marker::PhantomData))
+        }
+
+        pub(super) fn with_phase2_passes<R>(
+            _parts: usize,
+            body: impl FnOnce(XBucketPasses<'_>) -> R,
         ) -> R {
             body(Self(std::marker::PhantomData))
         }

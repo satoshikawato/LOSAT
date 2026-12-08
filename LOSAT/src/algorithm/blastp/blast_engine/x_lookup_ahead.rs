@@ -155,15 +155,17 @@ use crate::algorithm::blastp::args::{BlastpLookupTableType, ResolvedBlastpArgs};
 use crate::algorithm::blastp::x_query_blocks::{
     x_bp_aa_block_spare, x_bp_aa_spares, x_bp_lkreuse, x_bp_lookup_spare, XLookupFlat, XLookupFor,
 };
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_ensure_hits_room;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_bp_build_compressed_block, x_bp_compressed_block_finish, x_bp_compressed_block_pass1,
     x_bpclut_on, XBlockCarry, XCompressedBlockPass1, XCompressedLookup, XFlatCompressedLookup,
     XPairTable,
+};
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
+    x_bp_with_build_gang, x_ensure_hits_room,
 };
 use crate::algorithm::tblastx::lookup::{
     BackboneCell, BackboneCell16, QueryContext, XAaSpares, XCell,
@@ -535,20 +537,30 @@ fn x_run_with_two_phase_ahead<P: Send, V: Send, R>(
                     }
                 }
                 scope.spawn(move |_| {
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f1));
-                    let run_now = {
-                        let mut guard = hand_ref.lock().unwrap_or_else(PoisonError::into_inner);
-                        match std::mem::replace(&mut *guard, XPhase2Hand::Done) {
-                            XPhase2Hand::PrelimDone if !needs_main_ref(&outcome) => true,
-                            _ => {
-                                *guard = XPhase2Hand::Pass1Done(outcome);
-                                return;
-                            }
-                        }
+                    // Pass 1's helpers go on into Phase 2 where the search has given its table
+                    // when Pass 1 ends (line RG-X 85, `x_bp_with_build_gang`).
+                    let given = || {
+                        matches!(
+                            *hand_ref.lock().unwrap_or_else(PoisonError::into_inner),
+                            XPhase2Hand::PrelimDone
+                        )
                     };
-                    if run_now {
-                        run_finish_ref(outcome);
-                    }
+                    x_bp_with_build_gang(pool, &given, move || {
+                        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f1));
+                        let run_now = {
+                            let mut guard = hand_ref.lock().unwrap_or_else(PoisonError::into_inner);
+                            match std::mem::replace(&mut *guard, XPhase2Hand::Done) {
+                                XPhase2Hand::PrelimDone if !needs_main_ref(&outcome) => true,
+                                _ => {
+                                    *guard = XPhase2Hand::Pass1Done(outcome);
+                                    return;
+                                }
+                            }
+                        };
+                        if run_now {
+                            run_finish_ref(outcome);
+                        }
+                    });
                 });
             }
         };
@@ -557,13 +569,16 @@ fn x_run_with_two_phase_ahead<P: Send, V: Send, R>(
                 give_table(table, 0);
                 *hand_ref.lock().unwrap_or_else(PoisonError::into_inner) = XPhase2Hand::Done;
                 scope.spawn(move |_| {
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f1));
-                    if needs_main_ref(&outcome) {
-                        *hand_ref.lock().unwrap_or_else(PoisonError::into_inner) =
-                            XPhase2Hand::Pass1Done(outcome);
-                    } else {
-                        run_finish_ref(outcome);
-                    }
+                    // The table is given: Phase 2 follows Pass 1 at once, on its gang.
+                    x_bp_with_build_gang(pool, &|| true, move || {
+                        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f1));
+                        if needs_main_ref(&outcome) {
+                            *hand_ref.lock().unwrap_or_else(PoisonError::into_inner) =
+                                XPhase2Hand::Pass1Done(outcome);
+                        } else {
+                            run_finish_ref(outcome);
+                        }
+                    });
                 });
                 return;
             }

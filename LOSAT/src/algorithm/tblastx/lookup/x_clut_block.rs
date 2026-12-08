@@ -274,24 +274,54 @@ fn x_new_worker_record<const BLOCK: usize>(
     }
 }
 
+// No NCBI counterpart: scheduling and memory placement only (line RG-X 85, hs 16 t); it changes no
+// value NCBI computes (each run keeps its slot, whichever part records it).
+/// A batch's runs dealt to at most `parts` parts, the items of its pass: run i to part i mod the
+/// parts, as a one-latch pass's tasks took them in turn (fix 1a277fd759), so that each record holds
+/// its runs in slot order and the runs of nearby slots, which the partition reads at the same time
+/// (in slot order), lie at the same depth of every record, not scattered through them (5a, line
+/// RG-X 85: an order that scattered them raised the peak RSS); the parts in the order of their size
+/// (offsets), largest first (taken first: the pass's tail is a smallest part), equal ones in their
+/// order. Each part records into one record of its own, so the block makes one record per part
+/// (`parts`, or the runs where fewer), whichever threads join the pass, and the next block's
+/// records find the first blocks this one kept (`XSegmentPool::keep_records`).
+fn x_deal_runs(word_size: usize, runs: &[Vec<(i32, i32)>], parts: usize) -> Vec<Vec<usize>> {
+    let parts = parts.clamp(1, runs.len().max(1));
+    let mut dealt: Vec<(usize, Vec<usize>)> = vec![(0, Vec::new()); parts];
+    for (run, segs) in runs.iter().enumerate() {
+        let part = &mut dealt[run % parts];
+        part.0 += segs
+            .iter()
+            .map(|&(l, r)| (r - l - word_size as i32 + 2).max(0) as usize)
+            .sum::<usize>();
+        part.1.push(run);
+    }
+    dealt.retain(|(_, part)| !part.is_empty());
+    // Stable: equal parts keep their order.
+    dealt.sort_by(|a, b| b.0.cmp(&a.0));
+    dealt.into_iter().map(|(_, part)| part).collect()
+}
+
+// No NCBI counterpart: the record of one part of a pass (`x_deal_runs`): taken from the part's slot
+// (a record of the block's earlier batches) or new, and put back into the slot when the part ends.
 struct XAccumWorkerSlot<'a, const BLOCK: usize> {
     worker: Option<XWorkerRecord<BLOCK>>,
-    pool: &'a Mutex<Vec<XWorkerRecord<BLOCK>>>,
+    home: &'a Mutex<Option<XWorkerRecord<BLOCK>>>,
     segments: &'a Mutex<Vec<XFirst>>,
 }
 
 impl<'a, const BLOCK: usize> XAccumWorkerSlot<'a, BLOCK> {
     fn new(
-        pool: &'a Mutex<Vec<XWorkerRecord<BLOCK>>>,
+        home: &'a Mutex<Option<XWorkerRecord<BLOCK>>>,
         segments: &'a Mutex<Vec<XFirst>>,
         first_cap: usize,
     ) -> Self {
-        let worker = x_lock(pool)
-            .pop()
+        let worker = x_lock(home)
+            .take()
             .unwrap_or_else(|| x_new_worker_record(segments, first_cap));
         Self {
             worker: Some(worker),
-            pool,
+            home,
             segments,
         }
     }
@@ -313,7 +343,7 @@ impl<const BLOCK: usize> Drop for XAccumWorkerSlot<'_, BLOCK> {
                     x_lock(self.segments).push(first);
                 }
             } else {
-                x_lock(self.pool).push(worker);
+                *x_lock(self.home) = Some(worker);
             }
         }
     }
@@ -379,63 +409,88 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
     // loads see it set: its starts counted are a prefix of its run's).
     let counted_all = AtomicUsize::new(0);
     let settled = AtomicBool::new(settle == 0);
-    let run_starts = passes.run(
-        run_count,
-        false,
-        || XAccumWorkerSlot::<BLOCK>::new(worker_pool, seg_pool, first_cap),
-        |slot, idx| {
-            let worker = slot.record_mut();
-            let before_run = worker.targets.len();
-            let mut local_starts = Vec::new();
-            let mut counted = 0usize;
-            let mut counted_starts = 0usize;
-            let mut scratch = XWordsScratch::default();
-            let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
-                worker,
-                prior_appends,
-                max_appends,
-                parts,
-                &appended,
-                &stopped,
-                dead,
-            );
-            for &segment in &runs[idx] {
-                let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
-                    if WAVED {
-                        let Some(start) = words.word_start(word, offset) else {
-                            return true;
-                        };
-                        // A refused start's room stops the run, as a refused record's
-                        // (`XRunAppendState::refuse`; item X-wasmcell of line RG-X).
-                        if !x_try_push(&mut local_starts, start) {
-                            return state.refuse();
-                        }
-                        if count && !settled.load(Ordering::Relaxed) {
-                            let n = x_offset_words(words, &start, word, &mut scratch);
-                            counted += n;
-                            counted_starts += 1;
-                            if counted_all.fetch_add(n, Ordering::Relaxed) + n >= settle {
-                                settled.store(true, Ordering::Relaxed);
-                            }
-                        }
-                        state.record_offset(offset, |targets| {
-                            words.for_each_word_from(&start, word, wave_letters, targets);
-                        })
-                    } else {
-                        state.record_offset(offset, |targets| words.for_each_word(word, targets))
+    // One record per part (`x_deal_runs`): part p records into slot p, which holds a record of the
+    // block's earlier batches where there is one (every record goes back to `worker_pool` below).
+    let dealt = x_deal_runs(word_size, runs, parts);
+    let homes: Vec<Mutex<Option<XWorkerRecord<BLOCK>>>> = {
+        let mut pool = x_lock(worker_pool);
+        (0..dealt.len()).map(|_| Mutex::new(pool.pop())).collect()
+    };
+    let record_run = |slot: &mut XAccumWorkerSlot<'_, BLOCK>, idx: usize| {
+        let worker = slot.record_mut();
+        let before_run = worker.targets.len();
+        let mut local_starts = Vec::new();
+        let mut counted = 0usize;
+        let mut counted_starts = 0usize;
+        let mut scratch = XWordsScratch::default();
+        let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
+            worker,
+            prior_appends,
+            max_appends,
+            parts,
+            &appended,
+            &stopped,
+            dead,
+        );
+        for &segment in &runs[idx] {
+            let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
+                if WAVED {
+                    let Some(start) = words.word_start(word, offset) else {
+                        return true;
+                    };
+                    // A refused start's room stops the run, as a refused record's
+                    // (`XRunAppendState::refuse`; item X-wasmcell of line RG-X).
+                    if !x_try_push(&mut local_starts, start) {
+                        return state.refuse();
                     }
-                });
-                if !complete {
-                    break;
+                    if count && !settled.load(Ordering::Relaxed) {
+                        let n = x_offset_words(words, &start, word, &mut scratch);
+                        counted += n;
+                        counted_starts += 1;
+                        if counted_all.fetch_add(n, Ordering::Relaxed) + n >= settle {
+                            settled.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    state.record_offset(offset, |targets| {
+                        words.for_each_word_from(&start, word, wave_letters, targets);
+                    })
+                } else {
+                    state.record_offset(offset, |targets| words.for_each_word(word, targets))
                 }
+            });
+            if !complete {
+                break;
             }
-            let added = state.worker.targets.len() - before_run;
-            batch_added.fetch_add(added, Ordering::Relaxed);
-            batch_counted.fetch_add(counted, Ordering::Relaxed);
-            state.finish(run_slots[idx], wave_buckets);
-            (local_starts, counted_starts)
+        }
+        let added = state.worker.targets.len() - before_run;
+        batch_added.fetch_add(added, Ordering::Relaxed);
+        batch_counted.fetch_add(counted, Ordering::Relaxed);
+        state.finish(run_slots[idx], wave_buckets);
+        (local_starts, counted_starts)
+    };
+    let part_starts = passes.run(
+        dealt.len(),
+        false,
+        || (),
+        |(), part| {
+            let mut slot = XAccumWorkerSlot::<BLOCK>::new(&homes[part], seg_pool, first_cap);
+            dealt[part]
+                .iter()
+                .map(|&idx| record_run(&mut slot, idx))
+                .collect::<Vec<_>>()
         },
     );
+    {
+        let mut pool = x_lock(worker_pool);
+        pool.extend(homes.into_iter().filter_map(x_into_inner));
+    }
+    let mut run_starts: Vec<(Vec<XWordStart>, usize)> =
+        (0..run_count).map(|_| (Vec::new(), 0)).collect();
+    for (part, results) in dealt.iter().zip(part_starts) {
+        for (&idx, result) in part.iter().zip(results) {
+            run_starts[idx] = result;
+        }
+    }
     let appends = batch_added.into_inner();
     let mut starts = Vec::with_capacity(run_count);
     let mut uncounted = Vec::new();
@@ -826,7 +881,19 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
             claim(&mut collectors[part % turns], part);
         }
     } else {
-        let _ = passes.run(run_count, false, init, claim);
+        // One collector, so one record, per part (`x_deal_runs`), whichever threads join the pass.
+        let dealt = x_deal_runs(word_size, batch_cuts, parts);
+        let _ = passes.run(
+            dealt.len(),
+            false,
+            || (),
+            |(), part| {
+                let mut collector = init();
+                for &run in &dealt[part] {
+                    claim(&mut collector, run);
+                }
+            },
+        );
     }
 
     let cut_workers = x_into_inner(workers_out);
@@ -1125,8 +1192,10 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     // its start (those idle when the block's Pass 1 starts beside the search of the block before)
     // serve each of its passes, batch 0's (with the contexts' Karlin blocks) and every later
     // batch's, as dev's one appends pass kept its helpers through the search beside it; a thread
-    // that joins it later serves one pass (`XGang::serve`). It closes before the records are paid.
-    let closed = XBucketPasses::with_gang(parts, |passes| {
+    // that joins it later serves one pass (`XGang::serve`). Its helpers leave before the records
+    // are paid, unless the build's Phase 2 follows at once on the build's gang (line RG-X 85,
+    // `XBucketPasses::with_pass1_gang`).
+    let closed = XBucketPasses::with_pass1_gang(parts, |passes| {
         // Batch 0 (always accepted into this block).
         let b0_pieces = if parts > 1 { x_bucket_pieces(parts) } else { 1 };
         let b0_settle = prev_max_batch_words.max(k_most.saturating_add(1));
@@ -1598,9 +1667,9 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
         hits.is_empty() && hits.capacity() >= total,
         "one-wave hits: no room for the partition"
     );
-    let (filled, firsts) = {
-        // One-latch passes, as in `x_pass1_close_block`.
-        let passes = XBucketPasses::latched(parts, None);
+    // On the build's gang where its helpers stayed from Pass 1, else one-latch passes
+    // (`XBucketPasses::with_phase2_passes`).
+    let (filled, firsts) = XBucketPasses::with_phase2_passes(parts, |passes| {
         let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
             res.workers,
             res.run_count,
@@ -1633,7 +1702,7 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
             keep_segments,
         );
         (stats, firsts)
-    };
+    });
     if keep_segments {
         let exact_cap = x_mapped_record_entries();
         unused_segments.extend(
@@ -1821,7 +1890,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
     let mut nonempty_count = 0usize;
     let mut longest_chain = 0i32;
 
-    let mut run_waves = |passes: XBucketPasses<'_>| -> Result<(), XFlatStop> {
+    let run_waves = |passes: XBucketPasses<'_>| -> Result<(), XFlatStop> {
         for wave_index in 0..waves {
             let is_last = wave_index + 1 == waves;
             let (wave, workers, wave_total) = match first_wave.take() {
@@ -1947,8 +2016,9 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
         Ok(())
     };
 
-    // One-latch passes, as in `x_pass1_close_block`.
-    let waved = run_waves(XBucketPasses::latched(parts, None));
+    // On the build's gang where its helpers stayed from Pass 1, else one-latch passes
+    // (`XBucketPasses::with_phase2_passes`).
+    let waved = XBucketPasses::with_phase2_passes(parts, run_waves);
     drop(record_pool);
     drop(fill_pool);
     if let Err(XFlatStop::OutOfMemory) = waved {
@@ -2181,6 +2251,28 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
         )
     };
     Some((built?, accepted, max_batch, carry))
+}
+
+// No NCBI counterpart: scheduling only (line RG-X 85, hs 16 t); it changes no value NCBI computes.
+/// `body`, a compressed-table block build ahead of the search of the block before (its Pass 1,
+/// `x_bp_compressed_block_pass1`, then where `keep` holds at Pass 1's end its Phase 2,
+/// `x_bp_compressed_block_finish`), with a gang of the pool's threads that both take
+/// (`x_clut_par::x_with_build_gang`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) fn x_bp_with_build_gang<R: Send>(
+    pool: &SearchPool<'_>,
+    keep: &(dyn Fn() -> bool + Sync),
+    body: impl FnOnce() -> R + Send,
+) -> R {
+    if x_pool_builds(pool) {
+        let threads = pool.threads();
+        pool.install(|| x_clut_par::x_with_build_gang(threads, keep, body))
+    } else {
+        body()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175

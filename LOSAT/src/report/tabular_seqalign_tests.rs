@@ -52,6 +52,7 @@ fn blastn_context(spec: &TabularSpec) -> RowContext<'_> {
         nucleotide: [true, true],
         codes: &BLASTN_CODES,
         query_found: true,
+        subject_found: true,
     }
 }
 
@@ -216,6 +217,7 @@ fn translated_context<'s>(
         nucleotide,
         codes,
         query_found: true,
+        subject_found: true,
     }
 }
 

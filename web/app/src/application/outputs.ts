@@ -25,7 +25,7 @@ export interface OutputState {
 
 /**
  * Saves outputs, stored or made from the run's archive, and the files that a run made besides them (the file of
- * `-logfile`), as files (Export, "Download All", the run's files), and says why the latest one was not saved.
+ * `-logfile`), as files (Download, "Download All", the run's files), and says why the latest one was not saved.
  */
 export class OutputSaver {
   /** Why the latest save was not saved; '' when it was, or when none is to be told. */

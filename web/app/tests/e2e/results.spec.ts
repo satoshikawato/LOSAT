@@ -632,7 +632,7 @@ for (const c of PROGRAM_CASES) {
       await page.getByTestId('results-download-all').click();
       const menu = page.getByTestId('results-download-menu');
       // Every format of the program (WUX-3 design §5.4): the stored ones as written, the others made from the run's archive.
-      await expect(menu.getByRole('button').filter({ hasText: / \(outfmt \d+\)$/ })).toHaveText(programFormats(c.id).map((number) => formatLabel(String(number))));
+      await expect(menu.getByRole('button').filter({ hasText: /^\s*\d+ — / })).toHaveText(programFormats(c.id).map((number) => formatLabel(String(number))));
       await expect(menu.getByTestId('results-download-0')).toHaveText('0 — Pairwise');
       await expect(menu.getByTestId('results-download-6')).toHaveText('6 — Tabular');
       await expect(menu.getByTestId('results-download-7')).toHaveText('7 — Tabular with comment lines');
@@ -2812,10 +2812,10 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
 });
 
 // The browser can remove the stored results under an open tab (clearing the site's data, or some of the files). The
-// Outputs then show no text of another format: reading an output, Export and "Download All" say why, as the Results do
+// Outputs then show no text of another format: reading an output, Download and "Download All" say why, as the Results do
 // when they are opened again (WA2-BR-01). Playwright's WebKit refuses OPFS in its default (incognito) contexts, and the
 // application keeps results in memory there.
-test('after the browser removed the stored results, the Outputs, Export and Download All say why, and show no other format', async ({ page }) => {
+test('after the browser removed the stored results, the Outputs, Download and Download All say why, and show no other format', async ({ page }) => {
   // A failure that reaches no message reaches the page as an uncaught error.
   const uncaught: string[] = [];
   page.on('pageerror', (error) => uncaught.push(String(error)));
@@ -2861,7 +2861,7 @@ test('after the browser removed the stored results, the Outputs, Export and Down
   const downloads: string[] = [];
   page.on('download', (download) => downloads.push(download.suggestedFilename()));
 
-  // Export of the output shown says why next to its button, under the text, which stays.
+  // Download of the output shown says why next to its button, under the text, which stays.
   await page.getByTestId('export-output').click();
   await expect(problem).toHaveText(`Not saved: ${removed}`);
   await expect(output).toHaveAttribute('data-shown', '1:6');
@@ -2878,7 +2878,7 @@ test('after the browser removed the stored results, the Outputs, Export and Down
   await expect(page.getByTestId('result-command')).toHaveText(
     commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -outfmt 0'),
   );
-  // Export saves nothing and says why, in the same place.
+  // Download saves nothing and says why, in the same place.
   await page.getByTestId('export-output').click();
   await expect(problem).toHaveText(`Not saved: ${removed}`);
   await expect(output).toHaveCount(0);
@@ -2908,10 +2908,10 @@ test('after the browser removed the stored results, the Outputs, Export and Down
 });
 
 // The output of the argv's own -outfmt (WA2-OP-03, Owner 2026-11-05): -outfmt 6 or 7 with fields in Additional
-// options adds it to the Outputs, Export and "Download All", named by its value, and to the commands of Run details; the
+// options adds it to the Outputs, Download and "Download All", named by its value, and to the commands of Run details; the
 // formats of every run keep their commands. With the engine, its text is the native CLI's for the same argv (the same
 // commit, one thread), in BLASTN and BLASTP.
-test("Additional options' -outfmt with fields adds its output to the Outputs, Export and Download All", async ({ page }, testInfo) => {
+test("Additional options' -outfmt with fields adds its output to the Outputs, Download and Download All", async ({ page }, testInfo) => {
   const extra = page.getByTestId('param-extra');
   const validation = page.getByTestId('argv-validation');
   await openParameters(page);
@@ -2970,7 +2970,7 @@ test("Additional options' -outfmt with fields adds its output to the Outputs, Ex
     await page.getByTestId('output-format').selectOption('6');
     await expect(output).toHaveAttribute('data-shown', `${run}:6`);
     await expect(command).toHaveText(`losat ${id} -query ${names.query} -subject ${names.subject} -outfmt 6`);
-    // Export and "Download All" save it byte for byte, as BLAST+'s custom format of its number.
+    // Download and "Download All" save it byte for byte, as BLAST+'s custom format of its number.
     await page.getByTestId('output-format').selectOption('own');
     await expect(output).toHaveAttribute('data-shown', `${run}:${outfmt}`);
     await page.getByTestId('export-output').click();
@@ -3053,11 +3053,11 @@ function storedZipEntries(archive: Buffer): Array<readonly [string, Buffer]> {
 const withoutCl = (sam: string) => sam.replace(/(\n@PG\tID:0\tVN:[^\t\n]*)\tCL:[^\n]*?(\tPN:blastn\n)/, '$1$2');
 
 // Every other format that the CLI writes (W11, Owner 2026-11-05 "all output formats"): Additional options' -outfmt adds
-// its output to the Outputs, Export (with the format's extension) and "Download All" (BLAST+'s name of the format). A
+// its output to the Outputs, Download (with the format's extension) and "Download All" (BLAST+'s name of the format). A
 // binary output (outfmt 9, and the ZIP archive of the files of 13 and 14) is saved, not shown. With the engine, the output
 // is the native CLI's for the same argv (SAM without the command line of its @PG line, which is each one's own; for 13 and
 // 14 the files of `-out results`, the master file as results.json or results.xml), in BLASTN, BLASTP and BLASTX.
-test("Additional options' -outfmt of another format adds its output to the Outputs, Export and Download All", async ({ page }, testInfo) => {
+test("Additional options' -outfmt of another format adds its output to the Outputs, Download and Download All", async ({ page }, testInfo) => {
   const extra = page.getByTestId('param-extra');
   const validation = page.getByTestId('argv-validation');
   const protein = '>q protein query\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQ\n';
@@ -3111,7 +3111,7 @@ test("Additional options' -outfmt of another format adds its output to the Outpu
     await page.getByTestId('export-output').click();
     await page.getByTestId('results-download-all').click();
     const item = page.getByTestId('results-download-menu').getByTestId('results-download-custom');
-    await expect(item).toHaveText(`${name} (outfmt ${outfmt})`);
+    await expect(item).toHaveText(`${outfmt} — ${name}`);
     await item.click();
     await expect.poll(() => downloads.length).toBe(2 * run);
     const saved: Buffer[] = [];
@@ -3161,7 +3161,7 @@ test("Additional options' -outfmt of another format adds its output to the Outpu
 });
 
 // On a phone's width, the output of a long -outfmt (fields, and one long delim= token) wraps in its tab, its command,
-// Export and "Download All": no horizontal scrolling (W10).
+// Download and "Download All": no horizontal scrolling (W10).
 test("the output of a long -outfmt fits a phone's width", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const outfmt = `7 delim=${'|'.repeat(60)} qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos btop`;

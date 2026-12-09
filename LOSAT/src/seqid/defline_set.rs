@@ -356,6 +356,22 @@ pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [Pa
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2308-2349,2417-2437
+/// The branch of `x_PrintDefLine` that writes an outfmt 0 heading line (`alignment_line_id`),
+/// which decides whether a `gnl|BL_ORD_ID` or `lcl|Subject_` id is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadingBranch {
+    /// A definition line of the subject's Blast-def-line set: an id is hidden where its FASTA
+    /// form holds `gnl|BL_ORD_ID` and not `lcl|Subject_` (the condition
+    /// `!(... "gnl|BL_ORD_ID" ...) || ... "lcl|Subject_" ...` of showalign.cpp:2421-2422, whose
+    /// `!` covers the first test alone).
+    DeflineSet,
+    /// A Bioseq without a Blast-def-line set (a `-subject` record, the request's Bioseq): its
+    /// `WorstRank`-best Seq-id is hidden where its FASTA form holds `gnl|BL_ORD_ID` or
+    /// `lcl|Subject_` (showalign.cpp:2336-2337).
+    Bioseq,
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2417-2437
 // `seqID` is the `WorstRank`-best id of the definition line, `gi` its first GI, `label`
 // `CAlignFormatUtil::GetLabel` of `seqID` with `CSeq_id::eContent` (the enum is the `bool`
@@ -363,8 +379,14 @@ pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [Pa
 // `[BLAST] LONG_SEQID` registry value, false by default.
 /// The id that an outfmt 0 alignment block prints for `defline` (after `>` or ` `, before
 /// ` <title>`; `CDisplaySeqalign::x_PrintDefLine`): `gi|N|` and the FASTA form with
-/// `-show_gis` and a GI, else the bare id (a local id as its label).
-pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u8>) {
+/// `-show_gis` and a GI, else the bare id (a local id as its label); none where the branch
+/// `branch` hides the id (`HeadingBranch`).
+pub fn alignment_line_id(
+    defline: &BlastDefline,
+    show_gis: bool,
+    branch: HeadingBranch,
+    out: &mut Vec<u8>,
+) {
     let Some(id) = defline.display_id() else {
         return;
     };
@@ -376,7 +398,13 @@ pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u
     }
     let mut fasta_form = Vec::new();
     fasta(id, &mut fasta_form);
-    if !contains(&fasta_form, b"gnl|BL_ORD_ID") || contains(&fasta_form, b"lcl|Subject_") {
+    let ord_id = contains(&fasta_form, b"gnl|BL_ORD_ID");
+    let subject = contains(&fasta_form, b"lcl|Subject_");
+    let shown = match branch {
+        HeadingBranch::DeflineSet => !ord_id || subject,
+        HeadingBranch::Bioseq => !(ord_id || subject),
+    };
+    if shown {
         if fasta_form.starts_with(b"lcl|") {
             format_label(id, true, out);
         } else if show_gis && gi > 0 {

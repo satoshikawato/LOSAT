@@ -21,7 +21,8 @@
 
 use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
-    alignment_line_id, compare, description_id, seq_id_list, tabular_id, Sic, TabularId,
+    alignment_line_id, compare, description_id, seq_id_list, tabular_id, HeadingBranch, Sic,
+    TabularId,
 };
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
@@ -7013,7 +7014,9 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3166-3183
     /// The definition-line lines of the outfmt 0 alignment of the subject (each ending with a
     /// newline; `Length=` follows): the definition lines (`heading_shows`), the first after `>`
-    /// and the others after a space, with its id (`alignment_line_id`) and its title wrapped at
+    /// and the others after a space, with its id (`alignment_line_id`: a `-subject` record's
+    /// as a Bioseq without a Blast-def-line set, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID`
+    /// id and always writes the space, `HeadingBranch::Bioseq`) and its title wrapped at
     /// 60 bytes. `every_line`: the Seq-align has no `ext` when the report is made, so nothing
     /// limits the lines: a Seq-align of an ungapped search with two or more HSPs, which the
     /// formatter splits into new ones (`PrepareBlastUngappedSeqalign` above). The generated title
@@ -7046,6 +7049,13 @@ impl ParsedSubject {
             self.use_this_seqid.len()
         };
         let (mut shown, mut id_label, mut hides) = (0, Vec::new(), false);
+        // A `-subject` record is a Bioseq without a Blast-def-line set (`x_PrintDefLine`'s
+        // `bdl.empty()` branch).
+        let branch = if self.record {
+            HeadingBranch::Bioseq
+        } else {
+            HeadingBranch::DeflineSet
+        };
         for defline in &self.set.deflines {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2195-2198
             // `x_FillAlnDispParams` takes the label of each line's best id first, before its
@@ -7061,7 +7071,7 @@ impl ParsedSubject {
             let start = out.len();
             out.push(if first { b'>' } else { b' ' });
             match html {
-                None => alignment_line_id(defline, self.show_gis, &mut out),
+                None => alignment_line_id(defline, self.show_gis, branch, &mut out),
                 Some(html) => {
                     if max_lines > html_ids::MAX_SHOWN_LINES && shown == html_ids::SHOWN_LINES + 1 {
                         let hidden = max_lines - html_ids::SHOWN_LINES;
@@ -7075,7 +7085,7 @@ impl ParsedSubject {
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
                             !self.record,
-                            |out| alignment_line_id(defline, self.show_gis, out),
+                            |out| alignment_line_id(defline, self.show_gis, branch, out),
                             &mut out,
                         ) {
                             Ok(label) => id_label = label,
@@ -7087,7 +7097,10 @@ impl ParsedSubject {
                     }
                 }
             }
-            if !first || out.len() - start > 1 {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2361,2461-2463
+            // A Bioseq's line always has the space; a definition line's where the heading holds
+            // more than its `>`.
+            if self.record || !first || out.len() - start > 1 {
                 out.push(b' ');
             }
             first = false;

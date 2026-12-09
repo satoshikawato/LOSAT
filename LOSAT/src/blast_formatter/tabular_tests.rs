@@ -1595,6 +1595,90 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505,522-532
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+// The subject id of a -subject Bioseq with `lcl|Subject_1` among other ids: `s_ReplaceLocalId`
+// keeps the local id of an untitled Bioseq, then `GetSeqIdList` puts the first word of the
+// Bioseq's generated title in the place of each `lcl|Subject_` or `gnl|BL_ORD_ID` id, which an
+// untitled Bioseq's BioSource names (NCBI BLAST+ 2.17.0, `-outfmt "6 sseqid stitle salltitles
+// sallseqid"` with and without `-parse_deflines`: `gi|123456|Homo`, `Homo`; a protein's
+// `unnamed`). Without a source the generated title is empty and the id stays.
+#[test]
+fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let source = "descr { source { org { taxname \"Homo sapiens\", db { { db \"taxon\", \
+                  tag id 9606 } } } } }, ";
+    let ord_id = "general { db \"BL_ORD_ID\", tag id 7 }";
+    let cases = [
+        ("gi 123456", source, "dna", "gi|123456|Homo"),
+        (ord_id, source, "dna", "Homo"),
+        (
+            "general { db \"TESTDB\", tag str \"x1\" }",
+            source,
+            "dna",
+            "Homo",
+        ),
+        (ord_id, source, "aa", "unnamed"),
+        ("gi 123456", "", "dna", "gi|123456|Subject_1"),
+        (
+            "genbank { accession \"AB000001\", version 1 }",
+            source,
+            "dna",
+            "gb|AB000001.1|",
+        ),
+    ];
+    let values: Vec<_> = cases
+        .iter()
+        .map(|(other, descr, mol, _)| {
+            let text = format!(
+                "Bioseq ::= {{ id {{ local str \"Subject_1\", {other} }}, {descr}\
+                 inst {{ repr raw, mol {mol}, length 4 }} }}"
+            );
+            let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.expect("a Bioseq")
+        })
+        .collect();
+    let subjects: Vec<Bioseq<'_>> = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let sources: Vec<SubjectSource> = (0..cases.len()).map(SubjectSource::Bioseq).collect();
+    let printed = vec![true; cases.len()];
+    for believe in [false, true] {
+        let records = BioseqRecords::of(
+            &sources,
+            &scope,
+            believe,
+            false,
+            false,
+            super::super::refusals::TABULAR_FORMATS,
+            TitlesRead::SubjectIds {
+                printed: &printed,
+                subject_ids: true,
+            },
+        )
+        .expect("records");
+        for (at, (other, _, mol, sseqid)) in cases.iter().enumerate() {
+            let subject = &records.replaced[at]
+                .as_ref()
+                .expect("a replaced local id")
+                .subject;
+            let [id, _, _] = subject
+                .tabular_ids(*mol == "aa")
+                .expect("ids")
+                .expect("found");
+            assert_eq!(
+                String::from_utf8(id).unwrap(),
+                *sseqid,
+                "{other} {mol}, -parse_deflines {believe}"
+            );
+        }
+    }
+}
+
 /// The handles that a later object starts with (`LoaderRun::earlier_unpacked`): the unpacked
 /// accessions of the ids that the earlier objects' loads and found lookups registered, not the
 /// current object's, and none of a lookup that NCBI's report does not make (`unregistered`;

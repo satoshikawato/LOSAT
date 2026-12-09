@@ -6,7 +6,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use super::ber::{decode_full_set, decode_full_set_in};
-use super::defline_set::{alignment_line_id, compare, description_id, match_keys, Sic};
+use super::defline_set::{
+    alignment_line_id, compare, description_id, match_keys, HeadingBranch, Sic,
+};
 use super::label::{bare, content, fasta, first_gi, format_label};
 use super::model::{
     Dbtag, GiimportId, IdPat, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId,
@@ -541,7 +543,7 @@ fn block(set: &DeflineSet, protein: bool, show_gis: bool) -> String {
         if title.is_empty() && protein {
             title = b"unnamed protein product".to_vec();
         }
-        let id = with(|out| alignment_line_id(defline, show_gis, out));
+        let id = with(|out| alignment_line_id(defline, show_gis, HeadingBranch::DeflineSet, out));
         let prefix = if i == 0 { ">" } else { " " };
         lines.push(format!("{prefix}{id} {}", wrap60(&text(&title))));
     }

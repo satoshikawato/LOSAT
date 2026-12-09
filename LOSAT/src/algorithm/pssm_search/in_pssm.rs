@@ -1305,14 +1305,41 @@ pub(crate) fn psi_search_and_object_of(
 }
 
 /// What the descriptors of the PSSM's query Bioseq `query` give the reports of a database
-/// sequence that NCBI's scope finds it for (`PsiSearch::query_source`): its taxids
-/// (`writedb::deflines::descr_taxonomy`); `None` where it has neither taxid.
+/// sequence that NCBI's scope finds it for and the reports' titles of the query
+/// (`PsiSearch::query_source`): its taxids (`writedb::deflines::descr_taxonomy`) and, where a
+/// descriptor other than a title is there, the descriptors from which `GenerateDefline` makes
+/// its titles (`QuerySource::descriptors`); `None` where it has neither.
 fn query_source(
     query: &crate::report::serial::pssm::PssmQuery,
 ) -> Option<std::sync::Arc<crate::report::query_bioseq::QuerySource>> {
-    let taxonomy = crate::writedb::deflines::descr_taxonomy(query.descr.as_deref()?);
-    (taxonomy.taxid != 0 || !taxonomy.taxids.is_empty())
-        .then(|| std::sync::Arc::new(crate::report::query_bioseq::QuerySource { taxonomy }))
+    use crate::report::serial::asn_types::{table::member, Value};
+    use crate::report::serial::pssm::Seqdesc;
+    let descr = query.descr.as_deref()?;
+    let taxonomy = crate::writedb::deflines::descr_taxonomy(descr);
+    let descriptors = descr
+        .iter()
+        .any(|descriptor| !matches!(descriptor, Seqdesc::Title(_)))
+        .then(|| {
+            crate::report::defline::Descriptors(
+                descr
+                    .iter()
+                    .map(|descriptor| match descriptor {
+                        Seqdesc::Title(title) => Value::Choice(
+                            member::seqdesc::TITLE.at,
+                            Box::new(Value::Str(title.clone())),
+                        ),
+                        Seqdesc::Other(value) => value.clone(),
+                        Seqdesc::Empty => Value::Null,
+                    })
+                    .collect(),
+            )
+        });
+    (taxonomy.taxid != 0 || !taxonomy.taxids.is_empty() || descriptors.is_some()).then(|| {
+        std::sync::Arc::new(crate::report::query_bioseq::QuerySource {
+            taxonomy,
+            descriptors,
+        })
+    })
 }
 
 /// Records LOSAT's refusal `refusal` of a value of the PSSM that NCBI reads only after the search

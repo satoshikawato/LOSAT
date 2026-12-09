@@ -72,13 +72,30 @@ impl<'r> QueryRecordRef<'r> {
 }
 
 /// What the descriptors of a query Bioseq give the reports of a database sequence that NCBI's
-/// scope finds it for (`FoundBioseq`): a PSSM's query of `-in_pssm` may hold a BioSource or an
-/// Org-ref, whose taxids NCBI's tables read (`writedb::deflines::descr_taxonomy`); a FASTA
-/// query's Bioseq holds none.
+/// scope finds it for (`FoundBioseq`) and the reports' titles of that query: a PSSM's query of
+/// `-in_pssm` may hold a BioSource or an Org-ref, whose taxids NCBI's tables read
+/// (`writedb::deflines::descr_taxonomy`), and descriptors from which NCBI makes its titles; a
+/// FASTA query's Bioseq holds none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuerySource {
     /// `staxid` and `staxids` of the Bioseq.
     pub taxonomy: crate::report::tabular::TabularTaxonomy,
+    /// The descriptors from which `GenerateDefline` makes the Bioseq's titles
+    /// (`report::defline::BioseqFacts::descriptors`): the found record's in every report
+    /// (`ParsedSubject::described_by`) and the query's own in the XML and JSON reports; `None`
+    /// where they hold titles alone, which make the titles of the record's title as a FASTA
+    /// record's.
+    pub descriptors: Option<crate::report::defline::Descriptors>,
+}
+
+impl QuerySource {
+    /// The descriptors of the query Bioseq of `source`, where it has some that make its titles
+    /// (`QuerySource::descriptors`).
+    pub fn descriptors_of(
+        source: Option<&QuerySource>,
+    ) -> Option<&crate::report::defline::Descriptors> {
+        source.and_then(|source| source.descriptors.as_ref())
+    }
 }
 
 /// The searched queries whose scopes find a database sequence (`FoundShown::by_ordinal`): one

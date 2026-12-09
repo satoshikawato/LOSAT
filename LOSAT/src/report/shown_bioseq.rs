@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use crate::report::db_subject::{AllTabularIds, HitLoad, ParsedSubject};
-use crate::report::query_bioseq::QueryRecordRef;
+use crate::report::query_bioseq::{QueryRecordRef, QuerySource};
 use crate::report::tabular::{DeflineIds, TabularTaxonomy};
 use crate::seqdb::DbSequence;
 
@@ -90,7 +90,8 @@ impl FoundBioseq {
     /// second maker here cost a copy of every Bioseq made).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
         let believed = record.believed?;
-        let subject = ParsedSubject::of_record(believed, record.title);
+        let subject = ParsedSubject::of_record(believed, record.title)
+            .described_by(QuerySource::descriptors_of(record.source));
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
         if failed {
@@ -148,13 +149,21 @@ impl FoundBioseq {
             length: record.length,
             taxonomy: record_taxonomy(record),
             tax_deflines: std::sync::OnceLock::from(vec![
-                crate::report::tax_report::TaxDefline::of_record(id, record.title, protein),
+                crate::report::tax_report::TaxDefline::of_record(
+                    id,
+                    record.title,
+                    protein,
+                    QuerySource::descriptors_of(record.source),
+                ),
             ]),
             protein,
             letters: bioseq_letters(record.letters),
         };
         ShownBioseq {
-            record: Arc::new(ParsedSubject::of_record(&ids, record.title)),
+            record: Arc::new(
+                ParsedSubject::of_record(&ids, record.title)
+                    .described_by(QuerySource::descriptors_of(record.source)),
+            ),
             source,
         }
     }

@@ -247,16 +247,25 @@ pub struct TaxDefline {
 impl TaxDefline {
     /// The definition line of a `-subject` record read without `-parse_deflines`: its Bioseq has
     /// the local id `Subject_N` (`local_id`) and no `Blast-def-line`, so its title is the
-    /// generated one of the record's title `title`.
+    /// generated one of the record's title `title` (and of its Bioseq's `descriptors`, a found
+    /// PSSM query's, `report::query_bioseq::QuerySource::descriptors`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:911-929
-    pub fn of_record(local_id: &[u8], title: &[u8], protein: bool) -> Self {
+    pub fn of_record(
+        local_id: &[u8],
+        title: &[u8],
+        protein: bool,
+        descriptors: Option<&crate::report::defline::Descriptors>,
+    ) -> Self {
         TaxDefline {
             label: local_id.to_vec(),
             title: generated_title(
                 title,
                 protein,
-                &crate::report::defline::BioseqFacts::default(),
+                &crate::report::defline::BioseqFacts {
+                    descriptors: descriptors.cloned(),
+                    ..crate::report::defline::BioseqFacts::default()
+                },
             ),
             taxid: 0,
         }
@@ -489,7 +498,7 @@ impl TaxSource<'_> {
         match (self.parsed, self.plain) {
             (Some(subject), _) => subject.tax_deflines(protein),
             (None, TaxPlain::Record { local_id, title }) => {
-                vec![TaxDefline::of_record(local_id, title, protein)]
+                vec![TaxDefline::of_record(local_id, title, protein, None)]
             }
             (
                 None,

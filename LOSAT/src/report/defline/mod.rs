@@ -99,7 +99,28 @@ pub struct BioseqFacts {
     /// `m_LocalAnnotsOnly` (`fLocalAnnotsOnly`, set by blastdbcmd's `CFastaOstream` with
     /// `fNoExpensiveOps`): an empty protein title is not `unnamed protein product`.
     pub local_annots_only: bool,
+    /// The descriptors of a Bioseq that holds them (a PSSM's query Bioseq: [`Descriptors`]),
+    /// which `x_SetFlags` reads in place of `taxname` and `has_source`; `None` for a record read
+    /// from FASTA or a database sequence, whose Bioseq has none beyond its title and source.
+    pub descriptors: Option<Descriptors>,
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:840-1150
+/// The descriptors of a query Bioseq read from ASN.1 (a PSSM's query of `-in_pssm`) in their
+/// order, each a `Seqdesc` value (a title as its string, a descriptor stated as `NULL` as
+/// `Value::Null`), from which `CDeflineGenerator` takes its flags, its title and the name and
+/// organelle of its first source (`writedb::asn_defline::scan_descriptors_into`, the port that
+/// makeblastdb's titles of ASN.1 input use). Shared, not copied, by each title made of it.
+#[derive(Clone, Debug)]
+pub struct Descriptors(pub std::sync::Arc<[crate::report::serial::asn_types::Value]>);
+
+impl PartialEq for Descriptors {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl Eq for Descriptors {}
 
 /// The name of the organism of a database sequence's first source (`BioseqFacts::taxname`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -120,6 +141,11 @@ pub enum SourceTaxname {
     /// batch whose report shows the title (`common::database::null_mapped_refusal`,
     /// `common::database::batch_loads_error`; lines DBID rf-1 and rf-2).
     NullMapped(NullMappedLookup),
+    /// A query Bioseq read from ASN.1 that NCBI's scope finds for a database sequence (a PSSM's
+    /// query of `-in_pssm`, `report::query_bioseq::QuerySource`): its descriptors, from which
+    /// `GenerateDefline` takes the name of its first source and the rest of its flags
+    /// (`BioseqFacts::descriptors`); no name here.
+    Described(Descriptors),
 }
 
 /// The lookup of a [`SourceTaxname::NullMapped`] source: the empty `taxdb.btd` that it reads and
@@ -156,12 +182,22 @@ impl SourceTaxname {
 
     pub fn name(&self) -> Result<Option<std::sync::Arc<[u8]>>, &'static str> {
         match self {
-            SourceTaxname::Unnamed | SourceTaxname::Nameless => Ok(None),
+            SourceTaxname::Unnamed | SourceTaxname::Nameless | SourceTaxname::Described(_) => {
+                Ok(None)
+            }
             SourceTaxname::Named(name) | SourceTaxname::Undecodable { name, .. } => {
                 Ok(Some(std::sync::Arc::clone(name)))
             }
             SourceTaxname::Refused(reason) => Err(reason),
             SourceTaxname::NullMapped(_) => Err(NULL_MAPPED_SOURCE),
+        }
+    }
+
+    /// The descriptors of a [`SourceTaxname::Described`] Bioseq.
+    pub fn descriptors(&self) -> Option<&Descriptors> {
+        match self {
+            SourceTaxname::Described(descriptors) => Some(descriptors),
+            _ => None,
         }
     }
 
@@ -335,7 +371,7 @@ impl BioseqFacts {
             Some((seq, country, num)) => (true, *seq, country.as_slice(), num.as_slice()),
             None => (false, 0, &[][..], &[][..]),
         };
-        DeflineInput {
+        let mut inp = DeflineInput {
             leave_prefix_suffix,
             local_annots_only: self.local_annots_only,
             is_aa: protein,
@@ -357,7 +393,19 @@ impl BioseqFacts {
             has_source: self.has_source,
             taxname: self.taxname.as_deref().unwrap_or_default(),
             ..DeflineInput::default()
+        };
+        if let Some(Descriptors(descriptors)) = &self.descriptors {
+            // A descriptor stated as `NULL` stops NCBI's query set-up before any title is made
+            // (`pssm_search::in_pssm`), so the walk's stop there is never reached here.
+            if let Ok(has_autodef) =
+                crate::writedb::asn_defline::scan_descriptors_into(descriptors, &[], true, &mut inp)
+            {
+                inp.has_autodef = has_autodef;
+            }
+            inp.use_pdb_compound_for_defline =
+                flags::compute_use_pdb_compound(inp.is_pdb, inp.is_na, inp.length, inp.comment);
         }
+        inp
     }
 }
 
@@ -389,6 +437,7 @@ pub(crate) fn bioseq_facts_with_warn(
         taxname: None,
         has_source: false,
         local_annots_only: false,
+        descriptors: None,
     }
 }
 

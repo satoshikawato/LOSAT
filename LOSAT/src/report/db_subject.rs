@@ -5141,6 +5141,20 @@ impl ParsedSubject {
         }
     }
 
+    /// This `-subject` or query record (`of_record`) as the Bioseq read from ASN.1 whose
+    /// descriptors are `descriptors` (a PSSM's query of `-in_pssm` that NCBI's scope finds for a
+    /// database sequence): its titles are made from them (`SourceTaxname::Described`); a record
+    /// without them keeps its own.
+    pub(crate) fn described_by(
+        mut self,
+        descriptors: Option<&crate::report::defline::Descriptors>,
+    ) -> Self {
+        if let Some(descriptors) = descriptors {
+            self.source = SourceTaxname::Described(descriptors.clone());
+        }
+        self
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
     /// The subject of a Seq-align id `alignment_id` that no Bioseq of NCBI's scope holds and for
     /// which NCBI asks no server (a local or SRA Seq-id that neither the request nor the database
@@ -6376,6 +6390,7 @@ impl ParsedSubject {
         let mut facts = bioseq_facts(&self.target().ids);
         facts.has_source = self.has_source();
         facts.taxname = self.source.name().ok().flatten();
+        facts.descriptors = self.source.descriptors().cloned();
         facts
     }
 

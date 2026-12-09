@@ -137,6 +137,12 @@ export interface RunSnapshot {
   readonly number: number;
   readonly program: ProgramId;
   /**
+   * The run's task: the argv's -task, else the engine's default; absent for a program without tasks, and where the engine
+   * could not describe the program when the run was queued. Resolved once, when the run is queued, and read by every name
+   * of the run's files (`exportPrefix`) and by the Results label, so that they all carry the same task (WUX-3).
+   */
+  readonly task?: string;
+  /**
    * The run's name (NCBI's "Job Title"), without the white space around it; absent when
    * none was given. It is never part of the argv.
    */

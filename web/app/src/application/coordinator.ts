@@ -13,7 +13,6 @@
 // included records with their IDs and lengths, which the engine checks at `register`.
 import {
   failureText,
-  CUSTOM_OUTPUT,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
   type DirectoryFile,
@@ -42,7 +41,18 @@ import {
 } from 'losat/ports';
 import { buildArgv, optionValue, runTask } from '../domain/argv';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
-import { archiveOutput, inputFileName, outputFileName, outputMediaType, outputNumber, printedFileName, printedFileType, runFileName, runOutputs } from '../domain/output-format';
+import {
+  archiveFileName,
+  archiveMediaType,
+  archiveOutput,
+  inputFileName,
+  outputFileName,
+  outputMediaType,
+  printedFileName,
+  printedFileType,
+  runFileName,
+  runOutputs,
+} from '../domain/output-format';
 import {
   isTerminal,
   isToolSnapshot,
@@ -68,6 +78,8 @@ import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo } from '
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
+// results.ts imports `isToolRun` from here: the cycle is crossed only by functions called after both modules have loaded.
+import { archiveOf } from './results';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
@@ -203,7 +215,11 @@ export interface MaskDataHandover {
   readonly origin: ToolFileOrigin;
 }
 
-/** A completed `-outfmt 11` BLAST archive output from this session, offered to Format Archive (`blast_formatter`). */
+/**
+ * The BLAST archive of a completed search of this session, offered to Format Archive (`blast_formatter`): the run and the
+ * archive's name (`archiveFileName`). It names no output: the read (`Coordinator.getArchiveFile`) asks `archiveOf` which
+ * output holds the archive.
+ */
 export interface SessionArchiveEntry {
   readonly runId: string;
   readonly runNumber: number;
@@ -211,13 +227,14 @@ export interface SessionArchiveEntry {
   readonly name: string;
 }
 
-/** The `-outfmt 11` output of `run` as Format Archive's archive: a completed search whose `-outfmt 11` output was written. */
+/** The archive of `run` as Format Archive's archive: a completed search whose archive is stored (`archiveOf`). */
 export function sessionArchiveOf(run: AnyRunView): SessionArchiveEntry | undefined {
-  if (isToolRun(run) || run.status !== 'completed' || run.result === undefined) return undefined;
-  if (outputNumber(run.snapshot.argv, CUSTOM_OUTPUT) !== 11) return undefined;
-  if (run.result.failed.some((failed) => failed.output === CUSTOM_OUTPUT)) return undefined;
+  if (isToolRun(run)) return undefined;
+  const archive = archiveOf(run);
+  // A lost archive is not offered, as a failed output is not (WUX-3 design §5.3).
+  if (archive === undefined || 'lost' in archive) return undefined;
   const { runId, number, program } = run.snapshot;
-  return { runId, runNumber: number, program, name: `run_${number}_${program}.asn` };
+  return { runId, runNumber: number, program, name: archiveFileName(run.snapshot) };
 }
 
 export interface AppState {
@@ -424,10 +441,12 @@ export class Coordinator {
       // The number that the run will have (numbers are given on success only, so that a request that fails leaves no gap) and its time.
       const number = this.nextNumber + index;
       let argv: readonly string[];
+      let task: string | undefined;
       let queryName: string;
       let subjectName: string;
       try {
         // The task of the run's names is the argv's, whatever the names of the inputs: a made input is named after the task is known.
+        // It is resolved here once, and the snapshot keeps it (`RunSnapshot.task`) for every name of the run and its Results label.
         const probe = buildArgv({
           program: request.program,
           ...(request.queryFile !== undefined
@@ -437,8 +456,8 @@ export class Coordinator {
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
-        const task = await this.taskOfArgv(request.program, probe, descriptions);
-        const run = { number, program: request.program, task, queuedAt };
+        task = await this.taskOfArgv(request.program, probe, descriptions);
+        const run = { number, program: request.program, ...(task === undefined ? {} : { task }), queuedAt };
         if (request.queryFile !== undefined) {
           queryName = request.queryFile.name;
         } else {
@@ -498,6 +517,7 @@ export class Coordinator {
         request,
         number,
         queuedAt,
+        task,
         argv,
         queryName,
         subjectName,
@@ -527,7 +547,7 @@ export class Coordinator {
     /** The bytes of the registry file of each snapshot, in their order. */
     const conffiles: Array<Blob | undefined> = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
-    for (const [index, { request, number, queuedAt, argv, queryName, subjectName, conffile, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
+    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
       let query: InputSnapshot;
       let subject: InputSnapshot;
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
@@ -566,6 +586,7 @@ export class Coordinator {
           runId: this.deps.newRunId(),
           number,
           program: request.program,
+          ...(task === undefined ? {} : { task }),
           ...(title ? { title } : {}),
           argv,
           query,
@@ -668,9 +689,8 @@ export class Coordinator {
   async exportOutput(runId: string, output: RunOutput): Promise<void> {
     const view = this.findSearch(runId);
     if (view?.result === undefined) throw new Error('only runs that kept their outputs can be exported');
-    const { number, program, argv, queuedAt } = view.snapshot;
-    const [bytes, task] = await Promise.all([this.deps.data.readOutput(runId, output), this.taskOf(view.snapshot)]);
-    this.deps.downloader.save(outputFileName({ number, program, task, queuedAt, argv }, output), bytes, outputMediaType(argv, output));
+    const bytes = await this.deps.data.readOutput(runId, output);
+    this.deps.downloader.save(outputFileName(view.snapshot, output), bytes, outputMediaType(view.snapshot.argv, output));
   }
 
   /**
@@ -682,9 +702,7 @@ export class Coordinator {
     const view = this.findSearch(runId);
     const file: RunFile | undefined = view?.record.runFiles?.[index];
     if (view === undefined || file === undefined) throw new Error('the run has no such file');
-    const { number, program, argv, queuedAt } = view.snapshot;
-    const task = await this.taskOf(view.snapshot);
-    this.deps.downloader.save(runFileName({ number, program, task, queuedAt, argv }, file.name, runFileOption(file)), file.bytes, 'text/plain');
+    this.deps.downloader.save(runFileName(view.snapshot, file.name, runFileOption(file)), file.bytes, 'text/plain');
   }
 
   /**
@@ -713,9 +731,7 @@ export class Coordinator {
     const bytes = view?.record.printed;
     const kind = view?.snapshot.prints;
     if (view?.status !== 'completed' || bytes === undefined || kind === undefined) throw new Error('the run printed no text');
-    const { number, program, argv, queuedAt } = view.snapshot;
-    const task = await this.taskOf(view.snapshot);
-    this.deps.downloader.save(printedFileName({ number, program, task, queuedAt, argv }, kind, bytes), bytes, printedFileType(bytes).type);
+    this.deps.downloader.save(printedFileName(view.snapshot, kind, bytes), bytes, printedFileType(bytes).type);
   }
 
   /** Reads up to `maxBytes` of a committed tool run's output (`'stdout'`, `'stderr'`, or `'file:N'`). */
@@ -830,8 +846,8 @@ export class Coordinator {
     return entries.reverse();
   }
 
-  /** Completed `-outfmt 11` search outputs from this session, newest first, for Format Archive. */
-  sessionOutfmt11Archives(): readonly SessionArchiveEntry[] {
+  /** The archives of the completed searches of this session (`sessionArchiveOf`), newest first, for Format Archive. */
+  sessionArchives(): readonly SessionArchiveEntry[] {
     const entries: SessionArchiveEntry[] = [];
     for (const run of this.state.get().runs) {
       const entry = sessionArchiveOf(run);
@@ -840,12 +856,18 @@ export class Coordinator {
     return entries.reverse();
   }
 
-  /** Reads one compatibility output of a completed search run as a `File` (e.g. `-outfmt 11` archive for `blast_formatter`). */
-  async getOutputFile(runId: string, output: RunOutput, fileName: string): Promise<File> {
+  /**
+   * Reads the archive of a completed search as a `File` named `fileName`, for `blast_formatter`: from the output that
+   * `archiveOf` says holds it (stream 13, or the output of an own -outfmt 11). Rejects for a run whose archive is lost.
+   */
+  async getArchiveFile(runId: string, fileName: string): Promise<File> {
     const view = this.findSearch(runId);
     if (view?.result === undefined) throw new Error('run has no outputs');
-    const bytes = await this.deps.data.readOutput(runId, output);
-    return new File([bytes.slice()], fileName, { type: outputMediaType(view.snapshot.argv, output) });
+    const archive = archiveOf(view);
+    if (archive === undefined) throw new Error(`run ${view.snapshot.number} keeps no archive`);
+    if ('lost' in archive) throw new Error(`the archive of run ${view.snapshot.number} is not stored`);
+    const bytes = await this.deps.data.readOutput(runId, archive.output);
+    return new File([bytes.slice()], fileName, { type: archiveMediaType() });
   }
 
   /**
@@ -857,16 +879,14 @@ export class Coordinator {
     return { file: new Blob([bytes]), sha256: await this.deps.digest(bytes) };
   }
 
-  /** The task of a run for its files' names: the argv's, or the engine's default; none without the engine's description. */
-  private taskOf(snapshot: RunSnapshot): Promise<string | undefined> {
-    return this.taskOfArgv(snapshot.program, snapshot.argv);
-  }
-
-  /** `descriptions` keeps what the engine said of each program, for the requests of one press. */
+  /**
+   * The task of a run that is queued, for its snapshot (`RunSnapshot.task`): the argv's, or the engine's default; none
+   * without the engine's description. `descriptions` keeps what the engine said of each program, for the requests of one press.
+   */
   private async taskOfArgv(
     program: ProgramId,
     argv: readonly string[],
-    descriptions: Map<ProgramId, Promise<ProgramDescription | undefined>> = new Map(),
+    descriptions: Map<ProgramId, Promise<ProgramDescription | undefined>>,
   ): Promise<string | undefined> {
     let asked = descriptions.get(program);
     if (asked === undefined) descriptions.set(program, (asked = this.deps.engine.describe(program).catch(() => undefined)));
@@ -1312,6 +1332,8 @@ interface Prepared {
   /** The run's number and the time of its "Run LOSAT" (the names of its made inputs have them). */
   readonly number: number;
   readonly queuedAt: number;
+  /** The run's task (`RunSnapshot.task`), resolved once for the names of its files; undefined for none. */
+  readonly task: string | undefined;
   readonly argv: readonly string[];
   readonly queryName: string;
   readonly subjectName: string;

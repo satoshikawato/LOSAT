@@ -3,6 +3,7 @@ import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
 import type { EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
+import { archiveFileName } from '../../src/domain/output-format';
 import { buildBlastFormatterArgv, changedBlastFormatterOptionsCount, isCountsOutputFile } from '../../src/domain/tool-argv';
 import {
   BLAST_FORMATTER_DEFAULT_OUTFMT,
@@ -164,14 +165,18 @@ describe('BlastFormatterDraft', () => {
 
   it('supports session -outfmt 11 shortcut and refuses -rid via validateTool', async () => {
     const { draft, queued, getSessionArchiveFile } = setup();
-    draft.useSessionArchive({ runId: 'r1', runNumber: 1, program: 'blastn', name: 'run_1_blastn.asn' });
+    // The archive's one name (WUX-3 design §5.4), from the run's snapshot: the file in the run directory and `-archive`.
+    const name = archiveFileName({ number: 1, program: 'blastn', task: 'megablast', queuedAt: 1_764_807_015_000 });
+    expect(name).toBe('losat-run1-blastn-megablast-20251204T001015Z.outfmt11.asn');
+    draft.useSessionArchive({ runId: 'r1', runNumber: 1, program: 'blastn', name });
     await waitDescribed(draft);
 
     const res = await draft.submit();
     expect(res.ok).toBe(true);
-    expect(getSessionArchiveFile).toHaveBeenCalledWith('r1', 'run_1_blastn.asn');
+    expect(getSessionArchiveFile).toHaveBeenCalledWith('r1', name);
+    expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', name]);
     expect(queued[0]!.directory[0]).toMatchObject({
-      name: 'run_1_blastn.asn',
+      name,
       origin: { kind: 'archive', runNumber: 1 },
     });
 

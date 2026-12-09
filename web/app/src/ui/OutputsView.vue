@@ -14,7 +14,7 @@ import { OutputReader, OutputSaver } from '../application/outputs';
 import { failedOutput, keptOutputs } from '../application/results';
 import { commandWords } from '../domain/argv';
 import { fromText } from '../domain/input-parts';
-import { isBinaryOutput, outfmtOf } from '../domain/output-format';
+import { archiveOutput, isBinaryOutput, outfmtOf } from '../domain/output-format';
 import CommandText from './CommandText.vue';
 import { placeParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
@@ -99,8 +99,11 @@ const tabs = computed(() => [
         },
       ]),
 ]);
-/** The archive that "Format archive…" opens in Format Archive: the `-outfmt 11` output of a completed search, when it is the one shown. */
-const archive = computed(() => (format.value === CUSTOM_OUTPUT ? sessionArchiveOf(props.run) : undefined));
+/**
+ * The archive that "Format archive…" opens in Format Archive: the `-outfmt 11` output of a completed search, when it is the
+ * one shown (the output that holds the run's archive, `archiveOutput`; a lost one is not offered, `sessionArchiveOf`).
+ */
+const archive = computed(() => (format.value === archiveOutput(props.run.snapshot.argv) ? sessionArchiveOf(props.run) : undefined));
 
 const reader = new OutputReader(props.coordinator);
 /**

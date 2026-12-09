@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CUSTOM_OUTPUT, OUTPUT_FORMATS } from 'losat/domain';
 import {
+  archiveFileName,
+  archiveMediaType,
   customOutfmt,
   FORMAT_NAMES,
   formatNumber,
@@ -84,6 +86,20 @@ describe('outputFileName', () => {
       'losat-run3-blastn-megablast-20251104T111640Z.outfmt7-custom.txt',
     );
     expect(outputFileName({ ...run, argv: argv('-outfmt', '7 std') }, 7)).toBe('losat-run3-blastn-megablast-20251104T111640Z.outfmt7.txt');
+  });
+
+  // WUX-3 design §5.3 (reviews r2 L-new-1, r4 L-r4-2): the archive of a run has one name and one media type, made from the
+  // run's snapshot; the output of an own -outfmt 11 is the run's archive, and takes them.
+  it('names the archive of a run once, and the output of an own -outfmt 11 by that name', () => {
+    expect(archiveFileName(run)).toBe('losat-run3-blastn-megablast-20251104T111640Z.outfmt11.asn');
+    expect(archiveMediaType()).toBe('text/plain');
+    for (const value of ['11', ' 11 ', '+011', '11 qseqid']) {
+      const own = argv('-outfmt', value);
+      expect(outputFileName({ ...run, argv: own }, CUSTOM_OUTPUT), value).toBe(archiveFileName(run));
+      expect(outputMediaType(own, CUSTOM_OUTPUT), value).toBe(archiveMediaType());
+    }
+    // A program without tasks, and a run queued while the engine could not give its task: no task in the name.
+    expect(archiveFileName({ number: 3, program: 'tblastx', queuedAt: run.queuedAt })).toBe('losat-run3-tblastx-20251104T111640Z.outfmt11.asn');
   });
 
   // W11: each format's extension (NCBI's Web BLAST downloads), "-custom" where words follow the number.

@@ -2,10 +2,10 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // verification badge, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it } from 'vitest';
-import type { MessagePlace } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
 import type { AppState, RunView, ToolRunView } from '../../src/application/coordinator';
-import { keptOutputs, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import { archiveOf, keptOutputs, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { headingTitle } from '../../src/domain/outfmt0';
@@ -33,7 +33,7 @@ import {
 } from '../../src/domain/verification';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import type { FailedOutput } from '../../src/ports/data';
+import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
 import { NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 
@@ -526,6 +526,59 @@ function setup(
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// WUX-3 design §5.3 (review r6 L-r6-1): the one rule of whether a run's archive can be read, and from which output.
+describe('archiveOf', () => {
+  const own11 = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '11'];
+  const view = (
+    options: { argv?: readonly string[]; status?: RunView['status']; failed?: readonly FailedOutput[]; archiveLost?: ArchiveLoss; result?: false } = {},
+  ): RunView => ({
+    snapshot: snapshot('r1', options.argv),
+    status: options.status ?? 'completed',
+    record: { runtimePath: 'serial', threads: 1, messages: 'diagnostics' },
+    ...(options.result === false
+      ? {}
+      : {
+          result: {
+            runId: 'r1',
+            byteLengths: { 0: 1, 6: 1, 7: 1 },
+            hitCount: 0,
+            failed: options.failed ?? [],
+            ...(options.archiveLost === undefined ? {} : { archiveLost: options.archiveLost }),
+          },
+        }),
+  });
+
+  it('gives stream 13 where the run stored its archive, and why not where the result reports it lost', () => {
+    expect(archiveOf(view())).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveOf(view({ archiveLost: { reason: 'storage-full' } }))).toEqual({ lost: { reason: 'storage-full' } });
+    expect(archiveOf(view({ archiveLost: { reason: 'failed', error: 'diagnostics' } }))).toEqual({ lost: { reason: 'failed', error: 'diagnostics' } });
+    // The failure of an output of the run is not the archive's.
+    expect(archiveOf(view({ failed: [{ output: 6, error: 'diagnostics' }] }))).toEqual({ output: ARCHIVE_STREAM });
+  });
+
+  it('gives the output of an own -outfmt 11, or where its error is when the run could not write it', () => {
+    expect(archiveOf(view({ argv: own11 }))).toEqual({ output: CUSTOM_OUTPUT });
+    expect(archiveOf(view({ argv: own11, failed: [{ output: CUSTOM_OUTPUT, error: 'diagnostics' }] }))).toEqual({
+      lost: { reason: 'failed', error: 'diagnostics' },
+    });
+    expect(archiveOf(view({ argv: own11, failed: [{ output: 0, error: 'diagnostics' }] }))).toEqual({ output: CUSTOM_OUTPUT });
+  });
+
+  it('gives none for a run that is not a completed search with a result', () => {
+    // A failed run keeps the outputs written before its error, and no archive (the engine discards it).
+    expect(archiveOf(view({ status: 'failed' }))).toBeUndefined();
+    expect(archiveOf(view({ argv: own11, status: 'failed' }))).toBeUndefined();
+    expect(archiveOf(view({ status: 'running', result: false }))).toBeUndefined();
+    expect(archiveOf(view({ result: false }))).toBeUndefined();
+    const tool: ToolRunView = {
+      snapshot: { kind: 'tool', runId: 't1', number: 2, tool: 'blast_formatter', stage: 'format', argv: ['blast_formatter'], directory: [], queuedAt: 0 },
+      status: 'completed',
+      record: { runtimePath: 'serial', exitStatus: 0 },
+    };
+    expect(archiveOf(tool)).toBeUndefined();
+  });
+});
 
 describe('ResultsBrowser', () => {
   it('uses RunRecord.readRecords for query and subject metadata when an assembled input read differently (D17)', async () => {
@@ -1248,13 +1301,20 @@ describe('ResultsBrowser', () => {
     });
   });
 
-  it("names the task of a run: the argv's, else the engine's default", async () => {
-    const byDefault = setup();
+  // WUX-3 design §5.3 (review r5 L-r5-2): the label's task is the run's, resolved once when it was queued
+  // (`RunSnapshot.task`), as in the names of its files; describe at load time gives none.
+  it("names the task of a run: the one its snapshot keeps (the argv's, else the engine's default when it was queued)", async () => {
+    const byDefault = setup({ snapshot: { task: 'megablast' } });
     await byDefault.results.open('r1');
     expect(byDefault.results.state.get().loaded!.task).toBe('megablast');
-    const given = setup({ argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-task', 'blastn'] });
+    const given = setup({ argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-task', 'blastn'], snapshot: { task: 'blastn' } });
     await given.results.open('r1');
     expect(given.results.state.get().loaded!.task).toBe('blastn');
+    // A run queued while the engine could not describe its program has no task, in its names and its label alike,
+    // whatever the engine's description says now.
+    const none = setup();
+    await none.results.open('r1');
+    expect(none.results.state.get().loaded!.task).toBeUndefined();
   });
 
   it('gives no tool badge when describeTool rejects or is absent, and shows Supported once describeTool succeeds', async () => {

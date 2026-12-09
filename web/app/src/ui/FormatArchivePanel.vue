@@ -79,7 +79,7 @@ const summary = computed(
 
 const sessionArchives = computed(() => {
   void appState.value.runs;
-  return props.coordinator.sessionOutfmt11Archives();
+  return props.coordinator.sessionArchives();
 });
 
 watch(

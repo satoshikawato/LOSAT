@@ -296,7 +296,7 @@ function options(run: RunView): readonly string[] {
   return run.snapshot.argv.slice(5);
 }
 
-/** The program and the task that the search used (the argv's, or the engine's default once the run is read). */
+/** The program and the task that the search used (the run's, `RunSnapshot.task`: the argv's, or the engine's default), once the run is read. */
 const programText = computed(() => {
   const run = selectedSearch.value;
   if (run === undefined) return '';

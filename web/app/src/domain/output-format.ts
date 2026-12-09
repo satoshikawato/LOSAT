@@ -145,14 +145,20 @@ export function runOutputs(argv: readonly string[]): readonly RunOutput[] {
   return customOutfmt(argv) === undefined ? OUTPUT_FORMATS : [...OUTPUT_FORMATS, CUSTOM_OUTPUT];
 }
 
+/** The format of the BLAST archive (`-outfmt 11`), from which the other formats are made. */
+const ARCHIVE_FORMAT = 11;
+
+/** Where a run keeps its archive (`archiveOutput`): the output of its own -outfmt 11, or stream 13. */
+export type ArchiveOutput = typeof CUSTOM_OUTPUT | typeof ARCHIVE_STREAM;
+
 /**
  * Where a run of `argv` keeps its archive, the BLAST archive (outfmt 11) from which the other formats are made: its own
  * output where the argv asks for -outfmt 11 (the engine writes it once), else the archive that every search writes
  * beside its outputs (stream 13, docs/web/abi_v2.md §5). The one rule of where the archive is: the data layer opens it
- * (`openRun`) and the fake engine writes it by it.
+ * (`openRun`), the fake engine writes it by it, and `archiveOf` (application/results.ts) reads it by it.
  */
-export function archiveOutput(argv: readonly string[]): typeof CUSTOM_OUTPUT | typeof ARCHIVE_STREAM {
-  return outputNumber(argv, CUSTOM_OUTPUT) === 11 ? CUSTOM_OUTPUT : ARCHIVE_STREAM;
+export function archiveOutput(argv: readonly string[]): ArchiveOutput {
+  return outputNumber(argv, CUSTOM_OUTPUT) === ARCHIVE_FORMAT ? CUSTOM_OUTPUT : ARCHIVE_STREAM;
 }
 
 /**
@@ -181,22 +187,46 @@ export function outfmtOf(argv: readonly string[], output: RunOutput): string {
  * (`losat-run3-blastn-megablast-20261104T111530Z.outfmt6.txt`). The output of the argv's -outfmt
  * has the extension of its format (`…outfmt5.xml`, `…outfmt10.csv`, `…outfmt9.asnb`, `…outfmt13.zip`), and
  * `-custom` after the number where words configure it (`…outfmt6-custom.txt`, BLAST+'s "custom
- * format" of its -outfmt help; outfmt 5 ignores words).
+ * format" of its -outfmt help; outfmt 5 ignores words). The output of an own -outfmt 11 is the run's archive, named
+ * by `archiveFileName`.
  */
 export function outputFileName(run: ExportedRun, output: RunOutput): string {
+  // The run's own -outfmt 11 is its archive: the archive's one name.
+  if (output === archiveOutput(run.argv)) return archiveFileName(run);
   const number = outputNumber(run.argv, output);
   const format = output === CUSTOM_OUTPUT && configures(outfmtOf(run.argv, output)) ? `${number}-custom` : String(number);
   const { extension } = FILE_TYPES[number] ?? TEXT_FILE;
   return `${exportPrefix(run)}.outfmt${format}.${extension}`;
 }
 
-/** What names the files of a run: its number, program, task and the time of its "Run LOSAT". */
+/**
+ * What names the files of a run: its number, program, task and the time of its "Run LOSAT". A search's names are given
+ * its snapshot itself (`RunSnapshot`), whose task was resolved once, when the run was queued, so that every file of the
+ * run carries the same task.
+ */
 export interface ExportedRun {
   readonly number: number;
   readonly program: string;
-  readonly task?: string | undefined;
+  /** The run's task (`RunSnapshot.task`; a tool run's stage); absent for none. */
+  readonly task?: string;
   readonly queuedAt: number;
   readonly argv: readonly string[];
+}
+
+/**
+ * The file name of a run's archive, the BLAST archive (`archiveOutput`) from which the other formats are made: the run's
+ * start of the names of its files, then `outfmt11` and the format's extension
+ * (`losat-run3-blastn-megablast-20261204T003015Z.outfmt11.asn`). The one name of the archive: its Download, the file in
+ * Format Archive's run directory and the session's archive list (`sessionArchiveOf`) all use it, and `outputFileName`
+ * gives it for the output of a run's own -outfmt 11.
+ */
+export function archiveFileName(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>): string {
+  return `${exportPrefix(run)}.outfmt${ARCHIVE_FORMAT}.${FILE_TYPES[ARCHIVE_FORMAT]!.extension}`;
+}
+
+/** The media type of a run's archive (`archiveFileName`): that of its format, whichever output holds it. */
+export function archiveMediaType(): string {
+  return FILE_TYPES[ARCHIVE_FORMAT]!.type;
 }
 
 /** The start of the name of every file of a run that the page saves (`losat-run3-blastn-megablast-20261104T111530Z`). */

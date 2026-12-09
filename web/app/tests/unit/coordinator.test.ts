@@ -1,7 +1,17 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type MessagePlace, type OutputFormat, type RegistryFile, type RunFile, type ShownIds } from 'losat/domain';
+import {
+  ARCHIVE_STREAM,
+  CUSTOM_OUTPUT,
+  OUTPUT_FORMATS,
+  type MessagePlace,
+  type OutputFormat,
+  type OutputPlace,
+  type RegistryFile,
+  type RunFile,
+  type ShownIds,
+} from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
   runOutputFailedOf,
@@ -17,8 +27,10 @@ import {
   type StartResult,
   type ValidationResult,
 } from 'losat/ports';
-import { Coordinator, isToolRun, type RunView, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
+import { Coordinator, isToolRun, sessionArchiveOf, type RunView, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
+import { archiveFileName, archiveMediaType } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
 import type { RunStatus } from '../../src/domain/run';
@@ -124,6 +136,8 @@ class ManualEngine implements EngineGateway {
   messages: MessagePlace = 'diagnostics';
   /** The text that the next runs print in place of a search (`RuntimeInfo.printed`). */
   printed?: Uint8Array;
+  /** Where the error is of the archive (stream 13) that the next runs discard, as the engine does when it cannot write it. */
+  archiveDiscard?: OutputPlace;
 
   /** How many times the engine was asked to describe a program. */
   described = 0;
@@ -148,6 +162,7 @@ class ManualEngine implements EngineGateway {
           const writer = new RunOutputWriter(output);
           writer.write(6, new TextEncoder().encode(`${req.runId}\n`));
           writer.write(DIAGNOSTICS_STREAM, new TextEncoder().encode(`Warning: ${req.runId}\n`));
+          if (this.archiveDiscard !== undefined) writer.discard(ARCHIVE_STREAM, this.archiveDiscard);
           writer.end();
           resolve({
             path: 'fake',
@@ -1028,6 +1043,114 @@ describe('Coordinator', () => {
     await waitFor(coordinator, ownFailed, 'failed');
     expect(viewOf(coordinator, ownFailed)!.result!.archiveLost).toBeUndefined();
     expect(await coordinator.readOutput(ownFailed, CUSTOM_OUTPUT)).toBe(`# ${FAKE_MARKER}\n`);
+  });
+
+  // WUX-3 design §5.3 (review r4 L-r4-2): the run's task is resolved once, when it is queued, and kept in its snapshot, so
+  // that every name of its archive is the same one (`archiveFileName`): its Download, the session's archive list and the
+  // file in Format Archive's run directory (`-archive`).
+  it('names the archive of a blastn run without -task once, with the engine\'s default task, wherever it goes', async () => {
+    const { coordinator, saved } = setup();
+    const runId = (await coordinator.enqueue({ ...request, extra: ['-outfmt', '11'] })).runId!;
+    await waitFor(coordinator, runId, 'completed');
+    const view = viewOf(coordinator, runId)!;
+    expect(view.snapshot.task).toBe('megablast');
+    const name = 'losat-run1-blastn-megablast-19700101T000001Z.outfmt11.asn';
+    expect(archiveFileName(view.snapshot)).toBe(name);
+    await coordinator.exportOutput(runId, CUSTOM_OUTPUT);
+    expect(saved.map((file) => [file.fileName, file.type])).toEqual([[name, archiveMediaType()]]);
+    const entry = sessionArchiveOf(view)!;
+    expect(entry).toEqual({ runId, runNumber: 1, program: 'blastn', name });
+    const fake = new FakeEngine();
+    const queued: ToolRequest[] = [];
+    const draft = new BlastFormatterDraft({
+      engine: {
+        describeTool: (tool: string) => fake.describeTool(tool),
+        validateTool: (argv: readonly string[]) => fake.validateTool(argv),
+        start: (argv: readonly string[]) => fake.start(argv),
+      },
+      enqueueToolAll: async (requests) => {
+        queued.push(...requests);
+        return { ok: true, runIds: requests.map((_, index) => `tool-${index + 1}`) };
+      },
+      getSessionArchiveFile: (id, fileName) => coordinator.getArchiveFile(id, fileName),
+      isBusy: () => false,
+      debounceMs: 0,
+    });
+    draft.useSessionArchive(entry);
+    await vi.waitFor(() => expect(draft.state.get().description).toBeDefined());
+    expect((await draft.submit()).ok).toBe(true);
+    expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', name]);
+    expect(queued[0]!.directory[0]!.name).toBe(name);
+    expect(new TextDecoder().decode(await queued[0]!.directory[0]!.file.arrayBuffer())).toBe(saved[0]!.text);
+  });
+
+  it('names the files of a run by the task it was queued with, without asking the engine again', async () => {
+    const engine = new ManualEngine();
+    const { coordinator, saved } = setup(engine);
+    const runId = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, runId, 'running');
+    engine.finish(runId);
+    await waitFor(coordinator, runId, 'completed');
+    expect(engine.described).toBe(1);
+    await coordinator.exportOutput(runId, 6);
+    // The ManualEngine describes no -task: the run has none, and its files are named without one.
+    expect(viewOf(coordinator, runId)!.snapshot.task).toBeUndefined();
+    expect(saved.map((file) => file.fileName)).toEqual(['losat-run1-blastn-19700101T000001Z.outfmt6.txt']);
+    expect(engine.described).toBe(1);
+  });
+
+  // WUX-3 design §5.3 (reviews r6 L-r6-1, r7 L-r7-1): Format Archive is offered the stored archive of every completed
+  // search, and its read asks `archiveOf` which output holds it: stream 13, or the output of an own -outfmt 11.
+  it('reads the archive of a completed search from the output that holds it, as a file of the archive type', async () => {
+    const { coordinator, data } = setup();
+    const runId = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, runId, 'completed');
+    const own = (await coordinator.enqueue({ ...request, extra: ['-outfmt', '11'] })).runId!;
+    await waitFor(coordinator, own, 'completed');
+    expect(coordinator.sessionArchives().map((entry) => [entry.runId, entry.name])).toEqual([
+      [own, 'losat-run2-blastn-megablast-19700101T000001Z.outfmt11.asn'],
+      [runId, 'losat-run1-blastn-megablast-19700101T000001Z.outfmt11.asn'],
+    ]);
+    for (const [id, output] of [
+      [runId, ARCHIVE_STREAM],
+      [own, CUSTOM_OUTPUT],
+    ] as const) {
+      const file = await coordinator.getArchiveFile(id, 'archive.asn');
+      expect(file.name).toBe('archive.asn');
+      expect(file.type).toBe(archiveMediaType());
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(await data.readOutput(id, output));
+    }
+    // A failed run keeps no archive.
+    const failed = (await coordinator.enqueue({ ...request, subject: { text: '' } })).runId!;
+    await waitFor(coordinator, failed, 'failed');
+    expect(sessionArchiveOf(viewOf(coordinator, failed)!)).toBeUndefined();
+    expect(coordinator.sessionArchives()).toHaveLength(2);
+    await expect(coordinator.getArchiveFile(failed, 'archive.asn')).rejects.toThrow('run 3 keeps no archive');
+    await expect(coordinator.getArchiveFile('no-such-run', 'archive.asn')).rejects.toThrow('run has no outputs');
+  });
+
+  it('offers no lost archive to Format Archive, and does not read one', async () => {
+    const engine = new ManualEngine();
+    const { coordinator } = setup(engine);
+    const kept = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, kept, 'running');
+    engine.finish(kept);
+    await waitFor(coordinator, kept, 'completed');
+    // The engine discards the next run's archive (it could not write it): the run completes without it.
+    engine.archiveDiscard = 'diagnostics';
+    const lost = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, lost, 'running');
+    engine.finish(lost);
+    await waitFor(coordinator, lost, 'completed');
+    const view = viewOf(coordinator, lost)!;
+    expect(view.result!.archiveLost).toEqual({ reason: 'failed', error: 'diagnostics' });
+    expect(sessionArchiveOf(view)).toBeUndefined();
+    expect(coordinator.sessionArchives().map((entry) => entry.runId)).toEqual([kept]);
+    await expect(coordinator.getArchiveFile(lost, 'archive.asn')).rejects.toThrow('the archive of run 2 is not stored');
+    // An archive that the storage could not hold is not offered either.
+    const full = viewOf(coordinator, kept)!;
+    expect(sessionArchiveOf(full)).toBeDefined();
+    expect(sessionArchiveOf({ ...full, result: { ...full.result!, archiveLost: { reason: 'storage-full' } } })).toBeUndefined();
   });
 
   it('exports a completed output byte for byte under a name with the task and the time of the run (WA-RS-05)', async () => {

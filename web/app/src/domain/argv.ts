@@ -1,6 +1,6 @@
 // Search conditions are represented only as a LOSAT CLI argv (plan §5.3). The same argv
 // is validated and run by the engine, shown as the CLI command, and stored in sessions.
-import { CUSTOM_OUTPUT, type ProgramId, type RunOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type ProgramId, type RunOutput, type StoredOutput } from 'losat/domain';
 import { seqdbNameList } from './list-flags';
 import { FILES_OUT, isFilesOutput, OUTFMT_FLAG, outfmtOption } from './output-format';
 
@@ -229,20 +229,23 @@ export function toShellCommand(argv: readonly string[], output: RunOutput, env?:
   return shellWords(commandWords(argv, output, env));
 }
 
-/** The words of `toShellCommand`'s command. */
-export function commandWords(argv: readonly string[], output: RunOutput, env?: CommandEnv): readonly string[] {
+/**
+ * The words of `toShellCommand`'s command, also of the run's archive (stream 13), which is what -outfmt 11 writes (an own
+ * -outfmt 11 is the argv's own output).
+ */
+export function commandWords(argv: readonly string[], output: StoredOutput, env?: CommandEnv): readonly string[] {
   const prefix = envWords(env);
   if (output === CUSTOM_OUTPUT) {
     return isFilesOutput(argv, output) ? [...prefix, 'losat', ...argv, '-out', FILES_OUT] : [...prefix, 'losat', ...argv];
   }
-  return [...prefix, 'losat', ...withoutOutfmt(argv), '-outfmt', String(output)];
+  return [...prefix, 'losat', ...withoutOutfmt(argv), '-outfmt', output === ARCHIVE_STREAM ? '11' : String(output)];
 }
 
 /**
- * The steps of the command that makes an output of a run from its archive (DESIGN §5.4), each with `commandWords`' prefix
- * and `losat`: the run's command with `-outfmt 11 -out <archive name>` in place of its -outfmt, which writes the archive
- * under its name (`archiveFileName`), then blast_formatter's words (`madeFormatterArgv`), which make the output from it.
- * The shell runs the second after the first has succeeded (`&&`).
+ * The steps of the command that makes an output of a run from its archive (WUX-3 design §5.4), each with `commandWords`'
+ * prefix and `losat`: the command of the run's archive (`commandWords`) with `-out <archive name>`, which writes it under
+ * its name (`archiveFileName`), then blast_formatter's words (`madeFormatterArgv`), which make the output from it. The
+ * shell runs the second after the first has succeeded (`&&`).
  */
 export function madeCommandWords(
   argv: readonly string[],
@@ -250,10 +253,9 @@ export function madeCommandWords(
   formatterArgv: readonly string[],
   env?: CommandEnv,
 ): readonly (readonly string[])[] {
-  const prefix = envWords(env);
   return [
-    [...prefix, 'losat', ...withoutOutfmt(argv), '-outfmt', '11', '-out', archiveName],
-    [...prefix, 'losat', ...formatterArgv],
+    [...commandWords(argv, ARCHIVE_STREAM, env), '-out', archiveName],
+    [...envWords(env), 'losat', ...formatterArgv],
   ];
 }
 

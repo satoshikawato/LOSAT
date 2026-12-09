@@ -241,20 +241,23 @@ describe('hitLimits', () => {
   ];
 
   it('reads the limits of the argv, or the default that the engine describes', () => {
-    expect(hitLimits(['blastp', '-query', 'q', '-subject', 's'], described)).toEqual({ maxTargetSeqs: 500 });
-    expect(hitLimits(['blastp', '-max_target_seqs', '5', '-max_hsps', '2'], described)).toEqual({ maxTargetSeqs: 5, maxHsps: 2 });
-    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', defaultValue: '100' }])).toEqual({ maxTargetSeqs: 100 });
-    // The run's task chooses the resolved value: its -task, else the default task; '' for a program without -task.
+    expect(hitLimits(['blastp', '-query', 'q', '-subject', 's'], described, 'blastp')).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['blastp', '-max_target_seqs', '5', '-max_hsps', '2'], described, 'blastp')).toEqual({ maxTargetSeqs: 5, maxHsps: 2 });
+    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', defaultValue: '100' }], undefined)).toEqual({ maxTargetSeqs: 100 });
+    // The run's task (RunSnapshot.task, resolved when the run was queued: WUX-3 W5) chooses the resolved value; '' for a
+    // program without -task.
     const byTask = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-max_target_seqs', resolvedDefault: { byTask: { blastp: '500', 'blastp-short': '7' } } }];
-    expect(hitLimits(['blastp', '-task', 'blastp-short'], byTask)).toEqual({ maxTargetSeqs: 7 });
-    expect(hitLimits(['blastp'], byTask)).toEqual({ maxTargetSeqs: 500 });
-    expect(hitLimits(['tblastx'], [{ flag: '-max_target_seqs', resolvedDefault: { byTask: { '': '500' } } }])).toEqual({ maxTargetSeqs: 500 });
-    // -task=blastp-short is the engine's blastp-short (runTask), and the engine's value for the task comes before
-    // NCBI's default, as in the search form (taskDefault).
-    expect(hitLimits(['blastp', '-task=blastp-short'], byTask)).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp', '-task', 'blastp-short'], byTask, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], byTask, 'blastp')).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['tblastx'], [{ flag: '-max_target_seqs', resolvedDefault: { byTask: { '': '500' } } }], undefined)).toEqual({ maxTargetSeqs: 500 });
+    // The task is the snapshot's, not read again from the argv: a run whose task is not known (the engine could not
+    // describe the program when it was queued) claims no default by task.
+    expect(hitLimits(['blastp', '-task=blastp-short'], byTask, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], byTask, undefined)).toEqual({});
+    // The engine's value for the task comes before NCBI's default, as in the search form (taskDefault).
     const both = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-max_target_seqs', defaultValue: '500', resolvedDefault: { byTask: { 'blastp-short': '7' } } }];
-    expect(hitLimits(['blastp', '-task', 'blastp-short'], both)).toEqual({ maxTargetSeqs: 7 });
-    expect(hitLimits(['blastp'], both)).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['blastp', '-task', 'blastp-short'], both, 'blastp-short')).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], both, 'blastp')).toEqual({ maxTargetSeqs: 500 });
   });
 
   // The tabular formats keep -max_target_seqs, else -num_alignments, else the default of -max_target_seqs;
@@ -266,7 +269,7 @@ describe('hitLimits', () => {
       { flag: '-num_descriptions', ...resolved('500') },
       { flag: '-num_alignments', ...resolved('250') },
     ];
-    const limits = (...words: string[]) => hitLimits(['blastp', '-query', 'q', '-subject', 's', ...words], sized);
+    const limits = (...words: string[]) => hitLimits(['blastp', '-query', 'q', '-subject', 's', ...words], sized, 'blastp');
     // -num_alignments is the tabular formats' hit list; outfmt 0 keeps 500 (the larger of 500 and 3).
     expect(limits('-num_alignments', '3')).toEqual({
       maxTargetSeqs: 3,
@@ -298,13 +301,13 @@ describe('hitLimits', () => {
     // -max_target_seqs excludes both options: the same hit list in every format, no outfmt 0 entry.
     expect(limits('-max_target_seqs', '7')).toEqual({ maxTargetSeqs: 7 });
     // Without the described defaults, outfmt 0's size is not claimed (and a separate search is assumed).
-    expect(hitLimits(['blastp', '-num_descriptions', '3'], described).outfmt0).toEqual({ separate: true });
+    expect(hitLimits(['blastp', '-num_descriptions', '3'], described, 'blastp').outfmt0).toEqual({ separate: true });
   });
 
   it('claims no limit that it cannot read', () => {
     // NCBI's help text states a default (Default = `500'), but the limits read no help text.
-    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs' }])).toEqual({});
-    expect(hitLimits(['blastp', '-max_target_seqs', '1e3'], [])).toEqual({});
+    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs' }], 'blastp')).toEqual({});
+    expect(hitLimits(['blastp', '-max_target_seqs', '1e3'], [], undefined)).toEqual({});
   });
 });
 

@@ -42,7 +42,7 @@ import {
   type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
-import { buildArgv, madeCommandWords, optionValue, runTask, type CommandEnv } from '../domain/argv';
+import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv } from '../domain/argv';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
 import {
   archiveFileName,
@@ -80,12 +80,12 @@ import { tarArchive } from '../domain/tar';
 import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
-import type { DataGateway, KeptRun, MadeOf, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
+import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
 // results.ts imports `isToolRun` from here: the cycle is crossed only by functions called after both modules have loaded.
-import { archiveOf } from './results';
+import { archiveOf, keptOutputs } from './results';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
@@ -249,9 +249,11 @@ export function sessionArchiveOf(run: AnyRunView): SessionArchiveEntry | undefin
  */
 export type FormatServed = { readonly kind: 'stored'; readonly output: StoredOutput } | MadeOutput;
 
-/** An output made by blast_formatter from a run's archive, kept with the run (`DataGateway.openToolRun`'s `madeOf`). */
+/** An output made by blast_formatter from a run's archive, kept with the run (`DataGateway.openToolRun`'s `madeFrom`). */
 export interface MadeOutput {
   readonly kind: 'made';
+  /** The tool run that holds its outputs in the data layer (`readToolOutputRange`, `getToolOutputFile`). */
+  readonly id: string;
   /** The steps of its command (`madeCommandWords`): the run's command that writes the archive, then blast_formatter's. */
   readonly command: readonly (readonly string[])[];
   /** The size of blast_formatter's standard output: the output, unless it went to files (`files`). */
@@ -263,6 +265,32 @@ export interface MadeOutput {
 /** The `BLASTDB=<folders>` of a run's commands (`commandWords`, `madeCommandWords`), where its database has one. */
 export function runCommandEnv(snapshot: RunSnapshot): CommandEnv | undefined {
   return snapshot.database?.blastdbEnv ? { blastdb: snapshot.database.blastdbEnv } : undefined;
+}
+
+/**
+ * The steps of the `Command:` line of an output of a run (WUX-3 design §5.4), each the words of one command; the shell
+ * runs each after the one before has succeeded (` && `): the one command of a stored output (`commandWords`, with the
+ * run's `BLASTDB=`), or the two of a made one (`MadeOutput.command`: the run's command that writes its archive, then
+ * blast_formatter's). Run details shows the run's own command alone (`ownRunOutput`).
+ */
+export function formatCommand(snapshot: RunSnapshot, served: FormatServed): readonly (readonly string[])[] {
+  return served.kind === 'made' ? served.command : [commandWords(snapshot.argv, served.output, runCommandEnv(snapshot))];
+}
+
+/**
+ * The save of an output made as several files (blast_formatter's -outfmt 13 and 14 with `-out results`), which is not
+ * made here: the one producer of the ZIP of such files is the adapter's (web/adapter/src/zip.rs), which writes the stored
+ * 13 and 14 of a search; the made ones wait until its tool path makes theirs (WUX-3 W5, coordinator decision (b) of
+ * 2026-12-09). No page offers a made 13 or 14 before that.
+ */
+export class MadeFilesNotSavedError extends Error {
+  constructor(
+    readonly value: string,
+    readonly files: number,
+  ) {
+    super(`outfmt ${value} is written as ${files} files, which are not saved as one file yet`);
+    this.name = 'MadeFilesNotSavedError';
+  }
 }
 
 export interface AppState {
@@ -339,7 +367,7 @@ export class Coordinator {
   /** The jobs of `made` in the queue or running, by their id in the queue (`queue`, `active`). */
   private readonly formatJobs = new Map<string, MadeJob>();
   /** blast_formatter's description, once read (`format`): its options' order and defaults. */
-  private formatterDescription: Promise<ToolDescription | undefined> | undefined;
+  private formatterDescription: Promise<ToolDescription> | undefined;
   /** Working directory files held for queued/running tool runs; cleared when the run finishes or is cancelled. */
   private readonly toolDirectories = new Map<string, readonly DirectoryFile[]>();
   /** The database of each completed makeblastdb run handed over (`madeDatabase`), by run: its Files, read once. */
@@ -920,7 +948,9 @@ export class Coordinator {
     const view = this.findSearch(runId);
     if (view?.result === undefined) return Promise.reject(new Error('run has no outputs'));
     const stored = storedOutputOf(view.snapshot.argv, value);
-    if (stored !== undefined && stored !== ARCHIVE_STREAM) return Promise.resolve({ kind: 'stored', output: stored });
+    if (stored !== undefined && stored !== ARCHIVE_STREAM && keptOutputs(view).includes(stored)) {
+      return Promise.resolve({ kind: 'stored', output: stored });
+    }
     const archive = archiveOf(view);
     if (archive === undefined) return Promise.reject(new Error(`run ${view.snapshot.number} keeps no archive`));
     if ('lost' in archive) return Promise.reject(new Error(`the archive of run ${view.snapshot.number} is not stored`));
@@ -955,32 +985,33 @@ export class Coordinator {
     this.stopActive?.(error);
   }
 
-  /** Saves -outfmt `value` of a run (`format`): a stored output as `exportOutput` saves it, the archive, or a made output. */
+  /**
+   * Saves -outfmt `value` of a run (`format`): a stored output as `exportOutput` saves it, the archive under its name
+   * (`archiveFileName`), or a made output under its name (`formatFileName`); a made output of several files (13, 14) is
+   * not saved (`MadeFilesNotSavedError`).
+   */
   async exportFormat(runId: string, value: string): Promise<void> {
-    const view = this.findSearch(runId);
     const served = await this.format(runId, value);
-    if (view === undefined) throw new Error('run has no outputs');
+    const view = this.findSearch(runId)!;
     if (served.kind === 'stored') {
       if (served.output !== ARCHIVE_STREAM) return this.exportOutput(runId, served.output);
       const name = archiveFileName(view.snapshot);
       return this.saveFile(name, await this.getArchiveFile(runId, name));
     }
-    const job = this.made.get(madeKey(runId, value))!;
-    if (served.files.length > 0) throw new Error(`outfmt ${value} is written as ${served.files.length} files, which are not saved here yet`);
+    if (served.files.length > 0) throw new MadeFilesNotSavedError(value, served.files.length);
     const name = formatFileName(view.snapshot, value);
-    const file = await this.deps.data.getToolOutputFile(job.id, 'stdout', name);
+    const file = await this.deps.data.getToolOutputFile(served.id, 'stdout', name);
     await this.saveFile(name, new File([file], name, { type: formatMediaType(value) }));
   }
 
-  /** Reads -outfmt `value` of a run as text (`format`): a stored output as `readOutput` reads it, or a made output's bytes. */
+  /** Reads -outfmt `value` of a run as text (`format`): a stored output's bytes (the archive's for 11), or a made output's. */
   async readFormat(runId: string, value: string): Promise<string> {
     const served = await this.format(runId, value);
-    if (served.kind === 'stored') {
-      if (served.output !== ARCHIVE_STREAM) return this.readOutput(runId, served.output);
-      return new TextDecoder().decode(await this.deps.data.readOutput(runId, served.output));
-    }
-    const job = this.made.get(madeKey(runId, value))!;
-    return new TextDecoder().decode(await this.deps.data.readToolOutputRange(job.id, 'stdout', 0, served.stdoutSize));
+    const bytes =
+      served.kind === 'stored'
+        ? await this.deps.data.readOutput(runId, served.output)
+        : await this.deps.data.readToolOutputRange(served.id, 'stdout', 0, served.stdoutSize);
+    return new TextDecoder().decode(bytes);
   }
 
   /**
@@ -1354,7 +1385,7 @@ export class Coordinator {
   /**
    * Makes -outfmt `job.value` of a run from its archive (`format`): blast_formatter on the run's archive, under its name
    * (`archiveFileName`, read through `archiveOf` at the run: `getArchiveFile`), beside the run's kept files (its database),
-   * through the tool path of Tools (`runStagedTool`), its outputs kept with the run (`MadeOf`).
+   * through the tool path of Tools (`runStagedTool`), its outputs kept with the run (`openToolRun`'s `madeFrom`).
    */
   private async executeFormat(job: MadeJob): Promise<void> {
     const key = madeKey(job.runId, job.value);
@@ -1363,17 +1394,12 @@ export class Coordinator {
       if (view === undefined) throw new Error('run has no outputs');
       const archiveName = archiveFileName(view.snapshot);
       const archive = await this.getArchiveFile(job.runId, archiveName);
-      const description = await (this.formatterDescription ??= (
-        this.deps.engine.describeTool?.('blast_formatter') ?? Promise.resolve(undefined)
-      ).catch(() => {
-        this.formatterDescription = undefined;
-        return undefined;
-      }));
+      // blast_formatter's options and their defaults: without them the run's formatting options could not be given.
+      const description = await (this.formatterDescription ??= this.describeFormatter());
       const argv = madeFormatterArgv(view.snapshot.argv, archiveName, job.value, description);
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
       const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => file.name !== archiveName), { name: archiveName, file: archive }];
-      const madeOf: MadeOf = { runId: job.runId, value: job.value };
-      const { status, summary } = await this.runStagedTool(job.id, argv, directory, madeOf, () => undefined);
+      const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined);
       const command = madeCommandWords(view.snapshot.argv, archiveName, argv, runCommandEnv(view.snapshot));
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
@@ -1381,7 +1407,7 @@ export class Coordinator {
         job.reject(new Error(words === '' ? `Exit status ${status}` : words));
         return;
       }
-      job.resolve({ kind: 'made', command, stdoutSize: summary.stdoutSize, files: summary.files });
+      job.resolve({ kind: 'made', id: job.id, command, stdoutSize: summary.stdoutSize, files: summary.files });
     } catch (error) {
       // A cancel or a failure of the page's side leaves no answer: a later request makes the value again.
       if (this.made.get(key) === job) this.made.delete(key);
@@ -1395,9 +1421,20 @@ export class Coordinator {
     }
   }
 
+  /** blast_formatter's description (`format`), asked again after a failure. */
+  private describeFormatter(): Promise<ToolDescription> {
+    const describeTool = this.deps.engine.describeTool;
+    if (describeTool === undefined) return Promise.reject(new Error('This engine does not support running tools.'));
+    const asked = describeTool.call(this.deps.engine, 'blast_formatter');
+    asked.catch(() => {
+      if (this.formatterDescription === asked) this.formatterDescription = undefined;
+    });
+    return asked;
+  }
+
   /**
    * Runs a tool on the engine with its outputs staged in the data layer as tool run `id` (`openToolRun`, among the outputs
-   * of a search run with `madeOf`): the one path of the runs of Tools and of the outputs made from a run's archive
+   * of a search run with `madeFrom`): the one path of the runs of Tools and of the outputs made from a run's archive
    * (`format`). Stage, run, commit; a stop (Cancel, the end of the Data worker) ends each wait at once, and what was staged
    * is deleted. `phase` says when the tool starts and when its outputs are sealed.
    */
@@ -1405,7 +1442,7 @@ export class Coordinator {
     id: string,
     argv: readonly string[],
     directory: readonly DirectoryFile[],
-    madeOf: MadeOf | undefined,
+    madeFrom: string | undefined,
     phase: (phase: 'running' | 'finalizing') => void,
   ): Promise<{ readonly status: number; readonly summary: ToolOutputsSummary }> {
     let stop: Error | undefined;
@@ -1423,7 +1460,7 @@ export class Coordinator {
     let sink: ToolStorageSink | undefined;
     try {
       // As a search's outputs: a stop ends the wait at once, and a run staged later is deleted.
-      await stageOutputs(this.deps.data.openToolRun(id, madeOf), stopped, () => this.deps.data.deleteRun(id));
+      await stageOutputs(this.deps.data.openToolRun(id, madeFrom), stopped, () => this.deps.data.deleteRun(id));
       staged = true;
       if (stop !== undefined) throw stop;
       sink = new ToolStorageSink((command) => this.deps.data.toolOutput(id, command));

@@ -9,10 +9,9 @@
 // version in place of a search has that text as its one output, "Help" or "Version" (PrintedText; line WQA's D14, 2026-11-20).
 import { computed, ref, useId, watch } from 'vue';
 import { CUSTOM_OUTPUT, runFileOption, type RunOutput } from 'losat/domain';
-import { sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
+import { formatCommand, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
 import { OutputReader, OutputSaver } from '../application/outputs';
 import { failedOutput, keptOutputs } from '../application/results';
-import { commandWords } from '../domain/argv';
 import { fromText } from '../domain/input-parts';
 import { archiveOutput, isBinaryOutput, outfmtOf } from '../domain/output-format';
 import CommandText from './CommandText.vue';
@@ -47,9 +46,8 @@ const runFiles = computed(() => (props.files ? (props.run.record.runFiles ?? [])
 /** The output shown: the one chosen, or outfmt 6 for a run that does not keep it, else the first that it kept. */
 const format = computed(() => (outputs.value.includes(chosen.value) ? chosen.value : outputs.value.includes(6) ? 6 : (outputs.value[0] ?? 6)));
 const binary = computed(() => isBinaryOutput(props.run.snapshot.argv, format.value));
-const commandEnv = computed(() =>
-  props.run.snapshot.database?.blastdbEnv ? { blastdb: props.run.snapshot.database.blastdbEnv } : undefined,
-);
+/** The steps of the command of the output shown (`formatCommand`): one for an output that the run stored. */
+const command = computed(() => formatCommand(props.run.snapshot, { kind: 'stored', output: format.value }));
 /** Where the error of the output shown is, in words, when the run could not write it, as the engine said (it is empty); undefined where it was written. */
 const notWritten = computed(() => {
   const error = failedOutput(props.run, format.value);
@@ -143,8 +141,9 @@ watch(
     </div>
     <div v-else :id="`${ids}-panel`" role="tabpanel" :aria-labelledby="`${ids}-tab-${format}`" class="outputs-panel">
       <p class="command">
-        <!-- The command as Run details shows it: a line does not break after an option's leading hyphen (line WQA's sweep, D7, 2026-11-20). -->
-        Command: <code data-testid="result-command"><CommandText :words="commandWords(run.snapshot.argv, format, commandEnv)" /></code>
+        <!-- The command as Run details shows it: a line does not break after an option's leading hyphen (line WQA's sweep, D7, 2026-11-20).
+             The steps of a made output's command are joined by `&&` (WUX-3 design §5.4). -->
+        Command: <code data-testid="result-command"><template v-for="(step, i) in command" :key="i">{{ i === 0 ? '' : ' && ' }}<CommandText :words="step" /></template></code>
       </p>
       <!-- Where the command names a file that LOSAT made, the user needs it to run the command (line WQA's D22, 2026-11-23). -->
       <p v-for="made in madeInputs" :key="made.role" class="command" :data-testid="`outputs-${made.role}-file`">

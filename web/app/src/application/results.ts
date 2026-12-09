@@ -334,7 +334,7 @@ export class ResultsBrowser {
       if (messages === undefined) throw new Error('the record of the run does not say where its messages went');
       const program = programById(run.snapshot.program);
       const kinds = { query: program.query, subject: program.subject };
-      const limits = hitLimits(run.snapshot.argv, description.parameters);
+      const limits = hitLimits(run.snapshot.argv, description.parameters, run.snapshot.task);
       const loaded: LoadedRun = {
         run,
         index: buildResultIndex(table),

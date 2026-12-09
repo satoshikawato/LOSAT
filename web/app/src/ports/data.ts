@@ -259,23 +259,13 @@ export type ToolOutputReply =
   | { readonly id: number; readonly ok: true; readonly summary?: ToolOutputsSummary }
   | { readonly id: number; readonly ok: false; readonly error: { readonly name: string; readonly message: string } };
 
-/**
- * An output made by blast_formatter from a committed search run's archive (DESIGN §5.3): the tool run's outputs are kept
- * among the search run's blocks, one directory per -outfmt value, and go with that run (`deleteRun`).
- */
-export interface MadeOf {
-  /** The committed search run whose archive is formatted. */
-  readonly runId: string;
-  /** The -outfmt value made (its directory is named by the value's SHA-256). */
-  readonly value: string;
-}
-
 export interface ToolRunStore {
   /**
-   * Stages a tool run in session storage (`tmp/`), whose outputs `toolOutput` writes; with `madeOf`, among the outputs of
-   * that search run (which must be committed), to go with it.
+   * Stages a tool run in session storage (`tmp/`), whose outputs `toolOutput` writes. With `madeFrom`, the run is
+   * blast_formatter making an output from the archive of that committed search run (WUX-3 design §5.3): its outputs are
+   * kept among the search run's, and go with it (`deleteRun` of the search run).
    */
-  openToolRun(runId: string, madeOf?: MadeOf): Promise<void>;
+  openToolRun(runId: string, madeFrom?: string): Promise<void>;
   /**
    * Runs a command of staged tool run `runId` (ToolStorageSink), after the run's earlier commands, and answers it; a run that
    * is not staged answers with an error. The command's `bytes` are the gateway's from the call on: the Data worker's client

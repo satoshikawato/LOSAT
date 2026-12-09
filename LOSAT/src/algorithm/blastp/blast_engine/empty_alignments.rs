@@ -158,7 +158,9 @@ pub(super) fn write_exception_prolog(
 /// section frees a segment that it still reads (`pairwise::blastp_section_frees`), unless the
 /// search ends with `subject_start_exception` first. `rows_of` makes the rows of a window of
 /// queries (only those of a query with such an HSP are made); `parsed` holds the subjects with
-/// parsed Seq-ids by subject index, whose hits join as the report's.
+/// parsed Seq-ids by subject index, whose hits join as the report's, and `found_records` the
+/// records that a query's report writes in its subjects' places
+/// (`report_prep::HeldLetters::found_section_records`, as the section's writer reads them).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refuse_merge_frees(
     view: PairwiseView,
@@ -168,7 +170,10 @@ pub(super) fn refuse_merge_frees(
     pairwise_hits: Option<&[PairwiseHit]>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
     subject_titles: &[Arc<[u8]>],
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, found_records): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &dyn Fn(usize) -> Vec<crate::report::pairwise::FoundRecord>,
+    ),
     throws_first: bool,
 ) -> Result<()> {
     if throws_first || view == PairwiseView::Pairwise {
@@ -183,6 +188,7 @@ pub(super) fn refuse_merge_frees(
             Some(hits) => std::borrow::Cow::Borrowed(hits),
             None => std::borrow::Cow::Owned(rows_of(q_idx..q_idx + 1)?),
         };
+        let found = found_records(q_idx);
         if crate::report::pairwise::blastp_section_frees(
             view,
             sort,
@@ -190,7 +196,7 @@ pub(super) fn refuse_merge_frees(
             q_idx,
             (&rows, &[]),
             subject_titles,
-            parsed,
+            (parsed, crate::report::pairwise::FoundRecords::new(&found)),
         )? {
             anyhow::bail!(UNPORTED_ANCHORED_FREE);
         }

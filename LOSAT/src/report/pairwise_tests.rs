@@ -2326,15 +2326,113 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         crate::report::db_subject::HitLoads::with_joined_copies(&[(6, 0), (5, 0), (3, 0), (2, 0)]);
     let aligned = group.aligned(3);
     assert_eq!(aligned, [6, 4, 3]);
-    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some(&loads));
+    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)));
     assert_eq!((row(6), row(3), row(4)), (Some(6), Some(6), None));
     // The first copy shown: its row.
     let aligned = group.aligned(5);
     assert_eq!(
-        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some(&loads))),
+        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)))),
         [Some(0), Some(0), None]
     );
     assert_eq!(anchored_section_row(&group, aligned, 6, None), None);
+}
+
+// Line DBID hlb 2b, review rv1 N4: the copies that the loads of a batch after the first join (a
+// scope's own record, `HitLoads::join_copies`) give the rows of that batch's queries' sections
+// alone; a query of the first batch, whose scope joined none, shows each subject in its own row.
+#[test]
+fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
+    let hits: Vec<PairwiseHit> = [6, 5, 4, 3, 2, 1, 0]
+        .into_iter()
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            })
+        })
+        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = (0..7).map(|_| Arc::from(&b"t"[..])).collect();
+    let group =
+        crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {
+            matches!((before, s_idx), (6, 5) | (3, 2))
+        })
+        .unwrap();
+    let loads = crate::report::db_subject::HitLoads::with_copies_joined_after(
+        1,
+        2,
+        &[(6, 0), (5, 0), (3, 0), (2, 0)],
+    );
+    let aligned = group.aligned(5);
+    let rows = |report| {
+        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, report))))
+    };
+    assert_eq!(rows(1), [Some(0), Some(0), None]);
+    assert_eq!(rows(0), [None, None, None]);
+}
+
+// Line DBID hlb 2b, review rv1 S2 (N4): the query-anchored sections of a query whose batch's
+// scope gives a subject that NCBI's scope finds no Bioseq for another record (a holder's, the
+// record that `FoundRecords` holds for that query) write that subject's rows; the report of a
+// query of another batch, which reads the subject's own record, skips them (showalign.cpp's
+// `catch`), and so did every query's before the fix (the call-wide records).
+#[test]
+fn a_query_whose_scope_writes_a_holder_writes_its_rows_in_the_query_anchored_sections() {
+    use crate::report::db_subject::{HitLoads, ParsedSubject};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.scope_finds_none());
+    let holder = record(ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AB000001".to_vec()),
+        version: Some(1),
+        ..TextseqId::default()
+    }));
+    assert!(!holder.scope_finds_none());
+    let parsed = [Some(unserved)];
+    let records = [((1, 0), holder)];
+    let loads = HitLoads::with_copies_joined_after(1, 2, &[]);
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..])];
+    let rows_of = |q_idx: u32, found: FoundRecords<'_>| {
+        let hit = PairwiseHit::from(Hit {
+            q_idx,
+            s_idx: 0,
+            ..make_hit()
+        });
+        let group =
+            crate::report::x_pairwise_par::QueryGroup::new(&[(0, &hit)], &titles, |_, _| false)
+                .unwrap();
+        !blastp_section_hsps(
+            1,
+            &group,
+            (&parsed, found, Some(&loads)),
+            |_| false,
+            |_| crate::report::query_anchored::SeqKey::Query,
+            false,
+        )
+        .is_empty()
+    };
+    assert!(rows_of(1, FoundRecords::new(&records)));
+    assert!(!rows_of(0, FoundRecords::new(&records)));
+    assert!(!rows_of(1, FoundRecords::default()));
 }
 
 #[test]
@@ -2434,8 +2532,16 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
     assert_eq!(group(&apart).aligned(1), [0]);
     assert_eq!(group(&apart).subject_hits[&0].len(), 1);
     let frees = |num_alignments: usize, parsed: &Parsed| {
-        blastp_section_frees(view, sort, num_alignments, 0, (&rows, &[]), &titles, parsed)
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            num_alignments,
+            0,
+            (&rows, &[]),
+            &titles,
+            (parsed, FoundRecords::default()),
+        )
+        .expect("a merge")
     };
     assert!(frees(1, &joined[..]));
     assert!(!frees(1, &apart[..]));
@@ -2479,6 +2585,82 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
     let seq = [(0, [-1.0, 10.0]), (1, [-1.0, 50.0]), (2, [-1.0, 90.0])];
     assert_eq!(order(&seq), [2, 1, 0]);
     assert_eq!(order(&[]), [0, 1, 2]);
+}
+
+// Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
+// records that the query's report writes in its subjects' places (`FoundRecords`, as the
+// section's writer): a subject whose own record NCBI's scope finds no Bioseq for, but whose
+// Bioseq the query's scope finds as a query (case (b), the found query's record in its place),
+// is in the query-anchored section, so its ungapped HSP of length 0 frees the merge's segment
+// (`blastp_section_frees`); with the subject's own record (no found records, as the models read
+// before the fix) the section skips it (showalign.cpp's `catch`) and nothing frees.
+#[test]
+fn the_crash_models_read_the_found_record_in_a_subjects_place() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let genbank = |accession: &str| {
+        record(ParsedSeqId::Genbank(TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..TextseqId::default()
+        }))
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.scope_finds_none());
+    let query = genbank("AB000002");
+    assert!(!query.scope_finds_none());
+    let parsed = [Some(genbank("AB000001")), Some(unserved)];
+    // Subject 0's HSP over query 1-30, subject 1's of length 0 at query 7.
+    let hit = |s_idx: u32, (q_start, q_end): (usize, usize), raw_score: i32| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start,
+            q_end,
+            s_start: q_start,
+            s_end: q_end,
+            length: q_end + 1 - q_start,
+            raw_score,
+            bit_score: f64::from(raw_score),
+            e_value: 1.0 / f64::from(raw_score),
+            ..make_hit()
+        })
+    };
+    let rows = [hit(0, (1, 30), 300), hit(1, (7, 6), 200)];
+    let titles: Vec<Arc<[u8]>> = (0..2).map(|_| Arc::from(&b"t"[..])).collect();
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    let frees = |found: FoundRecords<'_>| {
+        blastp_section_frees(view, sort, 2, 0, (&rows, &[]), &titles, (&parsed, found))
+            .expect("a merge")
+    };
+    let found = [((0, 1), query)];
+    assert!(frees(FoundRecords::new(&found)));
+    assert!(!frees(FoundRecords::default()));
+    // Another query's found record leaves query 0's section as its own records give it.
+    let other = [((1, 1), Arc::clone(&found[0].1))];
+    assert!(!frees(FoundRecords::new(&other)));
 }
 
 #[test]

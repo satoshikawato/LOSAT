@@ -209,7 +209,10 @@ pub(crate) fn refuse_pairwise_reports(
             sort,
             (true, &[], &[]),
         )
-        .map_or_else(Vec::new, |group| group.described(num_descriptions).to_vec()))
+        .map_or_else(Vec::new, |group| {
+            let described = group.described(num_descriptions).iter();
+            described.map(|&key| group.subject(key)).collect()
+        }))
     };
     // TBLASTX's subjects are nucleotide sequences; the refusals name the running application.
     let program = run.args.app().name();

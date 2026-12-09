@@ -8,7 +8,7 @@ use super::html_ids::HtmlHeading;
 use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
 use super::serial::asn_text::format_i64;
 use super::serial::seqalign::{AlignRow, RowRangeError};
-use HitKey;
+use super::x_pairwise_par::HitKey;
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
@@ -3011,10 +3011,12 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
         show_sum_n,
         columns,
         |key| {
-            subject_labels.get(subject_order.1(key) as usize).map_or_else(
-                || DescriptionLabel::title_only(b"unknown".to_vec()),
-                DescriptionLabel::clone,
-            )
+            subject_labels
+                .get(subject_order.1(key) as usize)
+                .map_or_else(
+                    || DescriptionLabel::title_only(b"unknown".to_vec()),
+                    DescriptionLabel::clone,
+                )
         },
         place,
         html.map(|((report, after), parsed, loads)| HtmlRows {
@@ -4623,7 +4625,7 @@ fn section_merge_stop(
     if !group
         .aligned(num_alignments)
         .iter()
-        .any(|&s_idx| is_query(s_idx))
+        .any(|&key| is_query(group.subject(key)))
     {
         return Ok(None);
     }
@@ -4809,7 +4811,11 @@ pub(crate) fn blastp_described_subjects(
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
     blastp_report_group(sort, q_idx, (rows, &[], &[]), &[], joins).map_or_else(Vec::new, |group| {
-        group.described_subjects(num_descriptions, found_before)
+        let described = group.described_subjects(num_descriptions, found_before);
+        described
+            .into_iter()
+            .map(|key| group.subject(key))
+            .collect()
     })
 }
 
@@ -4934,10 +4940,9 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         // record read (by subject index), as TBLASTN's.
         write_description_table(
             writer,
-            (
-                group.described(report.num_descriptions),
-                &|key| group.subject(key),
-            ),
+            (group.described(report.num_descriptions), &|key| {
+                group.subject(key)
+            }),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
@@ -4945,7 +4950,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             self.config.sort_columns(query.query_length),
             |key| {
                 let (title, s_idx) = (
-                    group.subject_titles.get(&key).map_or(&[][..], Vec::as_slice),
+                    group
+                        .subject_titles
+                        .get(&key)
+                        .map_or(&[][..], Vec::as_slice),
                     group.subject(key),
                 );
                 database_description_label(
@@ -4975,10 +4983,11 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &super::x_pairwise_par::QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
+        let s_idx = group.subject(key);
         let parsed = self
             .found
             .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
@@ -4991,7 +5000,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             self.subject_sources,
             self.loads,
             group,
-            s_idx,
+            key,
             part,
             self.row_masks,
             place,
@@ -5381,9 +5390,8 @@ fn write_description_table<W: Write>(
     writeln!(writer)?;
     writeln!(writer)?;
     // Where the `-html` rows end the run (`HtmlRows::end`).
-    let end = html.and_then(|html| {
-        html.end(&rows.iter().map(|row| subject_of(row.0)).collect::<Vec<_>>())
-    });
+    let end = html
+        .and_then(|html| html.end(&rows.iter().map(|row| subject_of(row.0)).collect::<Vec<_>>()));
     for (index, row) in rows.iter().enumerate() {
         let s_idx = subject_of(row.0);
         let ((bits, evalue), total, sum_n, values) = row_values(row);
@@ -6585,11 +6593,11 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &super::x_pairwise_par::QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let config = self.config;
+        let (config, s_idx) = (self.config, group.subject(key));
         // The HSP header: the raw score alone under matrix-only scoring
         // (`write_hsp_info_raw_score`), chosen once for the subject.
         let hsp_info = if self.report.intro.matrix_only {
@@ -6611,21 +6619,21 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             writer,
             probe,
             group,
-            s_idx,
+            key,
             part,
             false,
             config,
             parsed,
             report.subject_oids.as_deref(),
-            |subject| {
+            |key| {
                 group_heading(
                     group,
                     parsed,
                     sources,
                     database,
                     gapped,
-                    self.thrown(subject).is_some(),
-                    subject,
+                    self.thrown(group.subject(key)).is_some(),
+                    key,
                 )
             },
             place,
@@ -7297,10 +7305,9 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // The titles of the subjects of the records read (by subject index), as BLASTN's.
         write_blastn_description_table(
             writer,
-            (
-                group.described(report.num_descriptions),
-                &|key| group.subject(key),
-            ),
+            (group.described(report.num_descriptions), &|key| {
+                group.subject(key)
+            }),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
@@ -7323,7 +7330,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &super::x_pairwise_par::QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
@@ -7350,21 +7357,21 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             writer,
             probe,
             group,
-            s_idx,
+            key,
             part,
             false,
             config,
             parsed,
             None,
-            |subject| {
+            |key| {
                 group_heading(
                     group,
                     parsed,
                     sources,
                     database,
                     false,
-                    self.thrown(subject).is_some(),
-                    subject,
+                    self.thrown(group.subject(key)).is_some(),
+                    key,
                 )
             },
             place,
@@ -7725,11 +7732,11 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &super::x_pairwise_par::QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let config = self.config;
+        let (config, s_idx) = (self.config, group.subject(key));
         // A PSSM query whose letters the display cannot read (`UnreadableQuery`): NCBI's line in
         // place of each alignment.
         if let Some(id) = config.unreadable_query_id(self.parsed_subjects, s_idx) {
@@ -7741,8 +7748,8 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 self.parsed_subjects,
                 None,
                 s_idx,
-                &group.subject_hits[&s_idx],
-                &group.subject_hit_indices[&s_idx],
+                &group.subject_hits[&key],
+                &group.subject_hit_indices[&key],
                 part,
                 None,
                 place,
@@ -7761,20 +7768,20 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // parsed Seq-ids.
         let (parsed, sources) = (self.parsed_subjects, self.subject_sources);
         let database = self.database.is_some();
-        let hits = &group.subject_hits[&s_idx];
+        let hits = &group.subject_hits[&key];
         let stop = part
             .clone()
             .find(|&hsp| hits[hsp].edge == PairwiseEdge::NullbStdSegLengths);
         let written = part.start..stop.unwrap_or(part.end);
-        let heading = |subject| {
+        let heading = |key| {
             group_heading(
                 group,
                 parsed,
                 sources,
                 database,
                 self.report.gapped,
-                self.thrown(subject).is_some(),
-                subject,
+                self.thrown(group.subject(key)).is_some(),
+                key,
             )
         };
         if !written.is_empty() {
@@ -7782,7 +7789,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 writer,
                 probe,
                 group,
-                s_idx,
+                key,
                 written,
                 false,
                 config,
@@ -7834,13 +7841,13 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         &self,
         writer: &mut W,
         group: &super::x_pairwise_par::QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
     ) -> io::Result<()> {
         if !self.has_nullb_denseg_edge {
             return Ok(());
         }
         let merges = self.merges_alignments();
-        for hit in &group.subject_hits[&s_idx] {
+        for hit in &group.subject_hits[&key] {
             match hit.edge {
                 PairwiseEdge::NullbStdSegLengths => {
                     writer.flush()?;
@@ -8219,7 +8226,7 @@ impl BlastxSections<'_> {
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &super::x_pairwise_par::QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
@@ -8231,7 +8238,8 @@ impl BlastxSections<'_> {
             write_blastx_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writeln!(writer)
         };
-        let heading_of = |s_idx: u32| {
+        let heading_of = |key: HitKey| {
+            let s_idx = group.subject(key);
             let parsed = match self.database {
                 Some((_, _, parsed, _)) => parsed_subject(parsed, s_idx),
                 None => parsed_subject(self.records_parsed, s_idx),
@@ -8240,7 +8248,7 @@ impl BlastxSections<'_> {
                 (Some(subject), _) => SubjectHeading::Database(DatabaseHeading::loaded(
                     subject,
                     self.options.gapped,
-                    group.own_hsps(s_idx),
+                    group.own_hsps(key),
                     super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
                 )),
                 (None, Some((_, titles, _, sources))) => SubjectHeading::Database(
@@ -8259,7 +8267,7 @@ impl BlastxSections<'_> {
             writer,
             probe,
             group,
-            s_idx,
+            key,
             part,
             true,
             config,
@@ -8382,17 +8390,17 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &super::x_pairwise_par::QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let hits = &group.subject_hits[&s_idx];
+        let hits = &group.subject_hits[&key];
         let stop = mapper_rewrites(self.remaps(), hits)
             .then(|| part.clone().find(|&hsp| hits[hsp].rows_empty()))
             .flatten();
         let written = part.start..stop.unwrap_or(part.end);
         if !written.is_empty() {
-            self.write_part(writer, probe, group, s_idx, written, place)?;
+            self.write_part(writer, probe, group, key, written, place)?;
         }
         if stop.is_some() {
             writer.flush()?;
@@ -8430,9 +8438,9 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         &self,
         writer: &mut W,
         group: &super::x_pairwise_par::QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
     ) -> io::Result<()> {
-        if blastx_mapped_empty_rows(self.remaps(), &group.subject_hits[&s_idx]) {
+        if blastx_mapped_empty_rows(self.remaps(), &group.subject_hits[&key]) {
             writer.flush()?;
             return Err(io::Error::other(EmptyRowsStop::StdSegLengths));
         }

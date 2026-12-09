@@ -194,14 +194,16 @@ pub(crate) fn write_phi_round_report(
         match group {
             Some(group) => write_description_table(
                 writer,
-                group.described(report.num_descriptions),
+                (group.described(report.num_descriptions), &|key| {
+                    group.subject(key)
+                }),
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
                 crate::report::pairwise::GivenRows::none(),
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502).
                 None,
-                |s_idx| sections.label(group, s_idx),
+                |key| sections.label(group, key),
                 &mut place,
                 sections.html_rows(&sections.parsed_of(group)),
                 None,
@@ -232,13 +234,13 @@ pub(crate) fn write_phi_round_report(
             // 0`).
             let mut display = DisplaySeqalign::default();
             let merges = sections.merges_alignments();
-            for (position, &s_idx) in aligned.iter().enumerate() {
+            for (position, &key) in aligned.iter().enumerate() {
                 let started = crate::report::x_pairwise_par::alignment_start(
                     &sections,
                     group,
                     end,
                     position,
-                    s_idx,
+                    key,
                     &mut *writer,
                     &mut place,
                 );
@@ -258,7 +260,7 @@ pub(crate) fn write_phi_round_report(
                         writer,
                         probe.as_deref_mut(),
                         group,
-                        s_idx,
+                        key,
                         &mut place,
                         &pattern,
                     )?;

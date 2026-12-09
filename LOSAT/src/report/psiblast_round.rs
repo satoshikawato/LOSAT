@@ -24,7 +24,7 @@ use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
 use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi};
 use crate::report::query_warnings::{ReportHook, ReportPlace};
-use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
+use crate::report::x_pairwise_par::{HitKey, QueryGroup, QuerySections};
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -184,12 +184,14 @@ impl<'a> RoundSections<'a> {
             .parsed_of(self.parsed_subjects, super::group_query(group))
     }
 
-    /// The description-table label of the subject `s_idx` of `group` (`BlastpSections::head`):
-    /// a found query's record in its place (`pairwise::FoundRecords::parsed_at`).
-    fn label(&self, group: &QueryGroup<'_>, s_idx: u32) -> super::DescriptionLabel {
+    /// The description-table label of hit `key` of `group` (`BlastpSections::head`), its
+    /// subject's (`QueryGroup::subject`): a found query's record in its place
+    /// (`pairwise::FoundRecords::parsed_at`).
+    fn label(&self, group: &QueryGroup<'_>, key: HitKey) -> super::DescriptionLabel {
+        let s_idx = group.subject(key);
         let title = group
             .subject_titles
-            .get(&s_idx)
+            .get(&key)
             .map_or(&[][..], Vec::as_slice);
         let parsed =
             self.found
@@ -256,7 +258,7 @@ impl<'a> RoundSections<'a> {
         &self,
         writer: &mut W,
         group: &QueryGroup<'_>,
-        part: &[(u32, Vec<&PairwiseHit>)],
+        part: &[(HitKey, Vec<&PairwiseHit>)],
         repeat_pass: bool,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
@@ -268,11 +270,11 @@ impl<'a> RoundSections<'a> {
                 writer,
             )?;
         }
-        let rows: Vec<(u32, Option<&PairwiseHit>, f64)> = part
+        let rows: Vec<(HitKey, Option<&PairwiseHit>, f64)> = part
             .iter()
-            .map(|(s_idx, hits)| {
+            .map(|(key, hits)| {
                 (
-                    *s_idx,
+                    *key,
                     shown_hsp(hits),
                     hits.iter().map(|hit| hit.hit.bit_score).sum(),
                 )
@@ -312,17 +314,18 @@ impl<'a> RoundSections<'a> {
             )?;
         }
         writeln!(writer)?;
-        let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
-        for (index, (s_idx, best, _)) in rows.iter().enumerate() {
+        let subjects: Vec<u32> = rows.iter().map(|row| group.subject(row.0)).collect();
+        let end = html.and_then(|html| html.end(&subjects));
+        for (index, ((key, best, _), &s_idx)) in rows.iter().zip(&subjects).enumerate() {
             // Each line loads its subject (`write_description_table`).
-            place.load(*s_idx, writer)?;
+            place.load(s_idx, writer)?;
             crate::report::x_pairwise_par::end_here(end, index)?;
             let (bits, e_value) = table_scores(*best);
             let bits = format_bitscore_ncbi(bits);
             write_description_row_start(
                 writer,
-                &self.label(group, *s_idx),
-                (*s_idx, index + 1),
+                &self.label(group, *key),
+                (s_idx, index + 1),
                 &bits,
                 max_score,
                 html,
@@ -332,20 +335,21 @@ impl<'a> RoundSections<'a> {
         }
         Ok(())
     }
-    /// The alignments of the subject `s_idx` in a PHI-BLAST round (`phi_round`): all its HSPs,
-    /// their rows with the query feature of `decoration` (`phi_round::PatternRow`).
+    /// The alignments of hit `key` in a PHI-BLAST round (`phi_round`): all its HSPs, their rows
+    /// with the query feature of `decoration` (`phi_round::PatternRow`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2142-2189
     fn phi_subject<W: crate::report::ostream::ReportWrite, D: RowDecoration>(
         &self,
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         place: ReportHook<'_, '_, W>,
         decoration: &D,
     ) -> io::Result<()> {
         // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
         // itself (`x_pairwise_par::alignment_start`).
+        let s_idx = group.subject(key);
         let parsed =
             self.found
                 .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
@@ -358,8 +362,8 @@ impl<'a> RoundSections<'a> {
             self.subject_sources,
             self.loads,
             group,
-            s_idx,
-            0..group.subject_hits[&s_idx].len(),
+            key,
+            0..group.subject_hits[&key].len(),
             HtmlRowMasks::new(None, 0),
             place,
             decoration,
@@ -502,7 +506,9 @@ impl QuerySections for RoundSections<'_> {
             Some(found_before) => self.write_two_part_table(writer, group, found_before, place)?,
             None => write_description_table(
                 writer,
-                &group.subject_order[..group.subject_order.len().min(report.num_descriptions)],
+                (group.described(report.num_descriptions), &|key| {
+                    group.subject(key)
+                }),
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
@@ -518,7 +524,7 @@ impl QuerySections for RoundSections<'_> {
                 // its `config.sort` sorts nothing; blast_formatter hands its own
                 // (blast_formatter.cpp:423-424).
                 self.config.sort_columns(query.query_length),
-                |s_idx| self.label(group, s_idx),
+                |key| self.label(group, key),
                 place,
                 self.html_rows(&self.parsed_of(group)),
                 None,
@@ -528,17 +534,18 @@ impl QuerySections for RoundSections<'_> {
         writeln!(writer)
     }
 
-    /// The alignments of the subject `s_idx` (`BlastpSections::subject`, without mask spans:
-    /// NCBI's psiblast shows no `<font>` mask spans in any round).
+    /// The alignments of hit `key` (`BlastpSections::subject`, without mask spans: NCBI's
+    /// psiblast shows no `<font>` mask spans in any round).
     fn subject<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
+        let s_idx = group.subject(key);
         let parsed =
             self.found
                 .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
@@ -551,7 +558,7 @@ impl QuerySections for RoundSections<'_> {
             self.subject_sources,
             self.loads,
             group,
-            s_idx,
+            key,
             part,
             HtmlRowMasks::new(None, 0),
             place,

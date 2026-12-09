@@ -2261,7 +2261,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         };
         let group = QueryGroup::for_sections(&[(0, &hit)], &subject_titles, &sections).unwrap();
         let mut out = Vec::new();
-        sections.subject_densegs(&mut out, &group, 0)
+        sections.subject_densegs(&mut out, &group, HitKey::of_subject(0))
     };
 
     // Outfmt 0 `-html` (`!merges_alignments`): throws alnmap.cpp:753 (left=false) or :732 (left=true).

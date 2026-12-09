@@ -126,11 +126,35 @@ pub(crate) enum HeadingStarts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct HitKey(u32);
 
+#[cfg(test)]
 impl HitKey {
     /// The key of the one hit of subject `s_idx` (every hit of a query that no sort reads again
     /// into more hits than subjects).
     pub(crate) fn of_subject(s_idx: u32) -> Self {
         HitKey(s_idx)
+    }
+}
+
+// The tests name a hit by its number: its key's (a subject's index where no sort split one).
+#[cfg(test)]
+impl PartialEq<u32> for HitKey {
+    fn eq(&self, other: &u32) -> bool {
+        self.0 == *other
+    }
+}
+
+// The derived `Hash` of the key is its number's, so a test's map lookup by the number finds it.
+#[cfg(test)]
+impl std::borrow::Borrow<u32> for HitKey {
+    fn borrow(&self) -> &u32 {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl std::fmt::Display for HitKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -229,10 +253,15 @@ impl<'h> QueryGroup<'h> {
                 .flat_map(|(group, range)| of[group][range.clone()].iter().copied())
                 .collect()
         }
-        let first_split = self.subject_order.iter().map(|key| key.0).max().unwrap_or(0) + 1;
+        let first_split = self
+            .subject_order
+            .iter()
+            .map(|key| key.0)
+            .max()
+            .unwrap_or(0)
+            + 1;
         let (mut order, mut split_subjects) = (Vec::with_capacity(read.len()), Vec::new());
-        let (mut hits, mut indices, mut titles) =
-            (HashMap::new(), HashMap::new(), HashMap::new());
+        let (mut hits, mut indices, mut titles) = (HashMap::new(), HashMap::new(), HashMap::new());
         for parts in read {
             let Some((first, from)) = parts.first() else {
                 continue;
@@ -372,7 +401,13 @@ impl<'h> QueryGroup<'h> {
                 |key| hits[&key].len(),
                 |(before, b), (key, k)| {
                     let same_group = before == key;
-                    hit_continues(seq_align_ids, same_group, hsp(before, b), hsp(key, k), &joins)
+                    hit_continues(
+                        seq_align_ids,
+                        same_group,
+                        hsp(before, b),
+                        hsp(key, k),
+                        &joins,
+                    )
                 },
             ) {
                 group.regroup(&read);
@@ -548,7 +583,9 @@ impl<'h> QueryGroup<'h> {
                 .map(|parts| {
                     parts
                         .iter()
-                        .flat_map(|(group, range)| sorted_hsps[group][range.clone()].iter().copied())
+                        .flat_map(|(group, range)| {
+                            sorted_hsps[group][range.clone()].iter().copied()
+                        })
                         .collect()
                 })
                 .collect(),
@@ -703,16 +740,18 @@ pub(crate) fn writer_reads(
     ) else {
         return Default::default();
     };
-    let position = |shown: &u32| group.subject_order.iter().position(|s| s == shown).unwrap();
-    let shown_in: HashMap<u32, u32> = group
-        .hsps()
-        .map(|(shown, hit)| (hit.hit.s_idx, shown))
-        .collect();
-    let mut members: HashMap<u32, Vec<usize>> = HashMap::new();
+    let position = |shown: &HitKey| group.subject_order.iter().position(|s| s == shown).unwrap();
+    // Each row's subject in each hit that holds an HSP of it (two hits where a sort split it).
+    let mut members: HashMap<HitKey, Vec<usize>> = HashMap::new();
     for row in rows {
-        let hit = members.entry(shown_in[&row.hit.s_idx]).or_default();
-        if !hit.contains(&(row.hit.s_idx as usize)) {
-            hit.push(row.hit.s_idx as usize);
+        let own = row.hit.s_idx;
+        for (&shown, hits) in &group.subject_hits {
+            if hits.iter().any(|hit| hit.hit.s_idx == own) {
+                let hit = members.entry(shown).or_default();
+                if !hit.contains(&(own as usize)) {
+                    hit.push(own as usize);
+                }
+            }
         }
     }
     super::db_subject::PairwiseReads {
@@ -1440,8 +1479,7 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                 // `GetDbType`'s load of the first alignment's subject may end the run before any
                 // alignment (`alignment_end`).
                 let end = alignment_end(sections, group);
-                for (position, &key) in
-                    group.aligned(sections.num_alignments()).iter().enumerate()
+                for (position, &key) in group.aligned(sections.num_alignments()).iter().enumerate()
                 {
                     if let Some(exception) = unconverted_err {
                         // NCBI converts each HSP's Seq-align as it reaches it: an HSP that does
@@ -1750,15 +1788,7 @@ fn format_piece<S: QuerySections>(
             let group = group.expect("a query with a section has hits");
             let end = alignment_end(sections, group);
             for (position, &key) in group.aligned(sections.num_alignments()).iter().enumerate() {
-                alignment_start(
-                    sections,
-                    group,
-                    end,
-                    position,
-                    key,
-                    &mut buffer,
-                    &mut mark,
-                )?;
+                alignment_start(sections, group, end, position, key, &mut buffer, &mut mark)?;
                 sections.subject_densegs(&mut buffer, group, key)?;
             }
             sections.alignments(&mut buffer, piece.query, group)

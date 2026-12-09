@@ -71,7 +71,8 @@ impl QuerySections for Marks {
         writeln!(writer, "head {q_idx} subjects {subjects}")?;
         // One line per subject, each loaded and its title read twice before it (as a
         // description line).
-        for &s_idx in group.map_or(&[][..], |group| group.subject_order.as_slice()) {
+        for &key in group.map_or(&[][..], |group| group.subject_order.as_slice()) {
+            let s_idx = group.map_or(0, |group| group.subject(key));
             place.load(s_idx, writer)?;
             if place.takes_titles() {
                 place.at(ReportPlace::Titles(s_idx, 2), writer)?;
@@ -86,10 +87,11 @@ impl QuerySections for Marks {
         writer: &mut W,
         _probe: Option<&mut FormatProbe<'_>>,
         group: &QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
+        let s_idx = group.subject(key);
         // The heading reads the title once (as `x_PrintDefLine`).
         if part.start == 0 {
             if place.takes_titles() {
@@ -98,7 +100,7 @@ impl QuerySections for Marks {
             writeln!(writer, "subject {s_idx}")?;
         }
         for hsp in part {
-            let length = group.subject_hits[&s_idx][hsp].hit.length;
+            let length = group.subject_hits[&key][hsp].hit.length;
             write!(writer, "  hsp {s_idx}.{hsp} length {length}")?;
             if self.fail_at == Some(length) {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "marked"));
@@ -126,8 +128,9 @@ impl QuerySections for Marks {
         group: &QueryGroup<'_>,
     ) -> io::Result<()> {
         writeln!(writer, "section {q_idx}")?;
-        for &s_idx in group.aligned(self.num_alignments) {
-            for hit in &group.subject_hits[&s_idx] {
+        for &key in group.aligned(self.num_alignments) {
+            let s_idx = group.subject(key);
+            for hit in &group.subject_hits[&key] {
                 writeln!(writer, "  row {s_idx} length {}", hit.hit.length)?;
             }
         }
@@ -566,7 +569,13 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     .unwrap();
     assert_eq!(group.subject_order, [5, 7]);
     assert_eq!(group.subject_hit_indices[&5], [0, 1, 2, 3]);
-    assert_eq!((group.subject_hits[&5].len(), group.own_hsps(5)), (4, 3));
+    assert_eq!(
+        (
+            group.subject_hits[&5].len(),
+            group.own_hsps(HitKey::of_subject(5))
+        ),
+        (4, 3)
+    );
     assert_eq!(group.aligned(1), [5]);
     assert_eq!(group.described(2), [5, 7]);
     // Only a subject that follows is asked: 7 follows 2, not 5.
@@ -581,7 +590,13 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     })
     .unwrap();
     assert_eq!(group.subject_order, [5]);
-    assert_eq!((group.subject_hits[&5].len(), group.own_hsps(5)), (8, 3));
+    assert_eq!(
+        (
+            group.subject_hits[&5].len(),
+            group.own_hsps(HitKey::of_subject(5))
+        ),
+        (8, 3)
+    );
 }
 
 // Review 3 of line RG T3a, D1; review 2 of line DBID pfoff-3, M1, and review 1's H1: the
@@ -1094,9 +1109,8 @@ fn read_sorted_hits_joins_and_splits_by_each_hsp_against_the_one_before() {
         )
     };
     // Inside a group every HSP continues; 21 -> 30 and 30 -> 40 too: groups 2, 3, 4 are one hit.
-    let joined = |last: usize, first: usize| {
-        matches!((last, first), (20, 21) | (21, 30) | (30, 40))
-    };
+    let joined =
+        |last: usize, first: usize| matches!((last, first), (20, 21) | (21, 30) | (30, 40));
     assert_eq!(
         read(&[1, 2, 3, 4, 5], &joined),
         Some(vec![
@@ -1109,10 +1123,17 @@ fn read_sorted_hits_joins_and_splits_by_each_hsp_against_the_one_before() {
     let split = |last: usize, first: usize| matches!((last, first), (21, 30));
     assert_eq!(
         read(&[1, 2, 3], &split),
-        Some(vec![vec![(1, 0..1)], vec![(2, 0..1)], vec![(2, 1..2), (3, 0..1)]])
+        Some(vec![
+            vec![(1, 0..1)],
+            vec![(2, 0..1)],
+            vec![(2, 1..2), (3, 0..1)]
+        ])
     );
     // Each hit one whole group: the groups stand (`None`).
-    assert_eq!(read(&[1, 2, 3], &|last, first| last / 10 == first / 10), None);
+    assert_eq!(
+        read(&[1, 2, 3], &|last, first| last / 10 == first / 10),
+        None
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3064-3099
@@ -1152,7 +1173,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let group = group_of(&same, |_, _| false);
     assert_eq!(group.subject_order, vec![0, 1]);
     assert_eq!(group.subject_hit_indices[&0], vec![0, 2]);
-    assert_eq!(group.own_hsps(0), 1);
+    assert_eq!(group.own_hsps(HitKey::of_subject(0)), 1);
     assert_eq!(group.aligned(1), &[0]);
     // The model of the reads reads the same hits.
     let scores: Vec<_> = rows
@@ -1209,4 +1230,81 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         (false, &[], &same),
     );
     assert_eq!(unsorted.unwrap().subject_order, vec![0, 1, 2]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+// One subject's run `[X.1, X, X.2]` (`X` without a version `Match`es both, `X.1` and `X.2` do not
+// `Match`), which `-sorthsps 1` (bit score) orders `X.1, X.2, X`: NCBI's readers compare each
+// Seq-align with the one before it, inside the sort's hit too, so the subject is two hits (two
+// description lines, two headings, `-num_alignments 1` shows `X.1`'s HSP alone). The writer's
+// group and both models of its reads (`sorted_reads`, `read_order`) split it alike; a search
+// (no ids) keeps it one hit (review r1 of line WQA D63-sh1, M1; rows `pw0_rv_split_sp1*`).
+#[test]
+fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit() {
+    let versioned = |version: Option<i32>| {
+        crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(b"X".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let rows: Vec<PairwiseHit> = [90.0, 10.0, 50.0]
+        .iter()
+        .map(|&bits| {
+            let mut row = hit(0, 0, 100);
+            row.hit.bit_score = bits;
+            row
+        })
+        .collect();
+    let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
+    let sort = super::super::hit_sort::ReportSort {
+        hits: None,
+        hsps: Some(1),
+    };
+    let ids = [
+        (0, versioned(Some(1))),
+        (1, versioned(None)),
+        (2, versioned(Some(2))),
+    ];
+    let group =
+        QueryGroup::sorted(&query_hits, &[], |_, _| false, sort, (false, &[], &ids)).unwrap();
+    let order = group.subject_order.clone();
+    assert_eq!(order.len(), 2);
+    assert_eq!(order[0], 0);
+    assert_ne!(order[1], order[0]);
+    assert_eq!((group.subject(order[0]), group.subject(order[1])), (0, 0));
+    assert_eq!(group.subject_hit_indices[&order[0]], vec![0]);
+    assert_eq!(group.subject_hit_indices[&order[1]], vec![2, 1]);
+    assert_eq!(group.own_hsps(order[1]), 2);
+    assert_eq!(group.aligned(1), &order[..1]);
+    assert_eq!(group.described(500), &order[..]);
+    // The model of the reads reads the same hits.
+    let scores: Vec<_> = rows
+        .iter()
+        .map(super::super::hit_sort::HspScores::of)
+        .collect();
+    let (groups, _) = QueryGroup::sorted_reads(&[0, 0, 0], &scores, &ids, sort, false).unwrap();
+    assert_eq!(groups, vec![vec![0], vec![2, 1]]);
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort,
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 1,
+        },
+    };
+    let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)]| {
+        let rows = rows.iter().map(|row| (row.hit.s_idx, row));
+        let scores = |row: &&PairwiseHit| super::super::hit_sort::HspScores::of(row);
+        QueryGroup::read_order(rows, scores, |_, _| false, ids, reading, false, None)
+    };
+    // Each hit shows the subject: a split hit repeats it.
+    let reads = reads_of(&ids);
+    assert_eq!(reads.hits, vec![vec![0], vec![0]]);
+    assert_eq!((reads.described, reads.aligned), (vec![0, 1], 1));
+    // No ids (a search): one hit.
+    let search = QueryGroup::sorted(&query_hits, &[], |_, _| false, sort, (false, &[], &[]));
+    assert_eq!(search.unwrap().subject_order, vec![0]);
+    assert_eq!(reads_of(&[]).hits, vec![vec![0]]);
 }

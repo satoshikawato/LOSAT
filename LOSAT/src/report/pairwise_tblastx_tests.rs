@@ -1,5 +1,25 @@
 use super::*;
 
+// No sort splits a hit in these tables: each subject's hit has the subject's own key.
+fn keys(subjects: &[u32]) -> Vec<HitKey> {
+    subjects
+        .iter()
+        .map(|&s_idx| HitKey::of_subject(s_idx))
+        .collect()
+}
+
+fn own(key: HitKey) -> u32 {
+    *std::borrow::Borrow::<u32>::borrow(&key)
+}
+
+fn by_key<V: Clone>(
+    map: &std::collections::HashMap<u32, V>,
+) -> std::collections::HashMap<HitKey, V> {
+    map.iter()
+        .map(|(&s_idx, value)| (HitKey::of_subject(s_idx), value.clone()))
+        .collect()
+}
+
 #[test]
 fn thresholds_are_written_as_a_cpp_stream_writes_a_double() {
     for (value, text) in [
@@ -491,11 +511,11 @@ fn html_description_rows_are_ncbis() {
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
-            &[0, 2],
+            (&keys(&[0, 2]), &own),
             true,
-            &hits,
+            &by_key(&hits),
             GivenRows::none(),
-            &titles,
+            &by_key(&titles),
             &[],
             &[],
             false,
@@ -558,11 +578,11 @@ fn description_table_shows_the_linked_set_column() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0, 1],
+        (&keys(&[0, 1]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         true,
@@ -631,11 +651,11 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0, 1],
+        (&keys(&[0, 1]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         false,
@@ -686,11 +706,11 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0],
+        (&keys(&[0]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         true,
@@ -736,11 +756,11 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0],
+        (&keys(&[0]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         false,
@@ -791,11 +811,11 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
-            order,
+            (&keys(order), &own),
             last_row_counted,
-            &hits,
+            &by_key(&hits),
             GivenRows::none(),
-            &titles,
+            &by_key(&titles),
             &[],
             &[],
             false,
@@ -851,11 +871,11 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
-            &[0, 1],
+            (&keys(&[0, 1]), &own),
             true,
-            &hits,
-            GivenRows::of(&given, &first),
-            &titles,
+            &by_key(&hits),
+            GivenRows::of(&given, &by_key(&first)),
+            &by_key(&titles),
             &[],
             &[],
             false,
@@ -963,9 +983,9 @@ fn blastx_description_row_is_the_highest_bit_score() {
         let mut out = Vec::new();
         write_subject_summary_table_with_sum_n(
             &mut out,
-            &[0],
+            (&keys(&[0]), &own),
             true,
-            &hits,
+            &by_key(&hits),
             GivenRows::none(),
             &ids,
             show_sum_n,
@@ -1274,11 +1294,11 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0],
+        (&keys(&[0]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         false,
@@ -1391,11 +1411,11 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0, 1],
+        (&keys(&[0, 1]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &parsed,
         &[],
         false,
@@ -1434,11 +1454,11 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     let mut html = Vec::new();
     let error = write_blastn_description_table(
         &mut html,
-        &[0, 1],
+        (&keys(&[0, 1]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &parsed,
         &[],
         false,

@@ -471,6 +471,34 @@ impl<'a> JoinedBioseqs<'a> {
         self.joined[at].2
     }
 
+    /// The subject id of the Seq-align `align` (subject id `id`, source `source`) of the run
+    /// `run` (`runs` and `run_ids` of the query): the run's first Seq-align's id, or the id of the
+    /// Bioseq that the Seq-align joins in the run's hit (`note`).
+    /// A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their ids
+    /// match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as the
+    /// search's `-subject` records shown in one hit (`db_subject::joins_in_hit`; NCBI BLAST+
+    /// 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`, review 1 S1 of line
+    /// DBID s7wk). A database's subjects stay their run's (`database`).
+    /// A Seq-align of a subject that no Bioseq holds (`no_bioseq`) under another text of its
+    /// run's id (`lcl|NOWHERE` after `lcl|nowhere`, databases too): NCBI's line in place of its
+    /// alignment names its own id (showalign.cpp:1976-1981), so it is its own subject
+    /// (`run_parsed`), shown in the run's hit (`db_subject::joins_in_hit`).
+    fn subject_id(
+        &mut self,
+        (run, runs, run_ids): (usize, &[u32], &[&'a ParsedSeqId]),
+        (same_hit, database): (bool, bool),
+        (id, source): (&'a ParsedSeqId, u32),
+        no_bioseq: impl FnOnce() -> bool,
+        align: usize,
+    ) -> &'a ParsedSeqId {
+        let own_id = same_hit && runs[run] == source && no_bioseq() && id != run_ids[run];
+        if own_id || (same_hit && !database && runs[run] != source) {
+            self.note(run, source, id, own_id, align)
+        } else {
+            run_ids[run]
+        }
+    }
+
     /// Appends the Bioseqs' sources and ids to the query's `runs` and `run_ids` (past its hits)
     /// and gives their Seq-aligns (`PlannedQuery::joined_aligns`).
     fn append_to(
@@ -1067,25 +1095,14 @@ pub(super) fn print_object(
                 runs_before += 1;
                 runs.len() - 1
             };
-            // A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their
-            // ids match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as
-            // the search's `-subject` records shown in one hit (`db_subject::joins_in_hit`;
-            // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
-            // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
-            // A Seq-align of a subject that no Bioseq holds under another text of its run's id
-            // (`lcl|NOWHERE` after `lcl|nowhere`, databases too): NCBI's line in place of its
-            // alignment names its own id (showalign.cpp:1976-1981), so it is its own subject
-            // (`run_parsed`), shown in the run's hit (`db_subject::joins_in_hit`).
-            let own_id = same_hit
-                && runs[s_idx] == source_at
-                && matches!(subjects.sources[source], SubjectSource::NoBioseq(_))
-                && id != run_ids[s_idx];
-            let subject_id =
-                if own_id || (same_hit && inputs.database.is_none() && runs[s_idx] != source_at) {
-                    joined.note(s_idx, source_at, id, own_id, align_s_idx.len())
-                } else {
-                    run_ids[s_idx]
-                };
+            // The run's subject id or a joined Bioseq's (`JoinedBioseqs::subject_id`).
+            let subject_id = joined.subject_id(
+                (s_idx, &runs, &run_ids),
+                (same_hit, inputs.database.is_some()),
+                (id, source_at),
+                || matches!(subjects.sources[source], SubjectSource::NoBioseq(_)),
+                align_s_idx.len(),
+            );
             let first_q = *first_query_id.get_or_insert(query_id);
             mask_check.visit(first_q, (query_id, id), subject_id);
             previous = Some((id, source));

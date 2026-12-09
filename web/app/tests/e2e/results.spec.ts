@@ -1972,6 +1972,13 @@ async function openRepeats(page: Page, subjects = 1): Promise<void> {
 
 /** Where an element's top is in the window. */
 const topIn = async (locator: Locator): Promise<number> => (await locator.boundingBox())!.y;
+/**
+ * How far from its place the plot may be after a change kept it there: half a px. Chromium and WebKit scroll the page by
+ * whole px only, and lay it out to a 64th of a px, so a change above the plot by a fraction of a px can leave it up to
+ * half a px from its place, and no scroll takes it closer; the next change keeps it where it was, not where it was left
+ * (keep-in-place.ts). Before, each change's fraction was added to the last's: 1.25 px in WebKit (dev run 48221752632).
+ */
+const STILL = 0.5;
 
 test('the dot plot stays under the pointer while a Range above it is read', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
@@ -1994,7 +2001,7 @@ test('the dot plot stays under the pointer while a Range above it is read', asyn
   expect(await reads.release()).toBeGreaterThan(0);
   await expect(last).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  expect(Math.abs((await topIn(canvas)) - before)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await topIn(canvas)) - before)).toBeLessThanOrEqual(STILL);
 });
 
 test('the dot plot stays where it is as a subject chosen in it brings its heading and alignment', async ({ page }) => {
@@ -2018,7 +2025,7 @@ test('the dot plot stays where it is as a subject chosen in it brings its headin
   await expect(page.getByTestId('detail-heading')).toBeVisible();
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  expect(Math.abs((await topIn(canvas)) - before)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await topIn(canvas)) - before)).toBeLessThanOrEqual(STILL);
 });
 
 test('the dot plot: "Show alignment" while the HSP is read keeps the Range jumped to at the top', async ({ page }) => {
@@ -2078,7 +2085,7 @@ test('the dot plot stays where it is as n or p chooses an HSP, whose alignment i
     await reads.release();
     await expect(detail).toHaveAttribute('data-state', 'ready');
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    expect(Math.abs((await topIn(canvas)) - before), `${key}: the plot moved`).toBeLessThanOrEqual(1);
+    expect(Math.abs((await topIn(canvas)) - before), `${key}: the plot moved`).toBeLessThanOrEqual(STILL);
   }
 });
 

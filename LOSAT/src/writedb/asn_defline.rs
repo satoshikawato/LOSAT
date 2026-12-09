@@ -9540,7 +9540,17 @@ pub(super) fn lone_titles_without_index(
     let mut posts = Vec::new();
     let mut inp = DeflineInput::default();
     // A Bioseq without a sequence map other than its letters has no reference chain.
-    asn_defline_input(ids, bio_descr, &[], inst, shape, &[], true, &mut posts, &mut inp)?;
+    asn_defline_input(
+        ids,
+        bio_descr,
+        &[],
+        inst,
+        shape,
+        &[],
+        true,
+        &mut posts,
+        &mut inp,
+    )?;
     if index_answers(inp.has_autodef) {
         return Ok(None);
     }
@@ -9585,207 +9595,208 @@ fn scan_descriptors_into<'a>(
     for (group_idx, (own, sets)) in groups.enumerate() {
         let mut title_seen = false;
         sources &= group_idx == 0;
-    for (level_idx, level) in std::iter::once(own).chain(sets.iter().copied()).enumerate() {
-        let on_bioseq = level_idx == 0;
-        for desc in level {
-            let (choice, inner) = match desc {
-                Value::Choice(c, inner) => (usize::from(*c), inner.as_ref()),
-                Value::Null => return Err(()),
-                _ => continue,
-            };
-            if (choice == member::seqdesc::SOURCE.index() && !sources)
-                || (choice == member::seqdesc::TITLE.index() && !titles)
-            {
-                continue;
-            }
-            title_seen |= choice == member::seqdesc::TITLE.index();
-            if choice == member::seqdesc::MOLINFO.index() {
-                if needed & F_MOLINFO == 0 {
-                    continue;
-                }
-                inp.mi_biomol = match inner.member(member::molinfo::BIOMOL.index()) {
-                    Some(Value::Enum(v)) => *v,
-                    _ => 0,
+        for (level_idx, level) in std::iter::once(own).chain(sets.iter().copied()).enumerate() {
+            let on_bioseq = level_idx == 0;
+            for desc in level {
+                let (choice, inner) = match desc {
+                    Value::Choice(c, inner) => (usize::from(*c), inner.as_ref()),
+                    Value::Null => return Err(()),
+                    _ => continue,
                 };
-                inp.mi_tech = match inner.member(member::molinfo::TECH.index()) {
-                    Some(Value::Enum(v)) => *v,
-                    _ => 0,
-                };
-                inp.mi_completeness = match inner.member(member::molinfo::COMPLETENESS.index()) {
-                    Some(Value::Enum(v)) => *v,
-                    _ => 0,
-                };
-                apply_molinfo_tech(inp);
-                if inp.htgs_unfinished {
-                    needed &= !F_TITLE;
-                }
-                needed &= !F_MOLINFO;
-            } else if choice == member::seqdesc::USER.index() {
-                if !may_have_autodef && needed & F_USER == 0 {
-                    continue;
-                }
-                if let Some(ty) = inner
-                    .member(member::user_object::TYPE.index())
-                    .and_then(obj_id_str)
+                if (choice == member::seqdesc::SOURCE.index() && !sources)
+                    || (choice == member::seqdesc::TITLE.index() && !titles)
                 {
-                    if may_have_autodef
-                        && ty.len() == 14
-                        && ty.eq_ignore_ascii_case(b"AutodefOptions")
-                    {
-                        has_autodef = true;
+                    continue;
+                }
+                title_seen |= choice == member::seqdesc::TITLE.index();
+                if choice == member::seqdesc::MOLINFO.index() {
+                    if needed & F_MOLINFO == 0 {
+                        continue;
                     }
-                    if needed & F_USER != 0 {
-                        if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unverified") {
-                            inp.is_unverified = true;
-                            needed &= !F_USER;
-                            let (mut feat, mut mis, mut cont, mut org) =
-                                (false, false, false, false);
-                            if let Some(fields) = inner
-                                .member(member::user_object::DATA.index())
-                                .and_then(as_list)
-                            {
-                                for fld in fields {
-                                    if fld
-                                        .member(member::user_field::LABEL.index())
-                                        .and_then(obj_id_str)
-                                        != Some(b"Type")
-                                    {
-                                        continue;
+                    inp.mi_biomol = match inner.member(member::molinfo::BIOMOL.index()) {
+                        Some(Value::Enum(v)) => *v,
+                        _ => 0,
+                    };
+                    inp.mi_tech = match inner.member(member::molinfo::TECH.index()) {
+                        Some(Value::Enum(v)) => *v,
+                        _ => 0,
+                    };
+                    inp.mi_completeness = match inner.member(member::molinfo::COMPLETENESS.index())
+                    {
+                        Some(Value::Enum(v)) => *v,
+                        _ => 0,
+                    };
+                    apply_molinfo_tech(inp);
+                    if inp.htgs_unfinished {
+                        needed &= !F_TITLE;
+                    }
+                    needed &= !F_MOLINFO;
+                } else if choice == member::seqdesc::USER.index() {
+                    if !may_have_autodef && needed & F_USER == 0 {
+                        continue;
+                    }
+                    if let Some(ty) = inner
+                        .member(member::user_object::TYPE.index())
+                        .and_then(obj_id_str)
+                    {
+                        if may_have_autodef
+                            && ty.len() == 14
+                            && ty.eq_ignore_ascii_case(b"AutodefOptions")
+                        {
+                            has_autodef = true;
+                        }
+                        if needed & F_USER != 0 {
+                            if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unverified") {
+                                inp.is_unverified = true;
+                                needed &= !F_USER;
+                                let (mut feat, mut mis, mut cont, mut org) =
+                                    (false, false, false, false);
+                                if let Some(fields) = inner
+                                    .member(member::user_object::DATA.index())
+                                    .and_then(as_list)
+                                {
+                                    for fld in fields {
+                                        if fld
+                                            .member(member::user_field::LABEL.index())
+                                            .and_then(obj_id_str)
+                                            != Some(b"Type")
+                                        {
+                                            continue;
+                                        }
+                                        if let Some((dc, Value::Str(val))) = fld
+                                            .member(member::user_field::DATA.index())
+                                            .and_then(as_choice)
+                                        {
+                                            if dc == member::user_field::data::STR.index() {
+                                                match val.as_slice() {
+                                                    b"Features" => feat = true,
+                                                    b"Misassembled" => mis = true,
+                                                    b"Contaminant" => cont = true,
+                                                    b"Organism" => org = true,
+                                                    _ => {}
+                                                }
+                                            }
+                                        }
                                     }
-                                    if let Some((dc, Value::Str(val))) = fld
-                                        .member(member::user_field::DATA.index())
-                                        .and_then(as_choice)
-                                    {
-                                        if dc == member::user_field::data::STR.index() {
-                                            match val.as_slice() {
-                                                b"Features" => feat = true,
-                                                b"Misassembled" => mis = true,
-                                                b"Contaminant" => cont = true,
-                                                b"Organism" => org = true,
-                                                _ => {}
+                                }
+                                inp.unverified_prefix =
+                                    unverified_prefix_from_types(feat, mis, cont, org);
+                            } else if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unreviewed") {
+                                inp.is_unreviewed = true;
+                                let mut unannot = false;
+                                if let Some(fields) = inner
+                                    .member(member::user_object::DATA.index())
+                                    .and_then(as_list)
+                                {
+                                    for fld in fields {
+                                        if fld
+                                            .member(member::user_field::LABEL.index())
+                                            .and_then(obj_id_str)
+                                            != Some(b"Type")
+                                        {
+                                            continue;
+                                        }
+                                        if let Some((dc, Value::Str(val))) = fld
+                                            .member(member::user_field::DATA.index())
+                                            .and_then(as_choice)
+                                        {
+                                            if dc == member::user_field::data::STR.index()
+                                                && val.as_slice() == b"Unannotated"
+                                            {
+                                                unannot = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                inp.unreviewed_prefix = unreviewed_prefix_from_unannotated(unannot);
+                            } else if may_have_autodef && ty == b"AutodefOptions" {
+                                if let Some(fields) = inner
+                                    .member(member::user_object::DATA.index())
+                                    .and_then(as_list)
+                                {
+                                    for fld in fields {
+                                        let Some(lbl) = fld
+                                            .member(member::user_field::LABEL.index())
+                                            .and_then(obj_id_str)
+                                        else {
+                                            continue;
+                                        };
+                                        if !lbl.eq_ignore_ascii_case(b"Targeted Locus Name") {
+                                            continue;
+                                        }
+                                        if let Some((dc, Value::Str(val))) = fld
+                                            .member(member::user_field::DATA.index())
+                                            .and_then(as_choice)
+                                        {
+                                            if dc == member::user_field::data::STR.index() {
+                                                inp.targeted_locus = val.as_slice();
                                             }
                                         }
                                     }
                                 }
                             }
-                            inp.unverified_prefix =
-                                unverified_prefix_from_types(feat, mis, cont, org);
-                        } else if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unreviewed") {
-                            inp.is_unreviewed = true;
-                            let mut unannot = false;
-                            if let Some(fields) = inner
-                                .member(member::user_object::DATA.index())
-                                .and_then(as_list)
-                            {
-                                for fld in fields {
-                                    if fld
-                                        .member(member::user_field::LABEL.index())
-                                        .and_then(obj_id_str)
-                                        != Some(b"Type")
-                                    {
-                                        continue;
-                                    }
-                                    if let Some((dc, Value::Str(val))) = fld
-                                        .member(member::user_field::DATA.index())
-                                        .and_then(as_choice)
-                                    {
-                                        if dc == member::user_field::data::STR.index()
-                                            && val.as_slice() == b"Unannotated"
-                                        {
-                                            unannot = true;
-                                        }
-                                    }
-                                }
-                            }
-                            inp.unreviewed_prefix = unreviewed_prefix_from_unannotated(unannot);
-                        } else if may_have_autodef && ty == b"AutodefOptions" {
-                            if let Some(fields) = inner
-                                .member(member::user_object::DATA.index())
-                                .and_then(as_list)
-                            {
-                                for fld in fields {
-                                    let Some(lbl) = fld
-                                        .member(member::user_field::LABEL.index())
-                                        .and_then(obj_id_str)
-                                    else {
-                                        continue;
-                                    };
-                                    if !lbl.eq_ignore_ascii_case(b"Targeted Locus Name") {
-                                        continue;
-                                    }
-                                    if let Some((dc, Value::Str(val))) = fld
-                                        .member(member::user_field::DATA.index())
-                                        .and_then(as_choice)
-                                    {
-                                        if dc == member::user_field::data::STR.index() {
-                                            inp.targeted_locus = val.as_slice();
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
-                }
-            } else if choice == member::seqdesc::COMMENT.index() {
-                if let Value::Str(c) = inner {
-                    inp.comment = c.as_slice();
-                    if contains_bytes(c, b"[CAUTION] Could be the product of a pseudogene") {
-                        inp.is_pseudogene = true;
-                    }
-                }
-            } else if choice == member::seqdesc::SOURCE.index() {
-                if needed & F_SOURCE != 0 {
-                    needed &= !F_SOURCE;
-                    inp.has_source = true;
-                    populate_primary_biosource(inner, inp);
-                }
-                scan_biosource_for_mag_and_kingdom(inner, inp, &mut num_sk, &mut sk_diff);
-            } else if choice == member::seqdesc::TITLE.index() {
-                if needed & F_TITLE != 0 {
-                    if inp.is_pdb || on_bioseq {
-                        if let Value::Str(t) = inner {
-                            inp.main_title = t.as_slice();
+                } else if choice == member::seqdesc::COMMENT.index() {
+                    if let Value::Str(c) = inner {
+                        inp.comment = c.as_slice();
+                        if contains_bytes(c, b"[CAUTION] Could be the product of a pseudogene") {
+                            inp.is_pseudogene = true;
                         }
                     }
-                    needed &= !F_TITLE;
-                }
-            } else if choice == member::seqdesc::GENBANK.index() {
-                if needed & F_GENBANK != 0 {
-                    if let Some(kw) = inner
-                        .member(member::gb_block::KEYWORDS.index())
+                } else if choice == member::seqdesc::SOURCE.index() {
+                    if needed & F_SOURCE != 0 {
+                        needed &= !F_SOURCE;
+                        inp.has_source = true;
+                        populate_primary_biosource(inner, inp);
+                    }
+                    scan_biosource_for_mag_and_kingdom(inner, inp, &mut num_sk, &mut sk_diff);
+                } else if choice == member::seqdesc::TITLE.index() {
+                    if needed & F_TITLE != 0 {
+                        if inp.is_pdb || on_bioseq {
+                            if let Value::Str(t) = inner {
+                                inp.main_title = t.as_slice();
+                            }
+                        }
+                        needed &= !F_TITLE;
+                    }
+                } else if choice == member::seqdesc::GENBANK.index() {
+                    if needed & F_GENBANK != 0 {
+                        if let Some(kw) = inner
+                            .member(member::gb_block::KEYWORDS.index())
+                            .and_then(as_list)
+                        {
+                            keywords = Some(kw);
+                        }
+                        needed &= !(F_GENBANK | F_EMBL);
+                    }
+                } else if choice == member::seqdesc::EMBL.index() {
+                    if needed & F_EMBL != 0 {
+                        if let Some(kw) = inner
+                            .member(member::embl_block::KEYWORDS.index())
+                            .and_then(as_list)
+                        {
+                            keywords = Some(kw);
+                        }
+                        needed &= !F_EMBL;
+                    }
+                } else if choice == member::seqdesc::PDB.index() && (needed & F_PDB != 0) {
+                    if let Some(compounds) = inner
+                        .member(member::pdb_block::COMPOUND.index())
                         .and_then(as_list)
                     {
-                        keywords = Some(kw);
-                    }
-                    needed &= !(F_GENBANK | F_EMBL);
-                }
-            } else if choice == member::seqdesc::EMBL.index() {
-                if needed & F_EMBL != 0 {
-                    if let Some(kw) = inner
-                        .member(member::embl_block::KEYWORDS.index())
-                        .and_then(as_list)
-                    {
-                        keywords = Some(kw);
-                    }
-                    needed &= !F_EMBL;
-                }
-            } else if choice == member::seqdesc::PDB.index() && (needed & F_PDB != 0) {
-                if let Some(compounds) = inner
-                    .member(member::pdb_block::COMPOUND.index())
-                    .and_then(as_list)
-                {
-                    for cp in compounds {
-                        if inp.pdb_compound.is_empty() {
-                            if let Value::Str(text) = cp {
-                                inp.pdb_compound = text.as_slice();
-                                needed &= !F_PDB;
+                        for cp in compounds {
+                            if inp.pdb_compound.is_empty() {
+                                if let Value::Str(text) = cp {
+                                    inp.pdb_compound = text.as_slice();
+                                    needed &= !F_PDB;
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
         titles &= !title_seen;
     }
 

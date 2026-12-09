@@ -768,17 +768,21 @@ pub(crate) fn query_entry_index(
     }
     fn copy(entry: &Value) -> Value {
         match entry {
-            Value::Choice(choice, bio) if usize::from(*choice) == member::seq_entry::SEQ.index() => {
+            Value::Choice(choice, bio)
+                if usize::from(*choice) == member::seq_entry::SEQ.index() =>
+            {
                 Value::Choice(*choice, Box::new(without_letters(bio)))
             }
             Value::Choice(choice, set) => Value::Choice(
                 *choice,
-                Box::new(copy_members(set, member::bioseq_set::SEQ_SET.index(), |entries| {
-                    match entries {
+                Box::new(copy_members(
+                    set,
+                    member::bioseq_set::SEQ_SET.index(),
+                    |entries| match entries {
                         Value::List(entries) => Value::List(entries.iter().map(copy).collect()),
                         other => other.clone(),
-                    }
-                })),
+                    },
+                )),
             ),
             other => other.clone(),
         }
@@ -790,22 +794,22 @@ pub(crate) fn query_entry_index(
 
 /// A copy of `value` (a SEQUENCE) whose member at `at` is `copy` of it.
 fn copy_members(value: &Value, at: usize, copy: impl Fn(&Value) -> Value) -> Value {
-        match value {
-            Value::Sequence(members) => Value::Sequence(
-                members
-                    .iter()
-                    .map(|(position, member)| {
-                        let member = if usize::from(*position) == at {
-                            copy(member)
-                        } else {
-                            member.clone()
-                        };
-                        (*position, member)
-                    })
-                    .collect(),
-            ),
-            other => other.clone(),
-        }
+    match value {
+        Value::Sequence(members) => Value::Sequence(
+            members
+                .iter()
+                .map(|(position, member)| {
+                    let member = if usize::from(*position) == at {
+                        copy(member)
+                    } else {
+                        member.clone()
+                    };
+                    (*position, member)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 /// A copy of the Bioseq `bio` whose `seq-data` keeps its choice and type but no letters: the

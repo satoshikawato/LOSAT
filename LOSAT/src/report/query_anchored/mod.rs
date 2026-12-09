@@ -1335,18 +1335,13 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
         if view.anchored {
             map.set_anchor(0).map_err(internal)?;
         }
-        // The query's row (row 0) has the frame of its group (`frame[row]`, `prepare_rows`).
-        let query_frame = if hsps.query_width == 3 {
-            K_GROUP_FRAMES[*group]
-        } else {
-            0
-        };
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2092-2109
         // (cited at this function)
         // A row that `x_PrepareRowData` cannot translate (`aln_vec::UnknownGeneticCode`) throws
         // inside the `try` of the group, after its heading and before any line of it: NCBI
-        // writes nothing more of the group.
-        let rows = match prepare_rows(&map, line_length, query_frame, sequences) {
+        // writes nothing more of the group. The query's row takes the group's frame where the
+        // merged map gives it the width 3 (`prepare_rows`).
+        let rows = match prepare_rows(&map, line_length, K_GROUP_FRAMES[*group], sequences) {
             Err(error)
                 if aln_vec::UnknownGeneticCode::is(&error)
                     || aln_vec::TranslateNaToAa::is(&error) =>
@@ -1671,19 +1666,24 @@ struct RowData {
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1242-1250
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1269-1283
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422 (`s_GetFrame`)
-/// A row of width 3 has a frame of 1 to 3 or -1 to -3, every other row 0. The query's row of a
-/// translated query (BLASTX, TBLASTX) has the frame of its group (`query_frame`: its first and last
+/// A row whose width in the merged map is 3 (`GetWidth`) has a frame of 1 to 3 or -1 to -3, every
+/// other row 0, whatever the program: the query's row of a BLASTX section whose merge sets no
+/// widths (its only subject the query's own nucleotide Bioseq, `aln_mix`) has the frame 0 and
+/// shows none of the query's masks of a frame. The query's row of width 3 (a translated query's
+/// with protein subjects, TBLASTX's) has the frame of its group (`group_frame`: its first and last
 /// positions are those of the group's HSPs, all in that frame of the record), and shows the query's
 /// masks of that frame. The subjects' masks have none (`Mask`), so `x_OutputSeq` (where `locFrame`
 /// equals `frame`) shows none on a subject's row of width 3 (TBLASTN's, TBLASTX's).
 ///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2496-2503
+/// (`x_OutputSeq` lowers a mask's columns on a row of its id whose frame is the mask's.)
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1363-1370
 /// (`maxStartLen` is the width of the largest 0-based position, which the 1-based numbers
 /// printed can exceed by one digit.)
 fn prepare_rows(
     map: &AlnMap<'_>,
     line_length: usize,
-    query_frame: i8,
+    group_frame: i8,
     sequences: &dyn Sequences,
 ) -> io::Result<RowData> {
     let num_rows = map.num_rows();
@@ -1729,10 +1729,14 @@ fn prepare_rows(
             ));
             data.masks.len() - 1
         });
-        let frame = if row == 0 {
-            Some(query_frame)
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1273-1279
+        // (`frame[row]`: of the row's width in the merged map, not the program's.)
+        let frame = if map.width(row) != 3 {
+            Some(0)
+        } else if row == 0 {
+            Some(group_frame)
         } else {
-            (map.width(row) == 1).then_some(0)
+            None
         };
         data.masked.push(frame.map(|frame| (index, frame)));
     }
@@ -2666,6 +2670,8 @@ fn adjust_insert(
 mod tests;
 #[cfg(test)]
 mod tests_hr2dl;
+#[cfg(test)]
+mod tests_kb12h;
 #[cfg(test)]
 mod tests_ps15b2;
 #[cfg(test)]

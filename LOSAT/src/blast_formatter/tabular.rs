@@ -1033,6 +1033,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The handles of the `-subject` Bioseqs' ids, made by the first lookup whose keys find
     /// several of them (`subjects_holding`).
     subject_handles: OnceCell<AddedHandles>,
+    /// Whether the queries are locations (a `seq-loc-list`), whose Bioseqs NCBI's query data
+    /// source does not hold: the `-subject` Bioseqs' answer the lookups (`queries_holding`).
+    located: bool,
     /// Whether the object is the run's first (`LoaderRun::first_object`), whose handles' records
     /// have known ranks (`handle_ranks`).
     first_object: bool,
@@ -1189,6 +1192,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subject_ids,
             added_handles: OnceCell::new(),
             subject_handles: OnceCell::new(),
+            located: queries.iter().any(|query| query.location.is_some()),
             first_object: loaders.first_object(),
             ranks: OnceCell::new(),
             handles: handles.map(RefCell::new),
@@ -1314,6 +1318,18 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
+        if self.located {
+            // NCBI's query data source holds no Bioseq of query locations (`x_ExtractQueries`
+            // adds none): the `-subject` Bioseqs' data source answers, whose Bioseq is a query's
+            // where a location names it (`query_of`), else none of the queries'.
+            return match self.subjects_holding_with(id, blockers)? {
+                Finds::One(at) => self
+                    .query_of
+                    .get(&ScopeSequence::Bioseq(self.subjects[at].place()))
+                    .map(|&query| Finds::One(query)),
+                Finds::Several => Some(Finds::Several),
+            };
+        }
         match self.query_ids.finds_first_added_own(own, id, blockers) {
             Some(Finds::Several) => self
                 .added_handles
@@ -1520,7 +1536,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// several, the Bioseq that holds `id`'s own handle first, else the one of the handles that
     /// `id` matches weakly that NCBI's walk of them picks (`AddedHandles::finds`).
     fn subjects_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.with_blockers(|blockers| match self.subject_ids.finds_with(id, blockers) {
+        self.with_blockers(|blockers| self.subjects_holding_with(id, blockers))
+    }
+
+    /// `subjects_holding` of a lookup whose handles' unpacked accessions are `blockers`.
+    fn subjects_holding_with(&self, id: &ParsedSeqId, blockers: NameBlockers<'_>) -> Option<Finds> {
+        match self.subject_ids.finds_with(id, blockers) {
             Some(Finds::Several) => self
                 .subject_handles
                 .get_or_init(|| subject_handles(self.subjects))
@@ -1528,7 +1549,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                     self.subjects[at].ids()
                 }),
             found => found,
-        })
+        }
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align

@@ -3731,6 +3731,456 @@ setsrc_inner_6tax_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqi
 prefetch_0_6e_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt '6 qseqid evalue'
 prefetch_0_6_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 6
 prefetch_6e_def_line	-archive in/db_def_line.asn -outfmt '6 qseqid evalue'
+# Rows of item WKF (line RG-F3, agents WKF-1 to WKF-7 of ad-RG-F3-56/57, 2026-12-06): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes. in/wkf_*.asn (tmp/wkf/tools/mk_stage.py and mk_extra*.py) hold a pir|/prf| Seq-align id whose packed accession finds a query or -subject Bioseq by name alone (gb||AB12) only where no handle of the scope holds an unpacked accession of that prefix in the same tree at the moment of the lookup (NCBI's m_ByAcc lower_bound, any letter case; the prefetch's pieces of 100 ids above 200, the description's display-id lookup right after its line's load); db/ holds their databases. Rows wkf_<x>_np<f> run with PRE_FETCH_SEQS_LIMIT=0.
+wkf_a1l_0	-archive in/wkf_a1l.asn -outfmt 0
+wkf_a1l_6c	-archive in/wkf_a1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a1l_15	-archive in/wkf_a1l.asn -outfmt 15
+wkf_a1l_17	-archive in/wkf_a1l.asn -outfmt 17
+wkf_a1l_18	-archive in/wkf_a1l.asn -outfmt 18
+wkf_a2ql_0	-archive in/wkf_a2ql.asn -outfmt 0
+wkf_a2ql_0h	-archive in/wkf_a2ql.asn -html -outfmt 0
+wkf_a2ql_1	-archive in/wkf_a2ql.asn -outfmt 1
+wkf_a2ql_2	-archive in/wkf_a2ql.asn -outfmt 2
+wkf_a2ql_3	-archive in/wkf_a2ql.asn -outfmt 3
+wkf_a2ql_4	-archive in/wkf_a2ql.asn -outfmt 4
+wkf_a2ql_5	-archive in/wkf_a2ql.asn -outfmt 5
+wkf_a2ql_6	-archive in/wkf_a2ql.asn -outfmt 6
+wkf_a2ql_6c	-archive in/wkf_a2ql.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a2ql_7	-archive in/wkf_a2ql.asn -outfmt 7
+wkf_a2ql_7c	-archive in/wkf_a2ql.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a2ql_10	-archive in/wkf_a2ql.asn -outfmt 10
+wkf_a2ql_10c	-archive in/wkf_a2ql.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a2ql_13	-archive in/wkf_a2ql.asn -outfmt 13 -out @OUT@/o.json
+wkf_a2ql_14	-archive in/wkf_a2ql.asn -outfmt 14 -out @OUT@/o.xml
+wkf_a2ql_15	-archive in/wkf_a2ql.asn -outfmt 15
+wkf_a2ql_16	-archive in/wkf_a2ql.asn -outfmt 16
+wkf_a2ql_17	-archive in/wkf_a2ql.asn -outfmt 17
+wkf_a2ql_17sqsr	-archive in/wkf_a2ql.asn -outfmt "17 SQ SR"
+wkf_a2ql_18	-archive in/wkf_a2ql.asn -outfmt 18
+wkf_a2ql_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_a2ql.asn -outfmt 0
+wkf_a2ql_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_a2ql.asn -outfmt 5
+wkf_a2ql_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_a2ql.asn -outfmt 6
+wkf_a2sl_0	-archive in/wkf_a2sl.asn -outfmt 0
+wkf_a2sl_0h	-archive in/wkf_a2sl.asn -html -outfmt 0
+wkf_a2sl_1	-archive in/wkf_a2sl.asn -outfmt 1
+wkf_a2sl_2	-archive in/wkf_a2sl.asn -outfmt 2
+wkf_a2sl_3	-archive in/wkf_a2sl.asn -outfmt 3
+wkf_a2sl_4	-archive in/wkf_a2sl.asn -outfmt 4
+wkf_a2sl_5	-archive in/wkf_a2sl.asn -outfmt 5
+wkf_a2sl_6	-archive in/wkf_a2sl.asn -outfmt 6
+wkf_a2sl_6c	-archive in/wkf_a2sl.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a2sl_7	-archive in/wkf_a2sl.asn -outfmt 7
+wkf_a2sl_7c	-archive in/wkf_a2sl.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a2sl_10	-archive in/wkf_a2sl.asn -outfmt 10
+wkf_a2sl_10c	-archive in/wkf_a2sl.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a2sl_13	-archive in/wkf_a2sl.asn -outfmt 13 -out @OUT@/o.json
+wkf_a2sl_14	-archive in/wkf_a2sl.asn -outfmt 14 -out @OUT@/o.xml
+wkf_a2sl_15	-archive in/wkf_a2sl.asn -outfmt 15
+wkf_a2sl_16	-archive in/wkf_a2sl.asn -outfmt 16
+wkf_a2sl_17	-archive in/wkf_a2sl.asn -outfmt 17
+wkf_a2sl_17sqsr	-archive in/wkf_a2sl.asn -outfmt "17 SQ SR"
+wkf_a2sl_18	-archive in/wkf_a2sl.asn -outfmt 18
+wkf_a2sl_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_a2sl.asn -outfmt 0
+wkf_a2sl_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_a2sl.asn -outfmt 5
+wkf_a2sl_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_a2sl.asn -outfmt 6
+wkf_a3l_0	-archive in/wkf_a3l.asn -outfmt 0
+wkf_a3l_6c	-archive in/wkf_a3l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a3l_15	-archive in/wkf_a3l.asn -outfmt 15
+wkf_a3l_17	-archive in/wkf_a3l.asn -outfmt 17
+wkf_a3l_18	-archive in/wkf_a3l.asn -outfmt 18
+wkf_a4ql_0	-archive in/wkf_a4ql.asn -outfmt 0
+wkf_a4ql_0h	-archive in/wkf_a4ql.asn -html -outfmt 0
+wkf_a4ql_1	-archive in/wkf_a4ql.asn -outfmt 1
+wkf_a4ql_2	-archive in/wkf_a4ql.asn -outfmt 2
+wkf_a4ql_3	-archive in/wkf_a4ql.asn -outfmt 3
+wkf_a4ql_4	-archive in/wkf_a4ql.asn -outfmt 4
+wkf_a4ql_5	-archive in/wkf_a4ql.asn -outfmt 5
+wkf_a4ql_6	-archive in/wkf_a4ql.asn -outfmt 6
+wkf_a4ql_6c	-archive in/wkf_a4ql.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a4ql_7	-archive in/wkf_a4ql.asn -outfmt 7
+wkf_a4ql_7c	-archive in/wkf_a4ql.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a4ql_10	-archive in/wkf_a4ql.asn -outfmt 10
+wkf_a4ql_10c	-archive in/wkf_a4ql.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_a4ql_13	-archive in/wkf_a4ql.asn -outfmt 13 -out @OUT@/o.json
+wkf_a4ql_14	-archive in/wkf_a4ql.asn -outfmt 14 -out @OUT@/o.xml
+wkf_a4ql_15	-archive in/wkf_a4ql.asn -outfmt 15
+wkf_a4ql_16	-archive in/wkf_a4ql.asn -outfmt 16
+wkf_a4ql_17	-archive in/wkf_a4ql.asn -outfmt 17
+wkf_a4ql_17sqsr	-archive in/wkf_a4ql.asn -outfmt "17 SQ SR"
+wkf_a4ql_18	-archive in/wkf_a4ql.asn -outfmt 18
+wkf_aa1l_0	-archive in/wkf_aa1l.asn -outfmt 0
+wkf_aa1l_6c	-archive in/wkf_aa1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_aa1l_15	-archive in/wkf_aa1l.asn -outfmt 15
+wkf_aa1l_17	-archive in/wkf_aa1l.asn -outfmt 17
+wkf_aa1l_18	-archive in/wkf_aa1l.asn -outfmt 18
+wkf_b1l_0	-archive in/wkf_b1l.asn -outfmt 0
+wkf_b1l_6c	-archive in/wkf_b1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b1l_15	-archive in/wkf_b1l.asn -outfmt 15
+wkf_b1l_17	-archive in/wkf_b1l.asn -outfmt 17
+wkf_b1l_18	-archive in/wkf_b1l.asn -outfmt 18
+wkf_b2l_0	-archive in/wkf_b2l.asn -outfmt 0
+wkf_b2l_0h	-archive in/wkf_b2l.asn -html -outfmt 0
+wkf_b2l_1	-archive in/wkf_b2l.asn -outfmt 1
+wkf_b2l_2	-archive in/wkf_b2l.asn -outfmt 2
+wkf_b2l_3	-archive in/wkf_b2l.asn -outfmt 3
+wkf_b2l_4	-archive in/wkf_b2l.asn -outfmt 4
+wkf_b2l_5	-archive in/wkf_b2l.asn -outfmt 5
+wkf_b2l_6	-archive in/wkf_b2l.asn -outfmt 6
+wkf_b2l_6c	-archive in/wkf_b2l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b2l_7	-archive in/wkf_b2l.asn -outfmt 7
+wkf_b2l_7c	-archive in/wkf_b2l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b2l_10	-archive in/wkf_b2l.asn -outfmt 10
+wkf_b2l_10c	-archive in/wkf_b2l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b2l_13	-archive in/wkf_b2l.asn -outfmt 13 -out @OUT@/o.json
+wkf_b2l_14	-archive in/wkf_b2l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_b2l_15	-archive in/wkf_b2l.asn -outfmt 15
+wkf_b2l_16	-archive in/wkf_b2l.asn -outfmt 16
+wkf_b2l_17	-archive in/wkf_b2l.asn -outfmt 17
+wkf_b2l_17sqsr	-archive in/wkf_b2l.asn -outfmt "17 SQ SR"
+wkf_b2l_18	-archive in/wkf_b2l.asn -outfmt 18
+wkf_b3l_0	-archive in/wkf_b3l.asn -outfmt 0
+wkf_b3l_6c	-archive in/wkf_b3l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b3l_15	-archive in/wkf_b3l.asn -outfmt 15
+wkf_b3l_17	-archive in/wkf_b3l.asn -outfmt 17
+wkf_b3l_18	-archive in/wkf_b3l.asn -outfmt 18
+wkf_b4l_0	-archive in/wkf_b4l.asn -outfmt 0
+wkf_b4l_0h	-archive in/wkf_b4l.asn -html -outfmt 0
+wkf_b4l_1	-archive in/wkf_b4l.asn -outfmt 1
+wkf_b4l_2	-archive in/wkf_b4l.asn -outfmt 2
+wkf_b4l_3	-archive in/wkf_b4l.asn -outfmt 3
+wkf_b4l_4	-archive in/wkf_b4l.asn -outfmt 4
+wkf_b4l_5	-archive in/wkf_b4l.asn -outfmt 5
+wkf_b4l_6	-archive in/wkf_b4l.asn -outfmt 6
+wkf_b4l_6c	-archive in/wkf_b4l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b4l_7	-archive in/wkf_b4l.asn -outfmt 7
+wkf_b4l_7c	-archive in/wkf_b4l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b4l_10	-archive in/wkf_b4l.asn -outfmt 10
+wkf_b4l_10c	-archive in/wkf_b4l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b4l_13	-archive in/wkf_b4l.asn -outfmt 13 -out @OUT@/o.json
+wkf_b4l_14	-archive in/wkf_b4l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_b4l_15	-archive in/wkf_b4l.asn -outfmt 15
+wkf_b4l_16	-archive in/wkf_b4l.asn -outfmt 16
+wkf_b4l_17	-archive in/wkf_b4l.asn -outfmt 17
+wkf_b4l_17sqsr	-archive in/wkf_b4l.asn -outfmt "17 SQ SR"
+wkf_b4l_18	-archive in/wkf_b4l.asn -outfmt 18
+wkf_b4l_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_b4l.asn -outfmt 0
+wkf_b4l_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_b4l.asn -outfmt 5
+wkf_b4l_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_b4l.asn -outfmt 6
+wkf_b5l_0	-archive in/wkf_b5l.asn -outfmt 0
+wkf_b5l_6c	-archive in/wkf_b5l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b5l_15	-archive in/wkf_b5l.asn -outfmt 15
+wkf_b5l_17	-archive in/wkf_b5l.asn -outfmt 17
+wkf_b5l_18	-archive in/wkf_b5l.asn -outfmt 18
+wkf_b6l_0	-archive in/wkf_b6l.asn -outfmt 0
+wkf_b6l_0h	-archive in/wkf_b6l.asn -html -outfmt 0
+wkf_b6l_1	-archive in/wkf_b6l.asn -outfmt 1
+wkf_b6l_2	-archive in/wkf_b6l.asn -outfmt 2
+wkf_b6l_3	-archive in/wkf_b6l.asn -outfmt 3
+wkf_b6l_4	-archive in/wkf_b6l.asn -outfmt 4
+wkf_b6l_5	-archive in/wkf_b6l.asn -outfmt 5
+wkf_b6l_6	-archive in/wkf_b6l.asn -outfmt 6
+wkf_b6l_6c	-archive in/wkf_b6l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b6l_7	-archive in/wkf_b6l.asn -outfmt 7
+wkf_b6l_7c	-archive in/wkf_b6l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b6l_10	-archive in/wkf_b6l.asn -outfmt 10
+wkf_b6l_10c	-archive in/wkf_b6l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b6l_13	-archive in/wkf_b6l.asn -outfmt 13 -out @OUT@/o.json
+wkf_b6l_14	-archive in/wkf_b6l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_b6l_15	-archive in/wkf_b6l.asn -outfmt 15
+wkf_b6l_16	-archive in/wkf_b6l.asn -outfmt 16
+wkf_b6l_17	-archive in/wkf_b6l.asn -outfmt 17
+wkf_b6l_17sqsr	-archive in/wkf_b6l.asn -outfmt "17 SQ SR"
+wkf_b6l_18	-archive in/wkf_b6l.asn -outfmt 18
+wkf_b7l_0	-archive in/wkf_b7l.asn -outfmt 0
+wkf_b7l_0h	-archive in/wkf_b7l.asn -html -outfmt 0
+wkf_b7l_1	-archive in/wkf_b7l.asn -outfmt 1
+wkf_b7l_2	-archive in/wkf_b7l.asn -outfmt 2
+wkf_b7l_3	-archive in/wkf_b7l.asn -outfmt 3
+wkf_b7l_4	-archive in/wkf_b7l.asn -outfmt 4
+wkf_b7l_5	-archive in/wkf_b7l.asn -outfmt 5
+wkf_b7l_6	-archive in/wkf_b7l.asn -outfmt 6
+wkf_b7l_6c	-archive in/wkf_b7l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b7l_7	-archive in/wkf_b7l.asn -outfmt 7
+wkf_b7l_7c	-archive in/wkf_b7l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b7l_10	-archive in/wkf_b7l.asn -outfmt 10
+wkf_b7l_10c	-archive in/wkf_b7l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b7l_13	-archive in/wkf_b7l.asn -outfmt 13 -out @OUT@/o.json
+wkf_b7l_14	-archive in/wkf_b7l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_b7l_15	-archive in/wkf_b7l.asn -outfmt 15
+wkf_b7l_16	-archive in/wkf_b7l.asn -outfmt 16
+wkf_b7l_17	-archive in/wkf_b7l.asn -outfmt 17
+wkf_b7l_17sqsr	-archive in/wkf_b7l.asn -outfmt "17 SQ SR"
+wkf_b7l_18	-archive in/wkf_b7l.asn -outfmt 18
+wkf_b7l_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_b7l.asn -outfmt 0
+wkf_b7l_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_b7l.asn -outfmt 5
+wkf_b7l_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_b7l.asn -outfmt 6
+wkf_b8l_0	-archive in/wkf_b8l.asn -outfmt 0
+wkf_b8l_6c	-archive in/wkf_b8l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b8l_15	-archive in/wkf_b8l.asn -outfmt 15
+wkf_b8l_17	-archive in/wkf_b8l.asn -outfmt 17
+wkf_b8l_18	-archive in/wkf_b8l.asn -outfmt 18
+wkf_b9l_0	-archive in/wkf_b9l.asn -outfmt 0
+wkf_b9l_6c	-archive in/wkf_b9l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_b9l_15	-archive in/wkf_b9l.asn -outfmt 15
+wkf_b9l_17	-archive in/wkf_b9l.asn -outfmt 17
+wkf_b9l_18	-archive in/wkf_b9l.asn -outfmt 18
+wkf_c1l_0	-archive in/wkf_c1l.asn -outfmt 0
+wkf_c1l_6c	-archive in/wkf_c1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_c1l_15	-archive in/wkf_c1l.asn -outfmt 15
+wkf_c1l_17	-archive in/wkf_c1l.asn -outfmt 17
+wkf_c1l_18	-archive in/wkf_c1l.asn -outfmt 18
+wkf_d1l_0	-archive in/wkf_d1l.asn -outfmt 0
+wkf_d1l_0h	-archive in/wkf_d1l.asn -html -outfmt 0
+wkf_d1l_1	-archive in/wkf_d1l.asn -outfmt 1
+wkf_d1l_2	-archive in/wkf_d1l.asn -outfmt 2
+wkf_d1l_3	-archive in/wkf_d1l.asn -outfmt 3
+wkf_d1l_4	-archive in/wkf_d1l.asn -outfmt 4
+wkf_d1l_5	-archive in/wkf_d1l.asn -outfmt 5
+wkf_d1l_6	-archive in/wkf_d1l.asn -outfmt 6
+wkf_d1l_6c	-archive in/wkf_d1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_d1l_7	-archive in/wkf_d1l.asn -outfmt 7
+wkf_d1l_7c	-archive in/wkf_d1l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_d1l_10	-archive in/wkf_d1l.asn -outfmt 10
+wkf_d1l_10c	-archive in/wkf_d1l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_d1l_13	-archive in/wkf_d1l.asn -outfmt 13 -out @OUT@/o.json
+wkf_d1l_14	-archive in/wkf_d1l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_d1l_15	-archive in/wkf_d1l.asn -outfmt 15
+wkf_d1l_16	-archive in/wkf_d1l.asn -outfmt 16
+wkf_d1l_17	-archive in/wkf_d1l.asn -outfmt 17
+wkf_d1l_17sqsr	-archive in/wkf_d1l.asn -outfmt "17 SQ SR"
+wkf_d1l_18	-archive in/wkf_d1l.asn -outfmt 18
+wkf_d1l_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_d1l.asn -outfmt 0
+wkf_d1l_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_d1l.asn -outfmt 5
+wkf_d1l_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_d1l.asn -outfmt 6
+wkf_d2l_0	-archive in/wkf_d2l.asn -outfmt 0
+wkf_d2l_6c	-archive in/wkf_d2l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_d2l_15	-archive in/wkf_d2l.asn -outfmt 15
+wkf_d2l_17	-archive in/wkf_d2l.asn -outfmt 17
+wkf_d2l_18	-archive in/wkf_d2l.asn -outfmt 18
+wkf_e1l_0	-archive in/wkf_e1l.asn -outfmt 0
+wkf_e1l_6c	-archive in/wkf_e1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_e1l_15	-archive in/wkf_e1l.asn -outfmt 15
+wkf_e1l_17	-archive in/wkf_e1l.asn -outfmt 17
+wkf_e1l_18	-archive in/wkf_e1l.asn -outfmt 18
+wkf_e2l_0	-archive in/wkf_e2l.asn -outfmt 0
+wkf_e2l_6c	-archive in/wkf_e2l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_e2l_15	-archive in/wkf_e2l.asn -outfmt 15
+wkf_e2l_17	-archive in/wkf_e2l.asn -outfmt 17
+wkf_e2l_18	-archive in/wkf_e2l.asn -outfmt 18
+wkf_g0l_0	-archive in/wkf_g0l.asn -outfmt 0
+wkf_g0l_6c	-archive in/wkf_g0l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_g0l_15	-archive in/wkf_g0l.asn -outfmt 15
+wkf_g0l_17	-archive in/wkf_g0l.asn -outfmt 17
+wkf_g0l_18	-archive in/wkf_g0l.asn -outfmt 18
+wkf_g1l_0	-archive in/wkf_g1l.asn -outfmt 0
+wkf_g1l_0h	-archive in/wkf_g1l.asn -html -outfmt 0
+wkf_g1l_1	-archive in/wkf_g1l.asn -outfmt 1
+wkf_g1l_2	-archive in/wkf_g1l.asn -outfmt 2
+wkf_g1l_3	-archive in/wkf_g1l.asn -outfmt 3
+wkf_g1l_4	-archive in/wkf_g1l.asn -outfmt 4
+wkf_g1l_5	-archive in/wkf_g1l.asn -outfmt 5
+wkf_g1l_6	-archive in/wkf_g1l.asn -outfmt 6
+wkf_g1l_6c	-archive in/wkf_g1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_g1l_7	-archive in/wkf_g1l.asn -outfmt 7
+wkf_g1l_7c	-archive in/wkf_g1l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_g1l_10	-archive in/wkf_g1l.asn -outfmt 10
+wkf_g1l_10c	-archive in/wkf_g1l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_g1l_13	-archive in/wkf_g1l.asn -outfmt 13 -out @OUT@/o.json
+wkf_g1l_14	-archive in/wkf_g1l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_g1l_15	-archive in/wkf_g1l.asn -outfmt 15
+wkf_g1l_16	-archive in/wkf_g1l.asn -outfmt 16
+wkf_g1l_17	-archive in/wkf_g1l.asn -outfmt 17
+wkf_g1l_17sqsr	-archive in/wkf_g1l.asn -outfmt "17 SQ SR"
+wkf_g1l_18	-archive in/wkf_g1l.asn -outfmt 18
+wkf_g1l_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_g1l.asn -outfmt 0
+wkf_g1l_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_g1l.asn -outfmt 5
+wkf_g1l_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_g1l.asn -outfmt 6
+wkf_g2l_0	-archive in/wkf_g2l.asn -outfmt 0
+wkf_g2l_0h	-archive in/wkf_g2l.asn -html -outfmt 0
+wkf_g2l_1	-archive in/wkf_g2l.asn -outfmt 1
+wkf_g2l_2	-archive in/wkf_g2l.asn -outfmt 2
+wkf_g2l_3	-archive in/wkf_g2l.asn -outfmt 3
+wkf_g2l_4	-archive in/wkf_g2l.asn -outfmt 4
+wkf_g2l_5	-archive in/wkf_g2l.asn -outfmt 5
+wkf_g2l_6	-archive in/wkf_g2l.asn -outfmt 6
+wkf_g2l_6c	-archive in/wkf_g2l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_g2l_7	-archive in/wkf_g2l.asn -outfmt 7
+wkf_g2l_7c	-archive in/wkf_g2l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_g2l_10	-archive in/wkf_g2l.asn -outfmt 10
+wkf_g2l_10c	-archive in/wkf_g2l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_g2l_13	-archive in/wkf_g2l.asn -outfmt 13 -out @OUT@/o.json
+wkf_g2l_14	-archive in/wkf_g2l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_g2l_15	-archive in/wkf_g2l.asn -outfmt 15
+wkf_g2l_16	-archive in/wkf_g2l.asn -outfmt 16
+wkf_g2l_17	-archive in/wkf_g2l.asn -outfmt 17
+wkf_g2l_17sqsr	-archive in/wkf_g2l.asn -outfmt "17 SQ SR"
+wkf_g2l_18	-archive in/wkf_g2l.asn -outfmt 18
+wkf_g2l_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_g2l.asn -outfmt 0
+wkf_g2l_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_g2l.asn -outfmt 5
+wkf_g2l_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_g2l.asn -outfmt 6
+wkf_h1l_0	-archive in/wkf_h1l.asn -outfmt 0
+wkf_h1l_6c	-archive in/wkf_h1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_h1l_15	-archive in/wkf_h1l.asn -outfmt 15
+wkf_h1l_17	-archive in/wkf_h1l.asn -outfmt 17
+wkf_h1l_18	-archive in/wkf_h1l.asn -outfmt 18
+wkf_h2l_0	-archive in/wkf_h2l.asn -outfmt 0
+wkf_h2l_6c	-archive in/wkf_h2l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_h2l_15	-archive in/wkf_h2l.asn -outfmt 15
+wkf_h2l_17	-archive in/wkf_h2l.asn -outfmt 17
+wkf_h2l_18	-archive in/wkf_h2l.asn -outfmt 18
+wkf_h3l_0	-archive in/wkf_h3l.asn -outfmt 0
+wkf_h3l_6c	-archive in/wkf_h3l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_h3l_15	-archive in/wkf_h3l.asn -outfmt 15
+wkf_h3l_17	-archive in/wkf_h3l.asn -outfmt 17
+wkf_h3l_18	-archive in/wkf_h3l.asn -outfmt 18
+wkf_h4l_0	-archive in/wkf_h4l.asn -outfmt 0
+wkf_h4l_6c	-archive in/wkf_h4l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_h4l_15	-archive in/wkf_h4l.asn -outfmt 15
+wkf_h4l_17	-archive in/wkf_h4l.asn -outfmt 17
+wkf_h4l_18	-archive in/wkf_h4l.asn -outfmt 18
+wkf_h5l_0	-archive in/wkf_h5l.asn -outfmt 0
+wkf_h5l_6c	-archive in/wkf_h5l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_h5l_15	-archive in/wkf_h5l.asn -outfmt 15
+wkf_h5l_17	-archive in/wkf_h5l.asn -outfmt 17
+wkf_h5l_18	-archive in/wkf_h5l.asn -outfmt 18
+wkf_k1l_0	-archive in/wkf_k1l.asn -outfmt 0
+wkf_k1l_0h	-archive in/wkf_k1l.asn -html -outfmt 0
+wkf_k1l_1	-archive in/wkf_k1l.asn -outfmt 1
+wkf_k1l_2	-archive in/wkf_k1l.asn -outfmt 2
+wkf_k1l_3	-archive in/wkf_k1l.asn -outfmt 3
+wkf_k1l_4	-archive in/wkf_k1l.asn -outfmt 4
+wkf_k1l_5	-archive in/wkf_k1l.asn -outfmt 5
+wkf_k1l_6	-archive in/wkf_k1l.asn -outfmt 6
+wkf_k1l_6c	-archive in/wkf_k1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_k1l_7	-archive in/wkf_k1l.asn -outfmt 7
+wkf_k1l_7c	-archive in/wkf_k1l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_k1l_10	-archive in/wkf_k1l.asn -outfmt 10
+wkf_k1l_10c	-archive in/wkf_k1l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_k1l_13	-archive in/wkf_k1l.asn -outfmt 13 -out @OUT@/o.json
+wkf_k1l_14	-archive in/wkf_k1l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_k1l_15	-archive in/wkf_k1l.asn -outfmt 15
+wkf_k1l_16	-archive in/wkf_k1l.asn -outfmt 16
+wkf_k1l_17	-archive in/wkf_k1l.asn -outfmt 17
+wkf_k1l_17sqsr	-archive in/wkf_k1l.asn -outfmt "17 SQ SR"
+wkf_k1l_18	-archive in/wkf_k1l.asn -outfmt 18
+wkf_m1l_0	-archive in/wkf_m1l.asn -outfmt 0
+wkf_m1l_6c	-archive in/wkf_m1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_m1l_15	-archive in/wkf_m1l.asn -outfmt 15
+wkf_m1l_17	-archive in/wkf_m1l.asn -outfmt 17
+wkf_m1l_18	-archive in/wkf_m1l.asn -outfmt 18
+wkf_m2l_0	-archive in/wkf_m2l.asn -outfmt 0
+wkf_m2l_6c	-archive in/wkf_m2l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_m2l_15	-archive in/wkf_m2l.asn -outfmt 15
+wkf_m2l_17	-archive in/wkf_m2l.asn -outfmt 17
+wkf_m2l_18	-archive in/wkf_m2l.asn -outfmt 18
+wkf_p1l_0	-archive in/wkf_p1l.asn -outfmt 0
+wkf_p1l_6c	-archive in/wkf_p1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_p1l_15	-archive in/wkf_p1l.asn -outfmt 15
+wkf_p1l_17	-archive in/wkf_p1l.asn -outfmt 17
+wkf_p1l_18	-archive in/wkf_p1l.asn -outfmt 18
+wkf_p2ql_0	-archive in/wkf_p2ql.asn -outfmt 0
+wkf_p2ql_0h	-archive in/wkf_p2ql.asn -html -outfmt 0
+wkf_p2ql_1	-archive in/wkf_p2ql.asn -outfmt 1
+wkf_p2ql_2	-archive in/wkf_p2ql.asn -outfmt 2
+wkf_p2ql_3	-archive in/wkf_p2ql.asn -outfmt 3
+wkf_p2ql_4	-archive in/wkf_p2ql.asn -outfmt 4
+wkf_p2ql_5	-archive in/wkf_p2ql.asn -outfmt 5
+wkf_p2ql_6	-archive in/wkf_p2ql.asn -outfmt 6
+wkf_p2ql_6c	-archive in/wkf_p2ql.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_p2ql_7	-archive in/wkf_p2ql.asn -outfmt 7
+wkf_p2ql_7c	-archive in/wkf_p2ql.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_p2ql_10	-archive in/wkf_p2ql.asn -outfmt 10
+wkf_p2ql_10c	-archive in/wkf_p2ql.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_p2ql_13	-archive in/wkf_p2ql.asn -outfmt 13 -out @OUT@/o.json
+wkf_p2ql_14	-archive in/wkf_p2ql.asn -outfmt 14 -out @OUT@/o.xml
+wkf_p2ql_15	-archive in/wkf_p2ql.asn -outfmt 15
+wkf_p2ql_16	-archive in/wkf_p2ql.asn -outfmt 16
+wkf_p2ql_17	-archive in/wkf_p2ql.asn -outfmt 17
+wkf_p2ql_17sqsr	-archive in/wkf_p2ql.asn -outfmt "17 SQ SR"
+wkf_p2ql_18	-archive in/wkf_p2ql.asn -outfmt 18
+wkf_p2sl_0	-archive in/wkf_p2sl.asn -outfmt 0
+wkf_p2sl_0h	-archive in/wkf_p2sl.asn -html -outfmt 0
+wkf_p2sl_1	-archive in/wkf_p2sl.asn -outfmt 1
+wkf_p2sl_2	-archive in/wkf_p2sl.asn -outfmt 2
+wkf_p2sl_3	-archive in/wkf_p2sl.asn -outfmt 3
+wkf_p2sl_4	-archive in/wkf_p2sl.asn -outfmt 4
+wkf_p2sl_5	-archive in/wkf_p2sl.asn -outfmt 5
+wkf_p2sl_6	-archive in/wkf_p2sl.asn -outfmt 6
+wkf_p2sl_6c	-archive in/wkf_p2sl.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_p2sl_7	-archive in/wkf_p2sl.asn -outfmt 7
+wkf_p2sl_7c	-archive in/wkf_p2sl.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_p2sl_10	-archive in/wkf_p2sl.asn -outfmt 10
+wkf_p2sl_10c	-archive in/wkf_p2sl.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_p2sl_13	-archive in/wkf_p2sl.asn -outfmt 13 -out @OUT@/o.json
+wkf_p2sl_14	-archive in/wkf_p2sl.asn -outfmt 14 -out @OUT@/o.xml
+wkf_p2sl_15	-archive in/wkf_p2sl.asn -outfmt 15
+wkf_p2sl_16	-archive in/wkf_p2sl.asn -outfmt 16
+wkf_p2sl_17	-archive in/wkf_p2sl.asn -outfmt 17
+wkf_p2sl_17sqsr	-archive in/wkf_p2sl.asn -outfmt "17 SQ SR"
+wkf_p2sl_18	-archive in/wkf_p2sl.asn -outfmt 18
+wkf_r1l_0	-archive in/wkf_r1l.asn -outfmt 0
+wkf_r1l_6c	-archive in/wkf_r1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_r1l_15	-archive in/wkf_r1l.asn -outfmt 15
+wkf_r1l_17	-archive in/wkf_r1l.asn -outfmt 17
+wkf_r1l_18	-archive in/wkf_r1l.asn -outfmt 18
+wkf_r2ql_0	-archive in/wkf_r2ql.asn -outfmt 0
+wkf_r2ql_6c	-archive in/wkf_r2ql.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_r2ql_15	-archive in/wkf_r2ql.asn -outfmt 15
+wkf_r2ql_17	-archive in/wkf_r2ql.asn -outfmt 17
+wkf_r2ql_18	-archive in/wkf_r2ql.asn -outfmt 18
+wkf_r2sl_0	-archive in/wkf_r2sl.asn -outfmt 0
+wkf_r2sl_6c	-archive in/wkf_r2sl.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_r2sl_15	-archive in/wkf_r2sl.asn -outfmt 15
+wkf_r2sl_17	-archive in/wkf_r2sl.asn -outfmt 17
+wkf_r2sl_18	-archive in/wkf_r2sl.asn -outfmt 18
+wkf_x1l_0	-archive in/wkf_x1l.asn -outfmt 0
+wkf_x1l_0h	-archive in/wkf_x1l.asn -html -outfmt 0
+wkf_x1l_1	-archive in/wkf_x1l.asn -outfmt 1
+wkf_x1l_2	-archive in/wkf_x1l.asn -outfmt 2
+wkf_x1l_3	-archive in/wkf_x1l.asn -outfmt 3
+wkf_x1l_4	-archive in/wkf_x1l.asn -outfmt 4
+wkf_x1l_5	-archive in/wkf_x1l.asn -outfmt 5
+wkf_x1l_6	-archive in/wkf_x1l.asn -outfmt 6
+wkf_x1l_6c	-archive in/wkf_x1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_x1l_7	-archive in/wkf_x1l.asn -outfmt 7
+wkf_x1l_7c	-archive in/wkf_x1l.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_x1l_10	-archive in/wkf_x1l.asn -outfmt 10
+wkf_x1l_10c	-archive in/wkf_x1l.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_x1l_13	-archive in/wkf_x1l.asn -outfmt 13 -out @OUT@/o.json
+wkf_x1l_14	-archive in/wkf_x1l.asn -outfmt 14 -out @OUT@/o.xml
+wkf_x1l_15	-archive in/wkf_x1l.asn -outfmt 15
+wkf_x1l_16	-archive in/wkf_x1l.asn -outfmt 16
+wkf_x1l_17	-archive in/wkf_x1l.asn -outfmt 17
+wkf_x1l_17sqsr	-archive in/wkf_x1l.asn -outfmt "17 SQ SR"
+wkf_x1l_18	-archive in/wkf_x1l.asn -outfmt 18
+wkf_x2l_0	-archive in/wkf_x2l.asn -outfmt 0
+wkf_x2l_6c	-archive in/wkf_x2l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_x2l_15	-archive in/wkf_x2l.asn -outfmt 15
+wkf_x2l_17	-archive in/wkf_x2l.asn -outfmt 17
+wkf_x2l_18	-archive in/wkf_x2l.asn -outfmt 18
+wkf_x3l_0	-archive in/wkf_x3l.asn -outfmt 0
+wkf_x3l_6c	-archive in/wkf_x3l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+wkf_x3l_15	-archive in/wkf_x3l.asn -outfmt 15
+wkf_x3l_17	-archive in/wkf_x3l.asn -outfmt 17
+wkf_x3l_18	-archive in/wkf_x3l.asn -outfmt 18
+wkf_r2s_6	-archive in/wkf_r2s.asn -outfmt 6
+# Rows from wkf_mtl_m1_np0 on (line RG-F3 item WKF, review R-WKF-1 H1 and H2, agents WKF-14 to WKF-16 of ad-RG-F3-65/66, 2026-12-08): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes. Archives written by NCBI BLAST+ 2.17.0 (blastp -parse_deflines -outfmt 11): in/wkf_mtl.asn = queries lq9 (hits pir|CD99| best, gb|ABXY|NAMEY second) and gb||AB12 (hits pir|AB12|) against db/r_d_mt; in/wkf_mu.asn = lq9 alone against db/r_d_mt, then the object of in/wkf_mtl.asn's two queries; in/wkf_mg0.asn and in/wkf_mg2.asn = lq9 alone against db/d_pir_gbname (its hit loads gb|AB34|NAMEX), then the object of in/wkf_g0l.asn and in/wkf_g2l.asn. A hit that the report never reads (past -max_target_seqs, or past max(-num_descriptions, -num_alignments), also with -sorthits, without the prefetch or with PRE_FETCH_SEQS_LIMIT=1) neither loads nor blocks (wkf_mtl_*, wkf_mu_*); an id that an earlier archive object's loads registered blocks in the later objects (wkf_mg0_*, wkf_mg2_np6).
+wkf_mtl_m1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -outfmt 0
+wkf_mtl_m1_np0h	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -html -outfmt 0
+wkf_mtl_m1_np1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -outfmt 1
+wkf_mtl_m1_np3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -outfmt 3
+wkf_mtl_nd1na1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -num_descriptions 1 -num_alignments 1 -outfmt 0
+wkf_mtl_nd2na1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -num_descriptions 2 -num_alignments 1 -outfmt 0
+wkf_mtl_m1sh1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mtl.asn -max_target_seqs 1 -sorthits 1 -outfmt 0
+wkf_mtl_m1_pl1_0	PRE_FETCH_SEQS_LIMIT=1 -archive in/wkf_mtl.asn -max_target_seqs 1 -outfmt 0
+wkf_mg0_0	-archive in/wkf_mg0.asn -outfmt 0
+wkf_mg0_5	-archive in/wkf_mg0.asn -outfmt 5
+wkf_mg0_6	-archive in/wkf_mg0.asn -outfmt 6
+wkf_mg0_15	-archive in/wkf_mg0.asn -outfmt 15
+wkf_mg2_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mg2.asn -outfmt 6
+wkf_mu_m1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0
+wkf_mu_m1sh1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mu.asn -max_target_seqs 1 -sorthits 1 -outfmt 0
+wkf_mu_m1_0	-archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0
 # Rows from d65_bm2_11 on (line WQA-AR item D65, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build of 2.17.0 on ws), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs in/d65_bm2.xml and in/d65_bctrl2.xml: ncbi/bad_title_1_11_xml.out (NCBI's XML archive of in/bad1.asn) with the DefLine user field `>q1 query one` as `a&#xA;&#xA;b` and the first query's title `q1 query#one` as `q1 query&#x9;one` (in/d65_bctrl2.xml: `q1 queryXone`), made by web-qa-20261119/fix-d65/p/mk_b.py (probe P-D65). NCBI's ASN.1 text writer writes the UTF8String's two ends of line as they are and leaves them out of its line count: its 803.7 post of the TAB names line 23 of physical line 25; d65_bctrl2_11 has no post.
 d65_bm2_11	-archive in/d65_bm2.xml -outfmt 11
 d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11

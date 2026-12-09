@@ -972,13 +972,19 @@ impl<'r, 'o> Run<'r, 'o> {
         outcome
     }
 
-    /// `structured_next` of `document`, which the caller keeps whatever the outcome.
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:479-487
+    /// `structured_next` of `document`, which the caller keeps whatever the outcome. The object's
+    /// loads come after the earlier objects' (`LoaderRun::next_object`, as `print` begins an
+    /// object): NCBI's loop gives the object a scope of its own (`-outfmt 5`) or adds it to the
+    /// open one, with the first object's database, whose loader keeps the ids of the earlier
+    /// objects' loads (line RG-F3 item WKF, review R-WKF-1 H2, archive MG0 at `-outfmt 5`).
     fn structured_object(
         &mut self,
         document: &mut super::structured::Document,
         search: Result<Option<Search>, Stop>,
         diag: &mut Diag,
     ) -> anyhow::Result<ClassSet> {
+        self.loaders.next_object();
         let Some(search) = search.map_err(stop_error)? else {
             return document
                 .error_object(&mut self.output, diag)

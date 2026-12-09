@@ -438,7 +438,11 @@ impl<'a> MakingScope<'a> {
                 let keys = subject.reported_keys();
                 scopes.run().of_query(self.query).found(keys)?;
                 Some(self.records.and_then(|records| {
-                    self.first_added(records, subject, self.numbered(records).found(keys)?)
+                    self.narrow_to_first_added(
+                        records,
+                        subject,
+                        self.numbered(records).found(keys)?,
+                    )
                 }))
             }
             None => {
@@ -455,7 +459,7 @@ impl<'a> MakingScope<'a> {
     /// `found`, what the numbered scope of `records` finds for the Seq-align id of `subject`, with
     /// several records narrowed to the one that NCBI's scope adds first (`lookup`): its reader adds
     /// the batch's records (`records`, in their order) one by one.
-    fn first_added(
+    fn narrow_to_first_added(
         &self,
         records: &'a [FastaRecord],
         subject: &crate::report::db_subject::ParsedSubject,

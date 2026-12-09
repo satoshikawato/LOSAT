@@ -3771,23 +3771,6 @@ const UNRESOLVED_FRAME: &str =
     "the query frame on the minus strand of a query location of a local or SRA Seq-id that \
      neither the database nor the subjects hold";
 
-/// Where `CAlnVec::GetBioseqHandle` throws for a row whose Seq-id the scope does not resolve.
-const UNRESOLVED_ROW_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exception::ThrowSite {
-    file: "src/objtools/alnmgr/alnvec.cpp",
-    line: 102,
-    kind: "CAlnException::eInvalidSeqId",
-    function: None,
-};
-
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
-/// `CAlnVec::GetBioseqHandle`'s exception for the row of the Seq-id `id`, which the scope does
-/// not resolve: its FASTA label in the message (`AsFastaString`).
-fn unresolved_row(id: &ParsedSeqId) -> crate::ncbi_exception::NcbiException {
-    let mut message = b"CAlnVec::GetBioseqHandle(): Seq-id cannot be resolved: ".to_vec();
-    crate::seqid::label::fasta(id, &mut message);
-    crate::ncbi_exception::NcbiException::new(UNRESOLVED_ROW_SITE, message)
-}
-
 /// The queries `queries` of an object whose `-subject` Bioseqs are `subjects` as every output
 /// format but `-outfmt 11` takes them (`ObjectInputs`): its query Bioseqs, or the sequences that
 /// NCBI's scope gives for the locations of a `seq-loc-list` (`located_queries`, refused in the
@@ -4433,7 +4416,7 @@ impl<'p> PrePass<'p, '_, '_> {
         // `CAlnVec` reads the query row's letters first: a query that the scope does not give
         // throws there, unless the row has left at the query block's catch (`RowPlan::leaves`).
         if !query.found() && !plan.leaves && reads_letters(spec, self.blastn) {
-            let exception = unresolved_row(query_id);
+            let exception = crate::report::tabular::unresolved_row(query_id);
             return Err(at_row(
                 crate::cli::NativeError::exception(&exception).into(),
             ));

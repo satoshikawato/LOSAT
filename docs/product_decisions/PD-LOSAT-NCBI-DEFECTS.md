@@ -6703,10 +6703,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   XT-X7-6-3 of the line's record), a subject record that differs from a query of the run and that NCBI's scope finds as that
   query (by its own id, weakly, or by the display id of its description line) is no longer refused as a whole:
   LOSAT writes the found query in the subject's place, as NCBI does, through the same checks and writers as `-db`
-  (the paragraphs above), in BLASTP, psiblast, BLASTN and TBLASTX (except `-outfmt 0` to `4` of TBLASTX). BLASTX and
+  (the paragraphs above), in BLASTP, psiblast, deltablast, BLASTN and TBLASTX (except `-outfmt 0` to `4` of TBLASTX). BLASTX and
   TBLASTN write only the formats in which NCBI's output does not change with the find (its bytes there equal those of
-  the same search with distinct ids), where NCBI writes them: the tables, the organism report and the Seq-annots. It refuses, with the words
-  it had, only these cases, each where NCBI does as follows: BLASTX and TBLASTN where the remap's mapper takes the record
+  the same search with distinct ids), where NCBI writes them: every format but `-outfmt` 0 to 4 for a subject found by the display id of its description line, and the organism
+  report and `-outfmt` 8, 9 and 12 for the others. It refuses, with the words it had, these cases (the fragment
+  `PD-LOSAT-NCBI-DEFECTS.d/1991.md` lists the cases of the fix rounds besides), each where NCBI does as follows: BLASTX and TBLASTN where the remap's mapper takes the record
   and the found query for one sequence (NCBI stops with `CAnnotMapperException`, exit 255, where the search aligns them;
   LOSAT refuses when it reads the subjects, also where the two never align, no wider than before, decision XT-X7-6-2 (3));
   BLASTX and TBLASTN in the formats whose Seq-align conversion throws for a found Bioseq of the other molecule (the

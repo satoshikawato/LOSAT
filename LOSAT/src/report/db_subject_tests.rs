@@ -3419,6 +3419,67 @@ fn records_read_with_parse_deflines_follow_the_ncbi_oracle() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2308-2366
+// NCBI BLAST+ 2.17.0 (the search programs' `-subject` with `-parse_deflines`, and
+// blast_formatter of an archive whose `-subject` Bioseq holds these ids): the heading of a
+// Bioseq without a Blast-def-line set hides its best id where that is a `lcl|Subject_` or
+// `gnl|BL_ORD_ID` id (`gi|N|` stays under `-show_gis`), and always writes the space before the
+// title; any other best id is shown.
+#[test]
+fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
+    let heading = |ids: &str, title: &str, show_gis: bool| {
+        let ids = crate::seqid::parse::parse_ids(ids.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect();
+        let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            ids,
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        let subject = ParsedSubject::of_record(&believed, title.as_bytes()).showing_gis(show_gis);
+        String::from_utf8(subject.heading(false, false, None).unwrap().unwrap()).unwrap()
+    };
+    let one = "s1 subject one";
+    for (ids, title, show_gis, expected) in [
+        ("gi|123456|lcl|Subject_1", one, false, "> s1 subject one\n"),
+        (
+            "gi|123456|lcl|Subject_1",
+            one,
+            true,
+            ">gi|123456| s1 subject one\n",
+        ),
+        ("gi|123456|lcl|Subject_1", "", true, ">gi|123456| \n"),
+        ("gnl|BL_ORD_ID|7", one, false, "> s1 subject one\n"),
+        (
+            "lcl|Subject_1|gnl|BL_ORD_ID|7",
+            one,
+            false,
+            "> s1 subject one\n",
+        ),
+        // Guards: a best id of another kind is shown.
+        ("gi|123456|lcl|s1", one, false, ">s1 s1 subject one\n"),
+        (
+            "gi|123456|lcl|s1",
+            one,
+            true,
+            ">gi|123456|s1 s1 subject one\n",
+        ),
+        (
+            "gb|AB000001.1|lcl|Subject_1",
+            one,
+            false,
+            ">AB000001.1 s1 subject one\n",
+        ),
+    ] {
+        assert_eq!(
+            heading(ids, title, show_gis),
+            expected,
+            "{ids} {title:?} -show_gis {show_gis}"
+        );
+    }
+}
+
 // NCBI BLAST+ 2.17.0 `blastp -num_threads 1` on the version 5 database `psfx` of line RG
 // T5c (`tests/db_search/t5/make_t5.py --suffix-only`; rows `db.t5.sfx.blastp.*`): the heading
 // of an untitled line, outfmt 18 and the tabular word of `lcl|Subject_9nn` show the target's

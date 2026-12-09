@@ -215,11 +215,11 @@ describe('the formats made from a run', () => {
     }
   });
 
-  it("are named by BLAST+'s name of the format and the value without NCBI's white space", () => {
-    expect(formatLabel('0')).toBe('Pairwise (outfmt 0)');
-    expect(formatLabel('11')).toBe('BLAST archive (ASN.1) (outfmt 11)');
-    expect(formatLabel(' 6 qseqid sseqid ')).toBe('Tabular (outfmt 6 qseqid sseqid)');
-    expect(formatLabel('17 SQ')).toBe('Sequence Alignment/Map (SAM) (outfmt 17 SQ)');
+  it("are named by the value without NCBI's white space, then BLAST+'s name of the format", () => {
+    expect(formatLabel('0')).toBe('0 — Pairwise');
+    expect(formatLabel('11')).toBe('11 — BLAST archive (ASN.1)');
+    expect(formatLabel(' 6 qseqid sseqid ')).toBe('6 qseqid sseqid — Tabular');
+    expect(formatLabel('17 SQ')).toBe('17 SQ — Sequence Alignment/Map (SAM)');
   });
 
   it('are binary for 9 (and the ZIP of 13 and 14), stored or made', () => {

@@ -33,7 +33,7 @@ describe('formatChoices', () => {
   it("offers every format of the program, the run's own value first (0 where the argv gives none)", () => {
     const choices = formatChoices(view());
     expect(keys(choices)).toEqual(['0', ...ALL.filter((key) => key !== '0')]);
-    expect(choices[0]).toEqual({ key: '0', value: '0', label: 'Pairwise (outfmt 0)', own: true });
+    expect(choices[0]).toEqual({ key: '0', value: '0', label: '0 — Pairwise', own: true });
     expect(choices.filter((choice) => choice.own)).toHaveLength(1);
     expect(keys(formatChoices(view({ outfmt: '7' })))[0]).toBe('7');
     // SAM (17) is BLASTN's alone; 13 and 14 are not made until W1.
@@ -44,12 +44,12 @@ describe('formatChoices', () => {
 
   it("puts the run's own custom value first as `own`, in place of the number that it is", () => {
     const five = formatChoices(view({ outfmt: '5' }));
-    expect(five[0]).toEqual({ key: 'own', value: '5', label: 'BLAST XML (outfmt 5)', own: true });
+    expect(five[0]).toEqual({ key: 'own', value: '5', label: '5 — BLAST XML', own: true });
     expect(keys(five).filter((key) => key === '5')).toEqual([]);
     expect(five).toHaveLength(ALL.length);
     // Words make another value: the number alone is still offered.
     const words = formatChoices(view({ outfmt: '6 qseqid sseqid' }));
-    expect(words[0]).toEqual({ key: 'own', value: '6 qseqid sseqid', label: 'Tabular (outfmt 6 qseqid sseqid)', own: true });
+    expect(words[0]).toEqual({ key: 'own', value: '6 qseqid sseqid', label: '6 qseqid sseqid — Tabular', own: true });
     expect(keys(words)).toContain('6');
     expect(words).toHaveLength(ALL.length + 1);
     // The run's own 11 is its archive, offered as its own value.
@@ -74,6 +74,6 @@ describe('downloadFormats', () => {
     expect(downloadFormats(view({ outfmt: '5' })).find((choice) => choice.value === '5')!.key).toBe('own');
     const words = downloadFormats(view({ outfmt: '17 SQ' }));
     expect(keys(words)).toEqual([...ALL, 'own']);
-    expect(words.at(-1)).toMatchObject({ value: '17 SQ', label: 'Sequence Alignment/Map (SAM) (outfmt 17 SQ)' });
+    expect(words.at(-1)).toMatchObject({ value: '17 SQ', label: '17 SQ — Sequence Alignment/Map (SAM)' });
   });
 });

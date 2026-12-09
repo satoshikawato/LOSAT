@@ -44,12 +44,20 @@ const PROTEIN = { query: fasta(records('ChdeNMV.faa').slice(0, 3)), subject: fas
 const TRANSLATED = { query: `>qx\n${records('AvCLPV.fasta')[0]!.residues.slice(0, 3000)}\n`, subject: fasta(records('AvCLPV.faa').slice(0, 5)) };
 
 /** Runs search `run` of `programName` with `-outfmt 11` and `extra`, and opens its Outputs. */
-async function archiveRun(page: Page, run: number, programName: string, inputs: { readonly query: string; readonly subject: string }, extra = ''): Promise<void> {
+async function archiveRun(
+  page: Page,
+  run: number,
+  programName: string,
+  inputs: { readonly query: string; readonly subject: string },
+  fields: Readonly<Record<string, string>> = {},
+): Promise<void> {
   await program(page, programName);
   await paste(page, 'query', inputs.query);
   await paste(page, 'subject', inputs.subject);
   await openParameters(page);
-  await page.getByTestId('param-extra').fill(`-outfmt 11${extra === '' ? '' : ` ${extra}`}`);
+  // A form field's option is set in its field (Additional options refuses it: "-num_alignments is set in the form").
+  for (const [name, value] of Object.entries(fields)) await page.getByTestId(`param-${name}`).fill(value);
+  await page.getByTestId('param-extra').fill('-outfmt 11');
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
   await submit(page);
   await waitStatus(page, run, 'completed');
@@ -154,7 +162,8 @@ test('blastn: made 5, 6 with a delimiter and columns, and 17 SQ are the bytes of
       await page.getByTestId('output-delimiter').fill(',');
       await page.getByTestId('output-delimiter').press('Tab');
     },
-    '6 delim=, qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore qcovs',
+    // std is blast_formatter's (its -outfmt help: `std = 'qaccver saccver pident ...'`), with qcovs added.
+    '6 delim=, qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore qcovs',
   );
   expect(delimited.web.equals(delimited.cli), 'blastn outfmt 6 delim=, std qcovs').toBe(true);
   expect(delimited.web.toString('utf8').split('\n')[0]!.split(',')).toHaveLength(13);
@@ -189,21 +198,23 @@ test.fixme('blastn: a made 17 carries CL:losat blast_formatter and the Command: 
 });
 
 test('blastp: a made 1 of a -num_alignments 3 run is the bytes of its Command: line on the CLI', async ({ page }) => {
-  await archiveRun(page, 1, 'blastp', PROTEIN, '-num_alignments 3');
+  await archiveRun(page, 1, 'blastp', PROTEIN, { num_alignments: '3' });
   const pairwise = await made(page, 1, 'blastp', PROTEIN, () => page.getByTestId('output-format').selectOption('1'), '1');
   expect(pairwise.steps[0]).toContain('-num_alignments');
   expect(pairwise.web.equals(pairwise.cli), 'blastp -num_alignments 3 outfmt 1').toBe(true);
 });
 
-test('psiblast and blastx: a made 5 and a made 0 are the bytes of their Command: line on the CLI', async ({ page }) => {
+test('psiblast and blastx: a made 5 and 1, and Format Archive\'s 0 of a blastx search, are the bytes of their command on the CLI', async ({ page }) => {
   await archiveRun(page, 1, 'psiblast', PROTEIN);
   const xml = await made(page, 1, 'psiblast', PROTEIN, () => page.getByTestId('output-format').selectOption('5'), '5');
   expect(xml.web.equals(xml.cli), 'psiblast outfmt 5').toBe(true);
 
   await page.getByTestId('tab-search').click();
   await archiveRun(page, 2, 'blastx', TRANSLATED);
-  const pairwise = await made(page, 2, 'blastx', TRANSLATED, () => page.getByTestId('output-format').selectOption('0'), '0');
-  expect(pairwise.web.equals(pairwise.cli), 'blastx outfmt 0').toBe(true);
+  // 0, 6 and 7 are kept by every run (`storedOutputOf`), so the Outputs make 1 and 5 of blastx; its 0 from the archive
+  // (PR #1852) is Format Archive's, below.
+  const queryAnchored = await made(page, 2, 'blastx', TRANSLATED, () => page.getByTestId('output-format').selectOption('1'), '1');
+  expect(queryAnchored.web.equals(queryAnchored.cli), 'blastx outfmt 1').toBe(true);
   const blastxXml = await made(page, 2, 'blastx', TRANSLATED, () => page.getByTestId('output-format').selectOption('5'), '5');
   expect(blastxXml.web.equals(blastxXml.cli), 'blastx outfmt 5').toBe(true);
 
@@ -216,4 +227,15 @@ test('psiblast and blastx: a made 5 and a made 0 are the bytes of their Command:
   expect(names).toHaveLength(2);
   expect(names[0]).toMatch(new RegExp(`^Run 1 · psiblast \\((${name(1, 'psiblast')})\\)$`));
   expect(names[1]).toMatch(new RegExp(`^Run 2 · blastx \\((${name(2, 'blastx')})\\)$`));
+
+  // The blastx search's archive in -outfmt 0: the bytes of the search's -outfmt 11 step and blast_formatter on the CLI.
+  await page.getByTestId('bf-session-select').selectOption({ label: names[1]! });
+  await page.getByTestId('bf-outfmt-select').selectOption('0');
+  await page.getByTestId('bf-run-losat').click();
+  await waitStatus(page, 3, 'completed');
+  await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', '3');
+  const web = await downloaded(page, () => page.getByTestId('tool-output-download').click());
+  const archive = blastxXml.steps[0]![blastxXml.steps[0]!.length - 1]!;
+  const cli = nativeSteps([blastxXml.steps[0]!, ['losat', 'blast_formatter', '-archive', archive, '-outfmt', '0']], TRANSLATED);
+  expect(web.equals(cli), 'blastx archive in Format Archive, outfmt 0').toBe(true);
 });

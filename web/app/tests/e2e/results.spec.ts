@@ -633,9 +633,9 @@ for (const c of PROGRAM_CASES) {
       const menu = page.getByTestId('results-download-menu');
       // Every format of the program (WUX-3 design §5.4): the stored ones as written, the others made from the run's archive.
       await expect(menu.getByRole('button').filter({ hasText: / \(outfmt \d+\)$/ })).toHaveText(programFormats(c.id).map((number) => formatLabel(String(number))));
-      await expect(menu.getByTestId('results-download-0')).toHaveText('Pairwise (outfmt 0)');
-      await expect(menu.getByTestId('results-download-6')).toHaveText('Tabular (outfmt 6)');
-      await expect(menu.getByTestId('results-download-7')).toHaveText('Tabular with comment lines (outfmt 7)');
+      await expect(menu.getByTestId('results-download-0')).toHaveText('0 — Pairwise');
+      await expect(menu.getByTestId('results-download-6')).toHaveText('6 — Tabular');
+      await expect(menu.getByTestId('results-download-7')).toHaveText('7 — Tabular with comment lines');
       const [download] = await Promise.all([page.waitForEvent('download'), menu.getByTestId(`results-download-${format}`).click()]);
       expect(download.suggestedFilename()).toMatch(new RegExp(`^losat-run1-${c.id}${task === undefined ? '' : `-${literal(task)}`}-\\d{8}T\\d{6}Z\\.outfmt${format}\\.txt$`));
       expect(readFileSync((await download.path())!, 'utf8'), `outfmt ${format} saved`).toBe(outputs.text[format]);
@@ -2696,9 +2696,9 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '1');
-  await page.getByTestId('results-view-outputs').click();
   const output = page.getByTestId('result-output');
-  // A block says when the browser starts or stops skipping its contents.
+  // A block says when the browser starts or stops skipping its contents: heard from before the Outputs open, whose
+  // first output is the run's own (0), so that its blocks' first events are heard too.
   await page.evaluate(() => {
     const skipped = new WeakMap<EventTarget, boolean>();
     (window as unknown as { skippedBlocks: typeof skipped }).skippedBlocks = skipped;
@@ -2708,9 +2708,10 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
       true,
     );
   });
+  await page.getByTestId('results-view-outputs').click();
   // Outfmt 6 after 0: the blocks of one output do not keep the heights of the other's.
   for (const format of [0, 6, 0] as const) {
-    await page.getByTestId(`format-${format}`).click();
+    await page.getByTestId('output-format').selectOption(String(format));
     await expect(output).toHaveAttribute('data-shown', `1:${format}`);
     const view = await output.evaluate(async (element, format) => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -2975,7 +2976,7 @@ test("Additional options' -outfmt with fields adds its output to the Outputs, Ex
     await page.getByTestId('export-output').click();
     await page.getByTestId('results-download-all').click();
     const item = page.getByTestId('results-download-menu').getByTestId('results-download-custom');
-    await expect(item).toHaveText(`${outfmt.startsWith('7') ? 'Tabular with comment lines' : 'Tabular'} (outfmt ${outfmt})`);
+    await expect(item).toHaveText(`${outfmt} — ${outfmt.startsWith('7') ? 'Tabular with comment lines' : 'Tabular'}`);
     await item.click();
     await expect.poll(() => downloads.length).toBe(2 * run);
     for (const download of downloads.slice(-2)) {

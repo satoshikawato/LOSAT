@@ -5,7 +5,7 @@
 // ParameterDescription, and output file naming. Nothing here lists option defaults, value lists or
 // ranges: all of those come from `ToolEngine.describeTool(...)`.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
-import { exportPrefix, FORMAT_NAMES, FORMATTER_FORMATS } from './output-format';
+import { exportPrefix, formatLabel, FORMATTER_FORMATS } from './output-format';
 import type { ParameterField } from './programs';
 
 /** Structural mirror of `ParameterDescription` so the domain layer stays independent of `ports`. */
@@ -168,13 +168,14 @@ export const BLAST_FORMATTER_USAGE_ORDER: readonly string[] = Object.freeze([
 
 /**
  * The `-outfmt` choices of the Format Archive tab: the formats that LOSAT's `blast_formatter` writes on this page
- * (`FORMATTER_FORMATS`, the same list as a run's formats in the Outputs); "Other / custom format…" takes any other value.
+ * (`FORMATTER_FORMATS`, the same list as a run's formats in the Outputs), named as the Outputs name them (`formatLabel`:
+ * `0 — Pairwise`); "Other / custom format…" takes any other value.
  * The e2e test runs every choice on the engine (`tests/e2e/blast-formatter-tool.spec.ts`).
  */
 export const BLAST_FORMATTER_OUTFMT_CHOICES: readonly { readonly value: string; readonly label: string }[] = Object.freeze(
   FORMATTER_FORMATS.map((num) => ({
     value: String(num),
-    label: `${num} — ${FORMAT_NAMES[num]}`,
+    label: formatLabel(String(num)),
   })),
 );
 

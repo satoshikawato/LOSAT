@@ -3,7 +3,7 @@ import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
 import type { EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
-import { archiveFileName } from '../../src/domain/output-format';
+import { archiveFileName, formatLabel } from '../../src/domain/output-format';
 import {
   buildBlastFormatterArgv,
   changedBlastFormatterOptionsCount,
@@ -86,6 +86,13 @@ describe('blast_formatter domain helpers', () => {
       '20',
     ]);
     expect(BLAST_FORMATTER_DEFAULT_OUTFMT).toBe('0');
+  });
+
+  // Coordinator decision D-31-2 (2026-12-09): one name per format on the page, the Outputs' (`formatLabel`).
+  it('names each -outfmt choice as the Outputs name the format', () => {
+    for (const choice of BLAST_FORMATTER_OUTFMT_CHOICES) expect(choice.label).toBe(formatLabel(choice.value));
+    expect(BLAST_FORMATTER_OUTFMT_CHOICES[0]!.label).toBe('0 — Pairwise');
+    expect(BLAST_FORMATTER_OUTFMT_CHOICES.at(-1)!.label).toBe('20 — Comma-separated values with header lines');
   });
 
   // WUX-3 design §5.4: the Outputs' "Columns" and SAM tags are blast_formatter's own (its -outfmt help), until W1 gives

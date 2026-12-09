@@ -38,12 +38,12 @@ function nativeShown(command: string, files: readonly UserFile[], threads = '1')
   return run.stdout;
 }
 
-/** The command that Outputs shows for run `run`'s format `format` (a number, or 'custom' for the run's own -outfmt). */
-async function shownCommand(page: Page, run: number, format: 0 | 6 | 7 | 'custom'): Promise<string> {
+/** The command that Outputs shows for run `run`'s format `format` (a number, or the run's own -outfmt value, choice `own`). */
+async function shownCommand(page: Page, run: number, format: 0 | 6 | 7 | { readonly own: string }): Promise<string> {
   await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId(`format-${format}`).click();
-  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${format === 'custom' ? 4 : format}`);
+  await page.getByTestId('output-format').selectOption(typeof format === 'number' ? String(format) : 'own');
+  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${typeof format === 'number' ? format : format.own}`);
   return ((await page.getByTestId('result-command').textContent()) ?? '').trim();
 }
 
@@ -94,7 +94,7 @@ test('a compressed query or subject is named as the user gave it: the command, t
     await submit(page);
     run += 1;
     await waitStatus(page, run, 'completed');
-    expect(await shownCommand(page, run, 'custom')).toBe(`${shown} -outfmt 17`);
+    expect(await shownCommand(page, run, { own: '17' })).toBe(`${shown} -outfmt 17`);
     if (NATIVE !== undefined) {
       const text = (await page.getByTestId('result-output').textContent()) ?? '';
       expect(text).toContain('@PG');

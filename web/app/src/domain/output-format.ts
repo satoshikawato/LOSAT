@@ -67,7 +67,7 @@ function configures(value: string): boolean {
   return number !== undefined && CONFIGURABLE.has(number) && value.replace(NCBI_SPACE, '').includes(' ');
 }
 
-/** BLAST+'s names of the formats (its -outfmt help), for "Download All". */
+/** BLAST+'s names of the formats (its -outfmt help), for `formatLabel` (the Outputs, "Download All", Format Archive's -outfmt). */
 export const FORMAT_NAMES: Readonly<Record<number, string>> = Object.freeze({
   0: 'Pairwise',
   1: 'Query-anchored showing identities',
@@ -104,9 +104,13 @@ export function programFormats(program: string): readonly number[] {
   return FORMATTER_FORMATS.filter((number) => number !== 17 || program === 'blastn');
 }
 
-/** The name of -outfmt `value` in the Outputs and "Download All": BLAST+'s name of its format, then the value (`Tabular (outfmt 6 qseqid)`). */
+/**
+ * The name of -outfmt `value` on the page (the Outputs, "Download All", Format Archive's -outfmt): the value, then BLAST+'s
+ * name of its format (`6 qseqid — Tabular`), as its -outfmt help lists them (`0 = Pairwise`). The value comes first so that a
+ * select too narrow for the whole name still shows it (a phone's width; coordinator decision D-31-2, 2026-12-09).
+ */
 export function formatLabel(value: string): string {
-  return `${FORMAT_NAMES[formatNumber(value) ?? 0]} (outfmt ${value.replace(NCBI_SPACE, '')})`;
+  return `${value.replace(NCBI_SPACE, '')} — ${FORMAT_NAMES[formatNumber(value) ?? 0]}`;
 }
 
 /** The formats whose columns are chosen (BLAST+'s format specifiers: "Columns"). */

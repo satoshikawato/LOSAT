@@ -163,104 +163,104 @@ D9ED3EB74A921E2CE43A47FBFE826D76B2B1F2E78DE7C8'H
       {
         type global,
         segs disc {
-      {
-        type partial,
-        dim 2,
-        score {
           {
-            id str "score",
-            value int 97
+            type partial,
+            dim 2,
+            score {
+              {
+                id str "score",
+                value int 97
+              },
+              {
+                id str "blast_score",
+                value int 97
+              },
+              {
+                id str "e_value",
+                value real { 143184270359364, 10, -63 }
+              },
+              {
+                id str "bit_score",
+                value real { 180245310510491, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 113
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 408333333333333, 10, -13 }
+              }
+            },
+            segs denseg {
+              dim 2,
+              numseg 1,
+              ids {
+                local str "Query_1",
+                local str "Subject_2"
+              },
+              starts {
+                0,
+                0
+              },
+              lens {
+                121
+              },
+              strands {
+                plus,
+                plus
+              }
+            }
           },
           {
-            id str "blast_score",
-            value int 97
-          },
-          {
-            id str "e_value",
-            value real { 143184270359364, 10, -63 }
-          },
-          {
-            id str "bit_score",
-            value real { 180245310510491, 10, -12 }
-          },
-          {
-            id str "num_ident",
-            value int 113
-          },
-          {
-            id str "hsp_percent_coverage",
-            value real { 408333333333333, 10, -13 }
+            type partial,
+            dim 2,
+            score {
+              {
+                id str "score",
+                value int 80
+              },
+              {
+                id str "blast_score",
+                value int 80
+              },
+              {
+                id str "e_value",
+                value real { 403778543368531, 10, -54 }
+              },
+              {
+                id str "bit_score",
+                value real { 148852266420748, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 100
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 371666666666667, 10, -13 }
+              }
+            },
+            segs denseg {
+              dim 2,
+              numseg 1,
+              ids {
+                local str "Query_1",
+                local str "Subject_2"
+              },
+              starts {
+                180,
+                180
+              },
+              lens {
+                110
+              },
+              strands {
+                plus,
+                plus
+              }
+            }
           }
-        },
-        segs denseg {
-          dim 2,
-          numseg 1,
-          ids {
-            local str "Query_1",
-            local str "Subject_2"
-          },
-          starts {
-            0,
-            0
-          },
-          lens {
-            121
-          },
-          strands {
-            plus,
-            plus
-          }
-        }
-      },
-      {
-        type partial,
-        dim 2,
-        score {
-          {
-            id str "score",
-            value int 80
-          },
-          {
-            id str "blast_score",
-            value int 80
-          },
-          {
-            id str "e_value",
-            value real { 403778543368531, 10, -54 }
-          },
-          {
-            id str "bit_score",
-            value real { 148852266420748, 10, -12 }
-          },
-          {
-            id str "num_ident",
-            value int 100
-          },
-          {
-            id str "hsp_percent_coverage",
-            value real { 371666666666667, 10, -13 }
-          }
-        },
-        segs denseg {
-          dim 2,
-          numseg 1,
-          ids {
-            local str "Query_1",
-            local str "Subject_2"
-          },
-          starts {
-            180,
-            180
-          },
-          lens {
-            110
-          },
-          strands {
-            plus,
-            plus
-          }
-        }
-      }
         }
       },
       {

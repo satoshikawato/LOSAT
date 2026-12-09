@@ -11890,6 +11890,31 @@ impl HitLoads {
         loads
     }
 
+    /// Loads of a call of two reports of two scopes (line DBID hlb's O2 shape) whose formats
+    /// write the holders' records: the load of the subject `key` in the first gives the sequence
+    /// `holder` by its definition line `line`, as [`HitLoads::writing_holder`]'s; the load in the
+    /// second gives its own record `own` ([`HitLoads::loaded_at`]; the tables' taxonomy,
+    /// `ListedTitles::tabular_taxonomy`).
+    #[cfg(test)]
+    pub(crate) fn writing_holder_then_own(
+        key: usize,
+        holder: DbSequence,
+        line: u32,
+        own: &ParsedSubject,
+    ) -> Self {
+        let mut loads = Self {
+            writes_shown: true,
+            ..Self::default()
+        };
+        let shown = ShownInstead::new(Some(holder), ShownBy::Holder, line);
+        loads.show(key, shown);
+        loads.note_shown(key, shown, &Default::default());
+        loads.next_scope(1);
+        loads.note_own(key, HitLoad::Loaded, own);
+        loads.scoped.end = 2;
+        loads
+    }
+
     /// Loads of a walk that made the held reports `made` ([`HitLoads::made`]; the checks of
     /// their `Hit`s' loads, `BlastpDatabase::check_held_in`).
     #[cfg(test)]

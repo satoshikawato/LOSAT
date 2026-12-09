@@ -9408,6 +9408,17 @@ fn a_subject_shown_in_one_scope_and_its_own_in_the_next_keeps_each_scopes_answer
     // The call's record: the second scope's own load clears the holder (`note_own`).
     assert_eq!(loads.written_holder(0), None);
     assert_eq!(loads.load(0), HitLoad::Shown(holder));
+    // Line DBID hlb 2c, review rv2c B1: the call's answer for the rows (of every scope's loads)
+    // does not load the subject; each scope's does, the first as the holder whose record it
+    // writes, the second as itself (`HitLoads::loaded_at`; the tables' taxonomy).
+    assert!(!loads.loaded(0));
+    assert!(loads.loaded_at(0, 0));
+    assert!(loads.loaded_at(1, 0));
+    // The tests' constructor of this shape.
+    let built = HitLoads::writing_holder_then_own(0, h, 1, &own_subject());
+    assert_eq!(built.load_in(0, 0), HitLoad::Shown(holder));
+    assert_eq!(built.load_in(1, 0), HitLoad::Loaded);
+    assert!(!built.loaded(0) && built.loaded_at(1, 0));
 }
 
 // (b) O3: the description line of subject 5 is NCBI's `catch` line in the first scope (its

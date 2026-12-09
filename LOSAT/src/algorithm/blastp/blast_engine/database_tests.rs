@@ -2805,6 +2805,59 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     .unwrap();
 }
 
+// Line DBID hlb 2c, review rv2c B1: a subject for which the reports of one query batch write a
+// holder's record (`ShownRecords::scoped`) and those of the next load its own record has its own
+// record's taxonomy for the tables (`ListedTitles::tabular_taxonomy`), which the rows of the
+// second batch write (NCBI's scope of that batch loads the subject's own Bioseq), though the
+// call's answer of every batch's loads (`HitLoads::loaded`) does not load it; none where only the
+// holder's batch reports it (its rows read the holder's, `tabular::holder_values`).
+#[test]
+fn a_split_subjects_own_record_gives_the_tables_its_taxonomy_where_its_batch_loads_it() {
+    use crate::report::tabular::TabularTaxonomy;
+    let db = open("prot_v4");
+    let list = |query_index: u32| {
+        let mut list = BlastpHitList::new(10);
+        list.update(BlastpHspList {
+            oid: 0,
+            query_index,
+            hsps: vec![test_hsp(0, 60)],
+            best_evalue: 1e-5,
+        });
+        Some(list)
+    };
+    let own = ParsedSubject::new(db.seqdb().defline_set(0).unwrap()).unwrap();
+    let source = crate::seqdb::DbSequence::of_unrestricted(1);
+    let holder = crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
+        source,
+    };
+    let scoped = [(0, vec![0], holder)];
+    let loads = HitLoads::writing_holder_then_own(0, source, 1, &own);
+    let expected = TabularTaxonomy::of_deflines(own.deflines());
+    assert_ne!(expected, TabularTaxonomy::default());
+    let taxonomy =
+        |hit_lists: &mut Vec<Option<BlastpHitList>>,
+         scoped: &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)]| {
+            let listed = ListedSubjects::read(&db, hit_lists, &mut []).unwrap();
+            let titles = listed.read_titles(&db, hit_lists, &[0, 1]).unwrap();
+            titles
+                .tabular_taxonomy(&db, hit_lists, (&loads, scoped))
+                .unwrap()
+        };
+    // Both batches report the subject: the second's rows write its own record's taxids.
+    assert_eq!(taxonomy(&mut vec![list(0), list(1)], &scoped), [expected]);
+    // The call's answer alone (no scoped record) leaves the rank empty.
+    assert_eq!(
+        taxonomy(&mut vec![list(0), list(1)], &[]),
+        [TabularTaxonomy::default()]
+    );
+    // Only the holder's batch reports it.
+    assert_eq!(
+        taxonomy(&mut vec![list(0), None], &scoped),
+        [TabularTaxonomy::default()]
+    );
+}
+
 // Line DBID hlb step 2c: the tables of a batch's queries read the ids of the holder that the
 // reports of that batch only write for a subject (`report_prep::HeldLetters::batch_holder`), so
 // one whose ids LOSAT cannot write as NCBI is refused before any format is written, with a rank's

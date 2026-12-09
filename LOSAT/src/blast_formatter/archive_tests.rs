@@ -14,6 +14,9 @@ use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::Value;
 use crate::report::serial::seqalign::write_document;
 
+#[path = "../../tests/windows_text_mode_support/mod.rs"]
+mod windows_text_mode_support;
+
 /// An exception of NCBI's of the class and code `kind` with the message `msg`.
 fn exception(kind: &'static str, msg: &str) -> NcbiException {
     NcbiException::new(
@@ -358,8 +361,15 @@ fn a_step_that_is_no_integer_throws_at_the_first_result_set() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
 // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:599-608
+/// On Windows NCBI reads the archive (`-archive -`, `cin` in text mode there) only up to its first
+/// Ctrl-Z, 8 bytes into the binary archive, and refuses each binary input
+/// (`windows_text_mode_support`); the text and XML archives are read whole on every platform.
 #[test]
 fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks() {
+    use windows_text_mode_support::{
+        refused_on_this_platform, windows_text_mode_refuses, NCBI_INVALID_ARCHIVE_STATUS,
+        NCBI_INVALID_ARCHIVE_STDERR,
+    };
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in/");
     let text = std::fs::read(format!("{dir}bn.asn")).unwrap();
     let binary = std::fs::read(format!("{dir}bn.asnb")).unwrap();
@@ -374,22 +384,43 @@ fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks(
         let status = super::super::run_with(&line, &mut &bytes[..], &mut out, &mut err);
         (status, out, String::from_utf8(err).unwrap())
     };
-    for outfmt in ["8", "9", "12", "6", "7", "10", "20", "6 std qseq sseq"] {
-        let expected = run_bytes(&text, outfmt);
-        assert_eq!(expected.0, 0, "text outfmt {outfmt}");
-        assert_eq!(run_bytes(&binary, outfmt), expected, "bin outfmt {outfmt}");
-        assert_eq!(run_bytes(&xml, outfmt), expected, "xml outfmt {outfmt}");
-    }
-    // Binary archive missing only its last byte is skipped silently with rc 0 (F3-6 (3), P3.104).
-    assert_eq!(
-        run_bytes(&binary[..binary.len() - 1], "8"),
-        (0, Vec::new(), String::new())
-    );
-    // Binary archive missing its last 2 bytes is NCBI's invalid input (rc 1).
     let invalid = format!(
         "LOSAT query/options error: Invalid input format for BLAST Archive.\n{}\n",
         crate::wording::USER_MANUAL_FOOTER
     );
+    assert_eq!(
+        crate::wording::losat_bytes(NCBI_INVALID_ARCHIVE_STDERR).as_ref(),
+        invalid.as_bytes(),
+        "NCBI's refusal in LOSAT's words"
+    );
+    // What NCBI's Windows build gives for a binary input, and elsewhere what it gives on Linux.
+    let on_platform = |input: &[u8], linux: (i32, Vec<u8>, String)| {
+        if refused_on_this_platform(input) {
+            (NCBI_INVALID_ARCHIVE_STATUS, Vec::new(), invalid.clone())
+        } else {
+            linux
+        }
+    };
+    assert!(windows_text_mode_refuses(&binary), "bn.asnb on Windows");
+    assert!(!windows_text_mode_refuses(&text), "bn.asn on Windows");
+    assert!(!windows_text_mode_refuses(&xml), "bn.xml on Windows");
+    for outfmt in ["8", "9", "12", "6", "7", "10", "20", "6 std qseq sseq"] {
+        let expected = run_bytes(&text, outfmt);
+        assert_eq!(expected.0, 0, "text outfmt {outfmt}");
+        assert_eq!(
+            run_bytes(&binary, outfmt),
+            on_platform(&binary, expected.clone()),
+            "bin outfmt {outfmt}"
+        );
+        assert_eq!(run_bytes(&xml, outfmt), expected, "xml outfmt {outfmt}");
+    }
+    // Binary archive missing only its last byte is skipped silently with rc 0 (F3-6 (3), P3.104).
+    let cut1 = &binary[..binary.len() - 1];
+    assert_eq!(
+        run_bytes(cut1, "8"),
+        on_platform(cut1, (0, Vec::new(), String::new()))
+    );
+    // Binary archive missing its last 2 bytes is NCBI's invalid input (rc 1).
     assert_eq!(
         run_bytes(&binary[..binary.len() - 2], "8"),
         (1, Vec::new(), invalid.clone())

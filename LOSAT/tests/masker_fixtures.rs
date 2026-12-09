@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 163] = [
+const REFUSED_ROWS: [RefusedRow; 168] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1041,14 +1041,15 @@ const REFUSED_ROWS: [RefusedRow; 163] = [
     },
     // A Seq-align subject of a local id that neither the request nor the database holds, at
     // -outfmt 6: NCBI asks no server and throws a null-pointer exception at the subject's
-    // accession (a stack trace of its own binary).
+    // accession (a stack trace of its own binary), after the rows before it and the row's first
+    // field (item 6j: LOSAT writes those and refuses at the field).
     RefusedRow {
         program: "blast_formatter",
         name: "r_bn_subjlcl_6",
-        kind: "NotCovered",
+        kind: "FailedLookup",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "follows a null pointer at its accession fields; LOSAT does not write the other tables yet",
+        losat_err: "at the sacc or saccver of its row",
     },
     // The same archive at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
     // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,
@@ -1090,36 +1091,86 @@ const REFUSED_ROWS: [RefusedRow; 163] = [
     },
     // A Seq-align subject of an SRA Seq-id that neither the request nor the database holds, at
     // -outfmt 6: NCBI asks no server and throws a null-pointer exception at the subject's
-    // accession (a stack trace of its own binary).
+    // accession (a stack trace of its own binary), after the rows before it and the row's first
+    // field (item 6j: LOSAT writes those and refuses at the field).
     RefusedRow {
         program: "blast_formatter",
         name: "r_bn_subjsra_6",
-        kind: "NotCovered",
+        kind: "FailedLookup",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "follows a null pointer at its accession fields; LOSAT does not write the other tables yet",
+        losat_err: "at the sacc or saccver of its row",
     },
     // The archive of NCBI's own blastn search with a database rebuilt without the hit subjects
     // (item 6h), at -outfmt 6: the table follows the null pointer at the subject's accession
-    // (a stack trace that differs from run to run).
+    // (a stack trace that differs from run to run) after the rows before it and the row's first
+    // field (item 6j: LOSAT writes those and refuses at the field).
     RefusedRow {
         program: "blast_formatter",
         name: "6h_bn_6",
-        kind: "NotCovered",
+        kind: "FailedLookup",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "follows a null pointer at its accession fields; LOSAT does not write the other tables yet",
+        losat_err: "at the sacc or saccver of its row",
     },
     // The archive of NCBI's own blastn search with a database rebuilt without the hit subjects
     // (item 6h), at -outfmt 7: the table follows the null pointer at the subject's accession
-    // (a stack trace that differs from run to run).
+    // (a stack trace that differs from run to run) after the rows before it and the row's first
+    // field (item 6j: LOSAT writes those and refuses at the field).
     RefusedRow {
         program: "blast_formatter",
         name: "6h_bn_7",
-        kind: "NotCovered",
+        kind: "FailedLookup",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "follows a null pointer at its accession fields; LOSAT does not write the other tables yet",
+        losat_err: "at the sacc or saccver of its row",
+    },
+    // Item 6j: the tables of the item 6h archives where NCBI has no result at a row of a subject
+    // that no Bioseq holds: the accession (sacc; the default -outfmt 10's saccver), the frame of
+    // a minus-strand tblastx subject row whose alignment block opens (a null pointer with a stack
+    // trace of run addresses), and the staxid of a query's first row (an uninitialised taxid, a
+    // different number in each run). LOSAT writes NCBI's bytes up to that field and refuses.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6j_bn_acc",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "at the sacc or saccver of its row",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6j_bnf_10",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "at the sacc or saccver of its row",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6j_tx_nframe",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "when reading the minus-strand subject frame in its row",
+    },
+    // The same frame of a TBLASTN row (a Std-seg) of a BLASTN archive's file (in/6j_bn_tn.asn):
+    // the row's form, not the report's program, reads the subject's empty Bioseq handle.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6j_bn_tn_frs",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "when reading the minus-strand subject frame in its row",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6j_bp_tax",
+        kind: "FailedLookup",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "uninitialised staxid in the row when it is the first row of a query",
     },
     // A query location of a general Seq-id of another database than SRA that neither holds:
     // NCBI asks its servers (no network here).
@@ -2248,6 +2299,9 @@ impl RefusedRow {
                 "the database '",
                 "' of the BLAST archive cannot be opened here; NCBI BLAST+ then asks NCBI's servers",
             ),
+            // A row where NCBI has no result (`report::tabular::row_stop_refusal`): its message
+            // begins with the row's subject, in words of its own source.
+            "FailedLookup" => ("", ", which is not supported by LOSAT's "),
             "FatalMessage" => (
                 "a BLAST archive with a stored message of severity Fatal, ",
                 " is not supported by LOSAT's ",

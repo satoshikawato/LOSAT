@@ -138,10 +138,14 @@ pub(super) enum TabularSubjects<'a> {
         /// the call's query and rank (`blast_engine::report_prep::HeldLetters::batch_holder`,
         /// line DBID hlb): their records (`HeldLetters::found_records`) and the lengths of the
         /// pairs whose letters the reports read (`None` for the other pairs); such a row shows the
-        /// holder's (`holder_values`). `None` where the reports read no pair.
+        /// holder's (`holder_values`). `None` where the reports read no pair. The third: the
+        /// call's query of every row where the rows are numbered otherwise (psiblast
+        /// `-phi_pattern`'s occurrences, `of_occurrences`; line DBID hlb 2c, review rv2c S1),
+        /// `None` where each row's query is the call's.
         held: Option<(
             crate::report::pairwise::FoundRecords<'a>,
             &'a dyn Fn(usize, usize) -> Option<usize>,
+            Option<usize>,
         )>,
     },
 }
@@ -248,7 +252,8 @@ impl SubjectValues<'_> {
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
-    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds).
+    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds), the
+    /// holders of `query`'s batch in their subjects' places (`held`, by the call's query).
     #[cold]
     pub(crate) fn of_occurrences<'b>(
         &self,
@@ -300,7 +305,8 @@ impl<'a> TabularSubjects<'a> {
                     taxonomy,
                     loads,
                     seen: occurrences.numbered_from(0),
-                    held,
+                    // The holders of the pairs of the call's query: every occurrence is its.
+                    held: held.map(|(records, length, _)| (records, length, Some(query))),
                 }
             }
         }
@@ -376,10 +382,13 @@ impl<'a> TabularSubjects<'a> {
         }
         let holder = match *self {
             TabularSubjects::Database {
-                held: Some((records, length)),
+                held: Some((records, length, rows_query)),
                 ..
-            } => length(q_idx, s_idx)
-                .zip(records.record(q_idx, s_idx as u32).map(|record| &**record)),
+            } => {
+                let q_idx = rows_query.unwrap_or(q_idx);
+                length(q_idx, s_idx)
+                    .zip(records.record(q_idx, s_idx as u32).map(|record| &**record))
+            }
             _ => None,
         };
         self.values(s_idx, holder, spec, app)

@@ -3919,7 +3919,10 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// the records' coordinates (`shift_hsp_to_records`) and the held letters are whole, while the
 /// queries' letters are the searched ones (a `-query_loc` interval): a query's letters are read
 /// back by the start of its interval (the `Placements` given with `held`), as the rows read them
-/// (`RowBuildInputs::rows`; line RG item X7-2b, row `db.x7.ps.qloc.i2.f6.reject`).
+/// (`RowBuildInputs::rows`; line RG item X7-2b, row `db.x7.ps.qloc.i2.f6.reject`). The held
+/// letters of an HSP are those of the pair of its query (the call's, `BlastpHsp::q_idx`) and
+/// subject, as the tables read them (`batch_holder_ids`): PHI-BLAST's occurrence lists of a query
+/// are numbered by occurrence (line DBID hlb 2c, review rv2c S1).
 ///
 /// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
@@ -3960,7 +3963,7 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
         {
             let subject = if HAS_HELD {
                 match held {
-                    Some((held, _)) => held.letters(q_idx, hsp.s_idx as usize),
+                    Some((held, _)) => held.letters(hsp.q_idx as usize, hsp.s_idx as usize),
                     None => subjects.letters(hsp.s_idx as usize),
                 }
             } else {

@@ -188,6 +188,184 @@ fn the_sets_of_an_entry_are_its_bioseqs_parents() {
     }
 }
 
+/// Review r1 H1 and H2 (probe of 2026-12-09, NCBI BLAST+ 2.17.0, the `Query=` lines; the rows
+/// `QT.*` of the import cases): a query's title is makeblastdb's in its entry. A delta query's
+/// suffix counts the pieces of its map, which the entry's index reads (HTGS-1 drops the own
+/// title; HTGS-2 from a set; the UNORDERED keyword of a set). A `ref` query whose reference finds
+/// a Bioseq of its entry reads on through that Bioseq's descriptors and its sets' (its molinfo,
+/// its title where the query has none, and on through its own reference), but not its source,
+/// and no title after a Bioseq whose descriptors held one (a set's title of the chain is none).
+#[test]
+fn a_querys_title_reads_its_map_and_its_reference_chain() {
+    const SRC: &str = "source { org { taxname \"Homo sapiens\" } }";
+    const TSA: &str = "molinfo { biomol mRNA, tech tsa }";
+    const N22: &str = "ACGTACGTACGTACGTACGTAC";
+    let (a, b) = ("ACGTACGTACG", "TACGTACGTAC");
+    let descr = |descr: &str| {
+        if descr.is_empty() {
+            String::new()
+        } else {
+            format!("descr {{ {descr} }}, ")
+        }
+    };
+    let seq = |id: &str, d: &str, inst: &str| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, {}inst {{ {inst} }} }}",
+            descr(d)
+        )
+    };
+    let nraw = |id: &str, d: &str| {
+        seq(
+            id,
+            d,
+            &format!("repr raw, mol dna, length 22, seq-data iupacna \"{N22}\""),
+        )
+    };
+    let praw = |id: &str, d: &str| {
+        seq(
+            id,
+            d,
+            "repr raw, mol aa, length 4, seq-data ncbieaa \"ACDE\"",
+        )
+    };
+    let nref = |id: &str, to: &str, d: &str| {
+        seq(id, d, &format!("repr ref, mol dna, length 22, seq-data iupacna \"{N22}\", ext ref whole local str \"{to}\""))
+    };
+    let pref = |id: &str, to: &str, d: &str| {
+        seq(id, d, &format!("repr ref, mol aa, length 4, seq-data ncbieaa \"ACDE\", ext ref whole local str \"{to}\""))
+    };
+    // A delta query of letters `a`, a gap of `gap` and letters `b` (then `a` after a second gap).
+    let ndelta = |d: &str, gaps: &[u32]| {
+        let mut pieces = vec![format!("literal {{ length 11, seq-data iupacna \"{a}\" }}")];
+        for (i, gap) in gaps.iter().enumerate() {
+            let letters = if i % 2 == 0 { b } else { a };
+            pieces.push(format!("literal {{ length {gap} }}"));
+            pieces.push(format!(
+                "literal {{ length 11, seq-data iupacna \"{letters}\" }}"
+            ));
+        }
+        let length = 11 * (gaps.len() as u32 + 1) + gaps.iter().sum::<u32>();
+        seq(
+            "Q1",
+            d,
+            &format!(
+                "repr delta, mol dna, length {length}, ext delta {{ {} }}",
+                pieces.join(", ")
+            ),
+        )
+    };
+    let set = |d: &str, entries: &[String]| {
+        format!("set {{ {}seq-set {{ {} }} }}", descr(d), entries.join(", "))
+    };
+    let cases = [
+        // htgs1_gap, htgs2_set_2gaps, unordered_set.
+        (
+            ndelta(
+                "title \"t1\", molinfo { biomol genomic, tech htgs-1 }",
+                &[8],
+            ),
+            ", *** SEQUENCING IN PROGRESS ***, 2 unordered pieces",
+        ),
+        (
+            set(
+                "molinfo { biomol genomic, tech htgs-2 }",
+                &[ndelta("title \"t2\"", &[5, 6])],
+            ),
+            ", *** SEQUENCING IN PROGRESS ***, 3 ordered pieces",
+        ),
+        (
+            set(
+                "genbank { keywords { \"UNORDERED\" } }",
+                &[ndelta("title \"t6\"", &[3])],
+            ),
+            "t6, 2 unordered pieces",
+        ),
+        // a_tsa, f_chain2, e_source_skipped, h_title_on_target_set, i_title_after_own,
+        // k_target_earlier.
+        (
+            set("", &[nref("Q1", "Q2", "title \"abc\""), nraw("Q2", TSA)]),
+            "TSA: abc, mRNA sequence",
+        ),
+        (
+            set(
+                "",
+                &[
+                    nref("Q1", "Q2", "title \"abc\""),
+                    nref("Q2", "Q3", "title \"t2\""),
+                    nraw("Q3", TSA),
+                ],
+            ),
+            "TSA: abc, mRNA sequence",
+        ),
+        (
+            set(
+                "",
+                &[
+                    pref("Q1", "Q2", ""),
+                    praw("Q2", &format!("title \"q2\", {SRC}")),
+                ],
+            ),
+            "q2",
+        ),
+        (
+            set(
+                "",
+                &[
+                    pref("Q1", "Q2", ""),
+                    set("title \"settitle\"", &[praw("Q2", "")]),
+                ],
+            ),
+            "unnamed protein product",
+        ),
+        (
+            set(
+                "",
+                &[
+                    pref("Q1", "Q2", "title \"own\""),
+                    praw("Q2", "title \"q2\""),
+                ],
+            ),
+            "own",
+        ),
+        (
+            set(
+                "",
+                &[
+                    praw("Q2", &format!("title \"q2\", {SRC}")),
+                    pref("Q1", "Q2", ""),
+                ],
+            ),
+            "q2",
+        ),
+    ];
+    for (entry, want) in cases {
+        let text = format!("Bioseq-set ::= {{ seq-set {{ {entry} }} }}");
+        let got = render(text.as_bytes()).unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        let got = String::from_utf8_lossy(&got);
+        let line = got
+            .lines()
+            .find(|line| line.starts_with(">lcl|Q1 "))
+            .unwrap_or_else(|| panic!("{text}: {got}"));
+        assert_eq!(line, format!(">lcl|Q1 {want}"), "{text}");
+    }
+}
+
+/// A `ref` query whose reference finds itself (probe of 2026-12-09 `c_self`: NCBI BLAST+ 2.17.0's
+/// descriptor iterator never ends and the process dies by a segmentation fault) is refused.
+#[test]
+fn a_query_whose_reference_finds_itself_is_refused() {
+    let text = "Bioseq-set ::= { seq-set { seq { id { local str \"Q1\" }, descr { title \"abc\" }, inst { repr ref, mol aa, length 4, seq-data ncbieaa \"ACDE\", ext ref whole local str \"Q1\" } } } }";
+    match render(text.as_bytes()) {
+        Err(RenderError::Unsupported(part)) => {
+            assert_eq!(
+                part,
+                "a query Bioseq whose chain of references comes back to a Bioseq"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A nucleotide query whose descriptors hold an `AutodefOptions` user object is titled by
 /// `CAutoDef` (probe I-D58a `n_set_autodef`: `Homo sapiens sequence`), which the import does not
 /// model: refused. A protein's is not read (`GenerateDefline` runs `CAutoDef` for nucleotides).

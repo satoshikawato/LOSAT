@@ -859,3 +859,23 @@ D58.x__set_unverified	blastp	-import_search_strategy {ss}/d58.x__set_unverified.
 D58.x__sibling_after_set	blastp	-import_search_strategy {ss}/d58.x__sibling_after_set.ss	0	a9423c869da4d4ad	1fc42b53917c7075
 D58.x__two_entries	blastp	-import_search_strategy {ss}/d58.x__two_entries.ss	0	6b112034afea72ad	1fc42b53917c7075
 D58.x__two_levels	blastp	-import_search_strategy {ss}/d58.x__two_levels.ss	0	40d64ab2053df53e	1fc42b53917c7075
+# QT rows (probe of 2026-12-09, NCBI BLAST+ 2.17.0): query titles of the import that need the entry's index: delta
+# queries whose suffix counts the pieces of their map (HTGS-1, HTGS-2, the UNORDERED keyword), and `ref` queries
+# whose reference finds a Bioseq of their entry (its descriptors and its sets', without its source; no later title).
+QT.pieces_htgs1_gap	blastn	-import_search_strategy {ss}/qt.pieces_htgs1_gap.ss	0	b01b3a6764cf6a33	c7d9e175b47ef7bc
+QT.pieces_htgs1_lead_gap	blastn	-import_search_strategy {ss}/qt.pieces_htgs1_lead_gap.ss	0	49be310a70a4550b	c7d9e175b47ef7bc
+QT.pieces_htgs1_nogap	blastn	-import_search_strategy {ss}/qt.pieces_htgs1_nogap.ss	0	85af9682b6f99625	c7d9e175b47ef7bc
+QT.pieces_htgs1_untitled	blastn	-import_search_strategy {ss}/qt.pieces_htgs1_untitled.ss	0	c7410ea6c41a9769	c7d9e175b47ef7bc
+QT.pieces_htgs2_set_2gaps	blastn	-import_search_strategy {ss}/qt.pieces_htgs2_set_2gaps.ss	0	0bb46d910ee71385	c7d9e175b47ef7bc
+QT.pieces_unordered	blastn	-import_search_strategy {ss}/qt.pieces_unordered.ss	0	191c8b4f7882a076	c7d9e175b47ef7bc
+QT.pieces_unordered_set	blastn	-import_search_strategy {ss}/qt.pieces_unordered_set.ss	0	d8d13840dd512c79	c7d9e175b47ef7bc
+QT.ref_a_tsa	blastn	-import_search_strategy {ss}/qt.ref_a_tsa.ss	0	2269f77037b87dbe	c7d9e175b47ef7bc
+QT.ref_f_chain2	blastn	-import_search_strategy {ss}/qt.ref_f_chain2.ss	0	4ab18c8f1758a075	c7d9e175b47ef7bc
+QT.ref_g_target_set	blastn	-import_search_strategy {ss}/qt.ref_g_target_set.ss	0	2269f77037b87dbe	c7d9e175b47ef7bc
+QT.ref_b_prot_title	blastp	-import_search_strategy {ss}/qt.ref_b_prot_title.ss	0	02a7277f6b374734	1fc42b53917c7075
+QT.ref_d_other	blastp	-import_search_strategy {ss}/qt.ref_d_other.ss	0	7a675733ec835f26	1fc42b53917c7075
+QT.ref_e_source_skipped	blastp	-import_search_strategy {ss}/qt.ref_e_source_skipped.ss	0	9276a233a7d41ffa	1fc42b53917c7075
+QT.ref_h_title_on_target_set	blastp	-import_search_strategy {ss}/qt.ref_h_title_on_target_set.ss	0	b948923a7845388d	1fc42b53917c7075
+QT.ref_i_title_after_own	blastp	-import_search_strategy {ss}/qt.ref_i_title_after_own.ss	0	55fad8f9bdc9436d	1fc42b53917c7075
+QT.ref_j_set_title_first	blastp	-import_search_strategy {ss}/qt.ref_j_set_title_first.ss	0	7f416077515e0256	1fc42b53917c7075
+QT.ref_k_target_earlier	blastp	-import_search_strategy {ss}/qt.ref_k_target_earlier.ss	0	a3243db8f9b4d73e	1fc42b53917c7075

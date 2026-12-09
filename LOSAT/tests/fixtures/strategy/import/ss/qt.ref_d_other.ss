@@ -1,0 +1,1 @@
+Blast4-request ::= { body queue-search { program "blastp", service "plain", queries bioseq-set { seq-set { seq { id { local str "Q1" }, descr { title "abc" }, inst { repr ref, mol aa, length 4, seq-data ncbieaa "ACDE", ext ref whole local str "Q9" } } } }, subject sequences { { id { local str "Subject_1" }, inst { repr raw, mol aa, length 8, seq-data ncbieaa "ACDEFGHI" } } } } }

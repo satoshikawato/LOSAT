@@ -3380,11 +3380,7 @@ fn check_query_record_rows<'r>(
                 .iter()
                 .map(|&at| Arc::clone(&shown[at as usize].title))
                 .collect();
-            let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-                .runs
-                .iter()
-                .map(|&at| shown[at as usize].parsed.clone())
-                .collect();
+            let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
             let is_query = |s_idx: u32| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false);
             let stop = blastx_section_stop(
                 view,

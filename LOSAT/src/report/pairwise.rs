@@ -403,6 +403,38 @@ pub(crate) struct SortColumns {
     pub(crate) tblastx: bool,
 }
 
+/// The size of an HSP's linked set as the producer of its row holds it (`PairwiseHit::sum_n`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SumN {
+    /// A search's `BlastHSP::num`: the size of the linked set that sum statistics put the HSP
+    /// in, 1 for an HSP on its own; 0 where the HSP was not linked (NCBI's HSPs start at 0,
+    /// blast_hits.c:143).
+    Linked(i32),
+    /// The "sum_n" score of an archive's Seq-align (`blast_formatter`), above 0.
+    Score(i32),
+}
+
+impl SumN {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1183
+    /// The Seq-align's "sum_n" score: a search writes it only for a linked set of two or more;
+    /// an archive's as read.
+    #[inline]
+    pub fn score(self) -> Option<i32> {
+        match self {
+            Self::Linked(num) => (num > 1).then_some(num),
+            Self::Score(score) => Some(score),
+        }
+    }
+
+    /// The number itself: the library's `HspRecord::sum_n`.
+    #[inline]
+    pub fn value(self) -> i32 {
+        match self {
+            Self::Linked(value) | Self::Score(value) => value,
+        }
+    }
+}
+
 /// Extended hit information for pairwise display
 ///
 /// For full pairwise output, we need the actual aligned sequences.
@@ -432,11 +464,10 @@ pub struct PairwiseHit {
     // eCompoScaleOldMatrix => Method 1; other adjusted matrices => Method 2.
     pub comp_adjust_method: Option<u8>,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1183
-    /// The HSP's Seq-align "sum_n" score, the `n` of `Expect(n)` (`write_score_line`): a search
-    /// gives the size of the HSP's linked set where it is above 1, the one case where its
-    /// Seq-align holds the score; `blast_formatter` the archive's value.
-    pub sum_n: Option<i32>,
+    /// The size of the HSP's linked set, where the program links HSPs (a search's), or the
+    /// "sum_n" score of its Seq-align (`blast_formatter`'s): the `n` of `Expect(n)` is its
+    /// Seq-align's score (`SumN::score`, `write_score_line`).
+    pub sum_n: Option<SumN>,
     /// The columns (0-based) of `subject_seq` whose letter is a stored gap character (`-`,
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
     /// subject that the row shows as the letter of a gap. Empty when the subject holds none.
@@ -2075,9 +2106,8 @@ fn ncbi_percent_match(numerator: usize, denominator: usize) -> usize {
 }
 
 /// The `Expect` label of an HSP's header: `Expect` followed by n in parentheses for an HSP whose
-/// Seq-align has the "sum_n" score n above 0 (`PairwiseHit::sum_n`: the searches give it for a
-/// linked set of n > 1 HSPs, as their Seq-aligns hold it, blast_seqalign.cpp:1180-1182; an
-/// archive's Seq-align may hold any value), else `Expect` (showalign.cpp:3593-3598, cited at
+/// Seq-align has the "sum_n" score n above 0 (`SumN::score`: a search's linked set of n > 1
+/// HSPs, an archive's value), else `Expect` (showalign.cpp:3593-3598, cited at
 /// `write_score_line`).
 #[inline]
 fn expect_label(sum_n: Option<i32>) -> String {
@@ -2123,7 +2153,7 @@ fn write_score_line<W: Write>(
         " Score = {} bits ({}),  {} = {}{method}",
         format_bitscore_ncbi(h.bit_score),
         h.raw_score,
-        expect_label(hit.sum_n),
+        expect_label(hit.sum_n.and_then(SumN::score)),
         format_evalue_ncbi(h.e_value),
     )
 }
@@ -5287,8 +5317,8 @@ fn write_description_table<W: Write>(
             }
             let best = shown_hsp(hits);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1502
-            // A Seq-align without a "sum_n" score (`PairwiseHit::sum_n`) counts 1.
-            let sum_n = first.sum_n.unwrap_or(1);
+            // A Seq-align without a "sum_n" score (`SumN::score`) counts 1.
+            let sum_n = first.sum_n.and_then(SumN::score).unwrap_or(1);
             Some((
                 *s_idx,
                 best,

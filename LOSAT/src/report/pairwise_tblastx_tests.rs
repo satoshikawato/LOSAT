@@ -204,8 +204,8 @@ fn end_gaps_are_spaces_and_rows_without_letters_are_left_out() {
     assert_eq!(text, expected);
 }
 
-/// A TBLASTX search's row of an HSP in a linked set of `sum_n` (the Seq-align's "sum_n" score
-/// above 1, as `PairwiseRows` gives it).
+/// A TBLASTX search's row of an HSP in a linked set of `sum_n` (`BlastHSP::num`, as
+/// `PairwiseRows` gives it).
 fn tblastx_hit(sum_n: i32) -> PairwiseHit {
     let query: String = "ACDEFGHIKL".repeat(6) + "M";
     let subject: String = "ACDEFGHIKL".repeat(6) + "N";
@@ -244,7 +244,7 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
         subject_length: Some(400),
         subject_title: None,
         comp_adjust_method: None,
-        sum_n: (sum_n > 1).then_some(sum_n),
+        sum_n: Some(SumN::Linked(sum_n)),
         subject_stored_gaps: Vec::new(),
         query_stored_gaps: Vec::new(),
         query_case: Default::default(),
@@ -420,7 +420,7 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     // blast_formatter's row of an archive's Seq-align whose "sum_n" score is 1.
     let mut out = Vec::new();
     let archived = PairwiseHit {
-        sum_n: Some(1),
+        sum_n: Some(SumN::Score(1)),
         ..tblastx_hit(1)
     };
     write_tblastx_hsp_info(&mut out, &archived, false).unwrap();

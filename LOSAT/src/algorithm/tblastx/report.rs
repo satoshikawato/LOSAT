@@ -12,7 +12,7 @@ use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
-use crate::report::pairwise::PairwiseHit;
+use crate::report::pairwise::{PairwiseHit, SumN};
 use crate::report::shown_bioseq::FoundBioseq;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::genetic_code::GeneticCode;
@@ -1322,9 +1322,7 @@ impl<'a> PairwiseRows<'a> {
             subject_length: Some(subject_length),
             subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
             comp_adjust_method: None,
-            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1183
-            // The Seq-align's "sum_n" score: a linked set of two or more HSPs.
-            sum_n: (hsp.num > 1).then_some(hsp.num),
+            sum_n: Some(SumN::Linked(hsp.num)),
             subject_stored_gaps: Vec::new(),
             query_stored_gaps: Vec::new(),
             query_case: Default::default(),

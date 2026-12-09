@@ -61,7 +61,7 @@ use crate::report::pairwise::{
     write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, Ancillary, BlastnIntro,
     BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport,
     BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
-    PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
+    PairwiseView, SumN, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{
@@ -5096,7 +5096,7 @@ fn alignment_length(aln: &AlnMap<'_>) -> usize {
 struct HspCore<'s> {
     scores: AlnScores,
     raw_score: i32,
-    sum_n: Option<i32>,
+    sum_n: Option<SumN>,
     /// `PairwiseEdge::NullbSkipTranslate` where the Seq-align's scores do not read where only the
     /// alignment display reads them (`hsp_scores`' `None`): the scores above are `UNREAD_SCORES`
     /// and the display skips the HSP; else `Normal`.
@@ -5166,7 +5166,7 @@ fn display_skips(stop: &ReadStop, display_only: &dyn Fn() -> bool) -> bool {
 }
 
 /// A Seq-align's scores as `hsp_scores` reads them: the scores, the raw score, `sum_n`.
-type HspRead = (AlnScores, i32, Option<i32>);
+type HspRead = (AlnScores, i32, Option<SumN>);
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
 /// The scores of a Seq-align that its HSP shows (`hsp_core`, `empty_rows_hit`): its raw score
@@ -5249,9 +5249,11 @@ fn shown_scores(scores: AlnScores) -> std::result::Result<HspRead, ReadStop> {
     }
     let raw_score = scores.int_score()?;
     let sum_n = match scores.sum_n {
-        n if n > 0 => Some(
-            i32::try_from(n).map_err(|_| ReadStop::Unsupported("a sum_n past the int range"))?,
-        ),
+        n if n > 0 => {
+            Some(SumN::Score(i32::try_from(n).map_err(|_| {
+                ReadStop::Unsupported("a sum_n past the int range")
+            })?))
+        }
         _ => None,
     };
     Ok((scores, raw_score, sum_n))

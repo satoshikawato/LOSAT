@@ -1,0 +1,1 @@
+- Tabular reports (`-outfmt 6`, 7 and 10) with identities, mismatches or sequence columns write __NUMBERS__ faster on a megablast run of many queries; the reports do not change.

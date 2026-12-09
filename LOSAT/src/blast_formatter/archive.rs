@@ -1123,10 +1123,14 @@ impl<'r, 'o> Run<'r, 'o> {
                 subject_index: &self.subject_index,
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
-            // The `@PG` line's command line: the process's arguments on the command line, none
-            // in a library or LOSAT Web run (the search programs' rule).
-            let command_line =
-                (sam && self.output.files.command_line()).then(crate::cli::command_line_bytes);
+            // The `@PG` line's command line, the run's (`OpenFiles::cmdline_args`): the process's
+            // arguments on the command line, `losat blast_formatter ` and the words in LOSAT Web,
+            // none in a library call.
+            let command_line = if sam {
+                self.output.files.cmdline_args()
+            } else {
+                None
+            };
             let mut sink = TabularSink {
                 output: &mut self.output,
                 diag,

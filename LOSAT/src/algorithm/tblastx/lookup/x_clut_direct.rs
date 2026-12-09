@@ -397,6 +397,14 @@ impl XDeadHits {
 /// reads stays resident, and the next block's records write those pages again instead of
 /// faulting fresh ones (`XRecord::into_first`). Pages freed or returned for other reasons during
 /// the partition (a block freed once read, the pages past a record's writes) pay their share.
+/// Every one-wave block of the block search has an account, whether or not hits were lent (line RG
+/// item X 3a-nits): with no resident hits pages (nothing lent: the block search's first block; or
+/// hits `x_room_on` replaced) it owes every hits page, as many bytes as its records' entries. What
+/// it returns runs past a record's entries to the end of their last page (up to the block's
+/// capacity) and pays from the debt too, so the debt ends up to about a page per record before
+/// every page read is returned: those stay resident, in the extent the record keeps
+/// (`into_first`). With no account (`None`: a waved build, and the builds outside the block
+/// search's one-wave blocks) every page read is returned.
 #[cfg_attr(
     not(all(
         feature = "parallel",
@@ -424,8 +432,8 @@ impl XHitsDebt {
         self.0.load(Ordering::Relaxed)
     }
 
-    /// Takes up to `bytes` of `debt` and returns what it took; with no account (`None`: a build
-    /// with no lender, the first block, a waved build) every byte is taken (returned).
+    /// Takes up to `bytes` of `debt` and returns what it took; with no account (`None`: a waved
+    /// build, a build outside the block search's one-wave blocks) every byte is taken (returned).
     fn claim(debt: Option<&Self>, bytes: usize) -> usize {
         let Some(debt) = debt else {
             return bytes;
@@ -3477,7 +3485,7 @@ fn x_sized_on<S, T: XZeroed + Default>(
 // equality.
 fn x_room_on(mut vector: Vec<i32>, n: usize, slack: bool) -> Result<Vec<i32>, XRefused> {
     vector.clear();
-    if vector.capacity() < n {
+    if !x_room_keeps(&vector, n) {
         drop(vector);
         vector = x_try_with_capacity(if slack { n + n / 4 } else { n })?;
     }
@@ -3488,6 +3496,16 @@ fn x_room_on(mut vector: Vec<i32>, n: usize, slack: bool) -> Result<Vec<i32>, XR
             .fill(std::mem::MaybeUninit::new(-1));
     }
     Ok(vector)
+}
+
+// No NCBI counterpart: line RG item X 3a-nits (memory placement only; it changes no value NCBI
+// computes).
+/// Whether `x_room_on` keeps `vector` (the same buffer, emptied) for `n` hits: its room holds them.
+/// The one owner of that rule, so that a caller decides before the call whether the buffer it
+/// passes is the one it gets back (`x_bp_compressed_block_finish`: its resident pages), not from
+/// the address of the buffer it gets, which a new mapping may share with a freed one.
+fn x_room_keeps(vector: &Vec<i32>, n: usize) -> bool {
+    vector.capacity() >= n
 }
 
 // No NCBI counterpart: buffer reuse (LOSAT_X_BXCLUTPOOL); NCBI frees the vectors.

@@ -35,8 +35,8 @@ use super::defline_set::{
     scope_keys_with, upper_part, Sic, KEY_PART,
 };
 use super::mask_handle::{
-    handle_tree, mask_handle_key, with_handle_key, with_object_handle_key, with_textseq_handle_key,
-    ObjectTagRef,
+    handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key, with_object_handle_key,
+    with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -164,9 +164,46 @@ enum NameRelease<'a> {
     Is(&'a [u8]),
     /// None, in the Swiss-Prot tree: what the release "reviewed" or "unreviewed" also finds.
     SwissprotWithout,
-    /// A name with no accession, version or release: what a `pir` or `prf` accession alone finds
-    /// (`eOnlyName`).
-    OnlyName,
+    /// A name with no accession, version or release, in this handle tree (`handle_tree`): what a
+    /// `pir` or `prf` accession alone finds (`eOnlyName`), in each tree that NCBI's blocker rule
+    /// leaves open ([`NameBlockers`]).
+    OnlyName(u8),
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
+/// What a lookup knows of the unpacked accessions that NCBI's text trees hold when it runs
+/// (`mask_handle::UnpackedAccessions`), which decide whether a tree matches a `pir` or `prf`
+/// accession alone that packs to an id of that name alone (`FindMatch` goes to the tree's
+/// accessions and returns where one starts with the packed prefix: [`weak_keys_with`],
+/// [`weak_match_holds_with`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NameBlockers<'a> {
+    /// Not known: the keys keep every tree's match ([`weak_keys`], a superset), the exact rule
+    /// none where the accession packs ([`weak_match_holds`]: not sure). The search programs'
+    /// lookups (`algorithm::common::database`, `report::db_subject`, `report::query_bioseq`,
+    /// `blastinput::query_batch`) ask so, and [`loaded_find`], which tests the skip on the
+    /// loaded sequence's own ids alone (`LoadedFind::Unsure` where the run's other handles
+    /// decide).
+    Unknown,
+    /// The handles' unpacked accessions as they were at the moment of the lookup
+    /// (`UnpackedAccessions::now` then): a tree that held one of the packed prefix finds no name.
+    Known(&'a UnpackedAccessions, u32),
+}
+
+impl NameBlockers<'_> {
+    /// Whether NCBI's handle tree `tree` surely blocks (`Some(true)`), surely leaves open
+    /// (`Some(false)`) or may block (`None`, `Unknown`) the name match of a `pir` or `prf`
+    /// accession alone whose packed prefix (`mask_handle::textseq_pack_prefix`) is `prefix`
+    /// (`None`: it does not pack, and nothing blocks it; [`only_name_lookup`]).
+    fn blocks_packed(self, tree: u8, prefix: Option<&[u8]>) -> Option<bool> {
+        let Some(prefix) = prefix else {
+            return Some(false);
+        };
+        match self {
+            NameBlockers::Unknown => None,
+            NameBlockers::Known(held, moment) => Some(held.blocks_until(tree, prefix, moment)),
+        }
+    }
 }
 
 /// The label of the keys of a name (`name_kind_key`).
@@ -234,9 +271,21 @@ fn for_each_name_held_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
             emit(name_kind_key(&name, accession, NameRelease::Any));
         }
     }
-    if !accession && text.version.is_none() && text.release.is_none() {
-        emit(name_kind_key(&name, false, NameRelease::OnlyName));
+    if let Some(tree) = only_name_tree(id) {
+        emit(name_kind_key(&name, false, NameRelease::OnlyName(tree)));
     }
+}
+
+/// The handle tree (`handle_tree`) of `id` where it is a text Seq-id with a name and no accession,
+/// version or release, which a `pir` or `prf` accession alone finds by that name in that tree
+/// (`NameRelease::OnlyName`).
+fn only_name_tree(id: &ParsedSeqId) -> Option<u8> {
+    let text = id.textseq()?;
+    (text.name.is_some()
+        && text.accession.is_none()
+        && text.version.is_none()
+        && text.release.is_none())
+    .then(|| handle_tree(id))
 }
 
 /// Adds to `keys` the keys by which an id finds the text Seq-id `id` by its name
@@ -307,9 +356,12 @@ fn name_find_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 /// that name as [`name_find_keys`] takes it (with an accession, a name alone; alone, any other id
 /// of that name; with NCBI's rule of releases); for a `pir` or `prf` accession alone, that text as
 /// the name of an id with nothing else, as NCBI's `eOnlyName` finds it (not `sp||X`, whose release
-/// NCBI's reader sets; line RG-XT probe x72l). NCBI skips that lookup for an accession that packs
-/// when its tree holds an unpacked accession of the same prefix; the key still finds the name
-/// there, so LOSAT refuses where NCBI writes, never the other way. In any letter case and across
+/// NCBI's reader sets; line RG-XT probe x72l), in each handle tree. NCBI skips that lookup in a
+/// tree for an accession that packs when the tree holds an unpacked accession of the same prefix
+/// at the lookup (line RG-F3 item WKF: `blast_formatter` probes A2sL, B7L, K1L); these keys keep
+/// every tree's (`NameBlockers::Unknown`, a superset: the callers that ask them alone refuse where
+/// they find a name NCBI may skip, or ask `weak_match_holds`), [`weak_keys_with`] the trees that
+/// the handles at the lookup leave open. In any letter case and across
 /// the alternatives (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree). A sequence that
 /// holds one of them has it among its `kind_keys`. NCBI 2.17.0 shows a query read with
 /// `-parse_deflines` that has one for a reported database sequence, and, where it reads the
@@ -317,6 +369,22 @@ fn name_find_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 /// (probe of line DBID N2c, `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for
 /// `gb|X.1|`, `pir|ABCD|` for `pir||ABCD`.
 pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
+    weak_keys_with(id, NameBlockers::Unknown, keys);
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:186-215
+/// [`weak_keys`] of a lookup whose handles' unpacked accessions are `blockers`: a `pir` or `prf`
+/// accession alone that packs finds the name in the trees that they do not block alone
+/// (`GetMatchingHandles` asks every text tree's `FindMatch`).
+pub(crate) fn weak_keys_with(id: &ParsedSeqId, blockers: NameBlockers<'_>, keys: &mut Vec<u64>) {
+    weak_keys_in(id, blockers, u32::MAX, keys);
+}
+
+/// [`weak_keys_with`] of a lookup in a data source whose name-alone keys are those of the handle
+/// trees `trees` (bit `1 << tree`, `ScopeIndex::only_name_trees`): the name-alone keys of the
+/// other trees, which find nothing there, are not made.
+fn weak_keys_in(id: &ParsedSeqId, blockers: NameBlockers<'_>, trees: u32, keys: &mut Vec<u64>) {
     let Some(text) = id.textseq() else {
         return;
     };
@@ -324,15 +392,44 @@ pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
         keys.extend(version_keys(id).map(|(_, versioned)| versioned));
     }
     name_find_keys(id, keys);
-    if let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) =
-        (id, &text.accession, text.version, &text.name, &text.release)
-    {
-        keys.push(name_kind_key(
-            &part_hasher(NAME_KIND, &upper_part(accession, &mut [0; KEY_PART])),
-            false,
-            NameRelease::OnlyName,
-        ));
+    if let Some((accession, prefix)) = only_name_lookup(id) {
+        let mut open = TEXT_TREES
+            .into_iter()
+            .filter(|&tree| trees & (1 << tree) != 0)
+            .peekable();
+        if open.peek().is_none() {
+            return;
+        }
+        let name = part_hasher(NAME_KIND, &upper_part(accession, &mut [0; KEY_PART]));
+        for tree in open {
+            if blockers.blocks_packed(tree, prefix) != Some(true) {
+                keys.push(name_kind_key(&name, false, NameRelease::OnlyName(tree)));
+            }
+        }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
+/// The accession of `id` and its packed prefix (`mask_handle::textseq_pack_prefix`; `None`: it
+/// does not pack) where `id` is a `pir` or `prf` accession alone: the one lookup that finds an id
+/// by its name alone in each handle tree (`eOnlyName`), and that a tree's unpacked accessions of
+/// that prefix block ([`weak_keys_with`], [`weak_match_holds_with`]).
+fn only_name_lookup(id: &ParsedSeqId) -> Option<(&[u8], Option<&[u8]>)> {
+    let text = id.textseq()?;
+    match (id, &text.accession, text.version, &text.name, &text.release) {
+        (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) => {
+            Some((accession, textseq_pack_prefix(text)))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the answer of a lookup of `id` can depend on the handles' unpacked accessions
+/// (`NameBlockers`): a `pir` or `prf` accession alone that packs ([`only_name_lookup`]). No
+/// other lookup asks them, so where no lookup of a pass is one, the order of that pass's
+/// lookups and loads decides nothing (`blast_formatter`'s prefetch pieces).
+pub(crate) fn asks_name_blockers(id: &ParsedSeqId) -> bool {
+    only_name_lookup(id).is_some_and(|(_, prefix)| prefix.is_some())
 }
 
 /// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
@@ -356,9 +453,21 @@ fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
 /// `gb||NAMEA_HUMAN`, review 1 of line XT item X7-2a-1, B1). For a `pir` or `prf` accession alone,
 /// an id with that name and nothing else where the accession does not pack (NCBI skips that
 /// lookup for one that packs when its tree holds an unpacked accession of the same prefix, which
-/// the queries alone do not show: not sure). A reader that writes the query that a weak find
-/// gives (`report::query_bioseq::FoundShown::note`) asks this; refusals ask the keys alone.
+/// the queries alone do not show: not sure; [`weak_match_holds_with`] where the handles are
+/// known). A reader that writes the query that a weak find gives
+/// (`report::query_bioseq::FoundShown::note`) asks this; refusals ask the keys alone.
 pub(crate) fn weak_match_holds(reported: &ParsedSeqId, query: &ParsedSeqId) -> bool {
+    weak_match_holds_with(reported, query, NameBlockers::Unknown)
+}
+
+/// [`weak_match_holds`] of a lookup whose handles' unpacked accessions are `blockers`: a `pir` or
+/// `prf` accession alone that packs takes the name where the name's tree (`handle_tree` of
+/// `query`) holds no unpacked accession of its prefix.
+pub(crate) fn weak_match_holds_with(
+    reported: &ParsedSeqId,
+    query: &ParsedSeqId,
+    blockers: NameBlockers<'_>,
+) -> bool {
     let (Some(text), Some(held)) = (reported.textseq(), query.textseq()) else {
         return false;
     };
@@ -383,15 +492,16 @@ pub(crate) fn weak_match_holds(reported: &ParsedSeqId, query: &ParsedSeqId) -> b
             return true;
         }
     }
-    matches!(reported, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
-        && text.version.is_none()
-        && text.name.is_none()
-        && text.release.is_none()
-        && held.accession.is_none()
-        && held.version.is_none()
-        && held.release.is_none()
-        && same(&text.accession, &held.name)
-        && !super::mask_handle::textseq_packs(text)
+    only_name_lookup(reported).is_some_and(|(accession, prefix)| {
+        held.accession.is_none()
+            && held.version.is_none()
+            && held.release.is_none()
+            && held
+                .name
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(accession))
+            && blockers.blocks_packed(handle_tree(query), prefix) == Some(false)
+    })
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
@@ -490,6 +600,9 @@ pub(crate) struct ScopeIndex {
     /// Bit 0: a Bioseq with a name and no accession was added; bit 1: with a name and an
     /// accession (`name_kind_bit`).
     name_kinds: u8,
+    /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
+    /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
+    only_name_trees: u32,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -709,7 +822,13 @@ impl ScopeIndex {
         for &key in own {
             self.insert(key, held);
         }
-        self.name_kinds |= name_kind_bit(id);
+        let name_kind = name_kind_bit(id);
+        self.name_kinds |= name_kind;
+        if name_kind & 1 != 0 {
+            if let Some(tree) = only_name_tree(id) {
+                self.only_name_trees |= 1 << tree;
+            }
+        }
         for_each_kind_key(id, |key| self.insert(key, held));
     }
 
@@ -718,6 +837,14 @@ impl ScopeIndex {
     /// records before (`believed::duplicate_id`, `query_batch::QueryScope`).
     pub(crate) fn holds(&self, key: u64) -> bool {
         self.get(key).is_some()
+    }
+
+    /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else: the
+    /// only ids that a `pir` or `prf` accession alone can find by its name (`weak_keys_with`),
+    /// so the only trees whose unpacked accessions can block a lookup here
+    /// (`mask_handle::UnpackedAccessions::in_trees`); 0 where none is.
+    pub(crate) fn only_name_trees(&self) -> u32 {
+        self.only_name_trees
     }
 
     /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession
@@ -749,26 +876,42 @@ impl ScopeIndex {
     /// (`GetMatchingHandles` with `eAllowWeakMatch`: an accession without a version finds every
     /// version of it, one with a version only that version, `x_FindMatchByAcc`), or several.
     pub(crate) fn finds(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.finds_own(&OwnKeys::of(id), id)
+        self.finds_with(id, NameBlockers::Unknown)
     }
 
-    /// `finds` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of `id`).
-    pub(crate) fn finds_own(&self, own: &OwnKeys, id: &ParsedSeqId) -> Option<Finds> {
-        self.own_held(own).found().or_else(|| self.found_weakly(id))
+    /// `finds` of a lookup whose handles' unpacked accessions are `blockers` (`weak_keys_with`).
+    pub(crate) fn finds_with(&self, id: &ParsedSeqId, blockers: NameBlockers<'_>) -> Option<Finds> {
+        self.finds_own(&OwnKeys::of(id), id, blockers)
     }
 
-    /// What the ids that `id` matches weakly find (`weak_keys`): `finds` where no own key of `id`
-    /// finds a Bioseq. The weak keys are made only there.
-    fn found_weakly(&self, id: &ParsedSeqId) -> Option<Finds> {
+    /// `finds_with` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of `id`).
+    pub(crate) fn finds_own(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
+        self.own_held(own)
+            .found()
+            .or_else(|| self.found_weakly(id, blockers))
+    }
+
+    /// What the ids that `id` matches weakly find (`weak_keys_with`): `finds` where no own key of
+    /// `id` finds a Bioseq. The weak keys are made only there.
+    fn found_weakly(&self, id: &ParsedSeqId, blockers: NameBlockers<'_>) -> Option<Finds> {
         let mut weak = Vec::new();
-        weak_keys(id, &mut weak);
+        weak_keys_in(id, blockers, self.only_name_trees, &mut weak);
         self.found(&weak)
     }
 
     /// [`ScopeIndex::finds_first_added_own`] with the own keys of `id` made here.
     #[cfg(test)]
-    pub(crate) fn finds_first_added(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.finds_first_added_own(&OwnKeys::of(id), id)
+    pub(crate) fn finds_first_added(
+        &self,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
+        self.finds_first_added_own(&OwnKeys::of(id), id, blockers)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-247, 1390-1468, 2642-2664
@@ -787,13 +930,20 @@ impl ScopeIndex {
     /// tag string of a number outside int, whose forms NCBI does not link (`other_form`); `Several`
     /// there and where the keys hold more, which [`AddedHandles::finds`] tells apart by the
     /// Bioseqs' ids (the one that holds the id's own handle, or none).
-    fn finds_first_added_own(&self, own: &OwnKeys, id: &ParsedSeqId) -> Option<Finds> {
+    /// The weak finds take the trees that `blockers`, the handles' unpacked accessions at the
+    /// lookup, leave open (`weak_keys_with`).
+    fn finds_first_added_own(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
         // The id's own keys, looked up once: their first Bioseq (`first_holding`) and what they
         // find (`finds`).
         let own = self.own_held(own);
         // Where no Bioseq holds the id's own key: what it matches weakly (`finds`).
         let Some(first) = own.first() else {
-            return self.found_weakly(id);
+            return self.found_weakly(id, blockers);
         };
         let merged = match id {
             ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
@@ -817,7 +967,7 @@ impl ScopeIndex {
                     None => Finds::Several,
                 })
             }
-            Some(Finds::One(_)) => Some(match self.found_weakly(id) {
+            Some(Finds::One(_)) => Some(match self.found_weakly(id, blockers) {
                 None => Finds::One(first),
                 Some(Finds::One(other)) if other == first => Finds::One(first),
                 Some(_) => Finds::Several,
@@ -835,13 +985,17 @@ impl ScopeIndex {
     /// several, [`AddedHandles::finds`]); `Several` where two handles are alike (NCBI's choice
     /// follows the addresses of their records). The one owner of that rule, for
     /// `blast_formatter`'s query Bioseqs (`ScopeBioseqs::queries_holding`) and the search's queries
-    /// of a scope (`report::query_bioseq`'s span holders and the held reports' numbered scope):
-    /// `handles` keeps the [`AddedHandles`] of the Bioseqs, made by the first lookup whose keys find
-    /// several of them from `added` (each Bioseq's ids with its number, in the order added); `ids_of`
-    /// gives the ids of a Bioseq.
+    /// of a scope (`report::query_bioseq`'s span holders and the held reports' numbered scope,
+    /// through [`QueryIndex::first_added`]): `blockers` are the unpacked accessions of the
+    /// lookup's handles, whose trees the weak finds leave closed ([`NameBlockers`]: `Known` at the
+    /// lookup's moment for `blast_formatter`, `Unknown` for the search programs); `handles` keeps
+    /// the [`AddedHandles`] of the Bioseqs, made by the first lookup whose keys find several of
+    /// them from `added` (each Bioseq's ids with its number, in the order added), the same for
+    /// every moment; `ids_of` gives the ids of a Bioseq.
     pub(crate) fn finds_added<'i, 'j, A, I>(
         &self,
         (own, id): (&OwnKeys, &ParsedSeqId),
+        blockers: NameBlockers<'_>,
         handles: &OnceCell<AddedHandles>,
         added: impl FnOnce() -> A,
         ids_of: impl Fn(usize) -> I,
@@ -850,10 +1004,10 @@ impl ScopeIndex {
         A: IntoIterator<Item = (usize, &'i ParsedSeqId)>,
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
-        match self.finds_first_added_own(own, id) {
+        match self.finds_first_added_own(own, id, blockers) {
             Some(Finds::Several) => handles
                 .get_or_init(|| AddedHandles::new(added(), &ids_of))
-                .finds(id, ids_of),
+                .finds(id, blockers, ids_of),
             found => found,
         }
     }
@@ -872,6 +1026,7 @@ impl ScopeIndex {
     /// below a Bioseq of this data source).
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
         self.name_kinds |= other.name_kinds;
+        self.only_name_trees |= other.only_name_trees;
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
@@ -1058,8 +1213,14 @@ impl AddedHandles {
     }
 
     /// The Bioseq that NCBI's scope finds for the id `id`, where the keys find several (`None`
-    /// where it finds none); `ids_of` gives the ids of a Bioseq.
-    fn finds<'i, I>(&self, id: &ParsedSeqId, ids_of: impl Fn(usize) -> I) -> Option<Finds>
+    /// where it finds none) of a lookup whose handles' unpacked accessions are `blockers`
+    /// (`weak_match_holds_with`); `ids_of` gives the ids of a Bioseq.
+    fn finds<'i, I>(
+        &self,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<Finds>
     where
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {
@@ -1081,7 +1242,7 @@ impl AddedHandles {
         let mut handles: Vec<WeakHandle<'i>> = Vec::new();
         for item in items {
             for held in ids_of(item) {
-                if !weak_match_holds(id, held) {
+                if !weak_match_holds_with(id, held, blockers) {
                     continue;
                 }
                 let Some((key, seen)) = with_handle_key(held, |handle| {
@@ -1831,7 +1992,9 @@ impl QueryIndex {
     /// scope adds them, for `sought` (an id and its own keys) where `found` or `display_found`
     /// finds several ([`ScopeIndex::finds_added`]: the first added that holds the id's own
     /// handle, else the better weak handle's first added; `handles`, `added` and `ids_of` as
-    /// there): `None` where two handles are alike.
+    /// there): `None` where two handles are alike. A search program's lookup, whose handles'
+    /// unpacked accessions are not known ([`NameBlockers::Unknown`], as the weak keys of `found`
+    /// and `display_found`, [`weak_keys`]).
     pub(crate) fn first_added<'i, 'j, A, I>(
         &self,
         sought: (&OwnKeys, &ParsedSeqId),
@@ -1843,7 +2006,10 @@ impl QueryIndex {
         A: IntoIterator<Item = (usize, &'i ParsedSeqId)>,
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
-        match self.shown.finds_added(sought, handles, added, ids_of)? {
+        match self
+            .shown
+            .finds_added(sought, NameBlockers::Unknown, handles, added, ids_of)?
+        {
             Finds::One(item) => Some(item),
             Finds::Several => None,
         }

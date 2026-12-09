@@ -7141,7 +7141,7 @@ impl ParsedSubject {
                         ) {
                             Ok(label) => id_label = label,
                             Err(error) => {
-                                return HtmlHeading::skips(error, || self.skipped_id().to_vec())
+                                return HtmlHeading::skips(error, || html.parsed_skipped_id(self))
                                     .map(Err)
                             }
                         }

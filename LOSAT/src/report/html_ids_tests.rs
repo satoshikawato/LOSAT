@@ -291,6 +291,7 @@ fn heading(report: &HtmlReport, lines: &[(&str, &str)], rank: usize) -> String {
         s_idx: 0,
         rank,
         posts: &posts,
+        align_id: None,
     };
     text(subject.heading(true, false, Some(html)).unwrap().unwrap())
 }
@@ -380,6 +381,7 @@ TI:12345</a><a name=TI:12345></a> trace subject\n"
             s_idx,
             rank: 1,
             posts: &posts,
+            align_id: None,
         };
         html.unparsed_start(&mut out).unwrap();
         // The heading's one id link calls `InitConfig` once.
@@ -418,6 +420,7 @@ fn a_registry_that_throws_skips_the_heading() {
         s_idx: 0,
         rank: 1,
         posts: &posts,
+        align_id: None,
     };
     let subject = ParsedSubject::new(crate::seqid::DeflineSet {
         deflines: vec![crate::seqid::BlastDefline {
@@ -442,4 +445,21 @@ fn a_registry_that_throws_skips_the_heading() {
     );
     let other = io::Error::other("write failed");
     assert!(HtmlHeading::skips(other, Vec::new).is_err());
+    // Every id link of the report throws (`QueryGroup::continues` then holds no heading plain).
+    assert!(report.links_throw());
+    assert!(!HtmlReport::new(&Arc::new(links(None, b"")), []).links_throw());
+    // Review 3 L-1 of #1995: the line names the Seq-align's own id where the report holds it (a
+    // run of blast_formatter under the sequence's GI), not the parsed subject's.
+    let gi = ids("gi|900011");
+    let own = HtmlHeading {
+        align_id: Some(&gi[0]),
+        ..html
+    };
+    assert_eq!(
+        subject
+            .heading(true, false, Some(own))
+            .unwrap()
+            .unwrap_err(),
+        b"900011"
+    );
 }

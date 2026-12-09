@@ -964,7 +964,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// every other (two text ids of one version), NCBI takes the last of them in its set of handles,
 /// whose order follows the addresses of their records: `Several`. Made once for a scope, by the
 /// first lookup that needs it, so that an archive whose ids its keys tell apart makes none.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle key (`hash_handle_bytes` of its `mask_handle_key`).
     exact: FxHashMap<u64, usize>,
@@ -1825,6 +1825,28 @@ impl QueryIndex {
     /// keys `keys` (the description lines' second lookup).
     pub(crate) fn display_found(&self, keys: &ReportedKeys) -> Option<Found> {
         Self::of_items(self.shown.finds_keys(&keys.display, &keys.display_weak))
+    }
+
+    /// The one query that the scope finds among these queries, numbered in the order NCBI's
+    /// scope adds them, for `sought` (an id and its own keys) where `found` or `display_found`
+    /// finds several ([`ScopeIndex::finds_added`]: the first added that holds the id's own
+    /// handle, else the better weak handle's first added; `handles`, `added` and `ids_of` as
+    /// there): `None` where two handles are alike.
+    pub(crate) fn first_added<'i, 'j, A, I>(
+        &self,
+        sought: (&OwnKeys, &ParsedSeqId),
+        handles: &OnceCell<AddedHandles>,
+        added: impl FnOnce() -> A,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<usize>
+    where
+        A: IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        match self.shown.finds_added(sought, handles, added, ids_of)? {
+            Finds::One(item) => Some(item),
+            Finds::Several => None,
+        }
     }
 
     fn of_items((finds, weak): (Option<Finds>, bool)) -> Option<Found> {

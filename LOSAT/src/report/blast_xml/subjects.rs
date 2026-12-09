@@ -23,6 +23,9 @@ pub enum XmlSubjects<'a> {
         records: &'a [FastaRecord],
         length: &'a dyn Fn(usize) -> usize,
         protein: bool,
+        /// The queries that NCBI's scopes find for the records, by the subject index as the
+        /// ordinal (`XmlSubjects::found`, line RG-XT item X7-6; the default finds none).
+        found: FoundHits<'a>,
     },
     /// A database: the sequences with hits by rank (`ordinals[rank]` the ordinal id, whose OID
     /// `oids` gives, the stored title `titles.get(rank)`, `length(rank)` the sequence length).
@@ -53,11 +56,12 @@ pub enum XmlSubjects<'a> {
     },
 }
 
-/// The query Bioseqs that the `Hit`s of a database search show in the place of the sequences
-/// whose Seq-align ids NCBI's scope finds as queries (line RG item X7-2c): by the call's query
-/// and the sequence's ordinal id (`report::query_bioseq::FoundFrom`; the default finds none),
-/// proteins where `protein`. Their `Hit_id`, `Hit_def`, `Hit_accession`, XML2's `HitDescr` and
-/// `Hit_len` are the query record's ([`SubjectNames::of_bioseq_record`]).
+/// The query Bioseqs that the `Hit`s of a search show in the place of the subjects whose Seq-align
+/// ids NCBI's scope finds as queries (line RG item X7-2c; `-subject` records, line RG-XT item
+/// X7-6): by the call's query and the database sequence's ordinal id or the record's subject index
+/// (`report::query_bioseq::FoundFrom`; the default finds none), proteins where `protein`. Their
+/// `Hit_id`, `Hit_def`, `Hit_accession`, XML2's `HitDescr` and `Hit_len` are the query record's
+/// ([`SubjectNames::of_bioseq_record`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FoundHits<'a> {
     pub query_bioseqs: crate::report::query_bioseq::FoundFrom<'a>,
@@ -602,23 +606,28 @@ impl XmlSubjects<'_> {
     }
 
     /// The query Bioseq that the scope of the call's query `q_idx` finds for subject `s_idx`
-    /// ([`FoundHits`]; none for a `-subject` set, whose ids `IdScope` checks apart). One test on
-    /// a search where no scope finds one.
+    /// ([`FoundHits`]: by the database sequence's ordinal id, or by the `-subject` record's
+    /// subject index, line RG-XT item X7-6). One test on a search where no scope finds one.
     pub fn found(
         &self,
         q_idx: usize,
         s_idx: usize,
     ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
+        let found = self.found_hits();
+        if !found.query_bioseqs.any() {
+            return None;
+        }
+        let ordinal = match self {
+            XmlSubjects::Records { .. } => u32::try_from(s_idx).ok()?,
+            XmlSubjects::Database { ordinals, .. } => *ordinals.get(s_idx)?,
+        };
+        found.query_bioseqs.of(q_idx, ordinal)
+    }
+
+    /// The queries that NCBI's scopes find for the subjects ([`FoundHits`]).
+    fn found_hits(&self) -> FoundHits<'_> {
         match self {
-            XmlSubjects::Records { .. } => None,
-            XmlSubjects::Database {
-                ordinals, found, ..
-            } => {
-                if !found.query_bioseqs.any() {
-                    return None;
-                }
-                found.query_bioseqs.of(q_idx, *ordinals.get(s_idx)?)
-            }
+            XmlSubjects::Records { found, .. } | XmlSubjects::Database { found, .. } => *found,
         }
     }
 
@@ -760,14 +769,12 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         if let Some((q_idx, bioseq)) =
             q_idx.and_then(|q_idx| Some((q_idx, self.subjects.found(q_idx, s_idx)?)))
         {
-            let XmlSubjects::Database { found, .. } = self.subjects else {
-                unreachable!("only a database search finds a query for a subject")
-            };
+            let protein = self.subjects.found_hits().protein;
             let names: &HitNames = match self.found.entry((q_idx, s_idx)) {
                 std::collections::hash_map::Entry::Occupied(names) => names.into_mut(),
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     slot.insert(HitNames::Names(Box::new(
-                        SubjectNames::of_bioseq_record(&bioseq.record, found.protein)
+                        SubjectNames::of_bioseq_record(&bioseq.record, protein)
                             .map_err(|refusal| refusal.error(program, "a query title"))?,
                     )))
                 }

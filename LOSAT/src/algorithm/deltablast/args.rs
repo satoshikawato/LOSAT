@@ -267,6 +267,7 @@ impl DeltablastArgs {
             dbsize: self.dbsize,
             show_gis: self.show_gis,
             parse_deflines: self.parse_deflines,
+            id_scope: None,
             searchsp: self.searchsp,
             sum_stats: self.sum_stats,
             evalue: self.evalue,

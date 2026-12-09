@@ -93,6 +93,10 @@ pub(super) struct ReportView<'a> {
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) listed_subjects: &'a Option<database::ListedSubjects>,
     pub(super) listed_titles: &'a Option<database::ListedTitles<'a>>,
+    /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, by the call's
+    /// query and the subject index as the ordinal (`blast_engine::check_subject_finds`, line
+    /// RG-XT item X7-6); the default (no find) otherwise.
+    pub(super) subject_seen: crate::report::query_bioseq::FoundFrom<'a>,
     pub(super) listed_parsed: &'a [Option<Arc<ParsedSubject>>],
     pub(super) listed_sources: &'a [SourceTaxname],
     pub(super) pairwise_database: &'a Option<PairwiseDatabase>,
@@ -717,6 +721,10 @@ fn write_xml_of<const PHI: bool>(
             protein: true,
             records: subject_records,
             length: &record_length,
+            found: crate::report::blast_xml::FoundHits {
+                query_bioseqs: view.subject_seen,
+                protein: true,
+            },
         },
     };
     let query_names = crate::report::record::QueryNames {
@@ -1858,6 +1866,7 @@ pub(super) fn write_pairwise(
                     held: report_view.held,
                     subject_placements: ranges.subject_placements,
                     names: report_view.subject_names(),
+                    subject_seen: report_view.subject_seen,
                     show_gis: args.show_gis,
                     query_masks: query_masks.as_deref(),
                     subject_masks: if args.lcase_masking {
@@ -2026,6 +2035,7 @@ fn write_phi_window(
             held: report_view.held,
             subject_placements: ranges.subject_placements,
             names: report_view.subject_names(),
+            subject_seen: report_view.subject_seen,
             show_gis: args.show_gis,
             query_masks: phi_query_masks.as_deref(),
             subject_masks: Default::default(),
@@ -2217,6 +2227,7 @@ pub(super) fn write_custom_tabular(
             accessions: subject_accessions,
             parsed: listed_parsed,
             length: &subject_length,
+            seen: view.subject_seen,
         },
     };
     let program_version = format!(
@@ -2599,7 +2610,7 @@ pub(super) fn write_phi_text(
                     &query_titles[q_idx..=q_idx],
                     subject_ids,
                     subject_accessions,
-                    view.listed_titles.as_ref(),
+                    (view.listed_titles.as_ref(), view.subject_seen),
                     view.hit_loads,
                     &[no_set],
                     None,
@@ -2666,7 +2677,7 @@ pub(super) fn write_text(
         query_titles,
         subject_ids,
         subject_accessions,
-        view.listed_titles.as_ref(),
+        (view.listed_titles.as_ref(), view.subject_seen),
         view.hit_loads,
         no_alignment_set,
         psiblast_hits_found.as_deref(),

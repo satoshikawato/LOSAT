@@ -188,7 +188,17 @@ pub fn read_inputs(
     query: &[u8],
     subject: &[u8],
 ) -> Result<(Vec<FastaRecord>, Vec<FastaRecord>), Error> {
-    let records = read_input_records(search, query, subject)?;
+    let mut records = read_input_records(search, query, subject)?;
+    // The records leave their ids here: a query that the scope found as a subject record with
+    // other contents is refused, as no search of them could resolve it.
+    if let Some(scope) = records.id_scope.as_deref().filter(|scope| scope.differs()) {
+        refuse_subject_finds(
+            scope,
+            search.program().reader_name(),
+            &mut records.query,
+            &mut records.query_end,
+        );
+    }
     match records.query_end {
         QueryEnd::Error(error) => Err(Error::Input(error.message)),
         QueryEnd::Input | QueryEnd::BlankLines => Ok((records.query, records.subject)),
@@ -228,18 +238,30 @@ pub struct InputRecords {
     pub query_end: QueryEnd,
     /// The subject records.
     pub subject: Vec<FastaRecord>,
+    /// With `-parse_deflines`, the ids of both readings (`read_search_inputs`), which the search
+    /// of these records keeps as the command line keeps its readers' (`set_id_scope`): it resolves
+    /// a query that the scope found as a subject record with other contents, as the command line
+    /// does (line RG-XT item X7-6).
+    pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
 }
 
 impl InputRecords {
-    /// The query records against the subject records ([`Inputs::new`]), with the query's end.
+    /// The query records against the subject records ([`Inputs::new`]), with the query's end
+    /// and the ids of their reading.
     pub fn inputs(&self) -> Inputs<'_> {
-        Inputs::new(&self.query, &self.subject).query_end(&self.query_end)
+        Inputs {
+            id_scope: self.id_scope.as_ref(),
+            ..Inputs::new(&self.query, &self.subject).query_end(&self.query_end)
+        }
     }
 
     /// The query records against the BLAST database `name` ([`Inputs::database`]), with the
-    /// query's end.
+    /// query's end and the ids of their reading.
     pub fn database<'a>(&'a self, name: &'a str) -> Inputs<'a> {
-        Inputs::database(&self.query, name).query_end(&self.query_end)
+        Inputs {
+            id_scope: self.id_scope.as_ref(),
+            ..Inputs::database(&self.query, name).query_end(&self.query_end)
+        }
     }
 }
 
@@ -484,7 +506,7 @@ pub fn read_search_inputs(
     subject: &[u8],
 ) -> Result<InputRecords, Error> {
     let parse_deflines = parse_deflines_of(command);
-    let scope = parse_deflines.then(Default::default);
+    let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     let source = |role: Role, bytes| {
         let config = reader_config(program, role, writes_archive, data_loaders)
             .with_parse_deflines(parse_deflines);
@@ -502,7 +524,66 @@ pub fn read_search_inputs(
         query,
         query_end,
         subject,
+        id_scope: scope,
     })
+}
+
+/// Sets the ids of the reading of a search's records (`InputRecords::id_scope`) as the program's
+/// `id_scope` in its arguments `command`, as the command line's readers set it: the search resolves
+/// the finds of its `-subject` records in them (`query_batch::SubjectFinds::resolve`), as the
+/// command line does. The programs without a `-subject` scope keep their arguments. `api::run`'s
+/// call and LOSAT Web's run (`web/adapter`) set it; no search of them adds a record to it.
+pub fn set_id_scope(
+    command: &mut Commands,
+    scope: Option<&std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+) {
+    match command {
+        Commands::Blastp(args) => args.id_scope = scope.cloned(),
+        Commands::Psiblast(args) => args.id_scope = scope.cloned(),
+        Commands::Blastn(args) => args.id_scope = scope.cloned(),
+        Commands::Tblastx(args) => args.id_scope = scope.cloned(),
+        Commands::Tblastn(args) => args.id_scope = scope.cloned(),
+        Commands::Blastx(args) => args.id_scope = scope.cloned(),
+        Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {}
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+/// The query records `query` (their reading's end `end`) of `read_inputs` under `-parse_deflines`,
+/// where the scope `scope` found a query as a subject record with other contents
+/// (`IdScope::differs`): `read_inputs` returns the records without the scope of their reads, so no
+/// search of them could resolve such a find (`query_batch::SubjectFinds::resolve`), and LOSAT
+/// refuses it here, in today's words (`id_scope::subject_find_refusal`, `program`'s), as the
+/// command line's reader refused it before line RG-XT item X7-6: the first such query ends the
+/// reading, the records before it are kept and its reader messages go with the refusal. Rare: an
+/// ordinary reading never comes here.
+#[cold]
+#[inline(never)]
+fn refuse_subject_finds(
+    scope: &crate::seqid::id_scope::IdScope,
+    program: &str,
+    query: &mut Vec<FastaRecord>,
+    end: &mut QueryEnd,
+) {
+    use crate::seqid::id_scope::Collision;
+    let Some((at, id)) = query.iter().enumerate().find_map(|(at, record)| {
+        let believed = record.believed()?;
+        match scope.collision(&believed.ids, "query") {
+            Collision::Differs { id } => Some((at, believed.ids.get(id)?)),
+            Collision::None | Collision::Shared(_) => None,
+        }
+    }) else {
+        return;
+    };
+    let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));
+    let warnings = std::mem::take(&mut query[at].warnings);
+    query.truncate(at);
+    *end = QueryEnd::Error(QueryError::new(error, warnings));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-799
@@ -541,6 +622,10 @@ pub struct Inputs<'a> {
     pub(crate) query_end: Option<&'a QueryEnd>,
     /// psiblast's PHI-BLAST pattern file, its bytes (`Inputs::phi_pattern`).
     pub(crate) phi_pattern: Option<&'a [u8]>,
+    /// The ids of the reading of the records under `-parse_deflines` (`InputRecords::id_scope`),
+    /// which the search keeps (`set_id_scope`); none for records that left their reading
+    /// (`Inputs::new`, `check_inputs`).
+    pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
 }
 
 impl<'a> Inputs<'a> {
@@ -557,6 +642,10 @@ impl<'a> Inputs<'a> {
     }
 
     /// The query and subject records, shown as `query` and `subject`.
+    ///
+    /// Under `-parse_deflines`, the search refuses a query that a subject record finds as a record
+    /// with other contents, as [`read_inputs`] refuses it, also where the queries and the subjects
+    /// come from two readings; [`InputRecords::inputs`] keeps the ids that resolve it.
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,
@@ -568,6 +657,7 @@ impl<'a> Inputs<'a> {
             strategy: None,
             query_end: None,
             phi_pattern: None,
+            id_scope: None,
         }
     }
 
@@ -586,6 +676,7 @@ impl<'a> Inputs<'a> {
             strategy: None,
             query_end: None,
             phi_pattern: None,
+            id_scope: None,
         }
     }
 
@@ -654,6 +745,7 @@ impl<'a> Inputs<'a> {
             strategy: Some(strategy),
             query_end: Some(strategy.query_end()),
             phi_pattern: None,
+            id_scope: strategy.id_scope(),
         }
     }
 

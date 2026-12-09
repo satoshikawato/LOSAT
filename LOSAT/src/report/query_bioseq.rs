@@ -754,10 +754,11 @@ pub fn tblastx_rows_throw(plus: bool, start0: usize, end: usize, seen_len: usize
 
 /// The first of the HSPs `spans` (the run's searched query, the subject's ordinal id, whether the
 /// subject row is on the plus strand, and its 0-based nucleotide range `[start0, end)`) whose
-/// subject row TBLASTX's tables translate from a found query Bioseq noted in `seen` (by the
-/// query's own, weak or generated id: [`FoundShown::of`]) where [`tblastx_rows_throw`] holds:
-/// NCBI ends the run there, so LOSAT refuses the sequence (the caller,
-/// `tblastx::blast_engine::run_impl::refuse_rows_past_found_query_len`).
+/// subject row TBLASTX's tables, XML and JSON translate from a found query Bioseq noted in `seen`
+/// (by the query's own, weak or generated id: [`FoundShown::of`]) where [`tblastx_rows_throw`]
+/// holds: NCBI ends the run there, or writes the query's XML or JSON report without its hits, so
+/// LOSAT refuses the sequence (the callers,
+/// `tblastx::blast_engine::run_impl::refuse_rows_past_found_query_len` and `check_found_records`).
 pub(crate) fn first_rows_throw(
     seen: &FoundShown,
     spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)>,
@@ -796,6 +797,11 @@ pub(crate) enum FoundWriter<'s> {
     Sam { target_letters: bool },
     /// The Seq-annots and the archive (outfmt 8, 9, 11 and 12), which write the Seq-align id alone.
     Annots,
+    /// The archive (outfmt 11) of a `-subject` search, which writes every subject record's Bioseq,
+    /// reported or not: NCBI writes there the found query's Bioseq in the subject's place (line
+    /// RG-XT item X7-6, probe p812), which LOSAT does not write, so such a find by the query's own
+    /// or weak id is refused (`query_batch::SubjectFinds::resolve`) and a display find is written.
+    SubjectArchive,
 }
 
 /// Whether the search itself reads the found query Bioseq's letters to build a PSSM
@@ -936,6 +942,8 @@ impl FoundWriters<'_> {
                     spec.kind != crate::report::tabular::TabularKind::TaxReport
                         && found_fields(spec, self.program, num_ident).letters
                 }
+                // The `-subject` archive writes no find (`SubjectFinds::resolve` refuses it).
+                FoundWriter::SubjectArchive => false,
                 _ => false,
             })
     }
@@ -962,7 +970,7 @@ impl FoundWriters<'_> {
                         || (counts && spec.has_any(&[NumIdentical, Mismatches, PercentIdentical])))
             }
             FoundWriter::Sam { target_letters } => target_letters,
-            FoundWriter::TaxReport | FoundWriter::Annots => false,
+            FoundWriter::TaxReport | FoundWriter::Annots | FoundWriter::SubjectArchive => false,
         })
     }
 }
@@ -990,11 +998,13 @@ pub(crate) const TABLE_EFFECT: &str = "takes that query for it in the tables (ou
      sequence with a taxid where a taxonomy database is found (BLASTX's and RPSTBLASTN's tables \
      can stop with an exception)";
 
-/// What NCBI does with it in TBLASTX's tables that read the alignment's rows where an HSP
-/// straddles the found query's end ([`first_rows_throw`]).
+/// What NCBI does with it in TBLASTX's reports that translate the alignment's rows (the tables
+/// that read them, BLAST XML, XML2 and JSON) where an HSP straddles the found query's end
+/// ([`first_rows_throw`]).
 pub(crate) const ROWS_EFFECT: &str = "stops with an exception in the tables (outfmt 6, 7, 10 and \
-     20) whose fields read the alignment's rows, where an HSP passes the end of that query \
-     (TBLASTX)";
+     20) whose fields read the alignment's rows and in BLAST JSON and XML2 files (outfmt 13 and \
+     14), and writes BLAST XML, XML2 and JSON (outfmt 5, 15 and 16) without that query's hits, \
+     where an HSP passes the end of that query (TBLASTX)";
 
 /// What NCBI does with it in psiblast's rounds after the first and in a saved PSSM.
 pub(crate) const SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, from \
@@ -1007,6 +1017,10 @@ pub(crate) const DELTA_SEARCH_EFFECT: &str = "makes the next round's PSSM, or th
 /// What NCBI does with it in SAM where the found query's length or letters are not the sequence's.
 pub(crate) const SAM_EFFECT: &str = "takes that query's length (and with SQ its letters) for it \
      in SAM (outfmt 17)";
+
+/// What NCBI does with it in the archive of a `-subject` search (`FoundWriter::SubjectArchive`).
+pub(crate) const SUBJECT_ARCHIVE_EFFECT: &str =
+    "writes that query's Bioseq in its place in the BLAST archive (outfmt 11)";
 
 /// What NCBI does with it where the run loads it (`SeenRun::loads_found`) and its loads of a
 /// sequence with a taxid write texts of the taxonomy database
@@ -1038,6 +1052,8 @@ impl FoundWriters<'_> {
                     FoundWriter::Pairwise | FoundWriter::Anchored => {
                         self.finds_of(writer) == WrittenFinds::All
                     }
+                    // Not written: the `-subject` archive (`SubjectFinds::resolve`).
+                    FoundWriter::SubjectArchive => false,
                     _ => false,
                 }))
     }
@@ -1057,9 +1073,10 @@ impl FoundWriters<'_> {
             FoundWriter::Pairwise | FoundWriter::Anchored if pairwise_reads_found(self.program) => {
                 self.finds
             }
-            FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => {
-                WrittenFinds::Refused
-            }
+            FoundWriter::Pairwise
+            | FoundWriter::Anchored
+            | FoundWriter::Structured
+            | FoundWriter::SubjectArchive => WrittenFinds::Refused,
             _ => self.finds,
         }
     }
@@ -1102,6 +1119,7 @@ impl FoundWriters<'_> {
         matches!(self.finds, WrittenFinds::All | WrittenFinds::GeneratedOnly)
             && rows_read_found(self.program)
             && self.writers.iter().all(|writer| {
+                // Not `FoundWriter::SubjectArchive`, which writes no find.
                 matches!(
                     writer,
                     FoundWriter::Annots
@@ -1208,6 +1226,7 @@ impl FoundWriters<'_> {
                     (!found.length || (target_letters && !found.aligned)).then_some(SAM_EFFECT)
                 }
                 FoundWriter::Annots => None,
+                FoundWriter::SubjectArchive => Some(SUBJECT_ARCHIVE_EFFECT),
             })
             .or_else(|| self.search_reads.effect().filter(|_| !found().aligned))
     }
@@ -1677,6 +1696,34 @@ fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
     None
 }
 
+/// The sequence that `check` names in LOSAT's refusals.
+#[derive(Clone, Copy)]
+pub(crate) enum Named<'a> {
+    /// A database sequence, by its OID (`common::database::refuse_id_of_a_query`,
+    /// `generated_refusal`).
+    Database(&'a dyn Fn() -> crate::seqdb::Oid),
+    /// A `-subject` record, which a query and it share the Seq-id `id` of (the matching id of the
+    /// query that the scope finds, `query_batch::SubjectFinds::named`): every refusal is
+    /// `id_scope::subject_find_refusal` (line RG-XT item X7-6).
+    Record(&'a crate::seqid::ParsedSeqId),
+}
+
+impl Named<'_> {
+    /// LOSAT's refusal of the sequence `subject` that NCBI's scope finds as a query, a database
+    /// sequence's where NCBI does `effect` with it and it was found by a generated id.
+    fn generated_refusal(
+        self,
+        subject: &ParsedSubject,
+        program: &str,
+        effect: &str,
+    ) -> anyhow::Error {
+        match self {
+            Named::Database(oid) => generated_refusal(subject, oid(), program, effect),
+            Named::Record(id) => crate::seqid::id_scope::subject_find_refusal(id, program),
+        }
+    }
+}
+
 /// `SeenRun::skipped`: the input records that a `-query_loc` range skips in the scope of the span
 /// whose first searched query is the argument, each with its number among the run's input
 /// records.
@@ -1688,8 +1735,9 @@ pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
 }
 
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence
-/// `subject` (`oid` its OID, `ordinal` its ordinal id) of the run's searched query `query`, against
-/// the queries that NCBI's scope holds for the query's batch (`queries`):
+/// `subject` (`named`: its OID, or the `-subject` record's shared Seq-id, line RG-XT item X7-6;
+/// `ordinal` its ordinal id, a `-subject` record's index) of the run's searched query `query`,
+/// against the queries that NCBI's scope holds for the query's batch (`queries`):
 /// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query` (the
 ///   scope's one lookup, `QueryIndex::found`), unless
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
@@ -1711,11 +1759,15 @@ pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
 ///   `bp.tax.badmagic` of `x71/fix2/ev2`) or where its load posts the warning of a UTF8String
 ///   header; then [`AfterRoundReport`] where only psiblast's next PSSM differs; else nothing
 ///   (every report is NCBI's bytes).
+///
+/// A `-subject` record (`Named::Record`, line RG-XT item X7-6, asked for the records of
+/// `query_batch::SubjectFinds::finds` alone) is checked as a database sequence, and every refusal
+/// is `id_scope::subject_find_refusal`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check(
     seen: &mut FoundShown,
     subject: &ParsedSubject,
-    oid: impl Fn() -> crate::seqdb::Oid,
+    named: Named<'_>,
     (query, ordinal): (usize, u32),
     hsps: &ReportedHsps<'_>,
     queries: &crate::blastinput::query_batch::BatchQueries<'_>,
@@ -1734,12 +1786,7 @@ pub(crate) fn check(
                     false,
                     "BatchQueries::Generated requires FoundWriters in SeenRun"
                 );
-                return Err(generated_refusal(
-                    subject,
-                    oid(),
-                    program,
-                    "takes that query for it",
-                ));
+                return Err(named.generated_refusal(subject, program, "takes that query for it"));
             };
             let load_effect = (run.loads_found
                 && run.load_texts
@@ -1754,7 +1801,7 @@ pub(crate) fn check(
             // after them, reads its letters (X7-2d).
             if writers.writes_found() && seen.of(query, ordinal).is_some() {
                 if let Some(effect) = load_effect {
-                    return Err(generated_refusal(subject, oid(), program, effect));
+                    return Err(named.generated_refusal(subject, program, effect));
                 }
                 let Some(effect) = writers.search_reads.effect() else {
                     return Ok(());
@@ -1762,7 +1809,7 @@ pub(crate) fn check(
                 return if (run.found)(subject, ordinal, &(hsps.ranges)(), true).aligned {
                     Ok(())
                 } else {
-                    Err(AfterRoundReport(generated_refusal(subject, oid(), program, effect)).into())
+                    Err(AfterRoundReport(named.generated_refusal(subject, program, effect)).into())
                 };
             }
             let need_letters = writers.needs_found_letters(hsps.num_ident);
@@ -1782,11 +1829,11 @@ pub(crate) fn check(
                 .filter(|&effect| Some(effect) != search_effect)
                 .or(load_effect);
             return match (report_effect, effect) {
-                (Some(effect), _) => Err(generated_refusal(subject, oid(), program, effect)),
+                (Some(effect), _) => Err(named.generated_refusal(subject, program, effect)),
                 // psiblast's / deltablast's next PSSM, or the one it saves, made after the
                 // round's report.
                 (None, Some(effect)) => {
-                    Err(AfterRoundReport(generated_refusal(subject, oid(), program, effect)).into())
+                    Err(AfterRoundReport(named.generated_refusal(subject, program, effect)).into())
                 }
                 (None, None) => Ok(()),
             };
@@ -1805,13 +1852,20 @@ pub(crate) fn check(
         if finds.display_found(keys).is_some()
             && run.writers.is_some_and(FoundWriters::describes_found)
         {
-            let _ = seen.note_described(
+            let noted = seen.note_described(
                 (query, ordinal),
                 (subject, keys),
                 (scopes.span_of(query), run.known.clone()),
                 (run.record, run.skipped),
                 run.protein,
             );
+            // A `-subject` record has no description table that refuses what the line does not
+            // note (several queries, a weak or name-only find that NCBI's exact rule does not
+            // surely take, a query whose tabular ids LOSAT refuses): the check refuses it, as
+            // the read did before line RG-XT item X7-6 (fix round F2, review R-a2 B1).
+            if let (Err(_), Named::Record(id)) = (noted, named) {
+                return Err(crate::seqid::id_scope::subject_find_refusal(id, program));
+            }
         }
         return Ok(());
     };
@@ -1832,7 +1886,15 @@ pub(crate) fn check(
     {
         return Ok(());
     }
-    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, Some(found), program)
+    match named {
+        Named::Database(oid) => crate::algorithm::common::database::refuse_id_of_a_query(
+            subject,
+            oid,
+            Some(found),
+            program,
+        ),
+        Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513

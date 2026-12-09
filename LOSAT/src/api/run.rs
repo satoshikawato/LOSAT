@@ -21,8 +21,8 @@ use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, HspIndex, OutFile, OutputSink, PostsFirst, ReportOutputs,
-    ReportedSubject,
+    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
+    ReportOutputs, ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -462,6 +462,10 @@ impl FormatObserver for RangeRecorder {
         self.parts.database_subjects(subjects);
     }
 
+    fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        self.parts.found_subjects(subjects);
+    }
+
     fn round_begin(&mut self, query: usize, round: u32) {
         self.parts.round_begin(query, round);
         // A round's report starts its subjects' headings again.
@@ -799,6 +803,9 @@ fn run_local_entry(
     // How the reading of the query records ended, which the search meets in its batch
     // (`Inputs::query_end`).
     let end = inputs.end();
+    // The ids of the records' reading, which the search resolves its `-subject` finds in as the
+    // command line does (`InputRecords::id_scope`); a database search reads no subject record.
+    super::input::set_id_scope(&mut command, inputs.id_scope);
     if inputs.database {
         let settings = start.settings();
         return match command {
@@ -937,7 +944,9 @@ fn psiblast_args(
 /// reports would show the local ids of a search without the option.
 pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Error> {
     let records = || inputs.query.iter().chain(inputs.subject);
-    if search.parse_deflines()
+    // One parse of the command line (`Search::parse_deflines` parses it at each call).
+    let parse_deflines = search.parse_deflines();
+    if parse_deflines
         && records().next().is_some()
         && records().all(|record| record.believed().is_none())
     {
@@ -945,7 +954,87 @@ pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Er
             "-parse_deflines needs the records of read_inputs, which reads the ids".into(),
         ));
     }
+    // Records that left the ids of their reading (`Inputs::new` from the fields of
+    // `InputRecords`, or from the records of two readings, one of the queries and one of the
+    // subjects): a query that the subjects find as a record with other contents cannot be
+    // resolved without the ids of one reading, and is refused as `read_inputs` refuses it.
+    if parse_deflines && !inputs.database && inputs.id_scope.is_none() && !inputs.subject.is_empty()
+    {
+        if let Some(refusal) = subject_find_refusal(search, inputs) {
+            return Err(refusal);
+        }
+    }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+/// `read_inputs`' refusal (`id_scope::subject_find_refusal`, the search's program's words) of the
+/// first query of `inputs`, searched without the ids of a reading (`check_inputs`), that the
+/// subjects of `inputs` find as a record with other contents (`subject_find`); none where the ids
+/// of the subjects find no query (`pssm_search::scope_of_subjects`): the ordinary call ends there.
+#[inline(never)]
+fn subject_find_refusal(search: &Search, inputs: Inputs<'_>) -> Option<Error> {
+    use crate::seqid::id_scope::Collision;
+    let scope = crate::algorithm::pssm_search::scope_of_subjects(true, inputs.subject)?;
+    let found = inputs
+        .query
+        .iter()
+        .filter_map(FastaRecord::believed)
+        .any(|believed| !matches!(scope.collision(&believed.ids, "query"), Collision::None));
+    if !found {
+        return None;
+    }
+    let id = subject_find(search.program(), inputs)?;
+    let refusal = crate::seqid::id_scope::subject_find_refusal(id, search.program().reader_name());
+    Some(Error::Input(refusal.to_string().into_bytes()))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+/// The Seq-id that LOSAT's refusal names (`subject_find_refusal`) of the first query of `inputs`
+/// that the subjects of `inputs` find as a record with other contents, as `read_inputs` finds it
+/// in one reading of them (`refuse_subject_finds`): the scope of the subjects' ids, then the
+/// queries', each record with its mark (`RecordMark`: the defline that `read_inputs` keeps, the
+/// record's whole letters in upper case; none for ids not written on the defline), so a query of a
+/// subject's defline and letters is one record with it (`Collision::Shared`), and so is a later
+/// query of that query's ids. Rare: a call comes here only where the subjects find a query.
+#[cold]
+#[inline(never)]
+fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::seqid::ParsedSeqId> {
+    use crate::seqid::id_scope::{Collision, IdScope, RecordMark};
+    let scope = IdScope::new();
+    for (role, records, name) in [
+        (Role::Subject, inputs.subject, "subject"),
+        (Role::Query, inputs.query, "query"),
+    ] {
+        for record in records {
+            let Some(believed) = record.believed() else {
+                continue;
+            };
+            let defline = record
+                .source
+                .as_deref()
+                .map_or(&[][..], |source| &source.defline);
+            // The reading's mark: the record's whole letters (`archive_letters`, also of a cut
+            // record), which the mark takes in upper case.
+            let mark = (believed.written_ids && !defline.is_empty()).then(|| {
+                RecordMark::new(
+                    defline,
+                    is_protein(program, role),
+                    record.archive_letters(),
+                    std::iter::empty(),
+                )
+            });
+            scope.add_record(&believed.ids, mark, name);
+        }
+    }
+    inputs.query.iter().find_map(|record| {
+        let believed = record.believed()?;
+        match scope.collision(&believed.ids, "query") {
+            Collision::Differs { id } => believed.ids.get(id),
+            Collision::None | Collision::Shared(_) => None,
+        }
+    })
 }
 
 /// The searches of a call: `formats` grouped by hit list size and cut (`search_groups`), and the
@@ -1265,7 +1354,9 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 
 /// The HSP records of the final hit list of a search of `inputs`. `qlen` is the record's length
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
-/// sequence's (`database_subjects`, which the hit list's subject numbers index).
+/// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
+/// scope finds the subject as a query (`found_subjects`), that query's, with its id, as the
+/// tables write them.
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
@@ -1275,7 +1366,7 @@ pub(super) fn records(
     hits: &[PairwiseHit],
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
-    database_subjects: Option<&[ReportedSubject]>,
+    (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
     query_base: usize,
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
@@ -1315,6 +1406,12 @@ pub(super) fn records(
                     }),
                     length(inputs.subject, s_idx),
                 ),
+            };
+            let (subject_id, subject_length) = match found_subjects
+                .and_then(|found| FoundSubject::of(found, hit.q_idx, hit.s_idx))
+            {
+                Some(found) => (found.id.clone(), found.length),
+                None => (subject_id, subject_length),
             };
             // The counts of the table (`-outfmt 6`): a Smith-Waterman alignment's end gaps in the
             // query's row are left out; `mismatch` stays.

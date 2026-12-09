@@ -1773,7 +1773,7 @@ impl ReportedSubjects {
                     crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,
-                        || oid,
+                        crate::report::query_bioseq::Named::Database(&|| oid),
                         (first + batch.query_ordinal + qidx, self.ordinals[list.oid]),
                         // A nucleotide query is never compared with the protein sequence.
                         &crate::report::query_bioseq::ReportedHsps {
@@ -1808,6 +1808,11 @@ impl ReportedSubjects {
             }
         }
         Ok(())
+    }
+
+    /// Whether NCBI's scope finds a query for some reported sequence (`seen_of`).
+    pub(crate) fn finds_queries(&self) -> bool {
+        !self.seen.is_empty()
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of

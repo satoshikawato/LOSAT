@@ -57,6 +57,9 @@ pub struct BlastxArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2050-2052
     // `-parse_deflines` is a flag of the programs (blast_args.cpp:1961).
     pub parse_deflines: bool,
+    /// The ids of the search's records under `-parse_deflines` with `-subject`: the command line's
+    /// readers' (`run`) or the library's reading (`api::set_id_scope`).
+    pub id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:234-238
     pub searchsp: Option<i64>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3441-3443
@@ -220,6 +223,7 @@ impl BlastxArgs {
             show_gis: args.flag("show_gis"),
             html: args.flag("html"),
             parse_deflines: args.flag("parse_deflines"),
+            id_scope: None,
             searchsp: args.given_option("searchsp")?,
             out: args.given_option("out")?,
             export_search_strategy: args.given_option("export_search_strategy")?,
@@ -1066,11 +1070,17 @@ impl BlastxArgs {
     /// Runs the search with the settings of the program's application start
     /// (`ApplicationStart::settings`).
     pub(crate) fn run(
-        self,
+        mut self,
         settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     ) -> Result<()> {
         // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
-        // run.
+        // run. `IdScope` is only needed for `-subject` searches (query-vs-subject sharing and
+        // `-subject` query-repeat checks); skipping it on `-db` avoids unused per-query hashing and
+        // map growth. A query that the scope finds a subject record by is resolved where the loop
+        // takes its batch (`native::SubjectRecords::resolve`, line RG-XT item X7-6), not refused at
+        // its read.
+        self.id_scope = (self.parse_deflines && self.db.is_none())
+            .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
         super::native::run(&self, settings)
     }
 

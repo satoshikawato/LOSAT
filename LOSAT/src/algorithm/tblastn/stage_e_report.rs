@@ -38,6 +38,10 @@ pub(super) enum ShownSubjects<'a> {
     Fasta {
         path: &'a Path,
         parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        /// The query Bioseqs that NCBI's scope finds for the reported records
+        /// (`SubjectFound::check`, line RG-XT item X7-6), by the run's searched query and the
+        /// record's subject index; the default asks nothing.
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
     /// `-db`: the `-db` value (outfmt 7's `# Database:` line), the database's `Database:`
     /// lines (outfmt 0) and the reported sequences by rank (their tabular ids).
@@ -279,6 +283,20 @@ pub(super) fn found_writers(
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
     }
+}
+
+/// `found_writers` of a `-subject` run: its archive (outfmt 11) writes every subject record's
+/// Bioseq (`FoundWriter::SubjectArchive`, line RG-XT item X7-6).
+pub(super) fn subject_found_writers(
+    formats: &[(i32, Option<crate::report::tabular::TabularSpec>)],
+) -> crate::report::query_bioseq::FoundWriters<'_> {
+    let mut writers = found_writers(formats);
+    for (writer, (number, _)) in writers.writers.iter_mut().zip(formats) {
+        if *number == 11 {
+            *writer = crate::report::query_bioseq::FoundWriter::SubjectArchive;
+        }
+    }
+    writers
 }
 
 /// Whether a checked `-outfmt` value is a format of the structured XML family that takes the
@@ -635,6 +653,22 @@ pub(super) fn render(
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
+        // A database sequence that the scope finds as a query of the report has that query's id
+        // and length in the tables (`common::tabular::TabularSubjects`), and so in the caller's
+        // records (`FormatObserver::found_subjects`).
+        if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
+            (shown, outputs.observer.as_deref_mut())
+        {
+            if seen.any() {
+                let subjects =
+                    crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
+                        seen.of(q, *reported.ordinals.get(rank)?)
+                    });
+                if !subjects.is_empty() {
+                    observer.found_subjects(subjects);
+                }
+            }
+        }
     }
     // Before any format of the call is written, the refusals of what the description lines show
     // (outfmt 0 to 4, `common::database::refuse_described_lines`, line RG-KB item 12 review 1),

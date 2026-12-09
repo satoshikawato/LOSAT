@@ -246,6 +246,7 @@ fn the_xml_checks_agree_with_the_writers_functions() {
             records: std::slice::from_ref(record),
             length: &|_| 0,
             protein: true,
+            found: Default::default(),
         }
         .names(0, "BLASTP")
         .is_ok()

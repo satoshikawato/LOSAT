@@ -110,6 +110,7 @@ fn report_with(
             accessions: &[],
             parsed: &[],
             length: &length,
+            seen: Default::default(),
         },
         unsearched: &[false, true],
         hits_found: None,

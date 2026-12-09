@@ -117,3 +117,115 @@ fn inputs_default_names_are_query_and_subject() {
     let named = inputs.named("q.faa", "s.faa");
     assert_eq!((named.query_name, named.subject_name), ("q.faa", "s.faa"));
 }
+
+// Line RG-XT item X7-6: a query whose Seq-id a subject record holds with other letters. The
+// reading keeps the ids that found it (`InputRecords::id_scope`, which `read_search_inputs` no
+// longer refuses); `read_inputs`, whose records leave those ids, refuses it, and so does a search
+// of the records without them where their subjects find it (`api::run::check_inputs`), not where
+// they do not.
+#[test]
+fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let subject: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
+    let query: &[u8] =
+        b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ\n\
+          >lcl|k2 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
+    let records = read_input_records(&search, query, subject).unwrap();
+    assert!(records
+        .id_scope
+        .as_deref()
+        .is_some_and(crate::seqid::id_scope::IdScope::differs));
+    assert_eq!(records.query_end, QueryEnd::Input);
+    let refusal = "a query and a subject record have the Seq-id lcl|k1 under -parse_deflines \
+                   (NCBI BLAST+ shows them as one sequence); this is not supported by LOSAT's \
+                   BLASTP";
+    let error = read_inputs(&search, query, subject).unwrap_err();
+    assert!(matches!(error, Error::Input(_)), "{error:?}");
+    assert_eq!(error.to_string(), refusal);
+    // The net: the records without the ids of their reading.
+    let check = |inputs: Inputs<'_>| crate::api::run::check_inputs(&search, inputs);
+    let lost = check(Inputs::new(&records.query, &records.subject)).unwrap_err();
+    assert!(matches!(lost, Error::Input(_)), "{lost:?}");
+    assert_eq!(lost.to_string(), refusal);
+    assert!(check(records.inputs()).is_ok());
+    let (_, others) = read_inputs(&search, b"", b">lcl|k3 s\nMKTAYIAKQR\n").unwrap();
+    assert!(check(Inputs::new(&records.query, &others)).is_ok());
+    // A query of the subject's defline and letters is one record with it: no find.
+    let same = subject;
+    let records = read_input_records(&search, same, subject).unwrap();
+    assert!(!records
+        .id_scope
+        .as_deref()
+        .is_some_and(crate::seqid::id_scope::IdScope::differs));
+    assert!(read_inputs(&search, same, subject).is_ok());
+}
+
+// Fix round F2 of #1991 (review R-c2, F2): the queries and the subjects of two readings, one of
+// each, carry no ids of one reading. A search of them refuses what `read_inputs` refuses in one
+// reading of both, in its words, and runs what it runs: a query found with other letters (own id;
+// weakly, a `pir` accession for a query's name), and of two queries with one id the order
+// decides (the first one's record is theirs: the subject's own record first is one record with
+// it, a record of other letters first is refused); not the subject's own record, nor records of
+// generated ids.
+#[test]
+fn two_readings_refuse_what_one_reading_refuses() {
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let subject: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
+    let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
+    let (same_first, other_first) = ([subject, other].concat(), [other, subject].concat());
+    let weak: [&[u8]; 2] = [
+        b">pir||KCWEAK q\nMKTAYIAKQRQISFVKSHFSRQ\n",
+        b">pir|KCWEAK| s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
+    ];
+    let generated: [&[u8]; 2] = [
+        b">\nMKTAYIAKQRQISFVKSHFSRQ\n",
+        b">\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
+    ];
+    let cases: [(&[u8], &[u8], bool); 6] = [
+        (other, subject, true),
+        (subject, subject, false),
+        (&same_first, subject, false),
+        (&other_first, subject, true),
+        (weak[0], weak[1], true),
+        (generated[0], generated[1], false),
+    ];
+    for (query, subject, refused) in cases {
+        let context = String::from_utf8_lossy(query);
+        let one = read_inputs(&search, query, subject).map(|_| ());
+        let (queries, _) = read_inputs(&search, query, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        let two = crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects));
+        assert_eq!(one.is_err(), refused, "{context}: {one:?}");
+        assert_eq!(
+            two.map_err(|error| error.to_string()),
+            one.map_err(|error| error.to_string()),
+            "{context}"
+        );
+    }
+}
+
+// Fix round F3 of #1991 (review RR-c3, N6): the mark of a record that left its reading is of its
+// whole letters (`FastaRecord::archive_letters`), as the reading's: a query cut from the subject's
+// own record (`FastaRecord::cut`) runs, and one cut to the letters of a subject of its defline
+// that is another record is refused, each as one reading of the whole records does.
+#[test]
+fn a_cut_record_is_marked_with_its_whole_letters() {
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let whole: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
+    let short: &[u8] = b">lcl|k1 s\nMKTAYIAKQR\n";
+    let (queries, _) = read_inputs(&search, whole, b"").unwrap();
+    let cut = [queries[0].cut(0, 10)];
+    assert_eq!(cut[0].seq(), b"MKTAYIAKQR");
+    for (subject, refused) in [(whole, false), (short, true)] {
+        let context = String::from_utf8_lossy(subject);
+        let one = read_inputs(&search, whole, subject).map(|_| ());
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        let two = crate::api::run::check_inputs(&search, Inputs::new(&cut, &subjects));
+        assert_eq!(one.is_err(), refused, "{context}: {one:?}");
+        assert_eq!(
+            two.map_err(|error| error.to_string()),
+            one.map_err(|error| error.to_string()),
+            "{context}"
+        );
+    }
+}

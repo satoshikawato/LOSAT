@@ -690,6 +690,40 @@ pub(crate) fn set_found_identities<S: TbxScore>(
     }
 }
 
+/// The rows `rows` of the HSPs `hits` (the same HSPs in the same order, `pairwise_hits`) of a
+/// sequence whose Bioseq the scope finds as a query (`found`), as the tables' columns read them
+/// (`set_found_identities`): the subject row reads that query's letters (`found_rows_into`), with
+/// its counts and the query's length.
+pub(crate) fn set_found_rows<S: TbxScore>(
+    rows: &mut [PairwiseHit],
+    hits: &[TblastxHsp],
+    queries: &[FastaRecord],
+    found: FoundIds<'_>,
+    (query_code, db_code): (&GeneticCode, &GeneticCode),
+    sc: S,
+) {
+    let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
+    for (row, hsp) in rows.iter_mut().zip(hits) {
+        let Some(found) = found.of_hsp(hsp) else {
+            continue;
+        };
+        found_rows_into(
+            hsp,
+            queries[hsp.hit.q_idx as usize].seq(),
+            found.letters(),
+            query_code,
+            db_code,
+            &mut query_row,
+            &mut subject_row,
+        );
+        let (identities, positives) = row_counts(sc, &query_row, &subject_row);
+        set_counts(&mut row.hit, identities, positives);
+        row.positives = Some(positives);
+        row.subject_length = Some(found.length());
+        row.subject_seq = Some(row_string(std::mem::take(&mut subject_row)));
+    }
+}
+
 /// The display counts of an HSP of `length` residues: its identities, positives, mismatches and
 /// percent identity.
 fn set_counts(hit: &mut crate::common::Hit, identities: usize, positives: usize) {
@@ -1524,19 +1558,26 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
 }
 
 /// The query Bioseqs that NCBI's scope finds for a `-db` search's reported sequences (`seen`,
-/// by the reported sequence's ordinal id `ordinals[s_idx]`), where some is found: the rows of
-/// such a pair read that query's letters (`set_found_identities`) and the default tables show
-/// its `saccver` (line RG item X7-2b, `common::tabular::TabularSubjects::values_for`).
+/// by the reported sequence's ordinal id `ordinals[s_idx]`) or a `-subject` search's records (by
+/// the subject index `s_idx`, line RG-XT item X7-6), where some is found: the rows of such a pair
+/// read that query's letters (`set_found_identities`) and the default tables show its `saccver`
+/// (line RG item X7-2b, `common::tabular::TabularSubjects::values_for`).
 #[derive(Clone, Copy, Default)]
-pub(crate) struct FoundIds<'a>(Option<(&'a [u32], crate::report::query_bioseq::FoundFrom<'a>)>);
+pub(crate) struct FoundIds<'a>(
+    Option<(
+        Option<&'a [u32]>,
+        crate::report::query_bioseq::FoundFrom<'a>,
+    )>,
+);
 
 impl<'a> FoundIds<'a> {
-    /// The finds `seen` of the reported sequences of ordinal ids `ordinals` (a `-db` search's),
-    /// none where `seen` holds none.
+    /// The finds `seen` of the reported sequences of ordinal ids `ordinals` (a `-db` search's;
+    /// `None`: a `-subject` search's records, by subject index), none where `seen` holds none.
     pub(crate) fn of(
-        database: Option<(&'a [u32], crate::report::query_bioseq::FoundFrom<'a>)>,
+        ordinals: Option<&'a [u32]>,
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     ) -> Self {
-        Self(database.filter(|(_, seen)| seen.any()))
+        Self(seen.any().then_some((ordinals, seen)))
     }
 
     /// Whether some reported sequence is found.
@@ -1552,7 +1593,11 @@ impl<'a> FoundIds<'a> {
     /// The query Bioseq found for the call's query `q_idx` and the subject of rank `s_idx`.
     pub(crate) fn of_pair(&self, q_idx: usize, s_idx: usize) -> Option<&'a FoundBioseq> {
         let (ordinals, seen) = self.0?;
-        seen.of(q_idx, *ordinals.get(s_idx)?)
+        let ordinal = match ordinals {
+            Some(ordinals) => *ordinals.get(s_idx)?,
+            None => u32::try_from(s_idx).ok()?,
+        };
+        seen.of(q_idx, ordinal)
     }
 
     /// The `saccver` of the query Bioseq found for the pair of `hsp`.
@@ -1674,11 +1719,29 @@ impl TblastxOutputFormat {
         }
     }
 
+    /// Whether the report translates the found query's Bioseq for the subject row of an HSP
+    /// (`report::query_bioseq::tblastx_rows_throw`): a table that reads the rows (`reads_rows`)
+    /// and BLAST XML, XML2 and JSON (outfmt 5, 13 to 16, `is_structured_xml`), whose HSPs write
+    /// both rows. Where the translation throws, NCBI's tables end the run and its XML and JSON
+    /// writers fail the query's report (outfmt 13 and 14 end the run).
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-764
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
+    pub(crate) fn translates_found_rows(self) -> bool {
+        self.reads_rows() || self.is_structured_xml()
+    }
+
     /// What the report shows of a reported sequence that NCBI's scope finds as a query
-    /// (`report::query_bioseq::FoundWriter`, line RG item X7).
-    pub(crate) fn found_writer(self) -> crate::report::query_bioseq::FoundWriter<'static> {
+    /// (`report::query_bioseq::FoundWriter`, line RG item X7), of a `-subject` record where
+    /// `subject_records` (line RG-XT item X7-6): the archive of a `-subject` search writes every
+    /// record's Bioseq (`FoundWriter::SubjectArchive`).
+    pub(crate) fn found_writer(
+        self,
+        subject_records: bool,
+    ) -> crate::report::query_bioseq::FoundWriter<'static> {
         use crate::report::query_bioseq::FoundWriter;
         match self {
+            Self::Archive if subject_records => FoundWriter::SubjectArchive,
             Self::Pairwise(crate::report::pairwise::PairwiseView::Pairwise) => {
                 FoundWriter::Pairwise
             }

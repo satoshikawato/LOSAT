@@ -17,10 +17,12 @@
 //! without letters and a query without a valid context among them; the formats that show them
 //! (outfmt 0, 5, SAM `SQ SR`) and `-query_loc` keep them, and so does SAM's `SQ` against a
 //! database with parsed Seq-ids without `-parse_deflines`, whose sequences can carry a query's
-//! generated id (line RG item X7-1, `x_query_drop::Rule::found_queries`); a batch split into
-//! query chunks (`CHUNK_SIZE`), which cuts its chunks from the records' letters after the
-//! encoding, drops them after its chunks. The records are packed whatever the size of the file
-//! and from standard input. That those bytes equal NCBI's is the business of the fixture suites.
+//! generated id (line RG item X7-1, `x_query_drop::Rule::found_queries`), where `-subject` records
+//! read under `-parse_deflines` keep the letters of the queries found alone (line RG-XT item X7-6);
+//! a batch split into query chunks (`CHUNK_SIZE`), which cuts its chunks from the records' letters
+//! after the encoding, drops them after its chunks. The records are packed whatever the size of
+//! the file and from standard input. That those bytes equal NCBI's is the business of the fixture
+//! suites.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -308,6 +310,59 @@ fn the_reports_with_query_letters_keep_them() {
         );
         assert_eq!(report, default, "{what} {SWITCH_OFF:?}");
         assert_eq!(off_messages, messages, "{what} {SWITCH_OFF:?}");
+    }
+}
+
+// `-subject` records read under `-parse_deflines`, which NCBI's scope finds as a query of their id
+// (line RG-XT item X7-6): SAM's `SQ` writes such a record's SEQ from the found query's letters,
+// and the store acts there too (review RR of #1991, N2). A run without a find drops the letters
+// of every record; a run with one keeps the found query's letters alone, in SAM's `SQ` only (the
+// tabular report reads none), and a later batch reads the first batch's found query from the
+// records that the loop keeps (BATCH_SIZE=1; before, the store's run refused it, X7-6d). The
+// queries are `tests/db_search/x76/qnn_batch_first.fna` (`lcl|kco1`, 960 letters, found for the
+// record `lcl|kco1` of `kcn.fa`, then `lcl|qa`, 360 letters) and the same records under ids that
+// no record has. The reports and the messages are those of `LOSAT_X_BNQPACK=0`, whose bytes the
+// rows `db.x76.blastn.batch_first.*` hold as NCBI's.
+#[test]
+fn a_subject_find_keeps_the_found_query_letters_alone() {
+    let dir = TestDir::new("subject-find");
+    let x76 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/x76");
+    let found = x76.join("qnn_batch_first.fna");
+    let unfound = dir.0.join("unfound.fna");
+    let text = std::fs::read_to_string(&found).expect("read the queries");
+    let renamed = text
+        .replace(">lcl|kco1 ", ">lcl|nofind1 ")
+        .replace(">lcl|qa ", ">lcl|nofind2 ");
+    assert_ne!(renamed, text, "the queries' ids");
+    std::fs::write(&unfound, renamed).expect("write the queries");
+    let subject = x76.join("kcn.fa");
+    let subjects = ("-subject", subject.as_path());
+    let cases: [(&Path, &str, [u64; 2]); 4] = [
+        (&unfound, "17 SQ", [2, 1_320]),
+        (&unfound, "6", [2, 1_320]),
+        (&found, "17 SQ", [1, 360]),
+        (&found, "6", [2, 1_320]),
+    ];
+    for (query, format, [records, letters]) in cases {
+        for (batches, split) in [(1, None), (2, Some(("BATCH_SIZE", "1")))] {
+            let words = ["-evalue", "1e-10", "-parse_deflines", "-outfmt", format];
+            let what = format!("{} -outfmt {format:?} {split:?}", query.display());
+            let run = |extra: &[(&'static str, &'static str)]| {
+                let variables: Vec<(&str, &str)> = split.iter().chain(extra).copied().collect();
+                search("megablast", query, subjects, &words, 1, &variables)
+            };
+            let (default, messages, counts) = run(&[TIMING]);
+            assert!(!default.is_empty(), "{what}: no report");
+            assert_eq!(
+                counts,
+                Some([batches, records, letters]),
+                "{what}: batches, records, letters dropped"
+            );
+            let (report, off_messages, counts) = run(&[TIMING, SWITCH_OFF]);
+            assert_eq!(report, default, "{what} {SWITCH_OFF:?}");
+            assert_eq!(off_messages, messages, "{what} {SWITCH_OFF:?}");
+            assert_eq!(counts, None, "{what} {SWITCH_OFF:?}");
+        }
     }
 }
 

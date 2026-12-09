@@ -16,7 +16,8 @@ use std::sync::Arc;
 use super::error::Error;
 use super::input::{Inputs, QueryEnd};
 use super::local_blast::{
-    FormatObserver, FormatOutput, HspIndex, OutputSink, ReportOutputs, ReportedSubject,
+    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, ReportOutputs,
+    ReportedSubject,
 };
 use super::parts::Parts;
 use super::run::{
@@ -165,6 +166,10 @@ impl FormatObserver for BatchObserver {
 
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
         self.parts.database_subjects(subjects);
+    }
+
+    fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        self.parts.found_subjects(subjects);
     }
 
     fn round_begin(&mut self, query: usize, round: u32) {

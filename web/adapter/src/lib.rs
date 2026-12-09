@@ -511,7 +511,7 @@ pub unsafe extern "C" fn losat_web2_run(
             subject_handle,
             &argv,
             run::data_loaders(&argv).ok(),
-            |queries, end, subjects| run::run(&argv, queries, end, subjects),
+            |queries, end, subjects, ids| run::run_with_ids(&argv, queries, end, subjects, ids),
         )??;
         Ok(0)
     })

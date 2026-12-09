@@ -2384,6 +2384,18 @@ impl BlastpReport {
         formats: &[BlastpReport],
         round: Option<&crate::algorithm::psiblast::rounds::PsiRoundIo>,
     ) -> crate::report::query_bioseq::FoundWriters<'static> {
+        Self::found_writers_of(args, formats, round, args.subject_finds.is_some())
+    }
+
+    /// `found_writers`, where `subject_set` says whether the run's `-subject` records have finds
+    /// (`ResolvedBlastpArgs::subject_finds`, or their resolution): its archive is then the
+    /// `-subject` archive (`FoundWriter::SubjectArchive`, line RG-XT item X7-6).
+    fn found_writers_of(
+        args: &ResolvedBlastpArgs,
+        formats: &[BlastpReport],
+        round: Option<&crate::algorithm::psiblast::rounds::PsiRoundIo>,
+        subject_set: bool,
+    ) -> crate::report::query_bioseq::FoundWriters<'static> {
         use crate::report::query_bioseq::FoundWriter;
         crate::report::query_bioseq::FoundWriters {
             program: crate::blastinput::app::Program::Blastp,
@@ -2399,6 +2411,7 @@ impl BlastpReport {
                     ) => FoundWriter::Table(None),
                     BlastpReport::CustomTabular(spec) => FoundWriter::Table(Some(spec)),
                     BlastpReport::Archive if args.phi.is_some() => FoundWriter::Pairwise,
+                    BlastpReport::Archive if subject_set => FoundWriter::SubjectArchive,
                     BlastpReport::Seqalign(_) | BlastpReport::Archive => FoundWriter::Annots,
                     BlastpReport::Text(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => {
                         FoundWriter::Structured
@@ -2786,7 +2799,8 @@ fn blastp_seq_aligns(hit_lists: &[Option<BlastpHitList>], gapped: bool) -> usize
 /// hit lists; the others are written by `tabular::write_blastp_tabular`. A row where NCBI has no
 /// result (`TabularRows::default_stop`) ends the run with `application`'s refusal, which names
 /// its subject as `stopped` says (`report::tabular::row_stop_end`). A subject for which the scope
-/// of the rows' query finds a query Bioseq (`listed_titles`, `ListedTitles::found_at`) shows that
+/// of the rows' query finds a query Bioseq (`listed_titles`, `ListedTitles::found_at`; a
+/// `-subject` record's, `subject_seen` by its subject index, line RG-XT item X7-6) shows that
 /// query's `saccver`, as every table does (`tabular::TabularSubjects::values_for`).
 fn write_blastp_tabular_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
@@ -2796,7 +2810,10 @@ fn write_blastp_tabular_hit_lists(
     query_titles: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     subject_accessions: &[Option<[Arc<[u8]>; 2]>],
-    listed_titles: Option<&database::ListedTitles<'_>>,
+    (listed_titles, subject_seen): (
+        Option<&database::ListedTitles<'_>>,
+        crate::report::query_bioseq::FoundFrom<'_>,
+    ),
     loads: &crate::report::db_subject::HitLoads,
     query_batch_skipped: &[bool],
     hits_found: Option<&[usize]>,
@@ -2816,7 +2833,11 @@ fn write_blastp_tabular_hit_lists(
     // none in an ordinary run, which specializes with `HAS_FOUND = false` so the hot loop pays
     // no found-subject checks or extra live registers.
     let finding = listed_titles.filter(|titles| titles.seen().any());
-    if finding.is_some() {
+    if finding.is_some() || subject_seen.any() {
+        let found_at = |query: usize, rank: usize| match finding {
+            Some(titles) => titles.found_at(query, rank).map(|(found, _)| found),
+            None => subject_seen.of(query, u32::try_from(rank).ok()?),
+        };
         write_blastp_tabular_hit_lists_with::<true>(
             hit_lists,
             outfmt,
@@ -2825,7 +2846,7 @@ fn write_blastp_tabular_hit_lists(
             query_titles,
             subject_ids,
             subject_accessions,
-            finding,
+            Some(&found_at),
             loads,
             query_batch_skipped,
             hits_found,
@@ -2863,7 +2884,8 @@ fn write_blastp_tabular_hit_lists(
     }
 }
 
-fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
+#[allow(clippy::type_complexity)]
+fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
     hit_lists: &[Option<BlastpHitList>],
     outfmt: OutputFormat,
     writer: &mut impl crate::report::ostream::ReportWrite,
@@ -2871,7 +2893,7 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
     query_titles: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     subject_accessions: &[Option<[Arc<[u8]>; 2]>],
-    finding: Option<&database::ListedTitles<'_>>,
+    finding: Option<&dyn Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>>,
     loads: &crate::report::db_subject::HitLoads,
     query_batch_skipped: &[bool],
     hits_found: Option<&[usize]>,
@@ -2925,14 +2947,12 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
             // The query Bioseq that the scope of the rows' query finds for the subject, looked
             // up once for its rows (`SubjectIdFields::shown`).
             let found_acc = if HAS_FOUND {
-                finding.and_then(|titles| {
+                finding.and_then(|found_at| {
                     hsp_list
                         .hsps
                         .first()
-                        .and_then(|first| {
-                            titles.found_at(first.q_idx as usize, first.s_idx as usize)
-                        })
-                        .map(|(found, _)| &found.tabular_ids()[2][..])
+                        .and_then(|first| found_at(first.q_idx as usize, first.s_idx as usize))
+                        .map(|found| &found.tabular_ids()[2][..])
                 })
             } else {
                 None
@@ -3003,11 +3023,7 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
                         |kept| {
                             SubjectIdFields::shown(
                                 if HAS_FOUND {
-                                    finding.and_then(|titles| {
-                                        titles
-                                            .found_at(hsp.q_idx as usize, kept)
-                                            .map(|(found, _)| found)
-                                    })
+                                    finding.and_then(|found_at| found_at(hsp.q_idx as usize, kept))
                                 } else {
                                     None
                                 },
@@ -4966,7 +4982,9 @@ pub fn run(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
     // An `-import_search_strategy` was imported by the caller (`import::apply`), before the run.
-    args.id_scope = args.parse_deflines.then(Default::default);
+    args.id_scope = args
+        .parse_deflines
+        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     use crate::blastinput::app;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:128-133
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
@@ -5997,11 +6015,8 @@ fn run_local_formats(
     // psiblast `-in_pssm` (the library API's `Inputs::pssm`): the query is the PSSM's, whose ids
     // join the scope of the subject records read (`PsiSearch::scope_of_subjects`).
     if let Some(psi) = args.psi_search.clone() {
-        let id_scope = crate::algorithm::pssm_search::scope_of_subjects(
-            args.parse_deflines,
-            subject_records,
-            args.app.name(),
-        )?;
+        let id_scope =
+            crate::algorithm::pssm_search::scope_of_subjects(args.parse_deflines, subject_records);
         return search_pssm_query(
             args,
             &psi,
@@ -7358,6 +7373,37 @@ fn refuse_rounds_join(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+/// The `-subject` records `subjects` of a run under `-parse_deflines` that NCBI's scope finds as a
+/// query of the run's input records `input` with other contents
+/// (`query_batch::SubjectFinds::resolve`, for the run's reports): `None` where no read met such a
+/// record (`IdScope::differs`, an ordinary run) or no batch is searched. The `-subject` scope is
+/// the run's (`QueryScopeSpan::Run`), and the run reads its queries before it searches: a refused
+/// find stops the run at the batch of its found query (`QueryBatches::resolve_run_finds`).
+#[cold]
+#[inline(never)]
+fn resolve_subject_finds(
+    args: &ResolvedBlastpArgs,
+    subjects: &[FastaRecord],
+    input: &[FastaRecord],
+    outputs: &ReportOutputs<'_>,
+    batches: &mut crate::blastinput::query_batch::QueryBatches,
+) -> Option<Arc<crate::blastinput::query_batch::SubjectFinds>> {
+    let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
+    // The reports' requests fail the run in its call where they fail; no find is resolved then.
+    let (formats, _) = call_setup::requested_reports(args, outputs).ok()?;
+    let writers = BlastpReport::found_writers_of(args, &formats, None, true);
+    let parsed = crate::report::db_subject::parsed_records(
+        subjects
+            .iter()
+            .map(|record| (record.believed(), record.title.as_slice())),
+        args.show_gis,
+    );
+    batches
+        .resolve_run_finds(scope, &parsed, input, &writers, args.app.name())
+        .map(Arc::new)
+}
+
 /// Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`); with `-in_pssm`, of
 /// the PSSM's query when the reports show its ids (`PsiSearch::query_record`); the query
 /// scopes that `search` reads its batches with (`QueryScopes::of_search`).
@@ -7384,6 +7430,7 @@ fn blastp_query_scopes(
     .map(|scopes| {
         scopes
             .with_batch_scope(args.batch_scope.clone())
+            .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
@@ -7613,6 +7660,19 @@ fn search(
             args.strategy.is_some(),
         ),
     };
+    // `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT item
+    // X7-6): resolved once the queries are read, before any batch is searched; a refusal stops
+    // the run where the read's refusal did (`resolve_subject_finds`).
+    let mut batches = batches;
+    if database.is_none() {
+        args.subject_finds = resolve_subject_finds(
+            &args,
+            &subjects.records,
+            query_records,
+            outputs,
+            &mut batches,
+        );
+    }
     // psiblast `-in_pssm`: the object manager's stop as the query joins the scope, NCBI's check of
     // the PSSM, or the search strategy's request without a database, stops the run at its query
     // (`psiblast_stop_at_pssm_query`); a query that never joins NCBI's scope meets no other record
@@ -8490,8 +8550,13 @@ fn x_query_block_plan(
     // only once the queries are set up), after the reports of the batches before
     // (`ErrorAfterBatchReports`). An ungapped search plans no blocks (`args.ungapped`). A search
     // with a negative `-window_size` has its own blocks in the preliminary stage only
-    // (`x_prelim_block_plan`: one batch each, NCBI's diagonal table of each batch).
-    if args.query_range.is_some()
+    // (`x_prelim_block_plan`: one batch each, NCBI's diagonal table of each batch). So is a
+    // `-subject` search with records that NCBI's scope finds as queries
+    // (`ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6): each reported pair is checked
+    // against the scope of the run's queries (`check_subject_finds`), which a block's call, that
+    // knows its own queries alone, would refuse where NCBI writes the found query.
+    if args.subject_finds.is_some()
+        || args.query_range.is_some()
         || args.window_size < 0
         || args.psi_pssm.is_some()
         || args.psi_search.is_some()
@@ -11633,6 +11698,165 @@ fn resolve_seen_queries(
     titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
+/// The check of line RG item X7 (`report::query_bioseq::check` with `Named::Record`) of the
+/// `-subject` records that NCBI's scope finds as a query with other contents (`finds`,
+/// `ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6), at each pair of the final hit
+/// lists `hit_lists` of the call's queries `query_records` whose subject (by subject index, its
+/// ordinal) is one of them, with its record `records_parsed`: as `resolve_seen_queries` checks a
+/// database's subjects (the scope of the run, `QueryScopeSpan::Run`; the holders of a batch's
+/// pairs are the queries up to the batch's last, `query_batches`), with nothing loaded
+/// (`SeenRun::loads_found`, `load_texts`) and the found letters read by the rows
+/// (`NOT_COMPARED`). The finds, numbered by the run's searched queries, with the run's searched
+/// query of the call's first (`FoundShown::numbered_from`); `None` without the run's scopes.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn check_subject_finds(
+    finds: &crate::blastinput::query_batch::SubjectFinds,
+    records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
+    query_records: &[FastaRecord],
+    args: &ResolvedBlastpArgs,
+    requested_formats: &[BlastpReport],
+    reports: &BlastpReports<'_>,
+    can_show: bool,
+) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
+    let Some(scopes) = reports.query_scopes else {
+        return Ok(None);
+    };
+    let all_queries = reports.all_searched_queries;
+    let record = |query: usize| {
+        let found = match all_queries {
+            Some(all) => all.get(query)?,
+            None => query_records.get(query.checked_sub(scopes.first())?)?,
+        };
+        Some(crate::report::query_bioseq::QueryRecordRef::of(found))
+    };
+    let known = if all_queries.is_some() {
+        0..usize::MAX
+    } else {
+        scopes.first()..if reports.last_call {
+            usize::MAX
+        } else {
+            scopes.first() + query_records.len()
+        }
+    };
+    // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
+    // archive (`FoundWriter::SubjectArchive`).
+    let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
+    let run = crate::report::query_bioseq::SeenRun {
+        shows: writers.shows_shown() && can_show,
+        known,
+        record: &record,
+        skipped: &crate::report::query_bioseq::no_skipped,
+        protein: true,
+        writers: Some(&writers),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: crate::report::query_bioseq::NOT_COMPARED,
+    };
+    let mut seen = crate::report::query_bioseq::FoundShown::default();
+    let mut check = |queries: std::ops::Range<usize>,
+                     run: &crate::report::query_bioseq::SeenRun<'_, '_>|
+     -> Result<()> {
+        for query in queries {
+            let Some(Some(hit_list)) = hit_lists.get(query) else {
+                continue;
+            };
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp_list in &hit_list.hsplist_array[..count] {
+                let index = hsp_list.oid;
+                let (Some(named), Some(Some(subject))) =
+                    (finds.named(index), records_parsed.get(index as usize))
+                else {
+                    continue;
+                };
+                crate::report::query_bioseq::check(
+                    &mut seen,
+                    subject,
+                    crate::report::query_bioseq::Named::Record(named),
+                    (scopes.first() + query, index),
+                    &crate::report::query_bioseq::ReportedHsps {
+                        num_ident: 1,
+                        ranges: &Vec::<std::ops::Range<usize>>::new,
+                        minus: false,
+                    },
+                    &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),
+                    run,
+                    args.app.name(),
+                )?;
+            }
+        }
+        Ok(())
+    };
+    // The holders of a batch's pairs are the queries up to the batch's last, as
+    // `resolve_seen_queries` gives them.
+    let mut checked = 0;
+    if all_queries.is_none() {
+        for batch in query_batches {
+            let end = scopes.first() + batch.searched.end;
+            let held = |query: usize| record(query).filter(|_| query < end);
+            let batch_run = crate::report::query_bioseq::SeenRun {
+                known: run.known.clone(),
+                record: &held,
+                ..run
+            };
+            check(batch.searched.clone(), &batch_run)?;
+            checked = checked.max(batch.searched.end);
+        }
+    }
+    check(checked..hit_lists.len(), &run)?;
+    Ok(Some((seen, scopes.first())))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+/// The records that the pairwise reports write for the `-subject` records (`records_parsed`, by
+/// subject index) of the final hit lists `hit_lists` whose description line writes the title of
+/// the query that the scope finds by the record's display id alone (`seen`,
+/// `FoundFrom::described_query`; `pairwise::described_record`), by (the call's query, subject
+/// index), ascending, as `database::ListedTitles::described_records` gives a database's (line
+/// RG-XT item X7-6). Empty where no description line writes one.
+#[cold]
+#[inline(never)]
+fn subject_described(
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
+    records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    hit_lists: &[Option<BlastpHitList>],
+) -> Vec<crate::report::pairwise::FoundRecord> {
+    let mut records = Vec::new();
+    for (query, hit_list) in hit_lists.iter().enumerate() {
+        let Some(hit_list) = hit_list else {
+            continue;
+        };
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        for hsp_list in &hit_list.hsplist_array[..count] {
+            let Some(index) = hsp_list.hsps.first().map(|hsp| hsp.s_idx) else {
+                continue;
+            };
+            if seen.of(query, index).is_some() {
+                continue;
+            }
+            let (Some(bioseq), Some(Some(subject))) = (
+                seen.described_query(query, index),
+                records_parsed.get(index as usize),
+            ) else {
+                continue;
+            };
+            records.push((
+                (query as u32, index),
+                Arc::new(crate::report::pairwise::described_record(
+                    subject, bioseq, true,
+                )),
+            ));
+        }
+    }
+    records.sort_unstable_by_key(|&(pair, _)| pair);
+    records.dedup_by_key(|&mut (pair, _)| pair);
+    records
+}
+
 /// A call of `query_records` against `subject_source`: its search and NCBI's reads of its
 /// results' Seq-align ids (`search_call`), its prefetch and its checks before any report
 /// (`prefetch_call`), then its reports (`report_call`), one after the other. deltablast's round 1
@@ -11763,6 +11987,10 @@ struct CallPrefetch<'a> {
     subject_start_exception: Option<empty_alignments::SubjectStartException>,
     subject_accessions: Vec<Option<[Arc<[u8]>; 2]>>,
     records_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
+    /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, with the run's
+    /// searched query of the call's first (`check_subject_finds`, line RG-XT item X7-6); `None`
+    /// in an ordinary run.
+    subject_seen: Option<(crate::report::query_bioseq::FoundShown, usize)>,
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
 }
 
@@ -12970,13 +13198,7 @@ fn prefetch_call<'a>(
     }
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Search, t_search);
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints.
     let pairwise_hits = pairwise_hits.map(std::sync::Arc::new);
-    if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
-    {
-        hits_sink(std::sync::Arc::clone(pairwise_hits));
-    }
     // The library's records name a database's sequences through this event.
     if let (Some(titles), Some(database), true, Some(observer)) = (
         listed_titles.as_ref(),
@@ -13015,11 +13237,33 @@ fn prefetch_call<'a>(
     } else {
         Vec::new()
     };
+    // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
+    // item X7-6, `ResolvedBlastpArgs::subject_finds`): the check of each reported pair
+    // (`check_subject_finds`), whose finds the reports read as a database search's.
+    let subject_seen = match args.subject_finds.as_deref() {
+        Some(finds) => check_subject_finds(
+            finds,
+            &records_parsed,
+            (&hit_lists, &query_batches),
+            query_records,
+            &args,
+            &requested_formats,
+            reports,
+            ranges.query_input.range_length.is_none(),
+        )?,
+        None => None,
+    };
+    let subject_found = subject_seen
+        .as_ref()
+        .map_or_else(Default::default, |(seen, first)| seen.numbered_from(*first));
     // Whether the scope finds a query's Bioseq for some reported subject (`FoundFrom::any`), which
     // the refusals and the readers of the found subjects ask first (`ReportPrep::finds_queries`).
-    let finds_queries = listed_titles
-        .as_ref()
-        .is_some_and(|titles| titles.seen().any());
+    let finds_queries = match &subject_seen {
+        Some((seen, _)) => !seen.is_empty(),
+        None => listed_titles
+            .as_ref()
+            .is_some_and(|titles| titles.seen().any()),
+    };
     let prep = report_prep::ReportPrep {
         args: &args,
         outputs,
@@ -13032,6 +13276,7 @@ fn prefetch_call<'a>(
         database,
         listed_titles: &listed_titles,
         finds_queries,
+        subject_seen: subject_found,
         subject_records,
         records_parsed: &records_parsed,
         subject_titles,
@@ -13192,13 +13437,22 @@ fn prefetch_call<'a>(
         }
         finding = None;
     }
-    let found_at = |query: usize, rank: usize| finding?.found_at(query, rank);
-    let found = finding.map(|_| &found_at);
+    // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`).
+    let subject_finding = subject_seen.is_some() && finds_queries;
+    let found_at = |query: usize, rank: usize| match finding {
+        Some(titles) => titles.found_at(query, rank),
+        None => subject_found.of_with_own(query, u32::try_from(rank).ok()?),
+    };
+    let found = (finding.is_some() || subject_finding).then_some(&found_at);
     // And the subjects' records whose description lines write a found query's title (line RG item
-    // X7-3, `ListedTitles::described_records`).
-    let described = listed_titles.as_ref().map_or_else(Vec::new, |titles| {
-        titles.described_records(&hit_lists, &prefetched.shown_records)
-    });
+    // X7-3, `ListedTitles::described_records`; the `-subject` records', `subject_described`).
+    let described = match listed_titles.as_ref() {
+        Some(titles) => titles.described_records(&hit_lists, &prefetched.shown_records),
+        None if subject_seen.is_some() => {
+            subject_described(subject_found, &records_parsed, &hit_lists)
+        }
+        None => Vec::new(),
+    };
     // And the holders' records that the reports of some query batches only write, by the pair of
     // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
     let scope_reports = |scope: u32| prefetched.hit_loads.scope_reports(scope);
@@ -13240,6 +13494,22 @@ fn prefetch_call<'a>(
         })),
         rows => rows,
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
+    // The caller receives the same final result that every formatter prints: the rows of a
+    // subject that the scope finds as a query read that query's letters (`held`), and its id and
+    // length are the query's (`FormatObserver::found_subjects`).
+    if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
+    {
+        hits_sink(std::sync::Arc::clone(pairwise_hits));
+        if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
+            let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
+                found(q, s).map(|(bioseq, _)| bioseq)
+            });
+            if !subjects.is_empty() {
+                observer.found_subjects(subjects);
+            }
+        }
+    }
     // The subject IDs of the tabular formats, checked for the subjects with rows before any
     // format is written (`tabular_subject_ids`). EXPERIMENT (LOSAT_X_BPQBLOCK): the block
     // search's IDs made once for all blocks (`x_subject_meta`).
@@ -13405,6 +13675,7 @@ fn prefetch_call<'a>(
         subject_start_exception,
         subject_accessions,
         records_parsed,
+        subject_seen,
         subject_ids,
     };
     Ok((searched, prefetched))
@@ -13479,6 +13750,7 @@ fn report_call(
         subject_start_exception,
         subject_accessions,
         records_parsed,
+        subject_seen,
         subject_ids,
     } = prefetched;
     let query_frames: &[Vec<QueryFrame>] = &query_frames;
@@ -13724,6 +13996,9 @@ fn report_call(
         database,
         listed_subjects: &listed_subjects,
         listed_titles: &listed_titles,
+        subject_seen: subject_seen
+            .as_ref()
+            .map_or_else(Default::default, |(seen, first)| seen.numbered_from(*first)),
         listed_parsed,
         listed_sources,
         pairwise_database: &pairwise_database,

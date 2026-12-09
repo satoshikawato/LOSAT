@@ -191,6 +191,7 @@ fn initial_tabular_oracle_bytes() {
             &ShownSubjects::Fasta {
                 path: subject_path,
                 parsed: &[],
+                seen: Default::default(),
             },
             SubjectSetNumbers::default(),
             &mut results,

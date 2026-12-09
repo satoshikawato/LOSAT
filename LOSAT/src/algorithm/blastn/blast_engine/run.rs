@@ -5898,9 +5898,22 @@ fn post_process_hits_and_write(
         None
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints.
+    // The caller receives the same final result that every formatter prints: a subject that the
+    // scope finds as a query has that query's id and length (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref()) {
         hits_sink(Arc::clone(hits));
+        if let (true, Some(rows), Some(observer)) = (
+            report.database_seen.any(),
+            rows.as_ref(),
+            outputs.observer.as_deref_mut(),
+        ) {
+            let subjects = crate::api::local_blast::FoundSubject::of_hits(hits, |q, s| {
+                rows.found_at(q, s as u32).map(|(bioseq, _)| bioseq)
+            });
+            if !subjects.is_empty() {
+                observer.found_subjects(subjects);
+            }
+        }
     }
     // Built before any format is written, so that a report that cannot be made fails the
     // run without output.
@@ -6425,6 +6438,9 @@ fn write_custom_tabular(
             length: &record_length,
             parsed: report.database_parsed,
             records: report.subjects.records(),
+            // The `-subject` records that the scope finds as a query (line RG-XT item X7-6),
+            // numbered by subject index; none in an ordinary run.
+            seen: report.database_seen,
         },
     };
     // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also
@@ -6514,7 +6530,11 @@ pub fn run(
     mut args: BlastnArgs,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
-    args.id_scope = args.parse_deflines.then(Default::default);
+    // A `-subject` record that the scope finds as a query with other contents is resolved after
+    // the batch's reads (`run_in_pool`, `query_batch::SubjectFinds`; line RG-XT item X7-6).
+    args.id_scope = args
+        .parse_deflines
+        .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     // The command line's progress bar (`BlastnArgs::progress_bar`; no NCBI counterpart). The
     // library API and the web entries come through `run_local` and leave it off.
     args.progress_bar = true;
@@ -7071,6 +7091,10 @@ fn search_cli(
         query_range: query_range.is_some(),
         hit_records: outputs.hits.is_some(),
         strategy: args.strategy.is_some(),
+        // A `-subject` record read under `-parse_deflines` can be found as a query too: its finds
+        // are resolved before each batch's search (`resolve_subject_finds`; line RG-XT item X7-6),
+        // and the batch keeps the letters of the queries found alone
+        // (`SubjectFindRun::kept_letters`).
         found_queries: database
             .as_ref()
             .is_some_and(database::BlastnDatabase::parsed_seqids),
@@ -8141,6 +8165,37 @@ struct PreparedSubjects<'a> {
 }
 
 impl<'a> PreparedSubjects<'a> {
+    /// The subject set `subject_set` prepared once for the run's query batches (`run_in_pool`, at
+    /// its start): its metadata and, unless its letters are stored packed, the packed letters of
+    /// each record. `None` for a set without records, whose run writes no more.
+    fn prepare(subject_set: SubjectLetters<'a>) -> Option<Self> {
+        let subject_records = subject_set.records();
+        let metadata =
+            subject_metadata_from_records(subject_records, |index| subject_set.len(index));
+        if metadata.db_num_seqs == 0 {
+            return None;
+        }
+        // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
+        // (utils/xtiming.rs). No NCBI counterpart.
+        let t_encode = crate::utils::xtiming::clock();
+        // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
+        let packed = if subject_set.stores().is_some() {
+            Vec::new()
+        } else {
+            subject_records
+                .iter()
+                .map(|record| encode_subject_ncbi2na_packed(record.seq()))
+                .collect()
+        };
+        crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
+        Some(PreparedSubjects {
+            records: subject_records,
+            stores: subject_set.stores(),
+            packed,
+            metadata,
+        })
+    }
+
     /// The records and their letters.
     fn letters(&self) -> SubjectLetters<'a> {
         SubjectLetters::new(self.records, self.stores)
@@ -8833,6 +8888,7 @@ fn blastn_query_scopes(
     .map(|scopes| {
         scopes
             .with_batch_scope(args.batch_scope.clone())
+            .after_calls(args.first_query_ordinal > 0)
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
@@ -8989,6 +9045,7 @@ fn check_batch_found_queries(
     titles: &database::DatabaseTitles,
     batch_hit_lists: &[Option<BlastnHitList>],
     output_formats: &[BlastnOutputFormat],
+    hits_collected: bool,
     parsed: crate::algorithm::common::database::ParsedShown,
     queries: &x_query_stream::Queries<'_>,
     batch_records: &x_query_stream::BatchRecords<'_>,
@@ -9004,13 +9061,15 @@ fn check_batch_found_queries(
     program: &str,
 ) -> Result<Option<anyhow::Error>> {
     let searched = batch_records.searched();
-    // The found queries' letters where a report reads them, none else (the one rule of
-    // the kept letters, `BlastnOutputFormat::reads_letters`; X7-2b P4-2): their Bioseqs
-    // then hold none (`FoundBioseq::letters`), also where the records keep theirs
-    // (`-query_loc`, `LOSAT_X_BNQPACK=0`).
-    let found_letters = output_formats
-        .iter()
-        .any(|format| format.reads_letters(true));
+    // The found queries' letters where a report or the caller's hit records
+    // (`hits_collected`, whose rows read them) read them, none else (the one rule of the kept
+    // letters, `BlastnOutputFormat::reads_letters`; X7-2b P4-2): their Bioseqs then hold none
+    // (`FoundBioseq::letters`), also where the records keep theirs (`-query_loc`,
+    // `LOSAT_X_BNQPACK=0`).
+    let found_letters = hits_collected
+        || output_formats
+            .iter()
+            .any(|format| format.reads_letters(true));
     fn query_ref(
         record: &FastaRecord,
         length: usize,
@@ -9053,7 +9112,7 @@ fn check_batch_found_queries(
         record.believed()?;
         Some(query_ref(record, *batch_lengths.get(q_idx)?, found_letters))
     };
-    let writers = found_writers(output_formats);
+    let writers = found_writers(output_formats, false);
     // How the found query's record compares with the sequence (`compare_found`): the
     // batch's input records, whole under `-query_loc` too (its searched records are cut),
     // as NCBI's reader adds the whole record to its scope and searches its range
@@ -9185,6 +9244,329 @@ fn check_batch_found_queries(
     batch_queries.held(refused)
 }
 
+/// The `-subject` records of a run under `-parse_deflines` as the reports show them
+/// (`db_subject::parsed_records`), by subject index: made once, where a read met a record that
+/// NCBI's scope finds as a query with other contents (line RG-XT item X7-6).
+type ParsedSubjectRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>;
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+/// The `-subject` records (`records`, their reports' parsed records made once in `parsed`) that
+/// NCBI's scope finds as a query of the run read so far with other contents
+/// (`query_batch::SubjectFinds::resolve`, against the batch's scope at its first searched query
+/// `start`), for the run's reports. The scope's numbers are the run's input records, skipped ones
+/// too (review R-b of #1991, FINDING 3): the batch's `input` records from `input_start`, and the
+/// run's records before them where the search read them before it (`x_query_stream::Queries`),
+/// or where the loop took them out of a store, those that it kept (`earlier`, `kept_before`).
+/// Called only where a read met such a record (`IdScope::differs`); a refusal stops the run at the
+/// batch, as the read's refusal of such a record did (line RG-XT item X7-6).
+#[cold]
+#[inline(never)]
+fn resolve_subject_finds<'r>(
+    scope: &crate::seqid::id_scope::IdScope,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    start: usize,
+    (records, show_gis, parsed): (
+        &[FastaRecord],
+        bool,
+        &std::cell::OnceCell<ParsedSubjectRecords>,
+    ),
+    (input, input_start, queries): (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
+    earlier: &'r [FastaRecord],
+    output_formats: &[BlastnOutputFormat],
+    program: &str,
+) -> Result<crate::blastinput::query_batch::SubjectFinds> {
+    let record = |item: usize| {
+        let record = match (item.checked_sub(input_start), queries) {
+            (Some(at), _) => input.get(at)?,
+            (None, x_query_stream::Queries::Records { input: run, .. }) => run.get(item)?,
+            (None, x_query_stream::Queries::Taken(_)) => earlier.get(item)?,
+            (None, _) => return None,
+        };
+        Some(crate::report::query_bioseq::QueryRecordRef::of(record))
+    };
+    let parsed = parsed.get_or_init(|| {
+        crate::report::db_subject::parsed_records(
+            records
+                .iter()
+                .map(|record| (record.believed(), record.title.as_slice())),
+            show_gis,
+        )
+    });
+    crate::blastinput::query_batch::SubjectFinds::resolve(
+        scope,
+        scopes.of_query(start),
+        scopes.read_items(),
+        parsed
+            .iter()
+            .enumerate()
+            .filter_map(|(index, subject)| Some((u32::try_from(index).ok()?, subject.as_deref()?))),
+        &record,
+        &found_writers(output_formats, true),
+        program,
+    )
+    .map_err(|refused| refused.error)
+}
+
+/// Checks the reported pairs of one query batch (its queries from `start`) and the `-subject`
+/// records that NCBI's scope finds as a query with other contents (`finds`, their parsed records
+/// `parsed`; line RG-XT item X7-6), noting the found queries' Bioseqs in `query_bioseqs` where the
+/// run's reports write them (`report::query_bioseq::check` with `Named::Record`), as the check of
+/// a database's reported sequences (`check_batch_found_queries`) does. The batch's hit lists are
+/// not finished yet (`post_process_hits_and_write`): the check sees every pair that the reports
+/// may write, and a pair that they leave out writes nothing of its note.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn check_batch_subject_finds(
+    (finds, parsed): (
+        &crate::blastinput::query_batch::SubjectFinds,
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    ),
+    batch_hit_lists: &[Option<BlastnHitList>],
+    output_formats: &[BlastnOutputFormat],
+    hits_collected: bool,
+    (queries, earlier): (&x_query_stream::Queries<'_>, &[FastaRecord]),
+    batch_records: &x_query_stream::BatchRecords<'_>,
+    batch_lengths: &[usize],
+    (start, ranged): (usize, bool),
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
+    program: &str,
+) -> Result<()> {
+    let searched = batch_records.searched();
+    // The found queries' letters where a report or the caller's hit records read them, none
+    // else (as `check_batch_found_queries`).
+    let found_letters = hits_collected
+        || output_formats
+            .iter()
+            .any(|format| format.reads_letters(true));
+    fn query_ref(
+        record: &FastaRecord,
+        length: usize,
+        found_letters: bool,
+    ) -> crate::report::query_bioseq::QueryRecordRef<'_> {
+        crate::report::query_bioseq::QueryRecordRef {
+            length,
+            letters: if found_letters { record.seq() } else { &[] },
+            ..crate::report::query_bioseq::QueryRecordRef::of(record)
+        }
+    }
+    // The scope's span of the batch, the run's (`QueryScopeSpan::Run`): the run's searched
+    // queries up to the batch's where the run holds them, else the batch's (as
+    // `check_batch_found_queries`). Where the loop takes the batches out of a store, those of
+    // the batches before are the records that it kept (`earlier`, every one of them: a run with
+    // a find, `SubjectFindRun::keeps`), their lengths the store's (their letters are dropped,
+    // but those of the queries found where a report reads them, `SubjectFindRun::kept_letters`).
+    let span = scopes.span_of(start);
+    let run_searched = match queries {
+        x_query_stream::Queries::Records { searched: run, .. } if span.start < start => {
+            run.get(..start + searched.len())
+        }
+        _ => None,
+    };
+    let taken_before = match queries {
+        x_query_stream::Queries::Taken(store) if span.start < start && earlier.len() == start => {
+            Some((earlier, store.lengths()))
+        }
+        _ => None,
+    };
+    let record = |query: usize| {
+        if let Some(run) = run_searched {
+            let record = run.get(query)?;
+            record.believed()?;
+            return Some(query_ref(record, record.seq().len(), found_letters));
+        }
+        if let Some((earlier, lengths)) = taken_before {
+            if let Some(record) = earlier.get(query) {
+                record.believed()?;
+                return Some(query_ref(record, *lengths.get(query)?, found_letters));
+            }
+        }
+        let q_idx = query.checked_sub(start)?;
+        let record = searched.get(q_idx)?;
+        record.believed()?;
+        Some(query_ref(record, *batch_lengths.get(q_idx)?, found_letters))
+    };
+    let writers = found_writers(output_formats, true);
+    let run = crate::report::query_bioseq::SeenRun {
+        shows: writers.shows_shown() && !ranged,
+        known: match span {
+            span if span.end != usize::MAX => start..start + searched.len(),
+            span if run_searched.is_some() || taken_before.is_some() => span.start..usize::MAX,
+            _ => start..usize::MAX,
+        },
+        record: &record,
+        skipped: &crate::report::query_bioseq::no_skipped,
+        protein: false,
+        writers: Some(&writers),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: crate::report::query_bioseq::NOT_COMPARED,
+    };
+    let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
+    let hsps = crate::report::query_bioseq::ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    for (q_idx, hit_list) in batch_hit_lists.iter().enumerate() {
+        let Some(hit_list) = hit_list else {
+            continue;
+        };
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        for hsp_list in &hit_list.hsplist_array[..count] {
+            let Some(s_idx) = hsp_list.hsps.first().map(|hsp| hsp.s_idx) else {
+                continue;
+            };
+            let (Some(named), Some(Some(subject))) =
+                (finds.named(s_idx), parsed.get(s_idx as usize))
+            else {
+                continue;
+            };
+            crate::report::query_bioseq::check(
+                query_bioseqs,
+                subject,
+                crate::report::query_bioseq::Named::Record(named),
+                (start + q_idx, s_idx),
+                &hsps,
+                &batch_queries,
+                &run,
+                program,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The `-subject` records of a run that NCBI's scope finds as a query with other contents (line
+/// RG-XT item X7-6), for `run_in_pool`: their reports' parsed records (`parsed`, made once where a
+/// read met one) and the finds of the batch being searched (`finds`; none else), with the
+/// positions in the batch of the queries found whose letters it keeps (`kept_letters`).
+#[derive(Default)]
+struct SubjectFindRun {
+    parsed: std::cell::OnceCell<ParsedSubjectRecords>,
+    finds: crate::blastinput::query_batch::SubjectFinds,
+    kept_letters: Vec<usize>,
+}
+
+/// The records of the batches before the batch from input record `start` where the loop kept
+/// every one of them (`kept`, whose searched records are the input records where the batches are
+/// taken out of a store: `x_query_drop::Rule` leaves out `-query_loc`); none else.
+fn kept_before(kept: &x_query_stream::Kept, start: usize) -> &[FastaRecord] {
+    if kept.searched.len() == start {
+        &kept.searched
+    } else {
+        &[]
+    }
+}
+
+impl SubjectFindRun {
+    /// Resolves the finds of the batch from its first searched query `start` once its queries are
+    /// in the scope (`resolve_subject_finds`), where the read of the `-subject` records `source`
+    /// met a record that the scope finds as a query with other contents (`IdScope::differs`). A
+    /// refusal stops the run where the read's refusal of such a record did. The records of the
+    /// batches before are `kept`'s where the loop kept every one of them (`keeps`).
+    #[inline]
+    fn resolve<'r>(
+        &mut self,
+        (source, query_scopes, args): (
+            SubjectSource<'_>,
+            Option<&crate::blastinput::query_batch::QueryScopes>,
+            &BlastnArgs,
+        ),
+        start: usize,
+        batch: (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
+        kept: &'r x_query_stream::Kept,
+        output_formats: &[BlastnOutputFormat],
+    ) -> Result<()> {
+        if let (SubjectSource::Prepared(prepared), Some(scopes), Some(scope)) = (
+            source,
+            query_scopes,
+            args.id_scope.as_deref().filter(|scope| scope.differs()),
+        ) {
+            let (input, input_start, _) = batch;
+            self.finds = resolve_subject_finds(
+                scope,
+                scopes,
+                start,
+                (prepared.records, args.show_gis, &self.parsed),
+                batch,
+                kept_before(kept, input_start),
+                output_formats,
+                args.app().name(),
+            )?;
+            // The found queries of the batch whose letters a report reads in a record's place
+            // (SAM's `SQ`, `reads_letters(true)`), each once; none where no report reads them.
+            self.kept_letters.clear();
+            if output_formats
+                .iter()
+                .any(|format| format.reads_letters(true))
+            {
+                self.kept_letters.extend(
+                    (self.finds.queries().iter())
+                        .filter_map(|query| query.checked_sub(input_start))
+                        .filter(|&at| at < input.len()),
+                );
+                self.kept_letters.sort_unstable();
+                self.kept_letters.dedup();
+            }
+        }
+        Ok(())
+    }
+
+    /// The positions in the batch of the queries found, whose letters the batch keeps for the
+    /// reports (`x_query_drop::BatchQueries::Held`); none in a run without a find.
+    fn kept_letters(&self) -> &[usize] {
+        &self.kept_letters
+    }
+
+    /// Whether the loop keeps the records of every batch for a later batch's finds (`kept`): from
+    /// the first batch on where a read met a record found as a query (`parsed`, made at the first
+    /// batch's `resolve`), whose found query is the first batch's (`SubjectFinds::resolve`).
+    fn keeps(&self) -> bool {
+        self.parsed.get().is_some()
+    }
+
+    /// Checks the reported pairs of the batch (its hit lists, records and searched lengths) and the
+    /// records found (`check_batch_subject_finds`, with the formats and whether the caller
+    /// collects the hit records), where the batch has a find.
+    #[inline]
+    fn check(
+        &self,
+        (batch_hit_lists, batch_records, batch_lengths): (
+            &[Option<BlastnHitList>],
+            &x_query_stream::BatchRecords<'_>,
+            &[usize],
+        ),
+        (output_formats, hits_collected): (&[BlastnOutputFormat], bool),
+        (queries, kept): (&x_query_stream::Queries<'_>, &x_query_stream::Kept),
+        (start, ranged): (usize, bool),
+        query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
+        query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
+        program: &str,
+    ) -> Result<()> {
+        match (query_scopes, self.parsed.get()) {
+            (Some(scopes), Some(parsed)) if !self.finds.finds().is_empty() => {
+                check_batch_subject_finds(
+                    (&self.finds, parsed),
+                    batch_hit_lists,
+                    output_formats,
+                    hits_collected,
+                    (queries, kept_before(kept, start)),
+                    batch_records,
+                    batch_lengths,
+                    (start, ranged),
+                    scopes,
+                    query_bioseqs,
+                    program,
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -9211,33 +9593,12 @@ fn run_in_pool(
     let prepared: PreparedSubjects<'_>;
     let source = match subjects {
         Subjects::Records(subject_set) => {
-            let subject_records = subject_set.records();
-            let metadata =
-                subject_metadata_from_records(subject_records, |index| subject_set.len(index));
-            if metadata.db_num_seqs == 0 {
+            let Some(prepared_set) = PreparedSubjects::prepare(subject_set) else {
                 // EXPERIMENT (LOSAT_X_QSTREAM): the records are read again for their warnings.
                 queries.write_input_warnings(outputs.diagnostics)?;
                 return Ok(());
-            }
-            // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
-            // (utils/xtiming.rs). No NCBI counterpart.
-            let t_encode = crate::utils::xtiming::clock();
-            // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
-            let packed = if subject_set.stores().is_some() {
-                Vec::new()
-            } else {
-                subject_records
-                    .iter()
-                    .map(|record| encode_subject_ncbi2na_packed(record.seq()))
-                    .collect()
             };
-            crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
-            prepared = PreparedSubjects {
-                records: subject_records,
-                stores: subject_set.stores(),
-                packed,
-                metadata,
-            };
+            prepared = prepared_set;
             SubjectSource::Prepared(&prepared)
         }
         // A database without sequences fails in the first searched batch
@@ -9471,6 +9832,9 @@ fn run_in_pool(
         outputs.other_outfmts,
         args.html_links.is_some(),
     ));
+    // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
+    // item X7-6): resolved at each batch once a read met one (`SubjectFindRun`), none else.
+    let mut subject_finds = SubjectFindRun::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
     // error ends the reading there; that comes in the batch being read when the records
@@ -9550,7 +9914,10 @@ fn run_in_pool(
         // The reports of the batches before a batch at which the run stops (for the first batch,
         // the prologs that come with them), before the batch's messages and its error.
         macro_rules! write_reports_before {
-            () => {{
+            () => {
+                write_reports_before!(SamAtStop::Written)
+            };
+            ($sam:expr) => {{
                 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the loop builds no table after this, so its keep
                 // frees the `qs` it holds before the reports are written (`Keep::close_qs`;
                 // nothing with the switch off). No NCBI counterpart (memory only).
@@ -9567,6 +9934,7 @@ fn run_in_pool(
                         &report_ranges,
                         outputs,
                         &output_formats,
+                        $sam,
                         BatchResults {
                             hit_lists,
                             warnings: &warnings[..start],
@@ -9631,6 +9999,21 @@ fn run_in_pool(
             (input_start..input_end, start..end),
             args.strategy.is_some(),
         );
+        // `-subject` records that NCBI's scope finds as a query of the run with other contents
+        // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a
+        // record did (`batch_read_error` above), with no SAM bytes (`SamAtStop::Unwritten`).
+        if let Err(refusal) = subject_finds.resolve(
+            (source, query_scopes.as_ref(), &args),
+            start,
+            (batch_records.input(), input_start, queries),
+            &kept,
+            &output_formats,
+        ) {
+            stream.drop_sam();
+            write_reports_before!(SamAtStop::Unwritten);
+            batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
+            return Err(refusal);
+        }
         if let Some(refusal) = early_refusal(&mut scope_refusal, args.strategy.is_some()) {
             write_reports_before!();
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
@@ -9841,7 +10224,7 @@ fn run_in_pool(
         // LOSAT's refusal of a diagonal table that NCBI never sizes (`check_batch_window`): in
         // the batch whose concatenated query is too long, after the reports of the batches
         // before (in both paths of LOSAT_X_RPTSTREAM) and the batch's reader messages.
-        if let Err(error) = check_batch_window(&args, batch_records.batch_queries().records()) {
+        if let Err(error) = check_batch_window(&args, batch_records.batch_queries(&[]).records()) {
             fail_batch!(error);
         }
         // The batch of LOSAT's refusal (`scope_refusal` above, without a request): NCBI's error of
@@ -9893,7 +10276,7 @@ fn run_in_pool(
         let searched = if args.ungapped {
             search_query_batch::<true>(
                 &args,
-                batch_records.batch_queries(),
+                batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
@@ -9915,7 +10298,7 @@ fn run_in_pool(
         } else {
             search_query_batch::<false>(
                 &args,
-                batch_records.batch_queries(),
+                batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
@@ -10118,6 +10501,7 @@ fn run_in_pool(
                 &titles,
                 &batch_hit_lists,
                 &output_formats,
+                outputs.hits.is_some(),
                 parsed_shown,
                 &queries,
                 &batch_records,
@@ -10142,6 +10526,20 @@ fn run_in_pool(
                     return Err(error);
                 }
             }
+        }
+        // The reported pairs of the batch's queries and the `-subject` records that the scope finds
+        // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
+        if let Err(error) = subject_finds.check(
+            (&batch_hit_lists, &batch_records, &batch_lengths),
+            (&output_formats, outputs.hits.is_some()),
+            (&queries, &kept),
+            (start, ranged),
+            query_scopes.as_ref(),
+            &mut query_bioseqs,
+            args.app().name(),
+        ) {
+            write_refusal_warnings!();
+            return Err(error);
         }
         if let SubjectSource::Database(database) = source {
             for hit_list in batch_hit_lists.iter_mut().flatten() {
@@ -10594,8 +10992,9 @@ fn run_in_pool(
             );
         }
         // EXPERIMENT (LOSAT_X_QSTREAM, LOSAT_X_BNQPACK): the batch's records are kept for a later
-        // writer (moved when the loop took them out of their store), or dropped.
-        if keep {
+        // writer (moved when the loop took them out of their store) or for a later batch's
+        // `-subject` finds of a first-batch query (`SubjectFindRun::keeps`), or dropped.
+        if keep || subject_finds.keeps() {
             queries.note_kept(kept.keep(batch_records, query_input.placements.ranged()));
         } else {
             drop(batch_records);
@@ -10847,9 +11246,9 @@ struct BatchResults<'a> {
 }
 
 /// Writes what NCBI has written when a query batch fails, before its error: the reports of
-/// the batches before (`before`, the queries searched so far; without the epilog), or, for
-/// the first batch, the outfmt 0 prolog of the sinks that write it with the reports (the
-/// others wrote it before the search, `write_pairwise_prologs`).
+/// the batches before (`before`, the queries searched so far; without the epilog; the SAM
+/// documents as `sam` says), or, for the first batch, the outfmt 0 prolog of the sinks that write
+/// it with the reports (the others wrote it before the search, `write_pairwise_prologs`).
 #[allow(clippy::too_many_arguments)]
 fn write_before_failed_batch(
     args: &BlastnArgs,
@@ -10858,6 +11257,7 @@ fn write_before_failed_batch(
     ranges: &ReportRanges<'_>,
     outputs: &mut ReportOutputs<'_>,
     output_formats: &[BlastnOutputFormat],
+    sam: SamAtStop,
     results: BatchResults<'_>,
 ) -> Result<()> {
     if before.searched.is_empty() {
@@ -10869,7 +11269,7 @@ fn write_before_failed_batch(
             false,
         )
     } else {
-        write_batch_reports(
+        write_reports(
             args,
             before,
             subjects,
@@ -10878,9 +11278,30 @@ fn write_before_failed_batch(
             output_formats,
             results,
             false,
+            x_rpt_stream::Written {
+                sam_unwritten: sam == SamAtStop::Unwritten,
+                ..x_rpt_stream::Written::default()
+            },
             None,
         )
     }
+}
+
+/// What the reports written before a batch at which the run stops (`write_before_failed_batch`,
+/// `x_rpt_stream::Stream::finish_sam`) do with the run's SAM documents (outfmt 17), whose records
+/// NCBI holds until the end of the run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SamAtStop {
+    /// Written: an NCBI error destroys the formatter, which writes the records of the batches
+    /// before (`blastn_app.cpp:186-327`).
+    Written,
+    /// Not written (no SAM bytes): the run stops at a batch's refusal of a `-subject` find
+    /// (`resolve_subject_finds`; line RG-XT item X7-6), such as a query of a later batch that
+    /// NCBI's scope finds for a `-subject` record. Where NCBI goes on, its document names every
+    /// query of the run in its header; where it exits 3 (`CSeqVector_CI`), it writes the records
+    /// of the batches before: no bytes are a prefix of both. (A refusal at the first batch
+    /// writes no SAM bytes either way.)
+    Unwritten,
 }
 
 /// The subjects as the reports read them: what the batches searched, how the reports show
@@ -11005,10 +11426,11 @@ fn write_reports_untimed(
                     .sam_spec()
                     .map(|spec| x_rpt_stream::sam_document(args, spec))
             }));
+            // `Written::sam_unwritten`: the documents take the records and are not written.
             sam_targets.extend(own_sams.iter_mut().map(|document| {
                 document.as_mut().map(|document| SamTarget {
                     document,
-                    finish: true,
+                    finish: !written.sam_unwritten,
                 })
             }));
         }
@@ -11039,7 +11461,7 @@ fn write_reports_untimed(
                 (
                     subjects.parsed,
                     database::prefetch_format(output_formats),
-                    &found_writers(output_formats),
+                    &found_writers(output_formats, false),
                 ),
                 (
                     database::after_throw(
@@ -13167,15 +13589,23 @@ fn merge_prelim_hit_list(
 #[path = "run_tests.rs"]
 mod tests;
 
-/// The run's reports as line RG item X7 sorts them (`report::query_bioseq::FoundWriters`).
+/// The run's reports as line RG item X7 sorts them (`report::query_bioseq::FoundWriters`);
+/// `subject_records`: a `-subject` run, whose archive is the `-subject` archive
+/// (`FoundWriter::SubjectArchive`, line RG-XT item X7-6).
 fn found_writers(
     output_formats: &[BlastnOutputFormat],
+    subject_records: bool,
 ) -> crate::report::query_bioseq::FoundWriters<'static> {
     crate::report::query_bioseq::FoundWriters {
         program: crate::blastinput::app::Program::Blastn,
         writers: output_formats
             .iter()
-            .map(|format| format.found_writer())
+            .map(|format| match format {
+                BlastnOutputFormat::Archive if subject_records => {
+                    crate::report::query_bioseq::FoundWriter::SubjectArchive
+                }
+                format => format.found_writer(),
+            })
             .collect(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,

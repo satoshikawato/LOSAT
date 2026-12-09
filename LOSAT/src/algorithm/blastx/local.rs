@@ -21,7 +21,7 @@ use super::{
     subjects::Subjects,
 };
 use crate::algorithm::common::database::library_subject;
-use crate::api::local_blast::{FormatProbe, ReportOutputs, ReportedSubject};
+use crate::api::local_blast::{FormatProbe, FoundSubject, ReportOutputs, ReportedSubject};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
 use crate::blastinput::fasta_reader;
@@ -165,6 +165,23 @@ fn search_records(
     // The letters of a reader batch (`native::run_inner`).
     let batch_size = app::query_batch_size(BATCH_SIZE as u32)? as usize;
     let xml_matrix = super::blast_xml::xml_matrix_failure(&resolved, true);
+    // `-subject` under `-parse_deflines`: the records whose finds the read before the search and
+    // the loop resolve (`SubjectFinding`), as the command line's (`native::run_inner`), for the
+    // reports of every format of the call.
+    let subject_formats: Option<Vec<_>> = args.id_scope.as_ref().map(|_| {
+        resolved
+            .iter()
+            .map(super::report::FoundFormat::of)
+            .collect()
+    });
+    let program = resolved.first().map(|options| options.program().refusal);
+    let subject_records = subject_formats
+        .as_deref()
+        .zip(program)
+        .map(|(formats, program)| {
+            super::native::SubjectRecords::new(&subjects, formats, program, args.show_gis)
+        });
+    let subject_finds = args.id_scope.as_deref().zip(subject_records.as_ref());
     let xml_scan = scan_xml_titles(
         &resolved,
         query_records,
@@ -177,6 +194,8 @@ fn search_records(
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
+        args.first_query_ordinal > 0,
+        subject_finds,
     )?;
     write_empty_subject_warnings(&subjects, args.app_name(), &mut **diagnostics)?;
     // NCBI's error of an XInclude format without a file name, where the command line gives it
@@ -210,6 +229,8 @@ fn search_records(
     let shown = ShownSubjects::Fasta {
         path: subject_path,
         parsed: &records_parsed,
+        // Each batch's finds (`write_run`).
+        seen: Default::default(),
     };
     // The errors of a `-subject` search (`native::run_inner`).
     let search_error = |error: anyhow::Error| -> anyhow::Error {
@@ -236,6 +257,7 @@ fn search_records(
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
             batch_scope: args.batch_scope.as_ref(),
+            after_calls: args.first_query_ordinal > 0,
             database: None,
             archive,
             strategy: args.strategy.as_ref(),
@@ -243,6 +265,7 @@ fn search_records(
             search_error: &search_error,
             xml_scan,
             xml_matrix,
+            subject_finds,
         },
         outputs,
     )
@@ -295,6 +318,9 @@ struct RunReports<'a> {
     parse_deflines: bool,
     /// `BlastxArgs::batch_scope`: the library's refusal or pre-applied repeats of the call's batch.
     batch_scope: Option<&'a crate::blastinput::query_batch::BatchScope>,
+    /// Whether the call comes after others of one run (`first_query_ordinal` above 0,
+    /// `query_batch::QueryScopes::after_calls`).
+    after_calls: bool,
     database: Option<DatabaseReports<'a>>,
     /// The BLAST archive (outfmt 11), when it is requested.
     archive: Option<&'a crate::report::archive::ArchiveHandle>,
@@ -309,7 +335,19 @@ struct RunReports<'a> {
     /// Where the run's XML formats fail for a matrix name that NCBI's XML does not know
     /// (`blast_xml::xml_matrix_failure`, decided once for the run).
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
+    /// `-subject` under `-parse_deflines`: the ids of the records' reading (`BlastxArgs::id_scope`)
+    /// and the records, whose finds the loop resolves (`subject_finds`).
+    subject_finds: SubjectFinding<'a>,
 }
+
+/// `-subject` under `-parse_deflines`: the ids of the reading of the records
+/// (`BlastxArgs::id_scope`) and the `-subject` records, whose finds as a query of a batch (line
+/// RG-XT item X7-6) the read before the search and the loop resolve, as the command line's
+/// (`native::SubjectRecords::resolve`); none in an ordinary run.
+type SubjectFinding<'a> = Option<(
+    &'a crate::seqid::id_scope::IdScope,
+    &'a super::native::SubjectRecords<'a>,
+)>;
 
 /// The strand of the queries that the call's set-up reads (`-strand` of its first options; the
 /// options of a call's formats share the search's), for its scopes (`QueryScopes::with_strand`).
@@ -346,6 +384,8 @@ fn scan_xml_titles(
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
+    after_calls: bool,
+    subject_finds: SubjectFinding<'_>,
 ) -> Result<super::blast_xml::QueryScan> {
     let structured: Vec<u8> = resolved
         .iter()
@@ -367,6 +407,7 @@ fn scan_xml_titles(
         };
         scopes
             .with_batch_scope(batch_scope.cloned())
+            .after_calls(after_calls)
             .with_query_range(query_range)
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
@@ -386,6 +427,7 @@ fn scan_xml_titles(
         holds_back,
         xml_matrix.is_none(),
         query_scopes,
+        subject_finds,
         &mut |deliver| {
             reader_batches(
                 query_records,
@@ -601,11 +643,14 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         (Some(hold), Err(error)) => hold.end_document_with(error, &refused)?,
         (None, _) => {}
     }
-    let (run_hits, run_subjects) = written?;
+    let (run_hits, run_subjects, run_found) = written?;
     if let Some(sink) = hits_sink {
         sink(std::sync::Arc::new(run_hits));
         if let (true, Some(observer)) = (database.is_some(), observer.as_deref_mut()) {
             observer.database_subjects(run_subjects);
+            if !run_found.is_empty() {
+                observer.found_subjects(run_found);
+            }
         }
     }
     Ok(())
@@ -663,6 +708,7 @@ fn write_run(
 ) -> Result<(
     Vec<crate::report::pairwise::PairwiseHit>,
     Vec<ReportedSubject>,
+    Vec<FoundSubject>,
 )> {
     let &RunReports {
         lowercase,
@@ -678,12 +724,14 @@ fn write_run(
         serial_batches,
         parse_deflines,
         batch_scope,
+        after_calls,
         ref database,
         archive,
         strategy,
         search_error,
         ref xml_scan,
         xml_matrix,
+        subject_finds,
         ..
     } = run;
     // The query whose batch the run's XML failure stops, of the scopes read ahead
@@ -717,6 +765,7 @@ fn write_run(
                 None => scopes,
             }
             .with_batch_scope(batch_scope.cloned())
+            .after_calls(after_calls)
             .with_query_range(query_range)
             .with_strand(strand)
         })
@@ -809,6 +858,10 @@ fn write_run(
     .with_earlier_records(
         crate::blastinput::earlier_records::EarlierRecords::read_again(Box::new(earlier)),
         around,
+    )
+    .with_subject_finds(
+        subject_finds.map(|(ids, _)| ids),
+        subject_finds.map(|(_, records)| records),
     );
     // Each batch as the loop searches and reports it (`native::BatchTake::deliver_views`).
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
@@ -844,6 +897,8 @@ fn write_run(
     // and the place in them of each ordinal id: a batch names them by its own ranks.
     let mut run_subjects: Vec<ReportedSubject> = Vec::new();
     let mut subject_places = std::collections::HashMap::new();
+    // The pairs of the run's hit list whose sequence the scope finds as a query.
+    let mut run_found: Vec<FoundSubject> = Vec::new();
     let mut first_hsp = 0;
     let asks = ReportedAsks::of_all(resolved, other_outfmts);
     // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
@@ -858,6 +913,9 @@ fn write_run(
         // The batch's set-up has written its `EffectiveSearchSpace` option, which the next batch's
         // search strategy request holds (`take` below).
         batch_take.note_searched(queries, results, queries_before)?;
+        // `-subject` under `-parse_deflines`: the batch's finds of its records (line RG-XT item
+        // X7-6), which its reports check below, as the command line's (`native::run_inner`).
+        let batch_finds = batch_take.subject_finds(queries_before);
         // Every format and the hit list read the lists in the order of the reports.
         report::sort_lists(results, SubjectLoc::of_run(database.is_some()));
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:283-288 (cited at
@@ -926,6 +984,26 @@ fn write_run(
             handle.set_muted(false);
         }
         batch_scopes.reported(queries);
+        // `-subject`: the reported pairs whose record the scope finds as a query, which the
+        // reports of every format of the call write, else LOSAT's refusal
+        // (`native::check_subject_finds`, with the search's options).
+        let found = match shown {
+            ShownSubjects::Fasta { parsed, .. } if database.is_none() => {
+                super::native::check_subject_finds(
+                    &batch_finds,
+                    (&parsed.subjects, subject_finds.map(|(_, records)| records)),
+                    results,
+                    queries,
+                    query_scopes
+                        .borrow()
+                        .as_ref()
+                        .map(|scopes| scopes.numbered_from(queries_before)),
+                    search_options,
+                )?
+            }
+            _ => Default::default(),
+        };
+        let shown = shown.with_seen(found.numbered_from(queries_before));
         let hits = match made_hits {
             true => Some(
                 report::pairwise_hits(
@@ -1119,10 +1197,16 @@ fn write_run(
             None => report::reported_hsps(results, search_options.gapped),
         };
         // The run's hit list numbers the queries of the run, and a database's sequences in the
-        // order that it first names them.
+        // order that it first names them. A pair whose sequence the scope finds as a query of the
+        // batch has that query's id and length in the tables (`ReportedSubjects::seen_of`), and
+        // so in the caller's records (`FormatObserver::found_subjects`).
         if wants_hits {
+            let finds = reported
+                .as_ref()
+                .is_some_and(ReportedSubjects::finds_queries);
             for mut hit in hits.into_iter().flatten() {
-                hit.hit.q_idx = u32::try_from(queries_before + hit.hit.q_idx as usize)?;
+                let q_idx = hit.hit.q_idx as usize;
+                hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
                 if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
                     let rank = hit.hit.s_idx as usize;
                     let ordinal = reported.ordinal(rank);
@@ -1145,6 +1229,15 @@ fn write_run(
                         }
                     };
                     hit.hit.s_idx = u32::try_from(place)?;
+                    if let Some(bioseq) = finds.then(|| reported.seen_of(q_idx, rank)).flatten() {
+                        let pair = (hit.hit.q_idx, hit.hit.s_idx);
+                        if run_found
+                            .last()
+                            .is_none_or(|last: &FoundSubject| last.pair != pair)
+                        {
+                            run_found.push(FoundSubject::of_bioseq(pair, bioseq));
+                        }
+                    }
                 }
                 run_hits.push(hit);
             }
@@ -1201,7 +1294,9 @@ fn write_run(
         // An error of the format's epilog fails the call, or this format alone (`FormatRefusal`).
         refusal.check(ended)?;
     }
-    Ok((run_hits, run_subjects))
+    run_found.sort_by_key(|subject| subject.pair);
+    run_found.dedup_by_key(|subject| subject.pair);
+    Ok((run_hits, run_subjects, run_found))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
@@ -1449,6 +1544,8 @@ fn search_database(
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
+        args.first_query_ordinal > 0,
+        None,
     )?;
     report_batches(
         RunReports {
@@ -1465,6 +1562,7 @@ fn search_database(
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
             batch_scope: args.batch_scope.as_ref(),
+            after_calls: args.first_query_ordinal > 0,
             database: Some(DatabaseReports {
                 database: &database,
                 pairwise: &pairwise,
@@ -1477,6 +1575,7 @@ fn search_database(
             search_error: &search_error,
             xml_scan,
             xml_matrix,
+            subject_finds: None,
         },
         outputs,
     )

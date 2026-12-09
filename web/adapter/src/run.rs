@@ -8,10 +8,10 @@ use losat::api::{FastaRecord, QueryEnd};
 use losat::web_adapter::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, ApplicationSettings,
-    CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource, FormatObserver,
-    FormatOutput, FormatRefusal, HspIndex, OutputSink, PairwiseHit, ReportOutputs, RunFiles,
-    StrategyFile,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope,
+    ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
+    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink, PairwiseHit,
+    ReportOutputs, RunFiles, StrategyFile,
 };
 
 use crate::emit::{
@@ -1837,7 +1837,10 @@ fn search(
         query,
         query_end,
         subject,
+        id_scope,
     } = inputs;
+    // The ids of the records' reading, as the CLI's readers set them (line RG-XT item X7-6).
+    set_id_scope(&mut command, id_scope);
     let mut writers: Vec<StreamWriter> = formats
         .iter()
         .map(|format| StreamWriter::new(format.stream))
@@ -2272,11 +2275,28 @@ fn give_blastn_counts(
 /// search that failed, or the refusals of the formats that failed alone, so that each text comes
 /// once (`Diagnostics`). Where the CLI writes the run's messages to the file of `-logfile`
 /// (TBLASTX), the file has what the CLI's file has for the argv, and stream 3 the rest.
+///
+/// The records are those of no reading's ids (`run_with_ids`): records of `register`, or of a run
+/// without `-parse_deflines`.
 pub fn run(
     words: &[&str],
     query: &[FastaRecord],
     query_end: &QueryEnd,
     subject: &[FastaRecord],
+) -> Result<(), String> {
+    run_with_ids(words, query, query_end, subject, None)
+}
+
+/// `run` of the records of one reading of `register_inputs` with the ids of that reading
+/// (`store::Registered::id_scope`, which `store::with_inputs` gives): the run resolves a query
+/// that the reading found as a subject record with other contents in them, as the CLI does
+/// (`search`, `set_id_scope`; line RG-XT item X7-6).
+pub fn run_with_ids(
+    words: &[&str],
+    query: &[FastaRecord],
+    query_end: &QueryEnd,
+    subject: &[FastaRecord],
+    id_scope: Option<&Arc<IdScope>>,
 ) -> Result<(), String> {
     let registry = crate::files::registry_files();
     let files = Arc::new(RunFileArchive::new(search_run_files(words, &registry)));
@@ -2290,6 +2310,7 @@ pub fn run(
                     query,
                     query_end,
                     subject,
+                    id_scope,
                 },
                 &mut started,
                 &run_files,
@@ -2447,6 +2468,9 @@ struct RunInputs<'a> {
     query: &'a [FastaRecord],
     query_end: &'a QueryEnd,
     subject: &'a [FastaRecord],
+    /// The ids of the records' reading (`run_with_ids`), which the search sets as the program's
+    /// (`set_id_scope`).
+    id_scope: Option<&'a Arc<IdScope>>,
 }
 
 /// `run` after the application start `started` (`started_command`: the argv, the settings that
@@ -3601,13 +3625,20 @@ mod tests {
         assert_eq!(error("6", good, dup), dup_subject);
         assert_eq!(error("6", gap, dup), dup_subject);
         assert!(try_registered_streams(&words("6"), gap, good).is_ok());
-        // LOSAT's refusal of ids that the query's gap line does not change: here a query and a
-        // subject record of one id and other letters.
+        // A query and a subject record of one id and other letters, whose ids the query's gap
+        // line does not change: the run resolves the find in the ids of the inputs' one reading,
+        // as the CLI does (line RG-XT item X7-6); the CLI writes no row and no hit for them.
         let shared_gap: &[u8] = b">s1 x\nACGT\n>?10\nACGT\n";
-        assert_eq!(
-            error("6", shared_gap, good),
-            "a query and a subject record have the Seq-id lcl|s1 under -parse_deflines (NCBI \
-             BLAST+ shows them as one sequence); this is not supported by LOSAT's BLASTN"
+        let streams = try_registered_streams(&words("6"), shared_gap, good).unwrap();
+        assert!(streams.get(&6).is_none_or(Vec::is_empty), "{streams:?}");
+        let streams = try_registered_streams(&words("7"), shared_gap, good).unwrap();
+        assert!(
+            text(&streams[&7]).ends_with(
+                "\n# Query: s1 x\n# Database: User specified sequence set (Input: s)\n\
+                 # 0 hits found\n# BLAST processed 1 queries\n"
+            ),
+            "{}",
+            text(&streams[&7])
         );
         // The query's reader error ends the run, which gives NCBI's errors with the CLI's line end
         // (line WQA's D10, 2026-11-19).
@@ -3766,7 +3797,7 @@ mod tests {
             0,
             &words,
             Some(loaders),
-            |queries, end, subjects| {
+            |queries, end, subjects, _| {
                 assert!(subjects.is_empty());
                 run(&words, queries, end, subjects)
             },
@@ -3870,7 +3901,7 @@ mod tests {
             subject,
             &words,
             Some(true),
-            |_, _, _| (),
+            |_, _, _, _| (),
         );
         assert_eq!(
             refused.unwrap_err(),
@@ -3880,7 +3911,7 @@ mod tests {
         // Its query handle is checked as any run's: 0 is no query (review of D12a, low 1: the
         // check skipped every handle 0 of a -db run, and the run stopped the instance).
         let no_query =
-            crate::store::with_inputs(Program::Blastp, 0, 0, &words, Some(true), |_, _, _| ());
+            crate::store::with_inputs(Program::Blastp, 0, 0, &words, Some(true), |_, _, _, _| ());
         assert_eq!(no_query.unwrap_err(), "0 is not a registered query handle");
         // A database that is not there: the CLI's error, from the run.
         let error = crate::store::with_inputs(
@@ -3889,7 +3920,7 @@ mod tests {
             0,
             &words,
             Some(true),
-            |queries, end, _| run(&words, queries, end, &[]),
+            |queries, end, _, _| run(&words, queries, end, &[]),
         )
         .unwrap()
         .unwrap_err();
@@ -3914,7 +3945,7 @@ mod tests {
             0,
             &parsed,
             Some(true),
-            |queries, _, subjects| {
+            |queries, _, subjects, _| {
                 assert_eq!(queries.len(), 1);
                 assert!(subjects.is_empty());
             },
@@ -3953,7 +3984,7 @@ mod tests {
             "{error}"
         );
         let refused =
-            crate::store::with_inputs(Program::Blastp, query, 0, &on, Some(true), |_, _, _| ());
+            crate::store::with_inputs(Program::Blastp, query, 0, &on, Some(true), |_, _, _, _| ());
         assert!(
             refused
                 .unwrap_err()
@@ -3966,7 +3997,7 @@ mod tests {
             0,
             &off,
             Some(false),
-            |_, _, _| ()
+            |_, _, _, _| ()
         )
         .is_ok());
         crate::store::release(query).unwrap();
@@ -4001,7 +4032,7 @@ mod tests {
                 0,
                 words,
                 Some(false),
-                |queries, end, _| run(words, queries, end, &[]),
+                |queries, end, _, _| run(words, queries, end, &[]),
             )
             .unwrap()
             .unwrap_err();
@@ -4041,7 +4072,7 @@ mod tests {
             s_nuc,
             &repeats,
             Some(true),
-            |queries, end, subjects| run(&repeats, queries, end, subjects),
+            |queries, end, subjects, ids| run_with_ids(&repeats, queries, end, subjects, ids),
         )
         .unwrap()
         .unwrap_err();
@@ -4565,7 +4596,7 @@ mod tests {
             subject,
             words,
             data_loaders(words).ok(),
-            |queries, end, subjects| run(words, queries, end, subjects),
+            |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
         );
         crate::store::release(query).unwrap();
         crate::store::release(subject).unwrap();
@@ -5823,7 +5854,7 @@ mod tests {
                 subject,
                 argv_writing_archive(whole),
                 Some(true),
-                |queries, _, subjects| {
+                |queries, _, subjects, _| {
                     let source = |record: &FastaRecord| {
                         record.source.as_ref().map(|source| source.defline.clone())
                     };
@@ -5876,7 +5907,7 @@ mod tests {
                     subject,
                     argv_writing_archive(whole),
                     Some(true),
-                    |queries, _, _| {
+                    |queries, _, _, _| {
                         queries
                             .iter()
                             .map(|record| {

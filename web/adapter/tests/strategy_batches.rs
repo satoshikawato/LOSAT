@@ -78,7 +78,7 @@ fn web_run(row: &Row) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
         subject,
         &words,
         Some(loaders),
-        |queries, end, subjects| run::run(&words, queries, end, subjects),
+        |queries, end, subjects, ids| run::run_with_ids(&words, queries, end, subjects, ids),
     );
     store::release(query).unwrap();
     if subject != 0 {

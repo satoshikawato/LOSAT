@@ -761,6 +761,12 @@ pub struct ResolvedBlastpArgs {
     pub first_query_ordinal: usize,
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
+    /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
+    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search` after the queries are read;
+    /// `None` in an ordinary run.
+    pub(crate) subject_finds: Option<std::sync::Arc<crate::blastinput::query_batch::SubjectFinds>>,
+    /// `BlastpArgs::id_scope`, which `subject_finds` is resolved in.
+    pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// The ASCII PSSMs that psiblast writes after its round (`algorithm::psiblast::pssm`).
     pub psi_pssm: Option<crate::algorithm::psiblast::pssm::PssmRequest>,
     /// psiblast `-in_pssm`: the query given as a PSSM, read with the options
@@ -1708,6 +1714,8 @@ impl BlastpArgs {
             strategy: self.strategy.clone(),
             first_query_ordinal: self.first_query_ordinal,
             batch_scope: self.batch_scope.clone(),
+            subject_finds: None,
+            id_scope: self.id_scope.clone(),
             psi_pssm,
             psi_search,
             rps_search: self.rps.clone().map(std::sync::Arc::new),

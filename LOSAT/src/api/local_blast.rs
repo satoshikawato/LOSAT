@@ -727,6 +727,62 @@ pub struct ReportedSubject {
     pub length: usize,
 }
 
+/// A subject of a search's final hit list that NCBI's scope finds as a query, whose rows the
+/// reports read from that query's Bioseq (`FormatObserver::found_subjects`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundSubject {
+    /// The pair's `Hit::q_idx` and `Hit::s_idx` in the hit list.
+    pub pair: (u32, u32),
+    /// The found query's `saccver`, as the tables write it for the subject.
+    pub id: crate::api::Id,
+    /// The found query's letters, the tables' `slen`.
+    pub length: usize,
+}
+
+impl FoundSubject {
+    /// The found subjects of the distinct pairs of `hits` (`found(q_idx, s_idx)`), sorted by
+    /// pair for `FoundSubject::of`.
+    pub(crate) fn of_hits<'f>(
+        hits: &[crate::report::PairwiseHit],
+        found: impl Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+    ) -> Vec<FoundSubject> {
+        let mut subjects: Vec<FoundSubject> = Vec::new();
+        for row in hits {
+            let pair = (row.hit.q_idx, row.hit.s_idx);
+            if subjects.last().is_some_and(|last| last.pair == pair) {
+                continue;
+            }
+            if let Some(bioseq) = found(pair.0 as usize, pair.1 as usize) {
+                subjects.push(FoundSubject::of_bioseq(pair, bioseq));
+            }
+        }
+        subjects.sort_by_key(|subject| subject.pair);
+        subjects.dedup_by_key(|subject| subject.pair);
+        subjects
+    }
+
+    /// The found subject of the pair `pair` whose found query is `bioseq`: its `saccver` and
+    /// letters, as the tables write them.
+    pub(crate) fn of_bioseq(
+        pair: (u32, u32),
+        bioseq: &crate::report::shown_bioseq::FoundBioseq,
+    ) -> FoundSubject {
+        FoundSubject {
+            pair,
+            id: crate::api::Id::new(&bioseq.tabular_ids()[2]),
+            length: bioseq.length(),
+        }
+    }
+
+    /// The found subject of the pair (`q_idx`, `s_idx`) of `subjects` (sorted, `of_hits`).
+    pub(crate) fn of(subjects: &[FoundSubject], q_idx: u32, s_idx: u32) -> Option<&FoundSubject> {
+        subjects
+            .binary_search_by_key(&(q_idx, s_idx), |subject| subject.pair)
+            .ok()
+            .map(|at| &subjects[at])
+    }
+}
+
 /// Reports which HSP a formatter is writing, so that a caller can relate each HSP to its
 /// bytes in every output, and the statistics of each query of the search. The written bytes do
 /// not change. The query-anchored reports (outfmt 1 to 4) write one section of all of a query's
@@ -783,6 +839,14 @@ pub trait FormatObserver {
     /// names, by that index. The call comes once, with `ReportOutputs::hits` only (the program
     /// does not make these values otherwise).
     fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>) {}
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+    // NCBI's tables read a subject's id and length from the Bioseq that the scope finds for the
+    // Seq-align's id, a query's where the scope holds one of that id.
+    /// The subjects of the final hit list (`ReportOutputs::hits`) that the scope finds as queries,
+    /// whose ids and lengths the tables write for them. The call comes once, with
+    /// `ReportOutputs::hits` only, and only from a search with such subjects.
+    fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537-543
     // A PSSM search's query is the PSSM's Bioseq, which the inputs do not hold

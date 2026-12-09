@@ -312,7 +312,7 @@ for (const size of SIZES) {
     await expect(page.getByTestId('run-record')).toBeVisible();
     await shoot(page, browserName, size.name, '12-results-run-details');
     await page.getByTestId('results-view-outputs').click();
-    await page.getByTestId('format-0').click();
+    await page.getByTestId('output-format').selectOption('0');
     await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:0');
     await shoot(page, browserName, size.name, '13-results-outputs');
 

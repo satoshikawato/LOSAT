@@ -331,11 +331,11 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
   await submit(page);
   await waitStatus(page, ++run, 'completed');
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-custom').click();
+  await expect(page.getByTestId('output-format')).toHaveValue('own');
   await expect(page.getByTestId('format-archive-action')).toBeVisible();
   const archiveText = await page.getByTestId('result-output').textContent();
   expect(archiveText).toContain('Blast4-archive');
-  // "Format archive…" beside Export fits a phone's width.
+  // "Format archive…" beside Download fits a phone's width.
   await maybeShot(page, 'bf-outputs-1280.png', DESKTOP_VIEWPORT);
   await page.setViewportSize(MOBILE_VIEWPORT);
   expect(await pageOverflow(page), 'Outputs at 390px').toBeLessThanOrEqual(1);

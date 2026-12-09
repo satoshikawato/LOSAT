@@ -78,7 +78,7 @@ test("help and version words print the command line's text without inputs, and s
     const tab = page.getByTestId('format-printed');
     await expect(tab).toHaveText(c.label);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('format-6')).toHaveCount(0);
+    await expect(page.getByTestId('output-format')).toHaveCount(0);
     await expect(page.getByTestId('printed-note')).toHaveText('The command above prints this text and runs no search.');
     const command = (await page.getByTestId('result-command').textContent()) ?? '';
     expect(command.startsWith(`losat ${c.id} `), command).toBe(true);

@@ -127,20 +127,20 @@ for (const width of WIDTHS) {
       await started(page);
     });
 
-    test('a press on an output format is a click while a warning comes above the formats', async ({ page }) => {
+    test('a press on Download is a click while a warning comes above the output format', async ({ page }) => {
       await form(page, width);
       await submit(page);
       await waitStatus(page, 1, 'completed');
       await chooseRun(page, 1);
       await page.getByTestId('results-view-outputs').click();
-      await expect(page.getByTestId('format-6')).toHaveAttribute('aria-selected', 'true');
-      const format = page.getByTestId('format-0');
-      await format.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-      await pressWhile(page, format, async () => {
-        await warn(page, '[role="tablist"][aria-label="Output format"]', 'before');
-      });
-      await expect(format).toHaveAttribute('aria-selected', 'true');
       await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:0');
+      const download = page.getByTestId('export-output');
+      await download.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+      const saved = page.waitForEvent('download');
+      await pressWhile(page, download, async () => {
+        await warn(page, '.outputs-format', 'before');
+      });
+      expect((await saved).suggestedFilename()).toMatch(/^losat-run1-blastp-/);
     });
 
     test('a press on the Results tab is a click while a warning comes above the tabs', async ({ page }) => {

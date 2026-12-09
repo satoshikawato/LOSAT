@@ -49,13 +49,13 @@ function nativeFile(options: readonly string[], names: { readonly query: string;
 }
 
 // The output of the argv's own -outfmt is the CLI's file for the argv: the hits of the first batch, and
-// outfmt 0's prolog before them. Where the argv gives no -outfmt it is outfmt 0 (the page's tab
-// "outfmt 0"), else 6, 7 or the output of its own (the tab "outfmt 6 qseqid sseqid").
-for (const [outfmt, tab] of [
-  [undefined, 'format-0'],
-  ['6', 'format-6'],
-  ['7', 'format-7'],
-  ['6 qseqid sseqid', 'format-custom'],
+// outfmt 0's prolog before them. Where the argv gives no -outfmt it is outfmt 0 (the Output format's choice
+// "0"), else 6, 7 or the output of its own (the choice "own", `6 qseqid sseqid`).
+for (const [outfmt, key] of [
+  [undefined, '0'],
+  ['6', '6'],
+  ['7', '7'],
+  ['6 qseqid sseqid', 'own'],
 ] as const) {
   test(`a run that fails after its first query batch keeps what the CLI writes before the error: ${outfmt === undefined ? 'no -outfmt' : `-outfmt ${outfmt}`}`, async ({ page }) => {
     test.skip(!BUILD_HAS_ENGINE, 'the engine fails the run after its first batch (engine build)');
@@ -77,8 +77,9 @@ for (const [outfmt, tab] of [
     // Only the output that the CLI writes for the argv is offered, with its export.
     const outputs = page.getByTestId('results-failed-outputs');
     await expect(outputs.getByRole('heading', { name: 'Outputs' })).toBeVisible();
-    await expect(outputs.getByTestId(tab)).toBeVisible();
-    await expect(outputs.getByRole('tab')).toHaveCount(1);
+    await expect(outputs.getByTestId('output-format')).toHaveValue(key);
+    await expect(outputs.getByTestId('output-format').locator('option')).toHaveCount(1);
+    await expect(outputs.getByTestId(`output-format-${key}`)).toHaveCount(1);
     const shown = outputs.getByTestId('result-output');
     await expect(shown).toBeVisible();
     const text = (await shown.textContent()) ?? '';
@@ -137,7 +138,7 @@ test('a failed run of the FakeEngine keeps its marked output', async ({ page }) 
   await pickRun(page, 1);
   await expect(page.getByTestId('results-status')).toContainText('It keeps the outputs written before the error.');
   const outputs = page.getByTestId('results-failed-outputs');
-  await expect(outputs.getByTestId('format-0')).toBeVisible();
-  await expect(outputs.getByRole('tab')).toHaveCount(1);
+  await expect(outputs.getByTestId('output-format')).toHaveValue('0');
+  await expect(outputs.getByTestId('output-format').locator('option')).toHaveCount(1);
   await expect(outputs.getByTestId('result-output')).toHaveText('# FAKE ENGINE OUTPUT - not a LOSAT search result\n');
 });

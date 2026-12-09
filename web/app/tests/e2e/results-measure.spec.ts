@@ -619,7 +619,7 @@ for (const count of COUNTS) {
       await page.getByTestId('results-view-outputs').click();
       const outputs = await step(
         page,
-        { kind: 'click', testid: 'format-6' },
+        { kind: 'select', testid: 'output-format', option: 'output-format-6' },
         [{ testid: 'result-output', attr: 'data-shown', equals: '1:6' }],
         900_000,
       ).catch(async (error) => {

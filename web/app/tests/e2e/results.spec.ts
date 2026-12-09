@@ -18,6 +18,7 @@ import { test } from './support/test';
 import { generateVerificationTable } from '../../build/verification';
 import { optionKey } from '../../src/domain/verification';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
+import { formatLabel, programFormats } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
@@ -630,7 +631,11 @@ for (const c of PROGRAM_CASES) {
     for (const format of FORMATS) {
       await page.getByTestId('results-download-all').click();
       const menu = page.getByTestId('results-download-menu');
-      await expect(menu.getByRole('button')).toHaveText(['Pairwise (outfmt 0)', 'Tabular (outfmt 6)', 'Tabular with comment lines (outfmt 7)']);
+      // Every format of the program (WUX-3 design §5.4): the stored ones as written, the others made from the run's archive.
+      await expect(menu.getByRole('button').filter({ hasText: / \(outfmt \d+\)$/ })).toHaveText(programFormats(c.id).map((number) => formatLabel(String(number))));
+      await expect(menu.getByTestId('results-download-0')).toHaveText('Pairwise (outfmt 0)');
+      await expect(menu.getByTestId('results-download-6')).toHaveText('Tabular (outfmt 6)');
+      await expect(menu.getByTestId('results-download-7')).toHaveText('Tabular with comment lines (outfmt 7)');
       const [download] = await Promise.all([page.waitForEvent('download'), menu.getByTestId(`results-download-${format}`).click()]);
       expect(download.suggestedFilename()).toMatch(new RegExp(`^losat-run1-${c.id}${task === undefined ? '' : `-${literal(task)}`}-\\d{8}T\\d{6}Z\\.outfmt${format}\\.txt$`));
       expect(readFileSync((await download.path())!, 'utf8'), `outfmt ${format} saved`).toBe(outputs.text[format]);
@@ -1017,9 +1022,10 @@ test('with -html -outfmt 1, the custom output is stored as HTML and the subject 
   await expect(description).not.toContainText(/<a\b|&lt;|&amp;|<\/a>/);
   // The stored outfmt 1 is the engine's HTML.
   await page.getByTestId('results-view-outputs').click();
-  await expect(page.getByTestId('results-outputs').getByRole('tab')).toHaveText(['outfmt 0', 'outfmt 6', 'outfmt 7', 'outfmt 1']);
-  await page.getByTestId('format-custom').click();
-  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:4');
+  // The run's own value comes first in the Output format (WUX-3 design §5.4).
+  await expect(page.getByTestId('output-format')).toHaveValue('own');
+  await expect(page.getByTestId('output-format-own')).toHaveText(formatLabel('1'));
+  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:1');
   const stored = await text(page.getByTestId('result-output'));
   expect(stored.startsWith('<HTML>\n<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>\n')).toBe(true);
   expect(stored).toContain('protein &lt;subject&gt; &amp; co');
@@ -2863,11 +2869,11 @@ test('after the browser removed the stored results, the Outputs, Export and Down
   expect((await box('outputs-problem')).y + (await box('outputs-problem')).height).toBeLessThanOrEqual((await box('export-output')).y);
 
   // Another format: its command, the reason, and no text of the format shown before.
-  await page.getByTestId('format-0').click();
+  await page.getByTestId('output-format').selectOption('0');
   await expect(problem).toHaveAttribute('data-failed', '1:0');
   await expect(problem).toHaveText(`The results of run 1 could not be read: ${removed}`);
   await expect(output).toHaveCount(0);
-  await expect(page.getByTestId('format-0')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('output-format')).toHaveValue('0');
   await expect(page.getByTestId('result-command')).toHaveText(
     commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -outfmt 0'),
   );
@@ -2876,7 +2882,7 @@ test('after the browser removed the stored results, the Outputs, Export and Down
   await expect(problem).toHaveText(`Not saved: ${removed}`);
   await expect(output).toHaveCount(0);
   // The format shown before cannot be read either.
-  await page.getByTestId('format-6').click();
+  await page.getByTestId('output-format').selectOption('6');
   await expect(problem).toHaveAttribute('data-failed', '1:6');
   await expect(problem).toHaveText(`The results of run 1 could not be read: ${removed}`);
   await expect(output).toHaveCount(0);
@@ -2938,14 +2944,15 @@ test("Additional options' -outfmt with fields adds its output to the Outputs, Ex
     await waitStatus(page, run, 'completed');
     await chooseRun(page, run);
     await page.getByTestId('results-view-outputs').click();
-    await expect(page.getByTestId('results-outputs').getByRole('tab')).toHaveText(['outfmt 0', 'outfmt 6', 'outfmt 7', `outfmt ${outfmt}`]);
-    await page.getByTestId('format-custom').click();
-    await expect(output).toHaveAttribute('data-shown', `${run}:4`);
+    // The run's own -outfmt comes first in the Output format (WUX-3 design §5.4).
+    await expect(page.getByTestId('output-format')).toHaveValue('own');
+    await expect(page.getByTestId('output-format-own')).toHaveText(formatLabel(outfmt));
+    await expect(output).toHaveAttribute('data-shown', `${run}:${outfmt}`);
     const names = inputNames((await command.textContent()) ?? '');
     await expect(command).toHaveText(
       commandPattern(`losat ${id} -query `, { source: madeName(run, id, 'query') }, ' -subject ', { source: madeName(run, id, 'subject') }, ` -outfmt '${outfmt}'`),
     );
-    await expect(page.getByTestId('export-output')).toHaveText(`Export outfmt ${outfmt}`);
+    await expect(page.getByTestId('export-output')).toHaveText('Download');
     const text = (await output.textContent()) ?? '';
     if (!BUILD_HAS_ENGINE) expect(text).toContain(`# -outfmt ${outfmt}\n`);
     else if (NATIVE !== undefined) {
@@ -2959,12 +2966,12 @@ test("Additional options' -outfmt with fields adds its output to the Outputs, Ex
       expect(text.length).toBeGreaterThan(0);
     }
     // The formats of every run: their own -outfmt in place of the argv's.
-    await page.getByTestId('format-6').click();
+    await page.getByTestId('output-format').selectOption('6');
     await expect(output).toHaveAttribute('data-shown', `${run}:6`);
     await expect(command).toHaveText(`losat ${id} -query ${names.query} -subject ${names.subject} -outfmt 6`);
     // Export and "Download All" save it byte for byte, as BLAST+'s custom format of its number.
-    await page.getByTestId('format-custom').click();
-    await expect(output).toHaveAttribute('data-shown', `${run}:4`);
+    await page.getByTestId('output-format').selectOption('own');
+    await expect(output).toHaveAttribute('data-shown', `${run}:${outfmt}`);
     await page.getByTestId('export-output').click();
     await page.getByTestId('results-download-all').click();
     const item = page.getByTestId('results-download-menu').getByTestId('results-download-custom');
@@ -2988,13 +2995,14 @@ test("Additional options' -outfmt with fields adds its output to the Outputs, Ex
   await waitStatus(page, cases.length + 1, 'completed');
   await chooseRun(page, cases.length + 1);
   await page.getByTestId('results-view-outputs').click();
-  await expect(page.getByTestId('results-outputs').getByRole('tab')).toHaveText(['outfmt 0', 'outfmt 6', 'outfmt 7']);
+  const last = cases[cases.length - 1]![0];
+  await expect(page.getByTestId('output-format')).toHaveValue('0');
+  await expect(page.getByTestId('output-format').locator('option')).toHaveText(programFormats(last).map((number) => formatLabel(String(number))));
   await page.getByTestId('results-download-all').click();
-  // The three formats, and the query and subject that were pasted: files of LOSAT's that the command names (line WQA's D22).
+  // Every format of the program, and the query and subject that were pasted: files of LOSAT's that the command names (line
+  // WQA's D22).
   await expect(page.getByTestId('results-download-menu').getByRole('button')).toHaveText([
-    'Pairwise (outfmt 0)',
-    'Tabular (outfmt 6)',
-    'Tabular with comment lines (outfmt 7)',
+    ...programFormats(last).map((number) => formatLabel(String(number))),
     new RegExp(`^${madeName(cases.length + 1, cases[cases.length - 1]![0], 'query')} \\(-query\\)$`),
     new RegExp(`^${madeName(cases.length + 1, cases[cases.length - 1]![0], 'subject')} \\(-subject\\)$`),
   ]);
@@ -3092,11 +3100,12 @@ test("Additional options' -outfmt of another format adds its output to the Outpu
     await waitStatus(page, run, 'completed');
     await chooseRun(page, run);
     await page.getByTestId('results-view-outputs').click();
-    await expect(page.getByTestId('results-outputs').getByRole('tab')).toHaveText(['outfmt 0', 'outfmt 6', 'outfmt 7', `outfmt ${outfmt}`]);
-    await page.getByTestId('format-custom').click();
-    await expect(page.getByTestId('export-output')).toHaveText(`Export outfmt ${outfmt}`);
+    // The run's own -outfmt comes first in the Output format (WUX-3 design §5.4).
+    await expect(page.getByTestId('output-format')).toHaveValue('own');
+    await expect(page.getByTestId('output-format-own')).toHaveText(formatLabel(outfmt));
+    await expect(page.getByTestId('export-output')).toHaveText('Download');
     if (binary) await expect(output).toHaveCount(0);
-    else await expect(output).toHaveAttribute('data-shown', `${run}:4`);
+    else await expect(output).toHaveAttribute('data-shown', `${run}:${outfmt}`);
     const text = binary ? '' : ((await output.textContent()) ?? '');
     await page.getByTestId('export-output').click();
     await page.getByTestId('results-download-all').click();
@@ -3165,13 +3174,13 @@ test("the output of a long -outfmt fits a phone's width", async ({ page }) => {
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-custom').click();
-  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:4');
+  await expect(page.getByTestId('output-format')).toHaveValue('own');
+  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `1:${outfmt}`);
   await page.getByTestId('results-download-all').click();
   await expect(page.getByTestId('results-download-custom')).toBeVisible();
   const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(wide[0], 'the page is wider than the window').toBeLessThanOrEqual(wide[1]!);
-  for (const id of ['format-custom', 'export-output', 'results-download-custom', 'result-command']) {
+  for (const id of ['output-format', 'column-picker', 'output-delimiter', 'export-output', 'results-download-custom', 'result-command']) {
     const box = (await page.getByTestId(id).boundingBox())!;
     expect(box.x + box.width, id).toBeLessThanOrEqual(390);
   }

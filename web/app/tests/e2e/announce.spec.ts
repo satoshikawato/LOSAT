@@ -385,16 +385,16 @@ test('the output text of the Outputs view is a Tab stop and scrolls with the key
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-0').click();
+  await page.getByTestId('output-format').selectOption('0');
   const output = page.getByTestId('result-output');
   await expect(output).toHaveAttribute('data-shown', '1:0');
   await expect(page.getByRole('region', { name: 'outfmt 0 output' })).toBeVisible();
   await expect(output).toHaveAttribute('tabindex', '0');
-  // Between the format tabs and the text, the run's made inputs (here the pasted query and subject) each have their
+  // Between the format select and the text, the run's made inputs (here the pasted query and subject) each have their
   // Download button (line WQA's D22): the text is the Tab stop after them.
   await expect(page.getByTestId('outputs-query-download')).toBeVisible();
   await expect(page.getByTestId('outputs-subject-download')).toBeVisible();
-  await page.getByTestId('format-7').focus();
+  await page.getByTestId('output-format').focus();
   expect(await tabTo(page, 'result-output', 3)).toBe(true);
   await pressUntilScrolled(page, 'PageDown', output, 'scrollTop');
   expect(await focused(page)).toBe('result-output');
@@ -490,7 +490,7 @@ test('axe finds nothing on the pages that these changes touch', async ({ page })
     await page.getByTestId(tab).click();
     await expect(page.getByTestId(shown)).toBeVisible();
     if (tab === 'results-view-outputs') {
-      await page.getByTestId('format-0').click();
+      await page.getByTestId('output-format').selectOption('0');
       await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:0');
     }
     expect(await violations(page), tab).toEqual([]);

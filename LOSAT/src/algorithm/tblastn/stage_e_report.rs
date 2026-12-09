@@ -653,6 +653,22 @@ pub(super) fn render(
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
+        // A database sequence that the scope finds as a query of the report has that query's id
+        // and length in the tables (`common::tabular::TabularSubjects`), and so in the caller's
+        // records (`FormatObserver::found_subjects`).
+        if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
+            (shown, outputs.observer.as_deref_mut())
+        {
+            if seen.any() {
+                let subjects =
+                    crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
+                        seen.of(q, *reported.ordinals.get(rank)?)
+                    });
+                if !subjects.is_empty() {
+                    observer.found_subjects(subjects);
+                }
+            }
+        }
     }
     // Before any format of the call is written, the refusals of what the description lines show
     // (outfmt 0 to 4, `common::database::refuse_described_lines`, line RG-KB item 12 review 1),

@@ -753,16 +753,25 @@ impl FoundSubject {
                 continue;
             }
             if let Some(bioseq) = found(pair.0 as usize, pair.1 as usize) {
-                subjects.push(FoundSubject {
-                    pair,
-                    id: crate::api::Id::new(&bioseq.tabular_ids()[2]),
-                    length: bioseq.length(),
-                });
+                subjects.push(FoundSubject::of_bioseq(pair, bioseq));
             }
         }
         subjects.sort_by_key(|subject| subject.pair);
         subjects.dedup_by_key(|subject| subject.pair);
         subjects
+    }
+
+    /// The found subject of the pair `pair` whose found query is `bioseq`: its `saccver` and
+    /// letters, as the tables write them.
+    pub(crate) fn of_bioseq(
+        pair: (u32, u32),
+        bioseq: &crate::report::shown_bioseq::FoundBioseq,
+    ) -> FoundSubject {
+        FoundSubject {
+            pair,
+            id: crate::api::Id::new(&bioseq.tabular_ids()[2]),
+            length: bioseq.length(),
+        }
     }
 
     /// The found subject of the pair (`q_idx`, `s_idx`) of `subjects` (sorted, `of_hits`).

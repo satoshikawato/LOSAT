@@ -5804,7 +5804,10 @@ impl<'d> ShownHolders<'d> {
     }
 
     /// The Bioseq that the record writers write for the subject `key` of `loads` (`ordinal`, with
-    /// the record `subject`) where its loads give another sequence's (`HitLoads::written_holder`):
+    /// the record `subject`) where its loads give another sequence's (`HitLoads::written_holder`),
+    /// in the scope whose answers `loads` gives (`HitLoads::in_report`: BLASTP's checks, one
+    /// record per scope of its call's walk, line DBID hlb; `HitLoads::merged`: the call's record,
+    /// the one scope of the other programs' calls, TBLASTN's until that line's step 2e):
     /// that sequence's record as the reports read it (`holder_record`, by its ordinal id: also
     /// where an earlier query batch or call reported it), loaded by its line, with its length
     /// (the program's rule, `HolderLength`). `tables`: what the tables read of
@@ -5847,7 +5850,7 @@ impl<'d> ShownHolders<'d> {
     /// `description_line_refusal`).
     pub(crate) fn shown(
         &self,
-        loads: &crate::report::db_subject::HitLoads,
+        loads: crate::report::db_subject::ScopeLoads<'_>,
         key: usize,
         (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
         (tables, finds): (HolderTables, crate::report::query_bioseq::ScopeFinds),
@@ -5899,7 +5902,7 @@ impl<'d> ShownHolders<'d> {
         // The written holder's texts against the lookups before each batch's prefetch that gave
         // another sequence for the subject (RG-D pf-batch D2).
         self.lookups
-            .each_shown(loads.prefetched_batches(key), |_, lookups| {
+            .each_shown(loads.loads().prefetched_batches(key), |_, lookups| {
                 if lookups.load_differs(
                     self.db,
                     texts,
@@ -6014,7 +6017,7 @@ impl<'d> ShownHolders<'d> {
     /// `db.hr1.bp.lru*.6t`). `None` where neither holds.
     fn holder_lines(
         &self,
-        loads: &crate::report::db_subject::HitLoads,
+        loads: crate::report::db_subject::ScopeLoads<'_>,
         key: usize,
         (set, line): (&crate::seqid::DeflineSet, usize),
         target: &crate::seqid::ParsedSeqId,

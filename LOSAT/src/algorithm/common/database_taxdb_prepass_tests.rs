@@ -5658,7 +5658,7 @@ fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_
         );
         let shown = holders
             .shown(
-                &loads,
+                loads.merged(),
                 0,
                 (2, &*subject),
                 (HolderTables::default(), Default::default()),

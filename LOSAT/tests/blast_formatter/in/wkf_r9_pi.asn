@@ -127,7 +127,7 @@ NLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
           },
           {
             id str "seq_percent_identity",
-            value real { 50, 10, 0 }
+            value real { 5, 10, 1 }
           },
           {
             id str "num_ident",

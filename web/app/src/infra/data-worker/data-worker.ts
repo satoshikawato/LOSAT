@@ -28,8 +28,10 @@ import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
+import { savedStore } from '../data/saved-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
 import { FakeInputChecker, FakeScanner } from '../fake/fake-fasta';
+import { COUNTS_STORE_LOOKUPS, COUNTS_STORE_METHODS, EXAMPLE_STORE_LOOKUPS, EXAMPLE_STORE_METHODS } from './methods';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
 
@@ -86,8 +88,9 @@ if (ENGINE_ASSETS === null) {
 
 // The session's storage opens in the background (session.ts): a source is read once the session's lock is known, which
 // the page watches to learn that this worker ended, and the calls that need the storage, the saved Example sets or the
-// saved counts wait for them (serve.ts, DATA_WORKER_NEEDS in methods.ts).
-const { lock, session: started } = beginDataSession({ token, locks, opfs: opfsAccess });
+// saved counts wait for them (serve.ts, DATA_WORKER_NEEDS in methods.ts). The stores of saved copies open once the
+// session has reached the storage, before the check of its own directory (saved-store.ts).
+const { lock, reached, session: started } = beginDataSession({ token, locks, opfs: opfsAccess });
 const data = new DataService({
   session: started,
   scanner,
@@ -98,44 +101,47 @@ const data = new DataService({
   estimate: estimateStorage,
 });
 
+/** The session's Web Locks, which a session that reached the storage holds (savedStore opens a store only then). */
+function heldLocks(): SessionLocks {
+  if (locks === undefined) throw new Error('this browser has no Web Locks API');
+  return locks;
+}
+const session = { reached, session: started };
+
 /**
  * Saved Example sets last only where the session's data does (OPFS, under Web Locks); elsewhere
  * nothing is kept and each tab downloads again.
  */
-const examples = started.then(async (session): Promise<ExampleStore> => {
-  if (session.fallbackReason === undefined && locks !== undefined) {
-    try {
-      return await opfsExampleStore(locks);
-    } catch {
-      // No OPFS for examples: nothing is kept.
-    }
-  }
-  return {
-    readExample: async () => undefined,
-    saveExample: async () => undefined,
-    deleteExample: async () => undefined,
-  };
-});
+const noExamples: ExampleStore = {
+  readExample: async () => undefined,
+  saveExample: async () => undefined,
+  deleteExample: async () => undefined,
+};
+const examples: Promise<ExampleStore> = savedStore(
+  session,
+  (): Promise<ExampleStore> => opfsExampleStore(heldLocks()),
+  noExamples,
+  EXAMPLE_STORE_METHODS,
+  EXAMPLE_STORE_LOOKUPS,
+);
 
 /** Saved WindowMasker counts last where the saved Example sets do; elsewhere each tab keeps its own download. */
-const counts = started.then(async (session): Promise<CountsStore> => {
-  if (session.fallbackReason === undefined && locks !== undefined) {
-    try {
-      return await opfsCountsStore(locks, estimateStorage);
-    } catch {
-      // No OPFS for counts: nothing is kept.
-    }
-  }
-  return {
-    readCounts: async () => undefined,
-    listCounts: async () => [],
-    beginCounts: async () => undefined,
-    appendCounts: async () => undefined,
-    finishCounts: () => Promise.reject(new Error('this browser keeps no counts')),
-    closeCounts: async () => undefined,
-    deleteCounts: async () => undefined,
-  };
-});
+const noCounts: CountsStore = {
+  readCounts: async () => undefined,
+  listCounts: async () => [],
+  beginCounts: async () => undefined,
+  appendCounts: async () => undefined,
+  finishCounts: () => Promise.reject(new Error('this browser keeps no counts')),
+  closeCounts: async () => undefined,
+  deleteCounts: async () => undefined,
+};
+const counts: Promise<CountsStore> = savedStore(
+  session,
+  (): Promise<CountsStore> => opfsCountsStore(heldLocks(), estimateStorage),
+  noCounts,
+  COUNTS_STORE_METHODS,
+  COUNTS_STORE_LOOKUPS,
+);
 
 serveDataWorker(self as unknown as RpcEndpoint, {
   data,

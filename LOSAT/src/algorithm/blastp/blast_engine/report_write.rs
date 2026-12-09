@@ -2612,7 +2612,10 @@ pub(super) fn write_phi_text(
                     subject_ids,
                     subject_accessions,
                     view.listed_titles.as_ref(),
-                    (view.hit_loads, view.held),
+                    // The holders of the pairs of the batch's query with letters, whose
+                    // lists the pairs read (`HeldLetters::batch_pairs`), though the rows' query
+                    // is the batch's first (line DBID hlb 2c, review rv2c S1).
+                    (view.hit_loads, view.held, Some(batch.searched)),
                     &[no_set],
                     None,
                     context,
@@ -2679,7 +2682,7 @@ pub(super) fn write_text(
         subject_ids,
         subject_accessions,
         view.listed_titles.as_ref(),
-        (view.hit_loads, view.held),
+        (view.hit_loads, view.held, None),
         no_alignment_set,
         psiblast_hits_found.as_deref(),
         context,

@@ -2805,7 +2805,9 @@ fn batch_holder_ids(
 /// of the rows' query finds a query Bioseq (`listed_titles`, `ListedTitles::found_at`) shows that
 /// query's `saccver`, as every table does (`tabular::TabularSubjects::values_for`); one for which
 /// the rows' query's batch only loads a holder (`held`, `report_prep::HeldLetters::batch_holder`,
-/// line DBID hlb) shows the holder's.
+/// line DBID hlb) shows the holder's: by the pair of the rows' query, or of `held_query` where
+/// that is given (psiblast `-phi_pattern`'s batch whose rows are its first query's, the pairs
+/// its query's with letters; line DBID hlb 2c, review rv2c S1).
 fn write_blastp_tabular_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
     outfmt: OutputFormat,
@@ -2815,9 +2817,10 @@ fn write_blastp_tabular_hit_lists(
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     subject_accessions: &[Option<[Arc<[u8]>; 2]>],
     listed_titles: Option<&database::ListedTitles<'_>>,
-    (loads, held): (
+    (loads, held, held_query): (
         &crate::report::db_subject::HitLoads,
         &report_prep::HeldLetters,
+        Option<usize>,
     ),
     query_batch_skipped: &[bool],
     hits_found: Option<&[usize]>,
@@ -2845,7 +2848,7 @@ fn write_blastp_tabular_hit_lists(
             subject_ids,
             subject_accessions,
             finding,
-            (loads, held),
+            (loads, held, held_query),
             query_batch_skipped,
             hits_found,
             context,
@@ -2867,7 +2870,7 @@ fn write_blastp_tabular_hit_lists(
             subject_ids,
             subject_accessions,
             None,
-            (loads, held),
+            (loads, held, held_query),
             query_batch_skipped,
             hits_found,
             context,
@@ -2891,9 +2894,10 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     subject_accessions: &[Option<[Arc<[u8]>; 2]>],
     finding: Option<&database::ListedTitles<'_>>,
-    (loads, held): (
+    (loads, held, held_query): (
         &crate::report::db_subject::HitLoads,
         &report_prep::HeldLetters,
+        Option<usize>,
     ),
     query_batch_skipped: &[bool],
     hits_found: Option<&[usize]>,
@@ -2957,7 +2961,8 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
                 let held_ids = match found {
                     Some(_) => None,
                     None => hsp_list.hsps.first().and_then(|first| {
-                        batch_holder_ids(held, first.q_idx as usize, first.s_idx as usize)
+                        let q_idx = held_query.unwrap_or(first.q_idx as usize);
+                        batch_holder_ids(held, q_idx, first.s_idx as usize)
                     }),
                 };
                 (found, held_ids)
@@ -3052,7 +3057,8 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
                             };
                             let kept_held = match found {
                                 None if HAS_FOUND => {
-                                    batch_holder_ids(held, hsp.q_idx as usize, kept)
+                                    let q_idx = held_query.unwrap_or(hsp.q_idx as usize);
+                                    batch_holder_ids(held, q_idx, kept)
                                 }
                                 _ => None,
                             };

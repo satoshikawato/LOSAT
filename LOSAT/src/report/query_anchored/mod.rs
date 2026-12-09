@@ -1668,21 +1668,21 @@ struct RowData {
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422 (`s_GetFrame`)
 /// A row whose width in the merged map is 3 (`GetWidth`) has a frame of 1 to 3 or -1 to -3, every
 /// other row 0, whatever the program: the query's row of a BLASTX section whose merge sets no
-/// widths (its only subject the query's own nucleotide Bioseq, `aln_mix`) has the frame 0 and
-/// shows none of the query's masks of a frame. The query's row of width 3 (a translated query's
-/// with protein subjects, TBLASTX's, a nucleotide query row of a BLASTP section in
-/// `blast_formatter`, `Hsps::set_other_query_row`) has `s_GetFrame`'s frame of its positions and
-/// shows the query's masks of that frame. On the plus strand it is that of its first position,
-/// `GetSeqStart % 3 + 1`: in a group of a plus frame the group's (every HSP of the group starts
-/// in it), and in the first group also where that position is a BLASTX HSP's of length 0 of
-/// another frame (`HspStrands::no_widths`) or the BLASTP section's. A merge with `fPreserveRows`
-/// puts its first row on the plus strand; only one with `fForceTranslation` (BLASTX's minus
-/// frames, TBLASTX) can put it on the minus strand, whose frame `s_GetFrame` takes of its last
-/// position and the record's length: there the row takes the group's frame (`group_frame`), which
-/// is that one wherever the row's HSPs are of the group's frame (every HSP but one whose query row
-/// starts with a gap, `HspStrands::master_frame`). The subjects' masks have none (`Mask`), so
-/// `x_OutputSeq` (where `locFrame` equals `frame`) shows none on a subject's row of width 3
-/// (TBLASTN's, TBLASTX's).
+/// widths (its only subject the query's own nucleotide Bioseq, `aln_mix`) has the frame 0 and shows
+/// none of the query's masks of a frame. The query's row of width 3 (a translated query's with
+/// protein subjects, TBLASTX's, a nucleotide query row of a BLASTP section in `blast_formatter`,
+/// `Hsps::set_other_query_row`) has `s_GetFrame`'s frame of its positions and shows the query's
+/// masks of that frame. On the plus strand it is the frame of its first position (`GetSeqStart`;
+/// the frame +1 for a position divisible by 3): in a group of a plus frame the group's (every HSP
+/// of the group starts in it), and in the first group also where that position is a BLASTX HSP's of
+/// length 0 of another frame (`HspStrands::no_widths`) or the BLASTP section's. A merge with
+/// `fPreserveRows` puts its first row on the plus strand; only one with `fForceTranslation`
+/// (BLASTX's minus frames, TBLASTX) can put it on the minus strand, whose frame `s_GetFrame` takes
+/// of its last position and the record's length: there the row takes the group's frame
+/// (`group_frame`), which is that one wherever the row's HSPs are of the group's frame (every HSP
+/// but one whose query row starts with a gap, `HspStrands::master_frame`). The subjects' masks have
+/// none (`Mask`), so `x_OutputSeq` (where `locFrame` equals `frame`) shows none on a subject's row
+/// of width 3 (TBLASTN's, TBLASTX's).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:483-489
 /// (`m_PositiveStrand` of the first row: `aln_mix::Mix::place`.)

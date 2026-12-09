@@ -17,7 +17,7 @@ name: Nightly
 #
 # Pull requests into dev run no job of platform-checks.yml (Windows, macOS and Linux arm64: cargo
 # test and the outputs), and nothing else runs it on dev: the last Windows cargo test of dev was
-# on 2026-11-23 when the full run of the release candidate on 2026-12-09 found 34 Windows failures
+# on 2026-11-23, and the full run of the release candidate on 2026-12-09 found 34 Windows failures
 # and macOS jobs past their time limit. So a scheduled run also starts the full set of
 # platform-checks.yml on dev (job `dev-platform`) when dev's head moved, and fails when the last
 # completed run of it on dev did not pass, in the same way as job `dev`.

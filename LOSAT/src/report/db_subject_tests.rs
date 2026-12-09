@@ -2538,7 +2538,7 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
         found.check_load(HitLoad::Loaded, false),
         HeldHitCheck::Fetched(HitLoad::Loaded)
     );
-    // A later `Hit` of the report throws: no record is written; another sequence's blob is
+    // A later `Hit`'s throw fails the report: no record is written; another sequence's blob is
     // checked for its texts.
     assert_eq!(
         hit(Some((h, 1))).check_load(HitLoad::Loaded, true),

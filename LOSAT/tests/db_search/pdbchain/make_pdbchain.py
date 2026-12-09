@@ -97,6 +97,9 @@ chain 65, ALT_X2 letters of seed ALT_X2_SEED), and `q_dual2x.faa` the query `gb|
 of X's letters, then X2's: X2's Seq-align id is another than X's, and its `Hit` is caught too. `pdbdualy` holds
 `first`, the dual record and Y, a record of X's letters with the Seq-id `gb|AB600005.1|` alone: with the prefetch
 off, `q_dualx.faa` (`qx`) runs two rounds whose second report carries the dual record's caught `Hit`.
+`q_tagdualdt.faa` (`qdt`) is the query of `qd`'s letters, then `qa`'s: on `pdbtagdual` with the prefetch off, its
+report catches the dual record's `Hit`, and the later `Hit` of the record with the text tag throws on its id in
+the `catch` too (the length's lookup, outside any `try`), which ends the report where NCBI's ends.
 
 `pdbnthrow` (line DBID item rf-2, review 1 L1) is a nucleotide database of two records: `lcl|nohit0` (letters
 without a hit, NOHIT_SEED), then `pdbn`'s first record with one definition line of the Seq-ids `pdb|1AB1|B`,
@@ -533,6 +536,8 @@ def main(ncbi_bin, names):
     for name, translate in (("q_tagdual.faa", str), ("q_tagdual.fna", back)):
         with open(os.path.join(HERE, name), "w") as f:
             f.write("".join(f">{line}\n{translate(letters_q)}\n" for line, letters_q in queries))
+    with open(os.path.join(HERE, "q_tagdualdt.faa"), "w") as f:
+        f.write(">qdt the dual record letters then the text tag letters\n" + seq + queries[1][1] + "\n")
     stop_queries = [("qad tag letters then the dual record's", queries[1][1] + record_letters(seq, DUAL[1][1])),
                     ("qx X letters", alt_x)]
     for name, translate in (("q_tagdualx.faa", str), ("q_tagdualx.fna", back)):

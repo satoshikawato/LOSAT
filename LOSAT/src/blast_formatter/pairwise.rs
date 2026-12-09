@@ -4723,7 +4723,7 @@ fn described_by_query(
             );
             let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default())
                 .with_bioseq_titles(titles);
-            Arc::make_mut(subject).set_described_as(record, !query.nucleotide);
+            Arc::make_mut(subject).set_described_as(Arc::new(record), !query.nucleotide);
             Ok(())
         }
         Some(Finds::Several) => Err(refused(

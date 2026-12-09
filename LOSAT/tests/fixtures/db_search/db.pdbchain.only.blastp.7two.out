@@ -1,0 +1,11 @@
+# BLASTP 2.17.0+
+# Query: qd4 the letters of pdbonly's 1AB4 record
+# Database: tests/db_search/pdbchain/pdbonly
+# Fields: query id, subject seq
+# 1 hits found
+qd4	MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWWYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM
+# BLASTP 2.17.0+
+# Query: pdq the duplicated record's letters
+# Database: tests/db_search/pdbchain/pdbonly
+# Fields: query id, subject seq
+# 1 hits found

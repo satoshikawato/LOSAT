@@ -59,6 +59,13 @@ first record holds the letters of `../of1/selfseg3.fa`, and `q_pdb1ab6s.faa` the
 with `-parse_deflines -seg yes`, NCBI 2.17.0 aborts on the query-anchored views (exit 134), as it does for
 `../of1/selfseg3`, whose record is both a query and a subject (PD-LOSAT-NCBI-DEFECTS 1.23).
 
+`pdbnnorm` and `pdbnnself` (line DBID-HLB hlb-pb2, review rv2 P-B2 of PR #1992) are their BLASTN twins: nucleotide
+databases of `pdbnorm`'s records back-translated (its definition lines, rewrites and keys; no taxids), `pdbnnself`'s first
+record holding the letters of `../of1/bself81.fa`. `q_pdb1ab6.fna` is the query `pdb|1ab6|A` of `pdbnnorm`'s first
+record's letters, whose rows BLASTN's outfmt 1 to 4 write as the query's Bioseq under `-parse_deflines`; `q_pdb1ab6s.fna`
+the query `pdb|1ab6|A` of the letters of `../of1/bself81_q.fa`: with `-task blastn -parse_deflines`, NCBI 2.17.0 aborts on
+the query-anchored views (exit 134), as it does for `../of1/bself81`, whose record is both a query and a subject.
+
 `q_pdb1ab1.faa` is the query `pdb|1AB1|A` of the duplicated record's letters (decision KB-12-1 of line RG-KB item 12): read
 with `-parse_deflines`, its Bioseq holds the id of the handle of `1AB1` chain 321 (chain 65), so NCBI's scope finds the
 query for that sequence in `pdbonly` and `pdbtwo`.

@@ -3,7 +3,7 @@
 
 # Introduction
 
-LOSAT runs NCBI BLAST+ 2.17.0 locally in one standalone Rust executable (`losat`), with no BLAST+ installation or C/C++ libraries required. Prefix commands with `losat` (`losat blastn ...`), or run `losat --install-shims` so pipelines calling `blastn` or `makeblastdb` work unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)). Search results are identical at every `-num_threads`, `-subject` searches use all requested threads, and searches and `makeblastdb` read `.gz`, `.bz2`, and `.zst` FASTA directly.
+LOSAT is a fast, standalone Rust implementation of NCBI BLAST+ 2.17.0 in one executable (`losat`), requiring no BLAST+ installation or C/C++ libraries. Prefix commands with `losat` (`losat blastn ...`), or run `losat --install-shims` so pipelines calling `blastn` or `makeblastdb` work unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)). Search results are identical at every `-num_threads`, `-subject` searches use all requested threads, and searches and `makeblastdb` read `.gz`, `.bz2`, and `.zst` FASTA directly.
 
 On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte apart from the version line (`BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), `LOSAT` error prefixes, and the intentional differences on [Differences from NCBI BLAST+](differences.md). `losat makeblastdb` writes databases that NCBI BLAST+ reads, and LOSAT reads NCBI's prebuilt databases such as `swissprot` and CDD ([BLAST databases](databases.md)). `rpsbproc` also reads NCBI's CDD data files.
 

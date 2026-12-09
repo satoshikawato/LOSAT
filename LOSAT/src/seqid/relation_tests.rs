@@ -84,6 +84,74 @@ fn the_scope_finds_a_query_by_its_own_id_before_a_weak_match() {
     assert_eq!(index.display_found(&reported("lcl|qq", None)), None);
 }
 
+// Line RG-XT item X7-6, fix round F4 of #1991: a `-subject` record's find among the queries is by
+// its Seq-align id, else by its display id (`record_found`), and a find of several queries or of
+// none numbered names the first query read whose ids alone find the record as that find does: by
+// the same id of it and as weakly (`finds_as`).
+#[test]
+fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
+    let queries = [id("gb|AAQ00001.1|"), id("gb|AAQ00001.2|"), id("lcl|qq")];
+    let index = QueryIndex::of_shown(queries.iter().enumerate()).with_later(Some(3..5));
+    let finds = QueryFinds::Index(&index);
+    let one = |text: &str| QueryIndex::of_shown([(0, &id(text))]);
+    // By the Seq-align id (before the display id): the versions of an accession, weakly.
+    let several = reported("gb|AAQ00001|", Some("lcl|qq"));
+    let find = finds.record_found(&several).expect("a find");
+    assert_eq!(
+        find,
+        RecordFound {
+            found: Found::Several { weak: true },
+            own: true
+        }
+    );
+    assert!(one("gb|AAQ00001.2|").finds_as(&several, find));
+    // Not a query that finds the record by the id itself where the find is weak, nor one found
+    // by the other id (the display id).
+    assert!(!one("gb|AAQ00001|").finds_as(&several, find));
+    assert!(!one("lcl|qq").finds_as(&several, find));
+    // The keys alone of the scope: the find unnumbered, as weakly.
+    let set = QueryIndex::of_shown(queries.iter().enumerate()).finish();
+    let unnumbered = QueryFinds::Keys(&set)
+        .record_found(&several)
+        .expect("a find");
+    assert_eq!(
+        unnumbered,
+        RecordFound {
+            found: Found::Unnumbered { weak: true },
+            own: true
+        }
+    );
+    assert!(one("gb|AAQ00001.1|").finds_as(&several, unnumbered));
+    // Else by the display id, which a query found by the Seq-align id does not find.
+    let display = reported("gi|5", Some("lcl|qq"));
+    let find = finds.record_found(&display).expect("a find");
+    assert_eq!(
+        find,
+        RecordFound {
+            found: Found::Query {
+                item: 2,
+                weak: false
+            },
+            own: false
+        }
+    );
+    assert!(one("lcl|QQ").finds_as(&display, find));
+    assert!(!one("gi|5").finds_as(&display, find));
+    assert_eq!(finds.record_found(&reported("gi|5", Some("lcl|zz"))), None);
+    // A later batch's generated id, which a query of that id finds by the id itself.
+    let generated = reported("lcl|Query_4", None);
+    let find = finds.record_found(&generated).expect("a find");
+    assert_eq!(
+        find,
+        RecordFound {
+            found: Found::Later,
+            own: true
+        }
+    );
+    assert!(one("lcl|query_4").finds_as(&generated, find));
+    assert!(!one("lcl|Query_3").finds_as(&generated, find));
+}
+
 // The generated ids of queries read without `-parse_deflines` (`lcl|Query_N` in any letter case,
 // review 2 of line RG item X7-1, B1, for the spelling) and, in outfmt 5 without the later records,
 // the later batches' numbers (probe `b1.bp.q2x.f5`).

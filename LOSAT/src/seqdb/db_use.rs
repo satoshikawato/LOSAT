@@ -44,6 +44,15 @@
 //! taxids below (a search's under `-db`, `blastdbcmd`'s retrieval), whatever it reads of the
 //! database (WQA DECISIONS 62 and 187: the files that the native open trace shows the run checking
 //! or opening, as NCBI BLAST+ 2.17.0's trace does).
+//!
+//! Two reads of a search follow LOSAT's engines where NCBI's run opens less (WQA DECISIONS 190): a
+//! search at `-outfmt` 13 or 14 without a file `-out` counts its databases' files as a search that
+//! runs does (LOSAT's engines open the subjects' headers before their XInclude check, where NCBI's
+//! ends at `UseXInclude` after the alias, index and `.Xin` files), and a `-db` search at `-outfmt`
+//! 8, 9, 11 and 12 looks for the taxonomy name database (LOSAT's engines look for it there; NCBI's
+//! report looks no name up). A refusal narrower than the run's own opens would let the run read
+//! its own log, so each narrows in the change that makes the engines open what NCBI opens (line
+//! WQA D35, items E1 and E2).
 
 use std::ffi::OsStr;
 

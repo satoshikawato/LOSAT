@@ -126,6 +126,10 @@ pub fn search_database_read_files(
     let strategy_db = strategy.and_then(|reads| reads.database.as_deref());
     let strategy_filtering_db = strategy.and_then(|reads| reads.filtering_db.as_deref());
     let mut db_use = crate::report::log_inputs::db_use(program.name(), arguments);
+    // LOSAT Web writes outfmt 13 and 14 as the files of `-out results`, which the command that it
+    // shows carries (docs/web/abi_v2.md, stream 4): its search reaches its report as that
+    // command's does, never NCBI's XInclude error of a run without a file `-out`.
+    db_use.note_option("out", Some(std::ffi::OsStr::new("results")));
     if strategy.is_some() {
         db_use.note_option("import_search_strategy", None);
     }

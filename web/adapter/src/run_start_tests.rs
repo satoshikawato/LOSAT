@@ -1148,6 +1148,10 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "taxdb.bti",
             true,
         ),
+        // The Web writes outfmt 13 and 14 as the files of `-out results`, which its shown
+        // command carries: that command reads the taxonomy name database and is refused, as on the
+        // command line (`blastp -outfmt 13 -out results -logfile taxdb.bti`), where one without a
+        // file `-out` ends at NCBI's XInclude error first (line WQA D35, WQA DECISIONS 187).
         (
             "db -outfmt 13 -logfile taxdb.bti",
             "blastp",

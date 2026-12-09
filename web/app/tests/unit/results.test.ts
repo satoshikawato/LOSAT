@@ -1090,12 +1090,20 @@ describe('ResultsBrowser', () => {
       [0, 1, 101, 150, true],
       [2, 2, 280, 300, true],
     ]);
-    // The HSP table's order does not change the Ranges'.
+    // The HSP table's order does not change the Ranges' or replace subjects/ranges references.
+    const subjectsBefore = results.state.get().subjects;
+    const rangesBefore = results.state.get().ranges;
     results.setHspSort({ key: 'bitScore', descending: false });
+    expect(results.state.get().subjects).toBe(subjectsBefore);
+    expect(results.state.get().ranges).toBe(rangesBefore);
+    expect(results.state.get().hsps.map((h) => h.id.rank)).toEqual([2, 0]);
     expect(ranges()).toEqual([
       [0, 1, 101, 150, true],
       [2, 2, 280, 300, true],
     ]);
+    // Sorting back to rank ascending restores the engine's order.
+    results.setHspSort({ key: 'rank', descending: false });
+    expect(results.state.get().hsps.map((h) => h.id.rank)).toEqual([0, 2]);
     // A filter that hides the first HSP keeps the second's number.
     results.setFilters({ maxEValue: 1e-15 });
     expect(ranges()).toEqual([[2, 2, 280, 300, true]]);

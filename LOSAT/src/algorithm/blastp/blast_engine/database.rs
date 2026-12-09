@@ -5012,7 +5012,6 @@ impl ListedTitles<'_> {
                             })
                     };
                     let finds = seen.scope_finds(listing(), ordinal);
-                    let seen_by_scope = finds.every;
                     let domain_record = domain
                         .binary_search_by_key(&rank, |&(shown, _)| shown)
                         .ok()
@@ -5021,6 +5020,9 @@ impl ListedTitles<'_> {
                     // the call's one where its reports are of one scope), with its checks there.
                     let mut first = None;
                     for scope_loads in loads.record_scopes(rank, listing()) {
+                        // Not where a held report's making loads the subject: that load asks the
+                        // database's loader (`ScopeLoads::load_seen`).
+                        let (load, seen_by_scope) = scope_loads.load_seen(rank, finds.every);
                         let shown = match &holders {
                             _ if domain_record.is_some() => domain_record.cloned(),
                             Some(holders) => self.shown_record(
@@ -5034,7 +5036,7 @@ impl ListedTitles<'_> {
                         let written = crate::report::shown_bioseq::Written::of(
                             shown.as_ref(),
                             (ordinal, subject),
-                            || scope_loads.load_seen(rank, seen_by_scope),
+                            || load,
                         );
                         written
                             .record

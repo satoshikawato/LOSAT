@@ -216,8 +216,9 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-argv')).toContainText(`-window_masker_taxid ${TAXID}`);
   const line = page.getByTestId('run-window-masker');
-  await expect(line).toContainText(`${TAXID}: wmasker.obinary from ftp.ncbi.nlm.nih.gov (2026-10-01), 568.6 kB,`);
-  await expect(line).toContainText(`SHA-256 ${sha256(COUNTS)}`);
+  await expect(line).toContainText(`${TAXID}: wmasker.obinary from ftp.ncbi.nlm.nih.gov (2026-10-01), 568.6 kB`);
+  await expect(line).not.toContainText('SHA-256');
+  await expect(line).toHaveAttribute('data-sha256', sha256(COUNTS));
   await expect(page.getByTestId('run-window-masker-url')).toHaveText(URL);
   await shoot(page.getByTestId('run-record'), '06-run-details', browserName);
   expect(site.away).toEqual([URL]);
@@ -236,7 +237,7 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-window-masker')).toContainText(`SHA-256 ${sha256(COUNTS)}`);
+  await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(COUNTS));
   expect(site.away).toEqual([URL]);
 
   // Delete removes them: the sentence returns, and a search needs the download again.
@@ -317,7 +318,7 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-window-masker')).toContainText(`SHA-256 ${sha256(COUNTS)}`);
+  await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(COUNTS));
 });
 
 test('Cancel stops the download and keeps what came', async ({ page }) => {
@@ -360,7 +361,7 @@ test('a file that changed on the site (another Last-Modified) is downloaded agai
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-window-masker')).toContainText(`SHA-256 ${sha256(changed)}`);
+  await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(changed));
   await expect(page.getByTestId('run-window-masker')).toContainText('(2026-10-02)');
 });
 
@@ -421,8 +422,7 @@ test.describe('the engine and the native CLI', () => {
       expect({ run, 0: sha256(outputs[0]), 6: sha256(outputs[6]), 7: sha256(outputs[7]) }).toEqual({ run, 0: native.sha256[0], 6: native.sha256[6], 7: native.sha256[7] });
       expect(sha256(warnings), `run ${run}: the warnings`).toBe(native.stderrSha256);
       const line = page.getByTestId('run-window-masker');
-      await expect(line).toContainText(`SHA-256 ${sha256(COUNTS)}`);
-      await expect(line).toContainText(expected === 'kept' ? 'kept from the previous search' : 'read for this search in');
+      await expect(line).toHaveAttribute('data-retained', expected === 'kept' ? 'true' : 'false');
       await page.getByTestId('tab-search').click();
     }
   });

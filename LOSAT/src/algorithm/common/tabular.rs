@@ -495,15 +495,20 @@ pub(crate) fn default_failure(
 }
 
 impl<'a> TabularSubjects<'a> {
-    /// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) says of it: a `-subject` record's title
+    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
+    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
+    /// record's title
     /// (`report::tabular::failed_record_title`), or the database sequence and the load that throws
     /// or its definition line without a Seq-id (`report::tabular::failed_database_subject`).
     #[cold]
-    pub(crate) fn stopped_subject(&self, s_idx: usize, lineless: bool) -> String {
+    pub(crate) fn stopped_subject(
+        &self,
+        s_idx: usize,
+        lineless: bool,
+    ) -> crate::report::tabular::StoppedSubject {
         match *self {
             TabularSubjects::Records { records, .. } => {
-                crate::report::tabular::failed_record_title(s_idx, records[s_idx].shown_id())
+                crate::report::tabular::StoppedSubject::record(s_idx, records[s_idx].shown_id())
             }
             TabularSubjects::Database {
                 ordinals,
@@ -511,7 +516,7 @@ impl<'a> TabularSubjects<'a> {
                 parsed,
                 loads,
                 ..
-            } => crate::report::tabular::failed_database_subject(
+            } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
                 loads.thrown(s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),

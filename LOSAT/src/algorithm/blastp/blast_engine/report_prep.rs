@@ -178,23 +178,44 @@ impl<'a> BatchScopes<'a> {
     }
 
     /// The records of the run's numbering (`scope_records`) and those that NCBI's reader added
-    /// for the batch of the searched queries `span`: the batch that starts at `span`'s first
-    /// query (`query_batches` are the run's in input order, `RangedQueries::batches`: each starts
-    /// where the one before ends, and only the last can be empty, so no two start at one query).
+    /// for the batch of the searched queries `span` (`batch_input`): the batch that starts at
+    /// `span`'s first query (`query_batches` are the run's in input order,
+    /// `RangedQueries::batches`: each starts where the one before ends, and only the last can be
+    /// empty, so no two start at one query).
     fn batch_records(self, span: &Range<usize>) -> (&'a [FastaRecord], Range<usize>) {
+        let (records, batch, _) = self.batch_input(|batches| {
+            let first = batches.partition_point(|batch| batch.searched.start < span.start);
+            batches.get(first).filter(|batch| batch.searched == *span)
+        });
+        (records, batch)
+    }
+
+    /// The batch of `batches` whose searched queries hold the call's query `at`, if any: the one
+    /// lookup of `arrival_scope` and `skipped_records`. `query_batches` are in the order of their
+    /// searched queries, each starting where the one before ends
+    /// (`seq_range::QueryInput::batches`), so at most one holds `at`.
+    fn batch_holding(batches: &[RangedBatch], at: usize) -> Option<&RangedBatch> {
+        batches
+            .get(batches.partition_point(|batch| batch.searched.end <= at))
+            .filter(|batch| batch.searched.contains(&at))
+    }
+
+    /// The records of the run's numbering, those that NCBI's reader added for the batch that
+    /// `find` takes from the run's batches (`query_batches`; psiblast's and deltablast's rounds:
+    /// the round's batch, `BlastpReports::scope_records`, whatever `find`), and whether the
+    /// `-query_loc` range skips each record of that numbering (`seq_range::QueryInput::skipped`,
+    /// `ScopeRecords::skipped`).
+    fn batch_input(
+        self,
+        find: impl FnOnce(&'a [RangedBatch]) -> Option<&'a RangedBatch>,
+    ) -> (&'a [FastaRecord], Range<usize>, &'a [bool]) {
         match self.reports.scope_records {
-            Some(scope) => (scope.records, scope.start..scope.end),
-            None => {
-                let batches = self.query_batches;
-                let first = batches.partition_point(|batch| batch.searched.start < span.start);
-                (
-                    self.ranges.input_records,
-                    batches
-                        .get(first)
-                        .filter(|batch| batch.searched == *span)
-                        .map_or(0..0, |batch| batch.input.clone()),
-                )
-            }
+            Some(scope) => (scope.records, scope.start..scope.end, scope.skipped),
+            None => (
+                self.ranges.input_records,
+                find(self.query_batches).map_or(0..0, |batch| batch.input.clone()),
+                self.ranges.query_input.skipped.as_slice(),
+            ),
         }
     }
 
@@ -235,6 +256,38 @@ impl<'a> BatchScopes<'a> {
         Some(crate::report::query_bioseq::QueryRecordRef::of(record))
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
+    /// The input records that the `-query_loc` range skips in NCBI's scope of the batch whose
+    /// searched queries hold `first` (the call's numbering, `None` before the call's first query;
+    /// psiblast's and deltablast's rounds: the round's batch whatever `first`; `batch_input`),
+    /// each with its number in the run's records, in their order: NCBI's reader
+    /// adds them to the batch's scope, and a description line's lookup by a display id finds them
+    /// (line RG item X7-3 b-6b, `query_bioseq::SeenRun::skipped`). The skip is the one that
+    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm` or without a
+    /// range.
+    pub(super) fn skipped_records(
+        self,
+        first: Option<usize>,
+    ) -> Vec<(usize, crate::report::query_bioseq::QueryRecordRef<'a>)> {
+        if self.args.query_range.is_none() || self.in_pssm().is_some() {
+            return Vec::new();
+        }
+        let (records, batch, skipped) =
+            self.batch_input(|batches| first.and_then(|first| Self::batch_holding(batches, first)));
+        let (Some(records), Some(skipped)) =
+            (records.get(batch.clone()), skipped.get(batch.clone()))
+        else {
+            return Vec::new();
+        };
+        records
+            .iter()
+            .zip(skipped)
+            .zip(batch)
+            .filter(|((_, &skip), _)| skip)
+            .map(|((record, _), n)| (n, crate::report::query_bioseq::QueryRecordRef::of(record)))
+            .collect()
+    }
+
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
     /// the prefetch (`shared::PrefetchQueries`), the check of line RG item X7 (`to_end` as
     /// `scope_records`; review 1 of X7-1, S1) and its notes before the holders are decided
@@ -265,10 +318,7 @@ impl<'a> BatchScopes<'a> {
     /// before). The batch is the one whose searched queries hold `at` (`query_batches` are in the
     /// order of their searched queries, `batch_records`).
     pub(super) fn arrival_scope(self, at: usize) -> MakingScope<'a> {
-        let batches = self.query_batches;
-        let batch = batches
-            .get(batches.partition_point(|batch| batch.searched.end <= at))
-            .filter(|batch| batch.searched.contains(&at));
+        let batch = Self::batch_holding(self.query_batches, at);
         MakingScope {
             scopes: self,
             query: self
@@ -3009,6 +3059,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             shows: false,
             known: 0..0,
             record: &no_record,
+            skipped: &crate::report::query_bioseq::no_skipped,
             protein: true,
             writers: Some(&self.writers),
             taxdb: self.taxdb,

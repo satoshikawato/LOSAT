@@ -397,6 +397,98 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
     );
 }
 
+/// Line RG-KB item b-6b-L2 (review rv_b48 LOW-2): in outfmt 5's scope of the run (a span from the
+/// run's first searched query), a later batch's skipped records are held from the batch's first
+/// query on (`SpanHolders::read`), as NCBI's reader adds them to the scope that the formatter
+/// keeps: the description line of a sequence that the second batch's query reports names the
+/// record of that batch that the `-query_loc` range skips (before or after the query), read by
+/// the batch's call after the first batch's or by one call of both, and of several records that
+/// hold the display id, the first added of the later batch.
+#[test]
+fn a_later_batch_skipped_record_is_held_in_the_scope_of_the_run() {
+    let skipped_believed = believed("lcl|kcd8");
+    let skipped_believed = &skipped_believed;
+    let short = QueryRecordRef {
+        believed: Some(skipped_believed),
+        local_id: "",
+        title: b"SKIPPED short rec",
+        length: 5,
+        letters: &[],
+    };
+    // Batch 1: query 0 (input record 0). Batch 2: query 1 (input record 2), with input record 1
+    // skipped before it (`after` 0) or after it (`after` 1).
+    let skipped_of = |after: usize| {
+        move |first: usize| match first {
+            0 => SpanSkipped {
+                records: Vec::new(),
+                covers: 1,
+            },
+            1 => SpanSkipped {
+                records: vec![SkippedRecord {
+                    number: 1 + after,
+                    after,
+                    record: short,
+                }],
+                covers: 1,
+            },
+            _ => SpanSkipped::default(),
+        }
+    };
+    let disp = subject("gi|91008|lcl|kcd8");
+    let first_batch = subject("gi|91009|lcl|kcd9");
+    let described = |second: &str, after: usize, per_batch: bool| {
+        let queries = [
+            (believed("lcl|kqn1"), &b"first batch"[..], 150),
+            (believed(second), &b"second batch"[..], 160),
+        ];
+        let all = records(&queries);
+        let upto = |end: usize| move |h: usize| all(h).filter(|_| h < end);
+        let skipped = skipped_of(after);
+        let mut seen = FoundShown::default();
+        if per_batch {
+            // The first batch's call: its query's sequence is no query of the scope.
+            assert_eq!(
+                seen.note_described(
+                    (0, 3),
+                    (&first_batch, first_batch.reported_keys()),
+                    (0..usize::MAX, 0..usize::MAX),
+                    (upto(1), &skipped),
+                    false,
+                ),
+                Err(NotNoted::NoHolder)
+            );
+        }
+        seen.note_described(
+            (1, 4),
+            (&disp, disp.reported_keys()),
+            (0..usize::MAX, 0..usize::MAX),
+            (upto(2), &skipped),
+            false,
+        )
+        .map(|()| seen.described_query(1, 4).map(FoundBioseq::length))
+    };
+    for per_batch in [true, false] {
+        for after in [0, 1] {
+            assert_eq!(
+                described("lcl|kcz2", after, per_batch),
+                Ok(Some(5)),
+                "after {after}, per batch {per_batch}"
+            );
+        }
+        // The batch's skipped record and its searched query hold the id: the first added.
+        assert_eq!(
+            described("lcl|kcd8", 0, per_batch),
+            Ok(Some(5)),
+            "per batch {per_batch}"
+        );
+        assert_eq!(
+            described("lcl|kcd8", 1, per_batch),
+            Ok(Some(160)),
+            "per batch {per_batch}"
+        );
+    }
+}
+
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
 /// whose record is the query record as NCBI's scope holds it (its ids and title, no Blast-def-line) and
 /// whose tabular view is that record's; per pair of a searched query and an ordinal, so the same

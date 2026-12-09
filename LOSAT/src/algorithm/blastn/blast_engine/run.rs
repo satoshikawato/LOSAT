@@ -9098,7 +9098,9 @@ fn check_batch_found_queries(
     // searched queries before it: NCBI's reader adds them to the batch's scope in the input's
     // order before it throws for their range, which the batch's loop passes over, and a
     // description line's lookup by a display id finds them (line RG item X7-3 b-6b,
-    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone.
+    // `SeenRun::skipped`). The holders ask the batch's first searched query alone: the span's
+    // first, or in outfmt 5's scope of the run the batch's first, where `SpanHolders::read` enters
+    // the batch (line RG-KB item b-6b-L2).
     let skipped = |first: usize| {
         if !ranged {
             return crate::report::query_bioseq::no_skipped(first);

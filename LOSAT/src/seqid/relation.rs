@@ -1376,34 +1376,31 @@ fn group_picks(
 /// order the handles of one `m_Packed` in NCBI's set of matching handles ([`weak_pick`]): each
 /// record is made by the first Seq-id of its info (`mask_info_key`: a packed accession's record is
 /// its family's), and those made in the run's first archive object lie in memory in the order
-/// made (rule 2 of line RG-F3 item WKF-L3). A record that the run makes at a moment not known (a
-/// query location's id, a later archive object's) has none; so has every record of an empty one.
+/// made (rule 2 of line RG-F3 item WKF-L3). A record that a later archive object makes has none,
+/// nor has one that no Bioseq's add makes (a query location's Seq-id alone: no Bioseq holds it,
+/// so it is never the handle a lookup takes).
 #[derive(Debug, Default)]
 pub(crate) struct HandleRanks {
-    /// The rank of each info key, `None` where not known.
-    ranks: FxHashMap<Box<[u8]>, Option<u64>>,
+    /// The rank of each info key.
+    ranks: FxHashMap<Box<[u8]>, u64>,
 }
 
 impl HandleRanks {
-    /// The ranks of the records that the Seq-ids `made` make, in that order, each with whether
-    /// the moment it is made is known ([`add`](Self::add)); none where they are made after the
-    /// run's first archive object (`first` false).
-    pub(crate) fn of<'i>(
-        first: bool,
-        made: impl IntoIterator<Item = (&'i ParsedSeqId, bool)>,
-    ) -> Self {
+    /// The ranks of the records that the Seq-ids `made` make, in that order ([`add`](Self::add));
+    /// none where they are made after the run's first archive object (`first` false).
+    pub(crate) fn of<'i>(first: bool, made: impl IntoIterator<Item = &'i ParsedSeqId>) -> Self {
         let mut ranks = Self::default();
         if first {
-            for (id, sure) in made {
-                ranks.add(id, sure);
+            for id in made {
+                ranks.add(id);
             }
         }
         ranks
     }
 
-    /// Records the record of the text id `id` (no other) where it is the first of its info: of the
-    /// next rank where the moment it is made is known (`sure`), else of none.
-    pub(crate) fn add(&mut self, id: &ParsedSeqId, sure: bool) {
+    /// Records the record of the text id `id` (no other), of the next rank, where it is the first
+    /// of its info.
+    pub(crate) fn add(&mut self, id: &ParsedSeqId) {
         if id.textseq().is_none() {
             return;
         }
@@ -1411,15 +1408,13 @@ impl HandleRanks {
             return;
         };
         let rank = self.ranks.len() as u64;
-        self.ranks
-            .entry(key.into_boxed_slice())
-            .or_insert(sure.then_some(rank));
+        self.ranks.entry(key.into_boxed_slice()).or_insert(rank);
     }
 
     /// The rank of the record of the id `id`, `None` where not known.
     pub(crate) fn rank(&self, id: &ParsedSeqId) -> Option<u64> {
         let key = mask_info_key(id).ok()??;
-        *self.ranks.get(key.as_slice())?
+        self.ranks.get(key.as_slice()).copied()
     }
 }
 

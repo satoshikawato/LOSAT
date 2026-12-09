@@ -322,9 +322,11 @@ the WASI imports.
   with such a record: the CLI's exit status 1).
   Known over-refusal: a `-subject` record that NCBI's scope finds as a query under `-parse_deflines` and
   that is not the same record (changelog, `refusals.md`) is checked for the whole call, not for each format. Where one
-  format of the call cannot write it (for instance `-outfmt` 0 to 4 of `tblastx`, `blastx` and `tblastn`, or `-outfmt 11`)
-  and another could (such as `-outfmt 6`), the whole call is refused, and the run with it, as the run asks for streams 0, 6
-  and 7 in one call; the CLI writes the format that can. Dev refused such records too. A check for each format is a follow-up.
+  format of the call cannot write it (for instance `-outfmt` 0 to 4 of `tblastx`, `blastx` and `tblastn`, or `-outfmt 11`
+  with an own or weak find) and another could (such as `-outfmt 6`), the whole call is refused, and the run with it, as the
+  run asks for streams 0, 6 and 7 in one call; the CLI writes the formats that can. So is a BLASTP or psiblast own or weak
+  find that has a hit, although each of those formats alone writes it: every Web `blastp` and `psiblast` run with such a
+  find is refused, whatever its `-outfmt`. Earlier versions refused such records too. A check for each format is a follow-up.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where

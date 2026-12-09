@@ -182,7 +182,7 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
+    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786

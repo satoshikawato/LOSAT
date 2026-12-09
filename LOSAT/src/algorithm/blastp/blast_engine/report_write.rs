@@ -2509,17 +2509,17 @@ fn phi_tax_batches(phi: &PhiPairwise<'_>) -> Vec<tabular::PhiTaxBatch> {
         .collect()
 }
 
-/// What the refusal at a row where NCBI has no result says of its subject
-/// (`report::tabular::row_stop_end`).
-fn stopped_subject(view: &ReportView<'_>, s_idx: usize) -> String {
+/// How the end of the run at a row where NCBI has no result names its subject
+/// (`report::tabular::row_stop_end`, `report::tabular::StoppedSubject`).
+fn stopped_subject(view: &ReportView<'_>, s_idx: usize) -> crate::report::tabular::StoppedSubject {
     match view.listed_titles {
-        Some(titles) => crate::report::tabular::failed_database_subject(
+        Some(titles) => crate::report::tabular::StoppedSubject::database(
             titles.oid(s_idx),
             view.hit_loads.thrown(s_idx),
             view.listed_parsed.get(s_idx).and_then(Option::as_deref),
             false,
         ),
-        None => crate::report::tabular::failed_record_title(
+        None => crate::report::tabular::StoppedSubject::record(
             s_idx,
             view.subject_records[s_idx].shown_id(),
         ),

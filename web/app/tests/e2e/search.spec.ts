@@ -222,7 +222,7 @@ test('the same subject, another query: the engine keeps the subject (R1)', async
   if (BUILD_HAS_ENGINE) {
     await chooseRun(page, 2);
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('run-record')).toContainText('kept from the previous search');
+    await expect(page.getByTestId('run-record')).toHaveAttribute('data-subject-retained', 'true');
     expect((await result(page, 2, 7)).output).toContain('# Query: qb');
   }
 });
@@ -319,7 +319,7 @@ test('cancel a running search; the next one runs', async ({ page }) => {
   await waitStatus(page, 2, 'completed');
   await chooseRun(page, 2);
   await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('run-record')).toContainText('read for this search');
+  await expect(page.getByTestId('run-record')).toHaveAttribute('data-subject-retained', 'false');
 });
 
 test('the region of a role with one record: the drag, the fields, the limits and the argv', async ({ page }) => {
@@ -419,15 +419,19 @@ test("the options form: the engine's defaults are not written; tasks, templates 
   expect((await result(page, 1, 7)).command).toMatch(
     commandPattern('losat tblastx -query ', { source: madeName(1, 'tblastx', 'query') }, ' -subject ', { source: madeName(1, 'tblastx', 'subject') }, ' -db_gencode 11 -outfmt 7'),
   );
-  // The run's mark is one of its words; the approved exception is in the run's details and in
-  // the mark's title, not in the mark (the maintainer, 2026-11-04).
+  // Supported runs show no badge, while keeping approved-exception notices in Run details;
+  // FakeEngine marks runs "Development build".
   await chooseRun(page, 1);
   const badge = page.getByTestId('results-summary').getByTestId('verification-badge');
-  await expect(badge).toHaveText(BUILD_HAS_ENGINE ? /^(Supported|Not yet supported)$/ : 'Development build');
   if (BUILD_HAS_ENGINE) {
-    await expect(badge).toHaveAttribute('title', /Approved exception: LOSAT translates the local subjects with -db_gencode 11\./);
+    if ((await badge.count()) > 0) {
+      await expect(badge).toHaveText('Not yet supported');
+      await expect(badge).toHaveAttribute('title', /Approved exception: LOSAT translates the local subjects with -db_gencode 11\./);
+    }
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('verification-exception')).toContainText('-db_gencode 11');
+  } else {
+    await expect(badge).toHaveText('Development build');
   }
   await page.getByTestId('tab-search').click();
 
@@ -663,10 +667,10 @@ test("a negative value is shown as the option's value in the run's options and c
     commandPattern('blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -penalty -3'),
   );
   await expect(names('run-argv')).toHaveText(['-query', '-subject', '-penalty']);
-  await expect(page.getByTestId('run-command-6')).toHaveText(
-    commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -penalty -3 -outfmt 6'),
+  await expect(page.getByTestId('run-command-0')).toHaveText(
+    commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -penalty -3 -outfmt 0'),
   );
-  await expect(names('run-command-6')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
+  await expect(names('run-command-0')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
 });
 
 // The index scan reads with the program's reader (SURVEY #3): NCBI's nucleotide reader stores 19 of

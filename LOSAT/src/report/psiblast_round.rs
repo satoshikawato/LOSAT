@@ -199,7 +199,9 @@ impl<'a> RoundSections<'a> {
             super::stored_source(self.subject_sources, s_idx),
             super::parsed_subject(&parsed, s_idx),
             true,
-            self.loads.describes_thrown(s_idx as usize),
+            // In the scope of the query's batch (line DBID hlb).
+            self.loads
+                .describes_thrown_in(super::group_query(group), s_idx as usize),
         )
     }
 
@@ -387,7 +389,7 @@ impl<'a> RoundSections<'a> {
         let hsps = super::blastp_section_hsps(
             self.report.num_alignments,
             group,
-            (self.parsed_subjects, Some(self.loads)),
+            (self.parsed_subjects, self.found, Some(self.loads)),
             |s_idx| sequences.subject_is_query(q_idx, s_idx),
             |hsp| sequences.hsp_query(q_idx, hsp),
             false,
@@ -590,7 +592,7 @@ impl QuerySections for RoundSections<'_> {
             super::blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                (self.parsed_subjects, Some(self.loads)),
+                (self.parsed_subjects, self.found, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 |hsp| sequences.hsp_query(q_idx, hsp),
                 false,

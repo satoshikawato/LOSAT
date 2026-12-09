@@ -22,17 +22,20 @@ const FIREFOX = (top: number) => top;
 /** Chromium at a zoom of 80 % and at a display scale of 125 %: to the nearest device px, 1.25 px and 0.8 px. */
 const CHROMIUM_80 = (top: number) => Math.round(top / 1.25) * 1.25;
 const CHROMIUM_125 = (top: number) => Math.round(top * 1.25) / 1.25;
+/** Chromium at a display scale of 200 %: to the nearest device px, half a px. */
+const CHROMIUM_200 = (top: number) => Math.round(top * 2) / 2;
 /**
- * The window: scrolled 1000 px down at first, where `lands` takes a scroll, never above the page's top. Its page is drawn
- * at device px: a box at the device px nearest its top in the layout (drawn()).
+ * The window: scrolled 1000 px down at first, where `lands` takes a scroll, never above the page's top nor past its end
+ * (`end`, its last scroll). Its page is drawn at device px: a box at the device px nearest its top in the layout (drawn()).
  */
 const win = {
   scrollY: 0,
   innerHeight: 800,
   devicePixelRatio: 1,
+  end: Infinity,
   lands: CHROMIUM,
   scrollTo: vi.fn((options: ScrollToOptions) => {
-    win.scrollY = Math.max(0, win.lands(options.top!));
+    win.scrollY = Math.min(win.end, Math.max(0, win.lands(options.top!)));
   }),
 };
 /** Where a box whose top is `top` in the window is drawn: the device px nearest it. */
@@ -47,6 +50,7 @@ beforeEach(() => {
   press.held = false;
   win.scrollY = 1000;
   win.devicePixelRatio = 1;
+  win.end = Infinity;
   win.lands = CHROMIUM;
   win.scrollTo.mockClear();
   listeners.clear();
@@ -56,10 +60,16 @@ beforeEach(() => {
     get activeElement() {
       return page.activeElement;
     },
-    // The page's scrolling element: the window's scroll.
+    // The page's scrolling element: the window's scroll, and its length as far as its end.
     scrollingElement: {
       get scrollTop() {
         return win.scrollY;
+      },
+      get clientHeight() {
+        return win.innerHeight;
+      },
+      get scrollHeight() {
+        return win.end + win.innerHeight;
       },
     },
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
@@ -152,6 +162,41 @@ describe('keepInPlace', () => {
     await keepInPlace(p.place, p.move(600));
     expect(p.at()).toBe(300);
     expect(scrolls()).toEqual([0, 300]);
+  });
+
+  // Review r3 of #2013, L5 (2026-12-10): a place that the page's top moved up by less than a step was carried, so the
+  // next change aimed it back at its old row: drawn at 300 after the page went to its top, then at 301 again.
+  it('leaves a place that the page could not keep by less than a step, at its top, where the page left it', async () => {
+    for (const [dpr, lands, start] of [
+      [1, CHROMIUM, 300.59375],
+      [1, WEBKIT, 300.59375],
+      [2, WEBKIT, 300.28125],
+    ] as const) {
+      win.devicePixelRatio = dpr;
+      win.lands = lands;
+      win.scrollY = 0;
+      const p = placeAt(start);
+      await keepInPlace(p.place, p.move(p.at() - 0.75));
+      const clamped = drawn(p.at());
+      expect(clamped).toBe(drawn(start) - 1);
+      await keepInPlace(p.place, p.move(p.at() + 5));
+      expect([dpr, drawn(p.at())]).toEqual([dpr, clamped]);
+    }
+  });
+
+  // Likewise at the page's end: Chromium at a display scale of 200 % goes to the device px 1000.5, which the end (1000)
+  // stops; the place is drawn half a px down, and stays there when the page can keep it again.
+  it('leaves a place that the page could not keep by less than a step, at its end, where the page left it', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = CHROMIUM_200;
+    win.end = 1000;
+    const p = placeAt(300.75);
+    await keepInPlace(p.place, p.move(p.at() + 0.625));
+    expect([scrolls(), win.scrollY, drawn(p.at())]).toEqual([[1000.5], 1000, 301.5]);
+    // What is below grows: the page can keep the place again.
+    win.end = Infinity;
+    await keepInPlace(p.place, p.move(p.at() + 5));
+    expect([win.scrollY, drawn(p.at())]).toEqual([1005, 301.5]);
   });
 
   it('goes to a whole px from a page that Firefox left at a fraction of one, and nowhere for no move', async () => {
@@ -343,7 +388,7 @@ describe('the reader’s place', () => {
   // grown above it: the device px 1472 draws it at 299 in WebKit, the whole px 1471 at 300 (review of #2013, F2d).
   for (const [browser, lands, asked, top] of [
     ['WebKit', WEBKIT, [1471.5], 300.28125],
-    ['Chromium at a display scale of 200 %', (to: number) => Math.round(to * 2) / 2, [1471.5, 1472], 299.28125],
+    ['Chromium at a display scale of 200 %', CHROMIUM_200, [1471.5, 1472], 299.28125],
     ['Firefox', FIREFOX, [1471.5, 1472], 299.28125],
   ] as const) {
     it(`draws the plot's canvas where it was at DPR 2, at the px of the steps the page scrolls by (${browser})`, async () => {
@@ -373,6 +418,30 @@ describe('the reader’s place', () => {
     });
   }
 
+  // Review r3 of #2013, L5: WebKit at DPR 2 draws the canvas at the whole px nearest its top, which at the page's top went
+  // from 300 to 299, though the device px nearest it stayed; aimed back at its old place, it went to 300 again.
+  it('leaves the canvas that the page could not keep at its top where the page left it, at the whole px of WebKit', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    win.scrollY = 0;
+    const at = {
+      laid: 199.609375,
+      get at() {
+        return this.laid - win.scrollY;
+      },
+      set at(y: number) {
+        this.laid = y + win.scrollY;
+      },
+    };
+    const { canvas } = plot(at);
+    act('pointermove', { clientX: 300, clientY: 400 });
+    const drawnAt = () => Math.round(canvas.getBoundingClientRect().top);
+    await keepInPlace(NOWHERE, () => (at.at -= 0.21875));
+    expect([win.scrollY, drawnAt()]).toEqual([0, 299]);
+    await keepInPlace(NOWHERE, () => (at.at += 5));
+    expect([win.scrollY, drawnAt()]).toEqual([5, 299]);
+  });
+
   it('goes to the device px for what is no canvas, which WebKit draws at the device px nearest its top at DPR 2', async () => {
     win.devicePixelRatio = 2;
     win.lands = WEBKIT;
@@ -386,7 +455,8 @@ describe('the reader’s place', () => {
   // top, so at some changes no scroll draws the Range block where it was, and it is drawn half a px off. Measured afresh
   // at each keeping, those half px added up: 2.5 px off after 60 changes, 9 px after 300 (dpflake/rv2-probe). Kept where
   // the first keeping kept it, it stays within a device px of where it was drawn, and goes from one row to the next by no
-  // more than that.
+  // more than that, at changes that the page can keep (here no top or end stops it; a place that they move stays where
+  // they left it: the cases above).
   it('keeps a box within a device px of where it was drawn at first, change after change, in WebKit at DPR 2', async () => {
     win.devicePixelRatio = 2;
     win.lands = WEBKIT;

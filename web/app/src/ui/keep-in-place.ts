@@ -11,7 +11,7 @@
 // change, with no change of the store) would keep the same place.
 
 import { nextTick } from 'vue';
-import { pressHeld } from './press-hold';
+import { pressHeld, scrollUnit } from './press-hold';
 
 /** What keeps its place: the top of an element in the window, or its end (`end`). */
 export interface Anchor {
@@ -160,17 +160,21 @@ let last: { element: WeakRef<Element>; end: boolean; aim: number; left: number }
 
 /**
  * Scrolls the page so that what is at `from` in the window goes to `to`, or as near as the page scrolls; it stays where
- * it is when that is no more than half a px from `to`, as a whole px of scroll would not take it closer. Chromium goes to
- * the nearest whole px (the nearest device px at a display scale that is no whole number), Firefox to the scroll asked
- * for, and WebKit to the whole px below it (a scroll to 1378.5 went to 1378): a page more than half a px from the scroll
- * asked for then goes to the nearest whole px. As press-hold.ts keeps the pressed control (2026-11-27).
+ * it is when that is no more than half a scroll step (scrollUnit: a px, or a device px where that is longer) from `to`,
+ * as no scroll would take it closer. Chromium goes to the nearest whole px (the nearest device px at a display scale that
+ * is no whole number), Firefox to the scroll asked for, and WebKit to the whole px below it (a scroll to 1378.5 went to
+ * 1378): a page more than half a step from the scroll asked for then goes to the nearest whole px. Not where a device px
+ * is longer than a px (a zoom of 80 %): there Chromium's nearest device px is as near as the page goes, and the whole px
+ * nearest the scroll asked for could take it to a device px further. As press-hold.ts keeps the pressed control
+ * (2026-11-27).
  */
 function scroll(from: number, to: number): void {
-  if (Math.abs(from - to) <= 0.5) return;
+  const half = scrollUnit(window) / 2;
+  if (Math.abs(from - to) <= half) return;
   const want = window.scrollY + from - to;
   window.scrollTo({ top: want, behavior: 'instant' });
   const landed = window.scrollY;
-  if (Math.abs(landed - want) <= 0.5) return;
+  if (Math.abs(landed - want) <= half) return;
   const whole = Math.max(0, Math.round(want));
   if (whole !== landed) window.scrollTo({ top: whole, behavior: 'instant' });
 }

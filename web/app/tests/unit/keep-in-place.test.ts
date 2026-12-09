@@ -10,16 +10,22 @@ import { useStore } from '../../src/ui/useStore';
 
 // vi.mock and vi.hoisted run before the imports.
 const press = vi.hoisted(() => ({ held: false }));
-vi.mock('../../src/ui/press-hold', () => ({ pressHeld: () => press.held }));
+vi.mock('../../src/ui/press-hold', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/ui/press-hold')>()),
+  pressHeld: () => press.held,
+}));
 
 /** Where the page goes for a scroll to `top`: Chromium to the nearest whole px; WebKit drops the fraction; Firefox to `top`. */
 const CHROMIUM = (top: number) => Math.round(top);
 const WEBKIT = (top: number) => Math.trunc(top);
 const FIREFOX = (top: number) => top;
+/** Chromium at a zoom of 80 %: to the nearest device px, 1.25 px. */
+const CHROMIUM_80 = (top: number) => Math.round(top / 1.25) * 1.25;
 /** The window: scrolled 1000 px down at first, and where `lands` takes a scroll. */
 const win = {
   scrollY: 0,
   innerHeight: 800,
+  devicePixelRatio: 1,
   lands: CHROMIUM,
   scrollTo: vi.fn((options: ScrollToOptions) => {
     win.scrollY = win.lands(options.top!);
@@ -34,6 +40,7 @@ const stops: (() => void)[] = [];
 beforeEach(() => {
   press.held = false;
   win.scrollY = 1000;
+  win.devicePixelRatio = 1;
   win.lands = CHROMIUM;
   win.scrollTo.mockClear();
   listeners.clear();
@@ -115,6 +122,20 @@ describe('keepInPlace', () => {
     await keepInPlace(p.place, p.move(326.25));
     expect(scrolls()).toEqual([1471.75, 1472, 1572.25]);
     expect(p.at()).toBe(226.25);
+  });
+
+  it('goes no further than the nearest device px where that is longer than a px (Chromium at a zoom of 80 %)', async () => {
+    win.devicePixelRatio = 0.8;
+    win.lands = CHROMIUM_80;
+    const p = placeAt(100);
+    // Within half a device px (0.625 px): no scroll takes it closer.
+    await keepInPlace(p.place, p.move(100.546875));
+    expect(win.scrollTo).not.toHaveBeenCalled();
+    // The device px nearest the scroll asked for (1019.40625) leaves it 0.59375 px from its place; the whole px nearest that
+    // scroll (1019) would take the page to the device px 1018.75, 0.65625 px from it.
+    await keepInPlace(p.place, p.move(119.40625));
+    expect(scrolls()).toEqual([1019.40625]);
+    expect(p.at()).toBe(99.40625);
   });
 
   it('keeps a place kept again, still where the last keeping left it, where it was to be: the fractions do not add up', async () => {

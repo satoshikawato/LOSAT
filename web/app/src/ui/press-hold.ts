@@ -95,6 +95,15 @@ export function pressHeld(page: Document = document): boolean {
   return keeping.has(page);
 }
 
+/**
+ * The least step by which a scroll of `view`'s page moves what it shows: a px, or a device px where that is longer (at a
+ * display scale or a zoom below 100 %, a device px is 1/`devicePixelRatio` px). No scroll takes a place closer to where
+ * it is to be than half of it. Also keep-in-place.ts's step.
+ */
+export function scrollUnit(view: Window | null): number {
+  return Math.max(1, 1 / (view?.devicePixelRatio || 1));
+}
+
 /** A point in the window. */
 interface Point {
   readonly x: number;
@@ -214,8 +223,8 @@ export function holdWhilePressed(
   let padding = 0;
   let spaced: HTMLElement | undefined;
   let frame: number | undefined;
-  /** A px, or a device px where that is longer: at a display scale or a zoom below 100 %, a device px is 1/`devicePixelRatio` px. */
-  const unit = (): number => Math.max(1, 1 / (view?.devicePixelRatio || 1));
+  /** A px, or a device px where that is longer (scrollUnit). */
+  const unit = (): number => scrollUnit(view);
   /**
    * A space to the nearest 64th of a px: Chromium and WebKit lay a length out down to a 64th of a px, and a space that the
    * arithmetic of a scroll left a little short of one (0.24998 px for 0.25) went a 64th lower; Firefox takes a 64th to the

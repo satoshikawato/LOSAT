@@ -12347,12 +12347,13 @@ fn described_line<'p>(
 }
 
 /// The end of the query batch of report `first` of `reports`, which the walks enter there: the
-/// first report after it that names another batch (`ReportRead::batch`; a report that names none
-/// is read in the scope of the report before, so of the same batch), else the end of `reports`.
-/// A later report is of `first`'s batch, with every report between, exactly where it comes before
-/// this end; one pass over the batch's reports, so the walks over a call's reports stay linear
-/// (line PAUD SIS-1: a test of each report against the batch's first rescanned the reports
-/// between, quadratic in a batch's reports).
+/// first report after it that names a batch other than `first`'s (`ReportRead::batch`; a report
+/// that names none is read in the scope of the report before, so of the same batch; where `first`
+/// names none, any batch named ends it), else the end of `reports`. A later report is of
+/// `first`'s batch, with every report between, exactly where it comes before this end; one pass
+/// over the batch's reports, so the walks over a call's reports stay linear (line PAUD SIS-1: a
+/// test of each report against the batch's first rescanned the reports between, quadratic in a
+/// batch's reports).
 fn batch_end(reports: &[(ReportRead, ReportKeys)], first: usize) -> usize {
     let batch = reports[first].0.batch;
     reports[first + 1..]

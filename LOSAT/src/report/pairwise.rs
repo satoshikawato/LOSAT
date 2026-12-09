@@ -4137,14 +4137,17 @@ pub(crate) fn blastx_section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
 ) -> super::query_anchored::Hsps {
-    section_hsps(
+    let mut hsps = section_hsps(
         super::query_anchored::Hsps::of_translated_query(),
         num_alignments,
         group,
         parsed,
         is_query,
         blastx_row_segments,
-    )
+    );
+    // The query's record, in which `blastx_row_segments` makes each HSP's rows (the hits' own).
+    hsps.set_query_length(group_query_length(group));
+    hsps
 }
 
 /// The Dense-seg segments of a BLASTX HSP, for its rows in outfmt 0 (`write_blastx_alignment`)
@@ -4376,14 +4379,16 @@ pub(crate) fn tblastx_section_hsps(
     is_query: impl Fn(u32) -> bool,
     query_length: usize,
 ) -> super::query_anchored::Hsps {
-    section_hsps(
+    let mut hsps = section_hsps(
         super::query_anchored::Hsps::of_translated_nucleotides(),
         num_alignments,
         group,
         parsed,
         is_query,
         |hit, segments| tblastx_row_segments(hit, query_length, segments),
-    )
+    );
+    hsps.set_query_length(query_length);
+    hsps
 }
 
 /// Whether the merge of the query-anchored section (`view`) of query `q_idx` of a BLASTP
@@ -5480,12 +5485,23 @@ fn finds_no_bioseq(
 /// hit (`QueryGroup::subject_hits`): which `FoundRecords` asks for where a writer has the group
 /// and not the query.
 pub(crate) fn group_query(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group_first_hit(group).map_or(0, |hit| hit.hit.q_idx as usize)
+}
+
+/// The length of the query's record that the hits of `group` give (`Hit::query_length`, one
+/// query's: BLASTX's, the Bioseq that NCBI's scope finds for the query), read as `group_query`
+/// reads the query.
+fn group_query_length(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group_first_hit(group).map_or(0, |hit| hit.hit.query_length)
+}
+
+/// The first hit of the first subject of `group` (`QueryGroup::subject_hits`).
+fn group_first_hit<'h>(group: &super::x_pairwise_par::QueryGroup<'h>) -> Option<&'h PairwiseHit> {
     group
         .subject_order
         .first()
         .and_then(|s_idx| group.subject_hits.get(s_idx))
-        .and_then(|hits| hits.first())
-        .map_or(0, |hit| hit.hit.q_idx as usize)
+        .and_then(|hits| hits.first().copied())
 }
 
 /// A record by (the call's query, subject index), ascending (`FoundRecords`).

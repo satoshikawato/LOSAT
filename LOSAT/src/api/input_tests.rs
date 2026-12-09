@@ -203,3 +203,29 @@ fn two_readings_refuse_what_one_reading_refuses() {
         );
     }
 }
+
+// Fix round F3 of #1991 (review RR-c3, N6): the mark of a record that left its reading is of its
+// whole letters (`FastaRecord::archive_letters`), as the reading's: a query cut from the subject's
+// own record (`FastaRecord::cut`) runs, and one cut to the letters of a subject of its defline
+// that is another record is refused, each as one reading of the whole records does.
+#[test]
+fn a_cut_record_is_marked_with_its_whole_letters() {
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let whole: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
+    let short: &[u8] = b">lcl|k1 s\nMKTAYIAKQR\n";
+    let (queries, _) = read_inputs(&search, whole, b"").unwrap();
+    let cut = [queries[0].cut(0, 10)];
+    assert_eq!(cut[0].seq(), b"MKTAYIAKQR");
+    for (subject, refused) in [(whole, false), (short, true)] {
+        let context = String::from_utf8_lossy(subject);
+        let one = read_inputs(&search, whole, subject).map(|_| ());
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        let two = crate::api::run::check_inputs(&search, Inputs::new(&cut, &subjects));
+        assert_eq!(one.is_err(), refused, "{context}: {one:?}");
+        assert_eq!(
+            two.map_err(|error| error.to_string()),
+            one.map_err(|error| error.to_string()),
+            "{context}"
+        );
+    }
+}

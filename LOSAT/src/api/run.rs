@@ -995,9 +995,9 @@ fn subject_find_refusal(search: &Search, inputs: Inputs<'_>) -> Option<Error> {
 /// that the subjects of `inputs` find as a record with other contents, as `read_inputs` finds it
 /// in one reading of them (`refuse_subject_finds`): the scope of the subjects' ids, then the
 /// queries', each record with its mark (`RecordMark`: the defline that `read_inputs` keeps, the
-/// letters in upper case; none for ids not written on the defline), so a query of a subject's
-/// defline and letters is one record with it (`Collision::Shared`), and so is a later query of
-/// that query's ids. Rare: a call comes here only where the subjects find a query.
+/// record's whole letters in upper case; none for ids not written on the defline), so a query of a
+/// subject's defline and letters is one record with it (`Collision::Shared`), and so is a later
+/// query of that query's ids. Rare: a call comes here only where the subjects find a query.
 #[cold]
 #[inline(never)]
 fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::seqid::ParsedSeqId> {
@@ -1015,12 +1015,13 @@ fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::s
                 .source
                 .as_deref()
                 .map_or(&[][..], |source| &source.defline);
+            // The reading's mark: the record's whole letters (`archive_letters`, also of a cut
+            // record), which the mark takes in upper case.
             let mark = (believed.written_ids && !defline.is_empty()).then(|| {
-                let letters = record.sequence.to_ascii_uppercase();
                 RecordMark::new(
                     defline,
                     is_protein(program, role),
-                    &letters,
+                    record.archive_letters(),
                     std::iter::empty(),
                 )
             });

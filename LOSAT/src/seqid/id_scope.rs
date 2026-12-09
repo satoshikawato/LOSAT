@@ -42,8 +42,8 @@ impl RecordMark {
         }
     }
 
-    /// The mark of the record with the defline `defline`, whose letters are `letters` in upper case
-    /// and `gaps` (position, length) between them.
+    /// The mark of the record with the defline `defline`, whose letters are `letters` (in upper
+    /// case: the mark takes them so, without a copy) and `gaps` (position, length) between them.
     ///
     /// Used by [`IdScope`] for query-vs-subject sharing in `-subject` searches: a query and a
     /// subject record are one record only where their raw deflines match too (for example
@@ -65,6 +65,7 @@ impl RecordMark {
         let mut piece = [0u8; 4096];
         for part in letters.chunks(piece.len()) {
             for (out, &letter) in piece.iter_mut().zip(part) {
+                let letter = letter.to_ascii_uppercase();
                 *out = if letter == b'U' && !protein {
                     b'T'
                 } else {

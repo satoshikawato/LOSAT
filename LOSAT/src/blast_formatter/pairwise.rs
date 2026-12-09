@@ -942,18 +942,14 @@ pub(super) fn print_object(
         let mut placeholders = Placeholders::new();
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
-        // Under a sort, the hits that the report reads (and so loads) are the sorted first
-        // `shown_hits`, known before the lookups; after the prefetch every hit is loaded.
-        let sorted_read = if sort.sorts() && !prefetched {
-            sorted_read_hits(
-                iter_set(&alignments[set.clone()], ungapped && !set.is_empty()),
-                sort,
-                translated == Some(Translated::Tblastx),
-                shown_hits,
-            )
-        } else {
-            None
-        };
+        // The hits that the report reads (and so loads), known before the lookups.
+        let read_hits = ReadHits::of_query(
+            &alignments[set.clone()],
+            ungapped && !set.is_empty(),
+            (sort, prefetched),
+            translated == Some(Translated::Tblastx),
+            (shown_hits, unread_from),
+        );
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if aligns.is_empty() && !sort.sorts() {
                 table_runs &= !align.is_global();
@@ -1026,14 +1022,9 @@ pub(super) fn print_object(
                 unconverted = None;
                 range_failed = false;
             }
-            // NCBI's report looks up only the hits that it reads; the others' subjects come
-            // without the handles of a lookup (`Subjects::index_unread`).
+            // NCBI's report looks up only the hits that it reads (`ReadHits`).
             let hit = runs.len() - usize::from(same_hit);
-            let reads = match &sorted_read {
-                Some(read) => read.get(hit).copied().unwrap_or(true),
-                None => hit < unread_from,
-            };
-            let looked_up = if reads {
+            let looked_up = if read_hits.reads(hit) {
                 subjects.index_of(inputs, &scope, id)
             } else {
                 subjects.index_unread(inputs, &scope, id)
@@ -4350,8 +4341,18 @@ fn refuse_anchored_aborts(
         ));
     }
     if check_frees
-        && blastp_section_frees(view, sort, num_alignments, q, hits, subject_titles, parsed)
-            .map_err(io_error)?
+        && blastp_section_frees(
+            view,
+            sort,
+            num_alignments,
+            q,
+            hits,
+            subject_titles,
+            // The writer's records (`HitLoads::default`, no found records): an archive subject
+            // that is a request's query Bioseq is that Bioseq's record in `parsed` already.
+            (parsed, crate::report::pairwise::FoundRecords::default()),
+        )
+        .map_err(io_error)?
     {
         return Err(refused(
             "an ungapped HSP of length 0 in the query-anchored output formats, whose merge \
@@ -5240,6 +5241,49 @@ fn sorted_first_global(
     }
     let first = *groups.first()?.first()?;
     Some(aligns[first].is_global())
+}
+
+/// The hits of one query that NCBI's pairwise report reads (its description table, then its
+/// alignments) and so looks up (`Subjects::index_of`); the others' subjects come without the
+/// handles of a lookup (`Subjects::index_unread`) (line RG-F3 item WKF).
+struct ReadHits {
+    /// Under a sort, before the prefetch: the sorted first hits (`sorted_read_hits`; a hit past
+    /// it is read). After the prefetch every hit is loaded.
+    sorted: Option<Vec<bool>>,
+    /// Without a sort, the first hit past those read (`usize::MAX` under a sort).
+    unread_from: usize,
+}
+
+impl ReadHits {
+    /// The hits that the report reads of the Seq-aligns `set` of one query (`iter_set` of
+    /// `set`, `ungapped`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
+    /// (`tblastx`): the first `shown` (`max(-num_descriptions, -num_alignments)`) in the sorted
+    /// order, or without a sort those before `unread_from`.
+    fn of_query(
+        set: &[crate::report::serial::asn_types::view::V<'_>],
+        ungapped: bool,
+        (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
+        tblastx: bool,
+        (shown, unread_from): (usize, usize),
+    ) -> Self {
+        let sorted = if sort.sorts() && !prefetched {
+            sorted_read_hits(iter_set(set, ungapped), sort, tblastx, shown)
+        } else {
+            None
+        };
+        ReadHits {
+            sorted,
+            unread_from,
+        }
+    }
+
+    /// Whether the report reads the hit `hit` (by index in the query's runs).
+    fn reads(&self, hit: usize) -> bool {
+        match &self.sorted {
+            Some(read) => read.get(hit).copied().unwrap_or(true),
+            None => hit < self.unread_from,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530

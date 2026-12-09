@@ -886,14 +886,14 @@ impl crate::report::serial::encoder::Encoder for PssmGaps {
     }
     fn begin_document(&mut self, _: &str) {}
     fn end_document(&mut self) {}
-    fn begin_sequence(&mut self, _: &str) {}
+    fn begin_sequence(&mut self, _: &'static str) {}
     fn end_sequence(&mut self) {}
-    fn member(&mut self, _: &str, _: u8) {}
+    fn member(&mut self, _: &'static str, _: u8) {}
     fn end_member(&mut self) {}
     fn begin_list(&mut self, _: bool) {}
     fn element(&mut self) {}
     fn end_list(&mut self) {}
-    fn variant(&mut self, _: &str, _: &str, _: u8) {}
+    fn variant(&mut self, _: &'static str, _: &'static str, _: u8) {}
     fn end_variant(&mut self) {}
     fn int(&mut self, _: i32) {}
     fn big_int(&mut self, _: i64) {}

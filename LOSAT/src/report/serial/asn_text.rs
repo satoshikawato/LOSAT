@@ -25,6 +25,18 @@ const STRING_WRAP: usize = 78;
 /// The line length from which an OCTET STRING starts a new line (`WrapAt` at 78 with `false`).
 const OCTET_WRAP: usize = 78;
 
+/// The spaces of an indentation that `AsnTextEncoder::line_break` copies with its `,` and end of
+/// line in one copy of a fixed length.
+const LINE_BREAK_SPACES: usize = 62;
+
+/// `,`, an end of line and `LINE_BREAK_SPACES` spaces (`AsnTextEncoder::line_break`).
+const LINE_BREAK: [u8; 2 + LINE_BREAK_SPACES] = {
+    let mut bytes = [b' '; 2 + LINE_BREAK_SPACES];
+    bytes[0] = b',';
+    bytes[1] = b'\n';
+    bytes
+};
+
 /// The ASN.1 text encoder, appending one document to `out`.
 pub struct AsnTextEncoder<'b> {
     out: &'b mut Vec<u8>,
@@ -120,12 +132,31 @@ impl<'b> AsnTextEncoder<'b> {
     ///
     /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:356-379
     fn eol(&mut self) {
-        self.out.push(b'\n');
-        self.eols += 1;
-        self.line_length = 0;
+        self.line_break(false);
+    }
+
+    /// `,` (with `comma`) and `eol`: the bytes are copied from `LINE_BREAK` in one copy of a
+    /// fixed length, then cut after the indentation (a copy of a length known at compile time is
+    /// a few stores, where a copy of the indentation's length is a call); an indentation past
+    /// the constant's spaces adds the rest.
+    #[inline(always)]
+    fn line_break(&mut self, comma: bool) {
+        let len = self.out.len();
         let indent = self.indent;
-        self.out.resize(self.out.len() + indent, b' ');
-        self.line_length += indent;
+        let lead = if comma {
+            self.out.extend_from_slice(&LINE_BREAK);
+            2
+        } else {
+            self.out.extend_from_slice(&LINE_BREAK[1..]);
+            1
+        };
+        if indent <= LINE_BREAK_SPACES {
+            self.out.truncate(len + lead + indent);
+        } else {
+            self.out.resize(len + lead + indent, b' ');
+        }
+        self.eols += 1;
+        self.line_length = indent;
     }
 
     /// `CObjectOStreamAsn::StartBlock`.
@@ -152,12 +183,9 @@ impl<'b> AsnTextEncoder<'b> {
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:554-561
     fn next_element(&mut self) {
-        if self.block_start {
-            self.block_start = false;
-        } else {
-            self.put(b",");
-        }
-        self.eol();
+        let comma = !self.block_start;
+        self.block_start = false;
+        self.line_break(comma);
     }
 
     /// `COStreamBuffer::WrapAt` of `lineLength`, flag false: an end of line without indentation
@@ -250,7 +278,7 @@ impl Encoder for AsnTextEncoder<'_> {
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:669-672
-    fn begin_sequence(&mut self, _type_name: &str) {
+    fn begin_sequence(&mut self, _type_name: &'static str) {
         self.start_block();
     }
 
@@ -262,7 +290,7 @@ impl Encoder for AsnTextEncoder<'_> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:679-684
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:646-667
     /// (The member names of the ASN.1 modules start with a lower-case letter.)
-    fn member(&mut self, name: &str, _tag: u8) {
+    fn member(&mut self, name: &'static str, _tag: u8) {
         self.next_element();
         self.put(name.as_bytes());
         self.put(b" ");
@@ -287,7 +315,7 @@ impl Encoder for AsnTextEncoder<'_> {
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:834-868
     /// The variant's name and a space, on the line of what precedes it.
-    fn variant(&mut self, _type_name: &str, name: &str, _tag: u8) {
+    fn variant(&mut self, _type_name: &'static str, name: &'static str, _tag: u8) {
         self.block_start = false;
         self.put(name.as_bytes());
         self.put(b" ");
@@ -355,12 +383,28 @@ impl Encoder for AsnTextEncoder<'_> {
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:868-895
     /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:381-393
+    ///
+    /// Each byte's wrap test comes before its two digits: after a test the line holds
+    /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
+    /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
+    /// are written at once, into a copy of fixed length cut after their digits.
     fn octets(&mut self, value: &[u8]) {
         const HEX: &[u8; 16] = b"0123456789ABCDEF";
         self.put(b"'");
-        for &byte in value {
+        let mut rest = value;
+        while !rest.is_empty() {
             self.wrap_at_line_length(OCTET_WRAP);
-            self.put(&[HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0xf)]]);
+            let count = rest.len().min((OCTET_WRAP - self.line_length).div_ceil(2));
+            let (bytes, tail) = rest.split_at(count);
+            let len = self.out.len();
+            self.out.extend_from_slice(&[0; OCTET_WRAP]);
+            for (digits, &byte) in self.out[len..].chunks_exact_mut(2).zip(bytes) {
+                digits[0] = HEX[usize::from(byte >> 4)];
+                digits[1] = HEX[usize::from(byte & 0xf)];
+            }
+            self.out.truncate(len + 2 * count);
+            self.line_length += 2 * count;
+            rest = tail;
         }
         self.wrap_at_line_length(OCTET_WRAP);
         self.put(b"'H");
@@ -525,10 +569,27 @@ impl AsnTextEncoder<'_> {
     /// 0x20..0x7E is the error `NonVisibleChar` and is not written, with `REPLACE` the byte is
     /// recorded at its line (before its wrap, `replace`) and `#` is written in its place, with
     /// `ALLOW` it is written as it is (a zero byte left out).
+    ///
+    /// The bytes written as they are (`plain`) go in runs: each byte's wrap test
+    /// (`line_length > STRING_WRAP`) fails for the bytes of a run that the line holds before
+    /// it (`STRING_WRAP + 1 - line_length`), so a run of those is put at once, and every other
+    /// byte (a byte that is not plain, or the byte at which the test may wrap) takes NCBI's
+    /// steps one by one.
     #[inline(always)]
     fn write_string<const MODE: u8>(&mut self, value: &[u8]) {
         self.put(b"\"");
-        for &byte in value {
+        let mut rest = value;
+        while let Some((&byte, tail)) = rest.split_first() {
+            if self.line_length <= STRING_WRAP {
+                let room = STRING_WRAP + 1 - self.line_length;
+                let run = plain_run::<MODE>(&rest[..rest.len().min(room)]);
+                if run > 0 {
+                    self.put(&rest[..run]);
+                    rest = &rest[run..];
+                    continue;
+                }
+            }
+            rest = tail;
             let byte = if MODE == ALLOW {
                 // A NUL byte is skipped (objostrasn.cpp:436-438); an end of line is written as it
                 // is, by `PutChar`, which NCBI's line count does not count (`raw_eols`).
@@ -558,6 +619,28 @@ impl AsnTextEncoder<'_> {
         }
         self.put(b"\"");
     }
+}
+
+/// Whether `write_string` in the mode `MODE` writes `byte` as it is, as one byte, with no other
+/// step than its wrap test: not a `"` (doubled), and in `ALLOW` neither a NUL (left out) nor an
+/// end of line (counted, `raw_eols`), in the other modes a byte that the stream does not replace.
+#[inline(always)]
+const fn plain<const MODE: u8>(byte: u8) -> bool {
+    byte != b'"'
+        && if MODE == ALLOW {
+            byte != 0 && byte != b'\n'
+        } else {
+            !Stream::AsnText.replaces(byte)
+        }
+}
+
+/// The plain bytes (`plain`) at the start of `bytes`.
+#[inline(always)]
+fn plain_run<const MODE: u8>(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&byte| !plain::<MODE>(byte))
+        .unwrap_or(bytes.len())
 }
 
 /// Two-digit ASCII lookup table for base-10 integer formatting (`itoa_i32`, `itoa_i64`).

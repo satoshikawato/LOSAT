@@ -883,7 +883,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     }
 
     /// `BeginClass`: `<Type>`.
-    fn begin_sequence(&mut self, type_name: &str) {
+    fn begin_sequence(&mut self, type_name: &'static str) {
         if OBJECT {
             self.begin_object_sequence(type_name);
             return;
@@ -904,7 +904,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// `BeginClassMember`: `<Type_member>` (`PrintTagName`, objostrxml.cpp:1089-1138: the
     /// class's name, an underscore and the member's name, outside the standard-XML mode; in it
     /// the member's name alone).
-    fn member(&mut self, name: &str, _tag: u8) {
+    fn member(&mut self, name: &'static str, _tag: u8) {
         if self.std_xml {
             self.push_name(&[name.as_bytes()]);
             let start = *self.marks.last().expect("just pushed");
@@ -961,7 +961,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// `BeginChoice` and `BeginChoiceVariant`: in the standard-XML mode the CHOICE's type tag
     /// and the variant's name as a member tag (`<Target><db>`); outside it NCBI's stream
     /// writes an element LOSAT's outfmt 5 never needs.
-    fn variant(&mut self, type_name: &str, name: &str, tag: u8) {
+    fn variant(&mut self, type_name: &'static str, name: &'static str, tag: u8) {
         if OBJECT {
             if anonymous_type(type_name) {
                 // An anonymous CHOICE: the member's tag is already open.
@@ -1008,7 +1008,13 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// A SEQUENCE OF VisibleString variant in the standard-XML mode: the member's tag is
     /// repeated for each string, with no wrapper around them
     /// (`<Target><subjects>Subject_1</subjects><subjects>Subject_2</subjects></Target>`).
-    fn variant_string_list<I>(&mut self, type_name: &str, name: &str, tag: u8, items: I)
+    fn variant_string_list<I>(
+        &mut self,
+        type_name: &'static str,
+        name: &'static str,
+        tag: u8,
+        items: I,
+    )
     where
         I: IntoIterator,
         I::Item: AsRef<[u8]>,

@@ -277,13 +277,13 @@ fn a_nest_of_any_depth_is_written_without_recursion() {
     impl Encoder for Count {
         fn begin_document(&mut self, _: &str) {}
         fn end_document(&mut self) {}
-        fn begin_sequence(&mut self, _: &str) {
+        fn begin_sequence(&mut self, _: &'static str) {
             self.opened += 1;
         }
         fn end_sequence(&mut self) {
             self.closed += 1;
         }
-        fn member(&mut self, _: &str, _: u8) {}
+        fn member(&mut self, _: &'static str, _: u8) {}
         fn end_member(&mut self) {}
         fn begin_list(&mut self, _: bool) {
             self.opened += 1;
@@ -292,7 +292,7 @@ fn a_nest_of_any_depth_is_written_without_recursion() {
         fn end_list(&mut self) {
             self.closed += 1;
         }
-        fn variant(&mut self, _: &str, _: &str, _: u8) {}
+        fn variant(&mut self, _: &'static str, _: &'static str, _: u8) {}
         fn end_variant(&mut self) {}
         fn int(&mut self, _: i32) {
             self.leaves += 1;

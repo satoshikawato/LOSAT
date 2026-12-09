@@ -14,7 +14,6 @@ import { chooseRun, described, openParameters, openSearch, paste, program, resul
 import { test } from './support/test';
 
 const LOSAT = join(REPOSITORY, 'LOSAT');
-const PRIVACY_NOTICE = 'LOSAT Web reads the database from this device; nothing is uploaded.';
 
 const chooseDatabaseSource = (page: Page) => page.getByTestId('subject-source-database').check();
 const toggleDbFilters = (page: Page) => page.getByTestId('subject-db-filters-toggle').click();
@@ -78,7 +77,7 @@ test.describe('local BLAST database (-db) and repeats database (-filtering_db) U
 
     // Switch Subject to Database (-db)
     await chooseDatabaseSource(page);
-    await expect(page.getByTestId('subject-db-privacy')).toHaveText(PRIVACY_NOTICE);
+    await expect(page.getByTestId('subject-db-privacy')).toHaveCount(0);
 
     // Pick a mixed multi-volume nucleotide + protein set via multi-file fallback
     await setSubjectDbFiles(page, [
@@ -115,7 +114,7 @@ test.describe('local BLAST database (-db) and repeats database (-filtering_db) U
     // Enable BLASTN Repeats database (-filtering_db) using the shared DatabasePicker
     await openParameters(page);
     await enableFilteringDb(page);
-    await expect(page.getByTestId('param-filtering_db-privacy')).toHaveText(PRIVACY_NOTICE);
+    await expect(page.getByTestId('param-filtering_db-privacy')).toHaveCount(0);
     await page.getByTestId('param-filtering_db-files-input').setInputFiles([
       { name: 'repeats.nin', mimeType: 'application/octet-stream', buffer: Buffer.from('r') },
     ]);
@@ -354,10 +353,9 @@ test.describe('real engine byte-parity for -db, filter lists, taxonomy, and BLAS
         expect(customOut, 'blastp -db -taxids 40674 sscinames').toBe(expectedCustom);
 
         await page.getByTestId('results-view-details').click();
-        await expect(page.getByTestId('run-command-6')).toContainText(cmdPrefix);
         await expect(page.getByTestId('run-command-custom')).toContainText(cmdPrefix);
         if (useFolderPick) {
-          await expect(page.getByTestId('run-database-blastdb')).toContainText('BLASTDB=protdb');
+          await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds protdb/.');
         }
         await page.getByTestId('tab-search').click();
       }

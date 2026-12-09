@@ -1,0 +1,3304 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: fa/d_x2.fa
+           202 sequences; 15,783 total letters
+
+
+
+Query= AB12 query gb name AB12
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB12 query gb name AB12                                               209     4e-75
+
+
+>AB12 query gb name AB12
+Length=105
+
+ Score = 209 bits (532),  Expect = 4e-75, Method: Compositional matrix adjust.
+ Identities = 105/105 (100%), Positives = 105/105 (100%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK
+Sbjct  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+
+Query  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 500695
+
+
+Query= local query nine
+
+Length=78
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ABXY db pir AD11 gb ABXY NAMEY                                        168     1e-59
+pir|AC2199| filler AC2199                                             168     1e-59
+pir|AC2198| filler AC2198                                             168     1e-59
+pir|AC2197| filler AC2197                                             168     1e-59
+pir|AC2196| filler AC2196                                             168     1e-59
+pir|AC2195| filler AC2195                                             168     1e-59
+pir|AC2194| filler AC2194                                             168     1e-59
+pir|AC2193| filler AC2193                                             168     1e-59
+pir|AC2192| filler AC2192                                             168     1e-59
+pir|AC2191| filler AC2191                                             168     1e-59
+pir|AC2190| filler AC2190                                             168     1e-59
+pir|AC2189| filler AC2189                                             168     1e-59
+pir|AC2188| filler AC2188                                             168     1e-59
+pir|AC2187| filler AC2187                                             168     1e-59
+pir|AC2186| filler AC2186                                             168     1e-59
+pir|AC2185| filler AC2185                                             168     1e-59
+pir|AC2184| filler AC2184                                             168     1e-59
+pir|AC2183| filler AC2183                                             168     1e-59
+pir|AC2182| filler AC2182                                             168     1e-59
+pir|AC2181| filler AC2181                                             168     1e-59
+pir|AC2180| filler AC2180                                             168     1e-59
+pir|AC2179| filler AC2179                                             168     1e-59
+pir|AC2178| filler AC2178                                             168     1e-59
+pir|AC2177| filler AC2177                                             168     1e-59
+pir|AC2176| filler AC2176                                             168     1e-59
+pir|AC2175| filler AC2175                                             168     1e-59
+pir|AC2174| filler AC2174                                             168     1e-59
+pir|AC2173| filler AC2173                                             168     1e-59
+pir|AC2172| filler AC2172                                             168     1e-59
+pir|AC2171| filler AC2171                                             168     1e-59
+pir|AC2170| filler AC2170                                             168     1e-59
+pir|AC2169| filler AC2169                                             168     1e-59
+pir|AC2168| filler AC2168                                             168     1e-59
+pir|AC2167| filler AC2167                                             168     1e-59
+pir|AC2166| filler AC2166                                             168     1e-59
+pir|AC2165| filler AC2165                                             168     1e-59
+pir|AC2164| filler AC2164                                             168     1e-59
+pir|AC2163| filler AC2163                                             168     1e-59
+pir|AC2162| filler AC2162                                             168     1e-59
+pir|AC2161| filler AC2161                                             168     1e-59
+pir|AC2160| filler AC2160                                             168     1e-59
+pir|AC2159| filler AC2159                                             168     1e-59
+pir|AC2158| filler AC2158                                             168     1e-59
+pir|AC2157| filler AC2157                                             168     1e-59
+pir|AC2156| filler AC2156                                             168     1e-59
+pir|AC2155| filler AC2155                                             168     1e-59
+pir|AC2154| filler AC2154                                             168     1e-59
+pir|AC2153| filler AC2153                                             168     1e-59
+pir|AC2152| filler AC2152                                             168     1e-59
+pir|AC2151| filler AC2151                                             168     1e-59
+pir|AC2150| filler AC2150                                             168     1e-59
+pir|AC2149| filler AC2149                                             168     1e-59
+pir|AC2148| filler AC2148                                             168     1e-59
+pir|AC2147| filler AC2147                                             168     1e-59
+pir|AC2146| filler AC2146                                             168     1e-59
+pir|AC2145| filler AC2145                                             168     1e-59
+pir|AC2144| filler AC2144                                             168     1e-59
+pir|AC2143| filler AC2143                                             168     1e-59
+pir|AC2142| filler AC2142                                             168     1e-59
+pir|AC2141| filler AC2141                                             168     1e-59
+pir|AC2140| filler AC2140                                             168     1e-59
+pir|AC2139| filler AC2139                                             168     1e-59
+pir|AC2138| filler AC2138                                             168     1e-59
+pir|AC2137| filler AC2137                                             168     1e-59
+pir|AC2136| filler AC2136                                             168     1e-59
+pir|AC2135| filler AC2135                                             168     1e-59
+pir|AC2134| filler AC2134                                             168     1e-59
+pir|AC2133| filler AC2133                                             168     1e-59
+pir|AC2132| filler AC2132                                             168     1e-59
+pir|AC2131| filler AC2131                                             168     1e-59
+pir|AC2130| filler AC2130                                             168     1e-59
+pir|AC2129| filler AC2129                                             168     1e-59
+pir|AC2128| filler AC2128                                             168     1e-59
+pir|AC2127| filler AC2127                                             168     1e-59
+pir|AC2126| filler AC2126                                             168     1e-59
+pir|AC2125| filler AC2125                                             168     1e-59
+pir|AC2124| filler AC2124                                             168     1e-59
+pir|AC2123| filler AC2123                                             168     1e-59
+pir|AC2122| filler AC2122                                             168     1e-59
+pir|AC2121| filler AC2121                                             168     1e-59
+pir|AC2120| filler AC2120                                             168     1e-59
+pir|AC2119| filler AC2119                                             168     1e-59
+pir|AC2118| filler AC2118                                             168     1e-59
+pir|AC2117| filler AC2117                                             168     1e-59
+pir|AC2116| filler AC2116                                             168     1e-59
+pir|AC2115| filler AC2115                                             168     1e-59
+pir|AC2114| filler AC2114                                             168     1e-59
+pir|AC2113| filler AC2113                                             168     1e-59
+pir|AC2112| filler AC2112                                             168     1e-59
+pir|AC2111| filler AC2111                                             168     1e-59
+pir|AC2110| filler AC2110                                             168     1e-59
+pir|AC2109| filler AC2109                                             168     1e-59
+pir|AC2108| filler AC2108                                             168     1e-59
+pir|AC2107| filler AC2107                                             168     1e-59
+pir|AC2106| filler AC2106                                             168     1e-59
+pir|AC2105| filler AC2105                                             168     1e-59
+pir|AC2104| filler AC2104                                             168     1e-59
+pir|AC2103| filler AC2103                                             168     1e-59
+pir|AC2102| filler AC2102                                             168     1e-59
+pir|AC2101| filler AC2101                                             168     1e-59
+pir|AC2100| filler AC2100                                             168     1e-59
+pir|AC2099| filler AC2099                                             168     1e-59
+pir|AC2098| filler AC2098                                             168     1e-59
+pir|AC2097| filler AC2097                                             168     1e-59
+pir|AC2096| filler AC2096                                             168     1e-59
+pir|AC2095| filler AC2095                                             168     1e-59
+pir|AC2094| filler AC2094                                             168     1e-59
+pir|AC2093| filler AC2093                                             168     1e-59
+pir|AC2092| filler AC2092                                             168     1e-59
+pir|AC2091| filler AC2091                                             168     1e-59
+pir|AC2090| filler AC2090                                             168     1e-59
+pir|AC2089| filler AC2089                                             168     1e-59
+pir|AC2088| filler AC2088                                             168     1e-59
+pir|AC2087| filler AC2087                                             168     1e-59
+pir|AC2086| filler AC2086                                             168     1e-59
+pir|AC2085| filler AC2085                                             168     1e-59
+pir|AC2084| filler AC2084                                             168     1e-59
+pir|AC2083| filler AC2083                                             168     1e-59
+pir|AC2082| filler AC2082                                             168     1e-59
+pir|AC2081| filler AC2081                                             168     1e-59
+pir|AC2080| filler AC2080                                             168     1e-59
+pir|AC2079| filler AC2079                                             168     1e-59
+pir|AC2078| filler AC2078                                             168     1e-59
+pir|AC2077| filler AC2077                                             168     1e-59
+pir|AC2076| filler AC2076                                             168     1e-59
+pir|AC2075| filler AC2075                                             168     1e-59
+pir|AC2074| filler AC2074                                             168     1e-59
+pir|AC2073| filler AC2073                                             168     1e-59
+pir|AC2072| filler AC2072                                             168     1e-59
+pir|AC2071| filler AC2071                                             168     1e-59
+pir|AC2070| filler AC2070                                             168     1e-59
+pir|AC2069| filler AC2069                                             168     1e-59
+pir|AC2068| filler AC2068                                             168     1e-59
+pir|AC2067| filler AC2067                                             168     1e-59
+pir|AC2066| filler AC2066                                             168     1e-59
+pir|AC2065| filler AC2065                                             168     1e-59
+pir|AC2064| filler AC2064                                             168     1e-59
+pir|AC2063| filler AC2063                                             168     1e-59
+pir|AC2062| filler AC2062                                             168     1e-59
+pir|AC2061| filler AC2061                                             168     1e-59
+pir|AC2060| filler AC2060                                             168     1e-59
+pir|AC2059| filler AC2059                                             168     1e-59
+pir|AC2058| filler AC2058                                             168     1e-59
+pir|AC2057| filler AC2057                                             168     1e-59
+pir|AC2056| filler AC2056                                             168     1e-59
+pir|AC2055| filler AC2055                                             168     1e-59
+pir|AC2054| filler AC2054                                             168     1e-59
+pir|AC2053| filler AC2053                                             168     1e-59
+pir|AC2052| filler AC2052                                             168     1e-59
+pir|AC2051| filler AC2051                                             168     1e-59
+pir|AC2050| filler AC2050                                             168     1e-59
+pir|AC2049| filler AC2049                                             168     1e-59
+pir|AC2048| filler AC2048                                             168     1e-59
+pir|AC2047| filler AC2047                                             168     1e-59
+pir|AC2046| filler AC2046                                             168     1e-59
+pir|AC2045| filler AC2045                                             168     1e-59
+pir|AC2044| filler AC2044                                             168     1e-59
+pir|AC2043| filler AC2043                                             168     1e-59
+pir|AC2042| filler AC2042                                             168     1e-59
+pir|AC2041| filler AC2041                                             168     1e-59
+pir|AC2040| filler AC2040                                             168     1e-59
+pir|AC2039| filler AC2039                                             168     1e-59
+pir|AC2038| filler AC2038                                             168     1e-59
+pir|AC2037| filler AC2037                                             168     1e-59
+pir|AC2036| filler AC2036                                             168     1e-59
+pir|AC2035| filler AC2035                                             168     1e-59
+pir|AC2034| filler AC2034                                             168     1e-59
+pir|AC2033| filler AC2033                                             168     1e-59
+pir|AC2032| filler AC2032                                             168     1e-59
+pir|AC2031| filler AC2031                                             168     1e-59
+pir|AC2030| filler AC2030                                             168     1e-59
+pir|AC2029| filler AC2029                                             168     1e-59
+pir|AC2028| filler AC2028                                             168     1e-59
+pir|AC2027| filler AC2027                                             168     1e-59
+pir|AC2026| filler AC2026                                             168     1e-59
+pir|AC2025| filler AC2025                                             168     1e-59
+pir|AC2024| filler AC2024                                             168     1e-59
+pir|AC2023| filler AC2023                                             168     1e-59
+pir|AC2022| filler AC2022                                             168     1e-59
+pir|AC2021| filler AC2021                                             168     1e-59
+pir|AC2020| filler AC2020                                             168     1e-59
+pir|AC2019| filler AC2019                                             168     1e-59
+pir|AC2018| filler AC2018                                             168     1e-59
+pir|AC2017| filler AC2017                                             168     1e-59
+pir|AC2016| filler AC2016                                             168     1e-59
+pir|AC2015| filler AC2015                                             168     1e-59
+pir|AC2014| filler AC2014                                             168     1e-59
+pir|AC2013| filler AC2013                                             168     1e-59
+pir|AC2012| filler AC2012                                             168     1e-59
+pir|AC2011| filler AC2011                                             168     1e-59
+pir|AC2010| filler AC2010                                             168     1e-59
+pir|AC2009| filler AC2009                                             168     1e-59
+pir|AC2008| filler AC2008                                             168     1e-59
+pir|AC2007| filler AC2007                                             168     1e-59
+pir|AC2006| filler AC2006                                             168     1e-59
+pir|AC2005| filler AC2005                                             168     1e-59
+pir|AC2004| filler AC2004                                             168     1e-59
+pir|AC2003| filler AC2003                                             168     1e-59
+pir|AC2002| filler AC2002                                             168     1e-59
+pir|AC2001| filler AC2001                                             168     1e-59
+pir|AC2000| filler AC2000                                             168     1e-59
+
+
+>ABXY db pir AD11 gb ABXY NAMEY
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2199| filler AC2199
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2198| filler AC2198
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2197| filler AC2197
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2196| filler AC2196
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2195| filler AC2195
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2194| filler AC2194
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2193| filler AC2193
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2192| filler AC2192
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2191| filler AC2191
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2190| filler AC2190
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2189| filler AC2189
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2188| filler AC2188
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2187| filler AC2187
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2186| filler AC2186
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2185| filler AC2185
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2184| filler AC2184
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2183| filler AC2183
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2182| filler AC2182
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2181| filler AC2181
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2180| filler AC2180
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2179| filler AC2179
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2178| filler AC2178
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2177| filler AC2177
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2176| filler AC2176
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2175| filler AC2175
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2174| filler AC2174
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2173| filler AC2173
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2172| filler AC2172
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2171| filler AC2171
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2170| filler AC2170
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2169| filler AC2169
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2168| filler AC2168
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2167| filler AC2167
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2166| filler AC2166
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2165| filler AC2165
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2164| filler AC2164
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2163| filler AC2163
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2162| filler AC2162
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2161| filler AC2161
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2160| filler AC2160
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2159| filler AC2159
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2158| filler AC2158
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2157| filler AC2157
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2156| filler AC2156
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2155| filler AC2155
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2154| filler AC2154
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2153| filler AC2153
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2152| filler AC2152
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2151| filler AC2151
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2150| filler AC2150
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2149| filler AC2149
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2148| filler AC2148
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2147| filler AC2147
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2146| filler AC2146
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2145| filler AC2145
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2144| filler AC2144
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2143| filler AC2143
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2142| filler AC2142
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2141| filler AC2141
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2140| filler AC2140
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2139| filler AC2139
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2138| filler AC2138
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2137| filler AC2137
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2136| filler AC2136
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2135| filler AC2135
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2134| filler AC2134
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2133| filler AC2133
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2132| filler AC2132
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2131| filler AC2131
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2130| filler AC2130
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2129| filler AC2129
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2128| filler AC2128
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2127| filler AC2127
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2126| filler AC2126
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2125| filler AC2125
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2124| filler AC2124
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2123| filler AC2123
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2122| filler AC2122
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2121| filler AC2121
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2120| filler AC2120
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2119| filler AC2119
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2118| filler AC2118
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2117| filler AC2117
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2116| filler AC2116
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2115| filler AC2115
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2114| filler AC2114
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2113| filler AC2113
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2112| filler AC2112
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2111| filler AC2111
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2110| filler AC2110
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2109| filler AC2109
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2108| filler AC2108
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2107| filler AC2107
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2106| filler AC2106
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2105| filler AC2105
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2104| filler AC2104
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2103| filler AC2103
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2102| filler AC2102
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2101| filler AC2101
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2100| filler AC2100
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2099| filler AC2099
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2098| filler AC2098
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2097| filler AC2097
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2096| filler AC2096
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2095| filler AC2095
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2094| filler AC2094
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2093| filler AC2093
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2092| filler AC2092
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2091| filler AC2091
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2090| filler AC2090
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2089| filler AC2089
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2088| filler AC2088
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2087| filler AC2087
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2086| filler AC2086
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2085| filler AC2085
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2084| filler AC2084
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2083| filler AC2083
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2082| filler AC2082
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2081| filler AC2081
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2080| filler AC2080
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2079| filler AC2079
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2078| filler AC2078
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2077| filler AC2077
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2076| filler AC2076
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2075| filler AC2075
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2074| filler AC2074
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2073| filler AC2073
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2072| filler AC2072
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2071| filler AC2071
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2070| filler AC2070
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2069| filler AC2069
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2068| filler AC2068
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2067| filler AC2067
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2066| filler AC2066
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2065| filler AC2065
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2064| filler AC2064
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2063| filler AC2063
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2062| filler AC2062
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2061| filler AC2061
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2060| filler AC2060
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2059| filler AC2059
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2058| filler AC2058
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2057| filler AC2057
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2056| filler AC2056
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2055| filler AC2055
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2054| filler AC2054
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2053| filler AC2053
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2052| filler AC2052
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2051| filler AC2051
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2050| filler AC2050
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2049| filler AC2049
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2048| filler AC2048
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2047| filler AC2047
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2046| filler AC2046
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2045| filler AC2045
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2044| filler AC2044
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2043| filler AC2043
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2042| filler AC2042
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2041| filler AC2041
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2040| filler AC2040
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2039| filler AC2039
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2038| filler AC2038
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2037| filler AC2037
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2036| filler AC2036
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2035| filler AC2035
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2034| filler AC2034
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2033| filler AC2033
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2032| filler AC2032
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2031| filler AC2031
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2030| filler AC2030
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2029| filler AC2029
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2028| filler AC2028
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2027| filler AC2027
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2026| filler AC2026
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2025| filler AC2025
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2024| filler AC2024
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2023| filler AC2023
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2022| filler AC2022
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2021| filler AC2021
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2020| filler AC2020
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2019| filler AC2019
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2018| filler AC2018
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2017| filler AC2017
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2016| filler AC2016
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2015| filler AC2015
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2014| filler AC2014
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2013| filler AC2013
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2012| filler AC2012
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2011| filler AC2011
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2010| filler AC2010
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2009| filler AC2009
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2008| filler AC2008
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2007| filler AC2007
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2006| filler AC2006
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2005| filler AC2005
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2004| filler AC2004
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2003| filler AC2003
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2002| filler AC2002
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2001| filler AC2001
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+>pir|AC2000| filler AC2000
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 500695
+
+
+  Database: fa/d_x2.fa
+    Posted date:  Dec 6, 2026  10:40 PM
+  Number of letters in database: 15,783
+  Number of sequences in database:  202
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

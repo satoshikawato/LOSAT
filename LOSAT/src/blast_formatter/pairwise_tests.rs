@@ -1,4 +1,5 @@
 use super::*;
+use crate::blast_formatter::tabular::LoaderRun;
 
 // A stored gap residue is a `-` at a column where the row has letters; a gap column's `-` is
 // not one.
@@ -507,9 +508,9 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     let (nucl_value, nucl_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", false)]);
     let nucl_queries = query_entries_of(&nucl_value, nucl_count);
-    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[]);
+    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default());
     let mut nucl_subject = kcd8_gi_subject();
-    described_by_query(&mut nucl_subject, &nucl_scope).unwrap();
+    described_by_query(&mut nucl_subject, &nucl_scope, None).unwrap();
     assert!(nucl_subject.described_by_other());
     assert!(!nucl_subject.description_protein(false));
     check_pairwise_parsed(&nucl_subject, HitLoad::Loaded, false, false, oid, PROGRAM).unwrap();
@@ -519,9 +520,9 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 
     let (prot_value, prot_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", true)]);
     let prot_queries = query_entries_of(&prot_value, prot_count);
-    let prot_scope = ScopeBioseqs::new(&prot_queries, &[]);
+    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default());
     let mut prot_subject = kcd8_gi_subject();
-    described_by_query(&mut prot_subject, &prot_scope).unwrap();
+    described_by_query(&mut prot_subject, &prot_scope, None).unwrap();
     let err = check_pairwise_parsed(&prot_subject, HitLoad::Loaded, true, false, oid, PROGRAM)
         .unwrap_err();
     let message = format!("{err:#}");
@@ -544,9 +545,9 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
         query_seq("KCD8", "second", true),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[]);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     let mut subject = kcd8_gi_subject();
-    described_by_query(&mut subject, &scope).unwrap();
+    described_by_query(&mut subject, &scope, None).unwrap();
     assert!(subject.described_by_other());
     let (_, title, _) = subject.description_line(true);
     assert_eq!(title.text, b"first");
@@ -865,5 +866,62 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                 }
             }
         }
+    }
+}
+
+/// A protein Seq-align of one Dense-seg of 10 columns against the subject `subject`, with
+/// `num_ident` identities and, where given, the `seq_percent_identity` `seq`.
+fn identity_align(
+    subject: &str,
+    num_ident: u32,
+    seq: Option<u32>,
+) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = seq.map_or(String::new(), |seq| {
+        format!(", {{ id str \"seq_percent_identity\", value real {{ {seq}, 10, 0 }} }}")
+    });
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value real {{ 100, 10, 0 }} }}, \
+         {{ id str \"num_ident\", value int {num_ident} }}{seq} }}, segs denseg {{ dim 2, \
+         numseg 1, ids {{ local str \"q1\", local str \"{subject}\" }}, starts {{ 0, 0 }}, \
+         lens {{ 10 }}, strands {{ plus, plus }} }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
+// Under `-sorthits 3` without the prefetch, the hits that NCBI's report reads (`ReadHits`) follow
+// the sort that the report makes: the `seq_percent_identity` of each hit's first Seq-align where
+// it has one (s2's 95 above s1's 50, though s1's identities are more), the computed identity where
+// neither has one (s1's 9 of 10 above s2's 5 of 10).
+#[test]
+fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(3),
+        hsps: None,
+    };
+    for (seq, read) in [
+        ([Some(50), Some(95)], vec![false, true]),
+        ([None, None], vec![true, false]),
+    ] {
+        let values = [
+            identity_align("s1", 9, seq[0]),
+            identity_align("s2", 5, seq[1]),
+        ];
+        let set: Vec<_> = values
+            .iter()
+            .map(|value| V::new(named::SEQ_ALIGN, value))
+            .collect();
+        let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        assert_eq!(
+            sorted_read_hits(aligns.into_iter(), sort, false, 1),
+            Some(read),
+            "seq_percent_identity {seq:?}"
+        );
     }
 }

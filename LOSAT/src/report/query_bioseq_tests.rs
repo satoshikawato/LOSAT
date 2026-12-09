@@ -115,7 +115,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         (0, 4),
         (&disp, disp.reported_keys()),
         span.clone(),
-        records(&queries),
+        (records(&queries), &no_skipped),
         true,
     )
     .unwrap();
@@ -141,7 +141,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 5),
             (&several, several.reported_keys()),
             span.clone(),
-            records(&queries),
+            (records(&queries), &no_skipped),
             true,
         )
         .is_err());
@@ -154,7 +154,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 6),
             (&own, own.reported_keys()),
             span.clone(),
-            records(&queries),
+            (records(&queries), &no_skipped),
             true,
         )
         .is_err());
@@ -174,7 +174,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 7),
             (&disp, disp.reported_keys()),
             span,
-            records(&queries),
+            (records(&queries), &no_skipped),
             true,
         )
         .is_err());
@@ -184,6 +184,105 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         seen.numbered_from(0).shown_query(0, 7),
         Some(ShownQuery::Found(found)) if found.length() == 179
     ));
+}
+
+/// Line RG item X7-3 b-6b (probe `b6b/pr`): a display id that names a record of the span's scope
+/// that a `-query_loc` range skips (`SeenRun::skipped`) is noted with that record's Bioseq, made
+/// once; without the span's skipped records (`no_skipped`, or those of another span) no query
+/// holds it, and the description tables keep their refusal.
+#[test]
+fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
+    let queries = [(believed("lcl|kcd9"), &b"q searched"[..], 360)];
+    let skipped_records = [
+        (believed("lcl|kcd7"), &b"other skipped"[..], 20),
+        (believed("lcl|kcd8"), &b"SKIPPED short rec"[..], 30),
+    ];
+    let skipped = |first: usize| {
+        if first != 0 {
+            return Vec::new();
+        }
+        skipped_records
+            .iter()
+            .enumerate()
+            .map(|(n, (believed, title, length))| {
+                (
+                    n + 1,
+                    QueryRecordRef {
+                        believed: Some(believed),
+                        local_id: "",
+                        title,
+                        length: *length,
+                        letters: &[],
+                    },
+                )
+            })
+            .collect()
+    };
+    let span = (0..usize::MAX, 0..usize::MAX);
+    let disp = subject("gi|91008|lcl|kcd8");
+    let mut seen = FoundShown::default();
+    seen.note_described(
+        (0, 4),
+        (&disp, disp.reported_keys()),
+        span.clone(),
+        (records(&queries), &skipped),
+        false,
+    )
+    .unwrap();
+    let found = seen.described_query(0, 4).unwrap();
+    assert_eq!(found.length(), 30);
+    assert!(seen.of(0, 4).is_none());
+    // Another sequence of the same skipped record: the same Bioseq.
+    let again = subject("gi|91009|lcl|kcd8");
+    seen.note_described(
+        (0, 5),
+        (&again, again.reported_keys()),
+        span.clone(),
+        (records(&queries), &skipped),
+        false,
+    )
+    .unwrap();
+    assert!(std::ptr::eq(
+        seen.described_query(0, 4).unwrap(),
+        seen.described_query(0, 5).unwrap()
+    ));
+    // A searched query of the span is still found by its display id.
+    let searched = subject("gi|91010|lcl|kcd9");
+    seen.note_described(
+        (0, 6),
+        (&searched, searched.reported_keys()),
+        span.clone(),
+        (records(&queries), &skipped),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        seen.described_query(0, 6).map(FoundBioseq::length),
+        Some(360)
+    );
+    // Without the span's skipped records: no holder.
+    let mut unheld = FoundShown::default();
+    assert_eq!(
+        unheld.note_described(
+            (0, 4),
+            (&disp, disp.reported_keys()),
+            span.clone(),
+            (records(&queries), &no_skipped),
+            false,
+        ),
+        Err(NotNoted::NoHolder)
+    );
+    assert_eq!(
+        unheld.note_described(
+            (1, 4),
+            (&disp, disp.reported_keys()),
+            (1..usize::MAX, 0..usize::MAX),
+            (records(&queries), &skipped),
+            false,
+        ),
+        Err(NotNoted::NoHolder)
+    );
+    assert!(!unheld.describes_any());
 }
 
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
@@ -388,6 +487,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
+        skipped: &no_skipped,
         protein: true,
         writers: None,
         taxdb: false,
@@ -460,6 +560,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         &BatchQueries::Shown(&scope),
         &SeenRun {
             record: &later_record,
+            skipped: &no_skipped,
             ..run
         },
         "BLASTP",
@@ -1589,7 +1690,7 @@ fn the_pairwise_report_writes_blastn_finds() {
         (0, 4),
         (&disp, disp.reported_keys()),
         span,
-        records(&queries),
+        (records(&queries), &no_skipped),
         false,
     )
     .unwrap();
@@ -2346,6 +2447,7 @@ fn the_check_of_a_generated_find() {
             shows: false,
             known: 0..usize::MAX,
             record: &record,
+            skipped: &no_skipped,
             protein: true,
             writers: Some(&writers),
             taxdb: false,
@@ -2669,6 +2771,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
+        skipped: &no_skipped,
         protein: true,
         writers: Some(&writers),
         taxdb: true,
@@ -2781,6 +2884,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         shows: xml.shows_shown(),
         known: 0..usize::MAX,
         record: &first_batch,
+        skipped: &no_skipped,
         protein: true,
         writers: Some(&xml),
         taxdb: false,
@@ -3277,7 +3381,7 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         move |h: usize| all(h).filter(|_| h < end)
     };
     let weak = |text: &str| crate::seqid::relation::ReportedKeys::of(&id(text), None);
-    let mut holders = SpanHolders::from(0);
+    let mut holders = SpanHolders::from(0, &no_skipped);
     // The first batch (query 0): its own id and the weak form of it; the second query not yet.
     let read = holders.read(0..usize::MAX, &upto(1));
     assert_eq!(read.next, 1);
@@ -3332,7 +3436,7 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         })
     );
     // A span that starts at a later query reads from there: the first two are no holders.
-    let mut later = SpanHolders::from(2);
+    let mut later = SpanHolders::from(2, &no_skipped);
     let read = later.read(2..usize::MAX, &upto(3));
     assert_eq!(read.next, 3);
     assert_eq!(

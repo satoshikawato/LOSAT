@@ -148,10 +148,12 @@ fn first_added_id(added: &[ParsedSeqId], sought: &ParsedSeqId) -> Option<Finds> 
         index.add(item, each);
     }
     let ids_of = |item: usize| [&added[item]];
-    match index.finds_first_added(sought) {
-        Some(Finds::Several) => {
-            AddedHandles::new(added.iter().enumerate(), ids_of).finds(sought, ids_of)
-        }
+    match index.finds_first_added(sought, NameBlockers::Unknown) {
+        Some(Finds::Several) => AddedHandles::new(added.iter().enumerate(), ids_of).finds(
+            sought,
+            NameBlockers::Unknown,
+            ids_of,
+        ),
         found => found,
     }
 }
@@ -174,7 +176,7 @@ fn finds_first_added_takes_the_first_bioseq_of_an_own_id() {
     assert_eq!(first_added(&added, "gb|AB000011.2|"), Some(Finds::One(2)));
     // Without a version: no Bioseq holds it, and its weak keys find every version.
     assert_eq!(
-        index.finds_first_added(&id("gb|AB000011|")),
+        index.finds_first_added(&id("gb|AB000011|"), NameBlockers::Unknown),
         Some(Finds::Several)
     );
     assert_eq!(first_added(&added, "gb|AB000011|"), Some(Finds::One(2)));
@@ -447,7 +449,7 @@ fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
             );
             assert_eq!(index.finds(each), old_finds(&index, each), "{each:?}");
             assert_eq!(
-                index.finds_first_added(each),
+                index.finds_first_added(each, NameBlockers::Unknown),
                 old_first_added(&index, each),
                 "{each:?}"
             );
@@ -485,12 +487,21 @@ fn added_handles_confirm_a_key_by_the_handle() {
     // hold Bioseq 1 (`beta`'s) finds none for `alpha`, whose other ids it does not match either.
     let mut wrong = AddedHandles::default();
     wrong.exact.insert(key, 1);
-    assert_eq!(wrong.finds(&added[0], ids_of), None);
+    assert_eq!(wrong.finds(&added[0], NameBlockers::Unknown, ids_of), None);
     let built = AddedHandles::new(added.iter().enumerate(), ids_of);
     assert!(built.collided.is_empty());
-    assert_eq!(built.finds(&added[0], ids_of), Some(Finds::One(0)));
-    assert_eq!(built.finds(&added[1], ids_of), Some(Finds::One(1)));
-    assert_eq!(built.finds(&id("lcl|gamma"), ids_of), None);
+    assert_eq!(
+        built.finds(&added[0], NameBlockers::Unknown, ids_of),
+        Some(Finds::One(0))
+    );
+    assert_eq!(
+        built.finds(&added[1], NameBlockers::Unknown, ids_of),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        built.finds(&id("lcl|gamma"), NameBlockers::Unknown, ids_of),
+        None
+    );
 }
 
 #[test]
@@ -1040,4 +1051,165 @@ fn a_weak_pair_holds_only_where_ncbi_takes_it() {
     assert!(holds("gb|FFF00040.1|", "gb|FFF00040.1|"));
     assert!(!holds("lcl|NAMEW", "sp||NAMEW"));
     assert!(!holds("lcl|Query_1", "lcl|Query_1"));
+}
+
+/// The unpacked accessions (`mask_handle::UnpackedAccessions`) of the FASTA ids `texts`.
+fn unpacked(texts: &[&str]) -> crate::seqid::mask_handle::UnpackedAccessions {
+    let ids: Vec<ParsedSeqId> = texts.iter().map(|text| id(text)).collect();
+    crate::seqid::mask_handle::UnpackedAccessions::of_ids(&ids)
+}
+
+// Item WKF of line RG-F3 (2026-12-06; NCBI BLAST+ 2.17.0 blast_formatter of NCBI-written
+// archives, `remaining-gaps-20261112/F/f3/tmp/wkf/REPORT.md`): a `pir` or `prf` accession alone
+// that packs (`pir|AB12|`) finds an id of that name alone (`gb||AB12`, `pir||AB12`) only in the
+// trees that hold no unpacked accession of its prefix (`AB`) at the lookup. A2sL, G1L: a
+// `gb|ABXY|NAMEY` query blocks the GenBank tree; B8L: a `pir|ABXY|` handle blocks the PIR tree
+// alone, so `gb||AB12` is still found; B9L: a `gb|ABXY|` handle leaves `pir||AB12` found; K1L:
+// `pir|abxy|` blocks in any letter case; A1L, B1L: no such accession, found.
+#[test]
+fn a_packed_pir_or_prf_accession_finds_a_name_only_in_trees_without_an_accession_of_its_prefix() {
+    let finds = |held: &str, sought: &str, blockers: &[&str]| {
+        let mut index = ScopeIndex::default();
+        index.add(0, &id(held));
+        let unpacked = unpacked(blockers);
+        index.finds_with(&id(sought), NameBlockers::Known(&unpacked, unpacked.now()))
+    };
+    let found = Some(Finds::One(0));
+    // No blocker (A1L, B1L, G0L).
+    assert_eq!(finds("gb||AB12", "pir|AB12|", &[]), found);
+    assert_eq!(finds("pir||AB12", "prf|AB12|", &[]), found);
+    // The name's tree holds an unpacked accession of the prefix (A2sL, G1L, B9L's other half).
+    assert_eq!(finds("gb||AB12", "pir|AB12|", &["gb|ABXY|NAMEY"]), None);
+    assert_eq!(finds("gb||AB12", "prf|AB12|", &["emb|ABXY|"]), None);
+    assert_eq!(finds("pir||AB12", "pir|AB12|", &["pir|ABXY|"]), None);
+    // Per tree (B8L, B9L): another tree's accession leaves the name found.
+    assert_eq!(finds("gb||AB12", "pir|AB12|", &["pir|ABXY|"]), found);
+    assert_eq!(finds("pir||AB12", "pir|AB12|", &["gb|ABXY|"]), found);
+    // Any letter case (K1L), of the blocker or of the sought prefix.
+    assert_eq!(finds("pir||AB12", "pir|AB12|", &["pir|abxy|"]), None);
+    assert_eq!(finds("pir||AB12", "pir|ab12|", &["pir|ABXY|"]), None);
+    // Not a blocker: an accession of another prefix, a packed accession, an id without one.
+    assert_eq!(
+        finds("gb||AB12", "pir|AB12|", &["gb|ACXY|", "gb|AXYZ|"]),
+        found
+    );
+    assert_eq!(finds("gb||AB12", "pir|AB12|", &["gb|AB000011|"]), found);
+    assert_eq!(
+        finds("gb||AB12", "pir|AB12|", &["gb||ABXY", "lcl|ABXY"]),
+        found
+    );
+    // An accession that does not pack is never blocked.
+    assert_eq!(finds("gb||ABXY", "pir|ABXY|", &["gb|ABXYZ|"]), found);
+    // Without the handles known, every tree's key is kept (`weak_keys`).
+    let mut index = ScopeIndex::default();
+    index.add(0, &id("gb||AB12"));
+    assert_eq!(index.finds(&id("pir|AB12|")), found);
+}
+
+/// `weak_match_holds_with`: the exact rule takes a packed `pir` or `prf` accession's name match
+/// where the name's tree is known not to block it; not sure (`false`) where the handles are not
+/// known, as before.
+#[test]
+fn the_exact_weak_rule_takes_the_name_match_where_the_handles_leave_it_open() {
+    let holds = |reported: &str, query: &str, blockers: &[&str]| {
+        let unpacked = unpacked(blockers);
+        let blockers = NameBlockers::Known(&unpacked, unpacked.now());
+        weak_match_holds_with(&id(reported), &id(query), blockers)
+    };
+    assert!(holds("pir|AB12|", "gb||AB12", &[]));
+    assert!(holds("pir|AB12|", "gb||AB12", &["pir|ABXY|"]));
+    assert!(!holds("pir|AB12|", "gb||AB12", &["gb|ABXY|NAMEY"]));
+    assert!(!holds("pir|AB12|", "pir||AB12", &["pir|abxy|"]));
+    assert!(holds("pir|ABXY|", "gb||ABXY", &["gb|ABXYZ|"]));
+    assert!(!weak_match_holds(&id("pir|AB12|"), &id("gb||AB12")));
+    assert!(weak_match_holds(&id("pir|ABXY|"), &id("gb||ABXY")));
+}
+
+/// `UnpackedAccessions::blocks`: whether a tree holds an unpacked accession that starts with the
+/// prefix in any letter case (`GoodPrefix` at `m_ByAcc.lower_bound`).
+#[test]
+fn unpacked_accessions_block_a_prefix_per_tree_in_any_letter_case() {
+    let held = unpacked(&["gb|ABXY|", "gb|AC1234567890123|", "pir|zz9|", "sp|P01|NAME"]);
+    assert!(held.blocks(4, b"AB"));
+    assert!(held.blocks(4, b"ab"));
+    assert!(held.blocks(4, b"ABX"));
+    assert!(!held.blocks(4, b"ABZ"));
+    assert!(!held.blocks(4, b"AA"));
+    assert!(held.blocks(4, b"AC"));
+    assert!(!held.blocks(6, b"AB"));
+    assert!(held.blocks(6, b"Z"));
+    assert!(held.blocks(7, b"P"));
+    assert!(!held.blocks(13, b"P"));
+}
+
+/// `UnpackedAccessions::blocks_until`: a lookup sees the accessions noted by its moment, each at
+/// its first note (probe D1L with `PRE_FETCH_SEQS_LIMIT=0`: a later load's `gb|ABXY|NAMEY` does
+/// not block the description's earlier display-id lookup); the start set is at moment 0.
+#[test]
+fn unpacked_accessions_block_from_the_moment_of_their_first_note() {
+    let mut held = unpacked(&["pir|ZZ1|"]);
+    let start = held.now();
+    held.add_ids([&id("gb|AB000011|"), &id("gb||ABXY")]);
+    let first = held.now();
+    held.add_ids([&id("gi|6"), &id("gb|ABXY|NAMEY")]);
+    let second = held.now();
+    held.add_ids([&id("gb|abxy|"), &id("pir|ZZ2|")]);
+    assert!(start < first && first < second && second < held.now());
+    assert!(!held.blocks_until(4, b"AB", start));
+    assert!(!held.blocks_until(4, b"AB", first));
+    assert!(held.blocks_until(4, b"AB", second));
+    assert!(held.blocks_until(4, b"ab", held.now()));
+    assert!(held.blocks(4, b"AB"));
+    // The start set blocks at every moment; a later note of it keeps its first moment.
+    assert!(held.blocks_until(6, b"ZZ", start));
+    assert!(!held.blocks_until(6, b"ZZ2", second));
+    assert!(held.blocks_until(6, b"ZZ2", held.now()));
+    // A lookup at a moment sees the name found only before the blocker's note.
+    let mut index = ScopeIndex::default();
+    index.add(0, &id("gb||AB12"));
+    let finds = |moment| index.finds_with(&id("pir|AB12|"), NameBlockers::Known(&held, moment));
+    assert_eq!(finds(first), Some(Finds::One(0)));
+    assert_eq!(finds(second), None);
+}
+
+/// `asks_name_blockers`: only a `pir` or `prf` accession alone that packs asks the handles'
+/// unpacked accessions; and `ScopeIndex::only_name_trees` names the trees of the ids added with a
+/// name and nothing else, the only trees whose accessions can block a lookup there (item WKF's
+/// cost round: the other trees' accessions are not kept, `UnpackedAccessions::in_trees`).
+#[test]
+fn only_packed_pir_or_prf_accessions_alone_ask_the_blockers_of_the_name_only_trees() {
+    for asks in ["pir|AB12|", "prf|AB12|", "pir|ab12|"] {
+        assert!(asks_name_blockers(&id(asks)), "{asks}");
+    }
+    for not in [
+        "pir|ABXY|",
+        "pir|AB12.1|",
+        "pir|AB12|NAME",
+        "pir||AB12",
+        "gb|AB12|",
+        "sp|P01234|",
+        "gi|6",
+        "lcl|AB12",
+    ] {
+        assert!(!asks_name_blockers(&id(not)), "{not}");
+    }
+    let mut index = ScopeIndex::default();
+    assert_eq!(index.only_name_trees(), 0);
+    index.add(0, &id("sp|P01234.1|NAME_HUMAN"));
+    index.add(1, &id("gb|AB000011.1|"));
+    assert_eq!(index.only_name_trees(), 0);
+    index.add(2, &id("pir||S12345"));
+    index.add(3, &id("gb||AB12"));
+    let (pir, gb) = (handle_tree(&id("pir||X")), handle_tree(&id("gb||X")));
+    assert_eq!(index.only_name_trees(), (1 << pir) | (1 << gb));
+    // A tree that the set does not keep blocks nothing: `gb|ABXY|` noted into a set of the PIR
+    // tree alone leaves `pir|AB12|` finding `gb||AB12`, as with no handle at all.
+    let mut held = crate::seqid::mask_handle::UnpackedAccessions::in_trees(1 << pir, []);
+    held.add_ids([&id("gb|ABXY|NAMEY")]);
+    let mut names = ScopeIndex::default();
+    names.add(0, &id("gb||AB12"));
+    assert_eq!(
+        names.finds_with(&id("pir|AB12|"), NameBlockers::Known(&held, held.now())),
+        Some(Finds::One(0))
+    );
 }

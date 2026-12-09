@@ -595,7 +595,7 @@ struct SourceShown {
 /// TBLASTX and `-num_descriptions` (`described_sources`).
 fn shown_sources(
     planned: &[PlannedQuery<'_>],
-    sources: &mut [SubjectSource],
+    subjects: &mut Subjects<'_>,
     scope: &ScopeBioseqs<'_, '_>,
     inputs: &ObjectInputs<'_>,
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
@@ -603,18 +603,20 @@ fn shown_sources(
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let mut records = BioseqRecords::of(
-        sources,
+        &subjects.sources,
         scope,
         inputs.believe,
         inputs.database.is_some(),
         false,
         inputs.formats(),
     )?;
-    let mut shown: Vec<SourceShown> = Vec::with_capacity(sources.len());
-    for (at, source) in sources.iter_mut().enumerate() {
+    let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
+    for at in 0..subjects.sources.len() {
+        let looked_at = subjects.looked_at(at);
         shown.push(source_shown(
-            source,
+            &mut subjects.sources[at],
             at,
+            looked_at,
             &mut records,
             scope,
             db,
@@ -624,6 +626,7 @@ fn shown_sources(
         )?);
     }
     // Every subject of a query may print a description line: checked once per subject source.
+    let sources = &subjects.sources;
     refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
     refuse_writer_groups(planned, &shown)?;
@@ -888,7 +891,7 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
+    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 
@@ -945,6 +948,10 @@ pub(super) fn print_object(
         tblastx,
         formatting.counts.num_alignments,
     );
+    // The hits that NCBI's report reads (its description table, then its alignments): without a
+    // sort the first `shown` of each query, the later ones from `unread_from` on.
+    let shown_hits = num_descriptions.max(formatting.counts.num_alignments);
+    let unread_from = if sort.sorts() { usize::MAX } else { shown_hits };
     'queries: for (q, set) in sets.iter().enumerate() {
         let sources_before = subjects.sources.len();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
@@ -1054,6 +1061,14 @@ pub(super) fn print_object(
         let mut placeholders = Placeholders::new();
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
+        // The hits that the report reads (and so loads), known before the lookups.
+        let read_hits = ReadHits::of_query(
+            &alignments[set.clone()],
+            ungapped && !set.is_empty(),
+            (sort, prefetched),
+            tblastx,
+            (shown_hits, unread_from),
+        );
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if aligns.is_empty() && !sort.sorts() {
                 table_runs &= !align.is_global();
@@ -1126,7 +1141,9 @@ pub(super) fn print_object(
                 unconverted = None;
                 range_failed = false;
             }
-            let source = match subjects.index_of(inputs, &scope, id) {
+            // NCBI's report looks up only the hits that it reads (`ReadHits::index`).
+            let hit = runs.len() - usize::from(same_hit);
+            let source = match read_hits.index(hit, &mut subjects, (inputs, &scope), id) {
                 Ok(source) => source,
                 Err(error) => {
                     catch_up_tables!(runs.len().saturating_sub(1));
@@ -1298,14 +1315,6 @@ pub(super) fn print_object(
                 );
             }
         }
-        let unread_from = if sort.sorts() {
-            usize::MAX
-        } else {
-            formatting
-                .counts
-                .num_descriptions
-                .max(formatting.counts.num_alignments)
-        };
         let ended = end.is_some();
         let hits = runs.len();
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
@@ -1376,7 +1385,7 @@ pub(super) fn print_object(
         let validated = (|| -> Result<_> {
             let shown = shown_sources(
                 &planned,
-                &mut subjects.sources,
+                &mut subjects,
                 &scope,
                 inputs,
                 (db, protein_subjects, taxdb_found, formatting.show_gis),
@@ -4789,6 +4798,7 @@ fn tblastx_row_masks(
 fn source_shown(
     source: &mut SubjectSource,
     at: usize,
+    looked_at: Option<u32>,
     records: &mut BioseqRecords,
     scope: &ScopeBioseqs<'_, '_>,
     db: Option<&crate::seqdb::SeqDb>,
@@ -4848,7 +4858,7 @@ fn source_shown(
                         TitleReads::Reports,
                         PROGRAM,
                     )?;
-                    described_by_query(subject, scope)?;
+                    described_by_query(subject, scope, looked_at)?;
                     check_pairwise_parsed(
                         subject,
                         HitLoad::Loaded,
@@ -4942,8 +4952,9 @@ fn source_shown(
 fn described_by_query(
     subject: &mut Arc<ParsedSubject>,
     scope: &ScopeBioseqs<'_, '_>,
+    looked_at: Option<u32>,
 ) -> Result<()> {
-    match scope.display_holding(subject) {
+    match scope.display_holding(subject, looked_at) {
         None => Ok(()),
         Some(Finds::One(query)) => {
             let query = &scope.queries[query];
@@ -4953,7 +4964,7 @@ fn described_by_query(
                 crate::report::archive::bioseq::SeqLocStrand::Unknown,
             );
             let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default());
-            Arc::make_mut(subject).set_described_as(record, !query.nucleotide);
+            Arc::make_mut(subject).set_described_as(Arc::new(record), !query.nucleotide);
             Ok(())
         }
         Some(Finds::Several) => Err(refused(
@@ -5625,6 +5636,134 @@ fn sorted_first_global(
     }
     let first = *groups.first()?.first()?;
     Some(aligns[first].is_global())
+}
+
+/// The hits of one query that NCBI's pairwise report reads (its description table, then its
+/// alignments) and so looks up (`Subjects::index_of`); the others' subjects come without the
+/// handles of a lookup (`Subjects::index_unread`) (line RG-F3 item WKF).
+struct ReadHits {
+    /// Under a sort, before the prefetch: the sorted first hits (`sorted_read_hits`; a hit past
+    /// it is read). After the prefetch every hit is loaded.
+    sorted: Option<Vec<bool>>,
+    /// Without a sort, the first hit past those read (`usize::MAX` under a sort).
+    unread_from: usize,
+}
+
+impl ReadHits {
+    /// The hits that the report reads of the Seq-aligns `set` of one query (`iter_set` of
+    /// `set`, `ungapped`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
+    /// (`tblastx`): the first `shown` (`max(-num_descriptions, -num_alignments)`) in the sorted
+    /// order, or without a sort those before `unread_from`.
+    fn of_query(
+        set: &[crate::report::serial::asn_types::view::V<'_>],
+        ungapped: bool,
+        (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
+        tblastx: bool,
+        (shown, unread_from): (usize, usize),
+    ) -> Self {
+        let sorted = if sort.sorts() && !prefetched {
+            sorted_read_hits(iter_set(set, ungapped), sort, tblastx, shown)
+        } else {
+            None
+        };
+        ReadHits {
+            sorted,
+            unread_from,
+        }
+    }
+
+    /// Whether the report reads the hit `hit` (by index in the query's runs).
+    fn reads(&self, hit: usize) -> bool {
+        match &self.sorted {
+            Some(read) => read.get(hit).copied().unwrap_or(true),
+            None => hit < self.unread_from,
+        }
+    }
+
+    /// The subject index of the Seq-align subject id `id` of the hit `hit`: looked up where the
+    /// report reads the hit (`Subjects::index_of`), else found without the handles of a lookup
+    /// (`Subjects::index_unread`).
+    fn index<'db>(
+        &self,
+        hit: usize,
+        subjects: &mut Subjects<'db>,
+        (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
+        id: &ParsedSeqId,
+    ) -> Result<usize> {
+        if self.reads(hit) {
+            subjects.index_of(inputs, scope, id)
+        } else {
+            subjects.index_unread(inputs, scope, id)
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+/// Under `-sorthits` or `-sorthsps`, the hits of one query's Seq-aligns `set` (the runs of their
+/// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
+/// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
+/// the sorted set). `None` (every hit read) where a Seq-align does not read or convert, whose
+/// stops the planning decides as before (line RG-F3 item WKF, review R-WKF-1 H1). The sort reads
+/// the values that the report's sort reads (`sort_values`), under `-sorthits 3` with the `seq_`
+/// scores that it compares (`SortValues::seq_scores`; -1 where none read, as there).
+fn sorted_read_hits<'a>(
+    set: impl Iterator<Item = ReadAlign<'a>>,
+    sort: crate::report::hit_sort::ReportSort,
+    tblastx: bool,
+    shown: usize,
+) -> Option<Vec<bool>> {
+    let mut scratch = HspScratch::new();
+    let mut s_idxs: Vec<u32> = Vec::new();
+    let mut scores = Vec::new();
+    let mut previous: Option<&ParsedSeqId> = None;
+    let mut hits = 0u32;
+    for align in set {
+        let id = align.seq_id(1).ok()?;
+        if align.variant() == "disc" || align.seq_id(0).is_err() {
+            return None;
+        }
+        if previous.is_none_or(|previous| compare(previous, id) != Sic::Yes) {
+            hits += 1;
+        }
+        previous = Some(id);
+        if align.variant() == "std" && !matches!(std_range_stops(&align), Ok(None)) {
+            return None;
+        }
+        let values = align.scores().ok()?;
+        let ds = align.dense_seg(tblastx).ok()?;
+        let (length, query, subject) = scratch.columns(&ds).ok()?;
+        s_idxs.push(hits - 1);
+        scores.push(
+            SortValues {
+                bits: values.bit_score,
+                evalue: values.evalue,
+                num_ident: values.num_ident,
+                length,
+                query,
+                subject,
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1578
+                // Only `-sorthits 3` compares them (`hit_sort`), as the plan notes them.
+                seq_scores: (sort.hits == Some(3))
+                    .then(|| align.table_values().ok().map(seq_scores))
+                    .flatten(),
+                ..SortValues::default()
+            }
+            .scores(),
+        );
+    }
+    let (groups, _) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+        &s_idxs,
+        &scores,
+        |_, _| false,
+        sort,
+        tblastx,
+    )?;
+    let mut read = vec![false; hits as usize];
+    for group in groups.iter().take(shown) {
+        read[s_idxs[group[0]] as usize] = true;
+    }
+    Some(read)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118

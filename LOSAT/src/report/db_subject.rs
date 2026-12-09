@@ -61,8 +61,11 @@ pub struct ParsedSubject {
     /// Bioseq is a protein, where its second lookup, by the display id, finds a Bioseq that LOSAT
     /// holds as a record, not a line of this sequence (`set_described_as`: a query of the request,
     /// in blast_formatter, whose molecule is not the database's in tblastn and blastx); `None` for
-    /// the lines' own title (`described`).
-    described_other: Option<std::sync::Arc<(ParsedSubject, bool)>>,
+    /// the lines' own title (`described`). The record is shared with its maker (a found query's
+    /// Bioseq, `report::shown_bioseq::FoundBioseq`), not copied (line RG item X7-3 b-6b P4).
+    described_other: Option<std::sync::Arc<ParsedSubject>>,
+    /// Whether the Bioseq of `described_other` is a protein.
+    described_protein: bool,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
     /// (`new`, `fetched`).
     unfetchable: bool,
@@ -385,10 +388,7 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
         return;
     }
     // The ids of the piece that starts at the `at`th distinct handle.
-    let piece_ids = |at: usize| match distinct - at {
-        rest if rest > PASS_LAST_PIECE => PASS_PIECE,
-        rest => rest,
-    };
+    let piece_ids = |at: usize| pass_piece_ids(distinct - at);
     let (mut piece, mut piece_start, mut ordered) = (0u32, 0usize, true);
     let (mut id, mut next_piece) = (0usize, piece_ids(0));
     for at in 0..keyed.len() {
@@ -410,6 +410,64 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
         let order = if ordered { keyed[at].0 .1 } else { 0 };
         keyed[at].0 = (piece, order);
     }
+}
+
+/// The ids of the piece of a pass of more than [`PASS_ONE_PIECE_IDS`] distinct handles that starts
+/// where `rest` of them are left: [`PASS_PIECE`], or all of them where at most
+/// [`PASS_LAST_PIECE`] are left (the one owner of NCBI's rule: [`pass_places`], [`pass_pieces`]).
+fn pass_piece_ids(rest: usize) -> usize {
+    if rest > PASS_LAST_PIECE {
+        PASS_PIECE
+    } else {
+        rest
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3299, 3340-3368
+/// The piece of NCBI's prefetch pass ([`pass_places`]) of each of `ids`, every Seq-align subject
+/// id of a prefetch (repeats allowed): all 0 where they have at most [`PASS_ONE_PIECE_IDS`]
+/// distinct handles. Each piece's lookups in the request's data sources come before its loads,
+/// and a later piece's after them (line RG-F3 item WKF, probe X1L: a load of piece 1 registers
+/// an id that blocks a weak find of piece 2). `None` where LOSAT does not know the pieces, as in
+/// [`pass_places`]: an id without a handle that LOSAT knows, or a tie of the sort at a piece's
+/// end.
+pub(crate) fn pass_pieces(ids: &[&ParsedSeqId]) -> Option<Vec<u32>> {
+    let mut pieces = vec![0u32; ids.len()];
+    if ids.len() <= PASS_ONE_PIECE_IDS {
+        return Some(pieces);
+    }
+    let mut keyed = ids
+        .iter()
+        .enumerate()
+        .map(|(at, &id)| handle_key(id).map(|key| (key, at)))
+        .collect::<Option<Vec<_>>>()?;
+    let sortable = |a: usize, b: usize| {
+        crate::seqid::defline_set::compare_sortable(ids[a], ids[b])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    };
+    keyed.sort_unstable_by(|a, b| sortable(a.1, b.1).then(a.0.cmp(&b.0)));
+    let distinct = 1 + keyed
+        .windows(2)
+        .filter(|pair| pair[0].0 != pair[1].0)
+        .count();
+    if distinct <= PASS_ONE_PIECE_IDS {
+        return Some(pieces);
+    }
+    let (mut piece, mut id, mut next_piece) = (0u32, 0usize, pass_piece_ids(distinct));
+    for at in 0..keyed.len() {
+        if at > 0 && keyed[at].0 != keyed[at - 1].0 {
+            id += 1;
+            if id == next_piece {
+                next_piece += pass_piece_ids(distinct - id);
+                if sortable(keyed[at - 1].1, keyed[at].1) != std::cmp::Ordering::Less {
+                    return None;
+                }
+                piece += 1;
+            }
+        }
+        pieces[keyed[at].1] = piece;
+    }
+    Some(pieces)
 }
 
 /// The first Seq-align id (in `CSeq_id::CompareOrdered` order) of each handle info
@@ -4906,6 +4964,7 @@ impl ParsedSubject {
             target: target as u32,
             described: target as u32,
             described_other: None,
+            described_protein: false,
             unfetchable,
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
@@ -4951,6 +5010,7 @@ impl ParsedSubject {
             target: line as u32,
             described: line as u32,
             described_other: None,
+            described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -4990,8 +5050,9 @@ impl ParsedSubject {
     /// has the display id: its title, the id and the heading, `Length=` and rows staying the
     /// subject's). `protein`: whether that Bioseq is a protein, whose rules `GenerateDefline`
     /// applies to its title ([`ParsedSubject::description_protein`]).
-    pub fn set_described_as(&mut self, record: ParsedSubject, protein: bool) {
-        self.described_other = Some(std::sync::Arc::new((record, protein)));
+    pub fn set_described_as(&mut self, record: std::sync::Arc<ParsedSubject>, protein: bool) {
+        self.described_other = Some(record);
+        self.described_protein = protein;
     }
 
     /// Whether the description line writes the title of another Bioseq
@@ -5004,15 +5065,17 @@ impl ParsedSubject {
     /// Whether the Bioseq whose title the description line writes is a protein: that of
     /// [`ParsedSubject::set_described_as`], else this sequence's (`protein`, the database's).
     pub fn description_protein(&self, protein: bool) -> bool {
-        self.described_other
-            .as_deref()
-            .map_or(protein, |&(_, described)| described)
+        if self.described_other.is_some() {
+            self.described_protein
+        } else {
+            protein
+        }
     }
 
     /// The record whose title the description line writes ([`ParsedSubject::described_by`]): this
     /// one, or its view by the described line.
     fn described_record(&self) -> std::borrow::Cow<'_, ParsedSubject> {
-        if let Some((record, _)) = self.described_other.as_deref() {
+        if let Some(record) = self.described_other.as_deref() {
             return std::borrow::Cow::Borrowed(record);
         }
         if self.described == self.target {
@@ -5060,6 +5123,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
+            described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -5097,6 +5161,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
+            described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: true,

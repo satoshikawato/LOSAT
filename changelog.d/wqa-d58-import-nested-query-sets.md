@@ -6,5 +6,12 @@
   the Unverified and Unreviewed user objects count as on the query itself. Descriptors of the query
   set itself still change nothing. A query's own molinfo, source, GenBank, EMBL, comment and PDB
   descriptors and its user objects (other than `CFastaReader` and `OriginalID`), refused before,
-  are now read the same way. Still refused: annotations in a query's entry, and a nucleotide
-  query with an `AutodefOptions` user object.
+  are now read the same way. A delta query's title counts the pieces of its map as NCBI BLAST+
+  does (`, 2 unordered pieces`, after `*** SEQUENCING IN PROGRESS ***` for an HTGS-1 or HTGS-2
+  query, also where a set holds the molinfo or the `UNORDERED` keyword). A Bioseq whose `ref`
+  extension refers to another Bioseq of its entry, as a query or in `makeblastdb` input, is titled
+  through that Bioseq too, as NCBI BLAST+ 2.17.0 does: its molinfo, its title where the referring
+  Bioseq has none, and on through its own reference, but not its BioSource. Still refused:
+  annotations in a query's entry, a nucleotide query with an `AutodefOptions` user object, and a
+  query whose references come back to a Bioseq (NCBI BLAST+ 2.17.0 stops with a segmentation
+  fault).

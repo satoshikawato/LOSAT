@@ -1045,15 +1045,40 @@ describe('CountsLoader', () => {
       return paused.release;
     };
     const expectReading = () => expect(loader.state.get().load).toEqual({ taxid: HUMAN, progress: { state: 'reading' } });
+    const expectDownloading = () => expect(loader.state.get().load).toMatchObject({ taxid: HUMAN, progress: { state: 'downloading' } });
     const expectNoLoad = () => expect(loader.state.get().load).toBeUndefined();
     const expectComplete = () => expect(loader.state.get().saved[HUMAN]).toMatchObject({ complete: true, size: 5000 });
-    return { loader, s, startAndStop, expectReading, expectNoLoad, expectComplete };
+    return { loader, s, startAndStop, expectReading, expectDownloading, expectNoLoad, expectComplete };
   }
 
-  it('waits for a stopped download to release the ID instead of refusing a follow-up Download or Continue', async () => {
-    const { loader, s, startAndStop, expectReading, expectNoLoad, expectComplete } = setupStoppedDownload();
+  it('keeps the progress after Cancel until what the download saved is read back, then shows that part and Continue in one change', async () => {
+    const { loader, startAndStop, expectDownloading, expectNoLoad } = setupStoppedDownload();
+    loader.refresh(HUMAN);
+    await loader.idle();
+    expect(loader.state.get().saved[HUMAN]).toBeNull();
+    // Every state that the line is drawn from once the download started: one without the progress already has the
+    // saved part (and its Continue), so the line never reads "Downloads wmasker.obinary …" with Download after Cancel.
+    let started = false;
+    const cleared: Array<CountsCopy | null | undefined> = [];
+    loader.state.subscribe((state) => {
+      if (state.load?.progress.state === 'downloading') started = true;
+      else if (started && state.load === undefined) cleared.push(state.saved[HUMAN]);
+    });
     const release = await startAndStop();
+    // Cancel: the download still lets go of what came (its last part is being written), and the line says so.
+    expectDownloading();
+    release();
+    await loader.idle();
     expectNoLoad();
+    expect(loader.state.get().saved[HUMAN]).toMatchObject({ complete: false, savedBytes: 5000 });
+    expect(cleared.length).toBeGreaterThan(0);
+    for (const copy of cleared) expect(copy).toMatchObject({ complete: false, savedBytes: 5000 });
+  });
+
+  it('waits for a stopped download to release the ID instead of refusing a follow-up Download or Continue', async () => {
+    const { loader, s, startAndStop, expectReading, expectDownloading, expectNoLoad, expectComplete } = setupStoppedDownload();
+    const release = await startAndStop();
+    expectDownloading();
 
     const callsBefore = s.calls.length;
     try {

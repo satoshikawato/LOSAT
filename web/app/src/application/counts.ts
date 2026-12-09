@@ -131,6 +131,8 @@ export class CountsLoader {
   private listRead = 0;
   /** The number of the latest read or state update per taxonomy ID: an earlier read that ends later is dropped. */
   private readonly taxidRead = new Map<number, number>();
+  /** The line that a download shows (its progress, or its failure), until it ends: after a stop, its end takes it away. */
+  private shown: { readonly op: AbortController; readonly load: NonNullable<CountsState['load']> } | undefined;
 
   constructor(private readonly deps: CountsDeps) {
     deps.changes?.subscribe((taxid) => this.onRemoteChange(taxid));
@@ -197,24 +199,34 @@ export class CountsLoader {
     this.running = controller;
     // A download of the ID that was stopped (Cancel, another ID) still lets go of it: start after it.
     const before = active?.kind === 'download' ? active.done : undefined;
-    if (before !== undefined) this.update({ load: { taxid, progress: { state: 'reading' } } });
+    if (before !== undefined) this.show(taxid, controller, { state: 'reading' });
     const done: Promise<void> = (async () => {
-      if (before !== undefined) await before.catch(() => undefined);
-      if (controller.signal.aborted) {
-        this.releaseWriting(taxid, controller);
-        return;
+      try {
+        if (before !== undefined) await before.catch(() => undefined);
+        if (controller.signal.aborted) {
+          this.releaseWriting(taxid, controller);
+          return;
+        }
+        await this.load(taxid, controller);
+      } finally {
+        this.ended(controller);
       }
-      await this.load(taxid, controller);
     })();
     this.writing.set(taxid, { kind: 'download', op: controller, done });
     this.track(done);
   }
 
-  /** Stops the running download; what was saved stays. */
+  /**
+   * Stops the running download; what was saved stays. Its progress stays until the download has
+   * read back what it saved (`ended`), so that the line goes from the progress to the saved part and
+   * Continue in one change, and never shows the line of before ("Downloads …") for a moment. A
+   * failure, or a line no download shows any more, goes at once.
+   */
   cancel(): void {
     this.running?.abort();
     this.running = undefined;
-    if (this.state.get().load !== undefined) this.update({ load: undefined });
+    const load = this.state.get().load;
+    if (load !== undefined && load !== this.shown?.load) this.update({ load: undefined });
   }
 
   /** Removes the saved copy of a taxonomy ID, here and in the other tabs. */
@@ -445,13 +457,12 @@ export class CountsLoader {
     try {
       const { signal } = controller;
       const url = countsUrl(taxid);
-      const progress = (next: CountsLoad) => {
-        if (!signal.aborted) this.update({ load: { taxid, progress: next } });
-      };
+      const progress = (next: CountsLoad) => this.show(taxid, controller, next);
       // A download that ended without the whole file: what it saved is read back before the failure is
       // shown, so that the line goes from the progress to the failure with the saved part and Continue
       // in one change, and never shows the failure beside the line of before ("Downloads …"). A stop
-      // (Cancel, or another download) shows no failure: what came stays.
+      // (Cancel, or another download) shows no failure: what came stays, and the end of the download
+      // (`ended`) takes the progress away after this read.
       const stopped = async (failure: string): Promise<void> => {
         await this.reread(taxid);
         progress({ state: 'failed', message: failure });
@@ -500,6 +511,25 @@ export class CountsLoader {
     } finally {
       releaseWriting();
     }
+  }
+
+  /** Shows the progress or the failure of a download, unless it was stopped. */
+  private show(taxid: number, op: AbortController, progress: CountsLoad): void {
+    if (op.signal.aborted) return;
+    const load = { taxid, progress };
+    this.shown = { op, load };
+    this.update({ load });
+  }
+
+  /**
+   * A download ended. One that was stopped (Cancel, another ID, Delete) takes its progress away now,
+   * after it read back what it saved, unless the line shows something else since.
+   */
+  private ended(op: AbortController): void {
+    const shown = this.shown;
+    if (shown?.op !== op) return;
+    this.shown = undefined;
+    if (op.signal.aborted && this.state.get().load === shown.load) this.update({ load: undefined });
   }
 
   /** The file is whole: the draft reads it from here on. */

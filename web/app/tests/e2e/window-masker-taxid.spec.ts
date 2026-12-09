@@ -109,6 +109,18 @@ async function typeTaxid(page: Page, id: number | string = TAXID): Promise<void>
 }
 
 const note = (page: Page) => page.getByTestId('counts-note');
+
+/**
+ * Waits for the page's storage to open (the storage status) and returns where it keeps files ("opfs", or "memory"). The
+ * line looks up the saved counts only then: until the look-up answers it reads as if nothing were saved ("Downloads
+ * …"), and a Download shows "Opening the saved counts…". A loaded browser can take more than the 5 s of an expect to
+ * open its storage after a page load (Firefox at load ~30: up to 5.4 s), so a step that reads the line after a load
+ * waits for the storage first, with no limit of its own.
+ */
+async function storageOpened(page: Page): Promise<string | null> {
+  return page.getByTestId('storage-status').getAttribute('data-backend');
+}
+
 /** The sentence of the saved counts: kept in the browser, or (where the browser keeps nothing across sessions) in this tab. */
 const SAVED = /^(?:Saved in this browser|Kept in this tab only) \(2026-10-01, 568\.6\u00a0kB\)$/;
 
@@ -194,7 +206,7 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
 test('Download keeps the counts in this browser; a search reads them; they load again without a request; Delete removes them', async ({ page, browserName }) => {
   const site = await stubSite(page);
   await openBlastn(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageOpened(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   await typeTaxid(page);
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
@@ -228,6 +240,7 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   // After a reload the counts are found in the browser: no request, and the search runs.
   await reload(page);
   await described(page);
+  await storageOpened(page);
   await program(page, 'blastn');
   await openParameters(page);
   await typeTaxid(page);
@@ -279,7 +292,7 @@ async function expectNothingKept(page: Page): Promise<void> {
 test('a download that stopped keeps what came; Continue asks for the rest with a Range and the file is the same', async ({ page, browserName }) => {
   const site = await stubSite(page);
   await openBlastn(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageOpened(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
@@ -294,6 +307,7 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   // The partial copy outlives a reload.
   await reload(page);
   await described(page);
+  await storageOpened(page);
   await program(page, 'blastn');
   await openParameters(page);
   await typeTaxid(page);
@@ -325,7 +339,7 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
 test('Cancel stops the download and keeps what came', async ({ page }) => {
   const site = await stubSite(page);
   await openBlastn(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageOpened(page);
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
@@ -343,7 +357,7 @@ test('Cancel stops the download and keeps what came', async ({ page }) => {
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {
   const site = await stubSite(page);
   await openBlastn(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageOpened(page);
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
@@ -369,6 +383,7 @@ test('a file that changed on the site (another Last-Modified) is downloaded agai
 test('a site with no counts for the ID, and one that fails, are named and leave the form as it was', async ({ page }) => {
   const site = await stubSite(page);
   await openBlastn(page);
+  await storageOpened(page);
   await typeTaxid(page, 12345);
   await page.getByTestId('counts-download').click();
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov has no WindowMasker counts for 12345.');
@@ -402,7 +417,7 @@ test.describe('the engine and the native CLI', () => {
 
     const site = await stubSite(page);
     await openBlastn(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageOpened(page);
     // A download that stopped and was continued (where the browser keeps it), or one download.
     if (backend === 'opfs') {
       await cutFirstDownload(page, site, 200_000);

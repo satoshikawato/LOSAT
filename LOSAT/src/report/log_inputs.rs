@@ -139,19 +139,26 @@ pub(crate) struct Supplied<'a> {
 
 impl RunInputs {
     /// What the run's reading of its databases reads of NCBI's taxonomy name database, the most of
-    /// each one's (`DbUse::database_taxonomy`): `databases` with the run's use, and each named
-    /// database with its own (not `deltablast`'s domain database, `-filtering_db`'s index alone;
-    /// line WQA D35).
-    fn taxonomy_database(&self) -> TaxonomyRead {
-        let databases = if self.databases.is_empty() {
-            TaxonomyRead::None
-        } else {
-            self.db_use.database_taxonomy()
-        };
-        self.named_databases
+    /// each one's (`DbUse::database_taxonomy`): `databases` with the run's use, each named
+    /// database with its own (not `deltablast`'s domain database, `-filtering_db`'s index alone),
+    /// and the databases that the run's walk of a directory finds with the walk's use
+    /// (`DbUse::walked`: `blastdbcheck -dir` checks each as its `-db`); each one where its reading
+    /// reaches a sequence, as `reached` says (line WQA D35, WQA DECISIONS 198): of `databases`,
+    /// then `named_databases`, then the walk, whether the volumes found can yield a sequence
+    /// (`seqdb::DbReadPaths::yields_no_entry`) and whether the walk finds a database
+    /// (`DirWalk::reads_any`); every one where the caller has read none of them (`None`), as
+    /// before the databases are resolved: the answers differ from it only for `blastdbcmd`'s and
+    /// `blastdbcheck`'s, whose runs read no `-outfmt` of a search ([`ReportLookups::noted`]).
+    fn taxonomy_database(&self, reached: Option<&[bool]>) -> TaxonomyRead {
+        self.databases
             .iter()
-            .map(|db| db.db_use.database_taxonomy())
-            .fold(databases, TaxonomyRead::max)
+            .map(|_| self.db_use)
+            .chain(self.named_databases.iter().map(|db| db.db_use))
+            .chain(self.walk.iter().map(|_| self.db_use.walked()))
+            .enumerate()
+            .filter(|&(index, _)| reached.is_none_or(|reached| reached[index]))
+            .map(|(_, db_use)| db_use.database_taxonomy())
+            .fold(TaxonomyRead::None, TaxonomyRead::max)
     }
 
     fn new(db_use: DbUse) -> Self {
@@ -450,7 +457,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
             inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
             inputs.entry = args.os_value("entry").map(OsStr::to_os_string);
         }
-        inputs.db_use = lookups.noted(inputs.db_use, inputs.taxonomy_database());
+        inputs.db_use = lookups.noted(inputs.db_use, inputs.taxonomy_database(None));
     }
     inputs.reading = Some(reading);
     inputs
@@ -1087,7 +1094,8 @@ impl DirWalk {
     /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
     /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
     /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says, along
-    /// `search_path` (made where a database is opened). The walk goes to `walked`, for the run
+    /// `search_path` (made where a database is opened); and whether it finds a database that the
+    /// run opens (`RunInputs::taxonomy_database`). The walk goes to `walked`, for the run
     /// (`Found::run_walk`).
     fn reads_any(
         &self,
@@ -1095,7 +1103,7 @@ impl DirWalk {
         db_use: DbUse,
         search_path: &LazyCell<SearchPath, impl FnOnce() -> SearchPath>,
         walked: &mut Option<Found>,
-    ) -> bool {
+    ) -> (bool, bool) {
         let created: Vec<PathBuf> = candidates
             .iter()
             .map(|candidate| candidate.path().to_path_buf())
@@ -1107,23 +1115,25 @@ impl DirWalk {
         let db_use = db_use.walked();
         let opens = db_use.opens_database();
         if !self.remove_redundant && !opens {
-            return false;
+            return (false, false);
         }
         let walk = found.walk(self.remove_redundant, &created[..candidates.len()]);
+        let finds = opens && !walk.dbs.is_empty();
         if walk
             .alias_reads
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
         {
-            return true;
+            return (true, finds);
         }
-        opens
+        let reads = opens
             && walk.dbs.iter().any(|db| {
                 let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
                 let seqtypes = seqtype_slice(db.seqtype);
                 let entry = EntryArgs::default();
                 database_reads_named(&name, seqtypes, search_path, db_use, candidates, entry).0
-            })
+            });
+        (reads, finds)
     }
 }
 
@@ -1531,26 +1541,6 @@ fn matches_any_input(
             return true;
         }
     }
-    let taxonomy_database = inputs.taxonomy_database();
-    if inputs.db_use.reads_taxonomy_files(taxonomy_database) {
-        // Each file is compared where the walk of the search path checks it, with what that
-        // walk read there (`LogTarget::same_file_read`).
-        let mut matched = false;
-        crate::seqdb::taxdb::read_paths(
-            &search_path,
-            inputs.db_use,
-            taxonomy_database,
-            |file, not_a_file| {
-                matched = matched
-                    || candidates
-                        .iter()
-                        .any(|candidate| candidate.same_file_read(file, not_a_file));
-            },
-        );
-        if matched {
-            return true;
-        }
-    }
     let seqtypes = db_seqtypes(program, inputs.dbtype);
     let databases = inputs
         .databases
@@ -1567,13 +1557,16 @@ fn matches_any_input(
         entry: inputs.entry.as_deref(),
         batch: inputs.entry_batch.as_deref(),
     };
+    // Whether reading each database reaches a sequence (`RunInputs::taxonomy_database`).
+    let mut reached = Vec::new();
     for (db, seqtypes, db_use) in databases {
-        let (named, volumes) =
+        let (named, volumes, reaches) =
             database_reads_named(db, seqtypes, &search_path, db_use, candidates, entry);
         if named {
             return true;
         }
         volumes_of.push((db, volumes));
+        reached.push(reaches);
     }
     if inputs.new_alias.as_ref().is_some_and(|alias| {
         alias
@@ -1584,7 +1577,29 @@ fn matches_any_input(
         return true;
     }
     if let Some(walk) = &inputs.walk {
-        if walk.reads_any(candidates, inputs.db_use, &search_path, walked) {
+        let (reads, finds) = walk.reads_any(candidates, inputs.db_use, &search_path, walked);
+        if reads {
+            return true;
+        }
+        reached.push(finds);
+    }
+    let taxonomy_database = inputs.taxonomy_database(Some(&reached));
+    if inputs.db_use.reads_taxonomy_files(taxonomy_database) {
+        // Each file is compared where the walk of the search path checks it, with what that
+        // walk read there (`LogTarget::same_file_read`).
+        let mut matched = false;
+        crate::seqdb::taxdb::read_paths(
+            &search_path,
+            inputs.db_use,
+            taxonomy_database,
+            |file, not_a_file| {
+                matched = matched
+                    || candidates
+                        .iter()
+                        .any(|candidate| candidate.same_file_read(file, not_a_file));
+            },
+        );
+        if matched {
             return true;
         }
     }
@@ -1624,12 +1639,13 @@ struct EntryArgs<'a> {
 
 /// Whether one of `candidates` (the files of `-logfile`) names a file that reading BLAST database
 /// `db_name` checks or opens (`SeqDb::read_paths`) for each of `seqtypes` that the run tries, in
-/// the order and with the rule of `SeqDb::open_guessing`, and the volumes of the type that opens:
-/// `(named, volumes)`. A database that does not resolve gives the files that its resolution
-/// checked, which `-logfile` would create and the run then read. A file that the run reads only
-/// if its volume's headers, its `-entry_batch` or the GIs of its bare numbers (`entry`) say so
-/// (`seqdb::PendingRead`, line WQA D41) is decided, and those read, only where a candidate names
-/// it.
+/// the order and with the rule of `SeqDb::open_guessing`, the volumes of the type that opens, and
+/// whether its reading reaches a sequence (`seqdb::DbReadPaths::yields_no_entry`, of the last type
+/// tried): `(named, volumes, reaches)`. A database that does not resolve gives the files that its
+/// resolution checked, which `-logfile` would create and the run then read. A file that the run
+/// reads only if its volume's headers, its `-entry_batch` or the GIs of its bare numbers (`entry`)
+/// say so (`seqdb::PendingRead`, line WQA D41) is decided, and those read, only where a candidate
+/// names it.
 fn database_reads_named(
     db_name: &OsStr,
     seqtypes: &[SeqType],
@@ -1637,14 +1653,16 @@ fn database_reads_named(
     db_use: DbUse,
     candidates: &[LogTarget],
     entry: EntryArgs<'_>,
-) -> (bool, Vec<Vec<u8>>) {
+) -> (bool, Vec<Vec<u8>>, bool) {
     let db_bytes = crate::utils::os_bytes::os_str_bytes(db_name);
     let mut files = Vec::new();
     let mut pending = Vec::new();
+    let mut reaches = true;
     let volumes = SeqDb::open_guessing(seqtypes, |seqtype| {
         let read = SeqDb::read_paths(db_bytes.as_ref(), seqtype, search_path, db_use);
         files.extend(read.files);
         pending.extend(read.pending);
+        reaches = !read.yields_no_entry;
         match read.error {
             None => Ok(read.volumes),
             Some(error) => Err(error),
@@ -1694,7 +1712,7 @@ fn database_reads_named(
                     },
                 )
             });
-    (named, volumes)
+    (named, volumes, reaches)
 }
 
 /// Whether any candidate `-logfile` path matches a file of the MegaBLAST index that the loader

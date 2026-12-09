@@ -1983,6 +1983,13 @@ pub(crate) struct DbReadPaths {
     /// The files of what the resolution found that the run reads only if what the check has not
     /// read says so ([`PendingRead`]), none of them in `files`.
     pub(crate) pending: Vec<PendingRead>,
+    /// The run retrieves sequences by their ids alone and no volume found can yield one
+    /// ([`DbUse::volume_can_yield_entries`]: `blastdbcmd -entry` of an ordinal id on version 5
+    /// volumes, of an id kind whose index the volumes lack): reading the database reaches no
+    /// sequence, so the run looks no taxonomy name up for it (line WQA D35, WQA DECISIONS 198).
+    /// `false` where the run reads otherwise, where no volume was found, and with an
+    /// `-entry_batch` whose ids are not read (every kind: an upper bound).
+    pub(crate) yields_no_entry: bool,
 }
 
 /// A file of a database that the run reads only if what the check does not read unless
@@ -2480,18 +2487,20 @@ impl SeqDb {
                     files: recorded,
                     error: Some(error),
                     pending: Vec::new(),
+                    yields_no_entry: false,
                 }
             }
         };
         let masks = alias::compute_masks_recording(&mut tree.root, Some(&mut recorded));
         let volumes =
             Self::sort_volume_set(std::mem::take(&mut tree.volumes).into_iter().collect());
-        let (mut found, mut pending) = Self::found_files(&tree, &volumes, seqtype, path, db_use);
+        let (mut found, mut pending, yields_no_entry) =
+            Self::found_files(&tree, &volumes, seqtype, path, db_use);
         if db_use.has_unread_entry_batch() {
             // What the run reads where its batch asks every kind and not where it asks none
             // waits for the batch (`PendingRead::EntryBatch`).
             let floor = db_use.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
-            let (floor, _) = Self::found_files(&tree, &volumes, seqtype, path, floor);
+            let (floor, _, _) = Self::found_files(&tree, &volumes, seqtype, path, floor);
             pending.extend(
                 found
                     .difference(&floor)
@@ -2510,6 +2519,7 @@ impl SeqDb {
             looked_up,
             error: masks.err(),
             pending,
+            yields_no_entry,
         }
     }
 
@@ -2526,14 +2536,15 @@ impl SeqDb {
     /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
-    /// names beside the volume are counted.
+    /// names beside the volume are counted. With them, whether `volumes` are some and none of
+    /// them can yield a sequence ([`DbReadPaths::yields_no_entry`]).
     fn found_files(
         tree: &alias::AliasTree,
         volumes: &[Vec<u8>],
         seqtype: SeqType,
         path: &SearchPath,
         mut db_use: DbUse,
-    ) -> (std::collections::BTreeSet<Vec<u8>>, Vec<PendingRead>) {
+    ) -> (std::collections::BTreeSet<Vec<u8>>, Vec<PendingRead>, bool) {
         use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
         db_use = db_use.resolved();
         alias::for_each_list_kind(&tree.root, &mut |kind| db_use.note_list(kind));
@@ -2568,6 +2579,7 @@ impl SeqDb {
             }
         }
         let (volume_read, lmdb_read) = (read(&VOLUME_EXTENSIONS), read(&LMDB_EXTENSIONS));
+        let mut yields_no_entry = !volumes.is_empty();
         for volume in volumes {
             let lmdb_file = Self::volume_lmdb_file(volume, seqtype);
             let version5 = matches!(lmdb_file, Ok(Some(_)));
@@ -2576,6 +2588,7 @@ impl SeqDb {
                 std::fs::metadata(path_of_bytes(&file)).is_ok_and(|meta| meta.is_file())
             };
             let yields = db_use.volume_can_yield_entries(version5, lmdb_file.is_ok(), &has);
+            yields_no_entry &= !yields;
             if yields {
                 push_mol_extensions(&mut files, volume, mol, &volume_read);
             } else {
@@ -2644,7 +2657,7 @@ impl SeqDb {
                 }
             }
         }
-        (files, pending)
+        (files, pending, yields_no_entry)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817

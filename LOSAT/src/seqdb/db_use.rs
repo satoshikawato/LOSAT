@@ -64,6 +64,7 @@ use super::id_list::IdListKind;
 use super::rps::CddFreqsKind;
 use super::SeqType;
 use crate::blast_formatter::{DatabaseReads, ProgramType, SubjectReads};
+use crate::blastinput::app::FormatChoice;
 
 /// How much of a database's masks a run reads (traced, line WQA D26). The masks of a database
 /// whose alias files name GI masks are those (`SeqDb::open_search_in`): its GI-mask files, and the
@@ -165,20 +166,31 @@ impl<T: Copy> ReportReads<T> {
     }
 
     /// Takes in the option `name` with its `value` where it is `-outfmt` or `-out`, with
-    /// `answer`, what a report of an `-outfmt` value to a file (`true`) or to the standard output
-    /// reads of the subjects; whether it was one of them.
-    fn note(&mut self, name: &str, value: Option<&OsStr>, answer: fn(&[u8], bool) -> T) -> bool {
+    /// `answer`, what a report of an `-outfmt` format (`None`: a value that reads as no format,
+    /// `parse_formatting_string`) to a file (`true`) or to the standard output reads of the
+    /// subjects; whether it was one of them, with the format of an `-outfmt` (parsed once for
+    /// both answers and for the caller: line WQA D35, WQA DECISIONS 198).
+    fn note(
+        &mut self,
+        name: &str,
+        value: Option<&OsStr>,
+        answer: fn(Option<&FormatChoice>, bool) -> T,
+    ) -> Option<Option<FormatChoice>> {
         match name {
             "outfmt" => {
                 let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
-                self.to_file = answer(outfmt, true);
-                self.to_stdout = answer(outfmt, false);
+                let choice = crate::blastinput::app::parse_formatting_string(outfmt).ok();
+                self.to_file = answer(choice.as_ref(), true);
+                self.to_stdout = answer(choice.as_ref(), false);
+                Some(choice)
             }
             // `-out -` is the standard output, as NCBI's `xinclude_check` reads it.
-            "out" => self.out_names_a_file = value.is_some_and(|out| out != "-"),
-            _ => return false,
+            "out" => {
+                self.out_names_a_file = value.is_some_and(|out| out != "-");
+                Some(None)
+            }
+            _ => None,
         }
-        true
     }
 
     fn reads(self) -> T {
@@ -678,12 +690,15 @@ impl DbUse {
                 _ => {}
             },
             Reader::BlastFormatter(report) => {
-                if !report.note(name, value, crate::blast_formatter::reads_subject_sequences) {
+                let Some(choice) =
+                    report.note(name, value, crate::blast_formatter::reads_subject_sequences)
+                else {
                     return;
-                }
+                };
                 if name == "outfmt" {
-                    let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
-                    self.opens = crate::blast_formatter::formats_before_database(outfmt);
+                    self.opens = choice
+                        .as_ref()
+                        .is_some_and(crate::blast_formatter::formats_before_database);
                 }
                 // The archive's program is read with its options (`note_archive_options`).
                 let reads = report.reads().of(None);
@@ -692,8 +707,10 @@ impl DbUse {
             Reader::Search(report) => {
                 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:250-276
                 // The search ends at `UseXInclude` before it runs: its report looks no subject up.
-                report.note(name, value, |outfmt, to_file| {
-                    !crate::blastinput::app::outfmt_ends_at_xinclude(outfmt, to_file)
+                let _ = report.note(name, value, |choice, to_file| {
+                    !choice.is_some_and(|choice| {
+                        crate::blastinput::app::ends_at_xinclude(choice, to_file)
+                    })
                 });
                 self.note_search_option(name, value);
             }

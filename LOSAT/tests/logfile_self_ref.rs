@@ -1301,20 +1301,46 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
             runs(&args, &label);
         }
     }
+    // The run ends alike with the log `taxdb.bti` and with another name: its exit status, its
+    // output and its log, the log's own name aside (blastdbcheck's log names its file).
+    let ends_alike = |args: &[&str], label: &str| -> Option<i32> {
+        let mut ends = Vec::new();
+        for log in ["taxdb.bti", "run.log"] {
+            let words = with_log(args, log);
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let out = run(&words);
+            let unnamed = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace(log, "<log>");
+            let logged = unnamed(&fs::read(dir.join(log)).unwrap_or_default());
+            let _ = fs::remove_file(dir.join(log));
+            ends.push((out.status.code(), unnamed(&out.stdout), logged));
+        }
+        assert_eq!(ends[0], ends[1], "{label}");
+        ends[0].0
+    };
+    // A retrieval by ids alone that no volume can yield reads no sequence and looks no name up
+    // (R-D35r2b N1, WQA DECISIONS 198): an ordinal id of a version 5 volume, a PIG of a database
+    // without the IPG index.
+    for entry in ["gnl|BL_ORD_ID|0", "gnl|PIG|3"] {
+        let label = format!("blastdbcmd -entry {entry}");
+        let status = ends_alike(&[&blastdbcmd[..], &["-entry", entry]].concat(), &label);
+        assert_ne!(status, Some(0), "{label}");
+    }
+    // blastdbcheck checks each database that its walk of a directory finds as it checks its `-db`,
+    // the lookup of taxid 9606 among the checks (R-D35r2b H1, WQA DECISIONS 198); a directory
+    // without a database is walked and nothing looked up.
+    refused(&["blastdbcheck", "-dir", "protdb"], "blastdbcheck -dir");
+    refused(&["blastdbcheck", "-db", "protdb/tfp"], "blastdbcheck -db");
+    fs::create_dir_all(dir.join("empty")).unwrap();
+    ends_alike(
+        &["blastdbcheck", "-dir", "empty"],
+        "blastdbcheck -dir empty",
+    );
     // A search whose JSON or XML2 report goes to the standard output ends at NCBI's XInclude
     // error before it looks a name up (R-D35r1a M2): it ends alike with the log `taxdb.bti`.
     for fmt in ["13", "14"] {
-        let mut ends = Vec::new();
-        for log in ["taxdb.bti", "run.log"] {
-            let words = with_log(&[&blastp_db[..], &["-outfmt", fmt]].concat(), log);
-            let words: Vec<&str> = words.iter().map(String::as_str).collect();
-            let out = run(&words);
-            let logged = fs::read(dir.join(log)).unwrap_or_default();
-            let _ = fs::remove_file(dir.join(log));
-            ends.push((out.status.code(), out.stdout, logged));
-        }
-        assert_ne!(ends[0].0, Some(0), "blastp outfmt {fmt}");
-        assert_eq!(ends[0], ends[1], "blastp outfmt {fmt}");
+        let label = format!("blastp outfmt {fmt}");
+        let status = ends_alike(&[&blastp_db[..], &["-outfmt", fmt]].concat(), &label);
+        assert_ne!(status, Some(0), "{label}");
     }
     refused(
         &[&blastp_db[..], &["-outfmt", "13", "-out", "j"]].concat(),

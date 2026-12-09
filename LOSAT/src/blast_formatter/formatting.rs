@@ -101,7 +101,8 @@ pub(crate) fn extract_formatting(
     })
 }
 
-/// What a run of the `-outfmt` value `outfmt`, with an `-out` that names a file
+/// What a run of the `-outfmt` format `choice` (`None`: a value that reads as no format,
+/// `parse_formatting_string`), with an `-out` that names a file
 /// (`out_names_a_file`) or the standard output (`-`, its default), reads of the subjects of the
 /// archive's databases (no NCBI counterpart: line WQA D26 and D35, WQA DECISIONS 186 and 187, the
 /// files of `-logfile` that the run reads, `seqdb::DbUse`; traced): every report that shows the
@@ -110,14 +111,16 @@ pub(crate) fn extract_formatting(
 /// reports (8, 9, 12) and the archive (11) open the database without them, and so does JSON or
 /// XML2 (13, 14) on the standard output, which ends with NCBI's error after the database opens
 /// (`ends_at_xinclude`); the formats of other programs (19, 21) end the run before it opens the
-/// database (`formats_before_database`), and so does a value that reads as no format
-/// (`parse_formatting_string`).
-pub(crate) fn reads_subject_sequences(outfmt: &[u8], out_names_a_file: bool) -> SubjectReads {
+/// database (`formats_before_database`), and so does a value that reads as no format.
+pub(crate) fn reads_subject_sequences(
+    choice: Option<&FormatChoice>,
+    out_names_a_file: bool,
+) -> SubjectReads {
     use output_format::{
         ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, COMMA_SEPARATED_VALUES_WITH_HEADER, JSON_SEQALIGN,
         PAIRWISE, SAM, TAX_FORMAT,
     };
-    let Ok(choice) = parse_formatting_string(outfmt) else {
+    let Some(choice) = choice else {
         return SubjectReads::NoSubjects;
     };
     let shows = matches!(
@@ -126,7 +129,7 @@ pub(crate) fn reads_subject_sequences(outfmt: &[u8], out_names_a_file: bool) -> 
     ) && !matches!(
         choice.number,
         ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
-    ) && !ends_at_xinclude(&choice, out_names_a_file);
+    ) && !ends_at_xinclude(choice, out_names_a_file);
     match choice.number {
         _ if !shows => SubjectReads::NoSubjects,
         SAM => SubjectReads::Sam,
@@ -183,14 +186,13 @@ impl SubjectReads {
     }
 }
 
-/// Whether a run of the `-outfmt` value `outfmt` opens the archive's databases (no NCBI
+/// Whether a run of the `-outfmt` format `choice` opens the archive's databases (no NCBI
 /// counterpart: line WQA D26, `seqdb::DbUse`; traced): blast_formatter reads the formatting
-/// (`extract_formatting`) before it opens them, so a value that reads as no format or that the
-/// formatter refuses (`formatting_handler_check_with`: the formats of other programs, a
-/// delimiter that conflicts) ends the run first.
-pub(crate) fn formats_before_database(outfmt: &[u8]) -> bool {
-    parse_formatting_string(outfmt)
-        .is_ok_and(|choice| formatting_handler_check_with(&choice, true).is_ok())
+/// (`extract_formatting`) before it opens them, so a format that the formatter refuses
+/// (`formatting_handler_check_with`: the formats of other programs, a delimiter that conflicts)
+/// ends the run first, as a value that reads as no format (`parse_formatting_string`) does.
+pub(crate) fn formats_before_database(choice: &FormatChoice) -> bool {
+    formatting_handler_check_with(choice, true).is_ok()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:350-355

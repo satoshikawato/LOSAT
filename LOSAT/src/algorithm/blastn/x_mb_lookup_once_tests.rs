@@ -909,23 +909,19 @@ fn arena_regions_and_rows_have_lines_of_their_own() {
 // run, the presence vector and the counters) and lists the loop's chains, newest first and in
 // reading order; `csr` builds on the pool there and on this thread off it.
 //
-// Cost: each chunk takes about four passes of the pool's `SpinBarrier`, where a thread spins 2^16
-// times before it yields its CPU, so a pool of more threads than CPUs (8 and 40 threads on a CI
-// runner's 4) waits at every pass for threads that are not running. The one-position chunks of
-// those pools therefore read small cases (`random_case(.., 2, 40)`: 85 to 165 letters, no masked
-// interval), the pool of 8 threads with one cell of 256 words (one past a byte's count) instead
-// of `x_with_repeats`; the repeat cells are read at the other chunk sizes (on the pool of 40
-// threads, in round 2 at chunks of 5,000 positions), and the pools of 2 and 3 threads read every
-// case at every chunk size.
+// Every pool reads every case at every chunk size, one-position chunks included (the repeat
+// cells of `x_with_repeats` in every even round), and the pool of 40 threads gets a round at
+// chunks of 5,000 positions with the repeat cells.
+// Cost: each chunk takes about four passes of the pool's `SpinBarrier`; a pool of more threads
+// than CPUs (8 and 40 threads on a CI runner's 3 or 4) waits at every pass for threads that are
+// not running, which the barrier's short spin (`x_dc_csr::SPINS`) keeps cheap.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
 fn csr_on_a_pool_is_the_serial_build() {
-    use super::super::x_bn_csr::tests::{
-        chains, pv_params, random_case, x_push_query, x_with_repeats,
-    };
+    use super::super::x_bn_csr::tests::{chains, pv_params, random_case, x_with_repeats};
     use super::super::x_bn_csr::{serial, x_assert_runs_are_the_chains};
     let mut rng = Lcg(0xB4C5_0003);
     for threads in [2usize, 3, 8, 40] {
@@ -953,19 +949,10 @@ fn csr_on_a_pool_is_the_serial_build() {
                 } else {
                     [1usize, 97, 5000, chunk_positions(threads)][(round / 2) % 4]
                 };
-                // one-position chunks on a pool of more threads than a CI runner's 4 CPUs (above)
-                let small = chunk == 1 && threads > 3;
-                let mut case = if small {
-                    random_case(&mut rng, 2, 40)
-                } else {
-                    random_case(&mut rng, 2 + round, 2_000 + 900 * round)
-                };
-                if round % 2 == 0 && !small {
+                let mut case = random_case(&mut rng, 2 + round, 2_000 + 900 * round);
+                if round % 2 == 0 {
                     // cells of more words than a byte of LOSAT_X_BNCSRPACK's counts holds
                     x_with_repeats(&mut case, lut);
-                } else if round % 2 == 0 && threads == 8 {
-                    // one cell of 256 words (letter G), each in a chunk of its own
-                    x_push_query(&mut case, vec![2u8; 256 + lut - 1]);
                 }
                 let refs = case.refs();
                 let words = case.words(&refs, lut + rng.below(4) as usize, lut, ascending);

@@ -982,10 +982,10 @@ pub(super) fn build(
 
 /// No NCBI counterpart (scheduling only): a spin barrier for the `n` threads of one
 /// `rayon::broadcast` (`x_disc_lookup_par::csr`): the last of the `n` arrivals resets the count
-/// and bumps the generation, the others wait until it changes (spinning, then yielding the CPU
-/// on native targets; WebAssembly only spins). A thread that panics between barriers (`Poison`,
-/// unwinding builds only: the release profile aborts) makes the waiting threads panic instead of
-/// waiting for it forever.
+/// and bumps the generation, the others wait until it changes (spinning `SPINS` times, then
+/// yielding the CPU on native targets; WebAssembly only spins). A thread that panics between
+/// barriers (`Poison`, unwinding builds only: the release profile aborts) makes the waiting
+/// threads panic instead of waiting for it forever.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -996,6 +996,20 @@ pub(super) struct SpinBarrier {
     generation: AtomicUsize,
     poisoned: std::sync::atomic::AtomicBool,
 }
+
+/// No NCBI counterpart (scheduling only): the spins of a thread waiting at a `SpinBarrier` before
+/// it yields its CPU at every further check (native targets). Where each thread of the pool has a
+/// CPU, a yield finds nothing else to run and the waiter checks again at once; where the threads
+/// outnumber the free CPUs (a pool of more threads than CPUs, other processes running), a
+/// spinning waiter holds the CPU that a thread still to arrive needs. 2^16 spins made
+/// `csr_on_a_pool_lists_the_chains` (pools of 2, 3 and 5 threads, chunks down to one position)
+/// take 354.6 s on 3 CPUs, 2^8 10.6 s (8.2 s on 32 free CPUs; development host,
+/// `taskset -c 29-31`, 2026-12-10).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+const SPINS: u32 = 1 << 8;
 
 /// Held by each thread of a build that waits at a `SpinBarrier`: poisons the barrier when the
 /// thread unwinds.
@@ -1043,7 +1057,7 @@ impl SpinBarrier {
             if self.poisoned.load(Ordering::Acquire) {
                 panic!("DCCSR: another thread of the table's build panicked");
             }
-            if cfg!(target_arch = "wasm32") || spins < 1 << 16 {
+            if cfg!(target_arch = "wasm32") || spins < SPINS {
                 std::hint::spin_loop();
                 spins += 1;
             } else {

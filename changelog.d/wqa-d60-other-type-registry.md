@@ -4,6 +4,8 @@
   program's start and of the entries or archives read before, and in blast_formatter those that formatting each
   archive built, which depend on the kind of its queries (a Bioseq-set, a PSSM or a Seq-loc-list), the output format,
   the hits, whether a subject was read from the database (`PRE_FETCH_SEQS_LIMIT`, the tabular fields, and in the
-  pairwise reports `-num_descriptions` and `-num_alignments`), whether the pairwise reports show an alignment (none
-  with `-num_alignments 0`) and SAM (`-outfmt 17`) writes one, and, for the `-outfmt 11` archive of a PSI-BLAST
-  search, whether it is written from the PSSM that the results hold.
+  pairwise reports `-num_alignments` and `-num_descriptions`, which counts only where NCBI BLAST+ writes the
+  description table: not for a blastn search with a match reward and mismatch penalty of 0, nor for a query whose
+  first alignment is global), whether the pairwise reports show an alignment (none with `-num_alignments 0`) and
+  SAM (`-outfmt 17`) writes one, and, for the `-outfmt 11` archive of a PSI-BLAST search, whether it is written
+  from the PSSM that the results hold.

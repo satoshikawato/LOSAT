@@ -22,7 +22,13 @@ every `-num_threads`, refusing unsupported options explicitly.
 - **WebAssembly and LOSAT Web:** WASI and browser builds write the same full-precision E values (`-outfmt 11`, `8`) and `psiblast` PSSMs as native Linux/Windows LOSAT and NCBI BLAST+ (LOSAT's own `exp`, `log`, `log10`, and `pow` give the same bits on every platform); serial WASI matches Linux x86_64 on the release test set, threaded WASI is CI-tested, and LOSAT Web ships as a browser preview.
 - **Packaging, tests and documentation:** adds Linux aarch64 and `wasm32-wasip1-threads` release archives, the CycloneDX SBOM, GitHub attestations, `losat` on crates.io, `pylosat` on PyPI, the repository-built npm package, and the user manual.
 
-Release record, platform status, and known differences: `docs/release/v0.2.0.md`, `docs/manual/src/differences.md`, and `docs/manual/src/refusals.md`.
+**Known differences:** v0.2.0 ships with 69 distinct open known differences from NCBI BLAST+ 2.17.0
+(7 ordinary-use refusals, 12 failure-mode items, 39 non-standard-input items, 8 open memory and
+speed items, 2 no-output-change items, and 1 already-faster headroom item), alongside nine
+decided product differences. See the
+[v0.2.0 release notes](docs/release/v0.2.0.md#differences-from-ncbi-blast-2170-that-ship-with-v020)
+for the full list, measurements, and platform status, and the manual for
+[differences](docs/manual/src/differences.md) and [refusals](docs/manual/src/refusals.md).
 
 ### Programs and options
 

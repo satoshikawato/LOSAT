@@ -8541,8 +8541,13 @@ fn x_query_block_plan(
     // only once the queries are set up), after the reports of the batches before
     // (`ErrorAfterBatchReports`). An ungapped search plans no blocks (`args.ungapped`). A search
     // with a negative `-window_size` has its own blocks in the preliminary stage only
-    // (`x_prelim_block_plan`: one batch each, NCBI's diagonal table of each batch).
-    if args.query_range.is_some()
+    // (`x_prelim_block_plan`: one batch each, NCBI's diagonal table of each batch). So is a
+    // `-subject` search with records that NCBI's scope finds as queries
+    // (`ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6): each reported pair is checked
+    // against the scope of the run's queries (`check_subject_finds`), which a block's call, that
+    // knows its own queries alone, would refuse where NCBI writes the found query.
+    if args.subject_finds.is_some()
+        || args.query_range.is_some()
         || args.window_size < 0
         || args.psi_pssm.is_some()
         || args.psi_search.is_some()

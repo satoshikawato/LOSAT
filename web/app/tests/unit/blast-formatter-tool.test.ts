@@ -193,18 +193,19 @@ describe('BlastFormatterDraft', () => {
     for (const program of ['blastx', 'tblastn', 'tblastx', 'blastp'] as const) {
       const { draft, queued } = setup();
       expect(draft.state.get().outfmt).toBe('0');
-      draft.useSessionArchive({ runId: `r-${program}`, runNumber: 1, program, name: `run_1_${program}.asn` });
+      const name = archiveFileName({ number: 1, program, queuedAt: 0 });
+      draft.useSessionArchive({ runId: `r-${program}`, runNumber: 1, program, name });
       await waitDescribed(draft);
       expect(draft.state.get().outfmt).toBe('0');
       const res = await draft.submit();
       expect(res.ok).toBe(true);
-      expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', `run_1_${program}.asn`]);
+      expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', name]);
     }
 
     // Selecting a translated session archive from the dropdown keeps a query-anchored format.
     const { draft: dropdown } = setup();
     dropdown.setOutfmt('2');
-    dropdown.selectSessionArchive({ runId: 'r-tx', runNumber: 2, program: 'tblastx', name: 'run_2_tblastx.asn' });
+    dropdown.selectSessionArchive({ runId: 'r-tx', runNumber: 2, program: 'tblastx', name: archiveFileName({ number: 2, program: 'tblastx', queuedAt: 0 }) });
     expect(dropdown.state.get().outfmt).toBe('2');
   });
   it('refuses a second file under a name already in the run directory, as WindowMasker does', async () => {

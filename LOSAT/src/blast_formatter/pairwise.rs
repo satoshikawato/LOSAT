@@ -531,8 +531,8 @@ fn push_seq_align_id(out: &mut Vec<(u32, ParsedSeqId)>, at: u32, id: &ParsedSeqI
 }
 
 /// `seq_align_ids_of` the Seq-aligns `aligns` of one query under a sort, for the models of what
-/// the writer's sorted hits read (`QueryGroup::sorted_reads`, which reads the hits again by
-/// them as the writer does, `x_pairwise_par::hit_continues`).
+/// the writer's sorted hits read (`QueryGroup::sorted_reads`, `QueryGroup::read_order`, which
+/// read the hits again by them as the writer does, `x_pairwise_par::hit_continues`).
 fn sorted_seq_align_ids(aligns: &[ReadAlign<'_>]) -> Vec<(u32, ParsedSeqId)> {
     let mut ids = Vec::new();
     seq_align_ids_of(aligns, &mut ids);
@@ -3289,8 +3289,13 @@ fn pairwise_reads(
         .iter()
         .map(|&at| shown[at as usize].parsed.clone())
         .collect();
-    let mut ids = Vec::new();
-    pq.seq_align_ids(reading.sort.sorts(), &mut ids);
+    // The Seq-align ids by which the sorted hits are read again (`hit_continues`), made only
+    // where the report sorts: without a sort `read_order` reads none.
+    let ids = if reading.sort.sorts() {
+        sorted_seq_align_ids(&pq.aligns)
+    } else {
+        Vec::new()
+    };
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),

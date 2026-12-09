@@ -477,6 +477,10 @@ impl<'h> QueryGroup<'h> {
             &mut sorted_hsps,
             |(_, &previous), (_, &next)| {
                 let ends = ((s_idxs[previous], previous), (s_idxs[next], next));
+                // No subjects' `joins` (the searches' fallback): only `blast_formatter`'s models
+                // ask, whose planned queries all give their ids under a sort (a Seq-align whose
+                // id does not read ends the query before its plan); `sorted_first_global`, which
+                // gives none, reads only the first HSP, which no hit read again moves.
                 hit_continues(seq_align_ids, ends.0, ends.1, |_, _| false)
             },
         );
@@ -519,26 +523,27 @@ impl<'h> QueryGroup<'h> {
         let hits: Vec<(u32, T)> = hits.into_iter().collect();
         let shown = shown_subjects(hits.iter().map(|&(s_idx, _)| s_idx), &joins);
         let mut order: Vec<u32> = Vec::new();
-        // Each group's HSPs, with their own subjects, and its subjects, each once.
-        let mut grouped: HashMap<u32, Vec<(u32, HspIndex, &T)>> = HashMap::new();
+        // Each group's HSPs (their own subjects and their places in `hits`), and its subjects,
+        // each once.
+        let mut grouped: HashMap<u32, Vec<(u32, HspIndex)>> = HashMap::new();
         let mut members: HashMap<u32, Vec<usize>> = HashMap::new();
         let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
-        for (at, ((s_idx, hit), shown)) in hits.iter().zip(shown).enumerate() {
+        for (at, (&(s_idx, _), shown)) in hits.iter().zip(shown).enumerate() {
             grouped
                 .entry(shown)
                 .or_insert_with(|| {
                     order.push(shown);
                     Vec::new()
                 })
-                .push((*s_idx, at, hit));
-            if seen.insert(*s_idx) {
-                members.entry(shown).or_default().push(*s_idx as usize);
+                .push((s_idx, at));
+            if seen.insert(s_idx) {
+                members.entry(shown).or_default().push(s_idx as usize);
             }
         }
         if let Some(sorted) = sort_group(
             &order,
             &grouped,
-            |_, _, (_, _, hit)| scores(hit),
+            |_, _, &(_, at)| scores(&hits[at].1),
             reading.sort,
             tblastx,
         ) {
@@ -551,7 +556,7 @@ impl<'h> QueryGroup<'h> {
             let joined = join_sorted(
                 &mut order,
                 &mut grouped,
-                |(_, &(before, previous, _)), (_, &(s_idx, next, _))| {
+                |(_, &(before, previous)), (_, &(s_idx, next))| {
                     hit_continues(seq_align_ids, (before, previous), (s_idx, next), &joins)
                 },
             );

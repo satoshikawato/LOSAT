@@ -1104,18 +1104,21 @@ fn join_sorted_joins_each_group_that_continues_the_hit_before() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3064-3099
 // `blast_formatter`'s runs 0 and 2 of one subject id, which `-sorthits 1` (bit score) puts next
-// to each other, are one hit: its line and its count for `-num_alignments`; runs of ids that do
-// not `Match`, or a report without ids whose subjects do not join, stay two.
+// to each other, are one hit: its line and its count for `-num_alignments`, in the writer's group
+// and in each model of its reads (`sorted_reads`, `read_order`); ids that `Match` without being
+// equal (`A.1` and `A`, no version) join too, runs of ids that do not `Match` (`A.1` and `A.2`),
+// or a report without ids whose subjects do not join, stay two.
 #[test]
 fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
-    let id = |accession: &[u8]| {
+    let versioned = |accession: &[u8], version: Option<i32>| {
         crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
             name: None,
             accession: Some(accession.to_vec()),
             release: None,
-            version: None,
+            version,
         })
     };
+    let id = |accession: &[u8]| versioned(accession, None);
     let rows: Vec<PairwiseHit> = [(0, 90.0), (1, 10.0), (2, 50.0)]
         .iter()
         .map(|&(s_idx, bits)| {
@@ -1145,6 +1148,38 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         .collect();
     let (groups, _) = QueryGroup::sorted_reads(&[0, 1, 2], &scores, &same, sort, false).unwrap();
     assert_eq!(groups, vec![vec![0, 2], vec![1]]);
+    let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], alignments: usize| {
+        let reading = crate::report::pairwise::PairwiseReading {
+            sort,
+            shown: crate::report::db_subject::Shown {
+                descriptions: 500,
+                alignments,
+            },
+        };
+        let rows = rows.iter().map(|row| (row.hit.s_idx, row));
+        let scores = |row: &&PairwiseHit| super::super::hit_sort::HspScores::of(row);
+        QueryGroup::read_order(rows, scores, |_, _| false, ids, reading, false, None)
+    };
+    let reads = reads_of(&same, 1);
+    assert_eq!(reads.hits, vec![vec![0, 2], vec![1]]);
+    assert_eq!((reads.described, reads.aligned), (vec![0, 1], 1));
+    // `A.1` `Match`es `A` (no version): one hit; `A.1` and `A.2` do not: two.
+    let (a1, a2) = (versioned(b"A", Some(1)), versioned(b"A", Some(2)));
+    let unversioned = [(0, a1.clone()), (1, id(b"B")), (2, id(b"A"))];
+    assert_eq!(
+        group_of(&unversioned, |_, _| false).subject_order,
+        vec![0, 1]
+    );
+    assert_eq!(reads_of(&unversioned, 1).hits, vec![vec![0, 2], vec![1]]);
+    let two_versions = [(0, a1), (1, id(b"B")), (2, a2)];
+    assert_eq!(
+        group_of(&two_versions, |_, _| false).subject_order,
+        vec![0, 2, 1]
+    );
+    assert_eq!(
+        reads_of(&two_versions, 1).hits,
+        vec![vec![0], vec![2], vec![1]]
+    );
     // Ids that do not `Match`: two hits, even where the subjects would join.
     let other = [(0, id(b"A")), (1, id(b"B")), (2, id(b"C"))];
     let joins_0_2: fn(u32, u32) -> bool = |before, s_idx| (before, s_idx) == (0, 2);

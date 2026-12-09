@@ -21,7 +21,9 @@ name: Platform checks
 #    and the macOS jobs were the queue (2026-10-16: six per pull request, three to four hours of
 #    runner time each).
 #  - full (push to main, the weekly schedule, workflow_dispatch): the pull-request set plus
-#    outputs on macOS x64 and tests on macOS arm64 and macOS x64.
+#    outputs on macOS x64 and tests on macOS arm64 and macOS x64. nightly.yml (job `dev-platform`)
+#    also starts a full run of dev each day when dev's head moved, as pull requests into dev run
+#    no platform job.
 # Pull requests always start the workflow (so that `platform checks result` exists and can be
 # required), but its jobs run only when the engine, the Cargo files or this workflow's own files
 # change and the pull request is not a draft (a draft runs them when it is marked ready for

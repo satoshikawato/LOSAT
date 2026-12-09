@@ -1693,6 +1693,7 @@ pub(super) fn write_pairwise(
             .as_ref()
             .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
         unconverted: None,
+        global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
         seq_align_ids: Vec::new(),

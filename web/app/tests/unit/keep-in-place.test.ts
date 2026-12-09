@@ -382,6 +382,51 @@ describe('the reader’s place', () => {
     expect(drawn(p.at())).toBe(drawn(299.53125));
   });
 
+  // Review r2 of #2013, M3 (2026-12-09): WebKit at DPR 2 scrolls by whole px and draws a box at the device px nearest its
+  // top, so at some changes no scroll draws the Range block where it was, and it is drawn half a px off. Measured afresh
+  // at each keeping, those half px added up: 2.5 px off after 60 changes, 9 px after 300 (dpflake/rv2-probe). Kept where
+  // the first keeping kept it, it stays within a device px of where it was drawn, and goes from one row to the next by no
+  // more than that.
+  it('keeps a box within a device px of where it was drawn at first, change after change, in WebKit at DPR 2', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    win.scrollY = 50000;
+    let seed = 2;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (const start of [300.03125, 300.28125]) {
+      const p = placeAt(start);
+      const first = drawn(p.at());
+      const rows: number[] = [];
+      for (let change = 0; change < 60; change += 1) {
+        const was = drawn(p.at());
+        // A line or two, or a section read, above it: whole px and 64ths.
+        const grow = (random() < 0.5 ? Math.floor(random() * 7) - 3 : Math.floor(random() * 1200) - 300) + Math.floor(random() * 64) / 64;
+        await keepInPlace(p.place, p.move(p.at() + grow));
+        rows.push(drawn(p.at()) - first);
+        expect(Math.abs(drawn(p.at()) - was)).toBeLessThanOrEqual(0.5);
+      }
+      expect(Math.max(...rows.map(Math.abs))).toBe(0.5);
+    }
+  });
+
+  it('measures afresh a place that a scroll moved since the last keeping, and one that something else moved', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    const p = placeAt(400.28125);
+    await keepInPlace(p.place, p.move(p.at() + 35.5));
+    expect(p.at()).toBe(399.78125);
+    // A scroll of half a px (Chromium at a display scale) takes it to 399.28125, drawn at 399.5: kept there, not taken
+    // back to 400.5 where the first keeping kept it.
+    win.scrollY += 0.5;
+    await keepInPlace(p.place, p.move(p.at() + 35.5));
+    expect(p.at()).toBe(399.28125);
+    // A change that no keeping kept takes it 62/64 px down, drawn at 400.5: kept there, not taken back to 399.5.
+    p.move(p.at() + 62 / 64)();
+    await keepInPlace(p.place, p.move(p.at() + 36));
+    expect(p.at()).toBe(400.25);
+    expect(drawn(p.at())).toBe(400.5);
+  });
+
   it('measures the canvas after the change wherever it went, off the screen too', async () => {
     const top = { at: 600 };
     plot(top);

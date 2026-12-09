@@ -763,28 +763,41 @@ describe('the pressed control stays under the pointer until its click (line WQA,
   // A control outside the main area (the tabs) has no space above it that the hold makes: the page scrolls to the whole px
   // that draws it where it was drawn (scrollToDraw), which every browser lands on; less than a px from its place in the
   // layout. What is left stays counted, and a later move adds to it: lines that come one after another do not take the
-  // control further and further from its place. The same at a display scale (Playwright's emulation of one, where WebKit
-  // still lands on a whole px): the device px asked first (1071.33 at 150 %) is taken down to a whole px, and the page is
-  // asked for the whole px that draws it where it was.
+  // control further and further from its place. At a display scale where the page lands on whole px only (WebKit at 200 %;
+  // the device px asked first, 1071.5, is taken down to 1071), a box is drawn at the device px nearest its top: of the
+  // whole px either side, the page goes to the one that draws it nearest where it was at the press, and of two as near,
+  // half a px either side of it, to the one that draws it where it was before the line came.
   // Review r1 of #2013, M1 and L2 (2026-12-09): the page went to the place itself, and to the nearest whole px where it
   // landed more than half a px from it; the control was left up to half a px from its place, drawn a px off where that
-  // took it past the middle of a px (0.5 px down at the second line here: 300.5, drawn at 301).
-  for (const scale of [1, 1.5, 2]) {
+  // took it past the middle of a px (0.5 px down at the second line here: 300.5, drawn at 301). Review r2 of #2013, M3:
+  // at 200 % it went from 299.5 to 300.5 at the third line, a px, where a scroll kept it at 299.5.
+  // Where it is drawn, in device px from where it was at the press: at 150 % and 200 %, one device px at some lines, where
+  // no whole px draws it closer (1371.5 px at 150 %: 1071 and 1072 draw it 2/3 px either side of 300).
+  for (const [scale, rows] of [
+    [1, [0, 0, 0, 0, 0]],
+    [1.5, [0, -1, 0, 0, 0]],
+    [2, [0, -1, -1, 0, 0]],
+  ] as const) {
     it(`draws a pressed control outside the held element where it was drawn as lines come above it, with a scroll to the whole px that does for each (a page that scrolls as WebKit's, at ${scale * 100} %)`, () => {
       const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'floor', scale, outside: true });
+      /** Where a box at `top` in the window is drawn: the device px nearest it. */
+      const row = (top: number) => Math.round(top * scale) / scale;
       const before = p.shown();
       p.press();
       const off: number[] = [];
+      const drawn: number[] = [];
       for (let lines = 1; lines <= 5; lines += 1) {
         const asked = p.asked.length;
         p.move(1300 + 35.75 * lines);
         p.moveInFrame(1300 + 35.75 * lines);
         p.moveInFrame(1300 + 35.75 * lines);
         off.push(p.shown() - before);
-        expect(Math.round(p.shown())).toBe(Math.round(before));
+        drawn.push(Math.round((row(p.shown()) - row(before)) * scale));
+        expect(Math.abs(p.shown() - before)).toBeLessThan(1);
         expect(p.asked.length - asked).toBeLessThanOrEqual(scale === 1 ? 1 : 2);
       }
-      expect(off).toEqual([-0.25, -0.5, 0.25, 0, -0.25]);
+      expect(drawn).toEqual(rows);
+      expect(off).toEqual(scale === 2 ? [-0.25, -0.5, -0.75, 0, -0.25] : [-0.25, -0.5, 0.25, 0, -0.25]);
       if (scale === 1) expect(p.asked).toEqual([1036, 1072, 1107, 1143, 1179]);
       expect(p.main.values.has('padding-top')).toBe(false);
     });
@@ -828,10 +841,41 @@ describe('the pressed control stays under the pointer until its click (line WQA,
       p.press();
       p.moveInFrame(1300 + 1 / 60);
       p.moveInFrame(1300 - 1 / 60);
-      p.moveInFrame(1300.5);
-      p.moveInFrame(1299.5);
+      p.moveInFrame(1300 + 1 / 30);
+      if (!outside) {
+        p.moveInFrame(1300.5);
+        p.moveInFrame(1299.5);
+      }
       expect(p.asked).toEqual([]);
       expect(p.main.values.has('padding-top')).toBe(false);
+    });
+  }
+
+  // Review r2 of #2013, L4: a control outside the held element (the tabs) was not kept for a move of up to half a px, and
+  // was drawn a px off where that took it past the middle of a px. Firefox, from 1000.5 px, draws it at the px nearest its
+  // place in the page less the whole px below the scroll: 300 at the press; 1300.5 would draw it at 301 from there, and at
+  // 300 from 1001; 1299.5, at 300 from 1000.
+  it('keeps a control outside the held element for a move of less than half a px, from a page scrolled to a fraction of a px', () => {
+    const p = laidOut({ top: 1300, scroll: 1000.5, window: 700, height: 3000, outside: true });
+    p.press();
+    p.moveInFrame(1300.5);
+    expect(p.asked).toEqual([1001]);
+    p.moveInFrame(1300.5 + 1 / 60);
+    p.moveInFrame(1300.5 - 1 / 60);
+    expect(p.asked).toEqual([1001]);
+    p.moveInFrame(1299.5);
+    expect(p.asked).toEqual([1001, 1000]);
+  });
+
+  // At DPR 1 a control at 300.4 px, drawn at 300, moved 0.3 px down by a change above: 300.7, drawn at 301 where no scroll
+  // follows (review r2 of #2013, L4).
+  for (const landing of ['round', 'floor'] as const) {
+    it(`keeps a control outside the held element drawn where it was for a move of a fraction of a px (a page that scrolls as ${landing === 'floor' ? 'WebKit' : 'Chromium'}'s)`, () => {
+      const p = laidOut({ top: 1300.4, scroll: 1000, window: 700, height: 3000, landing, outside: true });
+      p.press();
+      p.moveInFrame(1300.7);
+      expect(p.asked).toEqual([1001]);
+      expect(Math.round(p.shown())).toBe(300);
     });
   }
 

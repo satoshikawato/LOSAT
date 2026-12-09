@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 162] = [
+const REFUSED_ROWS: [RefusedRow; 163] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -959,6 +959,17 @@ const REFUSED_ROWS: [RefusedRow; 162] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_tn",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    // Line RG-F3 item WKF's R2s: a query location whose id only a -subject Bioseq's name-only id
+    // (pir||AB12) would hold, where a -subject handle holds a pir accession (pir|ABXY|): NCBI's
+    // scope finds none and asks its servers (offline here, rc 255).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkf_r2s_6",
         kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",

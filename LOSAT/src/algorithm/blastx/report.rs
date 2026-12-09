@@ -746,18 +746,18 @@ pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
         .sum()
 }
 
-/// What LOSAT's refusal at a tabular row where NCBI has no result (`report::tabular::RowStop`)
-/// says of its subject `oid`: a database sequence (`failed_database_subject`) or a `-subject`
-/// record (`failed_record_title`).
+/// How the end of the run at a tabular row where NCBI has no result (`report::tabular::RowStop`)
+/// names its subject `oid` (`report::tabular::StoppedSubject`): a database sequence
+/// (`failed_database_subject`) or a `-subject` record (`failed_record_title`).
 pub(super) fn stopped_subject(
     shown: &ShownSubjects<'_>,
     subjects: &[FastaRecord],
     oid: usize,
     lineless: bool,
-) -> String {
+) -> crate::report::tabular::StoppedSubject {
     match shown {
         ShownSubjects::Database { reported, .. } => {
-            crate::report::tabular::failed_database_subject(
+            crate::report::tabular::StoppedSubject::database(
                 reported.oid(oid),
                 reported.loads().thrown(oid),
                 reported.parsed_subject(oid),
@@ -765,7 +765,7 @@ pub(super) fn stopped_subject(
             )
         }
         ShownSubjects::Fasta { .. } => {
-            crate::report::tabular::failed_record_title(oid, subjects[oid].shown_id())
+            crate::report::tabular::StoppedSubject::record(oid, subjects[oid].shown_id())
         }
     }
 }
@@ -1162,28 +1162,24 @@ fn write_pairwise(
                 ranks.push(hit.hit.s_idx);
             }
         }
-        let ids: Vec<(
-            &str,
-            Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-        )> = queries
+        let ids: Vec<&str> = queries
             .iter()
-            .map(|query| (query.internal_id.as_str(), query.believed()))
+            .map(|query| query.internal_id.as_str())
             .collect();
-        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(
+        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_local_ids(
             &ids,
             batches
                 .iter()
                 .map(|batch| batch.query_ordinal..batch.query_ordinal + batch.queries.len())
                 .collect(),
         );
-        crate::algorithm::common::database::refuse_display_ids_of_queries(
+        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
             0..queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
-            (parsed, &[]),
+            parsed,
             |rank| reported.oid(rank as usize),
-            |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
-            scopes.generated(),
+            (query_scopes, &scopes),
             options.program().refusal,
         )?;
     }

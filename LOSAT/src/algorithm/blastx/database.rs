@@ -654,7 +654,7 @@ fn shown_records(
     for (&oid, subject) in parsed {
         let ordinal = u32::try_from(oid)?;
         let Some(bioseq) = holders.shown(
-            loads,
+            loads.merged(),
             oid,
             (ordinal, subject),
             (holder_tables, Default::default()),

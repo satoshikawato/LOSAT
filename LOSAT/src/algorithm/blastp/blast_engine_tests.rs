@@ -3880,6 +3880,168 @@ fn the_holders_letters_reach_the_end_of_every_position_read() {
     assert_eq!(end((11, 10), Some(Vec::new())), 11);
 }
 
+/// The subjects' records of the database `prot_v4` (line DBID hlb step 2b-2 tests).
+fn prot_v4_shown(oid: u32) -> crate::report::shown_bioseq::ShownBioseq {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
+    let db =
+        crate::seqdb::SeqDb::open(base.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap();
+    crate::report::shown_bioseq::ShownBioseq {
+        record: std::sync::Arc::new(
+            crate::report::db_subject::ParsedSubject::new(db.defline_set(oid).unwrap()).unwrap(),
+        ),
+        source: crate::seqdb::DbSequence::of_unrestricted(oid),
+    }
+}
+
+// A holder's record that the reports of some query batches only write for a subject (line DBID
+// hlb step 2b-2, `report_prep::HeldLetters::batch_pairs`) is read by the pair of each query of
+// those batches whose list reports the subject, with the holder's letters up to the end of that
+// pair's HSPs; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
+// description's record of its pair and leaves the found queries' alone.
+#[test]
+fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
+    let hsp_list = |q_idx: usize, s_idx: usize, s_end: usize| BlastpHspList {
+        oid: s_idx as _,
+        query_index: q_idx as _,
+        hsps: vec![BlastpHsp::from_hit(Hit {
+            identity: 0.0,
+            length: s_end as _,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: s_end as _,
+            s_start: 1,
+            s_end: s_end as _,
+            e_value: 0.0,
+            bit_score: 0.0,
+            num_ident: 0,
+            query_frame: 0,
+            query_length: 20,
+            q_idx: q_idx as _,
+            s_idx: s_idx as _,
+            raw_score: 1,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: 0,
+        })],
+        best_evalue: 0.0,
+    };
+    let list = |lists: Vec<BlastpHspList>| {
+        let mut hit_list = BlastpHitList::new(10);
+        for list in lists {
+            hit_list.update(list);
+        }
+        Some(hit_list)
+    };
+    // Query 0 (scope 0) reports subjects 2 and 5, queries 1 and 2 (scope 1) subject 2; query 3
+    // (scope 1) reports none.
+    let hit_lists = vec![
+        list(vec![hsp_list(0, 2, 4), hsp_list(0, 5, 3)]),
+        list(vec![hsp_list(1, 2, 6)]),
+        list(vec![hsp_list(2, 2, 7)]),
+        None,
+    ];
+    let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
+    let scoped = [(2, vec![1], a.clone()), (5, vec![0], b.clone())];
+    let scope_reports = |scope: u32| if scope == 0 { 0..1 } else { 1..4 };
+    let mut reads = Vec::new();
+    let (letters, records) = report_prep::HeldLetters::batch_pairs(
+        &hit_lists,
+        (&scoped, &scope_reports),
+        |rank, ordinal, end| {
+            reads.push((rank, ordinal, end));
+            Ok(encode_protein_sequence(&vec![b'A'; end]))
+        },
+    )
+    .unwrap();
+    assert_eq!(reads, [(2, 0, 6), (2, 0, 7), (5, 1, 3)]);
+    let pairs = letters
+        .iter()
+        .map(|(pair, letters)| (*pair, letters.aa_len))
+        .collect::<Vec<_>>();
+    assert_eq!(pairs, [((0, 5), 3), ((1, 2), 6), ((2, 2), 7)]);
+    let holder = |records: &[crate::report::pairwise::FoundRecord], pair| {
+        let at = records.iter().position(|(at, _)| *at == pair).unwrap();
+        std::sync::Arc::as_ptr(&records[at].1)
+    };
+    assert_eq!(holder(&records, (0, 5)), std::sync::Arc::as_ptr(&b.record));
+    assert_eq!(holder(&records, (1, 2)), std::sync::Arc::as_ptr(&a.record));
+    // A found query's pair (0, 2) and a description's record of the pair (1, 2).
+    let (found_record, described) = (prot_v4_shown(0).record, prot_v4_shown(1).record);
+    let mut found = vec![((0, 2), encode_protein_sequence(b"KV"))];
+    let mut found_records = vec![
+        ((0, 2), std::sync::Arc::clone(&found_record)),
+        ((1, 2), described),
+    ];
+    report_prep::HeldLetters::join_batch_pairs(
+        (&mut found, &mut found_records),
+        (letters, records),
+    );
+    let found_pairs = found.iter().map(|(pair, _)| *pair).collect::<Vec<_>>();
+    assert_eq!(found_pairs, [(0, 2), (0, 5), (1, 2), (2, 2)]);
+    let record_pairs = found_records
+        .iter()
+        .map(|(pair, _)| *pair)
+        .collect::<Vec<_>>();
+    assert_eq!(record_pairs, found_pairs);
+    assert_eq!(
+        holder(&found_records, (0, 2)),
+        std::sync::Arc::as_ptr(&found_record)
+    );
+    assert_eq!(
+        holder(&found_records, (1, 2)),
+        std::sync::Arc::as_ptr(&a.record)
+    );
+    assert_eq!(
+        holder(&found_records, (2, 2)),
+        std::sync::Arc::as_ptr(&a.record)
+    );
+}
+
+// The refusals of display ids (`report_prep::held_records`, line DBID hlb step 2b-2) read the
+// call's holders, then the call's with each record of some query batches only in its subject's
+// place (by rank, ascending, as `refuse_display_ids_of_queries` searches them).
+#[test]
+fn the_display_id_refusals_read_each_batch_holder_with_the_calls_holders() {
+    let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
+    let call = [(1, a.clone()), (4, b.clone())];
+    assert_eq!(report_prep::held_records(&call, &[]).count(), 1);
+    let scoped = [(3, vec![1], b.clone()), (0, vec![0, 2], a.clone())];
+    let lists = report_prep::held_records(&call, &scoped)
+        .map(|held| held.iter().map(|(rank, _)| *rank).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    assert_eq!(lists, [vec![1, 4], vec![1, 3, 4], vec![0, 1, 4]]);
+    let second = report_prep::held_records(&call, &scoped).nth(1).unwrap();
+    assert_eq!(second[1], (3, b));
+}
+
+// Only the pairwise report and the query-anchored formats (outfmt 0 to 4) read a subject's
+// record by the pair of a query and the subject (line DBID hlb step 2b-2): with any other format
+// the records of some query batches only are refused (`report_prep::refuse_scoped_records`).
+#[test]
+fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_rank() {
+    use crate::report::pairwise::PairwiseView;
+    use report_prep::reads_records_by_rank;
+    let anchored = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: false,
+    };
+    assert!(!reads_records_by_rank(&[]));
+    assert!(!reads_records_by_rank(&[
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Pairwise(anchored),
+    ]));
+    assert!(reads_records_by_rank(&[
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Xml,
+    ]));
+    assert!(reads_records_by_rank(&[BlastpReport::Archive]));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 /// A repeat's view (line RG-XT item X7-2c, R7a defect A) holds its report under the id of its own

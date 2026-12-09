@@ -9,7 +9,6 @@
 // in the engine build (LOSAT_WEB_REACTORS). With LOSAT_WEB_SCREENS=<directory>, the states are saved
 // as PNGs.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
@@ -492,7 +491,7 @@ test("Run details says where the run's warnings are: the file of -logfile, nowhe
     await page.getByTestId('results-view-details').click();
     const warning = `Warning: [${id}] Examining 5 or more matches is recommended`;
     if (!warned) {
-      await expect(page.getByTestId('run-diagnostics-none')).toHaveText('The engine wrote no warnings.');
+      await expect(page.getByTestId('run-details').getByRole('heading', { name: 'Warnings' })).toHaveCount(0);
       await expect(page.getByTestId('run-diagnostics')).toHaveCount(0);
       await expect(page.getByTestId('run-diagnostics-place')).toHaveCount(0);
     } else if (place === undefined) {
@@ -502,7 +501,6 @@ test("Run details says where the run's warnings are: the file of -logfile, nowhe
       await expect(page.getByTestId('run-diagnostics-place')).toHaveText(place);
       await expect(page.getByTestId('run-diagnostics')).toHaveCount(0);
     }
-    if (warned) await expect(page.getByTestId('run-diagnostics-none')).toHaveCount(0);
     await shoot(page.getByTestId('run-details'), `07-run-details-${id}-${extra.replace(/[^a-z]+/g, '-')}${warned ? '' : '-no-warning'}`, browserName);
     await page.getByTestId('results-view-outputs').click();
     if (file === undefined) await expect(page.getByTestId('format-run-files')).toHaveCount(0);
@@ -556,7 +554,7 @@ test('the file that -conffile names is chosen in the form and read under that na
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-conffile')).toHaveText('settings.ini: my settings.ini, 8 bytes');
-  await expect(page.getByTestId('run-conffile-sha256')).toHaveText(`SHA-256 ${createHash('sha256').update(settings).digest('hex')}`);
+  await expect(page.getByTestId('run-conffile-sha256')).toHaveCount(0);
   if (NATIVE === undefined) testInfo.annotations.push({ type: 'skip', description: `The bytes of the outputs: ${NO_NATIVE_REASON}` });
   else {
     const { outputs } = await storedOutputs(page, 1);
@@ -610,9 +608,8 @@ test('a dry run says that it searched nothing', async ({ page, browserName }) =>
   await expect(notice).toHaveAttribute('data-kind', 'dry-run');
   await expect(notice).toHaveText(dryRun);
   await expect(page.getByTestId('section-graphic')).toHaveCount(0);
+  await expect(page.getByTestId('results-dotplot')).toHaveCount(0);
   await shoot(page.getByTestId('results-panel'), '05-dry-run', browserName);
-  await page.getByTestId('pane-dotplot').click();
-  await expect(page.getByTestId('results-dotplot-empty')).toHaveText(dryRun);
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-dry-run')).toHaveText('a dry run: no search');
   await page.getByTestId('results-view-outputs').click();

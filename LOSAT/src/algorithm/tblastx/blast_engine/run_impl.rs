@@ -3136,14 +3136,18 @@ fn write_tblastx_outputs(
     Ok(())
 }
 
-/// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-/// (`report::tabular::RowStop`, the default fields' rows) says of it: a database sequence and the
-/// load that throws (`report::tabular::failed_database_subject`), or a `-subject` record's title
+/// How the end of the run at a row of subject `s_idx` where NCBI has no result
+/// (`report::tabular::RowStop`, the default fields' rows) names it
+/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws
+/// (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
-fn stopped_subject(run: &TblastxReportRun<'_>, s_idx: usize) -> String {
+fn stopped_subject(
+    run: &TblastxReportRun<'_>,
+    s_idx: usize,
+) -> crate::report::tabular::StoppedSubject {
     match &run.database {
-        Some(database) => crate::report::tabular::failed_database_subject(
+        Some(database) => crate::report::tabular::StoppedSubject::database(
             database.oids.oid(database.reported.ordinals[s_idx]),
             database.reported.loads.thrown(s_idx),
             database
@@ -3153,7 +3157,9 @@ fn stopped_subject(run: &TblastxReportRun<'_>, s_idx: usize) -> String {
                 .and_then(Option::as_deref),
             false,
         ),
-        None => crate::report::tabular::failed_record_title(s_idx, run.subjects[s_idx].shown_id()),
+        None => {
+            crate::report::tabular::StoppedSubject::record(s_idx, run.subjects[s_idx].shown_id())
+        }
     }
 }
 
@@ -3855,6 +3861,7 @@ fn check_found_queries(
             None => start..usize::MAX,
         },
         record: &record,
+        skipped: &crate::report::query_bioseq::no_skipped,
         protein: false,
         writers: Some(&writers),
         taxdb: database.taxdb_found(),
@@ -4019,6 +4026,7 @@ fn check_found_records(
             span.start..usize::MAX
         },
         record: &record,
+        skipped: &crate::report::query_bioseq::no_skipped,
         protein: false,
         writers: Some(&writers),
         taxdb: false,

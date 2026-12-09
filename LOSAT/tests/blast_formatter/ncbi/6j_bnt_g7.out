@@ -1,0 +1,10 @@
+# BLASTN 2.17.0+
+# Query: qn test nucleotide query
+# Database: in/db/6h_t
+# Fields: query id, subject id, subject tax id, subject sci name, subject com names, subject super kingdom, subject tax ids, subject sci names, subject title, subject titles
+# 4 hits found
+qn	dbj|AB000012.1|	9606	Homo sapiens	human	Eukaryota	9606	Homo sapiens	accession hit	accession hit
+qn	gnl|SRA|srahit	9606	Homo sapiens	human	Eukaryota	9606	Homo sapiens	sra hit	sra hit
+qn	nowhere	9606	Homo sapiens	human	Eukaryota	9606	Homo sapiens	plain hit	plain hit
+qn	Unknown	9606	Homo sapiens	human	Eukaryota	9606	Homo sapiens	plain hit	plain hit
+# BLAST processed 1 queries

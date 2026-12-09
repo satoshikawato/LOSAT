@@ -958,11 +958,10 @@ pub(super) fn print_object(
     'queries: for (q, set) in sets.iter().enumerate() {
         let sources_before = subjects.sources.len();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
-        // Whether the description table runs: not under matrix-only scoring, nor where the first
-        // of the query's Seq-aligns after the sort of `-sorthits` or `-sorthsps` is `type global`
-        // (`s_IsGlobalSeqAlign`). Without a sort, the first Seq-align read below decides; with a
-        // sort, the one that the sort puts first (`front_global`, after the query's Seq-aligns).
-        let mut table_runs = !matrix_only;
+        // The description table runs unless under matrix-only scoring or where the query's first
+        // Seq-align after any sort is `type global` (`front_global`): without a sort, the first
+        // read below (`first_global`), whose type the table's reads need before the next.
+        let (mut table_runs, mut first_global) = (!matrix_only, false);
         let mut aligns = Vec::with_capacity(set.len());
         let mut align_s_idx = Vec::with_capacity(set.len());
         let mut runs: Vec<u32> = Vec::new();
@@ -1071,7 +1070,8 @@ pub(super) fn print_object(
         );
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if aligns.is_empty() && !sort.sorts() {
-                table_runs &= !align.is_global();
+                first_global = align.is_global();
+                table_runs &= !first_global;
                 table_steps = table_runs;
             }
             let read_by_table = sort.sorts() || runs_before.saturating_sub(1) < num_descriptions;
@@ -1231,7 +1231,7 @@ pub(super) fn print_object(
             (&aligns, &align_s_idx),
             (&sorted_failures, &range_failures),
             &sorted_unsupported,
-            sort,
+            (sort, first_global),
             tblastx,
         );
         // With `end`, the table processes every run before the alignment display reads one
@@ -5078,10 +5078,16 @@ impl HspScratch {
                 aln.seq_stop(row) as usize + 1,
             )
         };
-        // Every column of the alignment, end gaps of either row included: one past the `AlnMap`'s
-        // last column (`GetAlignmentLength`).
-        Ok((aln.aln_stop() as usize + 1, ends(0), ends(1)))
+        Ok((alignment_length(&aln), ends(0), ends(1)))
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
+/// Every column of the alignment of `aln`, end gaps of either row included: one past its last
+/// column (`GetAlignmentLength`). The sorts and the `-sorthits` columns read it
+/// (`HspScratch::columns`), and so do the HSP header's denominators (`hsp_core`'s `Hit::length`).
+fn alignment_length(aln: &AlnMap<'_>) -> usize {
+    aln.aln_stop() as usize + 1
 }
 
 /// The validated core of one HSP (`align` / `ds`) shared by pre-pass validation and
@@ -5297,7 +5303,8 @@ fn hsp_core<'s>(
         ds.first_minus,
     );
     let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map).map_err(ReadStop::Unsupported)?;
-    let (length, gaps, gap_opens) = aln.align_lengths();
+    let (_, gaps, gap_opens) = aln.align_lengths();
+    let length = alignment_length(&aln);
     let ends = |row: usize| {
         (
             aln.seq_start(row) as usize + 1,
@@ -5373,14 +5380,13 @@ fn hsp_core<'s>(
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-335,2576-2613
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-    // The counts of the whole alignment, as a search's `Hit` holds them: those inside the query
-    // row's aligned range (`align_lengths`, NCBI's `GetAlignLengths`) and the query row's end
-    // gaps (a Smith-Waterman alignment of `-use_sw_tback`, a crafted one), whose columns are gap
-    // columns. The HSP header's denominators and the sorts read every column (one past the
-    // `AlnMap`'s last, `GetAlignmentLength`), its `Gaps` every gap column of a global alignment,
-    // and the query range's counts come back off them (`PairwiseHit::query_range_lengths`).
+    // The counts of the whole alignment, as a search's `Hit` holds them: its every column
+    // (`alignment_length`), and the gaps inside the query row's aligned range (`align_lengths`,
+    // NCBI's `GetAlignLengths`) with the query row's end gaps (a Smith-Waterman alignment of
+    // `-use_sw_tback`, a crafted one), whose columns are gap columns. The HSP header's `Gaps`
+    // counts every gap column of a global alignment, and the query range's counts come back off
+    // them (`PairwiseHit::query_range_lengths`).
     let end_gaps = crate::report::serial::seqalign::row_end_gaps(&scratch.ops, AlignRow::Query);
-    let length = length as usize + end_gaps.columns();
     let gaps = gaps as usize + end_gaps.columns();
     let gap_opens = gap_opens as usize + end_gaps.opens;
     // The segments that the writers make of the HSP are the Seq-align's.
@@ -5629,20 +5635,21 @@ fn sort_values(
 /// their runs `s_idxs`; the others as `sorted_conversions` takes them), after the sort of
 /// `-sorthits` or `-sorthsps` where there is one, is `type global`: `s_IsGlobalSeqAlign` of the
 /// (sorted) set, the front of which decides whether the description table runs and whether the
-/// HSP headers are a global alignment's (`PairwiseConfig::global`). `None` where the sort does
-/// not reach its end (a value that a comparator reads does not read, or a Seq-align's scores or
-/// conversion do not read): NCBI's report then ends at the sort, before the table. A Disc-seg
-/// reads as a Std-seg that does not convert: its ranges and scores read, its columns throw
-/// (`GetAlignmentLength`'s `GetDenseg`).
+/// HSP headers are a global alignment's (`PairwiseConfig::global`). Without a sort it is
+/// `first_global`, the type of `aligns`' first, which the caller reads as it reads that one.
+/// `None` where the sort does not reach its end (a value that a comparator reads does not read,
+/// or a Seq-align's scores or conversion do not read): NCBI's report then ends at the sort,
+/// before the table. A Disc-seg reads as a Std-seg that does not convert: its ranges and scores
+/// read, its columns throw (`GetAlignmentLength`'s `GetDenseg`).
 fn front_global(
     (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
     (failures, range_failures): (&[(usize, Stop)], &[(usize, [Option<Stop>; 2])]),
     unsupported: &[(usize, &'static str)],
-    sort: crate::report::hit_sort::ReportSort,
+    (sort, first_global): (crate::report::hit_sort::ReportSort, bool),
     tblastx: bool,
 ) -> Option<bool> {
     if !sort.sorts() {
-        return Some(aligns.first().is_some_and(ReadAlign::is_global));
+        return Some(first_global);
     }
     if !aligns.iter().any(ReadAlign::is_global) {
         return Some(false);

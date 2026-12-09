@@ -175,8 +175,8 @@ pub struct HspRecord {
     /// The gap columns (`gaps`).
     pub gaps: usize,
     /// How many HSPs NCBI's sum statistics linked with this one (the `n` of `Expect` in the
-    /// pairwise format), where the program links HSPs; `None` otherwise. 0 and 1 both mean an HSP
-    /// on its own (`BlastHSP::num`).
+    /// pairwise format, which a set of two or more shows), where the program links HSPs: 1 for an
+    /// HSP on its own of BLASTX, TBLASTN and TBLASTX; `None` otherwise.
     pub sum_n: Option<i32>,
     /// The composition-based statistics method that scored the HSP, where the program has one:
     /// 0 none, 1 `Composition-based stats`, 2 `Compositional matrix adjust`.
@@ -1357,7 +1357,12 @@ pub(super) fn records(
                 mismatch: hit.mismatch,
                 gap_open: counts.gap_opens,
                 gaps: counts.gaps,
-                sum_n: record.sum_n,
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1183
+                // The row holds the Seq-align's "sum_n" score, which only a linked set of two or
+                // more has; the translated searches link every HSP, one on its own as a set of 1.
+                sum_n: record
+                    .sum_n
+                    .or((translated_query || translated_subject).then_some(1)),
                 comp_adjust_method: record.comp_adjust_method,
                 query_aligned: record.query_seq.clone(),
                 subject_aligned: record.subject_seq.clone(),

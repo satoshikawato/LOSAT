@@ -4278,3 +4278,12 @@ d60_ps_gall_f0	-archive in/d60_ps_gall.asn
 d60_ps_g2_f0	-archive in/d60_ps_g2.asn
 d60_swgap_subp_f0	-archive in/d60_swgap_subp.asn
 d60_swgap_dbp_f0	-archive in/d60_swgap_dbp.asn
+# Rows from d60_bx_g1_f0 on (line WQA items D60-global and D60-swgap, review r1, ad-WQA-66, 2026-12-09): NCBI BLAST+ 2.17.0 blast_formatter as the rows from d60_g_f0 on, twice with identical bytes (web-qa-20261119/fix-d60g/impl/freeze4.sh). Inputs from web-qa-20261119/fix-d60g/rv1/mk_rv.py: in/d60_bx_g1.asn = in/bx_subj.asn (blastx) with its first Seq-align `type global`; in/d60_bp_hs3pin.asn = fix-d60g/in/bp_endgap_l.asn (blastp) with a copy of fix-d60g/in/bp_local.asn's first Seq-align after the first, `type global` and its num_ident 88, so that -sorthsps 3 (percent identity over every column) puts the global one first and a sort over the query range would not; in/d60_sn_tn.asn, d60_sn_bx.asn and d60_sn_bp.asn = in/tn_subj.asn, in/bx_subj.asn and fix-d60g/in/bp_local.asn with a "sum_n" score of 1 after the first Seq-align's "blast_score", in/d60_sn_tx.asn = fix-d60g/in/tx_local.asn (tblastx) with its first "sum_n" score 1 (was 2). NCBI writes `Expect(1)` for a Seq-align whose "sum_n" score is 1 (showalign.cpp), which its searches never write (blast_seqalign.cpp).
+d60_bx_g1_f0	-archive in/d60_bx_g1.asn -outfmt 0
+d60_g_sh1	-archive in/d60_global.asn -sorthits 1
+d60_hs3pin_hs3	-archive in/d60_bp_hs3pin.asn -sorthsps 3
+d60_hs3pin_f0	-archive in/d60_bp_hs3pin.asn -outfmt 0
+d60_sn_tx_f0	-archive in/d60_sn_tx.asn -outfmt 0
+d60_sn_tn_f0	-archive in/d60_sn_tn.asn -outfmt 0
+d60_sn_bx_f0	-archive in/d60_sn_bx.asn -outfmt 0
+d60_sn_bp_f0	-archive in/d60_sn_bp.asn -outfmt 0

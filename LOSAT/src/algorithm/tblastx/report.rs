@@ -1322,7 +1322,9 @@ impl<'a> PairwiseRows<'a> {
             subject_length: Some(subject_length),
             subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
             comp_adjust_method: None,
-            sum_n: Some(hsp.num),
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1183
+            // The Seq-align's "sum_n" score: a linked set of two or more HSPs.
+            sum_n: (hsp.num > 1).then_some(hsp.num),
             subject_stored_gaps: Vec::new(),
             query_stored_gaps: Vec::new(),
             query_case: Default::default(),

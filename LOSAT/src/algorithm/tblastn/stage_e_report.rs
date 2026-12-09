@@ -1777,8 +1777,9 @@ fn pairwise_hits(
                         _ => 2,
                     }),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810 sets the HSP
-                    // linked count; showalign.cpp:3595-3598 prints sum_n.
-                    sum_n: Some(linked.num),
+                    // linked count; its Seq-align holds it as the "sum_n" score only above 1.
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1183
+                    sum_n: (linked.num > 1).then_some(linked.num),
                     // No reader of these rows needs their gap residues (a PSSM query's): their
                     // end gaps come from the edit script (`pairwise::row_spans`).
                     subject_stored_gaps: Vec::new(),

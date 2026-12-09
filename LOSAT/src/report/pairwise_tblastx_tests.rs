@@ -204,6 +204,8 @@ fn end_gaps_are_spaces_and_rows_without_letters_are_left_out() {
     assert_eq!(text, expected);
 }
 
+/// A TBLASTX search's row of an HSP in a linked set of `sum_n` (the Seq-align's "sum_n" score
+/// above 1, as `PairwiseRows` gives it).
 fn tblastx_hit(sum_n: i32) -> PairwiseHit {
     let query: String = "ACDEFGHIKL".repeat(6) + "M";
     let subject: String = "ACDEFGHIKL".repeat(6) + "N";
@@ -242,7 +244,7 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
         subject_length: Some(400),
         subject_title: None,
         comp_adjust_method: None,
-        sum_n: Some(sum_n),
+        sum_n: (sum_n > 1).then_some(sum_n),
         subject_stored_gaps: Vec::new(),
         query_stored_gaps: Vec::new(),
         query_case: Default::default(),
@@ -400,7 +402,8 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606 and 310-332: Expect(n)
-// only for a linked set of two or more, both frames, no Strand line.
+// for a Seq-align's "sum_n" score n above 0 (a search's linked set of two or more, an archive's
+// score of 1), both frames, no Strand line.
 #[test]
 fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     let mut out = Vec::new();
@@ -414,6 +417,16 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect = 2e-30\n"));
+    // blast_formatter's row of an archive's Seq-align whose "sum_n" score is 1.
+    let mut out = Vec::new();
+    let archived = PairwiseHit {
+        sum_n: Some(1),
+        ..tblastx_hit(1)
+    };
+    write_tblastx_hsp_info(&mut out, &archived, false).unwrap();
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .starts_with(" Score = 120 bits (255),  Expect(1) = 2e-30\n"));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:230,305,358 and c++/src/objtools/align_format/showalign.cpp:1598-1626: 60

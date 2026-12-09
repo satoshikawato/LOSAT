@@ -431,7 +431,11 @@ pub struct PairwiseHit {
     // c++/src/objtools/align_format/showalign.cpp:3599-3604:
     // eCompoScaleOldMatrix => Method 1; other adjusted matrices => Method 2.
     pub comp_adjust_method: Option<u8>,
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598:
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1183
+    /// The HSP's Seq-align "sum_n" score, the `n` of `Expect(n)` (`write_score_line`): a search
+    /// gives the size of the HSP's linked set where it is above 1, the one case where its
+    /// Seq-align holds the score; `blast_formatter` the archive's value.
     pub sum_n: Option<i32>,
     /// The columns (0-based) of `subject_seq` whose letter is a stored gap character (`-`,
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
@@ -2074,7 +2078,7 @@ fn ncbi_percent_match(numerator: usize, denominator: usize) -> usize {
 /// Seq-align has the "sum_n" score n above 0 (`PairwiseHit::sum_n`: the searches give it for a
 /// linked set of n > 1 HSPs, as their Seq-aligns hold it, blast_seqalign.cpp:1180-1182; an
 /// archive's Seq-align may hold any value), else `Expect` (showalign.cpp:3593-3598, cited at
-/// `write_hsp_info`).
+/// `write_score_line`).
 #[inline]
 fn expect_label(sum_n: Option<i32>) -> String {
     sum_n
@@ -2085,25 +2089,43 @@ fn expect_label(sum_n: Option<i32>) -> String {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3578-3606
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1554-1555
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:654-655
-/// The score line of an HSP's header (`x_DisplayAlignInfo`), the one choice of every HSP header
-/// writer: where the query's first Seq-align is `type global` (`PairwiseConfig::global`, first
+/// The score line of an HSP's header (`x_DisplayAlignInfo`), the one writer of it for every
+/// program: where the query's first Seq-align is `type global` (`PairwiseConfig::global`, first
 /// in NCBI's test) the raw score as `NW Score`, ended by one line feed; else under BLASTN's
 /// matrix-only scoring (`raw_only`: NCBI's `m_DisableKAStats`, which sets `eShowRawScoreOnly`)
-/// the raw score and an empty line; else the program's line, which `normal` writes.
-fn write_score_line<W: Write + ?Sized>(
+/// the raw score and an empty line; else the bit score, the raw score, `Expect` with the
+/// Seq-align's "sum_n" score above 0 (`expect_label`), the E-value and the method of the HSP's
+/// "comp_adjustment_method" score.
+fn write_score_line<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
     (global, raw_only): (bool, bool),
-    normal: impl FnOnce(&mut W) -> io::Result<()>,
 ) -> io::Result<()> {
+    let h = &hit.hit;
     if global {
-        writeln!(writer, " NW Score = {}", hit.hit.raw_score)
-    } else if raw_only {
-        writeln!(writer, " Score = {}", hit.hit.raw_score)?;
-        writeln!(writer)
-    } else {
-        normal(writer)
+        return writeln!(writer, " NW Score = {}", h.raw_score);
     }
+    if raw_only {
+        writeln!(writer, " Score = {}", h.raw_score)?;
+        return writeln!(writer);
+    }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
+    // The method of the HSP's "comp_adjustment_method" score (1 and 2 name one), whatever the
+    // program: a search's where its HSP has one, blast_formatter's where the archive's Seq-align
+    // holds it.
+    let method = match hit.comp_adjust_method {
+        Some(1) => ", Method: Composition-based stats.",
+        Some(2) => ", Method: Compositional matrix adjust.",
+        _ => "",
+    };
+    writeln!(
+        writer,
+        " Score = {} bits ({}),  {} = {}{method}",
+        format_bitscore_ncbi(h.bit_score),
+        h.raw_score,
+        expect_label(hit.sum_n),
+        format_evalue_ncbi(h.e_value),
+    )
 }
 
 /// Write HSP score information
@@ -2124,32 +2146,7 @@ pub fn write_hsp_info<W: Write>(
     config: &PairwiseConfig,
     raw_only: bool,
 ) -> io::Result<()> {
-    write_score_line(writer, hit, (config.global, raw_only), |writer| {
-        let h = &hit.hit;
-        // Score line
-        // NCBI: " Score = XXX bits (YYY),  Expect = Z.Ze-NN"
-        let bit_score_str = format_bitscore_ncbi(h.bit_score);
-        let evalue_str = format_evalue_ncbi(h.e_value);
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3598
-        // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's
-        // size.
-        let expect = expect_label(hit.sum_n);
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
-        // The method of the HSP's "comp_adjustment_method" score, whatever the program: the
-        // searches give one only where their Seq-aligns hold it (blastp's, psiblast's first
-        // round, deltablast's, rpsblast's redo, and the rounds after PHI-BLAST's round 1; BLASTN
-        // gives none), blast_formatter where the archive's Seq-align holds it.
-        let method = match hit.comp_adjust_method {
-            Some(1) => ", Method: Composition-based stats.",
-            Some(2) => ", Method: Compositional matrix adjust.",
-            _ => "",
-        };
-        writeln!(
-            writer,
-            " Score = {} bits ({}),  {} = {}{}",
-            bit_score_str, h.raw_score, expect, evalue_str, method
-        )
-    })?;
+    write_score_line(writer, hit, (config.global, raw_only))?;
     write_hsp_identities(writer, hit, config)
 }
 
@@ -5289,7 +5286,9 @@ fn write_description_table<W: Write>(
                 return Some((*s_idx, None, 0.0, 0, None));
             }
             let best = shown_hsp(hits);
-            let sum_n = first.sum_n.filter(|&num| num > 1).unwrap_or(1);
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1502
+            // A Seq-align without a "sum_n" score (`PairwiseHit::sum_n`) counts 1.
+            let sum_n = first.sum_n.unwrap_or(1);
             Some((
                 *s_idx,
                 best,
@@ -6848,10 +6847,9 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:310-332
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4229-4230
-// The Seq-align has a "sum_n" score only for an HSP of a linked set of two or more
-// (blast_seqalign.cpp:1180-1183); without it the display's `sum_n` is -1, which prints no
-// count. The counts are those of the displayed rows (`x_FillIdentityInfo`), which the
-// caller puts in the record; a TBLASTX HSP has no gaps.
+// The score line is `write_score_line`'s (`Expect(n)` for a Seq-align's "sum_n" score n above
+// 0). The counts are those of the displayed rows (`x_FillIdentityInfo`), which the caller puts
+// in the record; a TBLASTX search's HSP has no gaps.
 /// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`).
 fn write_tblastx_hsp_info<W: Write>(
     writer: &mut W,
@@ -6859,15 +6857,7 @@ fn write_tblastx_hsp_info<W: Write>(
     global: bool,
 ) -> io::Result<()> {
     let h = &hit.hit;
-    write_score_line(writer, hit, (global, false), |writer| {
-        let bits = format_bitscore_ncbi(h.bit_score);
-        let evalue = format_evalue_ncbi(h.e_value);
-        write!(writer, " Score = {bits} bits ({}),  Expect", h.raw_score)?;
-        if let Some(sum_n) = hit.sum_n.filter(|&num| num > 1) {
-            write!(writer, "({sum_n})")?;
-        }
-        writeln!(writer, " = {evalue}")
-    })?;
+    write_score_line(writer, hit, (global, false))?;
     let length = h.length;
     let positives = hit.positives.unwrap_or(h.num_positives);
     let gaps = hit.header_gaps(global);
@@ -7922,27 +7912,7 @@ fn write_tblastn_hsp_info<W: Write>(
     (nucleotide, global): (bool, bool),
 ) -> io::Result<()> {
     let h = &hit.hit;
-    write_score_line(writer, hit, (global, false), |writer| {
-        let bits = format_bitscore_ncbi(h.bit_score);
-        let evalue = format_evalue_ncbi(h.e_value);
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3599-3604:
-        // Append the composition-adjustment method suffix for methods 1 and 2.
-        let method = match hit.comp_adjust_method {
-            Some(1) => ", Method: Composition-based stats.",
-            Some(2) => ", Method: Compositional matrix adjust.",
-            _ => "",
-        };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1182:
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598:
-        // TBLASTN's and BLASTX's rows carry the HSP's `BlastHSP::num` (1 for an HSP of no linked
-        // set), whose Seq-align has a "sum_n" score only above 1.
-        let expect = expect_label(hit.sum_n.filter(|&num| num > 1));
-        writeln!(
-            writer,
-            " Score = {} bits ({}),  {} = {}{}",
-            bits, h.raw_score, expect, evalue, method
-        )
-    })?;
+    write_score_line(writer, hit, (global, false))?;
     let length = h.length;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161:
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161

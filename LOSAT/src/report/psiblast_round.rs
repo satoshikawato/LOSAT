@@ -494,6 +494,12 @@ impl QuerySections for RoundSections<'_> {
             }
             return Ok(());
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // No description table for a query whose first Seq-align is `type global`
+        // (`PairwiseConfig::global`); the line feed before the alignments stays.
+        if self.config.global {
+            return writeln!(writer);
+        }
         match self.round.found_before {
             Some(found_before) => self.write_two_part_table(writer, group, found_before, place)?,
             None => write_description_table(

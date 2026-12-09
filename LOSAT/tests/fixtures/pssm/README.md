@@ -80,6 +80,13 @@ that NCBI's `-outfmt 11` stops at the element in its three streams (ASN.1 text, 
 `remaining-gaps-20261112/D/d3/c3c/tools/gen_probeA2.py` (official NCBI BLAST+ 2.17.0 Linux build, `-num_threads 1`,
 probe `c3c/probeA2/`).
 
+`d65_dl3_f_dbxref_null.asn.gz`: the input of the rows `db.ptr.ps.d65.dl3.*` (line WQA-AR item D65, 2026-12-08) in
+`tests/db_search_manifest/psiblast.ptr.tsv`: `d3b_f_dbxref_null.asn.gz` with a pub descriptor after the query's title whose
+author list (the delayed member `names`) is written over 4 lines, gzipped (`gzip -n -9`). NCBI writes that member's bytes as
+it read them and leaves their 3 ends of line out of the line of its post. Made by `web-qa-20261119/fix-d65/p/mk_inputs.py`
+(`P_k3.asn`; probe P-D65, official NCBI BLAST+ 2.17.0 Linux build). `../../archive_replaced/in/pssm_dl3.asn` is this file
+without its `NULL` element.
+
 `ps7b_allx_ratios.asn`: a 10-residue all-X protein query with frequency ratios only (`intermediateData.freqRatios`, no `finalData`), hand-written for `db.ps7b.inpssm.allx_ratios.B45.6` and `db.ps7b.tbn.allx_ratios.B45.6` (line PS, item PS7b) to test NCBI's ungapped-before-gapped score-block error order in `PsiBlastComputePssmScores` when `-matrix BLOSUM45` does not support 11/1.
 
 `ps_sw_tk_scores.asn.gz`: `ps4_tk_paja.asn.gz` without the Pssm member `intermediateData` (scores only, no frequency

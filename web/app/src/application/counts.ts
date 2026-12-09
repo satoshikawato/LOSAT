@@ -140,7 +140,12 @@ export class CountsLoader {
    * keeps the line and the end of the download takes it away.
    */
   private shown: { readonly op: AbortController; readonly load: NonNullable<CountsState['load']>; readonly held: boolean } | undefined;
-  /** The downloads that showed a held line: once stopped, they still have a read-back to come. */
+  /**
+   * The downloads whose last line was held: one stopped there still has a read-back to come. A stopped download shows
+   * no line any more, so its entry is final. Stopped in its request, it reads back what it saved; in its wait, it is in
+   * the set only when the download it waits for is, and it ends after that one; in its look-up before the request
+   * (even after a held wait), it reads nothing back and is not in the set.
+   */
   private readonly heldOps = new WeakSet<AbortController>();
 
   constructor(private readonly deps: CountsDeps) {
@@ -207,7 +212,8 @@ export class CountsLoader {
     const controller = new AbortController();
     this.running = controller;
     // A download of the ID that was stopped (Cancel, another ID) still lets go of it: start after it. The wait is held
-    // only when that download has a read-back to come; one stopped before its request reads nothing back.
+    // only when that download was stopped on a held line, so that it has a read-back to come; one stopped in its
+    // look-up before the request reads nothing back, even when it waited on a held line before.
     const before = active?.kind === 'download' ? active : undefined;
     if (before !== undefined) this.show(taxid, controller, { state: 'reading' }, this.heldOps.has(before.op));
     const done: Promise<void> = (async () => {
@@ -540,6 +546,7 @@ export class CountsLoader {
     const load = { taxid, progress };
     this.shown = { op, load, held };
     if (held) this.heldOps.add(op);
+    else this.heldOps.delete(op);
     this.update({ load });
   }
 

@@ -1048,7 +1048,7 @@ describe('CountsLoader', () => {
     const expectDownloading = () => expect(loader.state.get().load).toMatchObject({ taxid: HUMAN, progress: { state: 'downloading' } });
     const expectNoLoad = () => expect(loader.state.get().load).toBeUndefined();
     const expectComplete = () => expect(loader.state.get().saved[HUMAN]).toMatchObject({ complete: true, size: 5000 });
-    return { loader, s, startAndStop, expectReading, expectDownloading, expectNoLoad, expectComplete };
+    return { loader, store, s, startAndStop, expectReading, expectDownloading, expectNoLoad, expectComplete };
   }
 
   it('keeps the progress after Cancel until what the download saved is read back, then shows that part and Continue in one change', async () => {
@@ -1150,6 +1150,47 @@ describe('CountsLoader', () => {
     }
     await loader.idle();
     expectNoLoad();
+    expect(loader.state.get().saved[HUMAN]).toMatchObject({ complete: false, savedBytes: 5000 });
+  });
+
+  it('takes the line away at once on Cancel of a Download that waits for one stopped in its look-up after a held wait', async () => {
+    const { loader, store, s, startAndStop, expectReading, expectNoLoad } = setupStoppedDownload();
+    const release = await startAndStop();
+    const callsBefore = s.calls.length;
+    // The look-up of the second download (a 'reading' line other than its wait) waits for the storage.
+    let wait: unknown;
+    const readGate = makeGate();
+    const readCounts = store.readCounts.bind(store);
+    store.readCounts = async (taxid) => {
+      const line = loader.state.get().load;
+      if (line !== undefined && line !== wait && line.progress.state === 'reading') await readGate.enter();
+      return readCounts(taxid);
+    };
+    const lookup = readGate.arm();
+    try {
+      // A Download while the stopped one still writes its last part: its wait is held.
+      loader.download(HUMAN);
+      wait = loader.state.get().load;
+      expectReading();
+      // The stopped download ends; the second one goes on into its own look-up and is stopped there.
+      release();
+      await lookup.started;
+      expectReading();
+      expect(loader.state.get().load).not.toBe(wait);
+      loader.cancel();
+      expectNoLoad();
+      // It sent no request, so nothing is to be read back: Cancel of a Download that waits for it goes at once too.
+      loader.download(HUMAN);
+      expectReading();
+      loader.cancel();
+      expectNoLoad();
+    } finally {
+      release();
+      lookup.release();
+    }
+    await loader.idle();
+    expectNoLoad();
+    expect(s.calls).toHaveLength(callsBefore);
     expect(loader.state.get().saved[HUMAN]).toMatchObject({ complete: false, savedBytes: 5000 });
   });
 

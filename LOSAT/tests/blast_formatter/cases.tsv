@@ -3740,7 +3740,7 @@ prefetch_0_6_bn_tn_mis_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bn_tn_def_lin
 prefetch_0_6_bn_tn_frs_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bn_tn_def_line.asn -outfmt '6 qseqid sstart sframe'
 prefetch_0_0a_sorthits_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 0 -num_alignments 0 -sorthits 1
 prefetch_0_0a_sorthits_matrix_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_matrix_def_line.asn -outfmt 0 -num_alignments 0 -sorthits 1
-#ROWS-I2-COMMENT
+# Rows from prefetch_0_0_unheld_local_def_line on (2026-12-10): whether a report whose hits are subjects that the database does not hold leaves the class of definition lines in NCBI's registry, read back as above. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New inputs: in/unheld_local_def_line.asn, in/unheld_sra_def_line.asn, in/self_hit_def_line.asn, in/unheld_def_line.asn and in/unheld_held_def_line.asn (in/db_def_line.asn's database and its closing archive, after a first archive whose Seq-aligns have as subject only local ids, only an SRA id, the query's own Bioseq, both local and SRA ids, or those and a sequence that the database holds). The database's loader finds no OID for an id that no Bioseq holds and builds no definition line for it (bdbloader.cpp:392-395, :406, seqdbvol.cpp:1067-1068), and a subject that is the query's Bioseq comes from the scope: no row of a report whose subjects are all of these builds the class, with or without the prefetch (PRE_FETCH_SEQS_LIMIT) in the formats 0, 6 and 17 for each input and 5, 15, 16 and 18 for the local ids; one held subject among them does (prefetch_0_6_unheld_held_def_line, prefetch_on_0_unheld_held_def_line, and the rows of in/db_def_line.asn in the formats 5, 15, 16, 17, 18).
 prefetch_0_0_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 0
 prefetch_0_6_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt '6 qseqid sseqid'
 prefetch_0_17_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 17
@@ -3766,6 +3766,15 @@ prefetch_on_0_unheld_def_line	-archive in/unheld_def_line.asn -outfmt 0
 prefetch_on_6_unheld_def_line	-archive in/unheld_def_line.asn -outfmt '6 qseqid sseqid'
 prefetch_on_17_unheld_def_line	-archive in/unheld_def_line.asn -outfmt 17
 prefetch_0_6_unheld_held_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_5_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 5
+prefetch_0_15_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 15
+prefetch_0_16_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 16
+prefetch_0_17_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 17
+prefetch_0_18_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 18
+prefetch_0_5_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 5
+prefetch_0_15_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 15
+prefetch_0_16_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 16
+prefetch_0_18_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 18
 prefetch_on_0_unheld_held_def_line	-archive in/unheld_held_def_line.asn -outfmt 0
 # Rows of item WKF (line RG-F3, agents WKF-1 to WKF-7 of ad-RG-F3-56/57, 2026-12-06): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes. in/wkf_*.asn (tmp/wkf/tools/mk_stage.py and mk_extra*.py) hold a pir|/prf| Seq-align id whose packed accession finds a query or -subject Bioseq by name alone (gb||AB12) only where no handle of the scope holds an unpacked accession of that prefix in the same tree at the moment of the lookup (NCBI's m_ByAcc lower_bound, any letter case; the prefetch's pieces of 100 ids above 200, the description's display-id lookup right after its line's load); db/ holds their databases. Rows wkf_<x>_np<f> run with PRE_FETCH_SEQS_LIMIT=0.
 wkf_a1l_0	-archive in/wkf_a1l.asn -outfmt 0

@@ -1,0 +1,5 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:300
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/vendor/blast/ncbi-blast-2.17.0+/bin/blast_formatter -archive in/unheld_local_def_line.asn -outfmt 17 	PN:blastn
+nowhere	0	Query_1	1	255	100H300M	*	0	0	*	*	AS:i:282	EV:f:5.35094e-152	NM:i:0	PI:f:98.00	BS:f:521.875
+subjA	0	Query_1	1	255	100H300M	*	0	0	*	*	AS:i:282	EV:f:5.35094e-152	NM:i:0	PI:f:98.00	BS:f:521.875

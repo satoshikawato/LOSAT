@@ -333,6 +333,30 @@ impl PhiCall {
         self.occurrence_lists.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-258
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+    /// The results of query `query`'s report in the order that NCBI's formatter looks their
+    /// subjects up, each result's hit list in its order (line DBID hlb 2c, review rv2c2 B2):
+    /// PHI-BLAST's call `phi` hands the formatter one result per pattern occurrence
+    /// (`occurrence_lists`, occurrence 1 first), whose tables it writes one after another, and
+    /// whose outfmt 0 shows the description lines of each in turn, then the alignments of each in
+    /// turn; another call's report is the one result of its hit list `hit_lists[query]`. Where a
+    /// batch reads its subjects one by one, the first lookup of a subject decides its record for
+    /// the rest of the batch, so the walk of the loads (`ListedTitles::hit_loads`) and the reads
+    /// of a pairwise report (`report_prep::pairwise_read_order`) take this order.
+    pub(super) fn lookup_results<'l>(
+        phi: Option<&'l Self>,
+        hit_lists: &'l [Option<BlastpHitList>],
+        query: usize,
+    ) -> &'l [Option<BlastpHitList>] {
+        match phi {
+            Some(phi) => phi.occurrence_lists(query),
+            None => std::slice::from_ref(&hit_lists[query]),
+        }
+    }
+
     /// The index in the call's hit list that the library reads (`library_rows`) of the first HSP
     /// of occurrence `occurrence` (0-based) of the batch `batch`: the HSPs of the searched batches
     /// before it, then of its occurrences before. The reports of a batch or of an occurrence

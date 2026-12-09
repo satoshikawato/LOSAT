@@ -831,20 +831,27 @@ impl XWideBlocks {
     /// A dropped full table's mapped backbone and overflow (each one whose capacity is at least
     /// glibc's ceiling, `X_MAPPED_BYTES`, as step 3b makes them; the table is left with empty
     /// vectors there) go to the pools, where a build has taken from them (`takes`) and no panic
-    /// unwinds.
-    fn x_give_back(&self, table: &mut BlastAaLookupTable) {
+    /// unwinds. Returns the blocks the pools kept (a pool frees at once a block over its bound,
+    /// and keeps none elsewhere than glibc), which the `kept=` of `[X_STATS] WIDEPOOL` counts.
+    fn x_give_back(&self, table: &mut BlastAaLookupTable) -> usize {
         if std::thread::panicking() || !self.takes.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
+            return 0;
         }
+        let mut kept = 0;
         if table.backbone.capacity() >= X_MAPPED_BYTES.div_ceil(std::mem::size_of::<BackboneCell>())
+            && self.backbones.give(&mut table.backbone)
         {
-            self.backbones.give(&mut table.backbone);
+            kept += 1;
+        }
+        if table.overflow.capacity() >= X_MAPPED_BYTES.div_ceil(std::mem::size_of::<i32>())
+            && self.overflows.give(&mut table.overflow)
+        {
+            kept += 1;
+        }
+        for _ in 0..kept {
             x_count_wide_pool(3);
         }
-        if table.overflow.capacity() >= X_MAPPED_BYTES.div_ceil(std::mem::size_of::<i32>()) {
-            self.overflows.give(&mut table.overflow);
-            x_count_wide_pool(3);
-        }
+        kept
     }
 
     // Step 3b's backbone: a kept one where it is a mapped block, else a new one.
@@ -859,16 +866,12 @@ impl XWideBlocks {
     }
 
     // Step 3b's overflow: the largest kept one where it is a mapped block, grown or shrunk in
-    // place to the capacity a new one would have (never below it), else a new one.
+    // place to the capacity a new one would have (never below it; `XPool::x_take_largest`, which
+    // records the pages it keeps resident), else a new one.
     fn x_overflow(&self, len: usize, mapped: bool) -> Vec<i32> {
         let cap = x_group_capacity::<i32>(len, mapped);
         if self.x_mapped_block::<i32>(len, mapped) {
-            if let Some(mut v) = self.overflows.x_take_largest() {
-                if v.capacity() < cap {
-                    v.reserve_exact(cap);
-                } else if v.capacity() > cap {
-                    v.shrink_to(cap);
-                }
+            if let Some(v) = self.overflows.x_take_largest(cap) {
                 x_count_wide_pool(4);
                 return v;
             }

@@ -165,6 +165,17 @@ struct XPoolState<T> {
     lent: Vec<(usize, usize)>,
 }
 
+impl<T> XPoolState<T> {
+    // Records `v`, lent out, with its `touched` bytes at its address. A buffer lent before at
+    // this address and never given back (dropped on an error path, or kept by its user without
+    // `x_disown`) left its entry; this one replaces it.
+    fn lend(&mut self, v: &[T], touched: usize) {
+        let addr = v.as_ptr() as usize;
+        self.lent.retain(|&(a, _)| a != addr);
+        self.lent.push((addr, touched));
+    }
+}
+
 impl<T: Copy> XPool<T> {
     /// A pool whose idle buffers may hold `idle_bytes()` touched bytes.
     pub(crate) const fn new(idle_bytes: fn() -> usize) -> Self {
@@ -297,11 +308,7 @@ impl<T: Copy> XPool<T> {
         // `remove`, not `swap_remove`: `give` frees the oldest idle buffers first.
         let (v, touched) = st.idle.remove(pick);
         st.idle_touched -= touched;
-        let addr = v.as_ptr() as usize;
-        // A buffer lent before at this address and never given back (dropped on an error path,
-        // or kept by its user without `x_disown`) left its entry; this one replaces it.
-        st.lent.retain(|&(a, _)| a != addr);
-        st.lent.push((addr, touched));
+        st.lend(&v, touched);
         Some(v)
     }
 
@@ -352,16 +359,30 @@ impl<T: Copy> XPool<T> {
             .collect()
     }
 
-    /// No NCBI counterpart: the idle buffer of the largest capacity, emptied; `None` when there
-    /// is none. It is not recorded as lent, since its user may move it (`reserve_exact` /
-    /// `shrink_to`: a full table's overflow, `x_pair_lut_wide.rs` `XWideBlocks::x_overflow`),
-    /// and its touched bytes count again from what it holds when it is given back.
-    pub(crate) fn x_take_largest(&self) -> Option<Vec<T>> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let i = (0..st.idle.len()).max_by_key(|&i| st.idle[i].0.capacity())?;
-        let (mut v, touched) = st.idle.remove(i);
-        st.idle_touched -= touched;
+    /// No NCBI counterpart: the idle buffer of the largest capacity, emptied and grown or shrunk
+    /// in place to a capacity of `cap` elements, never below (`reserve_exact` / `shrink_to`: glibc
+    /// moves a mapped block with `mremap`, and a shrunk block's tail is unmapped), for a full
+    /// table's overflow (`x_pair_lut_wide.rs` `XWideBlocks::x_overflow`); `None` when there is
+    /// none. It is recorded as lent at its address after that, with the bytes it touched up to its
+    /// new capacity (those still resident), so that `give` counts them and not only the elements
+    /// it then holds.
+    pub(crate) fn x_take_largest(&self, cap: usize) -> Option<Vec<T>> {
+        let (mut v, touched) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let i = (0..st.idle.len()).max_by_key(|&i| st.idle[i].0.capacity())?;
+            let (v, touched) = st.idle.remove(i);
+            st.idle_touched -= touched;
+            (v, touched)
+        };
         v.clear();
+        if v.capacity() < cap {
+            v.reserve_exact(cap);
+        } else if v.capacity() > cap {
+            v.shrink_to(cap);
+        }
+        let held = touched.min(v.capacity().saturating_mul(std::mem::size_of::<T>().max(1)));
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.lend(&v, held);
         Some(v)
     }
 
@@ -369,15 +390,17 @@ impl<T: Copy> XPool<T> {
     /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements (`Copy`
     /// values, so nothing is dropped), which `x_filled` does not write again; `take` empties it.
     /// Idle buffers beyond the pool's bound of touched bytes are freed, the oldest first; a buffer
-    /// that alone touched more is freed at once.
-    pub(crate) fn give(&self, v: &mut Vec<T>) {
+    /// that alone touched more is freed at once. Returns whether the pool kept `v`: `false` where
+    /// `v` stays as it is (a smaller one, or any elsewhere than glibc) or is freed at once.
+    pub(crate) fn give(&self, v: &mut Vec<T>) -> bool {
         let size = std::mem::size_of::<T>().max(1);
         if !X_MAPPED_ALLOCATOR || v.capacity().saturating_mul(size) < X_MAPPED_FROM {
-            return;
+            return false;
         }
         let v = std::mem::take(v);
         let used = v.len() * size;
         let mut freed = Vec::new();
+        let kept;
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let addr = v.as_ptr() as usize;
@@ -387,12 +410,14 @@ impl<T: Copy> XPool<T> {
             };
             let touched = used.max(before);
             let cap = (self.idle_bytes)();
-            if touched > cap {
-                freed.push(v);
-            } else {
+            kept = touched <= cap;
+            if kept {
                 st.idle_touched += touched;
                 st.idle.push((v, touched));
+            } else {
+                freed.push(v);
             }
+            // A kept `v`, alone within the bound, is never freed here.
             while st.idle_touched > cap && !st.idle.is_empty() {
                 let (old, t) = st.idle.remove(0);
                 st.idle_touched -= t;
@@ -400,6 +425,7 @@ impl<T: Copy> XPool<T> {
             }
         }
         drop(freed);
+        kept
     }
 
     /// Whether an idle buffer with backing pointer `addr` is currently held by the pool.

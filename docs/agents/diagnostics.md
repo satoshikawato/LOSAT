@@ -8066,11 +8066,12 @@ Scheduling (each value computed by one thread with the original function; order 
   (`targets`) from a pool shared by all threads (`X_WIDE_LISTS`; idle bound `LOSAT_X_POOLIDLE`, built-in 64 MiB),
   gives each back at its range's end for the next range of the build's step 2 (4 ranges a thread), and frees the
   pool's idle buffers when step 2 is done, so that none stays resident through the build's steps 3 and 4 or
-  between builds. Those frees, and those of the cells and counts below, run on one thread of the process
-  (`losat-free`, `x_wide_free`) over a channel that holds one build's scratch at most; where it is full, and on
-  wasm, the build frees them on its own thread. Freed there, each `munmap` made the build's other tasks wait
-  (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds: wall 1.03 of dev's at 64 threads, 0.97-0.98
-  with the thread; BLASTP `-word_size 4` at 8 threads 1.01-1.02 with it, 0.997 without; ws node 1, 2026-12-07).
+  between builds: they are freed on `losat-free` as soon as it runs. Those frees, and those of the cells and
+  counts below, run on one thread of the process (`losat-free`, `x_wide_free`) over a channel that holds one build's
+  scratch at most; where it is full, and on wasm, the build frees them on its own thread. Freed there, each `munmap`
+  made the build's other tasks wait (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds: wall 1.03 of
+  dev's at 64 threads, 0.97-0.98 with the thread; BLASTP `-word_size 4` at 8 threads 1.01-1.02 with it, 0.997 without;
+  ws node 1, 2026-12-07).
   A new `targets` buffer has a room above glibc's largest mmap threshold (`x_unthresholded_capacity`, 32 MiB),
   since a range does not know the length of its lists before it makes them.
   The lists' cells by stripe and the counts of step 3 are the build's own, freed when its tables are written, with
@@ -8083,12 +8084,12 @@ Scheduling (each value computed by one thread with the original function; order 
   arenas of the threads that built them, and with the lists, cells and counts no longer freed there, glibc did not
   trim the arenas and the freed backbones stayed resident (BLASTX `-word_size 4`, a MAKER H. sapiens contig x TE
   proteins at 16 threads, +75 MB; ws node 0, 2026-12-06). A dropped BLASTX or BLASTP full table gives that backbone
-  and overflow to the next build (`X_WIDE_BLOCKS`: one backbone and up to 128 MiB of overflows idle, only once a
-  build of the process has asked for them), which takes them instead of mapping and faulting new ones and grows or
-  shrinks the overflow in place: mapped anew, they cost 3,568 faults a build and a `munmap` at each drop (BLASTX
-  `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds at 16 threads: wall 0.97 of dev's, faults 0.65; BLASTP
-  `-word_size 4`, 300 yeast proteins at 8 threads, wall 0.997 of dev's; max RSS at or below dev's on all eleven rows
-  measured; ws node 1, 2026-12-07). Address space: a build on T threads holds at most T
+  and overflow to the next build (`X_WIDE_BLOCKS`: one backbone and up to 128 MiB of overflows idle, counted by
+  their touched pages, only once a build of the process has asked for them), which takes them instead of mapping and
+  faulting new ones and grows or shrinks the overflow in place: mapped anew, they cost 3,568 faults a build and a
+  `munmap` at each drop (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds at 16 threads: wall 0.97 of
+  dev's, faults 0.65; BLASTP `-word_size 4`, 300 yeast proteins at 8 threads, wall 0.997 of dev's; max RSS at or below
+  dev's on all eleven rows measured; ws node 1, 2026-12-07). Address space: a build on T threads holds at most T
   `targets` buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells (1 MiB
   each or more), one buffer of counts (32 MiB or more) and the full table's backbone and overflow (32 MiB or more
   each, the overflow from 64 KiB), all but the table freed by the build's end; only the touched pages are resident.
@@ -8100,12 +8101,15 @@ Scheduling (each value computed by one thread with the original function; order 
   `=0` each range's buffers are `Vec`s of their own, freed into the glibc arena of the thread that made them, where
   they stayed resident for that thread only: BLASTX `-word_size 4`, a MAKER cDNA set x D. pulex proteins, 267 MiB
   at 16 threads against 132 at one (n = 2), 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072` and 205 with
-  `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB); the time
-  and memory with the switch on and off are pending (the pull request's A/B). Other allocators and wasm keep no
-  idle buffer and get `Vec`'s capacity. `LOSAT_X_STATS=1` prints `[X_STATS] WIDEPOOL pooled= own= lent= kept=
-  reused=` at exit: the joint builds that took the pool's buffers, those that made their own (`=0`), the lists'
-  buffers the pool lent, the backbones and overflows of dropped tables kept for the next build, and those a build
-  took. The tables equal those of `=0` in every field (unit tests
+  `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB). With
+  the switch on against dev (the prototype of the form the Owner approved on 2026-12-09; wall on ws node 1, n = 7,
+  2026-12-07): BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 0.920 of dev's wall at 16 threads and 0.972
+  at 64; BLASTP `-word_size 4`, 300 yeast proteins, 1.021 at 8 threads; TBLASTX `-word_size 4`, 50 cDNAs, 0.43 s
+  against 0.42 s at 8 threads; max RSS at or below dev's on all eleven rows measured (ws node 0), reports equal.
+  Other allocators and wasm keep no idle buffer and get `Vec`'s capacity. `LOSAT_X_STATS=1` prints
+  `[X_STATS] WIDEPOOL pooled= own= lent= kept= reused=` at exit: the joint builds that took the pool's buffers, those
+  that made their own (`=0`), the lists' buffers the pool lent, the backbones and overflows of dropped tables kept for
+  the next build, and those a build took. The tables equal those of `=0` in every field (unit tests
   `pooled_buffers_give_the_tables_of_vectors_of_their_own` and the others of
   `tblastx/lookup/x_pair_lut_wide_tests.rs`, `a_dropped_table_s_blocks_go_to_the_next_build` among them); reports:
   `tests/blastx_unit_cap.rs` (`four_letter_tables_give_the_report_without_their_cap`), `tests/blastp_redo_memory.rs`

@@ -771,13 +771,19 @@ fn a_build_leaves_no_buffer_to_the_next() {
 
 // A dropped full table's mapped backbone and overflow (`XWideBlocks::x_give_back`) go to the next
 // build, which takes them (the same addresses) and makes the same table; pools that no build has
-// asked for a block keep nothing; a kept overflow is shrunk or grown to the capacity a new one
-// would have. Elsewhere than glibc nothing is kept.
+// asked for a block keep nothing, and a block over its pool's bound is freed and not counted kept;
+// a kept overflow is shrunk or grown to the capacity a new one would have, and the pages it keeps
+// resident count when it is given back. Elsewhere than glibc nothing is kept.
 #[test]
 fn a_dropped_table_s_blocks_go_to_the_next_build() {
+    fn one_mib() -> usize {
+        1 << 20
+    }
     static TARGETS: XPool<u32> = XPool::new(x_test_idle);
     static BLOCKS: XWideBlocks = XWideBlocks::new(x_test_idle, x_test_idle);
     static UNTAKEN: XWideBlocks = XWideBlocks::new(x_test_idle, x_test_idle);
+    // Its overflows' bound is below the table's overflow.
+    static TIGHT: XWideBlocks = XWideBlocks::new(x_test_idle, one_mib);
     let pools = XWideBuffers {
         targets: &TARGETS,
         room: x_unthresholded_capacity(0, std::mem::size_of::<u32>()),
@@ -808,13 +814,42 @@ fn a_dropped_table_s_blocks_go_to_the_next_build() {
     x_assert_same_table_as("first build:", &first, &full);
     let blocks = (first.backbone.as_ptr(), first.overflow.as_ptr());
     let capacities = (first.backbone.capacity(), first.overflow.capacity());
-    UNTAKEN.x_give_back(&mut first);
+    assert_eq!(UNTAKEN.x_give_back(&mut first), 0);
     assert_eq!(
         (first.backbone.capacity(), first.overflow.capacity()),
         capacities,
         "pools no build asked keep nothing"
     );
-    BLOCKS.x_give_back(&mut first);
+    // The overflow (12 MiB touched) over the tight pool's bound is freed at once: only the
+    // backbone counts as kept (`[X_STATS] WIDEPOOL kept=`).
+    let mut tight = build();
+    TIGHT
+        .takes
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        TIGHT.x_give_back(&mut tight),
+        usize::from(X_MAPPED_ALLOCATOR)
+    );
+    assert_eq!(
+        (
+            tight.backbone.capacity() == 0,
+            tight.overflow.capacity() == 0
+        ),
+        (X_MAPPED_ALLOCATOR, X_MAPPED_ALLOCATOR)
+    );
+    assert_eq!(
+        (
+            TIGHT.backbones.x_idle_count(),
+            TIGHT.overflows.x_idle_count()
+        ),
+        (usize::from(X_MAPPED_ALLOCATOR), 0)
+    );
+    TIGHT.backbones.x_clear_idle();
+    drop(tight);
+    assert_eq!(
+        BLOCKS.x_give_back(&mut first),
+        2 * usize::from(X_MAPPED_ALLOCATOR)
+    );
     assert_eq!(
         (
             first.backbone.capacity() == 0,
@@ -838,19 +873,29 @@ fn a_dropped_table_s_blocks_go_to_the_next_build() {
         BLOCKS.backbones.x_idle().len() + BLOCKS.overflows.x_idle().len(),
         0
     );
-    // A kept overflow larger than a new one is shrunk to its capacity, a smaller one grown.
+    // A kept overflow larger than a new one is shrunk to its capacity, a smaller one grown; given
+    // back empty, the shrunk one counts the touched pages it keeps (its capacity's: all of them
+    // were touched), not its length.
     let floor = X_MAPPED_BYTES.div_ceil(std::mem::size_of::<i32>());
+    // The taken overflow is dropped, not given back: its pool forgets it.
+    BLOCKS.overflows.x_disown(&second.overflow);
     second.overflow = Vec::with_capacity(2 * floor);
     second.overflow.resize(2 * floor, 7);
-    BLOCKS.x_give_back(&mut second);
+    assert_eq!(BLOCKS.x_give_back(&mut second), 2);
     let shrunk = BLOCKS.x_overflow(1 << 16, true);
     assert_eq!((shrunk.len(), shrunk.capacity()), (0, floor));
+    let shrunk_addr = shrunk.as_ptr() as usize;
     second.overflow = shrunk;
-    BLOCKS.x_give_back(&mut second);
+    assert_eq!(BLOCKS.x_give_back(&mut second), 1);
+    assert_eq!(
+        BLOCKS.overflows.x_idle(),
+        [(shrunk_addr, floor, floor * std::mem::size_of::<i32>())]
+    );
     let grown = BLOCKS.x_overflow(3 * floor, true);
     assert_eq!(grown.len(), 0);
     assert!(grown.capacity() >= 3 * floor);
     assert!(BLOCKS.overflows.x_idle().is_empty());
+    assert_eq!(BLOCKS.overflows.x_lent_count(), 1);
 }
 
 // `x_wide_free`'s channel holds one at most: a second send while the first waits is given back,

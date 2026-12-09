@@ -259,40 +259,86 @@ fn pool_lends_near_buffers_forgets_kept_ones_and_clears() {
 
 // `x_take_largest` (a full table's overflow for the next build, `x_pair_lut_wide.rs`
 // `XWideBlocks::x_overflow`): the idle buffer of the largest capacity, emptied, its touched bytes
-// out of the pool's count, not recorded as lent; then the next largest; then none.
+// out of the pool's count, shrunk or grown to the capacity asked and recorded as lent with the
+// bytes it touched up to that capacity; given back holding fewer, it counts those; then none.
 #[test]
-fn pool_lends_its_largest_idle_buffer_unrecorded() {
+fn pool_lends_its_largest_idle_buffer_resized_with_its_resident_bytes() {
     let pool: XPool<u8> = XPool::new(|| 64 << 20);
-    assert!(pool.x_take_largest().is_none());
+    assert!(pool.x_take_largest(X_MAPPED_FROM).is_none());
     let (mut small, mut large): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
     x_reserve_mapped(&mut small, X_MAPPED_FROM);
     x_reserve_mapped(&mut large, 2 * X_MAPPED_BYTES);
     small.resize(X_MAPPED_FROM, 1);
     large.resize(3 * X_MAPPED_FROM, 2);
-    let (small_addr, large_addr) = (small.as_ptr(), large.as_ptr());
+    let small_capacity = small.capacity();
     // The larger buffer is given first: the order does not choose.
     pool.give(&mut large);
     pool.give(&mut small);
     if !X_MAPPED_ALLOCATOR {
-        assert!(pool.x_take_largest().is_none());
+        assert!(pool.x_take_largest(X_MAPPED_FROM).is_none());
         return;
     }
+    assert!(small_capacity < 2 * X_MAPPED_BYTES);
     assert_eq!(pool.state.lock().unwrap().idle_touched, 4 * X_MAPPED_FROM);
-    let taken = pool.x_take_largest().expect("the larger buffer");
-    assert_eq!((taken.as_ptr(), taken.len()), (large_addr, 0));
-    assert!(taken.capacity() >= 2 * X_MAPPED_BYTES);
+    // The larger one, shrunk to 1 MiB: 1 MiB of its 3 touched stays resident.
+    let mut shrunk = pool
+        .x_take_largest(X_MAPPED_FROM)
+        .expect("the larger buffer");
+    let shrunk_addr = shrunk.as_ptr() as usize;
+    assert_eq!((shrunk.len(), shrunk.capacity()), (0, X_MAPPED_FROM));
     {
         let st = pool.state.lock().unwrap();
         assert_eq!(st.idle_touched, X_MAPPED_FROM);
-        assert!(
-            st.lent.is_empty(),
-            "the taken buffer is not recorded as lent"
-        );
+        assert_eq!(st.lent, [(shrunk_addr, X_MAPPED_FROM)]);
     }
-    let next = pool.x_take_largest().expect("the smaller buffer");
-    assert_eq!((next.as_ptr(), next.len()), (small_addr, 0));
-    assert_eq!(pool.state.lock().unwrap().idle_touched, 0);
-    assert!(pool.x_take_largest().is_none());
+    // Given back with one element, it counts its resident 1 MiB, not its one byte.
+    shrunk.push(3);
+    assert!(pool.give(&mut shrunk));
+    assert_eq!(pool.x_lent_count(), 0);
+    assert!(pool
+        .x_idle()
+        .contains(&(shrunk_addr, X_MAPPED_FROM, X_MAPPED_FROM)));
+    // Now the smaller one is the largest, grown: its touched 1 MiB moves with it.
+    let mut grown = pool
+        .x_take_largest(2 * X_MAPPED_BYTES)
+        .expect("the smaller buffer");
+    let grown_addr = grown.as_ptr() as usize;
+    assert_eq!((grown.len(), grown.capacity()), (0, 2 * X_MAPPED_BYTES));
+    assert_eq!(
+        pool.state.lock().unwrap().lent,
+        [(grown_addr, X_MAPPED_FROM)]
+    );
+    assert!(pool.give(&mut grown));
+    let mut idle = vec![
+        (shrunk_addr, X_MAPPED_FROM, X_MAPPED_FROM),
+        (grown_addr, 2 * X_MAPPED_BYTES, X_MAPPED_FROM),
+    ];
+    idle.sort_unstable();
+    assert_eq!(pool.x_idle(), idle);
+    assert_eq!(pool.state.lock().unwrap().idle_touched, 2 * X_MAPPED_FROM);
+    pool.x_clear_idle();
+    assert!(pool.x_take_largest(X_MAPPED_FROM).is_none());
+}
+
+// `give` says whether the pool kept the buffer: not one below `X_MAPPED_FROM` bytes (it stays
+// with its caller), nor one that alone touched more than the bound (freed at once), nor any
+// elsewhere than glibc.
+#[test]
+fn give_says_whether_the_pool_kept_the_buffer() {
+    let pool: XPool<u8> = XPool::new(|| 2 * X_MAPPED_FROM);
+    let mut below: Vec<u8> = vec![1; 16];
+    assert!(!pool.give(&mut below));
+    assert_eq!(below.len(), 16);
+    let (mut within, mut over): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+    x_reserve_mapped(&mut within, X_MAPPED_FROM);
+    x_reserve_mapped(&mut over, 3 * X_MAPPED_FROM);
+    within.resize(2 * X_MAPPED_FROM, 1);
+    over.resize(3 * X_MAPPED_FROM, 2);
+    assert!(!pool.give(&mut over));
+    assert!(pool.x_idle().is_empty());
+    assert_eq!(pool.give(&mut within), X_MAPPED_ALLOCATOR);
+    assert_eq!(pool.x_idle_count(), usize::from(X_MAPPED_ALLOCATOR));
+    assert_eq!(over.capacity() == 0, X_MAPPED_ALLOCATOR);
 }
 
 // `x_take_idle` (a joint build's lists are made, `x_pair_lut_wide.rs` `x_wide_free`): every idle

@@ -4327,8 +4327,18 @@ fn refuse_anchored_aborts(
         ));
     }
     if check_frees
-        && blastp_section_frees(view, sort, num_alignments, q, hits, subject_titles, parsed)
-            .map_err(io_error)?
+        && blastp_section_frees(
+            view,
+            sort,
+            num_alignments,
+            q,
+            hits,
+            subject_titles,
+            // The writer's records (`HitLoads::default`, no found records): an archive subject
+            // that is a request's query Bioseq is that Bioseq's record in `parsed` already.
+            (parsed, crate::report::pairwise::FoundRecords::default()),
+        )
+        .map_err(io_error)?
     {
         return Err(refused(
             "an ungapped HSP of length 0 in the query-anchored output formats, whose merge \

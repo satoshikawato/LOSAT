@@ -1777,7 +1777,7 @@ pub(super) fn reported_subjects(
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
                 let (load, seen_by_scope) = loads.load_seen(ordinal as usize, finds.every);
                 let shown_bioseq = holders.shown(
-                    &loads,
+                    loads.merged(),
                     ordinal as usize,
                     (ordinal, subject),
                     (shown.holder_tables, finds),

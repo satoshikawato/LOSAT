@@ -663,8 +663,7 @@ pub trait Encoder {
         name: &'static str,
         tag: u8,
         items: I,
-    )
-    where
+    ) where
         I: IntoIterator,
         I::Item: AsRef<[u8]>,
     {
@@ -908,9 +907,7 @@ impl ObjectStack {
                 Frame::Named { from, to } => {
                     through(error, FrameKind::ClassMember, None, Some(&names[from..to]))?
                 }
-                Frame::Class(type_name) => {
-                    through(error, FrameKind::Class, Some(type_name), None)?
-                }
+                Frame::Class(type_name) => through(error, FrameKind::Class, Some(type_name), None)?,
                 Frame::Variant { choice, name } => {
                     let error = through(error, FrameKind::ChoiceVariant, None, Some(name))?;
                     through(error, FrameKind::Choice, Some(choice), None)?

@@ -1014,8 +1014,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         name: &'static str,
         tag: u8,
         items: I,
-    )
-    where
+    ) where
         I: IntoIterator,
         I::Item: AsRef<[u8]>,
     {

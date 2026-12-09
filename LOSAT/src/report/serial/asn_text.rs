@@ -25,6 +25,10 @@ const STRING_WRAP: usize = 78;
 /// The line length from which an OCTET STRING starts a new line (`WrapAt` at 78 with `false`).
 const OCTET_WRAP: usize = 78;
 
+// `octets` writes the digits of a wrap's bytes into a copy of `OCTET_WRAP` bytes; at the start of
+// a line those are `OCTET_WRAP.div_ceil(2)` bytes, whose digits fit only for an even `OCTET_WRAP`.
+const _: () = assert!(OCTET_WRAP % 2 == 0);
+
 /// The spaces of an indentation that `AsnTextEncoder::line_break` copies with its `,` and end of
 /// line in one copy of a fixed length.
 const LINE_BREAK_SPACES: usize = 62;

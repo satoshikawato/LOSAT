@@ -36,7 +36,12 @@ pub(crate) fn int_member<E: Encoder>(enc: &mut E, name: &'static str, tag: u8, v
 
 /// A member of a subject's length or position ([`SubjectPos`]: NCBI's `Int4`, written as the real
 /// value past 2^31 - 1; Owner 2026-11-30 Q-LS-OUT=A). Below 2^31 it is `int_member`'s text.
-pub(crate) fn subject_pos_member<E: Encoder>(enc: &mut E, name: &'static str, tag: u8, value: SubjectPos) {
+pub(crate) fn subject_pos_member<E: Encoder>(
+    enc: &mut E,
+    name: &'static str,
+    tag: u8,
+    value: SubjectPos,
+) {
     enc.member(name, tag);
     enc.big_int(value);
     enc.end_member();

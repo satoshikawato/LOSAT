@@ -157,7 +157,9 @@ fn strings() -> Vec<Vec<u8>> {
     // Deterministic pseudo-random strings over an alphabet weighted to the bytes with rules.
     let alphabet = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa      \"\"''\t\n\0\x01\x7f\xe9\xff";
     let mut state = 0x2545_f491_4f6c_dd1du64;
-    for length in [1usize, 2, 5, 17, 40, 77, 78, 79, 80, 81, 120, 157, 158, 159, 300] {
+    for length in [
+        1usize, 2, 5, 17, 40, 77, 78, 79, 80, 81, 120, 157, 158, 159, 300,
+    ] {
         for _ in 0..12 {
             let bytes = (0..length)
                 .map(|_| {
@@ -220,6 +222,9 @@ fn ends_of_line_carry_the_indentation_of_every_depth() {
         model.push(b'}');
     }
     model.push(b'\n');
-    assert_eq!(String::from_utf8(buf).unwrap(), String::from_utf8(model).unwrap());
+    assert_eq!(
+        String::from_utf8(buf).unwrap(),
+        String::from_utf8(model).unwrap()
+    );
     assert_eq!(eols, Some(3 * DEPTH as u64));
 }

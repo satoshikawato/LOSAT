@@ -39,6 +39,55 @@ use super::html_ids::{self, HtmlHeading};
 /// lines stops (`ParsedSubject::description_meets_lineless_line`).
 const MAX_DESCRIPTION_LENGTH: usize = 4096;
 
+/// A fact of a `ParsedSubject` made at its first read and kept without a lock
+/// (`ParsedSubject::heading_title_may_throw`): 0 not made yet, 1 false, 2 true. Threads that read
+/// it first each make the same value. A clone makes it again, and it takes no part in equality.
+#[derive(Default)]
+struct SubjectFact(std::sync::atomic::AtomicU8);
+
+impl SubjectFact {
+    /// The fact, made by `make` at the first read.
+    #[inline]
+    fn get_or_make(&self, make: impl FnOnce() -> bool) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        match self.0.load(Relaxed) {
+            0 => {
+                let fact = make();
+                self.0.store(1 + u8::from(fact), Relaxed);
+                fact
+            }
+            made => made == 2,
+        }
+    }
+
+    /// Keeps `fact`, made where its inputs were read for another purpose first.
+    #[inline]
+    fn set(&self, fact: bool) {
+        self.0
+            .store(1 + u8::from(fact), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for SubjectFact {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for SubjectFact {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SubjectFact {}
+
+impl std::fmt::Debug for SubjectFact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SubjectFact")
+    }
+}
+
 /// A reported database sequence with parsed Seq-ids: its definition lines, its Seq-align id
 /// and the definition line of its Bioseq.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,6 +153,9 @@ pub struct ParsedSubject {
     reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
+    /// `heading_title_may_throw` (a `-subject` record's `record_heading_may_throw`), made at the
+    /// first heading or walk of a query that asks.
+    title_may_throw: SubjectFact,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4979,6 +5031,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            title_may_throw: SubjectFact::default(),
         })
     }
 
@@ -5024,6 +5077,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            title_may_throw: SubjectFact::default(),
         })
     }
 
@@ -5138,6 +5192,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            title_may_throw: SubjectFact::default(),
         }
     }
 
@@ -5176,6 +5231,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            title_may_throw: SubjectFact::default(),
         }
     }
 
@@ -5799,6 +5855,7 @@ impl ParsedSubject {
         if self.title_from_taxonomy() || self.adjusted_title_shown(protein) {
             if let Some(taxid) = self.first_source_taxid() {
                 self.source = names(taxid);
+                self.title_may_throw = SubjectFact::default();
             }
         }
         self
@@ -6783,7 +6840,52 @@ impl ParsedSubject {
         if !title.iter().all(|byte| b".,;~ ".contains(byte)) {
             return false;
         }
-        if described
+        described.title_fields_past_ascii()
+    }
+
+    /// Whether the alignment heading's generated title of the subject Bioseq (`bioseq_title`
+    /// without `fLeavePrefixSuffix`, which can add the source's name to a protein title) can
+    /// throw: a byte past ASCII in its title or in another of its inputs
+    /// (`title_fields_past_ascii`), the only inputs for which `html_decode` can return
+    /// `UnknownEncoding` (`heading_skipped_id` makes the title only then). Made once for the
+    /// subject (`title_may_throw`), which the walk of a query's headings (`heading_is_plain`) and
+    /// the heading itself (`heading_skipped_id`) both read.
+    fn heading_title_may_throw(&self) -> bool {
+        self.title_may_throw.get_or_make(|| {
+            !self
+                .target()
+                .title
+                .as_deref()
+                .unwrap_or_default()
+                .is_ascii()
+                || self.title_fields_past_ascii()
+        })
+    }
+
+    /// Whether the alignment heading of this `-subject` record shown as a record
+    /// (`shown_as_record`; `generate_defline` of the record's title, `SubjectHeading::Record` of
+    /// `report::pairwise`) can throw, kept in `title_may_throw` (a record's generated title has no
+    /// other input): whether it throws where the heading's definition line was made before
+    /// (`set_record_heading_throws`, `blast_formatter`'s check of a protein record's title), else
+    /// `title_past_ascii()`, whether the record's title has a byte past ASCII (the only titles
+    /// whose heading can throw, `generate_defline_throws`), made at the first read. The walk of a
+    /// query's headings reads it (`group_heading_plain`), so it reads no record's title that the
+    /// check read before.
+    pub fn record_heading_may_throw(&self, title_past_ascii: impl FnOnce() -> bool) -> bool {
+        self.title_may_throw.get_or_make(title_past_ascii)
+    }
+
+    /// Keeps whether the alignment heading of this `-subject` record throws
+    /// (`record_heading_may_throw`), told by its definition line made before the report.
+    pub fn set_record_heading_throws(&self, throws: bool) {
+        self.title_may_throw.set(throws);
+    }
+
+    /// Whether a byte past ASCII is in an input other than the title of a title that NCBI
+    /// generates of the subject Bioseq (`description_may_throw`, `heading_title_may_throw`): the
+    /// source's name, or the PDB or patent id fields that a title made without one reads.
+    fn title_fields_past_ascii(&self) -> bool {
+        if self
             .source
             .name()
             .ok()
@@ -6792,7 +6894,7 @@ impl ParsedSubject {
         {
             return true;
         }
-        described.target().ids.iter().any(|id| match id {
+        self.target().ids.iter().any(|id| match id {
             ParsedSeqId::Pdb(pdb) => pdb.chain_id.as_deref().is_some_and(|s| !s.is_ascii()),
             ParsedSeqId::Patent(patent) => {
                 let number = match &patent.cit.id {
@@ -7039,7 +7141,7 @@ impl ParsedSubject {
                         ) {
                             Ok(label) => id_label = label,
                             Err(error) => {
-                                return HtmlHeading::skips(error, || self.skipped_id().to_vec())
+                                return HtmlHeading::skips(error, || html.parsed_skipped_id(self))
                                     .map(Err)
                             }
                         }
@@ -7087,6 +7189,24 @@ impl ParsedSubject {
     // probe `T/t5/sub`, `AB999999` for `gb|AB999999.1|`): no heading and no alignment are written,
     // the message instead, for each Seq-align of the subject (`previousId` is not set, so the
     // next one throws too).
+    /// Whether the alignment heading of the subject is made and shown (`heading_skipped_id` is
+    /// `None` with either `every_line`), told without making its title: the scope gets its Bioseq
+    /// (`scope_finds_none`), each definition line has a Seq-id (`has_lineless_line`), and either
+    /// no line shows the generated title (`heading_generates`: a `-subject` record's, or a line
+    /// without a title) or no input of that title has a byte past ASCII
+    /// (`heading_title_may_throw`), read only then.
+    pub fn heading_is_plain(&self) -> bool {
+        let generated = self.record
+            || self
+                .set
+                .deflines
+                .iter()
+                .any(|defline| defline.title.as_deref().is_none_or(<[u8]>::is_empty));
+        !(self.scope_finds_none
+            || self.has_lineless_line()
+            || (generated && self.heading_title_may_throw()))
+    }
+
     /// The Seq-id text (`CSeq_id::GetSeqIdString` of the Seq-align id) that outfmt 0 writes in
     /// place of the alignments of a subject whose heading (`heading`, with `every_line`) shows the
     /// generated title and NCBI cannot make it (`UnknownEncoding`), or that has a definition line
@@ -7102,7 +7222,10 @@ impl ParsedSubject {
             (every_line || self.heading_shows(defline))
                 && self.heading_generates(defline.title.as_deref().unwrap_or_default())
         });
-        if !generated || self.bioseq_title(protein, false).is_ok() {
+        if !generated
+            || !self.heading_title_may_throw()
+            || self.bioseq_title(protein, false).is_ok()
+        {
             return None;
         }
         Some(self.skipped_id().to_vec())
@@ -7558,13 +7681,14 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 // `joined_in_reports`)
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
-/// records (`of_record`), or copies of one database record (`joins_as_copy`).
+/// records (`of_record`), two Seq-ids that no Bioseq holds (`no_bioseq`: `blast_formatter`'s
+/// `lcl|nowhere` and `lcl|NOWHERE`, each alignment's line naming its own), or copies of one
+/// database record (`joins_as_copy`).
 /// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
 /// record (`pairwise::section_hsps`).
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    (earlier.record
-        && later.record
+    (((earlier.record && later.record) || (earlier.scope_finds_none && later.scope_finds_none))
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
         || joins_as_copy(earlier, later)
 }
@@ -11581,10 +11705,9 @@ impl HitLoads {
 
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
-        if self.shown.contains_key(&key) {
-            return None;
-        }
-        self.throws.get(&key)
+        // `throws` first: a run without a load that throws asks no map.
+        let exception = self.throws.get(&key)?;
+        (!self.shown.contains_key(&key)).then_some(exception)
     }
 
     /// Whether the throw at subject `key` ends the query's report or the run

@@ -449,7 +449,7 @@ fn heading_of(title: &[u8]) -> String {
         true,
         &[],
         None,
-        0,
+        (0, |_: &PairwiseHit| None),
         &[&hit],
         &[0],
         0..1,
@@ -2004,6 +2004,7 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 s_idx: 0,
                 rank: 1,
                 posts: &posts,
+                align_id: None,
             };
             let mut at = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
                 if let ReportPlace::Html(post) = place {
@@ -2019,7 +2020,7 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 false,
                 &[],
                 Some(&[0]),
-                0,
+                (0, |_: &PairwiseHit| None),
                 &hits,
                 &indices,
                 part.clone(),
@@ -2124,6 +2125,7 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                 s_idx: 0,
                 rank: 1,
                 posts: &posts,
+                align_id: None,
             };
             let mut at = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
                 if let ReportPlace::Html(post) = place {
@@ -2140,7 +2142,7 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                     false,
                     &[],
                     Some(&[0]),
-                    0,
+                    (0, |_: &PairwiseHit| None),
                     &hits,
                     &indices,
                     part.clone(),

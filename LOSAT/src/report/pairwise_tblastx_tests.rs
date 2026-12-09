@@ -1469,7 +1469,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         false,
         &parsed,
         None,
-        1,
+        (1, |_: &PairwiseHit| None),
         &hits[&1],
         &[1, 2],
         0..2,
@@ -1578,6 +1578,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         section: None,
         unconverted: None,
         table_values: Vec::new(),
+        run_ids: &[],
         rows_nucleotide: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];

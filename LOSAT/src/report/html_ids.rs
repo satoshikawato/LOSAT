@@ -89,6 +89,12 @@ impl HtmlReport {
         }
     }
 
+    /// Whether every id link of the report throws (`InitConfig::throws`): a registry whose read
+    /// throws, which fails each heading at its first id link (`HtmlHeading::skips`).
+    pub(crate) fn links_throw(&self) -> bool {
+        self.links.registry.throws()
+    }
+
     /// The report whose subjects shown as records (`ParsedSubject::shown_as_record`: a local id
     /// `Subject_N` of their own) have the Seq-ids `ids` by subject index, `None` for the others:
     /// blast_formatter's `-subject` Bioseqs, whose `N` is the search's and not their subject
@@ -194,13 +200,17 @@ impl HtmlReport {
 /// (`HtmlReport`), the subject's index `s_idx` and the heading's rank `rank` (NCBI's `m_cur_align`,
 /// from 1: `QueryGroup::heading_rank`), the `blast_rank` of its links; and the reads of the
 /// registries that the heading's links make (`posts`, `HtmlPost`), which its writer takes
-/// (`take_posts`) and writes before the heading's lines.
+/// (`take_posts`) and writes before the heading's lines; the Seq-align id of the subject's
+/// alignments where the report holds it (`align_id`: blast_formatter's run id,
+/// `PairwiseConfig::run_ids`, which can be another of the sequence's ids than its parsed
+/// subject's), which NCBI's line in place of each alignment names (`parsed_skipped_id`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HtmlHeading<'a> {
     pub(crate) report: &'a HtmlReport,
     pub(crate) s_idx: u32,
     pub(crate) rank: usize,
     pub(crate) posts: &'a std::cell::RefCell<Vec<HtmlPost>>,
+    pub(crate) align_id: Option<&'a ParsedSeqId>,
 }
 
 impl HtmlHeading<'_> {
@@ -269,6 +279,22 @@ impl HtmlHeading<'_> {
         self.line_id(std::slice::from_ref(&id), &id, 0, 0, true, |_| {}, out)?;
         out.push(b' ');
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+    /// `GetSeqIdString()` of the Seq-align id of a subject with parsed Seq-ids (`subject`), the id
+    /// of NCBI's line in place of each of its alignments where the registry throws (`skips`): the
+    /// heading's `align_id` where the report holds it, else the subject's own
+    /// (`ParsedSubject::skipped_id`).
+    pub(crate) fn parsed_skipped_id(&self, subject: &ParsedSubject) -> Vec<u8> {
+        match self.align_id {
+            Some(id) => {
+                let mut text = Vec::new();
+                label::content(id, false, &mut text);
+                text
+            }
+            None => subject.skipped_id().to_vec(),
+        }
     }
 
     /// `GetSeqIdString()` of the subject without parsed Seq-ids (`BL_ORD_ID:<oid>`,

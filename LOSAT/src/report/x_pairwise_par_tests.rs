@@ -1068,3 +1068,136 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
         }
     }
 }
+
+/// Whether each subject `s` (one HSP each, `skips`: every HSP skipped before the heading) of a
+/// group follows a shown alignment of a matching Seq-align id (`QueryGroup::continues`), where
+/// its Seq-align id is `ids[s]` (`None`: its load throws, `AlignId::Hidden`) and its heading
+/// starts `starts[s]`.
+fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> Vec<bool> {
+    let hits: Vec<PairwiseHit> = (0..ids.len())
+        .map(|s| {
+            let mut hit = hit(0, s as u32, 10 + s);
+            if skips[s] {
+                hit.edge = crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord;
+            }
+            hit
+        })
+        .collect();
+    let query_hits: Vec<(HspIndex, &PairwiseHit)> = hits.iter().enumerate().collect();
+    let parsed: Vec<Option<crate::seqid::ParsedSeqId>> = ids
+        .iter()
+        .map(|id| {
+            id.map(|text| {
+                crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+                    .clone()
+                    .unwrap()
+            })
+        })
+        .collect();
+    let of = |s: u32| {
+        let id = parsed[s as usize].as_ref().map(AlignId::Parsed)?;
+        let starts = starts[s as usize];
+        Some((move || id, move || starts))
+    };
+    // `plain` tells a heading that starts once without `of`, or tells none: the same subjects
+    // follow.
+    let plain = |s: u32| ids[s as usize].is_some() && starts[s as usize] == HeadingStarts::Once;
+    let [told, untold] = [true, false].map(|tell| {
+        let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
+        (0..ids.len() as u32)
+            .map(|s| group.continues(s, |s| tell && plain(s), of))
+            .collect::<Vec<bool>>()
+    });
+    assert_eq!(told, untold);
+    told
+}
+
+// Review 1 of item 6h-D, H-1 (showalign.cpp:1971-1972): NCBI compares each Seq-align's own id
+// with the last shown one's (`CSeq_id::Match`): `blast_formatter`'s two runs of one sequence
+// under `gb|AB000011.1|` and `gi|900011`, around a Seq-align that no Bioseq holds or next to
+// each other after `-sorthits`, are two headings; under one id the second follows the first.
+#[test]
+fn a_subject_follows_a_shown_alignment_of_a_matching_own_id() {
+    use HeadingStarts::Once;
+    let skips = [false; 3];
+    assert_eq!(
+        continued(
+            &[Some("gb|AB000011.1|"), None, Some("gi|900011")],
+            &[Once; 3],
+            &skips
+        ),
+        [false, false, false]
+    );
+    assert_eq!(
+        continued(
+            &[Some("gb|AB000011.1|"), Some("gi|900011")],
+            &[Once; 2],
+            &skips
+        ),
+        [false, false]
+    );
+    assert_eq!(
+        continued(
+            &[Some("gb|AB000011.1|"), None, Some("gb|AB000011")],
+            &[Once; 3],
+            &skips
+        ),
+        [false, false, true]
+    ); // Two subjects next to each other in the report's order never have matching Seq-aligns
+       // (they are one subject's hit): the second does not follow the first, where no HSP of the
+       // first is skipped (`QueryGroup::after_previous`).
+    assert_eq!(
+        continued(
+            &[Some("gb|AB000011.1|"), Some("gb|AB000011")],
+            &[Once; 2],
+            &skips
+        ),
+        [false, false]
+    );
+    assert_eq!(
+        continued(
+            &[Some("gb|AB000011.1|"), Some("gb|AB000011")],
+            &[Once; 2],
+            &[true, false]
+        ),
+        [false, false]
+    );
+}
+
+// Review 1 of item 6h-D, H-2 (showalign.cpp:1975-1982): the `catch` of an alignment whose
+// heading cannot be made (`HeadingStarts::EachAlignment`), or that is skipped before the
+// heading, `continue`s before `previousId` is set: such a subject leaves the id of the last
+// shown alignment as it was. A subject that follows one is shown without its heading.
+#[test]
+fn a_subject_not_shown_leaves_the_last_shown_id() {
+    use HeadingStarts::{EachAlignment, Once};
+    let (no_skip, a, b) = ([false; 3], Some("lcl|a"), Some("lcl|b"));
+    // Every alignment of the first `a` throws: the second `a` does not follow it.
+    assert_eq!(
+        continued(
+            &[a, None, a],
+            &[EachAlignment, Once, EachAlignment],
+            &no_skip
+        ),
+        [false, false, false]
+    );
+    // `b` throws: the second `a` follows the first.
+    assert_eq!(
+        continued(&[a, b, a], &[Once, EachAlignment, Once], &no_skip),
+        [false, false, true]
+    );
+    // A heading that throws is not tried after a shown alignment of its id.
+    assert_eq!(
+        continued(&[a, None, a], &[Once, Once, EachAlignment], &no_skip),
+        [false, false, true]
+    );
+    // Each HSP of the first `a` is skipped before the heading (`skips_pairwise_hsp`).
+    assert_eq!(
+        continued(&[a, None, a], &[Once; 3], &[true, false, false]),
+        [false, false, false]
+    );
+    assert_eq!(
+        continued(&[a, b, a], &[Once; 3], &[false, true, false]),
+        [false, false, true]
+    );
+}

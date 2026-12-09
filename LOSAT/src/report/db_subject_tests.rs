@@ -3175,6 +3175,67 @@ fn a_heading_that_does_not_decode_names_the_seq_align_id() {
 }
 
 #[test]
+fn the_walk_and_the_heading_read_one_title_fact_of_the_subject() {
+    let subject = |name: &[u8]| {
+        let name = std::sync::Arc::from(name);
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                ids: vec![gb("AB000010", 1)],
+                title: None,
+                taxid: Some(100009),
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap()
+        .with_source(false, move |_| SourceTaxname::Named(name))
+    };
+    // Made by the walk first, then read by the heading; and the other way round.
+    let bad = subject(b"Bad \x81 name");
+    assert!(!bad.heading_is_plain());
+    assert_eq!(
+        bad.heading_skipped_id(false, false).as_deref(),
+        Some(&b"AB000010"[..])
+    );
+    let bad = subject(b"Bad \x81 name");
+    assert!(bad.heading_skipped_id(false, false).is_some());
+    assert!(!bad.heading_is_plain());
+    // The fact takes no part in equality, and a clone makes it again.
+    let good = subject(b"Homo sapiens");
+    assert!(good.heading_is_plain());
+    assert_eq!(good, subject(b"Homo sapiens"));
+    assert!(good.clone().heading_is_plain());
+    // A source set after the fact was made (`with_source`) makes it again.
+    let renamed = good.with_source(false, |_| {
+        SourceTaxname::Named(std::sync::Arc::from(&b"Bad \x81 name"[..]))
+    });
+    assert!(!renamed.heading_is_plain());
+    assert!(renamed.heading_skipped_id(false, false).is_some());
+}
+
+#[test]
+fn a_records_heading_fact_is_made_once_or_kept_from_its_check() {
+    let record = || {
+        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()))],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        ParsedSubject::of_record(&ids, b"rec \x81 x")
+    };
+    // Made at the first read from the title, then kept.
+    let made = record();
+    assert!(made.record_heading_may_throw(|| true));
+    assert!(made.record_heading_may_throw(|| unreachable!("made once")));
+    // Kept from the check of its title (`set_record_heading_throws`): the title is not read.
+    let checked = record();
+    checked.set_record_heading_throws(false);
+    assert!(!checked.record_heading_may_throw(|| unreachable!("kept from the check")));
+    // A clone makes it again, and it takes no part in equality.
+    assert!(checked.clone().record_heading_may_throw(|| true));
+    assert_eq!(checked, record());
+}
+
+#[test]
 fn pdb_ids_without_a_chain_match_any_chain_of_the_molecule() {
     let pdb = |chain_id: Option<&str>| {
         let id = ParsedSeqId::Pdb(PdbSeqId {

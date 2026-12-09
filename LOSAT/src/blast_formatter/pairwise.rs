@@ -146,20 +146,26 @@ fn refused(what: &str) -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
 /// Refuses a subject Bioseq shown as a record whose protein title of punctuation NCBI's
-/// `x_CleanAndCompress` reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0).
-pub(crate) fn check_bioseq_record_title(title: &[u8], protein: bool) -> Result<()> {
-    let reads_past_end = protein
-        && [false, true].into_iter().any(|leave_prefix| {
-            crate::report::defline::generate_defline(title, true, leave_prefix)
-                .is_ok_and(|defline| defline.reads_past_end)
-        });
+/// `x_CleanAndCompress` reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0). Else,
+/// of a protein record, whether its alignment heading's definition line (`generate_defline`
+/// without `fLeavePrefixSuffix`, made first here) throws, which the record keeps
+/// (`ParsedSubject::set_record_heading_throws`); `None` of a nucleotide record (no line made).
+pub(crate) fn check_bioseq_record_title(title: &[u8], protein: bool) -> Result<Option<bool>> {
+    if !protein {
+        return Ok(None);
+    }
+    let heading = crate::report::defline::generate_defline(title, true, false);
+    let throws = heading.is_err();
+    let reads_past_end = heading.is_ok_and(|defline| defline.reads_past_end)
+        || crate::report::defline::generate_defline(title, true, true)
+            .is_ok_and(|defline| defline.reads_past_end);
     if reads_past_end {
         return Err(refused(concat!(
             "a subject Bioseq with a title ",
             crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0"),
         )));
     }
-    Ok(())
+    Ok(Some(throws))
 }
 
 /// The end of a read of a sequence's letters (`LetterEnd`): NCBI's exception is refused, as the
@@ -385,6 +391,18 @@ impl PlannedQuery<'_> {
         }
     }
 
+    /// The parsed subject of each run, and of each Bioseq joined in a run's hit, as the writers
+    /// read them (`run_parsed` of its source in `shown` and its first Seq-align's id).
+    fn runs_parsed<'s>(
+        &'s self,
+        shown: &'s [SourceShown],
+    ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
+        self.runs
+            .iter()
+            .zip(&self.run_ids)
+            .map(|(&at, id)| run_parsed(&shown[at as usize], id))
+    }
+
     /// Whether the report never converts the Seq-align `i` of the query (`placeholders`, else
     /// `end` without a sort), and the values that its placeholder carries.
     fn never_converted(&self, i: usize) -> Option<Option<&SortValues>> {
@@ -434,17 +452,20 @@ struct JoinedBioseqs<'a> {
 impl<'a> JoinedBioseqs<'a> {
     /// Notes the Seq-align `align` (subject id `id`) as one of the `-subject` Bioseq `source`
     /// shown in the hit of the run `run`, and gives that Bioseq's id in its first Seq-align.
+    /// `own_id`: the source holds no Bioseq and the Seq-align is its own subject by its id text
+    /// (`run_parsed`), so it joins only the source's Seq-aligns of that id.
     fn note(
         &mut self,
         run: usize,
         source: u32,
         id: &'a ParsedSeqId,
+        own_id: bool,
         align: usize,
     ) -> &'a ParsedSeqId {
         let at = match self
             .joined
             .iter()
-            .rposition(|&(r, s, _)| r == run && s == source)
+            .rposition(|&(r, s, first)| r == run && s == source && (!own_id || first == id))
         {
             Some(at) => at,
             None => {
@@ -454,6 +475,34 @@ impl<'a> JoinedBioseqs<'a> {
         };
         self.aligns.push((align, at));
         self.joined[at].2
+    }
+
+    /// The subject id of the Seq-align `align` (subject id `id`, source `source`) of the run
+    /// `run` (`runs` and `run_ids` of the query): the run's first Seq-align's id, or the id of the
+    /// Bioseq that the Seq-align joins in the run's hit (`note`).
+    /// A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their ids
+    /// match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as the
+    /// search's `-subject` records shown in one hit (`db_subject::joins_in_hit`; NCBI BLAST+
+    /// 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`, review 1 S1 of line
+    /// DBID s7wk). A database's subjects stay their run's (`database`).
+    /// A Seq-align of a subject that no Bioseq holds (`no_bioseq`) under another text of its
+    /// run's id (`lcl|NOWHERE` after `lcl|nowhere`, databases too): NCBI's line in place of its
+    /// alignment names its own id (showalign.cpp:1976-1981), so it is its own subject
+    /// (`run_parsed`), shown in the run's hit (`db_subject::joins_in_hit`).
+    fn subject_id(
+        &mut self,
+        (run, runs, run_ids): (usize, &[u32], &[&'a ParsedSeqId]),
+        (same_hit, database): (bool, bool),
+        (id, source): (&'a ParsedSeqId, u32),
+        no_bioseq: impl FnOnce() -> bool,
+        align: usize,
+    ) -> &'a ParsedSeqId {
+        let own_id = same_hit && runs[run] == source && no_bioseq() && id != run_ids[run];
+        if own_id || (same_hit && !database && runs[run] != source) {
+            self.note(run, source, id, own_id, align)
+        } else {
+            run_ids[run]
+        }
     }
 
     /// Appends the Bioseqs' sources and ids to the query's `runs` and `run_ids` (past its hits)
@@ -1052,16 +1101,14 @@ pub(super) fn print_object(
                 runs_before += 1;
                 runs.len() - 1
             };
-            // A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their
-            // ids match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as
-            // the search's `-subject` records shown in one hit (`db_subject::joins_in_hit`;
-            // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
-            // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
-            let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
-                joined.note(s_idx, source_at, id, align_s_idx.len())
-            } else {
-                run_ids[s_idx]
-            };
+            // The run's subject id or a joined Bioseq's (`JoinedBioseqs::subject_id`).
+            let subject_id = joined.subject_id(
+                (s_idx, &runs, &run_ids),
+                (same_hit, inputs.database.is_some()),
+                (id, source_at),
+                || matches!(subjects.sources[source], SubjectSource::NoBioseq(_)),
+                align_s_idx.len(),
+            );
             let first_q = *first_query_id.get_or_insert(query_id);
             mask_check.visit(first_q, (query_id, id), subject_id);
             previous = Some((id, source));
@@ -1382,6 +1429,8 @@ pub(super) fn print_object(
         section: None,
         unconverted: None,
         table_values: Vec::new(),
+        // Each query's (`PlannedQuery::run_ids`), set before its write.
+        run_ids: &[],
     };
     let query_titles: Vec<Arc<[u8]>> = block_queries
         .iter()
@@ -1529,7 +1578,7 @@ pub(super) fn print_object(
 
     for (q, pq) in planned[..write_end].iter().enumerate() {
         let subject_oids = run_values(
-            &pq.runs,
+            pq,
             &shown,
             db,
             (
@@ -1538,6 +1587,7 @@ pub(super) fn print_object(
                 &mut q_subject_sources,
             ),
         );
+        config.run_ids = &pq.run_ids;
         let (keep_s_idx_end, align_s_idx_end) = if sort.sorts() || psi_task {
             (usize::MAX, usize::MAX)
         } else {
@@ -2031,11 +2081,27 @@ fn plan_std_align(
     Ok(())
 }
 
-/// The values of the runs `runs` of a query's report as its writers read them: the titles, parsed
-/// subjects and sources of the runs' subjects as shown (`shown`), into the three buffers; the OIDs
-/// of a database's subjects.
+/// The parsed subject of a run (or of a Bioseq joined in a run's hit, `JoinedBioseqs`) of the
+/// source `shown` whose first Seq-align's subject id is `id`: the source's, but for a source that
+/// no Bioseq holds (`scope_finds_none`) whose parsed id is another text of `id` (`lcl|nowhere` of
+/// `lcl|NOWHERE`, one `FoundKey`), the subject of `id` alone: NCBI's description line and its
+/// line in place of an alignment name each Seq-align's own id (showalign.cpp:1976-1981).
+#[inline]
+fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject>> {
+    match &shown.parsed {
+        Some(parsed) if parsed.scope_finds_none() && parsed.alignment_id() != id => Some(Arc::new(
+            ParsedSubject::no_bioseq(id.clone()).showing_gis(parsed.shows_gis()),
+        )),
+        parsed => parsed.clone(),
+    }
+}
+
+/// The values of the runs of the query `pq`'s report as its writers read them: the titles, parsed
+/// subjects (`PlannedQuery::runs_parsed`) and sources of the runs' subjects as shown (`shown`),
+/// into the three buffers; the OIDs of a database's subjects. The writers read the runs' Seq-align
+/// ids themselves (`PairwiseConfig::run_ids`).
 fn run_values(
-    runs: &[u32],
+    pq: &PlannedQuery<'_>,
     shown: &[SourceShown],
     db: Option<&crate::seqdb::SeqDb>,
     (titles, parsed, sources): (
@@ -2044,11 +2110,11 @@ fn run_values(
         &mut Vec<SourceTaxname>,
     ),
 ) -> Option<Arc<[u32]>> {
-    let of = |at: &u32| &shown[*at as usize];
+    let (runs, of) = (&pq.runs, |at: &u32| &shown[*at as usize]);
     titles.clear();
     titles.extend(runs.iter().map(|at| Arc::clone(&of(at).title)));
     parsed.clear();
-    parsed.extend(runs.iter().map(|at| of(at).parsed.clone()));
+    parsed.extend(pq.runs_parsed(shown));
     sources.clear();
     sources.extend(runs.iter().map(|at| of(at).source.clone()));
     db.map(|db| {
@@ -2452,11 +2518,7 @@ fn write_query_range(
 /// hits: the plan's counts, sorts and reads take a run as a hit.
 fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> Result<()> {
     for pq in planned {
-        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-            .runs
-            .iter()
-            .map(|&at| shown[at as usize].parsed.clone())
-            .collect();
+        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.runs_parsed(shown).collect();
         let hits = crate::report::x_pairwise_par::shown_subjects(
             (0..pq.align_s_idx.len()).map(|i| pq.subject_of(i)),
             |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
@@ -3050,7 +3112,7 @@ fn validate_object_hits<'r>(
                     .map(|&at| Arc::clone(&shown[at as usize].title)),
             );
             q_run_parsed.clear();
-            q_run_parsed.extend(pq.runs.iter().map(|&at| shown[at as usize].parsed.clone()));
+            q_run_parsed.extend(pq.runs_parsed(shown));
             build_query_hits(
                 pq,
                 queries,
@@ -3112,7 +3174,8 @@ fn validate_object_hits<'r>(
 /// What the pairwise report of one query reads: its hits, each the subjects (by index in
 /// `pq.runs`) that it shows, those with a description line and the number with an alignment,
 /// `QueryGroup::read_order` of the writer's groups and sort (`reading`) of the query's HSPs, each
-/// with its subject (`PlannedQuery::subject_of`, its `build_query_hits` row's). `scores` gives the
+/// with its subject (`PlannedQuery::subject_of`, its `build_query_hits` row's), the hits joined by
+/// the parsed subjects as the writers read them (`PlannedQuery::runs_parsed`). `scores` gives the
 /// values of the HSP `i` (`HspScores::of` its row, or its `HspCore::sort_scores`), which the order
 /// reads only where the sort sorts (`reading.sort.sorts()`), so that a caller without one builds no
 /// row for it.
@@ -3122,11 +3185,7 @@ fn pairwise_reads(
     scores: impl Fn(usize) -> crate::report::hit_sort::HspScores,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> crate::report::db_subject::PairwiseReads {
-    let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-        .runs
-        .iter()
-        .map(|&at| shown[at as usize].parsed.clone())
-        .collect();
+    let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.runs_parsed(shown).collect();
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),
@@ -4625,7 +4684,9 @@ fn source_shown(
                     PROGRAM,
                 )?,
                 true => {
-                    check_bioseq_record_title(title, protein)?;
+                    if let Some(throws) = check_bioseq_record_title(title, protein)? {
+                        subject.set_record_heading_throws(throws);
+                    }
                 }
             }
             Ok(SourceShown {

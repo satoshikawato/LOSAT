@@ -8266,8 +8266,9 @@ pub fn records_find_each_other<'r>(
     records: impl Iterator<Item = Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>>
         + Clone,
 ) -> bool {
-    // Each weak key with the first record that looks it up, and whether another record does too.
-    let mut finding = std::collections::HashMap::<u64, (usize, bool)>::new();
+    // Each weak key with the first record that looks it up, and whether another record does too
+    // (the keys are hashes already).
+    let mut finding = rustc_hash::FxHashMap::<u64, (usize, bool)>::default();
     let mut keys = Vec::new();
     for (index, ids) in records.clone().enumerate() {
         let Some(ids) = ids else {

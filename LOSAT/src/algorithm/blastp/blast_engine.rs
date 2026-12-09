@@ -7917,6 +7917,7 @@ fn search(
         subject_source,
         outputs,
         batch_size,
+        record_hits.refusable,
     );
     if x_plan.is_none() {
         super::x_query_blocks::x_reach_block_search(false);
@@ -8489,6 +8490,7 @@ fn x_query_block_plan(
     subject_source: BlastpSubjectSource<'_>,
     outputs: &ReportOutputs<'_>,
     batch_size: u32,
+    reads_refusable: bool,
 ) -> Option<(
     Vec<super::x_query_blocks::XBlockReport>,
     Vec<std::ops::Range<usize>>,
@@ -8630,10 +8632,10 @@ fn x_query_block_plan(
             // Two `-subject` records that NCBI's scope takes for one (line DBID item S7): the
             // refusal of the reports that read the records one by one holds the records of the
             // run's earlier batches (`db_subject::refuse_weak_batches`), which a block's call
-            // would not see.
-            if crate::report::db_subject::records_find_each_other(
-                subjects.iter().map(FastaRecord::believed),
-            ) {
+            // would not see. The run's answer, made once (`RunRecords::refusable`, the caller's
+            // `reads_refusable`): `db_subject::records_find_each_other` of these records, as the
+            // archive lists a record as another or refuses only where one finds another.
+            if reads_refusable {
                 return None;
             }
         }
@@ -10415,7 +10417,8 @@ struct RunRecords {
     /// keep them (`hits`), and deltablast's batch makes no ids of the run's records
     /// (`DeltaResult::run_believed`), whose refusals would find nothing (line DBID s7dl, the
     /// Owner's P4 kind K2 of 2026-12-06: no cost per call or record where nothing can be found).
-    /// Made once for the run, with `listing`.
+    /// Made once for the run, with `listing`; blastp's block plan asks it too
+    /// (`x_query_block_plan`: where a record finds another, no blocks).
     refusable: bool,
 }
 

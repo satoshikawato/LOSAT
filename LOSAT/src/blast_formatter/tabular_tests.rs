@@ -908,7 +908,8 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         .unwrap()
     };
     let finds = |subjects: &[Bioseq<'_>], text: &str| {
-        subject_finds(&scope_index(subjects), subjects, &id(text))
+        let id = id(text);
+        subject_finds(&scope_index(subjects), subjects, &OwnKeys::of(&id), &id)
     };
     // v1, v3, v2 and the copy of v3: v3.
     assert_eq!(finds(&bioseqs[..4], "gb|LOCUSV|"), Ok(Some(Finds::One(1))));
@@ -973,7 +974,8 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     };
     let finds = |at: &[usize], text: &str| {
         let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
-        subject_finds(&scope_index(&subjects), &subjects, &id(text))
+        let id = id(text);
+        subject_finds(&scope_index(&subjects), &subjects, &OwnKeys::of(&id), &id)
     };
     let unsure = Err(subject_unsure());
     assert_eq!(finds(&[0], "pir|AB12|"), unsure);

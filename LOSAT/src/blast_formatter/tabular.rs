@@ -953,18 +953,23 @@ fn acknowledged_text<'i>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
-/// The Bioseq of `index` that NCBI's scope finds for the first id of `bioseq` where `bioseq` is
-/// equal to it (`equal` of its position): a Bioseq added to the scope after an equal one of its
-/// ids. The scope takes one of the two for those ids (the one it resolved first, else the first
-/// added), whose names and letters are the same, so the later adds no ids to `index`. For the
-/// `-subject` Bioseqs (`scope_index`); the query Bioseqs' adds make the same test with the keys
-/// that they made (`ScopeBioseqs::add_query_bioseq`).
+/// The Bioseq of `index` that NCBI's scope finds for the first id of a Bioseq, whose own keys are
+/// `first_own` ([`OwnKeys::of`]), where that Bioseq is equal to it (`equal` of its position): a
+/// Bioseq added to the scope after an equal one of its ids. The scope takes one of the two for
+/// those ids (the one it resolved first, else the first added), whose names and letters are the
+/// same, so the later adds no ids to `index`. The one test of the `-subject` Bioseqs' adds
+/// (`scope_index`) and the query Bioseqs' (`ScopeBioseqs::add_query_bioseq`), each with the keys
+/// that its add makes. It asks the own keys alone (`ScopeIndex::finds_itself`), which is
+/// `ScopeIndex::finds` wherever an equal Bioseq is found: an index holds a Bioseq only by the ids
+/// of its add, so an equal one holds the id itself under each of its own keys, and an id with no
+/// own key has no weak key (a text Seq-id with neither accession nor name, or none of a text
+/// tree: `relation::weak_keys`); where the own keys find nothing, the weak keys are not made.
 fn repeated_bioseq(
     index: &ScopeIndex,
-    bioseq: Bioseq<'_>,
+    first_own: &OwnKeys,
     equal: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    match index.finds(bioseq.ids().next()?) {
+    match index.finds_itself(first_own) {
         Some(Finds::One(earlier)) if equal(earlier) => Some(earlier),
         _ => None,
     }
@@ -972,8 +977,9 @@ fn repeated_bioseq(
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
-/// The `-subject` Bioseq or Bioseqs of `subjects` that NCBI's scope finds for `id`
-/// (`ScopeIndex::finds` of `index`, their `scope_index`): a Bioseq that holds `id` itself; else
+/// The `-subject` Bioseq or Bioseqs of `subjects` that NCBI's scope finds for `id`, whose own keys
+/// are `own` ([`OwnKeys::of`], made once by the caller for its lookups of `id`; `ScopeIndex::finds`
+/// of `index`, their `scope_index`, each key looked up once): a Bioseq that holds `id` itself; else
 /// those that `id` matches weakly by an id that the exact rule of the pair takes
 /// (`relation::loaded_find`, with the handles of every `-subject` Bioseq's ids, which the scope
 /// holds from the start), and of several the one that the scope takes among the handles found
@@ -992,10 +998,14 @@ fn repeated_bioseq(
 fn subject_finds(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
+    own: &OwnKeys,
     id: &ParsedSeqId,
 ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
-    let found = index.finds(id);
-    if found.is_none() || index.first_holding(id).is_some() {
+    if let Some(found) = index.finds_itself(own) {
+        return Ok(Some(found));
+    }
+    let found = index.found_weakly(id);
+    if found.is_none() {
         return Ok(found);
     }
     let registered = || subjects.iter().flat_map(|bioseq| bioseq.ids());
@@ -1049,12 +1059,19 @@ fn subject_unsure() -> Cow<'static, str> {
 /// of an earlier record that NCBI's archive lists in the place of a record whose id finds it
 /// (`report::db_subject::archive_listed`, line DBID item s7wk-a11); any other two Bioseqs of one
 /// id stay several.
+/// Each id's own keys are made once, for the test and the add.
 pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
     let mut index = ScopeIndex::default();
     for (at, &bioseq) in subjects.iter().enumerate() {
+        let mut ids = bioseq.ids();
+        let Some(first) = ids.next() else {
+            continue;
+        };
+        let first_own = OwnKeys::of(first);
         let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
-        if repeated_bioseq(&index, bioseq, equal).is_none() {
-            for id in bioseq.ids() {
+        if repeated_bioseq(&index, &first_own, equal).is_none() {
+            index.add_keys(at, first_own.keys(), first);
+            for id in ids {
                 index.add(at, id);
             }
         }
@@ -1143,11 +1160,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         if let Some(first) = ids.next() {
             let first_own = OwnKeys::of(first);
             keep(first, first_own);
-            let repeated = matches!(query_ids.finds_own(&first_own, first),
-                Some(Finds::One(earlier)) if queries[earlier]
+            let equal = |earlier: usize| {
+                queries[earlier]
                     .bioseq()
-                    .is_some_and(|added| added.value().value == bioseq.value().value));
-            if !repeated {
+                    .is_some_and(|added| added.value().value == bioseq.value().value)
+            };
+            if repeated_bioseq(query_ids, &first_own, equal).is_none() {
                 query_ids.add_keys(at, first_own.keys(), first);
                 for id in ids {
                     let own = OwnKeys::of(id);
@@ -1424,22 +1442,26 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
     }
 
-    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` (`subject_finds`, with
-    /// its refusal's words).
+    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id`, whose own keys the
+    /// caller made for its lookups of `id` in both data sources (`own`, [`OwnKeys::of`] of `id`:
+    /// `queries_holding_keys` first), with its refusal's words (`subject_finds`).
     fn subjects_holding(
         &self,
+        own: &OwnKeys,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
-        subject_finds(&self.subject_ids, self.subjects, id)
+        subject_finds(&self.subject_ids, self.subjects, own, id)
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it; refused in the
-    /// formats `formats` where the other handles of the run decide (`subject_finds`).
+    /// formats `formats` where the other handles of the run decide (`subject_finds`). The id's own
+    /// keys are made once, for both data sources.
     pub(super) fn holds_none(&self, id: &ParsedSeqId, formats: FormatsName) -> Result<bool> {
-        Ok(self.queries_holding(id).is_none()
+        let own = OwnKeys::of(id);
+        Ok(self.queries_holding_keys(&own, id).is_none()
             && self
-                .subjects_holding(id)
+                .subjects_holding(&own, id)
                 .map_err(|what| refused_in(formats, &what))?
                 .is_none())
     }
@@ -2591,7 +2613,9 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<SubjectSource> {
-        Ok(match scope.queries_holding(id) {
+        // The id's own keys, made once for both data sources.
+        let own = OwnKeys::of(id);
+        Ok(match scope.queries_holding_keys(&own, id) {
             Some(Finds::One(query)) => SubjectSource::Query(query),
             Some(Finds::Several) => {
                 return Err(refused_in(
@@ -2609,7 +2633,7 @@ impl<'db> Subjects<'db> {
                         )
                     };
                     match scope
-                        .subjects_holding(id)
+                        .subjects_holding(&own, id)
                         .map_err(|what| refused_in(inputs.formats(), &what))?
                     {
                         Some(Finds::One(at)) => SubjectSource::Bioseq(at),
@@ -3940,7 +3964,9 @@ pub(super) fn located_queries<'r>(
         let mut out = Vec::new();
         for id in ids {
             let id = id?;
-            match subject_finds(&index, subjects, id).map_err(|what| refused_in(format, &what))? {
+            match subject_finds(&index, subjects, &OwnKeys::of(id), id)
+                .map_err(|what| refused_in(format, &what))?
+            {
                 Some(Finds::One(at)) => {
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
@@ -4145,9 +4171,13 @@ fn subject_header_texts(
         let Some(id) = subject.best_id() else {
             return Err(refused("a subject Bioseq without an id that names it"));
         };
-        let shown = match scope.queries_holding(id) {
+        let own = OwnKeys::of(id);
+        let shown = match scope.queries_holding_keys(&own, id) {
             Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
-            None => match scope.subjects_holding(id).map_err(|what| refused(&what))? {
+            None => match scope
+                .subjects_holding(&own, id)
+                .map_err(|what| refused(&what))?
+            {
                 Some(Finds::One(at)) => scope.subjects[at],
                 _ => return Err(refused("a subject id that names several -subject Bioseqs")),
             },

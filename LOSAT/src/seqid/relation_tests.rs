@@ -451,8 +451,79 @@ fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
                 old_first_added(&index, each),
                 "{each:?}"
             );
+            // Fix 18 of PR #1936 (line DBID): `finds` in its two parts, the own keys' find
+            // (`finds_itself`, `Some` exactly where `first_holding` is) and the weak keys'
+            // (`found_weakly`, which `finds` gives where the own keys find nothing).
+            let own = OwnKeys::of(each);
+            let mut own_keys = Vec::new();
+            scope_keys(each, &mut own_keys);
+            let mut weak = Vec::new();
+            weak_keys(each, &mut weak);
+            assert_eq!(index.finds_itself(&own), index.found(&own_keys), "{each:?}");
+            assert_eq!(
+                index.finds_itself(&own).is_some(),
+                index.first_holding(each).is_some(),
+                "{each:?}"
+            );
+            assert_eq!(index.found_weakly(each), index.found(&weak), "{each:?}");
+            assert_eq!(
+                index
+                    .finds_itself(&own)
+                    .or_else(|| index.found_weakly(each)),
+                index.finds(each),
+                "{each:?}"
+            );
         }
     }
+}
+
+// Fix 18 of PR #1936 (line DBID): `blast_formatter::tabular::repeated_bioseq` asks an earlier
+// Bioseq equal to an added one by the own keys of its first id alone (`ScopeIndex::finds_itself`),
+// which is `finds` there: an id with no own key (`OwnKeys::of`: a text Seq-id with neither
+// accession nor name) has no weak key either, so `finds` gives nothing for it.
+#[test]
+fn an_id_without_own_keys_has_no_weak_keys() {
+    let bare = |make: fn(crate::seqid::model::TextseqId) -> ParsedSeqId| {
+        make(crate::seqid::model::TextseqId {
+            name: None,
+            accession: None,
+            release: None,
+            version: Some(1),
+        })
+    };
+    let mut ids = vec![
+        bare(ParsedSeqId::Genbank),
+        bare(ParsedSeqId::Swissprot),
+        bare(ParsedSeqId::Pir),
+        bare(ParsedSeqId::Prf),
+    ];
+    ids.extend(
+        [
+            "gb|AB000011.1|NAMEQ",
+            "gb|AB000011|",
+            "gb||NAMEQ",
+            "pir|AB12|",
+            "prf||NAMEP",
+            "sp|P12345.1|NAME_HUMAN",
+            "lcl|Query_1",
+            "gi|5",
+            "pdb|1ABC|A",
+        ]
+        .map(id),
+    );
+    let mut bare_ids = 0;
+    for each in &ids {
+        if OwnKeys::of(each).keys().is_empty() {
+            bare_ids += 1;
+            let mut weak = Vec::new();
+            weak_keys(each, &mut weak);
+            assert!(weak.is_empty(), "{each:?}");
+            let mut index = ScopeIndex::default();
+            index.add(0, each);
+            assert_eq!(index.finds(each), None, "{each:?}");
+        }
+    }
+    assert_eq!(bare_ids, 4);
 }
 
 // Fix round 6 of item L2Q of line RG-F3 (review R-L2Q-5 N-1): a handle key is a hash

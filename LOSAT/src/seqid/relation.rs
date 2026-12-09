@@ -821,12 +821,20 @@ impl ScopeIndex {
 
     /// `finds` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of `id`).
     pub(crate) fn finds_own(&self, own: &OwnKeys, id: &ParsedSeqId) -> Option<Finds> {
-        self.own_held(own).found().or_else(|| self.found_weakly(id))
+        self.finds_itself(own).or_else(|| self.found_weakly(id))
+    }
+
+    /// What the own keys `own` of an id find ([`OwnKeys::of`]): the Bioseq or Bioseqs that hold
+    /// the id itself, which `finds` takes before any weak match (`None`: `finds` is
+    /// [`ScopeIndex::found_weakly`]), each key looked up once. `first_holding` is `Some` exactly
+    /// where this is.
+    pub(crate) fn finds_itself(&self, own: &OwnKeys) -> Option<Finds> {
+        self.own_held(own).found()
     }
 
     /// What the ids that `id` matches weakly find (`weak_keys`): `finds` where no own key of `id`
-    /// finds a Bioseq. The weak keys are made only there.
-    fn found_weakly(&self, id: &ParsedSeqId) -> Option<Finds> {
+    /// finds a Bioseq ([`ScopeIndex::finds_itself`] is `None`). The weak keys are made only here.
+    pub(crate) fn found_weakly(&self, id: &ParsedSeqId) -> Option<Finds> {
         let mut weak = Vec::new();
         weak_keys(id, &mut weak);
         self.found(&weak)

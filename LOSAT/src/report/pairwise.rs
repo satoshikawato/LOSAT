@@ -465,8 +465,8 @@ pub struct PairwiseHit {
     pub comp_adjust_method: Option<u8>,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598
     /// The size of the HSP's linked set, where the program links HSPs (a search's), or the
-    /// "sum_n" score of its Seq-align (`blast_formatter`'s): the `n` of `Expect(n)` is its
-    /// Seq-align's score (`SumN::score`, `write_score_line`).
+    /// "sum_n" score of its Seq-align (`blast_formatter`'s): the number in parentheses after
+    /// the score line's `Expect` is its Seq-align's score (`SumN::score`, `write_score_line`).
     pub sum_n: Option<SumN>,
     /// The columns (0-based) of `subject_seq` whose letter is a stored gap character (`-`,
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
@@ -6877,8 +6877,8 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:310-332
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4229-4230
-// The score line is `write_score_line`'s (`Expect(n)` for a Seq-align's "sum_n" score n above
-// 0). The counts are those of the displayed rows (`x_FillIdentityInfo`), which the caller puts
+// The score line is `write_score_line`'s (`Expect` with a Seq-align's "sum_n" score n above 0
+// in parentheses). The counts are those of the displayed rows (`x_FillIdentityInfo`), which the caller puts
 // in the record; a TBLASTX search's HSP has no gaps.
 /// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`).
 fn write_tblastx_hsp_info<W: Write>(

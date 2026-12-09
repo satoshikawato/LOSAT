@@ -448,7 +448,14 @@ export class CountsLoader {
       const progress = (next: CountsLoad) => {
         if (!signal.aborted) this.update({ load: { taxid, progress: next } });
       };
-      const fail = (message: string) => progress({ state: 'failed', message });
+      // A download that ended without the whole file: what it saved is read back before the failure is
+      // shown, so that the line goes from the progress to the failure with the saved part and Continue
+      // in one change, and never shows the failure beside the line of before ("Downloads …"). A stop
+      // (Cancel, or another download) shows no failure: what came stays.
+      const stopped = async (failure: string): Promise<void> => {
+        await this.reread(taxid);
+        progress({ state: 'failed', message: failure });
+      };
       this.update({ note: undefined, ...(this.state.get().refusal?.taxid === taxid ? { refusal: undefined } : {}) });
       progress({ state: 'reading' });
       // A copy being deleted is gone first.
@@ -476,15 +483,13 @@ export class CountsLoader {
         );
       } catch (error) {
         releaseWriting();
-        // A stop (Cancel, or another download) left what came; a failure names the site.
-        if (!signal.aborted) fail(`The counts could not be downloaded from ${COUNTS_HOST}: ${failureText(error).message}`);
-        await this.reread(taxid);
+        // A failure names the site.
+        await stopped(`The counts could not be downloaded from ${COUNTS_HOST}: ${failureText(error).message}`);
         return;
       }
       releaseWriting();
       if (!result.ok) {
-        if (!signal.aborted) fail(problem(result, taxid));
-        await this.reread(taxid);
+        await stopped(problem(result, taxid));
         return;
       }
       if (!result.kept) {

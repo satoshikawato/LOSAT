@@ -732,6 +732,33 @@ describe('CountsLoader', () => {
     expect(store.entries.has(HUMAN)).toBe(false);
   });
 
+  it('shows the failure of a cut download together with the part it saved, never beside the line of before', async () => {
+    const { loader, downloader } = setup();
+    loader.refresh(HUMAN);
+    await loader.idle();
+    expect(loader.state.get().saved[HUMAN]).toBeNull();
+    // Every state that the line is drawn from: the one that shows the failure already has the saved part (and its
+    // Continue), so the line never reads "Downloads wmasker.obinary …" beside the failure, not even for a moment.
+    const failed: Array<CountsCopy | null | undefined> = [];
+    loader.state.subscribe((state) => {
+      if (state.load?.progress.state === 'failed') failed.push(state.saved[HUMAN]);
+    });
+    downloader.cutAfter = 2000;
+    loader.download(HUMAN);
+    await loader.idle();
+    expect(loader.state.get().load?.progress).toEqual({ state: 'failed', message: 'ftp.ncbi.nlm.nih.gov could not be reached (the connection ended early).' });
+    expect(failed.length).toBeGreaterThan(0);
+    for (const copy of failed) expect(copy).toMatchObject({ complete: false, savedBytes: 2000, size: 5000 });
+
+    // Where the browser keeps nothing, the failure comes with nothing saved: Download again.
+    const nothing = setup({ persistent: false });
+    nothing.downloader.cutAfter = 2000;
+    nothing.loader.download(HUMAN);
+    await nothing.loader.idle();
+    expect(nothing.loader.state.get().load?.progress).toMatchObject({ state: 'failed' });
+    expect(nothing.loader.state.get().saved[HUMAN]).toBeNull();
+  });
+
   it('holds the file in this tab when the browser keeps nothing, and lets go of it on Delete', async () => {
     const { loader, draftState } = setup({ persistent: false });
     loader.download(HUMAN);

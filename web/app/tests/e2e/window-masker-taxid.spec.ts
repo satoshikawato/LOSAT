@@ -284,6 +284,7 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-error')).toContainText('ftp.ncbi.nlm.nih.gov could not be reached');
+  // Read once, without a retry: the failure comes in the same change of the line as what was saved (CountsLoader.load).
   const partial = await note(page).textContent();
   expect(partial).toMatch(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
   await expect(page.getByTestId('counts-continue')).toBeVisible();

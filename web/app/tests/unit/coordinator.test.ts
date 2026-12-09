@@ -1809,7 +1809,7 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     expect(refused?.kind).toBe('refused');
     expect((refused as { error: Error }).error.message).toBe('BLAST options error: not formatted');
     // A cancelled making leaves nothing known: a later request makes it again.
-    engine.refusal = undefined;
+    delete engine.refusal;
     engine.hold = true;
     const cancelled = coordinator.format(runId, '7 qseqid');
     while (engine.toolRuns.length < 3) await tick();

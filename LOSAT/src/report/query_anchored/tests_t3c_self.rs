@@ -1331,7 +1331,7 @@ txself  343  CISCAIMQTRSADHSGALV  287
 
 /// The section of a TBLASTX query whose own record is subject `own` of `probe` (`rows`: subject, query
 /// and subject start and end, their frames and BTOP, in NCBI's order), on which NCBI's merge throws: not
-/// an abort (`ncbi_aborts`), and `write_section` writes nothing of it and fails with NCBI's exception.
+/// an abort (`merge_stop`), and `write_section` writes nothing of it and fails with NCBI's exception.
 fn thrown(
     probe: &Probe,
     own: u32,
@@ -1365,7 +1365,10 @@ fn thrown(
             strands,
         );
     }
-    assert!(!ncbi_aborts(&hsps).expect("the merge"));
+    assert_ne!(
+        merge_stop(&hsps).expect("the merge"),
+        Some(MergeStop::Aborts)
+    );
     let view = View {
         identity: true,
         anchored: true,

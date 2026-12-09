@@ -1338,6 +1338,7 @@ pub(super) fn scan_queries(
                     .iter()
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
+                |_| None,
             );
             if let Err(error) = added {
                 let xml_takes = crate::blastinput::query_batch::ScopeRefusal::of(&error)

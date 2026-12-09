@@ -319,7 +319,7 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
             id_scope,
             strand: crate::report::archive::bioseq::SeqLocStrand::Both,
             data_loaders: false,
-            batch_count: BatchCount::of_search(true, false, true, "BLASTX"),
+            batch_count: BatchCount::of_search(true, false, true),
         }
     };
     let run_prescan =

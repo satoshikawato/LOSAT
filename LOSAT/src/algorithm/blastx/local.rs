@@ -827,7 +827,6 @@ fn write_run(
                 parse_deflines,
                 database.is_none(),
                 xml,
-                "BLASTX",
             ),
             &mut |queries| batch_take.deliver_views(queries, deliver),
             warn,

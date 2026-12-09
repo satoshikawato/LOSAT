@@ -506,7 +506,6 @@ fn run_inner(
             args.parse_deflines,
             database.is_none(),
             choice.number == 5,
-            program.upper,
         ),
     };
     // The letters of a reader batch (below, where NCBI reads `BATCH_SIZE`, after the check of
@@ -2153,6 +2152,7 @@ pub(super) fn add_batch_scope(
             .iter()
             .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
         queries_before,
+        |_| None,
     );
     drop(borrowed);
     let Err(refusal) = added else {

@@ -360,19 +360,20 @@ fn run_scopes(
     .unwrap_or(QueryStrand::Both);
     // BLASTN's filtering of the letters as its call reads `-dust` (`BlastnArgs::resolve_dust`; a
     // value that it refuses ends the call before the batch is set up).
-    let query_masks = match command {
+    let (query_masks, dust) = match command {
         Commands::Blastn(a) => {
             let mut args = a.clone();
             let _ = args.resolve_dust();
-            args.query_masks()
+            (args.query_masks(), args.dust.params())
         }
-        _ => QueryMasks::None,
+        _ => (QueryMasks::None, None),
     };
     Some(
         QueryScopes::new(QueryScopeSpan::Run, program_name(search))
             .with_query_range(query_range_of(command))
             .with_strand(strand)
-            .with_query_masks(query_masks),
+            .with_query_masks(query_masks)
+            .with_dust(dust),
     )
 }
 
@@ -438,7 +439,7 @@ fn batch_count(search: &Search, inputs: Inputs<'_>) -> Option<BatchCount> {
         return None;
     }
     let span = QueryScopeSpan::of(!inputs.database, false);
-    Some(BatchCount::new(span, program_name(search)))
+    Some(BatchCount::new(span))
 }
 
 /// The program's name in NCBI's scopes of query records (`query_batch::QueryScopes`).
@@ -521,6 +522,10 @@ impl Batches<'_> {
                             (record.believed(), record.seq().len(), !skipped)
                         }),
                     first_searched,
+                    |input| {
+                        let record = self.inputs.query.get(input)?;
+                        Some((record, !self.skipped.get(input)?))
+                    },
                 )
             }) {
                 Some(Err(error)) => match ScopeRefusal::of(&error) {

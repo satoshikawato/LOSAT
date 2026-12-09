@@ -199,8 +199,8 @@ fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
 // (above), which no reader asks: the keys of the key set that `QueryScope` had before line XT
 // item X7-2a-1. Each reader answers as with that set: `meets` and `duplicate_id` take
 // `pir|KCPIR7|` and `pir||KCPIR7` for new ids either way round, a repeat by `scope_keys`, a name
-// with and without an accession (`name_keys`), BLASTN's accession with and without a version and
-// another form of it in any program (`version_keys`).
+// with and without an accession (`name_keys`), an accession with and without a version
+// (`version_keys`): other forms of an earlier id in any program (item b5-2w of line RG-KB).
 #[test]
 fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     use super::{Meets, QueryScope};
@@ -250,7 +250,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             for (held, id) in [(&pir_name, &pir_accession), (&pir_accession, &pir_name)] {
                 let mut scope = holding(held, program, refused);
                 assert_eq!(
-                    scope.meets_with_keys(one(id), program, &mut Vec::new()),
+                    scope.meets_with_keys(one(id), &mut Vec::new()),
                     Meets::New,
                     "{id:?} {refused}"
                 );
@@ -258,30 +258,109 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
-                scope.meets_with_keys(one(&pir_accession), program, &mut Vec::new()),
+                scope.meets_with_keys(one(&pir_accession), &mut Vec::new()),
                 Meets::Repeat {
                     first: Some((0, 2))
                 }
             );
-            let mut scope = holding(&gb_named, program, refused);
-            assert_eq!(
-                scope.meets_with_keys(one(&gb_name), program, &mut Vec::new()),
-                Meets::Other
-            );
-            let error = scope.add(one(&gb_name), (1, 2), program, program);
-            let error = error.unwrap_err().to_string();
-            assert!(error.contains("with and without an accession"), "{error}");
-            let mut scope = holding(&gb_named, program, refused);
-            let meets = scope.meets_with_keys(one(&gb_unversioned), program, &mut Vec::new());
-            let added = scope.add(one(&gb_unversioned), (1, 2), program, program);
-            if program == "BLASTN" {
-                assert_eq!(meets, Meets::Other);
-                let error = added.unwrap_err().to_string();
-                assert!(error.contains("with and without a version"), "{error}");
-            } else {
-                assert_eq!(meets, Meets::New);
-                assert!(added.unwrap(), "another form of an earlier id");
+            // A name with and without an accession, and an accession with and without a version
+            // (item b5-2w): new ids, each another form of an earlier one, either way round.
+            for (held, id) in [
+                (&gb_named, &gb_name),
+                (&gb_name, &gb_named),
+                (&gb_named, &gb_unversioned),
+                (&gb_unversioned, &gb_named),
+            ] {
+                let mut scope = holding(held, program, refused);
+                let meets = scope.meets_with_keys(one(id), &mut Vec::new());
+                assert_eq!(meets, Meets::New, "{held:?} {id:?} {program} {refused}");
+                let added = scope.add(one(id), (1, 2), program, program).unwrap();
+                assert!(added, "another form of an earlier id: {held:?} {id:?}");
             }
+        }
+    }
+}
+
+// Item b5-2w of line RG-KB (NCBI BLAST+ 2.17.0, probe `b5w`): BLASTN's two queries of one scope
+// with an accession with and without a version are refused only where DUST masks letters of the
+// searched record with the version (`DustPair`: NCBI writes a warning of its scope, cells `a_u1d`,
+// or reads the other record's letters, `a_1ud`), either way round, in one batch or across the
+// batches of the run's one scope (`-subject`, outfmt 5); with `-dust no` (`a_u1d_nd`), where DUST
+// masks only the record without the version (`a_u1Ad`) or nothing (`u1`, `1u`), or where a
+// `-query_loc` range skips the record with the version, both are searched.
+#[test]
+fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let low = "A".repeat(100);
+    let two = |first: (&str, &str), second: (&str, &str)| {
+        parsed_records(
+            format!(
+                ">{} a\n{}\n>{} b\n{}\n",
+                first.0, first.1, second.0, second.1
+            )
+            .as_bytes(),
+        )
+    };
+    let (unversioned, versioned) = ("gb|KCW91004|", "gb|KCW91004.1|");
+    let dust = Some((20, 64, 1));
+    for (records, refused) in [
+        (two((unversioned, "ACGT"), (versioned, &low)), true),
+        (two((versioned, &low), (unversioned, "ACGT")), true),
+        (two((unversioned, &low), (versioned, "ACGT")), false),
+        (two((versioned, "ACGT"), (unversioned, &low)), false),
+        (two((versioned, "ACGT"), (unversioned, "ACGT")), false),
+    ] {
+        let version_first = records[0].believed().unwrap().ids[0]
+            .textseq()
+            .unwrap()
+            .version
+            .is_some();
+        let one_batch = |dust, skipped: &[bool]| {
+            QueryScopes::new(QueryScopeSpan::Batch, "BLASTN")
+                .with_dust(dust)
+                .add_batch(&records, skipped, 0)
+        };
+        let added = one_batch(dust, &[false; 2]);
+        // `-dust no`, or a `-query_loc` range that skips the record with the version.
+        one_batch(None, &[false; 2]).unwrap();
+        let mut version_skipped = [false; 2];
+        version_skipped[usize::from(!version_first)] = true;
+        one_batch(dust, &version_skipped).unwrap();
+        // Two batches of the run's one scope, with the earlier records' letters: as one batch.
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust);
+        run.add_batch(&records[..1], &[false], 0).unwrap();
+        let after = run.add_batch_after((&records[..1], &[false]), &records[1..], &[false], 1);
+        assert_eq!(added.is_err(), refused, "{added:?}");
+        assert_eq!(after.is_err(), refused, "{after:?}");
+        for error in [added, after].into_iter().filter_map(Result::err) {
+            let error = error.to_string();
+            assert!(error.contains("with and without a version"), "{error}");
+            assert!(
+                error.contains("DUST masks letters of the one with"),
+                "{error}"
+            );
+        }
+        // Without the earlier records' letters: refused where the record with the version is the
+        // earlier one, whose letters DUST may mask.
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust);
+        run.add_batch(&records[..1], &[false], 0).unwrap();
+        let unheld = run.add_batch(&records[1..], &[false], 1);
+        match (version_first, refused) {
+            (true, _) => {
+                let error = unheld.unwrap_err().to_string();
+                assert!(
+                    error.contains("LOSAT no longer holds the letters"),
+                    "{error}"
+                );
+            }
+            (false, true) => {
+                let error = unheld.unwrap_err().to_string();
+                assert!(
+                    error.contains("DUST masks letters of the one with"),
+                    "{error}"
+                );
+            }
+            (false, false) => unheld.unwrap(),
         }
     }
 }
@@ -655,7 +734,7 @@ fn ncbis_reader_counts_a_repeat_by_its_first_records_letters() {
     let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
     let none = vec![false; records.len()];
     let batches = |span: QueryScopeSpan, size: u32, skipped: &[bool]| {
-        let mut count = Some(BatchCount::new(span, "BLASTP"));
+        let mut count = Some(BatchCount::new(span));
         let mut batches = Vec::new();
         let mut start = 0;
         while start < records.len() {
@@ -715,7 +794,7 @@ fn batch_count_scope_of_a_million_queries() {
         text.extend_from_slice(format!(">q{query}\nMK\n").as_bytes());
     }
     let records = parsed_records(&text);
-    let mut count = BatchCount::new(QueryScopeSpan::Run, "BLASTP");
+    let mut count = BatchCount::new(QueryScopeSpan::Run);
     for record in &records {
         count.count(record.believed(), record.seq().len(), false);
     }

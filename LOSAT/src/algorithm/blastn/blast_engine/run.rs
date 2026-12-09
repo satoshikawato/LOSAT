@@ -8836,6 +8836,7 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
+            .with_dust(args.dust.params())
     })
 }
 
@@ -8879,7 +8880,17 @@ fn add_batch_to_scopes<'a>(
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    if let Err(refusal) = scopes.add_batch(batch.input(), skipped, searched.start) {
+    // The input records before the batch, whose letters the scope's test of an accession pair
+    // reads where one scope spans the run (`QueryScopes::add_batch_after`): those read before the
+    // search, which the loop holds.
+    let earlier = match queries {
+        x_query_stream::Queries::Records { input: all, .. } => (
+            all.get(..input.start).unwrap_or_default(),
+            query_input.skipped.get(..input.start).unwrap_or_default(),
+        ),
+        _ => (&[][..], &[][..]),
+    };
+    if let Err(refusal) = scopes.add_batch_after(earlier, batch.input(), skipped, searched.start) {
         let kept_repeats = ScopeRefusal::of(&refusal)
             .and_then(ScopeRefusal::repeats)
             .filter(|_| request);

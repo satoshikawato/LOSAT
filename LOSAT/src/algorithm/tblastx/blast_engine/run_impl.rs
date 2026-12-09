@@ -3662,8 +3662,7 @@ fn batch_count(
         outputs.formats.iter().map(|format| format.outfmt),
     );
     let span = crate::blastinput::query_batch::QueryScopeSpan::of(subject_records, xml);
-    args.parse_deflines
-        .then(|| BatchCount::new(span, "TBLASTX"))
+    args.parse_deflines.then(|| BatchCount::new(span))
 }
 
 // EXPERIMENT (LOSAT_X_TBXPIPE): the batches `run_batch_loop` will search unless a search fails, in

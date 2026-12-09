@@ -321,9 +321,12 @@ impl SeenIds for HashSet<u64> {
 /// full-id repeats via `RepeatQuery` and refuses partial or split id matches and `psiblast`
 /// past-end repeats). The readers
 /// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
-/// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
-/// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none
-/// of them). A record of the other role is `crate::seqid::id_scope::IdScope::add_record`'s.
+/// count as one id for two subjects (`dropin-survey-20261029/DI7/DECISIONS.md` 11, 12), as a name
+/// with and without an accession does; two queries of either pair are two records (item b5-2w of
+/// line RG-KB: BLASTN's pair where DUST masks the one with the version is
+/// `query_batch::QueryScopes`' refusal). Adds the ids
+/// to `seen`, each after its checks (its own keys answer none of them). A record of the other
+/// role is `crate::seqid::id_scope::IdScope::add_record`'s.
 /// `program`: the program whose rules of the queries' scope apply (BLASTN's, PSIBLAST's); `name`:
 /// the name in the refusal (`program`'s, or the running application's where it runs another
 /// program's strategy).
@@ -370,7 +373,11 @@ pub(crate) fn duplicate_id(
                 fasta(id)
             ));
         }
-        if seen.has_other_name_kind(id) {
+        // Two queries of one name with and without an accession are two records to NCBI's
+        // scope (each set up by its own handle; a lookup finds them by the rule of the first added,
+        // `seqid::relation::ScopeIndex::finds_added`): NCBI BLAST+ 2.17.0 writes them as such in
+        // every program (probe `fx57` of line RG-KB item b5-2, cells `na`, `an`; item b5-2w).
+        if role != "query" && seen.has_other_name_kind(id) {
             return Some(anyhow::anyhow!(
                 "two {role} records have the name of {} with and without an accession under \
                  -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
@@ -378,18 +385,16 @@ pub(crate) fn duplicate_id(
                 fasta(id)
             ));
         }
-        if program == "BLASTN" || role == "subject" {
+        // Two queries of one accession with and without a version: as two of a name (above), in
+        // BLASTN too where DUST masks no letter of the one with the version (probe of item b5-2w,
+        // cells `u1`, `1u`, `a_u1Ad`, `a_u1d_nd`; `query_batch::DustPair`).
+        if role == "subject" {
             if let Some((_, other)) = version_keys(id) {
                 if seen.holds(other) {
-                    let why = if role == "query" {
-                        "NCBI BLAST+'s BLASTN writes a warning of its scope"
-                    } else {
-                        "NCBI BLAST+ shows them as one sequence"
-                    };
                     return Some(anyhow::anyhow!(
                         "two {role} records have the accession of {} with and without a version \
-                         under -parse_deflines{scope} ({why}); this is not supported by LOSAT's \
-                         {name}",
+                         under -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); \
+                         this is not supported by LOSAT's {name}",
                         fasta(id)
                     ));
                 }
@@ -398,6 +403,31 @@ pub(crate) fn duplicate_id(
         seen.add_id(id, &keys);
     }
     None
+}
+
+/// LOSAT's refusal of BLASTN's two queries of one scope with the accession of `id` with and
+/// without a version where DUST masks letters of the one with the version (`known`; else LOSAT no
+/// longer holds those letters): NCBI BLAST+ 2.17.0 then writes a warning of its scope or reads the
+/// other record's letters (`query_batch::DustPair`; item b5-2w of line RG-KB). `name`: the name
+/// in the refusal, as `duplicate_id` reads it.
+pub(crate) fn dust_pair_refusal((id, known): (&ParsedSeqId, bool), name: &str) -> anyhow::Error {
+    let mut out = Vec::new();
+    label::fasta(id, &mut out);
+    let (masked, ncbi) = if known {
+        ("DUST masks letters of the one with the version", "then")
+    } else {
+        (
+            "LOSAT no longer holds the letters of the one with the version",
+            "where DUST masks some of them",
+        )
+    };
+    anyhow::anyhow!(
+        "two query records have the accession of {} with and without a version under \
+         -parse_deflines in one query batch, or in any with -subject or outfmt 5, and {masked} \
+         (NCBI BLAST+'s BLASTN writes a warning of its scope or reads the other record's letters \
+         {ncbi}); this is not supported by LOSAT's {name}",
+        String::from_utf8_lossy(&out)
+    )
 }
 
 /// `CFastaReader::xSetSeqMol`: whether the first id whose accession names a molecule names a

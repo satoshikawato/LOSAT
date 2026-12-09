@@ -129,8 +129,6 @@ fn two_records_with_one_id_are_refused_in_one_scope() {
         b">abc a\nACGT\n>ABC b\nACGTACGT\n",
         b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGTACGT\n",
         b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGTACGT\n",
-        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n",
-        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
     ] {
         let records = read(fasta, false).unwrap();
         let error = one_scope(fasta, "PSIBLAST").unwrap_err();
@@ -153,6 +151,26 @@ fn two_records_with_one_id_are_refused_in_one_scope() {
             .to_string();
         assert!(error.contains("two subject records"), "{error}");
     }
+    // A name with and without an accession, and an accession with and without a version: two
+    // queries of one scope are two records, each set up by its own handle (NCBI BLAST+ 2.17.0,
+    // probes `fx57` and `b5w` of line RG-KB items b5-2 and b5-2w: cells `na`, `an`, `u1`, `1u`,
+    // exit 0 in every program), two subjects one sequence.
+    for fasta in [
+        &b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n"[..],
+        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
+        b">gb|AAA00007| a\nACGT\n>gb|AAA00007.1| b\nACGTACGT\n",
+        b">gb|AAA00007.1| a\nACGT\n>gb|AAA00007| b\nACGTACGT\n",
+    ] {
+        for program in ["BLASTP", "BLASTN", "PSIBLAST", "TBLASTX"] {
+            one_scope(fasta, program).unwrap();
+        }
+        let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        let error = read_all(&mut source, &mut |_| Ok(()))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("two subject records"), "{error}");
+    }
 }
 
 // NCBI BLAST+ 2.17.0 (probes of the review): NCBI's scope finds these as two sequences.
@@ -168,12 +186,13 @@ fn a_version_or_a_chain_tells_two_ids_apart() {
     }
 }
 
-// NCBI BLAST+ 2.17.0 (`db.pd.*.ver`): the same letters and reports, but BLASTN warns.
+// NCBI BLAST+ 2.17.0 (`db.pd.*.ver`; probe `b5w` of line RG-KB item b5-2w): BLASTN warns only
+// where DUST masks letters of the record with the version (`query_batch::DustPair`), which
+// `one_scope` does not filter: two records in every program.
 #[test]
-fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
+fn an_accession_with_and_without_a_version_is_two_queries() {
     let fasta = b">NM_000005 a\nACGT\n>NM_000005.1 b\nACGT\n";
-    let error = one_scope(fasta, "BLASTN").unwrap_err();
-    assert!(error.contains("with and without a version"), "{error}");
+    one_scope(fasta, "BLASTN").unwrap();
     one_scope(fasta, "TBLASTX").unwrap();
 }
 

@@ -276,9 +276,10 @@ fn database_arguments_are_checked_as_ncbi_checks_them() {
 // (`refused_batch_setup_error` -> `setup_only: true`) hits a non-`NativeError` refusal (count 0,
 // greedy set-up, or search space overflow) gives way to the duplicate-ID scope refusal and must
 // write each format's prolog once, never twice (`context_statistics::setup_failure`). The two
-// queries are `q1c/dup2_bn.fna`'s letters under one accession with and without a version, whose
-// batch BLASTN keeps refused (a repeat of one id is searched as NCBI does since line RG-KB item
-// 7d).
+// queries are `q1c/dup2_bn.fna`'s letters under one accession with and without a version, with
+// letters DUST masks after the one with the version, whose batch BLASTN keeps refused (a repeat of
+// one id is searched as NCBI does since line RG-KB item 7d, such a pair where DUST masks no letter
+// of the one with the version since item b5-2w).
 #[test]
 fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -288,7 +289,9 @@ fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
     std::fs::write(
         &query_path,
         dup2.replace(">lcl|dup2 first", ">NM_000005 first")
-            .replace(">lcl|dup2 second", ">NM_000005.1 second"),
+            .replace(">lcl|dup2 second", ">NM_000005.1 second")
+            + &"A".repeat(64)
+            + "\n",
     )
     .unwrap();
     let query = query_path.to_str().expect("a UTF-8 temporary path");

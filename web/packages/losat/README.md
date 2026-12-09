@@ -125,7 +125,7 @@ arrived holds the warnings that the command line writes to its standard error be
 Linux reads it in a working directory holding the run's files (the run directory's files, plus a
 search's `-query`, `-subject`, `-conffile` and `-window_masker_db` names): a name in a folder that
 is missing (`logs/run.log` without `logs`) or naming a folder gives no file and keeps its messages
-on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, `taxdb.bti` when `-outfmt` consults the taxonomy database, an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
+on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, the taxonomy files that the run looks for along its search path, the working directory first (`taxdb.bti` and the `taxdb.btd` beside it for a search of a database or a report that shows its subjects' names, `taxonomy4blast.sqlite3` for a widened taxonomy filter), an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
 made, its name is the command line's file name (`run.log` for ` run.log` and `./run.log`, `logs` for
 `logs/`, `sub/run.log` when `sub` is a folder of the run, `/tmp/run.log` outside the working
 directory, and `/dev/stdout` for a search's `/dev/stdout`); show and save it as a name, not as a
@@ -169,8 +169,9 @@ the lists of its filters (`-seqidlist`, `-taxidlist`, `-gilist` and their negati
 `EngineRunRequest.files`: each a `DirectoryFile`, a `File` named by its path in the run's working
 directory, as the command line run from that directory names it (`-db db/nt` reads `db/nt.nal`,
 `db/nt.00.nin`, ...). The engine looks for the taxonomy files (`taxdb.bti`, `taxdb.btd`,
-`taxonomy4blast.sqlite3`) as the command line does: at the directory's root, or in the directory that
-`[BLAST] BLASTDB` of the run's `.ncbirc` or `-conffile` names (a registry file), not beside the
+`taxonomy4blast.sqlite3`) as the command line does: at the directory's root, or in a folder that the run's `BLASTDB` names:
+`EngineRunRequest.blastdb` (the `BLASTDB=<folders>` of the shown command: folders of `files`, relative to the run's
+directory, `:` between them) or `[BLAST] BLASTDB` of the run's `.ncbirc` or `-conffile` (a registry file), not beside the
 database; files named `db/taxdb.*` give the command line's `N/A` names. The directory is the engine's
 current directory, `/work`: a relative name is a file of it, an absolute one (`/db/nt`) names none, and
 a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the command line run from

@@ -620,7 +620,7 @@ beside it, for every search of a database (but `-outfmt` 13 and 14 without a fil
 NCBI's error before the search), a tool's `-infmt blastdb` database, `blast_formatter`'s
 every report but `-outfmt` 8, 9, 11 and 12 (and 13 and 14 without a file `-out`, and 17 of an archive that is not `blastn`'s) of a database archive and a `-subject` search or archive whose `-outfmt`
 looks every taxid up (plural names, 18), and `taxonomy4blast.sqlite3` likewise for a widened taxonomy filter
-(`-taxids` or `-taxidlist` with `-db` and without `-no_taxid_expansion`, whatever the `-outfmt`), or `windowmasker`'s `-in`, `-fa_list true` listed entries, `-ustat`,
+(`-taxids`, `-taxidlist`, `-negative_taxids` or `-negative_taxidlist` with `-db` and without `-no_taxid_expansion`, whatever the `-outfmt`), or `windowmasker`'s `-in`, `-fa_list true` listed entries, `-ustat`,
 `-ids` or `-exclude_ids`, without making missing parent folders present), and a `windowmasker` `-out`
 that names an existing file or a missing input the command line reads after opening `-out` (`-in` of
 `-mk_counts`, including `-fa_list true` listed entries and the lookup candidates and alias lists of an

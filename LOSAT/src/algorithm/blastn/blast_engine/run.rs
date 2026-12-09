@@ -3592,11 +3592,11 @@ impl crate::core::blast_hits::ChunkMergeHsp for PrelimHit {
     fn merge_q_end(&self) -> i32 {
         self.prelim_qe
     }
-    fn merge_s_start(&self) -> i32 {
-        self.prelim_ss as i32
+    fn merge_s_start(&self) -> crate::core::subject_pos::SubjectPos {
+        self.prelim_ss as crate::core::subject_pos::SubjectPos
     }
-    fn merge_s_end(&self) -> i32 {
-        self.prelim_se as i32
+    fn merge_s_end(&self) -> crate::core::subject_pos::SubjectPos {
+        self.prelim_se as crate::core::subject_pos::SubjectPos
     }
     fn merge_score(&self) -> i32 {
         self.prelim_score
@@ -3604,16 +3604,26 @@ impl crate::core::blast_hits::ChunkMergeHsp for PrelimHit {
     fn merge_q_gapped_start(&self) -> i32 {
         self.seed_qs
     }
-    fn merge_s_gapped_start(&self) -> i32 {
-        self.seed_ss as i32
+    fn merge_s_gapped_start(&self) -> crate::core::subject_pos::SubjectPos {
+        self.seed_ss as crate::core::subject_pos::SubjectPos
     }
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: crate::core::subject_pos::SubjectPos,
+        s_end: crate::core::subject_pos::SubjectPos,
+    ) {
         self.prelim_qs = q_start;
         self.prelim_qe = q_end;
         self.prelim_ss = s_start as usize;
         self.prelim_se = s_end as usize;
     }
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+    fn set_merge_gapped_start(
+        &mut self,
+        q_gapped_start: i32,
+        s_gapped_start: crate::core::subject_pos::SubjectPos,
+    ) {
         self.seed_qs = q_gapped_start;
         self.seed_ss = s_gapped_start as usize;
     }
@@ -5521,20 +5531,24 @@ fn tabular_subject_ids(
         .collect()
 }
 
-/// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-/// (`report::tabular::RowStop`, the default fields' rows) says of it: a database sequence and the
-/// load that throws (`report::tabular::failed_database_subject`), or a `-subject` record's title
+/// How the end of the run at a row of subject `s_idx` where NCBI has no result
+/// (`report::tabular::RowStop`, the default fields' rows) names it
+/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws
+/// (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
-fn stopped_subject(report: &BlastnReportInputs<'_>, s_idx: usize) -> String {
+fn stopped_subject(
+    report: &BlastnReportInputs<'_>,
+    s_idx: usize,
+) -> crate::report::tabular::StoppedSubject {
     match report.database_ordinals.zip(report.database_reader) {
-        Some((ordinals, reader)) => crate::report::tabular::failed_database_subject(
+        Some((ordinals, reader)) => crate::report::tabular::StoppedSubject::database(
             reader.oid_map().oid(ordinals[s_idx]),
             report.database_loads.thrown(s_idx),
             report.database_parsed.get(s_idx).and_then(Option::as_deref),
             false,
         ),
-        None => crate::report::tabular::failed_record_title(
+        None => crate::report::tabular::StoppedSubject::record(
             s_idx,
             report.subjects.records()[s_idx].shown_id(),
         ),
@@ -7562,7 +7576,7 @@ pub fn run_local_database(
 /// database is opened or in the search, and the stop of a batch that the search's set-up finds
 /// without a valid query (`BLAST engine error: `, `CBlastException` eSetup).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-390
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
 pub(crate) fn repeat_search_hits(
     args: BlastnArgs,
     query_records: &[FastaRecord],
@@ -8689,6 +8703,9 @@ struct LoopBatch<'a> {
     end: usize,
     records: x_query_stream::BatchRecords<'a>,
     input_lengths: std::borrow::Cow<'a, [usize]>,
+    /// Whether the `-query_loc` range skips each of the batch's input records
+    /// (`QueryInput::skipped`): the reader's flags with `Mode::Live`, else `query_input`'s.
+    skipped: std::borrow::Cow<'a, [bool]>,
     searched_lengths: std::borrow::Cow<'a, [usize]>,
     offsets: std::borrow::Cow<'a, [usize]>,
     ordinals: std::borrow::Cow<'a, [usize]>,
@@ -8729,6 +8746,7 @@ fn next_loop_batch<'a>(
                 cut: live.cut,
             },
             input_lengths: std::borrow::Cow::Owned(live.input_lengths),
+            skipped: std::borrow::Cow::Owned(live.skipped),
             searched_lengths: std::borrow::Cow::Owned(live.searched_lengths),
             offsets: std::borrow::Cow::Owned(offsets),
             ordinals: std::borrow::Cow::Owned(live.ordinals),
@@ -8773,6 +8791,7 @@ fn next_loop_batch<'a>(
         input_lengths: std::borrow::Cow::Borrowed(
             &query_input.input_lengths[input_start..input_end],
         ),
+        skipped: std::borrow::Cow::Borrowed(&query_input.skipped[input_start..input_end]),
         searched_lengths: std::borrow::Cow::Borrowed(&lengths[start..end]),
         offsets: std::borrow::Cow::Borrowed(&query_offsets[start..end]),
         ordinals: if query_input.ordinals.len() >= end {
@@ -8831,7 +8850,9 @@ fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<a
 }
 
 /// The batch of the input records `input` (`batch`, from `queries`; its searched queries
-/// `searched`, the loop's) added to the run's scopes of
+/// `searched`, the loop's; `skipped`, whether the `-query_loc` range skips each of them: the
+/// batch's own slice of the skip flags, `LoopBatch::skipped`, the same set as
+/// `QueryInput::skipped` holds for that batch) added to the run's scopes of
 /// the queries under `-parse_deflines` (`QueryScopes::add_batch`; `scopes`): LOSAT's refusal of the
 /// batch (`query_batch::ScopeRefusal`), and by query of the batch those whose ids repeat an
 /// earlier record's in a batch that NCBI searches (`query_batch::RepeatQuery`, line RG-KB item
@@ -8847,7 +8868,7 @@ fn add_batch_to_scopes<'a>(
     queries: x_query_stream::Queries<'a>,
     batch: &mut x_query_stream::BatchRecords<'a>,
     kept: &mut x_query_stream::Kept,
-    query_input: &QueryInput,
+    (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
     request: bool,
 ) -> (
@@ -8858,11 +8879,7 @@ fn add_batch_to_scopes<'a>(
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    if let Err(refusal) = scopes.add_batch(
-        batch.input(),
-        &query_input.skipped[input.clone()],
-        searched.start,
-    ) {
+    if let Err(refusal) = scopes.add_batch(batch.input(), skipped, searched.start) {
         let kept_repeats = ScopeRefusal::of(&refusal)
             .and_then(ScopeRefusal::repeats)
             .filter(|_| request);
@@ -8975,8 +8992,8 @@ fn check_batch_found_queries(
     parsed: crate::algorithm::common::database::ParsedShown,
     queries: &x_query_stream::Queries<'_>,
     batch_records: &x_query_stream::BatchRecords<'_>,
-    (batch_lengths, batch_input_lengths): (&[usize], &[usize]),
-    (start, input_end, ranged, xml): (usize, usize, bool, bool),
+    (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
+    (start, input, ranged, xml): (usize, std::ops::Range<usize>, bool, bool),
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     (batch_scope, scope_first, earlier): (
         &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
@@ -9073,6 +9090,27 @@ fn check_batch_found_queries(
             ranges,
         )
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+    // The batch's input records that the `-query_loc` range skips (`QueryInput::skipped`, by
+    // record of the batch), numbered in the run's input: NCBI's reader adds them to the batch's
+    // scope before it throws for their range, which the batch's loop passes over, and a
+    // description line's lookup by a display id finds them (line RG item X7-3 b-6b,
+    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone.
+    let skipped = |first: usize| {
+        if first != start {
+            return Vec::new();
+        }
+        input_records
+            .iter()
+            .zip(batch_skipped)
+            .zip(batch_input_lengths)
+            .zip(input.clone())
+            .filter(|(((_, &skip), _), _)| skip)
+            .map(|(((record, _), &length), n)| (n, query_ref(record, length, found_letters)))
+            .collect()
+    };
     let run = crate::report::query_bioseq::SeenRun {
         shows: writers.shows_shown() && !ranged,
         // The batch's searched queries in the scope's span; the run's up to the batch's where
@@ -9083,6 +9121,7 @@ fn check_batch_found_queries(
             _ => start..usize::MAX,
         },
         record: &record,
+        skipped: &skipped,
         protein: false,
         writers: Some(&writers),
         taxdb: database.taxdb_found(),
@@ -9130,7 +9169,7 @@ fn check_batch_found_queries(
         query_scopes,
         &generated,
         later,
-        input_end,
+        input.end,
     )
     .with_records(&found_record, false);
     let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
@@ -9211,7 +9250,15 @@ fn run_in_pool(
     let mut titles = database::DatabaseTitles::new();
     // What the reports show of the reported database sequences (`database::parsed_shown`), made
     // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
-    let parsed_shown = database::parsed_shown(&output_formats);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+    // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter: its reports
+    // read no reported subject's Bioseq and no title besides the Seq-aligns', so none of LOSAT's
+    // refusals of what the formatters read applies (line WQA D41).
+    let parsed_shown = if args.hits_only {
+        crate::algorithm::common::database::ParsedShown::default()
+    } else {
+        database::parsed_shown(&output_formats)
+    };
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
     let title_prefetch =
@@ -9451,6 +9498,7 @@ fn run_in_pool(
             end,
             records: mut batch_records,
             input_lengths: batch_input_lengths,
+            skipped: batch_skipped,
             searched_lengths: batch_lengths,
             offsets: batch_offsets,
             ordinals: batch_ordinals,
@@ -9579,7 +9627,7 @@ fn run_in_pool(
             queries,
             &mut batch_records,
             &mut kept,
-            query_input,
+            (query_input, &batch_skipped),
             (input_start..input_end, start..end),
             args.strategy.is_some(),
         );
@@ -9972,6 +10020,7 @@ fn run_in_pool(
                 &mut batch_hit_lists,
                 read,
                 title_prefetch,
+                args.hits_only,
             ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
                 {
@@ -10042,18 +10091,22 @@ fn run_in_pool(
             _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
             _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
         // Without `-parse_deflines`, only for a batch that reports a sequence with parsed Seq-ids
-        // (`reports_parsed`).
+        // (`reports_parsed`). The repeat search of `-filtering_db` (`hits_only`) gives only the
+        // query's masked ranges and looks no subject Seq-id up in the id indexes (line WQA D41).
         let found_check = match source {
             SubjectSource::Database(database)
-                if query_scopes.is_some()
-                    || crate::algorithm::common::database::reports_parsed(
-                        &titles,
-                        batch_hit_lists.iter().flatten().flat_map(|hit_list| {
-                            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                            hit_list.hsplist_array[..count].iter().map(|list| list.oid)
-                        }),
-                    ) =>
+                if !args.hits_only
+                    && (query_scopes.is_some()
+                        || crate::algorithm::common::database::reports_parsed(
+                            &titles,
+                            batch_hit_lists.iter().flatten().flat_map(|hit_list| {
+                                let count =
+                                    hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                                hit_list.hsplist_array[..count].iter().map(|list| list.oid)
+                            }),
+                        )) =>
             {
                 Some(database)
             }
@@ -10068,8 +10121,8 @@ fn run_in_pool(
                 parsed_shown,
                 &queries,
                 &batch_records,
-                (&batch_lengths, &batch_input_lengths),
-                (start, input_end, ranged, xml),
+                (&batch_lengths, &batch_input_lengths, &batch_skipped),
+                (start, input_start..input_end, ranged, xml),
                 query_scopes.as_ref(),
                 // The scope of a batch read batch by batch numbers the batch's records from its
                 // first.
@@ -10130,7 +10183,10 @@ fn run_in_pool(
             // finds as a query (`query_bioseqs`, by the run's searched query) is neither looked up
             // nor loaded there.
             let scope = || batch_scope(input_end);
-            let prefetch = if run_loads.ended() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+            // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter and no
+            // prefetch of its subjects: it looks no subject up by its Seq-id (line WQA D41).
+            let prefetch = if run_loads.ended() || args.hits_only {
                 None
             } else if output_formats
                 .first()

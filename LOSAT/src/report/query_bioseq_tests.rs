@@ -115,7 +115,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         (0, 4),
         (&disp, disp.reported_keys()),
         span.clone(),
-        records(&queries),
+        (records(&queries), &no_skipped),
         true,
     )
     .unwrap();
@@ -141,7 +141,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 5),
             (&several, several.reported_keys()),
             span.clone(),
-            records(&queries),
+            (records(&queries), &no_skipped),
             true,
         )
         .is_err());
@@ -154,7 +154,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 6),
             (&own, own.reported_keys()),
             span.clone(),
-            records(&queries),
+            (records(&queries), &no_skipped),
             true,
         )
         .is_err());
@@ -174,7 +174,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 7),
             (&disp, disp.reported_keys()),
             span,
-            records(&queries),
+            (records(&queries), &no_skipped),
             true,
         )
         .is_err());
@@ -184,6 +184,105 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         seen.numbered_from(0).shown_query(0, 7),
         Some(ShownQuery::Found(found)) if found.length() == 179
     ));
+}
+
+/// Line RG item X7-3 b-6b (probe `b6b/pr`): a display id that names a record of the span's scope
+/// that a `-query_loc` range skips (`SeenRun::skipped`) is noted with that record's Bioseq, made
+/// once; without the span's skipped records (`no_skipped`, or those of another span) no query
+/// holds it, and the description tables keep their refusal.
+#[test]
+fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
+    let queries = [(believed("lcl|kcd9"), &b"q searched"[..], 360)];
+    let skipped_records = [
+        (believed("lcl|kcd7"), &b"other skipped"[..], 20),
+        (believed("lcl|kcd8"), &b"SKIPPED short rec"[..], 30),
+    ];
+    let skipped = |first: usize| {
+        if first != 0 {
+            return Vec::new();
+        }
+        skipped_records
+            .iter()
+            .enumerate()
+            .map(|(n, (believed, title, length))| {
+                (
+                    n + 1,
+                    QueryRecordRef {
+                        believed: Some(believed),
+                        local_id: "",
+                        title,
+                        length: *length,
+                        letters: &[],
+                    },
+                )
+            })
+            .collect()
+    };
+    let span = (0..usize::MAX, 0..usize::MAX);
+    let disp = subject("gi|91008|lcl|kcd8");
+    let mut seen = FoundShown::default();
+    seen.note_described(
+        (0, 4),
+        (&disp, disp.reported_keys()),
+        span.clone(),
+        (records(&queries), &skipped),
+        false,
+    )
+    .unwrap();
+    let found = seen.described_query(0, 4).unwrap();
+    assert_eq!(found.length(), 30);
+    assert!(seen.of(0, 4).is_none());
+    // Another sequence of the same skipped record: the same Bioseq.
+    let again = subject("gi|91009|lcl|kcd8");
+    seen.note_described(
+        (0, 5),
+        (&again, again.reported_keys()),
+        span.clone(),
+        (records(&queries), &skipped),
+        false,
+    )
+    .unwrap();
+    assert!(std::ptr::eq(
+        seen.described_query(0, 4).unwrap(),
+        seen.described_query(0, 5).unwrap()
+    ));
+    // A searched query of the span is still found by its display id.
+    let searched = subject("gi|91010|lcl|kcd9");
+    seen.note_described(
+        (0, 6),
+        (&searched, searched.reported_keys()),
+        span.clone(),
+        (records(&queries), &skipped),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        seen.described_query(0, 6).map(FoundBioseq::length),
+        Some(360)
+    );
+    // Without the span's skipped records: no holder.
+    let mut unheld = FoundShown::default();
+    assert_eq!(
+        unheld.note_described(
+            (0, 4),
+            (&disp, disp.reported_keys()),
+            span.clone(),
+            (records(&queries), &no_skipped),
+            false,
+        ),
+        Err(NotNoted::NoHolder)
+    );
+    assert_eq!(
+        unheld.note_described(
+            (1, 4),
+            (&disp, disp.reported_keys()),
+            (1..usize::MAX, 0..usize::MAX),
+            (records(&queries), &skipped),
+            false,
+        ),
+        Err(NotNoted::NoHolder)
+    );
+    assert!(!unheld.describes_any());
 }
 
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
@@ -388,6 +487,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
+        skipped: &no_skipped,
         protein: true,
         writers: None,
         taxdb: false,
@@ -460,6 +560,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         &BatchQueries::Shown(&scope),
         &SeenRun {
             record: &later_record,
+            skipped: &no_skipped,
             ..run
         },
         "BLASTP",
@@ -571,6 +672,11 @@ fn ncbi_frame_matches_get_frame_formula() {
     assert_eq!(ncbi_frame(false, 659, 52), 0);
     assert_eq!(ncbi_frame(false, 360, 220), 1);
     assert_eq!(ncbi_frame(false, 360, 221), 0);
+    // Subject starts of 2^31 or more (line RG-D2 item ls): the same formula in 64 bits.
+    assert_eq!(ncbi_frame(true, (1 << 31) + 1, 50), 3);
+    assert_eq!(ncbi_frame(true, 1 << 32, 50), 1);
+    assert_eq!(ncbi_frame(true, (1 << 33) + 6, 50), 2);
+    assert_eq!(ncbi_frame(false, 1 << 32, 50), 1);
     assert_eq!(ncbi_frame(false, 360, 222), -1);
     assert_eq!(ncbi_frame(false, 194, 220), -3);
 }
@@ -1584,7 +1690,7 @@ fn the_pairwise_report_writes_blastn_finds() {
         (0, 4),
         (&disp, disp.reported_keys()),
         span,
-        records(&queries),
+        (records(&queries), &no_skipped),
         false,
     )
     .unwrap();
@@ -2341,6 +2447,7 @@ fn the_check_of_a_generated_find() {
             shows: false,
             known: 0..usize::MAX,
             record: &record,
+            skipped: &no_skipped,
             protein: true,
             writers: Some(&writers),
             taxdb: false,
@@ -2664,6 +2771,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
+        skipped: &no_skipped,
         protein: true,
         writers: Some(&writers),
         taxdb: true,
@@ -2776,6 +2884,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         shows: xml.shows_shown(),
         known: 0..usize::MAX,
         record: &first_batch,
+        skipped: &no_skipped,
         protein: true,
         writers: Some(&xml),
         taxdb: false,
@@ -3272,7 +3381,7 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         move |h: usize| all(h).filter(|_| h < end)
     };
     let weak = |text: &str| crate::seqid::relation::ReportedKeys::of(&id(text), None);
-    let mut holders = SpanHolders::from(0);
+    let mut holders = SpanHolders::from(0, &no_skipped);
     // The first batch (query 0): its own id and the weak form of it; the second query not yet.
     let read = holders.read(0..usize::MAX, &upto(1));
     assert_eq!(read.next, 1);
@@ -3327,7 +3436,7 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         })
     );
     // A span that starts at a later query reads from there: the first two are no holders.
-    let mut later = SpanHolders::from(2);
+    let mut later = SpanHolders::from(2, &no_skipped);
     let read = later.read(2..usize::MAX, &upto(3));
     assert_eq!(read.next, 3);
     assert_eq!(
@@ -4154,11 +4263,7 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
     assert_eq!(hit, DroppedHit::DomainUtf8(Some(0)));
     assert_eq!(report.hit(&subject("lcl|myprof")), DroppedHit::Domain);
     let refusal = hit
-        .refuse(
-            &held,
-            || crate::seqdb::Oid::of_unrestricted(7),
-            "DELTABLAST",
-        )
+        .refuse(|| crate::seqdb::Oid::of_unrestricted(7), "DELTABLAST")
         .unwrap_err()
         .to_string();
     for words in [
@@ -4217,12 +4322,13 @@ fn a_dropped_report_asks_the_domain_database_only_for_a_sequence_found_as_a_quer
 /// - `Caught`: the query has no find and the sequence's Seq-align id has the own key of the
 ///   query's Seq-loc id (an id that differs in letter case alone: the first id of
 ///   `ref|NP_999999.1|lcl|myprot` is the Seq-loc's, so `lcl|myprot` is no catch);
-/// - `Query(found)`: the batch that makes the report holds the id, own or weak, before anything;
 /// - `Domain`: the data loader of deltablast's `-show_domain_hits` domain database may serve a
-///   sequence for the id (`ScopeDatabase::serves`).
+///   sequence for the id (`ScopeDatabase::serves`), before the catch.
+///
+/// (A sequence that a query of the batch that makes the report holds is that query's record,
+/// which the held report's walk makes: `blastp::held_report::MadeRecord::of_found`.)
 #[test]
-fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_database() {
-    use crate::seqid::relation::{Found, QueryFinds};
+fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
     let query = |text: &str, find: Option<DroppedFind>| DroppedQuery::new(&id(text), find, None);
     fn report_of(query: &DroppedQuery) -> DroppedReport<'_> {
         DroppedReport {
@@ -4283,47 +4389,8 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
         DroppedHit::Database
     );
 
-    // The queries of the batch that makes the report: own and weak, before the catch.
-    let (first_id, second_id) = (id("lcl|MyProt"), id("gb|AAQ00001.1|"));
-    let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &first_id), (1, &second_id)]);
-    let maker = DroppedReport {
-        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
-        ..report_of(&plain)
-    };
-    assert_eq!(
-        maker.hit(&subject("lcl|myprot")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 0,
-                weak: false,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(
-        maker.hit(&subject("gb|AAQ00001.1|")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 1,
-                weak: false,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(
-        maker.hit(&subject("gb|AAQ00001|")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 1,
-                weak: true,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(maker.hit(&subject("lcl|other")), DroppedHit::Database);
-
     // The domain database (`x7r/domqid`: lcl|Query_1, lcl|myprof, lcl|Query_2) before `-db`'s
-    // sequence; the maker's query comes before it.
+    // sequence.
     let domain_db = open_protein_db("x7r/domqid");
     let domain_lookup = domain_db.seqid_lookup().ok();
     let domain = ScopeDatabase {
@@ -4348,16 +4415,11 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
         with_domain.hit(&subject("lcl|Query_3")),
         DroppedHit::Database
     );
-    let scope = crate::blastinput::query_batch::index_of_bioseq_ids(&[id("lcl|Query_1")]);
     let both = DroppedReport {
-        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
         domain: Some(&domain),
         query: Some(&plain),
     };
-    assert!(matches!(
-        both.hit(&subject("lcl|Query_1")),
-        DroppedHit::Query { .. }
-    ));
+    assert_eq!(both.hit(&subject("lcl|Query_1")), DroppedHit::Domain);
     assert_eq!(both.hit(&subject("lcl|Query_2")), DroppedHit::Domain);
     // Past the domain database, the query's own catch.
     assert_eq!(both.hit(&subject("lcl|MyProt")), DroppedHit::Caught);
@@ -4369,11 +4431,9 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
 /// and the before-drop `dom/probe2/qfunv.mv1.dunv`): deltablast's `-show_domain_hits` domain call is
 /// a report of the dropped query with no domain database of its own (`domain: None`), and the query
 /// has left the scope. A domain database sequence with the query's own id (`gb|AB000001.1|`) or
-/// its weak form (`gb|AB000001|`) is the database's record, which the report writes plainly; the
-/// id that a query of the maker batch holds stays that query's.
+/// its weak form (`gb|AB000001|`) is the database's record, which the report writes plainly.
 #[test]
 fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database() {
-    use crate::seqid::relation::{Found, QueryFinds};
     // The query gb|AB000001.1| has a find (parse_deflines: the domain database's record).
     let query = DroppedQuery::new(
         &id("gb|AB000001.1|"),
@@ -4395,161 +4455,17 @@ fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database(
             "{text}"
         );
     }
-    // A query of the maker batch (the next batch) that holds the id, own or weak, keeps it.
-    let maker_id = id("gb|AB000001.1|");
-    let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &maker_id)]);
-    let maker_report = DroppedReport {
-        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
-        ..domain_report
-    };
-    assert_eq!(
-        maker_report.hit(&subject("gb|AB000001.1|")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 0,
-                weak: false,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(
-        maker_report.hit(&subject("gb|AB000001|")),
-        DroppedHit::Query {
-            found: Found::Query {
-                item: 0,
-                weak: true,
-            },
-            generated: false,
-        }
-    );
-    assert_eq!(
-        maker_report.hit(&subject("gb|AB000002.1|")),
-        DroppedHit::Database
-    );
 }
 
-/// `DroppedReport::hit` of a run without `-parse_deflines` (review 30 of line RG item X7-2c, C1:
-/// `ga.ps.serp_lig.f15`, the database's `lcl|Query_2` in the first query's report is the second
-/// query): the input records of the batch that makes the report (`ReportMaker::Generated`, the
-/// records 1 and 2, `Query_2` and `Query_3`) find a reported sequence by its generated id
-/// `lcl|Query_N` in any letter case, before the query's own catch; a generated id of a record
-/// outside that batch (the dropped batch's `Query_1`, a later batch's `Query_4`), a number with a
-/// leading zero and other ids are the database's.
+/// `DroppedHit::refuse`: the answers that the report writes are `Ok`; the domain database with
+/// `-show_domain_hits` refuses, naming the sequence's OID.
 #[test]
-fn a_dropped_reports_hit_by_a_generated_id_is_a_query_of_the_maker_batch_alone() {
-    use crate::seqid::relation::Found;
-    let maker = DroppedReport {
-        maker: Some(ReportMaker::Generated { first: 1, end: 3 }),
-        ..DroppedReport::default()
-    };
-    for (text, item) in [("lcl|Query_2", 0), ("lcl|query_2", 0), ("lcl|QUERY_3", 1)] {
-        assert_eq!(
-            maker.hit(&subject(text)),
-            DroppedHit::Query {
-                found: Found::Query { item, weak: false },
-                generated: true,
-            },
-            "{text}"
-        );
-    }
-    for text in [
-        "lcl|Query_1",
-        "lcl|Query_4",
-        "lcl|Query_02",
-        "lcl|Query_",
-        "lcl|myprot",
-        "gb|AAQ00001.1|",
-    ] {
-        assert_eq!(maker.hit(&subject(text)), DroppedHit::Database, "{text}");
-    }
-    // The dropped query `lcl|Query_1` with no find: its own id in another case is the catch's,
-    // the maker batch's query still comes first.
-    let dropped = DroppedQuery::new(&id("lcl|Query_1"), None, None);
-    let with_query = DroppedReport {
-        query: Some(&dropped),
-        ..maker
-    };
-    assert_eq!(with_query.hit(&subject("lcl|query_1")), DroppedHit::Caught);
-    assert!(matches!(
-        with_query.hit(&subject("lcl|Query_2")),
-        DroppedHit::Query {
-            generated: true,
-            ..
-        }
-    ));
-}
-
-/// `DroppedHit::refuse`: the answers that the report writes are `Ok`; a later batch's query
-/// refuses with the words of the query batch whose result makes the report, a weak find with the
-/// weak form, and the domain database with `-show_domain_hits`, each naming the sequence's OID.
-#[test]
-fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
-    use crate::seqid::relation::Found;
-    let reported = subject("lcl|MyProt");
+fn a_dropped_hits_refusals_name_the_domain_database() {
     let oid = || crate::seqdb::Oid::of_unrestricted(7);
-    assert!(DroppedHit::Database
-        .refuse(&reported, oid, "PSIBLAST")
-        .is_ok());
-    assert!(DroppedHit::Caught
-        .refuse(&reported, oid, "PSIBLAST")
-        .is_ok());
-    let own = DroppedHit::Query {
-        found: Found::Query {
-            item: 1,
-            weak: false,
-        },
-        generated: false,
-    }
-    .refuse(&reported, oid, "PSIBLAST")
-    .unwrap_err()
-    .to_string();
-    for words in [
-        "database sequence 7 has the Seq-id of a query read with -parse_deflines",
-        "the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16",
-        "this is not supported by LOSAT's PSIBLAST",
-    ] {
-        assert!(own.contains(words), "{words}: {own}");
-    }
-    let weak = DroppedHit::Query {
-        found: Found::Query {
-            item: 1,
-            weak: true,
-        },
-        generated: false,
-    }
-    .refuse(&subject("gb|AAQ00001|"), oid, "DELTABLAST")
-    .unwrap_err()
-    .to_string();
-    for words in [
-        "database sequence 7 has the Seq-align id gb|AAQ00001|",
-        "match weakly",
-        "the query batch whose result makes its XML2 and JSON report",
-        "LOSAT's DELTABLAST",
-    ] {
-        assert!(weak.contains(words), "{words}: {weak}");
-    }
-    // A query found by its generated id: named as the generated id's refusals name it.
-    let generated = DroppedHit::Query {
-        found: Found::Query {
-            item: 0,
-            weak: false,
-        },
-        generated: true,
-    }
-    .refuse(&subject("lcl|Query_2"), oid, "PSIBLAST")
-    .unwrap_err()
-    .to_string();
-    for words in [
-        "database sequence 7 has the Seq-id lcl|Query_2, the id of a query (generated, or the \
-         PSSM's) in the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16",
-        "NCBI BLAST+ shows the query for it)",
-        "LOSAT's PSIBLAST",
-    ] {
-        assert!(generated.contains(words), "{words}: {generated}");
-    }
-    assert!(!generated.contains("-parse_deflines"), "{generated}");
+    assert!(DroppedHit::Database.refuse(oid, "PSIBLAST").is_ok());
+    assert!(DroppedHit::Caught.refuse(oid, "PSIBLAST").is_ok());
     let domain = DroppedHit::Domain
-        .refuse(&reported, oid, "DELTABLAST")
+        .refuse(oid, "DELTABLAST")
         .unwrap_err()
         .to_string();
     for words in [

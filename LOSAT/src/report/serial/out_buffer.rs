@@ -128,6 +128,10 @@ pub struct BufferPiece {
     /// alive, posting `line N: <trace>: write fault` instead of `~CObjectOStream::Close`'s
     /// `byte P: stack is empty: write fault`.
     pub byte_block_trace: Option<String>,
+    /// In a byte block, the ends of line of the document before it that NCBI's line count does
+    /// not count (those of a delay buffer's or a string's bytes, `Encoder::raw_eols`): the
+    /// post's line leaves them out (`ostream::write_fault_post`). 0 outside a byte block.
+    pub raw_eols: u64,
 }
 
 impl BufferPiece {
@@ -138,6 +142,7 @@ impl BufferPiece {
             size,
             leave,
             byte_block_trace: None,
+            raw_eols: 0,
         }
     }
 }
@@ -520,7 +525,8 @@ impl OutBuffer {
     /// The buffer calls of one `Encoder` call that wrote `bytes` (`piece`). `posts` are the
     /// offsets in `bytes` at which NCBI posts a replaced byte (before the byte's `#`); `written`
     /// gets `written()` at each of them. The end of a document writes everything (the ASN.1
-    /// text separator after it, objostrasn.cpp:941-945).
+    /// text separator after it, objostrasn.cpp:941-945). `eol_indent` is the indentation after
+    /// every end of line of the markup in `bytes` (`Encoder::eol_indent`), `None` to count it.
     ///
     /// A call whose bytes end before the end of the buffer's room makes no write: NCBI's buffer
     /// writes to its output only in `DoReserve` (a `Skip` or `Reserve` that does not fit), in a
@@ -536,24 +542,38 @@ impl OutBuffer {
         &mut self,
         piece: Piece,
         bytes: &[u8],
+        eol_indent: Option<usize>,
         posts: &[usize],
         written: &mut Vec<u64>,
     ) {
         self.byte_block_from = usize::MAX;
-        if !(posts.is_empty() && self.add_in_room(piece, bytes)) {
-            self.put_calls(piece, bytes, posts, written);
+        if !(posts.is_empty() && self.add_in_room(piece, bytes.len(), || bytes)) {
+            self.put_calls(piece, bytes, eol_indent, posts, written);
         }
     }
 
-    /// `put` of a call without posts whose bytes end before the end of the buffer's room: adds
-    /// them and says so. `put`'s first test, which `encoder::Traced` makes itself before it calls
-    /// `put`: such a call writes no piece, so `byte_block_from` (read only after a `put`) stays.
+    /// `put` of a call without posts whose `count` bytes end before the end of the buffer's room:
+    /// adds them and says so. `put`'s first test, which `encoder::Traced` makes itself before it
+    /// calls `put`: such a call writes no piece, so `byte_block_from` (read only after a `put`)
+    /// stays. The room needs only the count; the bytes (`bytes`) are read under debug_assertions,
+    /// for the guard (`check_room`).
     #[inline(always)]
-    pub(super) fn add_in_room(&mut self, piece: Piece, bytes: &[u8]) -> bool {
-        if self.used + bytes.len() < self.capacity && Self::puts_its_bytes(self.stream, piece) {
+    pub(super) fn add_in_room<'b>(
+        &mut self,
+        piece: Piece,
+        count: usize,
+        bytes: impl FnOnce() -> &'b [u8],
+    ) -> bool {
+        if self.used + count < self.capacity && Self::puts_its_bytes(self.stream, piece) {
             #[cfg(debug_assertions)]
-            self.check_room(piece, bytes);
-            self.used += bytes.len();
+            {
+                let bytes = bytes();
+                debug_assert_eq!(bytes.len(), count, "the count differs from the bytes");
+                self.check_room(piece, bytes);
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = bytes;
+            self.used += count;
             return true;
         }
         false
@@ -579,7 +599,7 @@ impl OutBuffer {
             pieces: Vec::new(),
             ..*self
         };
-        calls.put_calls(piece, bytes, &[], &mut Vec::new());
+        calls.put_calls(piece, bytes, None, &[], &mut Vec::new());
         assert!(
             calls.pieces.is_empty()
                 && calls.written == self.written
@@ -598,10 +618,17 @@ impl OutBuffer {
 
     /// `put`'s calls one by one.
     #[inline(never)]
-    fn put_calls(&mut self, piece: Piece, bytes: &[u8], posts: &[usize], written: &mut Vec<u64>) {
+    fn put_calls(
+        &mut self,
+        piece: Piece,
+        bytes: &[u8],
+        eol_indent: Option<usize>,
+        posts: &[usize],
+        written: &mut Vec<u64>,
+    ) {
         if piece == Piece::End && self.stream == Stream::Json {
             // `EndBlock` and `PutEol`, then `EndOfWrite`'s `FlushBuffer()`.
-            self.json_markup(bytes);
+            self.json_markup(bytes, eol_indent);
             if self.used > 0 {
                 self.pieces.push(BufferPiece::new(self.used, 0));
             }
@@ -634,10 +661,10 @@ impl OutBuffer {
             return;
         }
         match self.stream {
-            Stream::AsnText => self.asn_text(piece, bytes, posts, written),
+            Stream::AsnText => self.asn_text(piece, bytes, eol_indent, posts, written),
             Stream::AsnBinary => self.asn_binary(piece, bytes, posts, written),
             Stream::Xml => self.xml(piece, bytes, posts, written),
-            Stream::Json => self.json(piece, bytes),
+            Stream::Json => self.json(piece, bytes, eol_indent),
         }
     }
 
@@ -649,9 +676,9 @@ impl OutBuffer {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:797-809
     /// (`x_WriteString`, `WriteEscapedChar` and `NameSeparator` are quoted at
     /// `json::JsonEncoder`.)
-    fn json(&mut self, piece: Piece, bytes: &[u8]) {
+    fn json(&mut self, piece: Piece, bytes: &[u8], eol_indent: Option<usize>) {
         match piece {
-            Piece::Header | Piece::Markup | Piece::End => self.json_markup(bytes),
+            Piece::Header | Piece::Markup | Piece::End => self.json_markup(bytes, eol_indent),
             Piece::Str | Piece::Enum if bytes.first() == Some(&b'"') => {
                 self.json_string(bytes);
             }
@@ -660,15 +687,16 @@ impl OutBuffer {
         }
     }
 
-    /// JSON markup: an end of line and its indentation, a key in quotes, and single bytes.
-    fn json_markup(&mut self, bytes: &[u8]) {
+    /// JSON markup: an end of line and its indentation (`eol_indent`, else counted), a key in
+    /// quotes, and single bytes.
+    fn json_markup(&mut self, bytes: &[u8], eol_indent: Option<usize>) {
         let mut i = 0;
         while i < bytes.len() {
             match bytes[i] {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = leading_bytes(&bytes[i..], b' ');
+                    let indent = indentation(&bytes[i..], eol_indent);
                     self.skip(indent);
                     i += indent;
                 }
@@ -714,7 +742,14 @@ impl OutBuffer {
     }
 
     /// The calls of `CObjectOStreamAsn` (objostrasn.cpp).
-    fn asn_text(&mut self, piece: Piece, bytes: &[u8], posts: &[usize], written: &mut Vec<u64>) {
+    fn asn_text(
+        &mut self,
+        piece: Piece,
+        bytes: &[u8],
+        eol_indent: Option<usize>,
+        posts: &[usize],
+        written: &mut Vec<u64>,
+    ) {
         match piece {
             // `WriteId` of the type name and `PutString` of `" ::= "` (objostrasn.cpp:105-111).
             Piece::Header => {
@@ -722,7 +757,7 @@ impl OutBuffer {
                 self.skip(name);
                 self.skip(bytes.len() - name);
             }
-            Piece::Markup => self.asn_text_markup(bytes),
+            Piece::Markup => self.asn_text_markup(bytes, eol_indent),
             // `PutInt4`, `PutInt8`, `PutString` of `"TRUE"`, `PutString` of `"NULL"`.
             Piece::Number | Piece::Bool => self.skip(bytes.len()),
             Piece::Raw => self.write_reader(bytes.len()),
@@ -766,15 +801,15 @@ impl OutBuffer {
     /// The markup of ASN.1 text: `PutChar` of `,` `{` `}` and of the space after a name,
     /// `PutEol` (an end of line, then a `Skip` of the indentation), `PutString` of a member or
     /// variant name (`NextElement`, `StartBlock`, `EndBlock`, `WriteMemberId`,
-    /// objostrasn.cpp:539-561, 646-667).
-    fn asn_text_markup(&mut self, bytes: &[u8]) {
+    /// objostrasn.cpp:539-561, 646-667). The indentation is `eol_indent`, else counted.
+    fn asn_text_markup(&mut self, bytes: &[u8], eol_indent: Option<usize>) {
         let mut i = 0;
         while i < bytes.len() {
             match bytes[i] {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = leading_bytes(&bytes[i..], b' ');
+                    let indent = indentation(&bytes[i..], eol_indent);
                     self.skip(indent);
                     i += indent;
                 }
@@ -1018,6 +1053,24 @@ impl OutBuffer {
             self.skip(end);
         }
         end
+    }
+}
+
+/// The indentation at the start of `bytes`, after an end of line of markup: `eol_indent`, which
+/// the encoder handed (`Encoder::eol_indent`), else the spaces there counted. Under
+/// debug_assertions the handed indentation is checked against the count.
+#[inline(always)]
+fn indentation(bytes: &[u8], eol_indent: Option<usize>) -> usize {
+    match eol_indent {
+        Some(indent) => {
+            debug_assert_eq!(
+                indent,
+                leading_bytes(bytes, b' '),
+                "the indentation handed differs from the spaces after the end of line"
+            );
+            indent
+        }
+        None => leading_bytes(bytes, b' '),
     }
 }
 
@@ -1279,12 +1332,12 @@ fn xml_calls(
                 next_post += 1;
             }
             post_at = posts.get(next_post).copied().unwrap_or(usize::MAX);
-            buffer.put(piece, &document[start..text_end], &here, written);
+            buffer.put(piece, &document[start..text_end], None, &here, written);
             if written.len() >= limit {
                 break;
             }
         } else {
-            buffer.put(piece, &document[start..text_end], &[], written);
+            buffer.put(piece, &document[start..text_end], None, &[], written);
         }
         i = text_end.max(i);
         if i == start {

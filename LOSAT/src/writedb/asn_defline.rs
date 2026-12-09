@@ -37,8 +37,8 @@ use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::defline_set::{cmp_nocase, compare, object_id_number, Sic};
 use crate::seqid::label;
 use crate::seqid::mask_handle::{
-    handle_tree, mask_handle_key, pdb_normalized, textseq_pack_prefix, textseq_packs, GiimTree,
-    TreeHandle,
+    handle_tree, mask_handle_key, pdb_normalized, textseq_pack_prefix, unpacked_accession,
+    GiimTree, TreeHandle, UnpackedAccessions,
 };
 use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 
@@ -752,6 +752,62 @@ struct MrnaFeature {
 const RNA_TYPE_MRNA: i32 = 2;
 /// The keys of the imported features a CDS may name as its parent (`MrnaFeature`).
 const SEGMENT_KEYS: [&[u8]; 4] = [b"C_region", b"V_segment", b"D_segment", b"J_segment"];
+
+/// Whether a feature of the data `fchoice` (its value `fval`) is one a CDS may name as its parent
+/// by Feat-id (`MrnaFeature`): an imported key of an immunoglobulin segment (`segment`), or an RNA
+/// of type mRNA.
+fn parent_kind(fchoice: usize, fval: &Value) -> (bool, bool) {
+    let segment = fchoice == member::seqfeatdata::IMP.index()
+        && matches!(
+            fval.member(member::imp_feat::KEY.index()),
+            Some(Value::Str(k)) if SEGMENT_KEYS.contains(&k.as_slice())
+        );
+    let mrna = fchoice == member::seqfeatdata::RNA.index()
+        && matches!(
+            fval.member(member::rna_ref::TYPE.index()),
+            Some(Value::Enum(RNA_TYPE_MRNA))
+        );
+    (segment, mrna)
+}
+
+/// Whether `TseFeatureIndex::extract_feature` records a feature of the data `fchoice` (its value
+/// `fval`), which a title may read: a parent a CDS may name (`parent_kind`), a Prot-ref, a gene, a
+/// CDS or a BioSource. Of every other feature it notes the Seq-ids alone.
+fn recorded_kind(fchoice: usize, fval: &Value) -> bool {
+    let (segment, mrna) = parent_kind(fchoice, fval);
+    segment || mrna || feature_kind(fchoice)
+}
+
+/// Whether a feature of the data `fchoice` is a Prot-ref, a gene, a CDS or a BioSource, which
+/// `TseFeatureIndex::extract_feature` records with its location.
+fn feature_kind(fchoice: usize) -> bool {
+    fchoice == member::seqfeatdata::PROT.index()
+        || fchoice == member::seqfeatdata::GENE.index()
+        || fchoice == member::seqfeatdata::CDREGION.index()
+        || fchoice == member::seqfeatdata::BIOSRC.index()
+}
+
+/// Whether the Seq-annots `annots` of a Bioseq hold a feature that the TSE feature index records
+/// (`recorded_kind`), in a feature table: no other annotation adds to the index but Seq-ids
+/// (`TseFeatureIndex::scan_annots`), which a title reads only to find the Bioseq of a recorded
+/// feature's location or of a sequence map's piece.
+pub(crate) fn annots_record_features(annots: &[Value]) -> bool {
+    annots.iter().any(|annot| {
+        match annot
+            .member(member::seq_annot::DATA.index())
+            .and_then(as_choice)
+        {
+            Some((choice, feats)) if choice == member::seq_annot::data::FTABLE.index() => {
+                as_list(feats).unwrap_or_default().iter().any(|feat| {
+                    feat.member(member::seq_feat::DATA.index())
+                        .and_then(as_choice)
+                        .is_some_and(|(fchoice, fval)| recorded_kind(fchoice, fval))
+                })
+            }
+            _ => false,
+        }
+    })
+}
 
 /// The feature whose gene `overlap_gene` picks: a CDS, or the parent it names. Its address names
 /// the feature in the keys of the order ties.
@@ -1653,22 +1709,20 @@ impl<'a> FieldIndex<'a> {
     }
 }
 
-/// The trees and upper-case accessions, sorted, of the text handles that are not packed which NCBI's
-/// object manager holds while it makes the entry's titles: of the Bioseqs, and of the locations
-/// and products of the features `feature_text_ids`.
+/// The unpacked accessions of the text handles which NCBI's object manager holds while it makes
+/// the entry's titles (`UnpackedAccessions`): of the Bioseqs, and of the locations and products of
+/// the features `feature_text_ids`.
 fn held_accessions(
     bioseq_ids: &[&[ParsedSeqId]],
     feature_text_ids: &[(u8, Box<[u8]>)],
-) -> Vec<(u8, Box<[u8]>)> {
-    let mut held: Vec<(u8, Box<[u8]>)> = bioseq_ids
-        .iter()
-        .flat_map(|ids| ids.iter())
-        .filter_map(unpacked_accession)
-        .chain(feature_text_ids.iter().cloned())
-        .collect();
-    held.sort_unstable();
-    held.dedup();
-    held
+) -> UnpackedAccessions {
+    UnpackedAccessions::of(
+        bioseq_ids
+            .iter()
+            .flat_map(|ids| ids.iter())
+            .filter_map(unpacked_accession)
+            .chain(feature_text_ids.iter().cloned()),
+    )
 }
 
 fn text_accession(text: &TextseqId) -> Option<&[u8]> {
@@ -2183,18 +2237,8 @@ impl TseFeatureIndex {
         // (another RNA type, another imported key) leaves the gene to the overlap.
         // NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1138-1157
         // NCBI reference (598d8ae6): c++/src/objects/seqfeat/SeqFeatData.cpp:311-327
-        let segment = fchoice == member::seqfeatdata::IMP.index()
-            && matches!(
-                fval.member(member::imp_feat::KEY.index()),
-                Some(Value::Str(k)) if SEGMENT_KEYS.contains(&k.as_slice())
-            );
-        if segment
-            || (fchoice == member::seqfeatdata::RNA.index()
-                && matches!(
-                    fval.member(member::rna_ref::TYPE.index()),
-                    Some(Value::Enum(RNA_TYPE_MRNA))
-                ))
-        {
+        let (segment, mrna) = parent_kind(fchoice, fval);
+        if segment || mrna {
             let loc = feat
                 .member(member::seq_feat::LOCATION.index())
                 .map(|l| extract_loc(l, &mut self.interner))
@@ -2242,11 +2286,7 @@ impl TseFeatureIndex {
                 trans_splicing,
             });
         }
-        if fchoice != member::seqfeatdata::PROT.index()
-            && fchoice != member::seqfeatdata::GENE.index()
-            && fchoice != member::seqfeatdata::CDREGION.index()
-            && fchoice != member::seqfeatdata::BIOSRC.index()
-        {
+        if !feature_kind(fchoice) {
             return;
         }
         let seq_order = self.next_order;
@@ -2466,7 +2506,7 @@ impl TseFeatureIndex {
         let mut unresolved_key = Vec::with_capacity(n);
         let mut ties = Vec::new();
         let mut dynamic = Vec::new();
-        let mut blockers: Option<Vec<(u8, Box<[u8]>)>> = None;
+        let mut blockers: Option<UnpackedAccessions> = None;
         self.map_text_ids.sort_unstable_by(|a, b| {
             (a.tree, &a.accession, a.bio).cmp(&(b.tree, &b.accession, b.bio))
         });
@@ -2774,8 +2814,9 @@ impl TseFeatureIndex {
 
     /// Keeps of the name matches `name_cands` of a packed `pir` or `prf` accession with the
     /// prefix `prefix` those that NCBI's `FindMatch` takes: in a tree where no handle has an
-    /// accession that is not packed and starts with `prefix` in any letter case (the first such
-    /// accession at or after `prefix` sends the search to the accessions). `held` are the
+    /// accession that is not packed and starts with `prefix` in any letter case
+    /// (`UnpackedAccessions::blocks`: the first such accession at or after `prefix` sends the
+    /// search to the accessions). `held` are the
     /// accessions of the handles the entry holds from the start (`held_accessions`). Moves out
     /// and gives the name matches that stay unsure, all of them where Seq-ids LOSAT does not read
     /// may hold such an accession (`unindexed_ids`), and, by tree, those of the trees where
@@ -2784,20 +2825,15 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200,1438-1490
     fn accession_name_match(
         &self,
-        held: &[(u8, Box<[u8]>)],
+        held: &UnpackedAccessions,
         prefix: &[u8],
         name_cands: &mut Vec<Candidate>,
     ) -> (Vec<Candidate>, Vec<NameTree>) {
         let prefix = prefix.to_ascii_uppercase();
-        let held_in = |tree: u8| {
-            let at = held.partition_point(|(t, a)| (*t, &a[..]) < (tree, &prefix[..]));
-            held.get(at)
-                .is_some_and(|(t, a)| *t == tree && a.starts_with(&prefix))
-        };
         let mut open_trees: Vec<u8> = name_cands.iter().map(|c| c.tree).collect();
         open_trees.sort_unstable();
         open_trees.dedup();
-        open_trees.retain(|&tree| !held_in(tree));
+        open_trees.retain(|&tree| !held.blocks(tree, &prefix));
         name_cands.retain(|c| open_trees.contains(&c.tree));
         if self.unindexed_ids {
             return (std::mem::take(name_cands), Vec::new());
@@ -6656,22 +6692,6 @@ pub(super) fn for_each_packed_point(points: &Value, mut f: impl FnMut(i64)) -> u
     count
 }
 
-/// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an
-/// accession, which NCBI's text tree keeps by its accession (`m_ByAcc`).
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200
-fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
-    let text = id.textseq()?;
-    if textseq_packs(text) {
-        return None;
-    }
-    let accession = text.accession.as_deref()?;
-    Some((
-        handle_tree(id),
-        accession.to_ascii_uppercase().into_boxed_slice(),
-    ))
-}
-
 /// What `extract_nested` finds of a `mix` or `equiv` besides its pieces and Seq-ids.
 struct Nested {
     /// `s_GetStrand` without a scope.
@@ -9108,32 +9128,105 @@ pub(crate) fn generate_asn_bioseq_title(
     index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
+    let shape = BioseqShape {
+        is_aa,
+        is_na,
+        repr,
+        length,
+    };
+    let made = make_asn_bioseq_title(
+        bio_idx, ids, bio_descr, ancestors, inst, shape, index, false, warn,
+    )?;
+    match made.defline {
+        Ok((_, true)) => Err(WriteDbError::Unsupported(
+            concat!(
+                "a title ",
+                crate::report::defline::punctuation_title!("NCBI makeblastdb crashes")
+            )
+            .to_string(),
+        )),
+        Ok((text, false)) => {
+            for post in &made.posts {
+                warn(post);
+            }
+            Ok(AsnTitle {
+                text,
+                alternatives: made.alternatives,
+                pick_order: made.pick_order,
+            })
+        }
+        Err(()) => {
+            for post in &made.posts {
+                warn(post);
+            }
+            // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:4530-4533
+            Err(WriteDbError::Exception(NcbiException::new(
+                ThrowSite {
+                    file: "src/corelib/ncbistr.cpp",
+                    line: 4531,
+                    kind: "CStringException::eBadArgs",
+                    function: Some("ncbi::NStr::HtmlDecode"),
+                },
+                "Unable to guess the source string encoding",
+            )))
+        }
+    }
+}
+
+/// One title of a Bioseq as `generate_asn_bioseq_title` makes it, before its ends: the text and
+/// whether NCBI's `x_CleanAndCompress` reads past its end (`Err(())` where `NStr::HtmlDecode`
+/// threw), the other texts that NCBI may make (`AsnTitle::alternatives`), the code of their tie,
+/// and the posts that the title writes once it is made.
+pub(super) struct MadeAsnTitle {
+    pub(super) defline: Result<(Vec<u8>, bool), ()>,
+    pub(super) alternatives: Vec<Vec<u8>>,
+    pub(super) pick_order: Option<&'static str>,
+    pub(super) posts: Vec<Vec<u8>>,
+}
+
+/// `CDeflineGenerator::GenerateDefline` of Bioseq `bio_idx` of a TSE (`generate_asn_bioseq_title`)
+/// with the flags 0 or `fLeavePrefixSuffix` (`leave_prefix_suffix`). The ends that NCBI's
+/// generator itself reaches (a descriptor stated as NULL, an exception of its feature walks)
+/// write their posts with `warn` and are `Err`; so are LOSAT's refusals, which write none.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
+pub(super) fn make_asn_bioseq_title(
+    bio_idx: usize,
+    ids: &[ParsedSeqId],
+    bio_descr: &[Value],
+    ancestors: &[&[Value]],
+    inst: &Value,
+    shape: BioseqShape,
+    index: Option<&TseFeatureIndex>,
+    leave_prefix_suffix: bool,
+    warn: Warn<'_>,
+) -> Result<MadeAsnTitle, WriteDbError> {
     // The posts are written once the title is; a refusal writes none.
     let mut posts: Vec<Vec<u8>> = Vec::new();
-    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
-    // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
-    // through its reference (its loop needs the comments, so it ends at the last): one stated as
-    // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
     let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
-    let Ok(inp) = bioseq_defline_input(
+    let mut inp = DeflineInput::default();
+    match asn_defline_input(
         ids,
         bio_descr,
         ancestors,
         inst,
-        (is_aa, is_na),
-        repr,
-        length,
+        shape,
         may_have_autodef,
-        &mut |w| post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec())),
-    ) else {
-        let muted = crate::ncbi_exception::main_diag_failbit();
-        if muted {
-            for post in &posts {
-                warn(post);
+        &mut posts,
+        &mut inp,
+    ) {
+        Ok(()) => {}
+        Err(()) => {
+            let muted = crate::ncbi_exception::main_diag_failbit();
+            if muted {
+                for post in &posts {
+                    warn(post);
+                }
             }
+            return Err(super::asn_source::null_pointer(muted));
         }
-        return Err(super::asn_source::null_pointer(muted));
     };
+    inp.leave_prefix_suffix = leave_prefix_suffix;
 
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
@@ -9203,76 +9296,78 @@ pub(crate) fn generate_asn_bioseq_title(
             .map_err(|_| ());
         ((defline, Vec::new(), None, false), Vec::new(), None)
     };
-    let mut post_all = |posts: &[Vec<u8>]| {
-        for msg in posts.iter().chain(&title_posts) {
-            warn(&msg[..]);
-        }
-    };
+    posts.extend(title_posts);
     if let Some(t) = thrown {
         // A refusal writes no posts.
         if !matches!(t, Thrown::Unmodeled(_)) {
-            post_all(&posts);
+            for post in &posts {
+                warn(post);
+            }
         }
         return Err(t.into_error());
     }
-    match defline {
-        Ok((_, true)) => Err(WriteDbError::Unsupported(
-            concat!(
-                "a title ",
-                crate::report::defline::punctuation_title!("NCBI makeblastdb crashes")
-            )
-            .to_string(),
-        )),
-        Ok((text, false)) => {
-            post_all(&posts);
-            let alternatives = others
-                .into_iter()
-                .filter_map(|(defline, ..)| defline.ok().map(|(text, _)| text))
-                .collect();
-            Ok(AsnTitle {
-                text,
-                alternatives,
-                pick_order,
-            })
-        }
-        Err(()) => {
-            post_all(&posts);
-            // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:4530-4533
-            Err(WriteDbError::Exception(NcbiException::new(
-                ThrowSite {
-                    file: "src/corelib/ncbistr.cpp",
-                    line: 4531,
-                    kind: "CStringException::eBadArgs",
-                    function: Some("ncbi::NStr::HtmlDecode"),
-                },
-                "Unable to guess the source string encoding",
-            )))
+    Ok(MadeAsnTitle {
+        defline,
+        alternatives: others
+            .into_iter()
+            .filter_map(|(defline, ..)| defline.ok().map(|(text, _)| text))
+            .collect(),
+        pick_order,
+        posts,
+    })
+}
+
+/// What `make_asn_bioseq_title` reads of a Bioseq's `inst`: its molecule (`is_aa`, `is_na`),
+/// `repr` and length.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BioseqShape {
+    pub(crate) is_aa: bool,
+    pub(crate) is_na: bool,
+    pub(crate) repr: i32,
+    pub(crate) length: u64,
+}
+
+impl BioseqShape {
+    /// The shape of an `inst` whose `mol` is `mol` (`Seq-inst.mol`: 3 aa; 1 dna, 2 rna, 4 na),
+    /// `repr` `repr` (each 0 where unset) and length `length` (`Seq-inst.length`, which the
+    /// caller has read).
+    pub(crate) fn of_parts(mol: i32, repr: i32, length: u64) -> Self {
+        BioseqShape {
+            is_aa: mol == 3,
+            is_na: matches!(mol, 1 | 2 | 4),
+            repr,
+            length,
         }
     }
 }
 
-/// `CDeflineGenerator::x_SetFlags` of a typed ASN.1 Bioseq (its Seq-ids `ids`, `descr`
-/// `bio_descr`, `inst`, molecule `(is_aa, is_na)`, `repr` and `length`) under the sets whose
-/// descriptors `ancestors` lists, innermost first (`CSeqdesc_CI`: the Bioseq's own descriptors,
-/// then each parent's), with `CSeq_id::IdentifyAccession`'s warnings to `on_warning`: the input
-/// of the generator before the features. `Err(())`: a descriptor stated as NULL, which ends the
-/// run. The one owner of the descriptors' reading for every program that titles such a Bioseq
-/// (makeblastdb's ASN.1 input, the queries of `-import_search_strategy`).
+/// What `CDeflineGenerator::x_SetFlags` reads of a Bioseq, written into the default input `inp`
+/// (in place: the input is large): its Seq-ids `ids` (each warning of the accession guide in
+/// `posts`), its descriptors `bio_descr` and those of its sets `ancestors`, innermost first
+/// (`CSeqdesc_CI`: the Bioseq's own descriptors, then each parent's), and its `inst`;
+/// `Err(())` where a descriptor is stated as NULL. The one owner of this reading for every
+/// program that titles a typed ASN.1 Bioseq: makeblastdb's ASN.1 input, the Bioseqs of a
+/// request (`asn_source::lone_bioseq_titles`) and the queries of `-import_search_strategy`.
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn bioseq_defline_input<'a>(
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1150
+pub(crate) fn asn_defline_input<'a>(
     ids: &'a [ParsedSeqId],
     bio_descr: &'a [Value],
     ancestors: &[&'a [Value]],
     inst: &'a Value,
-    (is_aa, is_na): (bool, bool),
-    repr: i32,
-    length: u64,
+    shape: BioseqShape,
     may_have_autodef: bool,
-    on_warning: &mut dyn FnMut(crate::seqid::accguide::SeqIdWarning),
-) -> Result<DeflineInput<'a>, ()> {
+    posts: &mut Vec<Vec<u8>>,
+    inp: &mut DeflineInput<'a>,
+) -> Result<(), ()> {
+    let BioseqShape {
+        is_aa,
+        is_na,
+        repr,
+        length,
+    } = shape;
     let is_seg = repr == seq_repr::SEG;
+
     let is_delta = repr == seq_repr::DELTA;
     let is_virtual = repr == seq_repr::VIRTUAL;
     let is_map = repr == seq_repr::MAP;
@@ -9280,39 +9375,41 @@ pub(crate) fn bioseq_defline_input<'a>(
         Some(Value::Enum(v)) => *v,
         _ => topology::LINEAR,
     };
+    let sid = classify_seq_ids_full(ids, is_virtual, &mut |w| {
+        post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec()));
+    });
 
-    let sid = classify_seq_ids_full(ids, is_virtual, on_warning);
+    inp.is_na = is_na;
+    inp.is_aa = is_aa;
+    inp.topology = topo;
+    inp.length = length;
+    inp.is_seg = is_seg;
+    inp.is_delta = is_delta;
+    inp.is_virtual = is_virtual;
+    inp.is_map = is_map;
+    inp.is_nc = sid.is_nc;
+    inp.is_nm = sid.is_nm;
+    inp.is_nr = sid.is_nr;
+    inp.is_nz = sid.is_nz;
+    inp.is_wp = sid.is_wp;
+    inp.third_party = sid.third_party;
+    inp.wgs_master = sid.wgs_master;
+    inp.tsa_master = sid.tsa_master;
+    inp.general_str = sid.general_str;
+    inp.general_id = sid.general_id;
+    inp.is_pdb = sid.is_pdb;
+    inp.pdb_chain_id = sid.pdb_chain_id;
+    inp.pdb_chain = sid.pdb_chain;
+    inp.is_patent = sid.is_patent;
+    inp.patent_sequence = sid.patent_sequence;
+    inp.patent_country = sid.patent_country;
+    inp.patent_number = sid.patent_number;
 
-    let mut inp = DeflineInput {
-        is_na,
-        is_aa,
-        topology: topo,
-        length,
-        is_seg,
-        is_delta,
-        is_virtual,
-        is_map,
-        is_nc: sid.is_nc,
-        is_nm: sid.is_nm,
-        is_nr: sid.is_nr,
-        is_nz: sid.is_nz,
-        is_wp: sid.is_wp,
-        third_party: sid.third_party,
-        wgs_master: sid.wgs_master,
-        tsa_master: sid.tsa_master,
-        general_str: sid.general_str,
-        general_id: sid.general_id,
-        is_pdb: sid.is_pdb,
-        pdb_chain_id: sid.pdb_chain_id,
-        pdb_chain: sid.pdb_chain,
-        is_patent: sid.is_patent,
-        patent_sequence: sid.patent_sequence,
-        patent_country: sid.patent_country,
-        patent_number: sid.patent_number,
-        ..DeflineInput::default()
-    };
-
-    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, &mut inp)?;
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
+    // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
+    // through its reference (its loop needs the comments, so it ends at the last): one stated as
+    // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
+    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, inp)?;
 
     if is_map {
         if let Some(enz) = extract_map_r_enzyme(inst) {
@@ -9324,7 +9421,32 @@ pub(crate) fn bioseq_defline_input<'a>(
     if is_delta {
         inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
     }
-    Ok(inp)
+    Ok(())
+}
+
+/// `CDeflineGenerator::GenerateDefline` of a Bioseq that its scope holds as a Seq-entry of its
+/// own (`asn_source::lone_bioseq_titles`), without a feature index: the flags 0 and
+/// `fLeavePrefixSuffix` of one input in one pass (`report::defline::generate_defline_titles`).
+/// `Ok(None)` where the index can answer the titles (`index_answers`, given whether the Bioseq
+/// has an `AutodefOptions` descriptor): `make_asn_bioseq_title` makes them then. `Err(())` where
+/// a descriptor is stated as NULL. The accession guide's warnings are not written, as the
+/// formatters' other titles write none (`report::defline::bioseq_facts`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
+pub(super) fn lone_titles_without_index(
+    ids: &[ParsedSeqId],
+    bio_descr: &[Value],
+    inst: &Value,
+    shape: BioseqShape,
+    index_answers: impl FnOnce(bool) -> bool,
+) -> Result<Option<crate::report::defline::BioseqTitles>, ()> {
+    let mut posts = Vec::new();
+    let mut inp = DeflineInput::default();
+    asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts, &mut inp)?;
+    if index_answers(inp.has_autodef) {
+        return Ok(None);
+    }
+    Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
 }
 
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning

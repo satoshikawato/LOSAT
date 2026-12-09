@@ -141,7 +141,9 @@ pub struct ReplacedChar {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Replaced {
     pub byte: u8,
-    /// The position in the bytes that the encoder holds.
+    /// Where NCBI posts the byte: a line is the document's (1 + `Encoder::eols`, whether the
+    /// ends of line are held or handed on); a byte is in the bytes that the encoder holds
+    /// (`Traced` adds those it handed on).
     pub position: StreamPosition,
     /// Whether NCBI's message quotes the string (the text and binary streams, not XML).
     pub with_string: bool,
@@ -601,8 +603,52 @@ pub trait Encoder {
     fn held(&self) -> &[u8] {
         &[]
     }
-    /// Drops the first `count` bytes of `held`, which `Traced` has handed on (the bytes that
-    /// NCBI's buffer has written to its output). The default holds nothing.
+    /// The number of bytes `held`. An encoder whose bytes held start at an offset in its buffer
+    /// (after the bytes that `drop_held` keeps, `drop_front`) counts them without that slice:
+    /// `Traced` asks around every call (`Traced::call`), where the slice's bounds check would
+    /// cost each call. The default is `held`'s length.
+    fn held_count(&self) -> usize {
+        self.held().len()
+    }
+    /// The indentation after every end of line that the last call wrote, for `Traced`'s model
+    /// of NCBI's buffer, which then skips that many spaces without counting them; `None` where
+    /// the model counts them (the ends of line of one call may differ in indentation, as XML's
+    /// tags do). The default counts them.
+    fn eol_indent(&self) -> Option<usize> {
+        None
+    }
+    /// The ends of line that the encoder has written since it started and that NCBI's line
+    /// count counts, as it writes them (each end of line, a wrap's, one inserted at a word end,
+    /// the XML document's last: `COStreamBuffer::PutEol` and `PutEolAtWordEnd`), whether held
+    /// (`held`) or dropped since (`drop_held`, `flush_to`): a line position (`position`,
+    /// `take_replaced`) is 1 + this count when it is given, so that no byte is read for it.
+    /// `None` for an encoder whose positions are not lines (the JSON and binary streams); the
+    /// default.
+    ///
+    /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:366-379
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139
+    fn eols(&self) -> Option<u64> {
+        None
+    }
+    /// The ends of line that the encoder has written as bytes of a delay buffer (`delayed`,
+    /// `COStreamBuffer::Write`), of a string (`PutChar`) or of the ASN.1 text separator after
+    /// the document (`PutString`), which NCBI's line count does not count (`eols`): with
+    /// `eols`, every end of line of the bytes written (`Traced`'s debug checks), and the ends of
+    /// line before a byte block that a write fault's line leaves out (`BufferPiece::raw_eols`).
+    /// 0 by default.
+    ///
+    /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:315-319, :329-338
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1164-1182
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
+    fn raw_eols(&self) -> u64 {
+        0
+    }
+    /// Drops the first `count` bytes of `held`, which `Traced` (or the ASN.1 text or XML
+    /// encoder's own `flush_to`) has handed on (the bytes that NCBI's buffer has written to its
+    /// output). The ASN.1 text, XML and JSON encoders drop them by an offset (`drop_front`); the
+    /// binary encoder removes them (`drain`): it writes no indentation, so a deep document does
+    /// not make what it holds long, and without an offset `Traced`'s calls and the writers' steps
+    /// read only its buffer's length (`held_count`, `buffered`). The default holds nothing.
     fn drop_held(&mut self, count: usize) {
         let _ = count;
     }
@@ -632,8 +678,9 @@ pub trait Encoder {
     /// (empty for an anonymous type), which decides whether NCBI's XML stream has a frame for the
     /// element (`Traced::name_element`).
     fn null_element(&mut self, element_type: &str);
-    /// `GetPosition()` where the encoder stands, in the bytes it holds (`Traced` adds what it
-    /// handed on); `None` for an encoder whose position `Traced` does not report.
+    /// `GetPosition()` where the encoder stands: a line is the document's (1 + `eols`, whether
+    /// the ends of line are held or handed on); a byte is in the bytes it holds (`Traced` adds
+    /// those it handed on). `None` for an encoder whose position `Traced` does not report.
     fn position(&mut self) -> Option<StreamPosition> {
         None
     }
@@ -644,6 +691,20 @@ pub trait Encoder {
     /// returns `ReplacedChar`s from its `take_replaced_chars`.
     fn take_replaced(&mut self) -> Vec<Replaced> {
         Vec::new()
+    }
+}
+
+/// `Encoder::drop_held` of the encoders: the first `count` bytes held, which start at `*start`
+/// in `out`, are dropped by moving `*start` past them. The bytes dropped (from `origin`, where
+/// the encoder's bytes held started before any was dropped) stay in `out` until they are more
+/// than the bytes held after them; then they are removed in one move of the bytes held, so
+/// that each hand-on of a large buffer does not move all that it holds (a drop of its front).
+pub(crate) fn drop_front(out: &mut Vec<u8>, origin: usize, start: &mut usize, count: usize) {
+    debug_assert!(origin <= *start && *start + count <= out.len());
+    *start += count;
+    if *start - origin > out.len() - *start {
+        out.drain(origin..*start);
+        *start = origin;
     }
 }
 
@@ -871,8 +932,9 @@ impl ObjectStack {
 /// that the documents without such a byte are written as before.
 ///
 /// The positions count from the document's start: `flush_to` counts the bytes that it hands on
-/// (the bytes for the binary stream, the ends of line for the text and XML streams), and `base`
-/// is the length of the encoder's buffer before the document.
+/// (for the binary stream), and `base` is the length of the encoder's buffer before the
+/// document; a line (of the text and XML streams) is the encoder's own, 1 + the ends of line
+/// that NCBI's line count counts (`Encoder::eols`), whether handed on or held.
 ///
 /// NCBI posts each byte when it writes it, after the bytes that its output buffer had written to
 /// the output by then (`out_buffer`): `Traced` follows that buffer from the bytes of each call
@@ -891,9 +953,8 @@ pub struct Traced<E, P = fn(&ReplacedChar) -> std::io::Result<()>> {
     base: u64,
     /// Whether the stream is NCBI's XML stream (`name_element`).
     xml: bool,
-    /// The bytes and the ends of line of the encoder's buffer that `flush_to` handed on.
+    /// The bytes of the encoder's buffer that `flush_to` handed on.
     flushed_bytes: u64,
-    flushed_lines: u64,
     stack: ObjectStack,
     /// NCBI's output buffer of the document (`E::STREAM`).
     buffer: Option<OutBuffer>,
@@ -916,10 +977,12 @@ fn no_string() -> std::sync::Arc<[u8]> {
     std::sync::Arc::from(&[][..])
 }
 
-/// A sink that counts what it hands on (`Traced::flush_to`).
+/// A sink that counts the bytes it hands on (`Traced::flush_to`); a debug build also counts
+/// their ends of line, for the guard of the encoder's counts (`Traced::eols_handed`).
 struct Counted<'s> {
     sink: &'s mut dyn std::io::Write,
     bytes: u64,
+    #[cfg(debug_assertions)]
     lines: u64,
 }
 
@@ -927,7 +990,10 @@ impl std::io::Write for Counted<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let written = self.sink.write(buf)?;
         self.bytes += written as u64;
-        self.lines += count_byte(&buf[..written], b'\n') as u64;
+        #[cfg(debug_assertions)]
+        {
+            self.lines += count_byte(&buf[..written], b'\n') as u64;
+        }
         Ok(written)
     }
 
@@ -939,13 +1005,19 @@ impl std::io::Write for Counted<'_> {
 impl<E: Encoder> Traced<E> {
     /// `inner` (ASN.1 text or binary), which appends a document to a buffer of `base` bytes.
     pub fn new(inner: E, base: usize) -> Self {
+        // The encoder's counts start with what it holds (`eols_handed`).
+        debug_assert!(
+            inner.eols().is_none_or(
+                |eols| eols + inner.raw_eols() == count_byte(inner.held(), b'\n') as u64
+            ),
+            "a Traced encoder has handed nothing on"
+        );
         Self {
             foreign: inner.held().len(),
             inner,
             base: base as u64,
             xml: false,
             flushed_bytes: 0,
-            flushed_lines: 0,
             stack: ObjectStack::default(),
             buffer: E::STREAM.map(OutBuffer::new),
             handed: 0,
@@ -975,7 +1047,6 @@ impl<E: Encoder> Traced<E> {
             base: self.base,
             xml: self.xml,
             flushed_bytes: self.flushed_bytes,
-            flushed_lines: self.flushed_lines,
             stack: self.stack,
             buffer: self.buffer,
             handed: self.handed,
@@ -1090,23 +1161,30 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let held = self.inner.held();
-        let (before, last) = (held.len(), Self::byte_before(held, piece));
+        let (before, last) = (
+            self.inner.held_count(),
+            Self::byte_before(&self.inner, piece),
+        );
         write(&mut self.inner);
         if !self.follow_in_room(piece, before, last) {
             self.follow(piece, before, last, &[], &mut Vec::new());
         }
     }
 
-    /// The byte before a call of `piece` (the last of `held`), which `start` compares after the
-    /// call: for a call that may change it (`Stream::changes_byte_before`), and under
+    /// Whether a call of `piece` may change the byte before its bytes
+    /// (`Stream::changes_byte_before`).
+    #[inline(always)]
+    fn changes_byte_before(piece: Piece) -> bool {
+        E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece))
+    }
+
+    /// The byte before a call of `piece` (the last of `inner`'s `held`), which `start` compares
+    /// after the call: for a call that may change it (`changes_byte_before`), and under
     /// debug_assertions for every call (`start`'s guard).
     #[inline(always)]
-    fn byte_before(held: &[u8], piece: Piece) -> Option<u8> {
-        if cfg!(debug_assertions)
-            || E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece))
-        {
-            held.last().copied()
+    fn byte_before(inner: &E, piece: Piece) -> Option<u8> {
+        if cfg!(debug_assertions) || Self::changes_byte_before(piece) {
+            inner.held().last().copied()
         } else {
             None
         }
@@ -1119,7 +1197,7 @@ impl<E: Encoder, P> Traced<E, P> {
     #[inline(always)]
     fn start(held: &[u8], piece: Piece, before: usize, last: Option<u8>) -> usize {
         let changed = before > 0 && held.get(before - 1).copied() != last;
-        if E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece)) {
+        if Self::changes_byte_before(piece) {
             if changed {
                 return before - 1;
             }
@@ -1132,19 +1210,28 @@ impl<E: Encoder, P> Traced<E, P> {
     /// `follow` of a call without posts in the common case, inline: the call's bytes start at
     /// `before` and end inside the room of NCBI's buffer (`out_buffer::OutBuffer::add_in_room`,
     /// `put`'s first test). Whether it followed the call; else `follow` does. Without a model of
-    /// the buffer there is nothing to follow.
+    /// the buffer there is nothing to follow. Where the call cannot change the byte before its
+    /// bytes (`changes_byte_before`), they start at `before` (`start`, which also guards that
+    /// under debug_assertions), and the room needs only their count (`Encoder::held_count`).
     #[inline(always)]
     fn follow_in_room(&mut self, piece: Piece, before: usize, last: Option<u8>) -> bool {
         let Some(buffer) = self.buffer.as_mut() else {
             return true;
         };
-        let held = self.inner.held();
-        Self::start(held, piece, before, last) == before
-            && buffer.add_in_room(piece, &held[before..])
+        if (cfg!(debug_assertions) || Self::changes_byte_before(piece))
+            && Self::start(self.inner.held(), piece, before, last) != before
+        {
+            return false;
+        }
+        let inner = &self.inner;
+        buffer.add_in_room(piece, inner.held_count() - before, || {
+            &inner.held()[before..]
+        })
     }
 
     /// The buffer calls of the bytes that `inner` wrote after `before` held bytes, whose last
-    /// was `last` (`out_buffer::OutBuffer::put`); what NCBI had written at each of `posts` (the
+    /// was `last` (`out_buffer::OutBuffer::put`, with the indentation of their ends of line that
+    /// `inner` hands, `Encoder::eol_indent`); what NCBI had written at each of `posts` (the
     /// offsets of `held` where NCBI posts) in `written`.
     #[inline(never)]
     fn follow(
@@ -1161,11 +1248,12 @@ impl<E: Encoder, P> Traced<E, P> {
         };
         let held = self.inner.held();
         let start = Self::start(held, piece, before, last);
+        let eol_indent = self.inner.eol_indent();
         if posts.is_empty() {
-            buffer.put(piece, &held[start..], &[], written);
+            buffer.put(piece, &held[start..], eol_indent, &[], written);
         } else {
             let offsets: Vec<usize> = posts.iter().map(|&at| at - start).collect();
-            buffer.put(piece, &held[start..], &offsets, written);
+            buffer.put(piece, &held[start..], eol_indent, &offsets, written);
         }
         let byte_block_from = buffer.byte_block_from();
         if byte_block_from < buffer.pieces().len() {
@@ -1174,13 +1262,17 @@ impl<E: Encoder, P> Traced<E, P> {
     }
 
     /// The stack trace on the pieces from `from` on, which NCBI's buffer wrote inside a
-    /// constructed `ByteBlock` (`BufferPiece::byte_block_trace`).
+    /// constructed `ByteBlock` (`BufferPiece::byte_block_trace`), and the ends of line before
+    /// them that NCBI's line count does not count (`BufferPiece::raw_eols`: an OCTET STRING
+    /// writes none).
     #[cold]
     fn trace_byte_block(&mut self, from: usize) {
         let trace = self.stack_trace();
+        let raw_eols = self.inner.raw_eols();
         if let Some(buffer) = self.buffer.as_mut() {
             for bp in &mut buffer.pieces_mut()[from..] {
                 bp.byte_block_trace = Some(trace.clone());
+                bp.raw_eols = raw_eols;
             }
         }
     }
@@ -1191,8 +1283,10 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let held = self.inner.held();
-        let (before, last) = (held.len(), Self::byte_before(held, Piece::Str));
+        let (before, last) = (
+            self.inner.held_count(),
+            Self::byte_before(&self.inner, Piece::Str),
+        );
         write(&mut self.inner);
         let replaced = self.inner.take_replaced();
         if replaced.is_empty() {
@@ -1223,7 +1317,7 @@ impl<E: Encoder, P> Traced<E, P> {
                 StreamPosition::Byte(offset) => {
                     StreamPosition::Byte(self.flushed_bytes + offset - self.base)
                 }
-                StreamPosition::Line(line) => StreamPosition::Line(self.flushed_lines + line),
+                line @ StreamPosition::Line(_) => line,
             };
             self.posted.push(Posted {
                 written,
@@ -1289,6 +1383,17 @@ impl<E: Encoder, P> Traced<E, P> {
         at: usize,
     ) -> std::io::Result<()> {
         self.hand_piece(sink, at as u64)
+    }
+
+    /// The ends of line of the encoder's buffer handed on, by the encoder's counts: those that
+    /// NCBI's line counts and the others (`Encoder::eols`, `raw_eols`) less those it holds; `None`
+    /// for an encoder whose positions are not lines. For the debug check of `flush_to`.
+    #[cfg(debug_assertions)]
+    fn eols_handed(&self) -> Option<u64> {
+        let held = count_byte(self.inner.held(), b'\n') as u64;
+        self.inner
+            .eols()
+            .map(|eols| eols + self.inner.raw_eols() - held)
     }
 
     /// Hands on the bytes of the document up to `target` (bytes from its start).
@@ -1363,7 +1468,17 @@ impl<E: Encoder, P> Traced<E, P> {
     /// stay in bounded memory.
     fn drop_handed(&mut self, done: usize) {
         if done > 0 {
+            // The encoder drops by an offset (`drop_front`) or removes them (the binary
+            // encoder): what it holds after is what a removal of the bytes handed on from the
+            // front of its buffer leaves.
+            #[cfg(debug_assertions)]
+            let kept = self.inner.held()[done..].to_vec();
             self.inner.drop_held(done);
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                self.inner.held() == kept.as_slice(),
+                "the bytes held after a drop of {done} differ from those after them before"
+            );
         }
         if self.post.is_some() && self.next_piece.0 > 0 {
             if let Some(buffer) = self.buffer.as_mut() {
@@ -1526,7 +1641,7 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
             return;
         };
         let position = match position {
-            StreamPosition::Line(line) => StreamPosition::Line(self.flushed_lines + line),
+            line @ StreamPosition::Line(_) => line,
             StreamPosition::Byte(offset) => {
                 StreamPosition::Byte(self.flushed_bytes + offset - self.base)
             }
@@ -1558,14 +1673,29 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
     /// document is complete) everything; with a post function first each byte that waits, after
     /// exactly the bytes that NCBI had written before posting it, the sink flushed.
     fn flush_to(&mut self, sink: &mut dyn std::io::Write, all: bool) -> std::io::Result<()> {
+        #[cfg(debug_assertions)]
+        let lines_before = self.eols_handed();
         let mut counted = Counted {
             sink,
             bytes: 0,
+            #[cfg(debug_assertions)]
             lines: 0,
         };
         let handed = self.hand_on_posting(&mut counted, all);
         self.flushed_bytes += counted.bytes;
-        self.flushed_lines += counted.lines;
+        // The ends of line that the encoder counted as it wrote them are those of the bytes
+        // handed on (a failed hand-on may have handed on bytes that the encoder still holds).
+        #[cfg(debug_assertions)]
+        if let (true, Some(before), Some(after)) =
+            (handed.is_ok(), lines_before, self.eols_handed())
+        {
+            debug_assert_eq!(
+                after - before,
+                counted.lines,
+                "the ends of line handed on differ from those the encoder counted (`Encoder::eols`, \
+                 `raw_eols`)"
+            );
+        }
         handed
     }
     fn error(&self) -> Option<SerialError> {

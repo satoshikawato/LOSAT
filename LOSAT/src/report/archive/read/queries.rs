@@ -31,8 +31,9 @@ use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
 use super::request::{self, Bioseq};
+use crate::report::defline::flags::DeflineInput;
 use crate::report::serial::asn_types::table::member;
-use crate::writedb::asn_defline::bioseq_defline_input;
+use crate::writedb::asn_defline::{asn_defline_input, BioseqShape};
 
 /// Why the queries are not written.
 #[derive(Debug)]
@@ -538,7 +539,7 @@ fn is_original_id_type(kind: &[u8]) -> bool {
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
 /// `GenerateDefline` with `fFastaFormat` (`x_GetTitleFlags`) of a query Bioseq of `length`
 /// letters, its ids `ids` and its `inst`: the generator's own reading of the descriptors of the
-/// Bioseq and of its parents (`bioseq_defline_input`, makeblastdb's: the first title, used from
+/// Bioseq and of its parents (`asn_defline_input`, makeblastdb's: the first title, used from
 /// a parent only for a PDB query; a parent's BioSource names the organism, molinfo, keywords,
 /// comments and the Unverified and Unreviewed user objects as on the Bioseq), without features
 /// (`entry_bioseqs` refuses annotations). Refused, as not modelled without features: a
@@ -554,16 +555,23 @@ fn query_title(
 ) -> Result<Vec<u8>, RenderError> {
     let molecule = inst.field(member::seq_inst::MOL).int();
     let repr = inst.field(member::seq_inst::REPR).int();
-    let mut input = bioseq_defline_input(
+    let shape = BioseqShape::of_parts(
+        i32::try_from(molecule).unwrap_or_default(),
+        i32::try_from(repr).unwrap_or_default(),
+        u64::from(length),
+    );
+    // The import does not write the accession guide's warnings (`posts`).
+    let mut posts = Vec::new();
+    let mut input = DeflineInput::default();
+    asn_defline_input(
         ids,
         descriptors(query.bioseq.value().get(member::bioseq::DESCR)),
         &query.parents,
         inst.value,
-        (molecule == MOL_AA, matches!(molecule, 1 | 2 | 4)),
-        i32::try_from(repr).unwrap_or_default(),
-        u64::from(length),
+        shape,
         true,
-        &mut |_| {},
+        &mut posts,
+        &mut input,
     )
     .map_err(|()| RenderError::Unsupported("a query descriptor stated as NULL".into()))?;
     input.fasta_format = true;

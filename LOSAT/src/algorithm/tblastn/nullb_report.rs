@@ -46,9 +46,9 @@ pub(super) struct NullbReport {
     pub scores_invalidated: bool,
     /// `-subject`, positive frame, `rem in {1, 2}`: last Std-seg carries
     /// `(subject_fuzz_to_in_searched_coords, query_to_decrement)` where `subject_fuzz_to` is
-    /// `subject_len - 1` (caller adds `subject.offset`) and `query_to_decrement` is `1` when
-    /// `k >= 2` or `0` when `k == 1`.
-    pub last_seg_fuzz: Option<(u32, i32)>,
+    /// `subject_len - 1` (caller adds `subject.offset`) and `query_to_decrement` is `1` (`true`)
+    /// when `k >= 2` or `0` (`false`) when `k == 1` (`record::StdSegNullb::last_seg_fuzz`).
+    pub last_seg_fuzz: Option<(u32, bool)>,
     /// `-subject`, positive frame, `rem in {1, 2}`, `k >= 2`: `CreateDensegFromStdseg` throws
     /// `Std-seg segment lengths not accurate!` (`Seq_align.cpp:801`).
     pub std_seg_lengths_inaccurate: bool,
@@ -266,7 +266,7 @@ pub(super) fn prepare_nullb_hsp(
             } else {
                 // Truncated tail leaves rem in {1, 2} bases -> fuzz-to alt { L - 1 }.
                 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1538-1565
-                let query_to_sub = if k >= 2 { 1 } else { 0 };
+                let query_to_sub = k >= 2;
                 report.last_seg_fuzz = Some((subject_len.saturating_sub(1) as u32, query_to_sub));
                 if k >= 2 {
                     report.std_seg_lengths_inaccurate = true;

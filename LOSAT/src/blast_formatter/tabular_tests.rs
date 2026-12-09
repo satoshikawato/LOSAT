@@ -69,6 +69,20 @@ fn only_the_covered_programs_are_written() {
     assert!(!covered(EProgram::PhiBlastn));
 }
 
+// A Seq-align of the prefetch (`PrefetchEntry`) keeps dev's 40 bytes with its 64-bit range: the
+// subject's index is held one up, so that `Option` takes no tag of its own.
+#[test]
+fn a_prefetch_entry_keeps_forty_bytes() {
+    use std::num::NonZeroUsize;
+    assert_eq!(
+        std::mem::size_of::<Option<NonZeroUsize>>(),
+        std::mem::size_of::<usize>()
+    );
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(std::mem::size_of::<PrefetchEntry<'static>>(), 40);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:986-1117
 /// The prefetch's `CanResolveRange` makes the map of each subject it reaches and stops at the
@@ -404,7 +418,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
     );
 
     // `QueryLookups::database`: `Ok(None)` falls back to the unresolved query; `Err` refuses.
-    let scope = ScopeBioseqs::new(&entries, &[]);
+    let scope = ScopeBioseqs::new(&entries, &[], &LoaderRun::default());
     let mut ok_lookups = QueryLookups::new();
     let mut ok_subjects = Subjects::default();
     assert_eq!(
@@ -580,7 +594,7 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[]);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
     // The repeats of the first (2 and 4) find it, as it finds itself.
     assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
@@ -648,7 +662,7 @@ fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[]);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     for (q, query) in queries.iter().enumerate() {
         let [query_id, result_id] = query.seq_ids();
         assert_eq!(
@@ -847,7 +861,7 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     let id = |text: &str| {
         seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
     };
-    let scope = ScopeBioseqs::new(&[], &[]);
+    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default());
     let found = |loads: &[&[&str]], asked: &str| {
         let mut lookups = QueryLookups::new();
         for (at, texts) in loads.iter().enumerate() {
@@ -978,7 +992,9 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
 // that `x_SetTaxInfo` reads (`sequence::GetTaxId`) of a subject that the scope finds as a query
 // is the query Bioseq's own: a BioSource on the queries' Bioseq-set, or on a set around one
 // query, is not read, and the reports are those of the archive without it. One on the query
-// Bioseq itself is still refused.
+// Bioseq itself is refused where the rows show its taxid (`staxids`); the organism report reads
+// a taxid only from a Blast-def-line (taxFormat.cpp:959-964) and shows the archive's bytes
+// without it (the generated title of this titled query is its title).
 #[test]
 fn a_biosource_on_a_set_of_the_queries_is_not_read() {
     const SOURCE: &str =
@@ -1037,6 +1053,10 @@ fn a_biosource_on_a_set_of_the_queries_is_not_read() {
             expected,
             "{words:?}: on a set around a query"
         );
+        if words == ["-outfmt", "18"] {
+            assert_eq!(run(&on_query, words), expected, "{words:?}: on the query");
+            continue;
+        }
         let (status, out, err) = run(&on_query, words);
         assert_ne!(status, 0, "{words:?}: {}", String::from_utf8_lossy(&out));
         assert!(
@@ -1046,4 +1066,617 @@ fn a_biosource_on_a_set_of_the_queries_is_not_read() {
             "{words:?}: {err}"
         );
     }
+}
+
+/// `bioseq_titles` of the Bioseq of the ASN.1 text `descr` (descriptors, or none) and `annot`
+/// (annotations, or none) of a nucleotide or protein (`protein`) with the id `lcl|s1`.
+fn titles_of(
+    protein: bool,
+    descr: &str,
+    annot: &str,
+) -> std::result::Result<BioseqTitles, &'static str> {
+    let mol = if protein { "aa" } else { "dna" };
+    titles_with(descr, &format!("repr raw, mol {mol}, length 4"), annot)
+}
+
+/// `bioseq_titles` of the Bioseq of `titles_of` with the `inst` members `inst`.
+fn titles_with(
+    descr: &str,
+    inst: &str,
+    annot: &str,
+) -> std::result::Result<BioseqTitles, &'static str> {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text =
+        format!("Bioseq ::= {{ id {{ local str \"s1\" }}{descr}, inst {{ {inst} }}{annot} }}");
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Bioseq");
+    let bioseq = Bioseq::of(V::new(named::BIOSEQ, &value));
+    let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
+    bioseq_titles(bioseq, &ids)
+}
+
+/// The heading's and the description's titles (`BioseqTitles::get`) as text.
+fn shown(titles: &BioseqTitles) -> [String; 2] {
+    [false, true]
+        .map(|leave| String::from_utf8(titles.get(leave).expect("a title").text).expect("UTF-8"))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1545,3963-3970,4030-4040
+// The titles of a Bioseq of the request are `GenerateDefline` of the whole Bioseq: an untitled
+// one's are made of its BioSource (the organism, its strain, its organelle; a protein's `unnamed
+// protein product` with the organism), and a metagenome source puts `MAG: ` before the
+// heading's title but not the description's (`fLeavePrefixSuffix`). Each title is NCBI
+// BLAST+ 2.17.0's of the probe's archives (`-outfmt 0`, `-outfmt 5`).
+#[test]
+fn a_request_bioseq_s_titles_are_generated_of_the_whole_bioseq() {
+    const ORG: &str = "taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } }";
+    let src = format!(", descr {{ source {{ org {{ {ORG} }} }} }}");
+    let srcx = format!(
+        ", descr {{ source {{ genome mitochondrion, org {{ {ORG}, orgname {{ mod {{ {{ subtype \
+         strain, subname \"X1\" }} }} }} }} }} }}"
+    );
+    let mag = format!(
+        ", descr {{ title \"s1 subject one\", source {{ org {{ {ORG}, orgname {{ mod {{ {{ \
+         subtype metagenome-source, subname \"human gut metagenome\" }} }} }} }} }} }}"
+    );
+    let titled = ", descr { title \"s1 subject one\" }";
+    let both = |text: &str| [text.to_string(), text.to_string()];
+    let cases: [(bool, &str, [String; 2]); 8] = [
+        (false, titled, both("s1 subject one")),
+        (false, "", both("")),
+        (false, &src, both("Homo sapiens")),
+        (false, &srcx, both("Homo sapiens strain X1 mitochondrion")),
+        (
+            false,
+            &mag,
+            ["MAG: s1 subject one".into(), "s1 subject one".into()],
+        ),
+        (true, "", both("unnamed protein product")),
+        (true, &src, both("unnamed protein product [Homo sapiens]")),
+        (
+            true,
+            &srcx,
+            both("unnamed protein product (mitochondrion) [Homo sapiens]"),
+        ),
+    ];
+    for (protein, descr, expected) in cases {
+        let titles = titles_of(protein, descr, "").expect("titles");
+        assert_eq!(shown(&titles), expected, "{protein} {descr}");
+        assert!(!titles.reads_past_end(), "{protein} {descr}");
+    }
+    // A Bioseq with the title descriptor alone has the titles of a record of that title.
+    let record = titles_of(true, titled, "").expect("titles");
+    for leave in [false, true] {
+        assert_eq!(
+            record.get(leave),
+            crate::report::defline::generate_defline(b"s1 subject one", true, leave)
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
+// A protein title of punctuation is one that NCBI's `x_CleanAndCompress` reads past the end of
+// (`reads_past_end`, which the reports refuse), as a record's.
+#[test]
+fn a_request_bioseq_s_title_of_punctuation_reads_past_the_end() {
+    let titles = titles_of(true, ", descr { title \", ,\" }", "").expect("titles");
+    assert!(titles.reads_past_end());
+    assert_eq!(
+        titles.get(false),
+        crate::report::defline::generate_defline(b", ,", true, false)
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3991
+// A Bioseq's titles read its features through the TSE feature index, as makeblastdb's do: an
+// untitled nucleotide's comment feature changes no title (probe R-D59r1b h1_annot: "" in the
+// heading and the description, as without the feature), nor does a titled one's.
+#[test]
+fn a_request_bioseq_s_titles_read_its_features_as_makeblastdb_s() {
+    let annot =
+        ", annot { { data ftable { { data comment NULL, location whole local str \"s1\" } } } }";
+    let untitled = titles_of(false, "", annot).expect("titles");
+    assert_eq!(shown(&untitled), [String::new(), String::new()]);
+    let titled = titles_of(false, ", descr { title \"s1 subject one\" }", annot).expect("titles");
+    assert_eq!(
+        shown(&titled),
+        ["s1 subject one".to_string(), "s1 subject one".to_string()]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef.cpp:1002-1028
+// An untitled nucleotide with an `AutodefOptions` user object takes CAutoDef's title, without
+// features too (probe R-D59r1b m1_autodef: "Homo sapiens sequence" in the heading and the
+// description).
+#[test]
+fn a_request_bioseq_s_titles_take_its_autodef_title() {
+    let descr = ", descr { source { org { taxname \"Homo sapiens\" } }, \
+                 user { type str \"AutodefOptions\", data { } } }";
+    let titles = titles_of(false, descr, "").expect("titles");
+    assert_eq!(
+        shown(&titles),
+        [
+            "Homo sapiens sequence".to_string(),
+            "Homo sapiens sequence".to_string()
+        ]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2886-2911,3029-3039
+// An HTGS-1 delta Bioseq's heading counts the gaps of its sequence map (probe R-D59r1b m1_htgs:
+// NCBI drops the title descriptor and the description is empty).
+#[test]
+fn a_request_bioseq_s_heading_counts_the_gaps_of_its_delta() {
+    let descr = ", descr { title \"s1 subject one\", molinfo { biomol genomic, tech htgs-1 } }";
+    let inst = "repr delta, mol dna, length 20, ext delta { \
+                literal { length 8, seq-data iupacna \"GCTGCAGG\" }, literal { length 4 }, \
+                literal { length 8, seq-data iupacna \"TTGGCCAA\" } }";
+    let titles = titles_with(descr, inst, "").expect("titles");
+    assert_eq!(
+        shown(&titles),
+        [
+            ", *** SEQUENCING IN PROGRESS ***, 2 unordered pieces".to_string(),
+            String::new()
+        ]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:202-226,262-290
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2096,2578-2593,2646-2691
+// A Bioseq without annotations or an `AutodefOptions` descriptor whose sequence map is not made
+// of its letters alone takes the titles that makeblastdb makes with the feature index, which
+// reads that map: an untitled protein's organism through its CDS walks the map, which NCBI's
+// `CSeqMap` does not build of `seq-data` without the `inst` length, nor without `seq-data` of a
+// raw Bioseq of length 0; an untitled segmented Bioseq's title reads its unset `ext`. LOSAT's
+// makeblastdb ends at each of them as an entry of its own, so its title is refused (without the
+// index, the first and the last would be `unnamed protein product [Homo sapiens]` and the second
+// `Unknown`).
+#[test]
+fn a_request_bioseq_whose_map_is_not_of_its_letters_takes_makeblastdb_s_titles() {
+    const REFUSED: &str = "whose title LOSAT's makeblastdb does not make either (it refuses that \
+                           Bioseq as an entry of its own, or ends there)";
+    let src = ", descr { source { org { taxname \"Homo sapiens\" } } }";
+    for (descr, inst) in [
+        (src, "repr raw, mol aa, seq-data ncbieaa \"MKLV\""),
+        ("", "repr seg, mol dna, length 4, seq-data iupacna \"ACGT\""),
+        (src, "repr raw, mol aa, length 0"),
+    ] {
+        assert_eq!(titles_with(descr, inst, ""), Err(REFUSED), "{inst}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498,1084,1126
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+// A Bioseq whose title LOSAT's makeblastdb does not make either (`in/bsrc_k2_two.asn`'s second
+// hit Subject_2: genes over the origin of a circular Bioseq and a CDS on both-rev, whose
+// automatic title NCBI picks by the order of Seq-id handles in memory, as `asn_source_tests`'s
+// s2_br) is refused only where the report makes that title: its description line or alignment
+// heading, its XML `Hit`, a row with a field of `SetSubjectId` (sseqid, sgi, sacc, saccver) of
+// its `lcl|Subject_` id. Past `-num_descriptions 1 -num_alignments 1`, past `-max_target_seqs 1`,
+// in rows without those fields (the `sall` ids read no title: rows bsrc_k2_6s*) and in the
+// organism report of a nucleotide it is not (rows bsrc_k2_*: NCBI BLAST+ 2.17.0's bytes), nor in
+// rows whose subject id is a local id other than `Subject_`, which reads no title (Subject_2
+// renamed s2: NCBI BLAST+ 2.17.0 writes `q1\ts2`, rc 0, probe I-D59o m22), or a genbank id
+// alone (NCBI BLAST+ 2.17.0's rows below, probe I-D59q k2gb_6). Where its ids are its
+// `Subject_2` and a genbank id, `GetSeqIdList` makes that title though the rows print the
+// genbank id (probe I-D59q k2lgb_6): LOSAT refuses it, as it cannot tell whether NCBI's making
+// of that title ends.
+#[test]
+fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
+    let archive = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bsrc_k2_two.asn"
+    ))
+    .unwrap();
+    // `-outfmt` `format` with the options `more` over `archive`: the exit status, the output and
+    // the error stream.
+    let run_on = |archive: &[u8], format: &str, more: &str| {
+        let mut line: Vec<std::ffi::OsString> = vec!["-archive".into(), "-".into()];
+        line.extend(["-outfmt", format].into_iter().map(Into::into));
+        line.extend(more.split_whitespace().map(Into::into));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut &archive[..], &mut out, &mut err);
+        (status, out, String::from_utf8(err).unwrap())
+    };
+    let run = |format: &str, more: &str| {
+        let (status, _, err) = run_on(&archive, format, more);
+        (status, err)
+    };
+    const REFUSAL: &str = "a subject Bioseq whose title LOSAT's makeblastdb does not make either";
+    for (format, more) in [
+        ("0", ""),
+        ("0", "-num_descriptions 2 -num_alignments 0"),
+        ("0", "-num_descriptions 0 -num_alignments 2"),
+        ("5", ""),
+        ("6", ""),
+    ] {
+        let (status, err) = run(format, more);
+        assert_ne!(status, 0, "{format} {more}");
+        assert!(err.contains(REFUSAL), "{format} {more}: {err}");
+    }
+    for (format, more) in [
+        ("0", "-num_descriptions 1 -num_alignments 1"),
+        ("5", "-max_target_seqs 1"),
+        ("6 qseqid evalue bitscore", ""),
+        ("6 qseqid sallseqid sallacc sallgi", ""),
+        ("18", ""),
+    ] {
+        let (status, err) = run(format, more);
+        assert_eq!(status, 0, "{format} {more}: {err}");
+    }
+    let text = std::str::from_utf8(&archive).unwrap();
+    let renamed = text.replace("\"Subject_2\"", "\"s2\"");
+    let (status, out, err) = run_on(renamed.as_bytes(), "6 qseqid sseqid", "");
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(out, b"q1\ts1\nq1\ts2\n");
+    const GENBANK: &str = "genbank { accession \"AB000001\", version 1 }";
+    let genbank = text.replace("local str \"Subject_2\"", GENBANK);
+    let (status, out, err) = run_on(genbank.as_bytes(), "6", "");
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "q1\ts1\t99.167\t120\t1\t0\t1\t120\t101\t220\t1.82e-61\t217\n\
+         q1\tAB000001.1\t50.000\t120\t60\t0\t1\t120\t101\t220\t1.00e-20\t111\n"
+    );
+    const OWN_IDS: &str = "          id {\n            local str \"Subject_2\"\n          },";
+    assert_eq!(text.matches(OWN_IDS).count(), 1);
+    let both_ids = OWN_IDS.replace(
+        "\"Subject_2\"\n",
+        &format!("\"Subject_2\",\n            {GENBANK}\n"),
+    );
+    let both = text.replace(OWN_IDS, &both_ids);
+    let (status, _, err) = run_on(both.as_bytes(), "6", "");
+    assert_ne!(status, 0);
+    assert!(err.contains(REFUSAL), "{err}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-532
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+// `SetSubjectId` makes the title of a Bioseq where its ids after `s_ReplaceLocalId` hold a
+// `lcl|Subject_` id: a local id keeps its text with the flag, else takes the first word of the
+// title descriptor.
+#[test]
+fn the_subject_id_reads_the_title_of_its_ids_after_s_replace_local_id() {
+    let local = |text: &str| ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec()));
+    let genbank = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        accession: Some(b"AB000001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let s2 = [local("s2"), genbank.clone()];
+    assert!(subject_id_reads_title(&s2, b"Subject_9 x", false));
+    assert!(!subject_id_reads_title(&s2, b"Subject_9 x", true));
+    let subject_2 = [local("Subject_2"), genbank.clone()];
+    assert!(!subject_id_reads_title(&subject_2, b"s2 x", false));
+    assert!(subject_id_reads_title(&subject_2, b"s2 x", true));
+    assert!(subject_id_reads_title(&subject_2, b"", false));
+    assert!(!subject_id_reads_title(&[genbank], b"Subject_9 x", false));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2386-2575,4092-4095
+// An untitled protein whose protein feature names it with punctuation alone takes that name as
+// its title (`x_SetTitleFromProtein` strips the end only where another byte is left), which
+// NCBI's `x_CleanAndCompress` reads past the end of. The pairwise report refuses such a subject
+// shown as a record (`check_bioseq_record_title`) by its whole Bioseq's title: its title
+// descriptor alone (none) would not be refused (in/bsrc_subj_p_mag.asn's Subject_3, a hit,
+// with its title descriptor dropped and that feature added).
+#[test]
+fn a_record_subject_s_title_of_punctuation_is_its_whole_bioseq_s() {
+    let annot = ", annot { { data ftable { { data prot { name { \", ,\" } }, \
+                 location whole local str \"s1\" } } } }";
+    let titles = titles_of(true, "", annot).expect("titles");
+    assert!(titles.reads_past_end());
+    assert!(
+        !crate::report::defline::generate_defline(b"", true, false)
+            .unwrap()
+            .reads_past_end
+    );
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bsrc_subj_p_mag.asn"
+    ))
+    .unwrap();
+    let edit = |text: &str, old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replacen(old, new, 1)
+    };
+    let text = edit(&text, "},\n            title \"p3\"\n", "}\n");
+    let text = edit(
+        &text,
+        "seq-data ncbieaa \"NRWEVCSKIKQLLDDGIHVV\"\n          }\n        }\n      },\n      \
+         algorithm-options",
+        "seq-data ncbieaa \"NRWEVCSKIKQLLDDGIHVV\"\n          },\n          annot { { data \
+         ftable { { data prot { name { \", ,\" } }, location whole local str \"Subject_3\" } } \
+         } }\n        }\n      },\n      algorithm-options",
+    );
+    let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", "0"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_ne!(status, 0, "{err}");
+    assert!(
+        err.contains(concat!(
+            "a subject Bioseq with a title ",
+            crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0")
+        )),
+        "{err}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:926,1033-1035
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1977-1981
+// The organism report refuses a protein subject Bioseq whose title LOSAT's makeblastdb does not
+// make (`organism::print_object`): NCBI makes that title, whose end only decides whether it
+// crashes, though the report drops the Bioseq (no Blast-def-line). in/bsrc_subj_p_mag.asn's
+// Subject_3, a hit, untitled and with a protein feature located by an `equiv`: LOSAT's
+// makeblastdb ends on that Bioseq (its length is not determined), and NCBI BLAST+ 2.17.0 prints
+// the organism report without it and skips its alignment in `-outfmt 0` (probe I-D59m m18 E).
+// A nucleotide's title is not refused there (rows bsrc_k2_*).
+#[test]
+fn the_organism_report_refuses_a_protein_whose_title_losat_does_not_make() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bsrc_subj_p_mag.asn"
+    ))
+    .unwrap();
+    let edit = |text: &str, old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replacen(old, new, 1)
+    };
+    let text = edit(&text, "},\n            title \"p3\"\n", "}\n");
+    let text = edit(
+        &text,
+        "seq-data ncbieaa \"NRWEVCSKIKQLLDDGIHVV\"\n          }\n        }\n      },\n      \
+         algorithm-options",
+        "seq-data ncbieaa \"NRWEVCSKIKQLLDDGIHVV\"\n          },\n          annot { { data \
+         ftable { { data prot { name { \"kinase\" } }, location equiv { whole local str \
+         \"Subject_3\" } } } } }\n        }\n      },\n      algorithm-options",
+    );
+    let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", "18"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_ne!(status, 0, "{err}");
+    assert!(
+        err.contains("a subject Bioseq whose title LOSAT's makeblastdb does not make either"),
+        "{err}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-532
+// The titles of a request Bioseq are made only where the report may read them
+// (`BioseqRecords::of`'s `read`), as NCBI makes a title only where its report reads it: one
+// whose titles the report does not read has none, and no refusal where LOSAT does not make them.
+#[test]
+fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let refused =
+        "descr { source { org { taxname \"Homo sapiens\" } } }, inst { repr raw, mol aa, \
+                   length 0 }";
+    let titled = "descr { title \"s3 three\" }, inst { repr raw, mol dna, length 4 }";
+    let values: Vec<_> = [
+        ("s1", refused),
+        ("s2", refused),
+        ("s3", titled),
+        ("s4", titled),
+    ]
+    .iter()
+    .map(|(id, rest)| {
+        let text = format!("Bioseq ::= {{ id {{ local str \"{id}\" }}, {rest} }}");
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    })
+    .collect();
+    let subjects: Vec<Bioseq<'_>> = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let sources: Vec<SubjectSource> = (0..4).map(SubjectSource::Bioseq).collect();
+    let records_of = |read: TitlesRead<'_>| {
+        BioseqRecords::of(
+            &sources,
+            &scope,
+            false,
+            false,
+            false,
+            super::super::refusals::TABULAR_FORMATS,
+            read,
+        )
+        .expect("records")
+    };
+    let some = records_of(TitlesRead::Shown(&[true, false, true, false]));
+    let every = records_of(TitlesRead::Every);
+    assert!(some.title_refusal(0).is_some() && every.title_refusal(0).is_some());
+    assert_eq!(some.title_refusal(1), None);
+    assert!(every.title_refusal(1).is_some());
+    assert!(some.titles[2].is_some() && every.titles[2].is_some() && every.titles[3].is_some());
+    assert!(some.titles[3].is_none());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,828-840
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+// The tabular rows read the generated title of a Bioseq that they print only through its subject
+// id (`TitlesRead::SubjectIds`): a `lcl|Subject_` id alone only where they print a field of
+// `SetSubjectId`; a `gnl|BL_ORD_ID` id among ids without a local one for every row (its parsed
+// subject's `tabular_ids` reads it), refused only where they print such a field. No other title
+// is made: not of an `sNNN` local id, an accession, or a Bioseq that the rows do not print.
+#[test]
+fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let refused =
+        "descr { source { org { taxname \"Homo sapiens\" } } }, inst { repr raw, mol aa, \
+                   length 0 }";
+    let titled = "descr { title \"x one\" }, inst { repr raw, mol dna, length 4 }";
+    let bl_ord = |n: u32| format!("general {{ db \"BL_ORD_ID\", tag id {n} }}");
+    let bioseqs = [
+        ("local str \"Subject_1\"".to_string(), titled),
+        ("local str \"s2\"".to_string(), titled),
+        ("local str \"Subject_3\"".to_string(), refused),
+        (bl_ord(4), titled),
+        (bl_ord(5), refused),
+        (
+            "genbank { accession \"AB000006\", version 1 }".to_string(),
+            titled,
+        ),
+    ];
+    let values: Vec<_> = bioseqs
+        .iter()
+        .map(|(id, rest)| {
+            let text = format!("Bioseq ::= {{ id {{ {id} }}, {rest} }}");
+            let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.expect("a Bioseq")
+        })
+        .collect();
+    let subjects: Vec<Bioseq<'_>> = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let sources: Vec<SubjectSource> = (0..6).map(SubjectSource::Bioseq).collect();
+    // Whether each Bioseq has titles, and whether it is refused, by subject index.
+    let read = |titles_read: TitlesRead<'_>| {
+        let records = BioseqRecords::of(
+            &sources,
+            &scope,
+            true,
+            false,
+            false,
+            super::super::refusals::TABULAR_FORMATS,
+            titles_read,
+        )
+        .expect("records");
+        let made: Vec<bool> = (0..6).map(|at| records.titles_of(at).is_some()).collect();
+        let refused: Vec<bool> = (0..6)
+            .map(|at| records.title_refusal(at).is_some())
+            .collect();
+        (made, refused)
+    };
+    let rows = |printed: &[bool], subject_ids| {
+        read(TitlesRead::SubjectIds {
+            printed,
+            subject_ids,
+        })
+    };
+    let none = vec![false; 6];
+    let refused_ones = vec![false, false, true, false, true, false];
+    assert_eq!(
+        rows(&[true; 6], true),
+        (
+            vec![true, false, false, true, false, false],
+            refused_ones.clone()
+        )
+    );
+    assert_eq!(
+        rows(&[true; 6], false),
+        (vec![false, false, false, true, false, false], none.clone())
+    );
+    assert_eq!(rows(&[false; 6], true), (none.clone(), none));
+    // Where the report reads every title, each Bioseq has them or is refused.
+    assert_eq!(
+        read(TitlesRead::Every),
+        (vec![true, true, false, true, false, true], refused_ones)
+    );
+}
+
+/// The handles that a later object starts with (`LoaderRun::earlier_unpacked`): the unpacked
+/// accessions of the ids that the earlier objects' loads and found lookups registered, not the
+/// current object's, and none of a lookup that NCBI's report does not make (`unregistered`;
+/// review R-WKF-1 H1 and H2, archives MG0 and MU).
+#[test]
+fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let text = |accession: &[u8], name: Option<&[u8]>| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        name: name.map(<[u8]>::to_vec),
+        ..Default::default()
+    };
+    let namex = ParsedSeqId::Genbank(text(b"AB34", Some(b"NAMEX")));
+    let namey = ParsedSeqId::Genbank(text(b"ABXY", Some(b"NAMEY")));
+    let looked = ParsedSeqId::Pir(text(b"CD99", Some(b"CDNAME")));
+    let packed = ParsedSeqId::Genbank(text(b"AB000011", None));
+    let tree = |id: &ParsedSeqId| crate::seqid::mask_handle::unpacked_accession(id).unwrap().0;
+    let database: LoaderDatabase = (b"db".to_vec(), true);
+    let run = LoaderRun::default();
+    run.note_load_in(&database, 3, [&namex, &packed]);
+    // A lookup that NCBI's report does not make registers nothing; a made one does.
+    run.unregistered(|| run.resolve_in(&database, &namey, Some(4), format))
+        .unwrap();
+    assert!(!run.state.borrow().unread);
+    run.resolve_in(&database, &looked, Some(5), format).unwrap();
+    assert!(run.earlier_unpacked(u32::MAX).is_empty());
+    run.next_object();
+    let mut earlier = run.earlier_unpacked(u32::MAX);
+    earlier.sort();
+    let mut expected = vec![
+        (tree(&namex), b"AB34".to_vec().into_boxed_slice()),
+        (tree(&looked), b"CD99".to_vec().into_boxed_slice()),
+    ];
+    expected.sort();
+    assert_eq!(earlier, expected);
+    // Of the trees asked alone (`UnpackedAccessions::in_trees`).
+    assert_eq!(
+        run.earlier_unpacked(1 << tree(&looked)),
+        [(tree(&looked), b"CD99".to_vec().into_boxed_slice())]
+    );
+    // Object 2 notes a load: object 3 starts with it too; object 2 itself does not.
+    run.note_load_in(&database, 4, [&namey]);
+    assert_eq!(run.earlier_unpacked(u32::MAX).len(), 2);
+    run.next_object();
+    assert_eq!(run.earlier_unpacked(u32::MAX).len(), 3);
+}
+
+/// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its
+/// display id can ask the handles: a parsed database sequence one of whose definition lines' ids
+/// asks them (`display_asks`, `relation::asks_name_blockers`); for the others a lookup sees the
+/// same at any moment (line RG-F3 item WKF's cost round: no per-subject moment in archive M1).
+#[test]
+fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let source = |lines: &[&[&str]]| SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(std::sync::Arc::new(
+            crate::report::db_subject::ParsedSubject::new(DeflineSet {
+                deflines: lines
+                    .iter()
+                    .map(|ids| BlastDefline {
+                        ids: ids.iter().map(|text| id(text)).collect(),
+                        ..BlastDefline::default()
+                    })
+                    .collect(),
+                utf8: false,
+            })
+            .unwrap(),
+        )),
+    };
+    assert!(display_asks(&source(&[&["pir|AB12|"]])));
+    assert!(display_asks(&source(&[&["gb|X12345.1|"], &["prf|AB12|"]])));
+    assert!(!display_asks(&source(&[&["sp|P10001.1|N1_HUMAN"]])));
+    assert!(!display_asks(&source(&[
+        &["pir||S12345"],
+        &["pir|AB12.1|"]
+    ])));
+    assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }

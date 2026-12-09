@@ -4,6 +4,7 @@
 //! pipes or heaps; each program's adapter (`algorithm/<program>/blast_xml.rs`) builds them.
 
 use crate::common::GapEditOp;
+use crate::core::subject_pos::SubjectPos;
 
 use super::matrix::FormattingMatrix;
 use super::subjects::SubjectNames;
@@ -179,6 +180,7 @@ impl ResultSet {
 }
 
 /// A query of the search (an `Iteration`).
+#[derive(Clone, Copy)]
 pub struct XmlQuery<'a> {
     /// `Iteration_query-ID`: `Query_N` (`CBlastFormatUtil::GetSeqIdString`).
     pub id: &'a [u8],
@@ -225,7 +227,7 @@ pub struct XmlHit<'a> {
     pub title: &'a [u8],
     pub accession: &'a [u8],
     /// `Hit_len`: the length of the subject's record.
-    pub len: i32,
+    pub len: SubjectPos,
     /// The Blast-def-line's taxid of a `-db` sequence, 0 for none (XML2's `HitDescr_taxid`).
     pub taxid: i32,
     /// What the taxonomy database said about the taxid (XML2's `HitDescr_sciname`); outfmt 5
@@ -251,12 +253,12 @@ pub struct XmlHit<'a> {
 impl<'a> XmlHit<'a> {
     /// The `Hit` of a subject with the names `names` and the record length `len`, or the length
     /// that NCBI reads in its place (`SubjectNames::given_length`; NCBI's `int`).
-    pub(crate) fn of(names: &'a SubjectNames, len: i32) -> Self {
+    pub(crate) fn of(names: &'a SubjectNames, len: SubjectPos) -> Self {
         XmlHit {
             id: &names.id,
             title: &names.title,
             accession: &names.accession,
-            len: names.given_length.map_or(len, |given| given as i32),
+            len: names.given_length.map_or(len, |given| given as SubjectPos),
             taxid: names.taxid,
             taxonomy: &names.taxonomy,
             descriptions: &names.descriptions,
@@ -310,8 +312,8 @@ pub struct XmlHsp<'a> {
     pub evalue: f64,
     pub query_from: i32,
     pub query_to: i32,
-    pub hit_from: i32,
-    pub hit_to: i32,
+    pub hit_from: SubjectPos,
+    pub hit_to: SubjectPos,
     pub query_frame: i32,
     pub hit_frame: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259

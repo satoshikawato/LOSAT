@@ -1,1 +1,1 @@
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a query Bioseq among its own subjects in the query-anchored output formats, on whose alignments NCBI BLAST+ aborts are not supported by LOSAT's BLAST_FORMATTER
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a query Bioseq among its own subjects in the query-anchored output formats, whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts are not supported by LOSAT's BLAST_FORMATTER

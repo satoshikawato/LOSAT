@@ -43,7 +43,7 @@ impl<'a> EvalueStats<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1872-1890
     pub(crate) fn e_value(&self, score: i32, kbp: &KarlinParams, m: i32, n: i32) -> f64 {
         match self.gumbel {
-            Some(gumbel) => blast_spouge_stoe(score, kbp, gumbel, m, n),
+            Some(gumbel) => blast_spouge_stoe(score, kbp, gumbel, m, i64::from(n)),
             None => evalue_from_raw_score(score, kbp, self.search_space as f64),
         }
     }
@@ -61,7 +61,7 @@ impl<'a> EvalueStats<'a> {
     /// (`-evalue -nan`, which NCBI's option check lets pass).
     pub(crate) fn hit_cutoff(&self, prelim_evalue: f64, kbp: &KarlinParams, m: i32, n: i32) -> i32 {
         match self.gumbel {
-            Some(gumbel) => blast_spouge_etos(prelim_evalue, kbp, gumbel, m, n),
+            Some(gumbel) => blast_spouge_etos(prelim_evalue, kbp, gumbel, m, i64::from(n)),
             None => {
                 crate::stats::cutoffs::cutoff_score(prelim_evalue, kbp, self.search_space, None)
             }

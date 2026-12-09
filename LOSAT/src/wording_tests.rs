@@ -325,6 +325,20 @@ fn the_samples_map_to_losats_text() {
     assert!(count >= 10, "{count} samples");
 }
 
+// `SPrintIdentifier` (exception.cpp:86-118, cited at `serial_identifier`): `_` for `-`, the first
+// letter and each one after `.` upper-cased, `::C_` for `.`, and the `.E` rule (the element type of
+// a SET OF / SEQUENCE OF member), which the getters of rule S read back.
+#[test]
+fn serial_identifiers_are_ncbis_cxx_names() {
+    assert_eq!(serial_identifier("e-value"), "E_value");
+    assert_eq!(serial_identifier("User-field.data"), "User_field::C_Data");
+    assert_eq!(serial_identifier("Seq-descr.E"), "Seq_descr::C_E");
+    assert_eq!(
+        serial_identifier("Blast4-request.body.E"),
+        "Blast4_request::C_E_Body"
+    );
+}
+
 #[test]
 fn the_output_samples_map_to_losats_bytes() {
     let mut count = 0;
@@ -1359,9 +1373,15 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     ));
     rendered.push((
         "blast_formatter::pairwise::check_bioseq_record_title",
-        check_bioseq_record_title(punct, true)
-            .unwrap_err()
-            .to_string(),
+        check_bioseq_record_title(
+            &crate::report::defline::BioseqTitles::new(
+                crate::report::defline::generate_defline(punct, true, false),
+                crate::report::defline::generate_defline(punct, true, true),
+            ),
+            true,
+        )
+        .unwrap_err()
+        .to_string(),
     ));
     let descr = [Value::Choice(
         u16::try_from(member::seqdesc::TITLE.index()).unwrap(),

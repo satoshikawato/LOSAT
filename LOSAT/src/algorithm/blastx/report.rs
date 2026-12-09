@@ -676,18 +676,18 @@ pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
         .sum()
 }
 
-/// What LOSAT's refusal at a tabular row where NCBI has no result (`report::tabular::RowStop`)
-/// says of its subject `oid`: a database sequence (`failed_database_subject`) or a `-subject`
-/// record (`failed_record_title`).
+/// How the end of the run at a tabular row where NCBI has no result (`report::tabular::RowStop`)
+/// names its subject `oid` (`report::tabular::StoppedSubject`): a database sequence
+/// (`failed_database_subject`) or a `-subject` record (`failed_record_title`).
 pub(super) fn stopped_subject(
     shown: &ShownSubjects<'_>,
     subjects: &[FastaRecord],
     oid: usize,
     lineless: bool,
-) -> String {
+) -> crate::report::tabular::StoppedSubject {
     match shown {
         ShownSubjects::Database { reported, .. } => {
-            crate::report::tabular::failed_database_subject(
+            crate::report::tabular::StoppedSubject::database(
                 reported.oid(oid),
                 reported.loads().thrown(oid),
                 reported.parsed_subject(oid),
@@ -695,7 +695,7 @@ pub(super) fn stopped_subject(
             )
         }
         ShownSubjects::Fasta { .. } => {
-            crate::report::tabular::failed_record_title(oid, subjects[oid].shown_id())
+            crate::report::tabular::StoppedSubject::record(oid, subjects[oid].shown_id())
         }
     }
 }
@@ -1092,28 +1092,24 @@ fn write_pairwise(
                 ranks.push(hit.hit.s_idx);
             }
         }
-        let ids: Vec<(
-            &str,
-            Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-        )> = queries
+        let ids: Vec<&str> = queries
             .iter()
-            .map(|query| (query.internal_id.as_str(), query.believed()))
+            .map(|query| query.internal_id.as_str())
             .collect();
-        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(
+        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_local_ids(
             &ids,
             batches
                 .iter()
                 .map(|batch| batch.query_ordinal..batch.query_ordinal + batch.queries.len())
                 .collect(),
         );
-        crate::algorithm::common::database::refuse_display_ids_of_queries(
+        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
             0..queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
-            (parsed, &[]),
+            parsed,
             |rank| reported.oid(rank as usize),
-            |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
-            scopes.generated(),
+            (query_scopes, &scopes),
             options.program().refusal,
         )?;
     }
@@ -1426,7 +1422,14 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     }
     let (first, last) = (ends.0.min(ends.1), ends.0.max(ends.1));
     let range = ((first - 1) as u32, (last - 1) as u32);
-    let also = subject.as_ref().map(|subject| subject.seq_range);
+    // The query's masks lie at a query's positions (`u32`): a subject's row past them meets
+    // none, and one that ends past them meets those that it meets up to there.
+    let also = subject.as_ref().and_then(|subject| {
+        Some((
+            u32::try_from(subject.seq_range.0).ok()?,
+            u32::try_from(subject.seq_range.1).unwrap_or(u32::MAX),
+        ))
+    });
     masks.add_meeting(seek, range.0, range.1, also, |from, to| (from, to, frame));
     let letters = row.as_bytes();
     masks.set_row_met(
@@ -1435,7 +1438,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         crate::report::query_anchored::LocRow {
             letters,
             residue: |column: usize| letters[column] != b'-',
-            seq_range: range,
+            seq_range: (u64::from(range.0), u64::from(range.1)),
             plus: frame > 0,
             width: 3,
         },
@@ -1478,7 +1481,7 @@ pub(crate) fn lower_row_masks(
             residue: move |column: usize| {
                 sseq[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
             },
-            seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+            seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
             plus: true,
             width: 1,
         });

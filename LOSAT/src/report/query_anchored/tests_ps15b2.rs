@@ -19,7 +19,7 @@
 //! letters deleted or inserted, and pieces of it), whose `-outfmt 1` NCBI answered (exit status 0),
 //! ended with the merge's exception (255) or with SIGSEGV (139).
 
-use super::tests::push_btop;
+use super::tests::{push_btop, Stored};
 use super::*;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 
@@ -125,7 +125,15 @@ fn line_feed() -> Result<Vec<u8>, MergeFailure> {
 
 /// `hsps` with one HSP of query row `query` and subject 0 (one segment of 10).
 fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
-    hsps.push_dense_seg(query, 0, &[0, 0], &[10], 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        query,
+        0,
+        Stored::of(&[0, 0]).view(),
+        &[10],
+        0,
+        0,
+        HspStrands::default(),
+    );
     hsps
 }
 
@@ -198,7 +206,7 @@ fn widths_of_a_nucleotide_query_row_in_a_blastp_section() {
 struct Unread;
 
 impl Sequences for Unread {
-    fn letters(&self, _seq: SeqKey, _from: u32, _to: u32, _out: &mut Vec<u8>) {
+    fn letters(&self, _seq: SeqKey, _from: u64, _to: u64, _out: &mut Vec<u8>) {
         unreachable!("a section whose merge fails reads no letters")
     }
 
@@ -263,16 +271,24 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
 /// nucleotide query row whose merge NCBI cannot finish (archive `bu5`, F3/tmp/rl2q4/a/probe: a
 /// nucleotide row against its protein query as the subject, starts 0,0 10,-1 11,10; NCBI BLAST+
 /// 2.17.0 crashes at -outfmt 1 to 4) gets the writer's refusal from the check before the
-/// object's first byte (`ncbi_aborts`), not an internal error.
+/// object's first byte (`merge_stop`), not an internal error.
 #[test]
 fn the_abort_check_of_a_failed_other_row_merge_gives_the_writers_refusal() {
     let row = SeqKey::Row(1);
     let mut hsps = Hsps::default();
     let starts = [0, 0, 10, -1, 11, 10];
-    hsps.push_dense_seg(row, 0, &starts, &[10, 1, 10], 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        row,
+        0,
+        Stored::of(&starts).view(),
+        &[10, 1, 10],
+        0,
+        0,
+        HspStrands::default(),
+    );
     hsps.set_query_bioseq(0);
     hsps.set_other_query_row(row, false);
-    let early = ncbi_aborts(&hsps).unwrap_err();
+    let early = merge_stop(&hsps).unwrap_err();
     let refusal = early
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())

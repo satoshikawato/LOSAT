@@ -4045,3 +4045,74 @@ fn a_gene_in_the_intron_of_a_cds_is_not_in_its_tree() {
         assert_eq!(titles[1], "unnamed protein product");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1138-1157
+// `annots_record_features` holds of a Bioseq's annotations where the TSE feature index records a
+// feature of them (`extract_feature`): a parent a CDS may name (an mRNA, an imported key of an
+// immunoglobulin segment), a Prot-ref, a gene, a CDS, a BioSource; not another RNA or imported
+// key, a comment, a graph.
+#[test]
+fn annots_record_features_is_what_the_index_records() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let ftable = |data: &str| {
+        format!("{{ data ftable {{ {{ data {data}, location whole local str \"s1\" }} }} }}")
+    };
+    let graph = "{ data graph { { loc whole local str \"s1\", numval 1, graph int { max 1, min 0, \
+                 axis 0, values { 1 } } } } }"
+        .to_string();
+    let cases: [(Vec<String>, bool); 12] = [
+        (vec![ftable("comment NULL")], false),
+        (vec![graph.clone()], false),
+        (vec![ftable("rna { type mRNA }")], true),
+        (vec![ftable("rna { type tRNA }")], false),
+        (vec![ftable("imp { key \"C_region\" }")], true),
+        (vec![ftable("imp { key \"J_segment\" }")], true),
+        (vec![ftable("imp { key \"misc_feature\" }")], false),
+        (vec![ftable("prot { name { \"p1\" } }")], true),
+        (vec![ftable("gene { locus \"g1\" }")], true),
+        (vec![ftable("cdregion { frame one }")], true),
+        (
+            vec![ftable("biosrc { org { taxname \"Homo sapiens\" } }")],
+            true,
+        ),
+        (
+            vec![
+                graph,
+                ftable("comment NULL"),
+                ftable("gene { locus \"g1\" }"),
+            ],
+            true,
+        ),
+    ];
+    for (annots, expected) in cases {
+        let text = format!(
+            "Bioseq ::= {{ id {{ local str \"s1\" }}, inst {{ repr raw, mol dna, length 4 }}, \
+             annot {{ {} }} }}",
+            annots.join(", ")
+        );
+        let (bio, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{text}: {posts:?}");
+        let bio = bio.expect("a Bioseq");
+        let annot = bio
+            .member(member::bioseq::ANNOT.index())
+            .expect("annotations");
+        let mut index = TseFeatureIndex::default();
+        index.scan_annots(annot);
+        let recorded = [
+            index.mrnas.len(),
+            index.prots.len(),
+            index.genes.len(),
+            index.cds.len(),
+            index.biosrcs.len(),
+        ]
+        .iter()
+        .any(|&n| n > 0);
+        assert_eq!(recorded, expected, "{text}");
+        assert_eq!(
+            annots_record_features(as_list(annot).expect("a list")),
+            recorded,
+            "{text}"
+        );
+    }
+}

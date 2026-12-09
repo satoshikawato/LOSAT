@@ -646,8 +646,9 @@ pub(crate) struct XKappaTemplate {
 
 #[cfg(feature = "parallel")]
 impl XKappaTemplate {
-    /// The number of holders of this batch's query information (the template's own included).
-    #[cfg(test)]
+    /// The number of holders of this batch's query information (the template's own included), for
+    /// the tests of the redo board, which a wasm32 build leaves out (`x_redo_board::tests`).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn x_infos_holders(&self) -> usize {
         std::sync::Arc::strong_count(&self.infos)
     }

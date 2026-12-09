@@ -998,13 +998,18 @@ pub(crate) const TABLE_EFFECT: &str = "takes that query for it in the tables (ou
      sequence with a taxid where a taxonomy database is found (BLASTX's and RPSTBLASTN's tables \
      can stop with an exception)";
 
+// NCBI BLAST+ 2.17.0 (review RR3-b N2 of line RG X7-6, probe `RR3-b_work/n4`, 2026-12-09): with
+// outfmt 15 and 16 the error is on stderr and the document has no report of that query
+// (`{"BlastOutput2": [ ]}`, an empty `<BlastXML2>`); with outfmt 5 the query's `<Iteration>` and
+// `<Iteration_hits>` are open when `</BlastOutput_iterations>` comes; each exits 0.
 /// What NCBI does with it in TBLASTX's reports that translate the alignment's rows (the tables
 /// that read them, BLAST XML, XML2 and JSON) where an HSP straddles the found query's end
 /// ([`first_rows_throw`]).
 pub(crate) const ROWS_EFFECT: &str = "stops with an exception in the tables (outfmt 6, 7, 10 and \
      20) whose fields read the alignment's rows and in BLAST JSON and XML2 files (outfmt 13 and \
-     14), and writes BLAST XML, XML2 and JSON (outfmt 5, 15 and 16) without that query's hits, \
-     where an HSP passes the end of that query (TBLASTX)";
+     14), and in BLAST XML, XML2 and JSON (outfmt 5, 15 and 16) reports an error and exits 0 with \
+     that query's report left out (outfmt 15 and 16) or its iteration left open (outfmt 5, not \
+     well-formed XML), where an HSP passes the end of that query (TBLASTX)";
 
 /// What NCBI does with it in psiblast's rounds after the first and in a saved PSSM.
 pub(crate) const SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, from \

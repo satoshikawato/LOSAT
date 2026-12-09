@@ -29,10 +29,12 @@
 //! read by its own reader `blastdbcmd::OutputReads`; `blastdb_aliastool`: its id lists;
 //! `blastdbcheck`: the sequences and the lookups of their ids; `blast_formatter`: the sequences
 //! for every report that shows them (all but `-outfmt` 8, 9, 11 and 12, and 13 and 14 on the
-//! standard output, `blast_formatter::reads_subject_sequences`), and what the archive's options
-//! ask, `blast_formatter::ArchiveDatabases`); any other tool may open every file. A run that opens
-//! no database (`blastdbcmd`'s discovery options, a blast_formatter `-outfmt` that the formatter
-//! refuses first) counts none of its files. A name that the run cannot open is not a file it
+//! standard output, `blast_formatter::reads_subject_sequences`), by the archive's program for
+//! SAM (17, blastn's alone) and the organism report (18, the letters of nucleotide subjects
+//! alone), and what the archive's options ask, `blast_formatter::ArchiveDatabases`); any other
+//! tool may open every file. A run that opens no database (`blastdbcmd`'s discovery options, a
+//! blast_formatter `-outfmt` that the formatter refuses first, SAM of an archive that is not
+//! blastn's) counts none of its files. A name that the run cannot open is not a file it
 //! reads, so it is not refused (it is the run's log).
 //!
 //! The taxonomy files are looked for along the search path, the working directory first: NCBI's
@@ -61,6 +63,7 @@ use std::ffi::OsStr;
 use super::id_list::IdListKind;
 use super::rps::CddFreqsKind;
 use super::SeqType;
+use crate::blast_formatter::{DatabaseReads, ProgramType, SubjectReads};
 
 /// How much of a database's masks a run reads (traced, line WQA D26). The masks of a database
 /// whose alias files name GI masks are those (`SeqDb::open_search_in`): its GI-mask files, and the
@@ -123,7 +126,7 @@ enum IdLookups {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reader {
     /// A search, with whether its report reaches the subjects ([`ReportReads`]).
-    Search(ReportReads),
+    Search(ReportReads<bool>),
     /// A tool that opens a database or reads its sequences (the maskers, makembindex,
     /// makeblastdb's copy).
     Sequences,
@@ -133,36 +136,38 @@ enum Reader {
     AliasTool,
     /// `blastdbcheck`.
     BlastDbCheck,
-    /// `blast_formatter`, with what its report reads ([`ReportReads`]).
-    BlastFormatter(ReportReads),
+    /// `blast_formatter`, with what its report reads of the subjects ([`ReportReads`]).
+    BlastFormatter(ReportReads<SubjectReads>),
     /// Any other tool that is not a search: every file of the database.
     Tool,
 }
 
-/// Whether the run's report reads the subjects (blast_formatter's
-/// `blast_formatter::reads_subject_sequences` of its `-outfmt`, with its `-out`) or reaches them
-/// (a search's that does not end at NCBI's XInclude error, `blastinput::app::ends_at_xinclude`):
-/// the answers for an `-out` that names a file and for the standard output (its default), and
-/// which one the run has, as its last `-outfmt` and `-out` say.
+/// What the run's report reads of the subjects (blast_formatter's
+/// `blast_formatter::reads_subject_sequences` of its `-outfmt`, with its `-out`) or whether it
+/// reaches them (a search's that does not end at NCBI's XInclude error,
+/// `blastinput::app::ends_at_xinclude`): the answers for an `-out` that names a file and for the
+/// standard output (its default), and which one the run has, as its last `-outfmt` and `-out` say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ReportReads {
-    to_file: bool,
-    to_stdout: bool,
+struct ReportReads<T> {
+    to_file: T,
+    to_stdout: T,
     out_names_a_file: bool,
 }
 
-impl ReportReads {
-    /// The pairwise report (`-outfmt 0`, the default), which reads the subjects.
-    const PAIRWISE: Self = Self {
-        to_file: true,
-        to_stdout: true,
-        out_names_a_file: false,
-    };
+impl<T: Copy> ReportReads<T> {
+    /// The pairwise report (`-outfmt 0`, the default), which reads `reads` of the subjects.
+    const fn pairwise(reads: T) -> Self {
+        Self {
+            to_file: reads,
+            to_stdout: reads,
+            out_names_a_file: false,
+        }
+    }
 
     /// Takes in the option `name` with its `value` where it is `-outfmt` or `-out`, with
-    /// `answer`, whether a report of an `-outfmt` value to a file (`true`) or to the standard
-    /// output reads the subjects; whether it was one of them.
-    fn note(&mut self, name: &str, value: Option<&OsStr>, answer: fn(&[u8], bool) -> bool) -> bool {
+    /// `answer`, what a report of an `-outfmt` value to a file (`true`) or to the standard output
+    /// reads of the subjects; whether it was one of them.
+    fn note(&mut self, name: &str, value: Option<&OsStr>, answer: fn(&[u8], bool) -> T) -> bool {
         match name {
             "outfmt" => {
                 let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
@@ -176,7 +181,7 @@ impl ReportReads {
         true
     }
 
-    fn reads(self) -> bool {
+    fn reads(self) -> T {
         if self.out_names_a_file {
             self.to_file
         } else {
@@ -475,8 +480,8 @@ pub(crate) struct DbUse {
     /// `-tax_info` and retrieval of the names (`OutputReads::tax_names`, [`DbUse::resolved`]); not
     /// `deltablast`'s domain database, makeblastdb's copy, `blastdb_aliastool` nor a
     /// `blast_formatter` report that does not read the subjects' definition lines (the formats 8,
-    /// 9, 11 and 12, and 13 and 14 on the standard output,
-    /// `blast_formatter::reads_subject_sequences`). Each reads the names
+    /// 9, 11 and 12, 13 and 14 on the standard output, and SAM of an archive that is not
+    /// blastn's, `blast_formatter::reads_subject_sequences`). Each reads the names
     /// ([`TaxonomyRead::Names`]), but LOSAT's opening of BLASTN's `-filtering_db`, which looks for
     /// the index alone ([`DbUse::REPEATS`]).
     taxonomy: TaxonomyRead,
@@ -570,7 +575,7 @@ impl DbUse {
     /// The use of a search: [`DbUse::SEQUENCES`] and the id indexes of the hits' lookups, with
     /// a report that reaches the subjects until its options say otherwise.
     const SEARCH: Self = Self {
-        reader: Reader::Search(ReportReads::PAIRWISE),
+        reader: Reader::Search(ReportReads::pairwise(true)),
         string_index: IdLookups::Held,
         gi_index: IdLookups::Held,
         trace_index: IdLookups::Held,
@@ -616,7 +621,7 @@ impl DbUse {
                 ..Self::SEARCH
             },
             "blast_formatter" => Self {
-                reader: Reader::BlastFormatter(ReportReads::PAIRWISE),
+                reader: Reader::BlastFormatter(ReportReads::pairwise(SubjectReads::Sequences)),
                 ..Self::SEARCH
             },
             "blastdbcmd" => Self {
@@ -680,24 +685,9 @@ impl DbUse {
                     let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
                     self.opens = crate::blast_formatter::formats_before_database(outfmt);
                 }
-                let shows = report.reads();
-                let lookups = if shows {
-                    IdLookups::Held
-                } else {
-                    IdLookups::None
-                };
-                self.headers = shows;
-                self.letters = shows;
-                // The reports that read the subjects' definition lines look their names up in the
-                // taxonomy name database (line WQA D35, the native open trace).
-                self.taxonomy = if shows {
-                    TaxonomyRead::Names
-                } else {
-                    TaxonomyRead::None
-                };
-                self.string_index = lookups;
-                self.gi_index = lookups;
-                self.trace_index = lookups;
+                // The archive's program is read with its options (`note_archive_options`).
+                let reads = report.reads().of(None);
+                self.note_formatter_reads(reads);
             }
             Reader::Search(report) => {
                 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:250-276
@@ -758,9 +748,19 @@ impl DbUse {
 
     /// Takes in what the options of a blast_formatter archive's first search object ask
     /// (`blast_formatter::ArchiveDatabases`): a taxid list, to which each database is restricted
-    /// (the taxids of the database and the OIDs of each, traced), and a filtering algorithm,
-    /// whose description each database's names read.
-    pub(crate) fn note_archive_options(&mut self, taxid_list: bool, filtering: bool) {
+    /// (the taxids of the database and the OIDs of each, traced), a filtering algorithm, whose
+    /// description each database's names read, and their `program`, which decides what the
+    /// run's report reads of the databases (`blast_formatter::SubjectReads::of`; none where the
+    /// archive was not read).
+    pub(crate) fn note_archive_options(
+        &mut self,
+        taxid_list: bool,
+        filtering: bool,
+        program: Option<ProgramType>,
+    ) {
+        if let (Reader::BlastFormatter(report), Some(_)) = (self.reader, program) {
+            self.note_formatter_reads(report.reads().of(program));
+        }
         if taxid_list {
             self.taxids = true;
             self.taxid_oids = true;
@@ -768,6 +768,29 @@ impl DbUse {
         if filtering {
             self.masks = self.masks.max(MaskUse::Algorithms);
         }
+    }
+
+    /// Takes in what a blast_formatter run reads of its archive's databases: where it opens them,
+    /// the definition lines with the lookups of their ids, and the letters, as its report reads
+    /// them. The reports that read the subjects' definition lines look their names up in the
+    /// taxonomy name database (line WQA D35, the native open trace).
+    fn note_formatter_reads(&mut self, reads: DatabaseReads) {
+        self.opens &= reads.opens;
+        let lookups = if reads.definition_lines {
+            IdLookups::Held
+        } else {
+            IdLookups::None
+        };
+        self.headers = reads.definition_lines;
+        self.letters = reads.letters;
+        self.taxonomy = if reads.definition_lines {
+            TaxonomyRead::Names
+        } else {
+            TaxonomyRead::None
+        };
+        self.string_index = lookups;
+        self.gi_index = lookups;
+        self.trace_index = lookups;
     }
 
     /// Takes in an id list of `kind` over the database (an option or an alias file's `GILIST`,
@@ -953,7 +976,8 @@ impl DbUse {
     }
 
     /// Whether the run opens the database at all ([`DbUse::resolved`]): not with `blastdbcmd`'s
-    /// discovery options or a blast_formatter `-outfmt` that the formatter refuses first.
+    /// discovery options, a blast_formatter `-outfmt` that the formatter refuses first or SAM of
+    /// an archive that is not blastn's (`blast_formatter::SubjectReads::of`).
     pub(crate) fn opens_database(self) -> bool {
         self.resolved().opens
     }

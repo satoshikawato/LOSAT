@@ -4,7 +4,8 @@
   `14` without a file `-out`, which end with an error before the search), for a `-subject` search
   or `blast_formatter` archive with `sscinames`-like fields or `-outfmt 18`, for `blast_formatter`
   writing a report of a database search (not `-outfmt 8`, `9`, `11` or `12`, nor `13` or `14`
-  without a file `-out`), for `dustmasker`, `segmasker`, `windowmasker`, `makembindex` and
+  without a file `-out`, nor `17` of an archive that is not `blastn`'s, which ends with an error
+  first), for `dustmasker`, `segmasker`, `windowmasker`, `makembindex` and
   `blastdbcheck` with a database, and for `blastdbcmd` where it prints taxonomy names (`-tax_info`,
   FASTA, `%S`-like letters; not `-info` or `%a`); `taxonomy4blast.sqlite3` with `-db` and `-taxids`
   or `-taxidlist`, and with `blastdbcmd -taxids` or `-taxidlist`. `deltablast -subject` still
@@ -14,6 +15,8 @@
   refuses the same names, also where it let them run before (`-subject -outfmt 18`; `-db` with
   `-outfmt 5`, `8`, `11` or `"6 qseqid pident"`, or with no taxonomy file on the search path);
   `-subject` with other formats still runs with them, as on the command line. `blast_formatter` with
-  `-outfmt 5` or `13` to `18` (`13` and `14` with a file `-out`) also refuses a `-logfile` named
-  like a header or sequence file of the archive's database (`.phr`, `.psq`, `.nhr`, `.nsq`), which
-  these reports read as the other reports do.
+  `-outfmt 5` or `13` to `18` (`13` and `14` with a file `-out`; `17` of a `blastn` archive alone)
+  also refuses a `-logfile` named like a header or sequence file of the archive's database (`.phr`,
+  `.psq`, `.nhr`, `.nsq`), which these reports read as the other reports do; `-outfmt 18` of an
+  archive of protein subjects (such as `blastp`, `blastx` and `psiblast`) reads no
+  sequence file, so it runs with a `-logfile` named like one.

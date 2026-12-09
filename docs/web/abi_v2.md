@@ -618,7 +618,7 @@ candidates), alias lists and the files of each volume that the run can open (its
 too (line WQA D35): `taxdb.bti` in each directory up to the first that holds one and the `taxdb.btd`
 beside it, for every search of a database (but `-outfmt` 13 and 14 without a file `-out`, which end with
 NCBI's error before the search), a tool's `-infmt blastdb` database, `blast_formatter`'s
-every report but `-outfmt` 8, 9, 11 and 12 (and 13 and 14 without a file `-out`) of a database archive and a `-subject` search or archive whose `-outfmt`
+every report but `-outfmt` 8, 9, 11 and 12 (and 13 and 14 without a file `-out`, and 17 of an archive that is not `blastn`'s) of a database archive and a `-subject` search or archive whose `-outfmt`
 looks every taxid up (plural names, 18), and `taxonomy4blast.sqlite3` likewise for a widened taxonomy filter
 (`-taxids` or `-taxidlist` with `-db` and without `-no_taxid_expansion`, whatever the `-outfmt`), or `windowmasker`'s `-in`, `-fa_list true` listed entries, `-ustat`,
 `-ids` or `-exclude_ids`, without making missing parent folders present), and a `windowmasker` `-out`

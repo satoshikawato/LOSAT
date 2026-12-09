@@ -1320,8 +1320,10 @@ fn each_tool_reads_what_its_options_ask_for() {
     );
 
     // blast_formatter: the sequences and their lookups for the formats that show them (every
-    // report but 8, 9, 11 and 12, JSON and XML2 only to a file; WQA DECISIONS 186), and what the
-    // archive's options ask (a taxid list, the filtering algorithm's descriptions).
+    // report but 8, 9, 11 and 12, JSON and XML2 only to a file; WQA DECISIONS 186; SAM and the
+    // organism report as an archive of any program reads them until the archive's program is
+    // read, below), and what the archive's options ask (a taxid list, the filtering algorithm's
+    // descriptions).
     let sequences = [&ids[..], &["v.nhr", "v.nsq"]].concat();
     for outfmt in [
         "0",
@@ -1376,9 +1378,51 @@ fn each_tool_reads_what_its_options_ask_for() {
     let archived = |name: &str, taxid_list: bool, filtering: bool| {
         let (mut db_use, _) =
             crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
-        db_use.note_archive_options(taxid_list, filtering);
+        db_use.note_archive_options(taxid_list, filtering, None);
         files(name.as_bytes(), SeqType::Nucleotide, db_use)
     };
+    // SAM and the organism report read by the archive's program (WQA DECISIONS 187, the native
+    // open trace): SAM of an archive that is not blastn's ends the run before the database
+    // opens; the organism report reads the letters of nucleotide subjects alone.
+    let of_program = |outfmt: &str, name: &'static str, nucleotide: bool| {
+        let (mut db_use, _) =
+            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", outfmt]);
+        let program = crate::blast_formatter::ProgramType {
+            name,
+            subject_nucleotide: nucleotide,
+            blastn: name == "blastn",
+        };
+        db_use.note_archive_options(false, false, Some(program));
+        files(b"v", SeqType::Nucleotide, db_use)
+    };
+    let headers = [&ids[..], &["v.nhr"]].concat();
+    for (outfmt, name, nucleotide, read) in [
+        ("17", "blastn", true, &sequences[..]),
+        ("17", "tblastx", true, &[][..]),
+        ("17", "blastx", false, &[][..]),
+        ("18", "tblastx", true, &sequences[..]),
+        ("18", "blastx", false, &headers[..]),
+    ] {
+        let got = of_program(outfmt, name, nucleotide);
+        let mut want: Vec<&str> = read.to_vec();
+        if !read.is_empty() {
+            want.push("v.nin");
+        }
+        for file in &want {
+            assert!(
+                got.iter().any(|f| f == file),
+                "{outfmt} {name}: {file} not in {got:?}"
+            );
+        }
+        for file in sequences.iter().chain(&["v.nin"]) {
+            if !want.contains(file) {
+                assert!(
+                    !got.iter().any(|f| f == file),
+                    "{outfmt} {name}: {file} in {got:?}"
+                );
+            }
+        }
+    }
     let plain = archived("m", false, false);
     let filtered = archived("m", false, true);
     let restricted = archived("v", true, false);

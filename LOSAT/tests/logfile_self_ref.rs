@@ -1209,6 +1209,41 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
             runs(&args, &label);
         }
     }
+    // SAM and the organism report read what the archive's program lets them (WQA DECISIONS 187,
+    // the native open trace): SAM of a blastp archive ends the run before it opens the database,
+    // and the organism report of a protein search reads the subjects' definition lines without
+    // their letters. A log naming a file that the run does not read is the run's log: the run
+    // ends or writes alike with it and with another name (each file is restored after).
+    let logged_run = |args: &[&str], log: &str| {
+        let path = dir.join(log);
+        let before = fs::read(&path).ok();
+        let words = with_log(args, log);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let out = run(&words);
+        let logged = fs::read(&path).unwrap_or_default();
+        match &before {
+            Some(bytes) => fs::write(&path, bytes).unwrap(),
+            None => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        let added = logged[before.map_or(0, |bytes| bytes.len())..].to_vec();
+        (out.status.code(), out.stdout, out.stderr, added)
+    };
+    for (fmt, log, code) in [
+        ("17", "taxdb.bti", 1),
+        ("17", "protdb/tfp.pin", 1),
+        ("17", "protdb/tfp.phr", 1),
+        ("18", "protdb/tfp.psq", 0),
+    ] {
+        let args = ["blast_formatter", "-archive", "db.asn", "-outfmt", fmt];
+        let label = format!("blast_formatter db.asn outfmt {fmt} -logfile {log}");
+        let named = logged_run(&args, log);
+        let stderr = String::from_utf8_lossy(&named.2).into_owned();
+        assert_eq!(named.0, Some(code), "{label}: {stderr}");
+        assert!(!stderr.contains("also an input file"), "{label}: {stderr}");
+        assert_eq!(named, logged_run(&args, "run.log"), "{label}");
+    }
     for (strategy, fmt, refuses) in [
         ("db.str", "6", true),
         ("sub.str", "18", true),

@@ -128,7 +128,10 @@ pub(crate) fn check_in(
 }
 
 pub(crate) use archive::{archive_databases, ArchiveDatabases};
-pub(crate) use formatting::{formats_before_database, reads_subject_sequences};
+pub(crate) use formatting::{
+    formats_before_database, reads_subject_sequences, DatabaseReads, SubjectReads,
+};
+pub(crate) use search_program::ProgramType;
 
 // No NCBI counterpart: the `-logfile` check (`report::log_inputs::db_use`, line WQA D35, WQA
 // DECISIONS 62) reads what the run's formats look up in the taxonomy name database, as the native

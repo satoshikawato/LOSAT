@@ -1585,6 +1585,7 @@ fn strategy_and_archive_databases_are_refused() {
     for base in ["s", "o", "bn"] {
         write_volume_files(&dir, base, &["nin", "nhr", "nsq", "nni", "nnd"]);
     }
+    write_volume_files(&dir, "bx", &["pin", "phr", "psq", "pni", "pnd"]);
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let strategy =
         std::fs::read_to_string(manifest.join("tests/fixtures/strategy/import/ss/blastn.db.ss"))
@@ -1701,6 +1702,57 @@ fn strategy_and_archive_databases_are_refused() {
         assert!(!web_reads(&seqalign, name), "Web {name}");
     }
     assert!(web_reads(&seqalign, "bn.nin"));
+    // SAM and the organism report read what the archive's program lets them (WQA DECISIONS 187,
+    // the native open trace of each program's archive): SAM of a blastx archive ends the run
+    // before it opens the database (`sam_check`), and the organism report of a protein search
+    // reads the subjects' definition lines without their letters; a blastn archive's read both.
+    let blastx = std::fs::read_to_string(
+        manifest.join("tests/fixtures/archive_read/blastx_strand_plus.asn"),
+    )
+    .unwrap()
+    .replace("\"db/bx\"", &format!("\"{}\"", dir.join("bx").display()));
+    let blastx_path = dir.join("bx.asn");
+    std::fs::write(&blastx_path, blastx).unwrap();
+    let of_blastx = |outfmt: &str| -> Vec<OsString> {
+        vec![
+            "-archive".into(),
+            blastx_path.clone().into_os_string(),
+            "-outfmt".into(),
+            outfmt.into(),
+        ]
+    };
+    let web_index = |argv: &[OsString]| {
+        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        for_log.iter().any(|file| file.ends_with(b"taxdb.bti"))
+    };
+    for (outfmt, read, unread) in [
+        ("0", &["bx.pin", "bx.phr", "bx.psq", "bx.pni"][..], &[][..]),
+        ("17", &[], &["bx.pin", "bx.phr", "bx.psq", "bx.pni"]),
+        ("18", &["bx.pin", "bx.phr", "bx.pni"], &["bx.psq"]),
+    ] {
+        let words = of_blastx(outfmt);
+        for name in read {
+            assert!(
+                refused("blast_formatter", &words, &dir.join(name)),
+                "bx {outfmt} {name}"
+            );
+            assert!(web_reads(&words, name), "Web bx {outfmt} {name}");
+        }
+        for name in unread {
+            assert!(
+                !refused("blast_formatter", &words, &dir.join(name)),
+                "bx {outfmt} {name}"
+            );
+            assert!(!web_reads(&words, name), "Web bx {outfmt} {name}");
+        }
+        assert!(web_reads(&words, "bx.asn"), "Web bx {outfmt}");
+        assert_eq!(
+            web_index(&words),
+            outfmt != "17",
+            "Web bx {outfmt} taxdb.bti"
+        );
+    }
+    assert!(web_index(&formatter("17")), "Web bn 17 taxdb.bti");
     // A format that the formatter refuses ends the run before it opens the database.
     for outfmt in ["19", "21"] {
         let refused_format = formatter(outfmt);

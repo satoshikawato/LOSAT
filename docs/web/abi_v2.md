@@ -324,9 +324,13 @@ the WASI imports.
   that is not the same record (changelog, `refusals.md`) is checked for the whole call, not for each format. Where one
   format of the call cannot write it (for instance `-outfmt` 0 to 4 of `tblastx`, `blastx` and `tblastn`, or `-outfmt 11`
   with an own or weak find) and another could (such as `-outfmt 6`), the whole call is refused, and the run with it, as the
-  run asks for streams 0, 6 and 7 in one call; the CLI writes the formats that can. So is a BLASTP or psiblast own or weak
-  find that has a hit, although each of those formats alone writes it: every Web `blastp` and `psiblast` run with such a
-  find is refused, whatever its `-outfmt`. Earlier versions refused such records too. A check for each format is a follow-up.
+  run asks for streams 0, 6 and 7 in one call; the CLI writes the formats that can. For an own or weak find, the call is also
+  refused where it mixes the pairwise report or the query-anchored formats (`-outfmt` 0 to 4) with BLAST XML, XML2 or JSON
+  (5, 13 to 16), SAM (17), the archive (11), or a table whose fields read the found query's letters (the default fields of
+  BLASTP and psiblast do, those of BLASTN do not; so does a field such as `sseq`); other calls, such as BLASTP with `-outfmt`
+  6 and 7, 5 and 6, or 0 and 18, write it. The Web asks for streams 0, 6 and 7 with the default fields: every Web `blastp` and
+  `psiblast` run with such a find that has a hit is refused, and a Web `blastn` run writes it. Earlier versions refused such
+  records too. A check for each format is a follow-up.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where

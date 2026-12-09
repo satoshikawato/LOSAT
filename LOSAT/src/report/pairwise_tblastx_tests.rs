@@ -404,13 +404,13 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
 #[test]
 fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(4)).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         " Score = 120 bits (255),  Expect(4) = 2e-30\n Identities = 60/61 (98%), Positives = 60/61 (98%), Gaps = 0/61 (0%)\n Frame = -2/+3\n\n"
     );
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(1)).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(1), false).unwrap();
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect = 2e-30\n"));

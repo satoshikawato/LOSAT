@@ -1109,6 +1109,47 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
     assert_eq!(run.earlier_unpacked(u32::MAX).len(), 3);
 }
 
+/// A report notes a read of its database (`LoaderRun::note_subjects_read`), which builds the
+/// classes of definition lines, only for a subject that is a database sequence
+/// (`SubjectSource::read_from_database`): the loader finds no OID for an id that no Bioseq holds,
+/// and the scope gives a query Bioseq or a `-subject` Bioseq without the loader (NCBI 2.17.0
+/// builds no definition-line class from them); the note lasts until the next object.
+#[test]
+fn a_read_of_the_database_is_noted_for_a_database_sequence_alone() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::parse::seq_id_from_text;
+    let id = seq_id_from_text(b"gb|X12345.1|", parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id");
+    let held = SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(std::sync::Arc::new(
+            crate::report::db_subject::ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )),
+    };
+    let unheld = SubjectSource::no_bioseq(&ParsedSeqId::Local(ObjectId::Str(b"fill9".to_vec())))
+        .expect("a local id, for which NCBI asks no server");
+    let others = [unheld, SubjectSource::Query(0), SubjectSource::Bioseq(0)];
+    assert!(held.read_from_database());
+    assert!(!others.iter().any(SubjectSource::read_from_database));
+    let run = LoaderRun::default();
+    run.note_subjects_read(&others);
+    assert!(!run.subjects_read());
+    run.note_subjects_read(others.iter().chain([&held]));
+    assert!(run.subjects_read());
+    run.next_object();
+    assert!(!run.subjects_read());
+    run.note_subjects_read([&held]);
+    assert!(run.subjects_read());
+}
+
 /// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its
 /// display id can ask the handles: a parsed database sequence one of whose definition lines' ids
 /// asks them (`display_asks`, `relation::asks_name_blockers`); for the others a lookup sees the

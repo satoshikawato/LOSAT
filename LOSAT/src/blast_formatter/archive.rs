@@ -187,9 +187,9 @@ struct Formatted {
     shown: Shown,
     /// Whether the object's hits are subjects of a database.
     database: bool,
-    /// Whether the tabular or the pairwise report read a subject's Bioseq from the database
-    /// itself: its prefetch loaded the subjects, a table's row read one, or a pairwise report's
-    /// description table or alignment display showed one (`tabular::LoaderRun::subjects_read`).
+    /// Whether the report read a subject's Bioseq from the database: its prefetch, a table's row,
+    /// a pairwise report's description table or alignment display, or another report's hits
+    /// read a database sequence (`tabular::LoaderRun::subjects_read`).
     report_read: bool,
     /// Whether the archive of the format 11 is written from the PSSM of the results
     /// (`archive_out::results_pssm`), not from the object's queries.
@@ -288,27 +288,17 @@ impl Formatted {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1084-1091
     /// Whether the formatting read a subject's Bioseq from the database, whose definition lines
     /// it then built (only where the results hold a Seq-align): none in the Seq-annots and the
-    /// archive (`PrefetchFormat::reports_load_no_subject`); in the tables 6, 7 and 10 and the
-    /// pairwise reports 0 to 4, where the report itself read one (`report_read`: their prefetch
-    /// ran, a table's row read one, or a pairwise report's description table or alignment
-    /// display showed one; without the prefetch, `6 qseqid evalue` reads none, nor a pairwise
-    /// report that shows no description line and no alignment); in the other reports, each
-    /// subject they show.
+    /// archive (`PrefetchFormat::reports_load_no_subject`); in the other reports, where the
+    /// report itself read one (`report_read`: their prefetch loaded one, a table's row read one,
+    /// a pairwise report's description table or alignment display showed one, another report
+    /// wrote one; without the prefetch, `6 qseqid evalue` reads none, nor a pairwise report that
+    /// shows no description line and no alignment), a subject that is a database sequence
+    /// (`tabular::SubjectSource::read_from_database`).
     fn reads_subjects(&self) -> bool {
-        use output_format::{
-            COMMA_SEPARATED_VALUES, FLAT_QUERY_ANCHORED_NO_IDENTITIES, PAIRWISE, TABULAR,
-            TABULAR_WITH_COMMENTS,
-        };
         self.database
             && self.has_alignments
-            && match self.outfmt {
-                outfmt if PrefetchFormat::of(outfmt, false).reports_load_no_subject() => false,
-                TABULAR
-                | TABULAR_WITH_COMMENTS
-                | COMMA_SEPARATED_VALUES
-                | PAIRWISE..=FLAT_QUERY_ANCHORED_NO_IDENTITIES => self.report_read,
-                _ => true,
-            }
+            && !PrefetchFormat::of(self.outfmt, false).reports_load_no_subject()
+            && self.report_read
     }
 }
 
@@ -1049,7 +1039,7 @@ impl<'r, 'o> Run<'r, 'o> {
             has_alignments,
             shown: self.shown,
             database: database.is_some(),
-            report_read: false,
+            report_read: self.loaders.subjects_read(),
             results_pssm: false,
         }
         .classes())

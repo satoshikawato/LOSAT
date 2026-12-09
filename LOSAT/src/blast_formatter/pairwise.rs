@@ -1253,6 +1253,7 @@ pub(super) fn print_object(
     let mut letters = LetterCache::new(inputs.formats());
     let mut scratch = HspScratch::new();
     let codes = super::tabular::genetic_codes(options);
+    let table = (sort, translated == Some(Translated::Tblastx), num_descriptions);
     let (shown, load_texts, query_masks, plain_masks, rows, rows_nucleotide, other_rows) = loop {
         let validated = (|| -> Result<_> {
             let shown = shown_sources(
@@ -1261,11 +1262,7 @@ pub(super) fn print_object(
                 &scope,
                 inputs,
                 (db, protein_subjects, taxdb_found, formatting.show_gis),
-                (
-                    sort,
-                    translated == Some(Translated::Tblastx),
-                    num_descriptions,
-                ),
+                table,
             )?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
             // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
@@ -1466,7 +1463,6 @@ pub(super) fn print_object(
     // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
     // database whose constructor did not (`tabular`'s rule); its warning follows its loads.
     if prefetched {
-        inputs.loaders.note_subjects_read();
         let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
         cell.keep(result).map_err(|error| cell.error_of(error))?;
     }
@@ -1482,7 +1478,12 @@ pub(super) fn print_object(
         Some((q, _, _)) => *q,
         None => planned.len(),
     };
-    note_shown_subjects_read(&planned[..write_end], counts.num_alignments, inputs.loaders);
+    note_shown_subjects_read(
+        &planned[..write_end],
+        table,
+        counts.num_alignments,
+        (&subjects.sources, inputs.loaders),
+    );
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
     // per-query scratch buffers so peak heap stays bounded by a single query's hits.
     if write_end == 0 && stopped.is_none() {
@@ -1717,21 +1718,38 @@ pub(super) fn print_object(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1551
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1577-1588
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
 /// Notes the subject reads of the queries that the report writes (`written`): a query's
 /// description table, where it runs (`table_rows`, `sorted_table`: not under matrix-only scoring
-/// nor where its first Seq-align is `type global`), loads the subject of each line it shows, its
-/// alignment display that of each of its first `num_alignments` hits (`-num_alignments`): either
-/// reads a subject's Bioseq from the database (`LoaderRun::subjects_read`).
+/// nor where its first Seq-align is `type global`), loads the subject of each line it shows
+/// (`described_sources`, `table`: the sort, whether the program is TBLASTX,
+/// `-num_descriptions`), its alignment display that of each of its first `num_alignments` hits
+/// (`-num_alignments`, after the sort: `first_sources`): either reads a subject's Bioseq from
+/// the database where the subject is a database sequence (`sources`,
+/// `LoaderRun::note_subjects_read`).
 fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
+    table: (ReportSort, bool, usize),
     num_alignments: usize,
-    loaders: &super::tabular::LoaderRun,
+    (sources, loaders): (&[SubjectSource], &super::tabular::LoaderRun),
 ) {
-    if written
-        .iter()
-        .any(|pq| pq.hits > 0 && (pq.table_rows > 0 || pq.sorted_table || num_alignments > 0))
-    {
-        loaders.note_subjects_read();
+    let (sort, tblastx, _) = table;
+    for pq in written.iter().filter(|pq| pq.hits > 0) {
+        if loaders.subjects_read() {
+            return;
+        }
+        let shown = first_sources(pq, (sort, tblastx, num_alignments));
+        let described = if pq.table_rows > 0 || pq.sorted_table {
+            described_sources(pq, table)
+        } else {
+            Vec::new()
+        };
+        loaders.note_subjects_read(
+            shown
+                .iter()
+                .chain(&described)
+                .map(|&at| &sources[at as usize]),
+        );
     }
 }
 
@@ -1933,16 +1951,24 @@ fn refuse_no_bioseq_lines(
 /// `-num_descriptions`): its first `-num_descriptions` hits where it runs (`table_rows`), under
 /// `-sorthits` or `-sorthsps` those after the sort (`sorted_table`; the order of
 /// `sorted_unread_refusal`, or every hit where it does not reach its end here).
-fn described_sources(
+fn described_sources(pq: &PlannedQuery<'_>, table: (ReportSort, bool, usize)) -> Vec<u32> {
+    if !pq.sorted_table {
+        return pq.runs[..pq.hits.min(pq.table_rows)].to_vec();
+    }
+    first_sources(pq, table)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
+/// The sources (`Subjects::sources`) of the first `count` hits of `pq`, under `-sorthits` or
+/// `-sorthsps` (`sort`; whether the program is TBLASTX) those after the sort, in the order of
+/// `sorted_unread_refusal` (every hit where it does not reach its end here).
+fn first_sources(
     pq: &PlannedQuery<'_>,
-    (sort, tblastx, num_descriptions): (ReportSort, bool, usize),
+    (sort, tblastx, count): (ReportSort, bool, usize),
 ) -> Vec<u32> {
     let hits = &pq.runs[..pq.hits];
-    if !pq.sorted_table {
-        return hits[..hits.len().min(pq.table_rows)].to_vec();
-    }
-    if hits.len() <= num_descriptions {
-        return hits.to_vec();
+    if !sort.sorts() || hits.len() <= count {
+        return hits[..hits.len().min(count)].to_vec();
     }
     let sorted = sorted_table_scores(pq, tblastx).ok().and_then(|scores| {
         crate::report::x_pairwise_par::QueryGroup::sorted_reads(
@@ -1956,7 +1982,7 @@ fn described_sources(
     match sorted {
         Some((groups, None)) => groups
             .iter()
-            .take(num_descriptions)
+            .take(count)
             .filter_map(|group| group.first())
             .map(|&first| pq.runs[pq.align_s_idx[first] as usize])
             .collect(),

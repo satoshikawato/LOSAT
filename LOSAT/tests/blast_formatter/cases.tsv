@@ -3740,6 +3740,33 @@ prefetch_0_6_bn_tn_mis_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bn_tn_def_lin
 prefetch_0_6_bn_tn_frs_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bn_tn_def_line.asn -outfmt '6 qseqid sstart sframe'
 prefetch_0_0a_sorthits_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 0 -num_alignments 0 -sorthits 1
 prefetch_0_0a_sorthits_matrix_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_matrix_def_line.asn -outfmt 0 -num_alignments 0 -sorthits 1
+#ROWS-I2-COMMENT
+prefetch_0_0_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 0
+prefetch_0_6_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 17
+prefetch_on_0_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt 0
+prefetch_on_6_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt 17
+prefetch_0_0_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt 0
+prefetch_0_6_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt 17
+prefetch_on_0_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt 0
+prefetch_on_6_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt 17
+prefetch_0_0_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt 0
+prefetch_0_6_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt 17
+prefetch_on_0_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt 0
+prefetch_on_6_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt 17
+prefetch_0_0_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt 0
+prefetch_0_6_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt 17
+prefetch_on_0_unheld_def_line	-archive in/unheld_def_line.asn -outfmt 0
+prefetch_on_6_unheld_def_line	-archive in/unheld_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_def_line	-archive in/unheld_def_line.asn -outfmt 17
+prefetch_0_6_unheld_held_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_0_unheld_held_def_line	-archive in/unheld_held_def_line.asn -outfmt 0
 # Rows of item WKF (line RG-F3, agents WKF-1 to WKF-7 of ad-RG-F3-56/57, 2026-12-06): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes. in/wkf_*.asn (tmp/wkf/tools/mk_stage.py and mk_extra*.py) hold a pir|/prf| Seq-align id whose packed accession finds a query or -subject Bioseq by name alone (gb||AB12) only where no handle of the scope holds an unpacked accession of that prefix in the same tree at the moment of the lookup (NCBI's m_ByAcc lower_bound, any letter case; the prefetch's pieces of 100 ids above 200, the description's display-id lookup right after its line's load); db/ holds their databases. Rows wkf_<x>_np<f> run with PRE_FETCH_SEQS_LIMIT=0.
 wkf_a1l_0	-archive in/wkf_a1l.asn -outfmt 0
 wkf_a1l_6c	-archive in/wkf_a1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"

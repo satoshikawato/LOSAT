@@ -1077,7 +1077,10 @@ impl Document {
                     let source = if unheld(sid) {
                         None
                     } else {
-                        Some(subjects.index_of(&inputs, &scope, sid)?)
+                        // The hit's report reads its subject's Bioseq.
+                        let source = subjects.index_of(&inputs, &scope, sid)?;
+                        inputs.loaders.note_subjects_read([&subjects.sources[source]]);
+                        Some(source)
                     };
                     let subject = if let Some(source) =
                         source.filter(|&source| !no_bioseq(&subjects, source))

@@ -1760,8 +1760,8 @@ impl LoaderState {
 #[derive(Default)]
 pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
-    /// Whether the current object's tabular or pairwise report read a subject's Bioseq from its
-    /// database itself ([`Self::subjects_read`]).
+    /// Whether the current object's report read a subject's Bioseq from its database
+    /// ([`Self::subjects_read`]).
     subjects_read: std::cell::Cell<bool>,
 }
 
@@ -1776,21 +1776,24 @@ impl LoaderRun {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-752
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
-    /// Whether the tabular or the pairwise report of the current object read a subject's Bioseq
-    /// from its database itself (`note_subjects_read`): its prefetch loaded the subjects
-    /// (`print_object`, `pairwise::print_object`), a table's row read its subject's Bioseq
-    /// (`TabularSpec::subject_fetch`; `slen` reads the length alone), or a pairwise report's
-    /// description table or alignment display showed a hit
-    /// (`pairwise::note_shown_subjects_read`), which builds the classes of the subject's
-    /// definition lines (`archive::Formatted::reads_subjects`).
+    /// Whether the report of the current object read a subject's Bioseq from its database
+    /// (`note_subjects_read`): its prefetch loaded one (`prefetch_object`), a table's row read
+    /// its subject's Bioseq (`TabularSpec::subject_fetch`; `slen` reads the length alone), a
+    /// pairwise report's description table or alignment display showed its hit
+    /// (`pairwise::note_shown_subjects_read`), or another report wrote its hit (SAM, the XML and
+    /// JSON reports, the organism report), which builds the classes of the subject's definition
+    /// lines (`archive::Formatted::reads_subjects`).
     pub(super) fn subjects_read(&self) -> bool {
         self.subjects_read.get()
     }
 
-    /// The current object's report read a subject's Bioseq from its database
-    /// ([`Self::subjects_read`]).
-    pub(super) fn note_subjects_read(&self) {
-        self.subjects_read.set(true);
+    /// The current object's report read the subjects `read`, a subject's Bioseq from its database
+    /// where one of them is a database sequence (`SubjectSource::read_from_database`;
+    /// [`Self::subjects_read`]).
+    pub(super) fn note_subjects_read<'s>(&self, read: impl IntoIterator<Item = &'s SubjectSource>) {
+        if !self.subjects_read.get() && read.into_iter().any(SubjectSource::read_from_database) {
+            self.subjects_read.set(true);
+        }
     }
 
     /// `f`, whose lookups are of a hit that NCBI's report does not look up
@@ -2408,6 +2411,17 @@ pub(super) enum SubjectSource {
 }
 
 impl SubjectSource {
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:392-395
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:406
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1067-1068
+    /// Whether a read of the subject reads a sequence of the database, whose definition lines the
+    /// database's loader then builds (`LoaderRun::note_subjects_read`): a database sequence alone.
+    /// The loader finds no OID for an id that no Bioseq holds and loads nothing for it, and the
+    /// scope gives a query Bioseq or a `-subject` Bioseq without the loader.
+    pub(super) fn read_from_database(&self) -> bool {
+        matches!(self, SubjectSource::Database { .. })
+    }
+
     /// The subject of the Seq-align id `id` that no Bioseq of the request and no database
     /// sequence holds (the caller's lookups): [`SubjectSource::NoBioseq`] where NCBI asks no
     /// server for it (`asks_no_server`), `None` where it asks NCBI's servers.
@@ -3956,7 +3970,6 @@ pub(super) fn print_object(
     let lookups = [false, true].map(|std_seg| spec.subject_lookup_rows(row_program, std_seg));
     let fetches = [false, true].map(|std_seg| spec.subject_fetch_rows(row_program, std_seg));
     if prefetched {
-        inputs.loaders.note_subjects_read();
         sink.lookup(&mut Vec::new())?;
     }
     sink.post(&load_texts);
@@ -4037,7 +4050,7 @@ pub(super) fn print_object(
                 sink.lookup(&mut out)?;
             }
             if planned.looks_up_subject(&spec, fetches[usize::from(std_row)]) {
-                inputs.loaders.note_subjects_read();
+                inputs.loaders.note_subjects_read([&subjects.sources[s_idx]]);
             }
             let hsp = if row.length_throws {
                 caught_hsp(&planned)
@@ -5273,7 +5286,10 @@ pub(super) fn prefetch_object<'db, 'r>(
     {
         return Ok(PrefetchRun::THREW);
     }
-    if subjects.prefetch(inputs, scope, &ids)?
+    let loaded = subjects.prefetch(inputs, scope, &ids)?;
+    // Its loads read the database sequences among the subjects they took.
+    inputs.loaders.note_subjects_read(&subjects.sources);
+    if loaded
         && !keep_held(
             &mut ids,
             aligns(),

@@ -1455,6 +1455,7 @@ pub(super) fn print_object(
     // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
     // database whose constructor did not (`tabular`'s rule); its warning follows its loads.
     if prefetched {
+        inputs.loaders.note_subjects_read();
         let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
         cell.keep(result).map_err(|error| cell.error_of(error))?;
     }

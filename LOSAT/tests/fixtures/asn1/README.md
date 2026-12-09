@@ -27,25 +27,21 @@ compressed (`.gz`, `.bz2`, `.zst`), mask and taxid-map inputs supplementing the 
 standard error (mapped through `crate::wording::losat_bytes` by the test), and SHA-256 digests of every output
 database file after masking only the creation timestamp in `.nin`/`.pin` and `"last-updated"` in `.njs`/`.pjs`.
 
-`built_sets.tsv` (line WQA-AR, item D60 stage B): the classes of NCBI's registry of classes
-(`CClassTypeInfoBase::GetClassInfoByName`, which the `:Name` of another type looks in, in ASN.1 text,
-binary and XML alike) at each point of the programs that LOSAT keeps it for, measured with NCBI BLAST+
-2.17.0 (official Linux x86-64 build) by a log of each `class not found` over a sweep of `:Name` values:
-one row per program, point and class (`(empty)` for a point with none). `start` / `import_start` /
-`in_pssm_start` are the classes built before the program reads its input; `after_entry` (makeblastdb)
-is what the registry held after the first entry; `after_archive` (blast_formatter) is what formatting
-one archive whose queries are a Bioseq-set added, `after_archive_db_hits` what it added more when the
-hits came from a database (`-outfmt` 0 and 6, `PRE_FETCH_SEQS_LIMIT` unset), and `after_archive_outfmt5`
-what an `-outfmt 5` archive added. The probe directory is `web-qa-20261119/fix-d60/b` (`sweep-b.tsv`,
-generator `sets.py`; this file is its `sets.tsv` without the last column), except for
-`after_archive_outfmt5_no_hits`, what an `-outfmt 5` archive without a Seq-align added (`Hit` and `Hsp`
-not among them), measured by the same sweep in `web-qa-20261119/fix-d60/c1` (`sweep-c1.tsv`, cell
-`bfRNmf5` against `bfRNmf0`), and for the points of archives whose queries are not a Bioseq-set
-(fix round 1, probe `web-qa-20261119/fix-d60/m1`, `stage-d/sweep-m1.tsv`, rows made by
-`fix-d60/f3/gen_rows.py`): `read_archive_<A>` is what reading the archive `<A>` built (cell
-`bf<A>xf0`) and `after_archive_<A>_outfmt<n>` what formatting it in `-outfmt <n>` added (`bf<A>mf<n>`
-without `bf<A>xf0` and without `Blast4-get-request-info-request`, which the probing archive's reading
-builds), for `P1` (psiblast `-in_pssm`, queries `pssm`, hits from a database), `P2` (the same, no
-hit), `L` (blastp, queries `seq-loc-list`, hits), `Ln` (the same with blastn) and `L0` (`L` without a
-hit); `-outfmt` 13 to 16 (blastxml2) are left out. Read by
+`built_sets.tsv`: the classes of NCBI's registry of classes (`CClassTypeInfoBase::GetClassInfoByName`,
+which the `:Name` of another type looks in, in ASN.1 text, binary and XML alike) at each point of the
+programs that LOSAT keeps it for, measured with NCBI BLAST+ 2.17.0 (official Linux x86-64 build) by a log
+of each `class not found` over a sweep of `:Name` values, one per class name of NCBI's: one row per
+program, point and class (`(empty)` for a point with none). `start` / `import_start` / `in_pssm_start`
+are the classes built before the program reads its input; `after_entry` (makeblastdb) is what the
+registry held after the first entry; `after_archive` (blast_formatter) is what formatting one archive
+whose queries are a Bioseq-set added, `after_archive_db_hits` what it added more when the hits came from
+a database (`-outfmt` 0 and 6, `PRE_FETCH_SEQS_LIMIT` unset), `after_archive_outfmt5` what an `-outfmt 5`
+archive added, and `after_archive_outfmt5_no_hits` what an `-outfmt 5` archive without a Seq-align added
+(`Hit` and `Hsp` not among them). For archives whose queries are not a Bioseq-set, `read_archive_<A>` is
+what reading the archive `<A>` built (the `:Name` as the archive's own first message) and
+`after_archive_<A>_outfmt<n>` what formatting it in `-outfmt <n>` added (the `:Name` in the message of an
+error archive after it, less what reading `<A>` built and `Blast4-get-request-info-request`, which the
+reading of that error archive builds), for `P1` (psiblast `-in_pssm`, queries `pssm`, hits from a
+database), `P2` (the same, no hit), `L` (blastp, queries `seq-loc-list`, hits), `Ln` (the same with
+blastn) and `L0` (`L` without a hit); `-outfmt` 13 to 16 (blastxml2) are left out. Read by
 `src/report/serial/asn_types/built_sets_tests.rs` and `src/blast_formatter/archive_tests.rs`.

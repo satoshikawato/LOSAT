@@ -365,8 +365,8 @@ pub(super) fn read_ber_value(bytes: &[u8], ty: u16) -> Read<Value> {
 /// and a member frame of `member` (`UpdateDelayedBuffer`), with what it posts. It reads without
 /// the program's registry of classes ([`NoClasses`]): a value of another type in the bytes
 /// (`:Name`), which the first read skipped where the registry found its class, is refused here,
-/// where NCBI reads it with its registry and fails with `incompatible member type` (line WQA-AR
-/// item D60, review r1a L2: both end the run; LOSAT's text is its refusal).
+/// where NCBI reads it with its registry and fails with `incompatible member type` (both end the
+/// run; LOSAT's text is its refusal).
 pub(super) fn read_delayed(
     encoding: Encoding,
     bytes: &[u8],
@@ -824,7 +824,7 @@ impl Classes for NoClasses {
 /// each read), which the entries read after the mask data look in, as NCBI's mask reader builds
 /// them in its process's registry before the entries are read; a value of another type than the
 /// declared one in the mask data itself is refused as by a reader that keeps none (`KEPT`
-/// false; DECISIONS 171 (d) and 179 (a) of line WQA-AR).
+/// false).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct NotingClasses(pub(crate) Built);
 
@@ -1123,9 +1123,9 @@ impl Built {
 /// Classes of the table that a program builds at once between the objects it reads (a build point
 /// of the program, [`Built::note_set`]), not where a reader asks for them: the classes that NCBI's
 /// walk of the types under a root builds ([`walk`](Self::walk)) and those whose type information a
-/// part of the program asks for ([`of`](Self::of)). Line WQA-AR item D60, stage B (decision 176 of
-/// the line): the sets of NCBI 2.17.0's registry, logged at each `class not found`, are
-/// `tests/fixtures/asn1/built_sets.tsv` (`built_sets_tests.rs` checks each set against them).
+/// part of the program asks for ([`of`](Self::of)). The sets of NCBI 2.17.0's registry, logged at
+/// each `class not found`, are `tests/fixtures/asn1/built_sets.tsv` (`built_sets_tests.rs` checks
+/// each set against them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClassSet([u64; BUILT_WORDS]);
 
@@ -1166,7 +1166,7 @@ impl ClassSet {
     /// The classes that blast_formatter has built once it has formatted a search object, whatever
     /// its queries, format and subjects: the genetic code singleton's classes (`Names::PSSM`'s
     /// start), which every `CBlastOptions` makes. Measured with NCBI 2.17.0 after archives whose
-    /// queries are a Bioseq-set, a PSSM and a Seq-loc-list, at every format (probe P-D60m1).
+    /// queries are a Bioseq-set, a PSSM and a Seq-loc-list, at every format.
     pub(crate) const OPTIONS: ClassSet = ClassSet::of(Names::PSSM.start);
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:199-220
@@ -1197,7 +1197,7 @@ impl ClassSet {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-375
     /// The classes that the Seq-annot of `-outfmt` 8, 9 and 12 is written with
     /// (`x_WrapAlignmentInSeqAnnot`: the Seq-annot, its descriptors, and the User-objects of the
-    /// search's description), measured with NCBI 2.17.0 (probe P-D60m1); written only for a query
+    /// search's description), measured with NCBI 2.17.0; written only for a query
     /// with alignments.
     pub(crate) const SEQ_ANNOT: ClassSet = ClassSet::of(&[
         named::SEQ_ANNOT,
@@ -1209,21 +1209,26 @@ impl ClassSet {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-82
     /// The class that the SAM report (`-outfmt 17`, `CBlast_SAM_Formatter` of the shared SAM
-    /// formatter) builds for the alignments it writes, measured with NCBI 2.17.0 (probe P-D60m1).
+    /// formatter) builds for the alignments it writes, measured with NCBI 2.17.0.
     pub(crate) const SAM: ClassSet = ClassSet::of(&[named::USER_OBJECT]);
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:432-437
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1120-1130
-    /// The classes that the archive of a PSSM's object (`-outfmt 11`, `BlastBuildArchive` of the
-    /// PSSM) builds, with or without hits, measured with NCBI 2.17.0 (probe P-D60m1).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:432-445
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1067-1130
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:563-572
+    /// The classes that the archive (`-outfmt 11`) of an object whose queries are a PSSM builds
+    /// where it is written from the queries (`WriteArchive` of their query factory, whose
+    /// `GetBioseqSet` makes the Bioseq-set of the queries), with or without hits, measured with
+    /// NCBI 2.17.0; none where it is written from the PSSM of the results (`WriteArchive` of a
+    /// PSSM, where the task is psiblast: `archive::Formatted::classes`).
     pub(crate) const PSSM_ARCHIVE: ClassSet =
         ClassSet::of(&[named::BIOSEQ_SET, named::DATE, named::DBTAG]);
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:201-209
     /// The class that blast_formatter builds where the queries of the object are a Seq-loc-list,
     /// whose sequences its scope fetches from the database: their data, at every format, with or
-    /// without hits, measured with NCBI 2.17.0 (probe P-D60m1); their definition lines'
-    /// ([`DEFLINES`](Self::DEFLINES)) at every format but the Seq-annots.
+    /// without hits, measured with NCBI 2.17.0; their definition lines'
+    /// ([`DEFLINES`](Self::DEFLINES)) where the report loads the queries: at every format but
+    /// the Seq-annots, and SAM only with hits (`archive::Formatted::loads_queries`).
     pub(crate) const LOCATED_QUERIES: ClassSet = ClassSet::of(&[named::SEQ_DATA]);
 
     /// The classes that NCBI's `GetTypeInfo` of each type of `types` builds ([`Built::resolve`]).

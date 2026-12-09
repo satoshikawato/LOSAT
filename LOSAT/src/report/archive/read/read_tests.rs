@@ -149,7 +149,7 @@ const EDITED: [&str; 37] = [
 /// second object (the line of its post), the review's requests with both taxid lists (written
 /// by hand, a list on one line), two FilterString setters longer than a line, written on one
 /// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
-/// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real; D43), and
+/// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
 /// a database archive followed by one whose message points to `:Blast-def-line` (the prefetch
 /// rows: read before any run has built that class, the second object is refused).
 const BROKEN: [&str; 11] = [

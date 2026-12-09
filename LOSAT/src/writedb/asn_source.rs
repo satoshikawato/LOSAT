@@ -177,7 +177,7 @@ impl<'a> AsnStream<'a> {
         };
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:465-497
         // The entry's `CTypeIterator`s walk the types under a Seq-entry (`MayContainType`), which
-        // builds each of their classes before the next entry is read (line WQA-AR item D60).
+        // builds each of their classes before the next entry is read.
         self.classes().note_set(&ClassSet::SEQ_ENTRY_WALK);
         SeqEntrySource::from_root(value, is_set, skip_unver, saw_autodef, warn).map(Some)
     }

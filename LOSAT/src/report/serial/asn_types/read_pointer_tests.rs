@@ -235,8 +235,7 @@ fn an_object_index_and_another_class_are_ncbis_errors() {
         assert!(e.contains(expected), "{text}: {e}");
     }
     // An error of another kind inside a class found (the `CUtilException` of a number in text):
-    // NCBI's, as the class's reader throws it (psiblast 2.17.0: its exception report, probe
-    // D3c-3b probe9).
+    // NCBI's, as the class's reader throws it (psiblast 2.17.0: its exception report).
     let got = read_built(
         named::PSSMWITHPARAMETERS,
         Names::PSSM.start,
@@ -374,9 +373,9 @@ fn a_class_not_built_is_not_found() {
     assert!(e.contains("class not found: Blast4-cutoff"), "{e}");
 }
 
-// The starting sets of the programs (line WQA-AR item D60, NCBI 2.17.0 with a log of each
-// `class not found`, `fix-d60/b/sets.tsv`): psiblast's and tblastn's `-in_pssm` start with the
-// six classes of the genetic code singleton, the other programs with none.
+// The starting sets of the programs (NCBI 2.17.0 with a log of each `class not found`, the start
+// points of `tests/fixtures/asn1/built_sets.tsv`): psiblast's and tblastn's `-in_pssm` start with
+// the six classes of the genetic code singleton, the other programs with none.
 #[test]
 fn the_starting_sets_are_the_classes_ncbi_built_before_the_read() {
     let found = |built: &Built| {
@@ -411,12 +410,12 @@ fn the_starting_sets_are_the_classes_ncbi_built_before_the_read() {
     }
 }
 
-// P-D60b ps0 (NCBI 2.17.0 psiblast `-in_pssm` with `identifier :Name { }`, `fix-d60/b/found-b.tsv`):
-// at the identifier psiblast has built the classes of its start (`Names::PSSM`) and the reader's
-// (`PssmWithParameters`, `Pssm`, `Object-id`); each is read as that class (the types of the
-// genetic code and of the sequence codes are in the table for this), the others are not found.
-// With `BlastOutput` built (blast_formatter after an `-outfmt 5` archive, bfR2f5), `{ }` misses its
-// first member.
+// NCBI 2.17.0 psiblast `-in_pssm` with `identifier :Name { }` for each class name: at the
+// identifier psiblast has built the classes of its start (`Names::PSSM`) and the reader's
+// (`PssmWithParameters`, `Pssm`, `Object-id`); each is read as that class (the types of the genetic
+// code and of the sequence codes are in the table for this), the others are not found. With
+// `BlastOutput` built (blast_formatter after an `-outfmt 5` archive), `{ }` misses its first
+// member.
 #[test]
 fn a_class_of_the_start_is_read_as_that_class() {
     let text = |name: &str| {

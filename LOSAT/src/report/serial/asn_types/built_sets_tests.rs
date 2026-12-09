@@ -1,9 +1,8 @@
-//! The classes of NCBI's registry at each build point of the programs that keep it (line WQA-AR
-//! item D60, stage B; decision 176 of the line): the sets of `read::ClassSet` and the starts of
-//! `Names` against the registry of NCBI 2.17.0 as a log of each `class not found` showed it,
-//! `tests/fixtures/asn1/built_sets.tsv` (program, point, class; `(empty)` for a point with no
-//! class). The order in which a program notes them is tested where it notes them
-//! (`blast_formatter::archive`'s tests).
+//! The classes of NCBI's registry at each build point of the programs that keep it: the sets of
+//! `read::ClassSet` and the starts of `Names` against the registry of NCBI 2.17.0 as a log of each
+//! `class not found` showed it, `tests/fixtures/asn1/built_sets.tsv` (program, point, class;
+//! `(empty)` for a point with no class). The order in which a program notes them is tested where it
+//! notes them (`blast_formatter::archive`'s tests).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,9 +18,9 @@ const SETS: &str = include_str!(concat!(
     "/tests/fixtures/asn1/built_sets.tsv"
 ));
 
-/// The classes of blast_formatter's walk after an archive that NCBI's registry held in every probe
-/// before the archive was formatted, built by the reading of the archive itself: not in the
-/// fixture's `after_archive`, which holds what the formatting added.
+/// The classes of blast_formatter's walk after an archive that NCBI's registry held in every
+/// measured run before the archive was formatted, built by the reading of the archive itself: not
+/// in the fixture's `after_archive`, which holds what the formatting added.
 const READ_WITH_THE_ARCHIVE: [&str; 18] = [
     "Bioseq",
     "Bioseq-set",
@@ -83,7 +82,7 @@ fn set_of(names: &[&'static str]) -> BTreeSet<&'static str> {
     names.iter().copied().collect()
 }
 
-// The points of probe P-D60m1 (the archives of a PSSM and of a Seq-loc-list, `read_archive_<A>` and
+// The points of the archives of a PSSM and of a Seq-loc-list (`read_archive_<A>` and
 // `after_archive_<A>_outfmt<n>`) are checked where blast_formatter notes them
 // (`blast_formatter::archive`'s tests).
 #[test]
@@ -260,7 +259,8 @@ fn reading_an_archive_builds_the_classes_of_the_walk_that_the_measure_left_out()
 // report's search of a Dense-seg in a Seq-align stops at `segs.denseg`, before `std` (Std-seg and
 // its Seq-locs); the query-anchored reports' search of a Seq-align stops at `segs.disc`, before
 // `spliced` and `sparse`; neither enters a Seq-feat. The classes that formatting added at -outfmt 0
-// and 1 after the PSSM's archive of probe P-D60m1 are those (`after_archive_P1_outfmt<n>`).
+// and 1 after a psiblast archive whose queries are a PSSM are those
+// (`after_archive_P1_outfmt<n>`).
 #[test]
 fn the_search_of_a_type_builds_the_members_up_to_the_first_that_may_hold_it() {
     let sets = measured();

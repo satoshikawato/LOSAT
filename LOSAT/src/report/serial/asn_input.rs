@@ -187,10 +187,10 @@ pub(crate) struct Names {
     pub(crate) one_stream: bool,
     /// The classes of NCBI's registry that its process has built before it reads the file
     /// (`read::Built::starting`), for a program that keeps the registry (`read::Classes`): what a
-    /// value of another class than the declared one (`:OtherType`) finds there. Measured with
-    /// NCBI 2.17.0 (a log of each `class not found`, line WQA-AR item D60): none for makeblastdb,
-    /// `-import_search_strategy` and blast_formatter, the genetic code singleton's for `-in_pssm`
-    /// ([`Names::PSSM`]). A reader that keeps no registry has none.
+    /// value of another class than the declared one (`:OtherType`) finds there. Measured with NCBI
+    /// 2.17.0 (a log of each `class not found`): none for makeblastdb, `-import_search_strategy`
+    /// and blast_formatter, the genetic code singleton's for `-in_pssm` ([`Names::PSSM`]). A reader
+    /// that keeps no registry has none.
     pub(crate) start: &'static [u16],
 }
 

@@ -1461,9 +1461,8 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
 // reads are in the registry when the entries are read: after a mask of `int`, `:Seq-interval` in
 // an entry's Seq-id is the class Seq-interval, read where a Seq-id belongs, and `:Packed-seqint`
 // is not found; after a mask of `packed-int` both are (Packed-seqint is not a Seq-id's type).
-// NCBI 2.17.0 makeblastdb, exit status 255, its standard error in LOSAT's words (cells
-// mb1_{Seq-interval,Packed-seqint}_{nomask,mask_int,mask_pk} of probe c1 of line WQA-AR item D60,
-// decision 179 (a) of the line).
+// NCBI 2.17.0 makeblastdb, exit status 255, its standard error in LOSAT's words (each of the two
+// classes without a mask, after a mask of `int` and after one of `packed-int`).
 #[test]
 fn the_classes_that_the_mask_data_builds_are_in_the_registry_of_the_entries() {
     let int = "Blast-db-mask-info ::= {\n  algo-id 0,\n  algo-program seg,\n  algo-options \

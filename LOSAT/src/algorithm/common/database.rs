@@ -3014,7 +3014,7 @@ impl PrefetchFormat {
     /// Whether the format's reports load no subject: the Seq-annots (8, 9 and 12) and the archive
     /// (11), which `s_IsPrefetchFormat` leaves out and whose writers read no Bioseq of a subject
     /// (`report_rows`), so that blast_formatter builds no definition line class when it formats
-    /// an object in them (its build point, line WQA-AR item D60).
+    /// an object in them (its build point after the object).
     pub(crate) fn reports_load_no_subject(self) -> bool {
         use crate::blastinput::app::output_format::{
             ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,

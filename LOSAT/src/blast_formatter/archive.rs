@@ -37,6 +37,7 @@ use crate::blastinput::app::{
 };
 use crate::blastinput::db_mask::name_mask_error;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::blastinput::report_counts::ReportCounts;
 use crate::cli::{command_line_argument_error, NativeError};
 use crate::ncbi_app::files::{self, OutputDevice};
 use crate::ncbi_app::Diag;
@@ -50,6 +51,7 @@ use crate::report::archive::read::{
     seq_align_id, Archive, ArchiveReader, Message, Search, Severity, Stop,
 };
 use crate::report::archive::writer::FLUSH_BYTES;
+use crate::report::db_subject::Shown;
 use crate::report::ostream::{ObjectPieces, ReportStream, ReportWrite, Site};
 use crate::report::query_warnings::{write_posts_part, HitPosts, PartCarry};
 use crate::report::run_files::OpenFiles;
@@ -113,6 +115,7 @@ pub(crate) fn format_archive(
         taxdb: TaxdbRun::unprefixed(),
         loaders: super::tabular::LoaderRun::default(),
         subject_index: std::cell::Cell::new(0),
+        shown: ReportCounts::default().shown(),
         structured: None,
         buf: Vec::new(),
     };
@@ -153,7 +156,7 @@ fn open_archive_reader(archive: &mut dyn Read) -> anyhow::Result<ArchiveReader<&
 /// the messages that the reader posted while it read it, until the end of the data or the first
 /// error (`visit`'s, or that of an archive whose encoding is none that NCBI reads). The classes
 /// that `visit` gives back, those that the process built while it formatted the object
-/// ([`formatted_classes`]), are in NCBI's registry when the next object is read.
+/// ([`Formatted::classes`]), are in NCBI's registry when the next object is read.
 fn each_object(
     archive: &mut dyn Read,
     visit: &mut dyn FnMut(
@@ -169,68 +172,143 @@ fn each_object(
     Ok(())
 }
 
-/// The classes that blast_formatter's process has built once it has formatted a search object in
-/// the format `outfmt` (its build point after each archive; line WQA-AR item D60, decisions 176
-/// and 185 of the line), measured with NCBI 2.17.0 for queries of each kind (probe P-D60m1):
-/// the options' ([`ClassSet::OPTIONS`]); by the kind of the object's `queries`, a Bioseq-set's
-/// walk ([`ClassSet::BIOSEQ_SET_QUERIES`]), a PSSM's archive's in the format 11
-/// ([`ClassSet::PSSM_ARCHIVE`]), a Seq-loc-list's fetch from the database
-/// ([`ClassSet::LOCATED_QUERIES`], and its definition lines but in the Seq-annots 8, 9 and 12);
-/// the definition lines' where a subject's were read from a database (`db_hits`); where the
-/// results hold a Seq-align (`has_alignments`), those of the pairwise reports 0 to 4
-/// ([`ClassSet::PAIRWISE`], [`ClassSet::QUERY_ANCHORED`]), of the Seq-annots
-/// ([`ClassSet::SEQ_ANNOT`]) and of SAM ([`ClassSet::SAM`]); those of the XML of `-outfmt 5`, its
-/// hits' only with a Seq-align. An error archive builds none ([`ClassSet::EMPTY`]).
-fn formatted_classes(
+/// What of a search object and of its formatting decides the classes that blast_formatter's
+/// process has built once it has formatted the object ([`Formatted::classes`]).
+#[derive(Clone, Copy, Debug)]
+struct Formatted {
+    /// The kind of the object's queries.
     queries: QueryKind,
+    /// The output format (`-outfmt`'s number).
     outfmt: i32,
+    /// Whether the object's results hold a Seq-align.
     has_alignments: bool,
-    db_hits: bool,
-) -> ClassSet {
-    use output_format::{
-        ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, FLAT_QUERY_ANCHORED_NO_IDENTITIES, JSON_SEQALIGN,
-        PAIRWISE, QUERY_ANCHORED_IDENTITIES, SAM, XML,
-    };
-    let seq_annot = matches!(outfmt, ASN_TEXT | ASN_BINARY | JSON_SEQALIGN);
-    let mut built = ClassSet::OPTIONS;
-    match queries {
-        QueryKind::BioseqSet => built = built.union(ClassSet::BIOSEQ_SET_QUERIES),
-        QueryKind::Pssm if outfmt == ARCHIVE_FORMAT => {
-            built = built.union(ClassSet::PSSM_ARCHIVE);
-        }
-        QueryKind::Pssm => {}
-        QueryKind::SeqLocList => {
-            built = built.union(ClassSet::LOCATED_QUERIES);
-            if !seq_annot {
-                built = built.union(ClassSet::DEFLINES);
+    /// The counts of the description lines and the alignments that the pairwise reports (0 to 4)
+    /// show of each query (`-num_descriptions`, `-num_alignments`).
+    shown: Shown,
+    /// Whether the object's hits are subjects of a database.
+    database: bool,
+    /// Whether the tabular or the pairwise report read a subject's Bioseq from the database
+    /// itself: its prefetch loaded the subjects, or a table's row read one
+    /// (`tabular::LoaderRun::subjects_read`).
+    report_read: bool,
+    /// Whether the archive of the format 11 is written from the PSSM of the results
+    /// (`archive_out::results_pssm`), not from the object's queries.
+    results_pssm: bool,
+}
+
+impl Formatted {
+    /// The classes that blast_formatter's process has built once it has formatted the object (its
+    /// build point after each archive), measured with NCBI 2.17.0 for queries of each kind: the
+    /// options' ([`ClassSet::OPTIONS`]); by the kind of the queries, a Bioseq-set's walk
+    /// ([`ClassSet::BIOSEQ_SET_QUERIES`]), the Bioseq-set of a PSSM's archive in the format 11
+    /// ([`ClassSet::PSSM_ARCHIVE`], unless the archive is that of the results' PSSM), a
+    /// Seq-loc-list's fetch from the database ([`ClassSet::LOCATED_QUERIES`], and its definition
+    /// lines where the format loads the queries, [`loads_queries`](Self::loads_queries)); the
+    /// definition lines' where a subject was read from the database
+    /// ([`reads_subjects`](Self::reads_subjects)); where the results hold a Seq-align, those of
+    /// the alignments that the pairwise reports 0 to 4 show ([`ClassSet::PAIRWISE`],
+    /// [`ClassSet::QUERY_ANCHORED`]: none with `-num_alignments 0`), of the Seq-annots
+    /// ([`ClassSet::SEQ_ANNOT`]) and of SAM ([`ClassSet::SAM`]); those of the XML of `-outfmt 5`,
+    /// its hits' only with a Seq-align. An error archive builds none ([`ClassSet::EMPTY`]).
+    fn classes(&self) -> ClassSet {
+        use output_format::{
+            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, FLAT_QUERY_ANCHORED_NO_IDENTITIES, JSON_SEQALIGN,
+            PAIRWISE, QUERY_ANCHORED_IDENTITIES, SAM, XML,
+        };
+        let outfmt = self.outfmt;
+        let mut built = ClassSet::OPTIONS;
+        match self.queries {
+            QueryKind::BioseqSet => built = built.union(ClassSet::BIOSEQ_SET_QUERIES),
+            QueryKind::Pssm if outfmt == ARCHIVE_FORMAT && !self.results_pssm => {
+                built = built.union(ClassSet::PSSM_ARCHIVE);
+            }
+            QueryKind::Pssm => {}
+            QueryKind::SeqLocList => {
+                built = built.union(ClassSet::LOCATED_QUERIES);
+                if self.loads_queries() {
+                    built = built.union(ClassSet::DEFLINES);
+                }
             }
         }
-    }
-    if db_hits {
-        built = built.union(ClassSet::DEFLINES);
-    }
-    if has_alignments {
-        built = built.union(match outfmt {
-            PAIRWISE => ClassSet::PAIRWISE,
-            QUERY_ANCHORED_IDENTITIES..=FLAT_QUERY_ANCHORED_NO_IDENTITIES => {
-                ClassSet::QUERY_ANCHORED
+        if self.reads_subjects() {
+            built = built.union(ClassSet::DEFLINES);
+        }
+        if self.has_alignments {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1551
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1916-1918
+            // The pairwise reports keep the first `-num_alignments` hits (`PruneSeqalign`), and
+            // `DisplaySeqalign` of none returns before its iterators.
+            built = built.union(match outfmt {
+                PAIRWISE..=FLAT_QUERY_ANCHORED_NO_IDENTITIES if self.shown.alignments == 0 => {
+                    ClassSet::EMPTY
+                }
+                PAIRWISE => ClassSet::PAIRWISE,
+                QUERY_ANCHORED_IDENTITIES..=FLAT_QUERY_ANCHORED_NO_IDENTITIES => {
+                    ClassSet::QUERY_ANCHORED
+                }
+                SAM => ClassSet::SAM,
+                ASN_TEXT | ASN_BINARY | JSON_SEQALIGN => ClassSet::SEQ_ANNOT,
+                _ => ClassSet::EMPTY,
+            });
+        }
+        if outfmt == XML {
+            built = built.union(ClassSet::BLAST_OUTPUT);
+            if self.has_alignments {
+                built = built.union(ClassSet::BLAST_OUTPUT_HITS);
             }
-            SAM => ClassSet::SAM,
-            _ if seq_annot => ClassSet::SEQ_ANNOT,
-            _ => ClassSet::EMPTY,
-        });
+        }
+        built
     }
-    if outfmt == XML {
-        built = built.union(ClassSet::BLAST_OUTPUT);
-        if has_alignments {
-            built = built.union(ClassSet::BLAST_OUTPUT_HITS);
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:689-707
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-753
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:767
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1479
+    /// Whether the format's report loads the Bioseqs of the queries through the object's scope:
+    /// not the Seq-annots 8, 9 and 12 (`x_PrintStructuredReport` writes the Seq-aligns alone),
+    /// SAM only where the results hold a Seq-align (it writes, and so loads, nothing without
+    /// one), every other format (the tables, the pairwise reports, the XML and organism reports,
+    /// and the archive's `GetBioseqSet`).
+    fn loads_queries(&self) -> bool {
+        use output_format::{ASN_BINARY, ASN_TEXT, JSON_SEQALIGN, SAM};
+        match self.outfmt {
+            ASN_TEXT | ASN_BINARY | JSON_SEQALIGN => false,
+            SAM => self.has_alignments,
+            _ => true,
         }
     }
-    built
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:713-753
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:570-611
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1084-1091
+    /// Whether the formatting read a subject's Bioseq from the database, whose definition lines
+    /// it then built (only where the results hold a Seq-align): none in the Seq-annots and the
+    /// archive (`PrefetchFormat::reports_load_no_subject`); in the tables 6, 7 and 10, where their
+    /// prefetch ran or a row read one (`6 qseqid evalue` without the prefetch reads none); in the
+    /// pairwise reports 0 to 4, where their prefetch ran or they show a description line or an
+    /// alignment, each of which loads its subject (`-num_descriptions 0 -num_alignments 0`
+    /// without the prefetch reads none); in the other reports, each subject they show.
+    fn reads_subjects(&self) -> bool {
+        use output_format::{
+            COMMA_SEPARATED_VALUES, FLAT_QUERY_ANCHORED_NO_IDENTITIES, PAIRWISE, TABULAR,
+            TABULAR_WITH_COMMENTS,
+        };
+        self.database
+            && self.has_alignments
+            && match self.outfmt {
+                outfmt if PrefetchFormat::of(outfmt, false).reports_load_no_subject() => false,
+                TABULAR | TABULAR_WITH_COMMENTS | COMMA_SEPARATED_VALUES => self.report_read,
+                PAIRWISE..=FLAT_QUERY_ANCHORED_NO_IDENTITIES => {
+                    self.report_read || self.shown.descriptions > 0 || self.shown.alignments > 0
+                }
+                _ => true,
+            }
+    }
 }
 
 /// The kind of an object's queries (`Blast4-queries`), which decides what its formatting builds
-/// ([`formatted_classes`]).
+/// ([`Formatted::classes`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum QueryKind {
     BioseqSet,
@@ -369,6 +447,9 @@ struct Run<'r, 'o> {
     /// The run's index of the subject that outfmt 7's next header names
     /// (`tabular::ObjectInputs::subject_index`).
     subject_index: std::cell::Cell<u32>,
+    /// The counts of the description lines and the alignments that the pairwise reports show of
+    /// each query, as the last formatted object's options set them (`ReportCounts::shown`).
+    shown: Shown,
     /// Open cross-object structured document (outfmt 5, 13, 14, 15, 16; `structured::Document`).
     structured: Option<super::structured::Document>,
     /// The encoder's buffer of one output document.
@@ -827,7 +908,7 @@ impl<'r, 'o> Run<'r, 'o> {
     /// and, for the first search object, `GetSearchOptions`) and `PrintFormattedOutput` formats
     /// it. When a structured document (5, 13-16) is already open, every later object — including
     /// Error objects (D3) — is formatted inside that document. Gives the classes that the process
-    /// has built once the object is formatted (`formatted_classes`).
+    /// has built once the object is formatted (`Formatted::classes`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1727-1739
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:453-490
     fn object(&mut self, archive: Archive, diag: &mut Diag) -> anyhow::Result<ClassSet> {
@@ -852,10 +933,22 @@ impl<'r, 'o> Run<'r, 'o> {
             self.search_options = Some(options);
         }
         let queries = QueryKind::of(&search.request.queries);
+        let is_psiblast = self
+            .search_options
+            .as_ref()
+            .is_some_and(|options| options.program == EProgram::PsiBlast);
+        let results_pssm = archive_out::results_pssm(&search, is_psiblast).is_some();
         let printed = self.print(search, diag);
-        let outfmt = parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number);
-        let db_hits = self.database.is_some() && has_alignments && self.read_subjects(outfmt);
-        let built = formatted_classes(queries, outfmt, has_alignments, db_hits);
+        let built = Formatted {
+            queries,
+            outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
+            has_alignments,
+            shown: self.shown,
+            database: self.database.is_some(),
+            report_read: self.loaders.subjects_read(),
+            results_pssm,
+        }
+        .classes();
         if self.structured.is_some() {
             // The document's formatter lives until the archive's end (`run_all`).
             return printed.map(|()| built);
@@ -910,7 +1003,6 @@ impl<'r, 'o> Run<'r, 'o> {
             None => None,
         };
         let has_alignments = search.results.has_alignments();
-        let db_hits = database.is_some() && has_alignments;
         let request = &search.request;
         let sets = search
             .results
@@ -940,31 +1032,16 @@ impl<'r, 'o> Run<'r, 'o> {
             subject_index: &self.subject_index,
         };
         document.object(&args, None, &mut self.output, diag)?;
-        let outfmt = parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number);
-        Ok(formatted_classes(
-            QueryKind::of(&request.queries),
-            outfmt,
+        Ok(Formatted {
+            queries: QueryKind::of(&request.queries),
+            outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
             has_alignments,
-            db_hits,
-        ))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:713-753
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
-    /// Whether the formatting of an object with hits in the format `outfmt` read a subject's
-    /// Bioseq from its database, whose definition lines it then built: none in the Seq-annots and
-    /// the archive (`PrefetchFormat::reports_load_no_subject`); in the tables 6, 7 and 10, where
-    /// their prefetch ran or a row read one (`tabular::LoaderRun::subjects_read`: `6 qseqid
-    /// evalue` without the prefetch reads none); in the other reports, each subject they show.
-    fn read_subjects(&self, outfmt: i32) -> bool {
-        use output_format::{COMMA_SEPARATED_VALUES, TABULAR, TABULAR_WITH_COMMENTS};
-        match outfmt {
-            _ if PrefetchFormat::of(outfmt, false).reports_load_no_subject() => false,
-            TABULAR | TABULAR_WITH_COMMENTS | COMMA_SEPARATED_VALUES => {
-                self.loaders.subjects_read()
-            }
-            _ => true,
+            shown: self.shown,
+            database: database.is_some(),
+            report_read: false,
+            results_pssm: false,
         }
+        .classes())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1733-1737
@@ -1052,6 +1129,7 @@ impl<'r, 'o> Run<'r, 'o> {
         // P9.005, P9.009): `ExtractAlgorithmOptions` keeps it where no option sets the size, and
         // posts its warning (`hitlist_size < 5`) as for 0, which the handler reads in its place.
         let formatting = extract_formatting(self.options, self.hitlist.max(0) as usize)?;
+        self.shown = formatting.counts.shown();
         post_line(&mut self.output, diag, &formatting.warnings);
         let set_hitlist = self.options_set_hitlist(formatting.choice.number);
         if self.hitlist >= 0 || set_hitlist {

@@ -1162,7 +1162,7 @@ impl<'a> BuildDatabase<'a> {
             if bioseq.length != 0 {
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:469-505
                 // `x_EditAndAddBioseq` makes the sequence's definition lines
-                // (`ExtractBioseqDeflines`), which builds their classes (line WQA-AR item D60).
+                // (`ExtractBioseqDeflines`), which builds their classes.
                 built.note_set(&ClassSet::DEFLINES);
                 let (mut headers, binary) =
                     self.extract_asn_deflines(&mut bioseq, built, scan_cfastareader, warn)?;

@@ -7933,6 +7933,15 @@ impl AfterThrow {
         )
     }
 
+    /// Whether the throw leaves the report (or the run) at the `Hit` whose load throws, so that
+    /// none of its later `Hit`s loads (`EndsRun`, `EndsReport`); after the others the `catch`
+    /// writes the `Hit` and each later `Hit` loads its own Seq-align id. The one rule of the
+    /// report's walk ([`HitLoads::of_call`]) and of its held reports (`HitLoads::make_held`,
+    /// `HitLoads::hand_held_on`).
+    pub fn ends_report(self) -> bool {
+        matches!(self, AfterThrow::EndsRun | AfterThrow::EndsReport)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1588-1611 (cited at
     // `report::pairwise::HtmlRows::end`)
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3904-3907
@@ -9364,11 +9373,14 @@ pub enum HeldKey {
 /// A held report that NCBI made in a call's walk ([`HitLoads::made`]): at the arrival of report
 /// `at` of those given (after its batch's prefetch; the number of the reports for the epilog), its
 /// `Hit`s in the order of their loads, what each `Hit`'s load there gave (`answers`, by place, up
-/// to the one that threw; `HitLoad::Loaded` for a `Hit` that no format of the run reads, and for
+/// to the one whose throw fails the report; `HitLoad::Throws` for a `Hit` that the `catch` writes,
+/// the Bioseq's build alone throwing, after which the next `Hit` loads its own Seq-align id;
+/// `HitLoad::Loaded` for a `Hit` that no format of the run reads, and for
 /// one without parsed Seq-ids: the record that the writers write for the `Hit` at the made point,
 /// a `Key`'s and a `Carried` one's alike; empty for a run whose formats refuse a lookup that
 /// throws, whose loads come in any order, `HitLoads::held_unordered`), and the place among them
-/// of the `Hit` whose load threw (`thrown`) and its exception (`exception`): no `Hit` after it is
+/// of the `Hit` whose load threw and failed the report (`thrown`, [`AfterThrow::ends_report`])
+/// and its exception (`exception`): no `Hit` after it is
 /// loaded, and the report fails there (outfmt 15 and 16 leave it out with the exception's post,
 /// 13 and 14 end the run). `made_first`: the walk made it as it entered its first batch, before
 /// that batch's prefetch (`at` 0, [`CallReads::held_made_first`]): the report that a result of
@@ -10166,7 +10178,7 @@ impl HitLoads {
                 // the run.
                 let ends_run =
                     after == AfterThrow::EndsRun || (run.first_row_ends && range.start == 0);
-                thrown = ends_run || after == AfterThrow::EndsReport;
+                thrown = ends_run || after.ends_report();
                 if thrown {
                     loads.stops_report.insert(first);
                 }
@@ -10582,10 +10594,13 @@ impl HitLoads {
     /// (after its batch's prefetch, `prefetched`; else as the walk enters its batch,
     /// `CallReads::held_made_first`, [`HeldMade::made_first`]; for the number of the reports, the
     /// epilog): each `Hit` loads
-    /// its subject ([`ScopeWalk::load`], in the scope of that arrival) until one throws, which the
-    /// held report's `Hit` of the XML2 and JSON documents does not catch: no `Hit` after it loads,
-    /// and where the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the run
-    /// ends at this arrival, though its batch was prefetched ([`HitLoads::prefetches`]). The report
+    /// its subject ([`ScopeWalk::load`], in the scope of that arrival), each in its own `catch`:
+    /// where only the build of the subject's Bioseq throws (`bioseq_after: WritesHit`), the `Hit`
+    /// writes NCBI's caught form and the next `Hit` loads its own Seq-align id; a lookup's throw,
+    /// which the held report's `Hit` of the XML2 and JSON documents does not catch
+    /// ([`AfterThrow::ends_report`]), fails the report there: no `Hit` after it loads, and where
+    /// the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the run ends at
+    /// this arrival, though its batch was prefetched ([`HitLoads::prefetches`]). The report
     /// is recorded ([`HitLoads::made`]) also where no format reads the subjects (`run` `None`:
     /// nothing throws or gives another sequence).
     fn make_held<'p>(
@@ -10675,9 +10690,16 @@ impl HitLoads {
                 }
                 HeldKey::Carried(carried) => self.carried[carried] = HitLoad::Throws,
             }
+            // Where the `Hit`'s `catch` writes it (the Bioseq's build alone throws,
+            // `bioseq_after: WritesHit`), each later `Hit` loads its own Seq-align id, as in the
+            // report's walk (`HitLoads::of_call`).
+            let (after, _) = run.end(subject.bioseq_load_throws());
+            if !after.ends_report() {
+                continue;
+            }
             thrown = Some(place);
             thrown_exception = Some(exception);
-            if run.after == AfterThrow::EndsRun {
+            if after == AfterThrow::EndsRun {
                 ended.set(true);
                 self.reached.get_or_insert(at);
                 self.ended_at_arrival = prefetched;
@@ -10703,13 +10725,15 @@ impl HitLoads {
     /// report's order (a `Hit` handed on to this call too, `HeldKey::Carried`, whose blob
     /// registers its ids for the later ones), as `HitLoads::make_held` loads them: another
     /// sequence (`HitLoad::Shown`, refused; its holder is the written one, after the loads
-    /// `loaded`), or the exception of a lookup that throws (no holder written), after which the
-    /// report's later `Hit`s load nothing; a `Hit` whose Seq-align id the scope of that arrival
-    /// finds as a query loads nothing (`CallReads::later_found`, where the call knows that scope;
-    /// as `make_held` there), nor a found one (`CallReads::found`) where the later call makes the
-    /// report in the batch's scope (not `CallReads::dropped`), which finds what the batch found.
-    /// The arrival's walk refuses a `Hit` for which it gives another sequence than written and
-    /// fails the report at the first that throws there.
+    /// `loaded`), or the exception of a load that throws (no holder written), after which the
+    /// report's later `Hit`s load nothing where the throw fails the report
+    /// ([`AfterThrow::ends_report`]) and each loads its own Seq-align id where the `Hit`'s `catch`
+    /// writes it (the Bioseq's build alone throws); a `Hit` whose Seq-align id the scope of that
+    /// arrival finds as a query loads nothing (`CallReads::later_found`, where the call knows that
+    /// scope; as `make_held` there), nor a found one (`CallReads::found`) where the later call
+    /// makes the report in the batch's scope (not `CallReads::dropped`), which finds what the batch
+    /// found. The arrival's walk refuses a `Hit` for which it gives another sequence than written
+    /// and fails the report at the first throw that fails it there.
     ///
     /// Returns the call's subjects (with their copies) whose `Hit` that making loads as itself or
     /// as another sequence after NCBI drops the call's batch (`CallReads::making_reads`): read by
@@ -10773,7 +10797,10 @@ impl HitLoads {
                 HitLoad::Throws => subject.lookup_throws(),
                 _ => None,
             };
-            thrown = exception.is_some();
+            // A `Hit` that the `catch` writes (the Bioseq's build alone throws) leaves the later
+            // `Hit`s to load their own ids, as `make_held` does.
+            thrown = exception.is_some()
+                && run.is_some_and(|run| run.end(subject.bioseq_load_throws()).0.ends_report());
             if let HeldKey::Key(key) = *hit {
                 if vetoes {
                     for &copy in keys {

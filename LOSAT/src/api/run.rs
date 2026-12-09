@@ -944,7 +944,9 @@ fn psiblast_args(
 /// reports would show the local ids of a search without the option.
 pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Error> {
     let records = || inputs.query.iter().chain(inputs.subject);
-    if search.parse_deflines()
+    // One parse of the command line (`Search::parse_deflines` parses it at each call).
+    let parse_deflines = search.parse_deflines();
+    if parse_deflines
         && records().next().is_some()
         && records().all(|record| record.believed().is_none())
     {
@@ -956,10 +958,7 @@ pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Er
     // `InputRecords`, or from the records of two readings, one of the queries and one of the
     // subjects): a query that the subjects find as a record with other contents cannot be
     // resolved without the ids of one reading, and is refused as `read_inputs` refuses it.
-    if search.parse_deflines()
-        && !inputs.database
-        && inputs.id_scope.is_none()
-        && !inputs.subject.is_empty()
+    if parse_deflines && !inputs.database && inputs.id_scope.is_none() && !inputs.subject.is_empty()
     {
         if let Some(refusal) = subject_find_refusal(search, inputs) {
             return Err(refusal);

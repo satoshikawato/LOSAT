@@ -28,9 +28,12 @@
 //! in the relative order they have in the batch's list, with a tree of its own, gives the HSPs the
 //! batch's loop gives for that query, in the same relative order.
 //!
-//! With the switch on, a search pool of two or more threads and one subject at a time on the owner
-//! thread (`!use_parallel`: one subject, or several one at a time under LOSAT_X_BNFEWSUBJ; when the
-//! pool searches subjects in parallel it is already busy):
+//! With the switch on and a search pool of two or more threads, for every subject searched: one
+//! subject at a time on the owner thread (`!use_parallel`: one subject, or several one at a time
+//! under LOSAT_X_BNFEWSUBJ), and with LOSAT_X_BNQGANY (on unless `=0`) also the subjects that the
+//! pool searches in parallel (`use_parallel`: `-db`, `-subject` with several records) and the
+//! chunks of a long subject searched as tasks on the pool; their per-query jobs are taken by the
+//! threads that are idle or wait in a join (with `LOSAT_X_BNQGANY=0` those keep the owner loop):
 //! - Preliminary stage (`prelim_hsp_list::gapped_hsp_list`, which
 //!   `prelim_subject::prelim_chunk_hits` calls for one chunk at a time on the owner): the chunk's
 //!   ungapped hits are split by query in the order the seed stage saved them, each query's hits are
@@ -60,10 +63,21 @@
 //! scratch; measured on 5,000 cDNAs, that order keeps 16 threads 0.99 busy where contiguous groups
 //! of queries kept them 0.66-0.79 busy. The owner loop with the look-ahead stays where a batch has
 //! fewer than two queries with HSPs or one query holds more than a quarter of the stage's HSPs (a
-//! long genome query: the loop's helpers then do better than the queries), for a subject searched
-//! in chunks in parallel, and on the diagnostic paths (`-verbose`, LOSAT_DEBUG_BLASTN,
-//! BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of `utils/blastn_trace`), which print in the loop's
-//! order.
+//! long genome query: the loop's helpers then do better than the queries), and on the diagnostic
+//! paths (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of
+//! `utils/blastn_trace`), which print in the loop's order. Each job of `run` makes its state
+//! (tree, alignment scratch) when it takes its first query, so a stage makes at most one state per
+//! job that found work.
+//!
+//! With LOSAT_X_BNQGANY, a `-db` search's traceback (`database::traceback_listed`) hands its
+//! listed sequences out through `run` too (`Stage::Listed`), the sequence with the most kept HSPs
+//! first (ties in listed order), each claim job with one scratch, and puts every result back at
+//! its listed place, so the results and the first error come in the order of the ordinal ids, as
+//! with the parallel iterator that `=0` runs. Nesting cannot hang: a thread waiting in a join of a
+//! stage may take any job of the pool, but every job is finite except the look-ahead helpers
+//! (`utils/xahead.rs`), which end when their owner's loop ends, and that loop never waits on the
+//! pool (it only takes values; a per-query task runs without helpers). So no job waits for one
+//! below it on its own thread's stack.
 //!
 //! With `LOSAT_X_STATS`, `main` prints
 //! `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries= owner=` when a stage
@@ -78,7 +92,8 @@
 //! bytes per hit, applied by swaps), so the stage holds no second copy of them.
 //!
 //! Programs that reach it: BLASTN only (megablast, dc-megablast, blastn, blastn-short), from
-//! `search_query_batch` (the loop, and a `-db` search of a database of one sequence).
+//! `search_query_batch` (the subject loop, its subjects searched in parallel, and a `-db`
+//! search's traceback of its listed sequences).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -100,6 +115,17 @@ pub(super) fn on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_QGROUPPAR"))
 }
 
+// No NCBI counterpart: reads the switch once (LOSAT_X_BNQGANY is a strict-set switch: on
+// unless it is `0`). It chooses between LOSAT code paths with the same result (the per-query form
+// for every subject, the order of the listed sequences) and changes no value NCBI computes.
+/// Whether the stages may run per query for every subject (also while the pool searches subjects
+/// in parallel, and in a long subject's chunk tasks), and a database's traceback hands its listed
+/// sequences out most kept HSPs first (the switch).
+pub(super) fn any() -> bool {
+    static ANY: OnceLock<bool> = OnceLock::new();
+    *ANY.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNQGANY"))
+}
+
 // No NCBI counterpart: counters of the summary lines; they change no value NCBI computes.
 static PRELIM: AtomicU64 = AtomicU64::new(0);
 static PRELIM_QUERIES: AtomicU64 = AtomicU64::new(0);
@@ -107,11 +133,32 @@ static TRACEBACK: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK_QUERIES: AtomicU64 = AtomicU64::new(0);
 static OWNER: AtomicU64 = AtomicU64::new(0);
 
-/// Which stage a plan is for.
+/// Which stage a plan or a `run` is for.
 #[derive(Clone, Copy)]
 pub(super) enum Stage {
     Prelim,
     Traceback,
+    /// The listed sequences of a database's traceback (`database::traceback_listed`, which
+    /// orders them itself: never planned). Only a build with threads hands them out.
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
+    Listed,
+}
+
+impl Stage {
+    /// The summary line's counters of a stage planned per query (stages, query tasks).
+    fn counters(self) -> Option<(&'static AtomicU64, &'static AtomicU64)> {
+        match self {
+            Stage::Prelim => Some((&PRELIM, &PRELIM_QUERIES)),
+            Stage::Traceback => Some((&TRACEBACK, &TRACEBACK_QUERIES)),
+            Stage::Listed => None,
+        }
+    }
 }
 
 /// The number of HSPs of each of `num_queries` queries in `query_of` (query indices). The
@@ -168,12 +215,10 @@ pub(super) fn plan(counts: &[u32], stage: Stage) -> Option<Vec<u32>> {
         .filter(|&query| counts[query as usize] > 0)
         .collect();
     order.sort_by(|&a, &b| counts[b as usize].cmp(&counts[a as usize]).then(a.cmp(&b)));
-    let (stages, queries) = match stage {
-        Stage::Prelim => (&PRELIM, &PRELIM_QUERIES),
-        Stage::Traceback => (&TRACEBACK, &TRACEBACK_QUERIES),
-    };
-    stages.fetch_add(1, Ordering::Relaxed);
-    queries.fetch_add(order.len() as u64, Ordering::Relaxed);
+    if let Some((stages, queries)) = stage.counters() {
+        stages.fetch_add(1, Ordering::Relaxed);
+        queries.fetch_add(order.len() as u64, Ordering::Relaxed);
+    }
     Some(order)
 }
 
@@ -237,8 +282,10 @@ pub(super) fn in_query_order(mut query_of: impl Iterator<Item = u32>) -> bool {
 }
 
 /// Runs `task` once for every query of `order` on `pool`: the threads take the queries from an
-/// atomic counter in the order given, each with a state of its own made by `new_state`. Returns
-/// each query's result at its query index (`None` for the queries not in `order`).
+/// atomic counter in the order given, each job with a state of its own that `new_state` makes when
+/// the job takes its first query (a job that finds every query taken makes none; serially one
+/// state, none for an empty `order`). Returns each query's result at its query index (`None` for
+/// the queries not in `order`).
 pub(super) fn run<S, R>(
     pool: &SearchPool<'_>,
     stage: Stage,
@@ -263,6 +310,7 @@ where
             match stage {
                 Stage::Prelim => "prelim_queries",
                 Stage::Traceback => "traceback_queries",
+                Stage::Listed => "traceback_listed",
             },
             order.len(),
             pool.enabled() && workers > 1,
@@ -273,14 +321,15 @@ where
                 (0..workers)
                     .into_par_iter()
                     .map(|_| {
-                        let mut state = new_state();
+                        let mut state: Option<S> = None;
                         let mut done = Vec::new();
                         loop {
                             let at = next.fetch_add(1, Ordering::Relaxed);
                             let Some(&query) = order.get(at) else {
                                 break;
                             };
-                            done.push((query, task(&mut state, query)));
+                            let state = state.get_or_insert_with(&new_state);
+                            done.push((query, task(state, query)));
                         }
                         done
                     })
@@ -294,9 +343,10 @@ where
     }
     let _ = stage;
     let _ = pool;
-    let mut state = new_state();
+    let mut state: Option<S> = None;
     for &query in order {
-        results[query as usize] = Some(task(&mut state, query));
+        let state = state.get_or_insert_with(&new_state);
+        results[query as usize] = Some(task(state, query));
     }
     results
 }

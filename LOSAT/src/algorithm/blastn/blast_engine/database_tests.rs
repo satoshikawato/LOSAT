@@ -151,6 +151,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
             },
             &|_: &()| Vec::new(),
             &|kept: &()| vec![*kept],
+            &|_: &()| 1,
         )
     })
     .unwrap();
@@ -790,6 +791,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 },
                 &|_: &u32| Vec::new(),
                 &|kept: &u32| vec![*kept],
+                &|kept: &u32| *kept as usize,
             )
         })
         .unwrap();
@@ -848,6 +850,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                 },
                 &|_: &u32| Vec::new(),
                 &|kept: &u32| vec![*kept],
+                &|kept: &u32| *kept as usize,
             )
         })
         .unwrap();
@@ -857,6 +860,142 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
             (1..=threads as u64).contains(&made),
             "{threads} threads: {made} scratches"
         );
+    }
+}
+
+// No NCBI counterpart (scheduling only, LOSAT_X_BNQGANY): the parallel traceback that hands the
+// sequences out most `weight` first gives what the parallel iterator and the serial loop give,
+// list for list in listed order, at 1 to 8 and 16 threads; the weights are random with many ties
+// and one entry holding most of the work. Without nested parallel work each claim job makes one
+// scratch at most (`1..=min(threads, listed)`).
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn the_traceback_by_weight_gives_the_listed_order() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let database = open("nucl_mv");
+    let mut seed = 0xD1B4_0000_2026_1209u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % bound
+    };
+    // Each sequence 20 times, in ascending ordinal order, numbered in `kept`.
+    let listed: Vec<(u32, u32)> = (0..12u32 * 20).map(|i| (i / 20, i)).collect();
+    let mut weights: Vec<usize> = listed.iter().map(|_| next(4) as usize).collect();
+    let heavy = next(listed.len() as u64) as usize;
+    weights[heavy] = 1_000;
+    let work = |entry: u32| -> u64 {
+        let rounds = 50 + weights[entry as usize] as u64 * 300 + next_free(entry);
+        (0..rounds).fold(u64::from(entry), |acc, x| {
+            acc.wrapping_mul(31).wrapping_add(x)
+        })
+    };
+    let trace = |ordinal: u32, kept: &u32| (ordinal % 5 != 3).then(|| (*kept, work(*kept)));
+    let serial = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+        traceback_listed_with(
+            &database,
+            true,
+            None,
+            pool,
+            false,
+            &listed,
+            &|| (),
+            &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| trace(ordinal, kept),
+            &|_: &u32| Vec::new(),
+            &|kept: &u32| vec![*kept],
+            &|kept: &u32| weights[*kept as usize],
+            false,
+        )
+    })
+    .unwrap();
+    assert_eq!(serial.len(), listed.len() - 2 * 20);
+    for threads in (1..=8usize).chain([16]) {
+        for by_weight in [true, false] {
+            let scratches = AtomicU64::new(0);
+            let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                traceback_listed_with(
+                    &database,
+                    true,
+                    None,
+                    pool,
+                    threads > 1,
+                    &listed,
+                    &|| {
+                        scratches.fetch_add(1, Ordering::Relaxed);
+                    },
+                    &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| {
+                        trace(ordinal, kept)
+                    },
+                    &|_: &u32| Vec::new(),
+                    &|kept: &u32| vec![*kept],
+                    &|kept: &u32| weights[*kept as usize],
+                    by_weight,
+                )
+            })
+            .unwrap();
+            assert_eq!(found, serial, "{threads} threads, by weight {by_weight}");
+            let made = scratches.load(Ordering::Relaxed);
+            assert!(
+                (1..=threads as u64).contains(&made),
+                "{threads} threads, by weight {by_weight}: {made} scratches"
+            );
+        }
+    }
+}
+
+/// No NCBI counterpart (test input): a few more rounds for some entries, so that equal weights
+/// do not mean equal work.
+fn next_free(entry: u32) -> u64 {
+    u64::from(entry.wrapping_mul(7919) % 500)
+}
+
+// No NCBI counterpart (scheduling only): the walk of a parallel traceback's results in listed
+// order gives the results in that order, a damaged sequence's lists in turn and nothing for a
+// sequence without HSPs, or the first error in listed order, wherever the errors are.
+#[test]
+fn put_in_order_gives_the_first_error_in_listed_order() {
+    let mut seed = 0x0BAD_5EED_0000_0001u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % bound
+    };
+    for _ in 0..300 {
+        let len = next(20) as usize;
+        let errors = next(3) != 0;
+        let mut results: Vec<u32> = Vec::new();
+        let mut first_error: Option<String> = None;
+        let found: Vec<Result<Option<Traced<u32>>>> = (0..len as u32)
+            .map(|at| {
+                let kind = next(if errors { 5 } else { 4 });
+                let traced = match kind {
+                    0 => Ok(None),
+                    1 | 2 => Ok(Some(Traced::One(at * 10))),
+                    3 => Ok(Some(Traced::Lists(vec![at * 10 + 1, at * 10 + 2]))),
+                    _ => Err(anyhow::anyhow!("sequence {at}")),
+                };
+                if first_error.is_none() {
+                    match &traced {
+                        Ok(Some(Traced::One(result))) => results.push(*result),
+                        Ok(Some(Traced::Lists(lists))) => results.extend(lists),
+                        Ok(None) => {}
+                        Err(error) => first_error = Some(error.to_string()),
+                    }
+                }
+                traced
+            })
+            .collect();
+        let want = match first_error {
+            Some(error) => Err(error),
+            None => Ok(results),
+        };
+        let got = put_in_order(found).map_err(|error| error.to_string());
+        assert_eq!(got, want);
     }
 }
 

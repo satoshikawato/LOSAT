@@ -1630,8 +1630,17 @@ where
 /// the ranges of its kept HSPs only (`spans`: `[from, to)` on the sequence; `x_partial_ranges`),
 /// with fences; when a traceback alignment meets one, the sequence is decoded whole and traced
 /// again from `kept`.
+///
+/// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` the sequences are handed out from an atomic
+/// counter, the largest `weight` (its kept HSPs) first and ties in listed order
+/// (`x_qgroup_par::run`, `Stage::Listed`), so that a heavy sequence deep in the list does not
+/// start last and end the stage alone; each claim job makes one scratch at its first claim (at
+/// most one per thread). Every sequence is traced, and the results, put back at their listed
+/// places, are walked in listed order (`put_in_order`): the results and the first error come in
+/// the order of `listed`, as with the parallel iterator and its idle scratches that
+/// `LOSAT_X_BNQGANY=0` runs.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn traceback_listed<T, P, R, I, K, S, L>(
+pub(super) fn traceback_listed<T, P, R, I, K, S, L, W>(
     database: &BlastnDatabase,
     gapped: bool,
     hard_mask: Option<i32>,
@@ -1642,6 +1651,7 @@ pub(super) fn traceback_listed<T, P, R, I, K, S, L>(
     traceback: &K,
     spans: &S,
     lists: &L,
+    weight: &W,
 ) -> Result<Vec<R>>
 where
     T: Send,
@@ -1651,6 +1661,50 @@ where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R> + Sync + Send,
     S: Fn(&P) -> Vec<(usize, usize)> + Sync + Send,
     L: Fn(&P) -> Vec<P> + Sync + Send,
+    W: Fn(&P) -> usize + Sync + Send,
+{
+    traceback_listed_with(
+        database,
+        gapped,
+        hard_mask,
+        pool,
+        parallel,
+        listed,
+        new_scratch,
+        traceback,
+        spans,
+        lists,
+        weight,
+        super::x_qgroup_par::any(),
+    )
+}
+
+/// `traceback_listed`, its parallel sequences handed out by `weight` (`by_weight`, the switch
+/// LOSAT_X_BNQGANY) or by the parallel iterator.
+#[allow(clippy::too_many_arguments)]
+fn traceback_listed_with<T, P, R, I, K, S, L, W>(
+    database: &BlastnDatabase,
+    gapped: bool,
+    hard_mask: Option<i32>,
+    pool: &SearchPool<'_>,
+    parallel: bool,
+    listed: &[(u32, P)],
+    new_scratch: &I,
+    traceback: &K,
+    spans: &S,
+    lists: &L,
+    weight: &W,
+    by_weight: bool,
+) -> Result<Vec<R>>
+where
+    T: Send,
+    P: Sync,
+    R: Send + std::fmt::Debug,
+    I: Fn() -> T + Sync + Send,
+    K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R> + Sync + Send,
+    S: Fn(&P) -> Vec<(usize, usize)> + Sync + Send,
+    L: Fn(&P) -> Vec<P> + Sync + Send,
+    W: Fn(&P) -> usize + Sync + Send,
 {
     let db = &database.db;
     let (program, mt_threads) = (database.program, database.mt_threads);
@@ -1780,6 +1834,30 @@ where
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
+    if parallel && by_weight {
+        // No NCBI counterpart (scheduling only): the claim order, most kept HSPs first (the sort
+        // is stable, so ties stay in listed order). A listed sequence is an ordinal id, which is
+        // a `u32`, and the ids are distinct, so the indices of `listed` count up in a `u32`.
+        let mut order: Vec<u32> = (0u32..).zip(listed).map(|(at, _)| at).collect();
+        order.sort_by_key(|&at| std::cmp::Reverse(weight(&listed[at as usize].1)));
+        let found = super::x_qgroup_par::run(
+            pool,
+            super::x_qgroup_par::Stage::Listed,
+            &order,
+            listed.len(),
+            new_scratch,
+            |scratch: &mut T, at: u32| one(scratch, &listed[at as usize]),
+        );
+        return put_in_order(
+            found
+                .into_iter()
+                .map(|traced| traced.expect("every listed sequence is in the order")),
+        );
+    }
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     if parallel {
         // No NCBI counterpart (scheduling only): the scratches that no worker holds.
         let scratches: std::sync::Mutex<Vec<T>> = std::sync::Mutex::new(Vec::new());
@@ -1801,17 +1879,13 @@ where
                 })
                 .collect()
         });
-        let mut results = Vec::with_capacity(found.len());
-        for result in found {
-            Traced::put(result?, &mut results);
-        }
-        return Ok(results);
+        return put_in_order(found);
     }
     #[cfg(any(
         not(feature = "parallel"),
         all(target_arch = "wasm32", not(feature = "wasm-threads"))
     ))]
-    let _ = (pool, parallel);
+    let _ = (pool, parallel, weight, by_weight);
 
     let mut scratch = new_scratch();
     let mut results = Vec::new();
@@ -1836,6 +1910,25 @@ impl<R> Traced<R> {
             None => {}
         }
     }
+}
+
+/// No NCBI counterpart (scheduling only): what a parallel traceback traced of the listed
+/// sequences, each in its place in `listed` (every sequence traced, also after one failed), as
+/// the serial loop gives it: the results in listed order, or the first error in listed order.
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
+fn put_in_order<R>(found: impl IntoIterator<Item = Result<Option<Traced<R>>>>) -> Result<Vec<R>> {
+    let found = found.into_iter();
+    let mut results = Vec::with_capacity(found.size_hint().0);
+    for traced in found {
+        Traced::put(traced?, &mut results);
+    }
+    Ok(results)
 }
 
 /// The traceback's subject of the sequence `stored` of `length` bases, its BLASTNA letters

@@ -1398,7 +1398,9 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
         match scope_find_keys(held, id) {
             KeysFind::None => {}
             KeysFind::Own => return LoadedFind::Found,
-            KeysFind::Weak if weak_match_holds_with(id, held, blockers) => return LoadedFind::Found,
+            KeysFind::Weak if weak_match_holds_with(id, held, blockers) => {
+                return LoadedFind::Found
+            }
             // The keys widen the exact rule of the pair: no match, except NCBI's skipped
             // `eOnlyName` match of a packed `pir` or `prf` accession, which the tree's handles
             // decide (known handles have decided it above).

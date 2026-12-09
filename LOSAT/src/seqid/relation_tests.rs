@@ -467,7 +467,11 @@ fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
                 index.first_holding(each).is_some(),
                 "{each:?}"
             );
-            assert_eq!(index.found_weakly(each, NameBlockers::Unknown), index.found(&weak), "{each:?}");
+            assert_eq!(
+                index.found_weakly(each, NameBlockers::Unknown),
+                index.found(&weak),
+                "{each:?}"
+            );
         }
     }
 }

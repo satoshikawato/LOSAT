@@ -170,21 +170,54 @@ impl RunInputs {
 /// What the run of `program` with `words` can open of the files of its databases and of the
 /// taxonomy files beside them: what the program opens ([`DbUse::of_program`]: a search, a tool
 /// that reads the sequences in OID order, makeblastdb's copy, any other tool) and what its options
-/// and flags ask for ([`DbUse::note_option`], and what its `-outfmt` looks up in the taxonomy name
-/// database, [`note_outfmt`]). The one reader of the options, for the command line and for LOSAT
-/// Web.
-pub(crate) fn db_use<S: AsRef<OsStr>>(program: &str, words: &[S]) -> DbUse {
+/// and flags ask for ([`DbUse::note_option`]), with its `-outfmt`, whose lookups in the taxonomy
+/// name database the caller notes where they decide ([`ReportLookups::noted`]). The one reader of
+/// the options, for the command line and for LOSAT Web.
+pub(crate) fn db_use<'w, S: AsRef<OsStr>>(
+    program: &'w str,
+    words: &'w [S],
+) -> (DbUse, ReportLookups<'w>) {
     let mut db_use = DbUse::of_program(program);
+    let mut lookups = ReportLookups {
+        program,
+        outfmt: None,
+    };
     let unread = unread_options(program, words);
     scan_argv_kinds(program, words, |name, kind, value| {
         if (value.is_some() || kind == Kind::Flag) && !unread.contains(&name) {
             db_use.note_option(name, value);
         }
         if let ("outfmt", Some(value)) = (name, value) {
-            note_outfmt(&mut db_use, program, value);
+            lookups.outfmt = Some(value);
         }
     });
-    db_use
+    (db_use, lookups)
+}
+
+/// The `-outfmt` of a run of `program` ([`db_use`]), whose report may look its subjects' taxids
+/// up in NCBI's taxonomy name database ([`note_outfmt`]). That decides whether the run looks for
+/// the database only where none of the run's databases looks for it already
+/// (`DbUse::reads_taxonomy_names`), so the format is read there alone ([`ReportLookups::noted`];
+/// line WQA D35: reading it for every run was most of the check's cost over dev's).
+#[must_use = "a report may look taxonomy names up: give the run's use to `noted`"]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReportLookups<'w> {
+    program: &'w str,
+    outfmt: Option<&'w OsStr>,
+}
+
+impl ReportLookups<'_> {
+    /// `db_use` with what the run's report looks up in the taxonomy name database
+    /// ([`note_outfmt`]) where `reads_database` is false: `reads_database` is whether the run
+    /// reads a database whose reading looks for that database (`DbUse::database_looks_for_taxonomy`
+    /// of one of its databases' uses), as the caller gives it to `DbUse::reads_taxonomy_names`,
+    /// which then looks for it whatever the report.
+    pub(crate) fn noted(self, mut db_use: DbUse, reads_database: bool) -> DbUse {
+        if let (false, Some(value)) = (reads_database, self.outfmt) {
+            note_outfmt(&mut db_use, self.program, value);
+        }
+        db_use
+    }
 }
 
 /// Takes in what the `-outfmt` `value` of `program` looks up in NCBI's taxonomy name database
@@ -389,7 +422,8 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     if let Some(args) = reading.checked(files) {
         // The run's use reads the options that the run reads (line WQA D35: a run that ends before
         // its reader looks for no taxonomy file).
-        inputs.db_use = db_use(program, words);
+        let (run_use, lookups) = db_use(program, words);
+        inputs.db_use = run_use;
         match program {
             "windowmasker" => collect_windowmasker_inputs(words, &mut inputs),
             "makeblastdb" => collect_makeblastdb_inputs(words, &mut inputs),
@@ -405,6 +439,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
             inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
             inputs.entry = args.os_value("entry").map(OsStr::to_os_string);
         }
+        inputs.db_use = lookups.noted(inputs.db_use, inputs.reads_taxonomy_database());
     }
     inputs.reading = Some(reading);
     inputs
@@ -694,7 +729,9 @@ pub(crate) fn tool_read_files<S: AsRef<OsStr> + Clone>(
     let mut for_out = encode(out_paths);
     if !databases.is_empty() {
         let blastdb = run_blastdb(program, words);
-        let use_of_run = db_use(program, words);
+        let (use_of_run, lookups) = db_use(program, words);
+        let looks_for_taxonomy = use_of_run.database_looks_for_taxonomy();
+        let use_of_run = lookups.noted(use_of_run, looks_for_taxonomy);
         for db in databases {
             let files = crate::seqdb::alias::database_files(
                 &crate::utils::os_bytes::os_str_bytes(&db),
@@ -710,7 +747,6 @@ pub(crate) fn tool_read_files<S: AsRef<OsStr> + Clone>(
             }
             for_log.extend(files.found.into_iter().filter(|path| !path.is_empty()));
         }
-        let looks_for_taxonomy = use_of_run.database_looks_for_taxonomy();
         for path in
             crate::seqdb::taxdb::lookup_files(blastdb.as_deref(), use_of_run, looks_for_taxonomy)
         {
@@ -736,15 +772,18 @@ fn run_blastdb<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> Option<Ve
 /// tool's run of `program` with `words` in LOSAT Web, for the use `use_of_run` (the run's
 /// [`db_use`] with what the tool reads besides, `blast_formatter::ArchiveDatabases::use_of`;
 /// `seqdb::alias::database_lookup_files`, in the search path of the run's `BLASTDB` setting), and
-/// the taxonomy files that the run looks for along it where reading a database of its use does
-/// (`seqdb::taxdb::lookup_files`, line WQA D35): the command line's files of `-logfile`
-/// ([`check_disk_logfile_with`], `RunInputs::named_databases`).
+/// the taxonomy files that the run looks for along it where reading a database of its use does or
+/// its report's `lookups` do (`seqdb::taxdb::lookup_files`, line WQA D35): the command line's files
+/// of `-logfile` ([`check_disk_logfile_with`], `RunInputs::named_databases`).
 pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],
     databases: &[(Vec<u8>, SeqType)],
     use_of_run: DbUse,
+    lookups: ReportLookups<'_>,
 ) -> Vec<Vec<u8>> {
+    let reads_database = !databases.is_empty() && use_of_run.database_looks_for_taxonomy();
+    let use_of_run = lookups.noted(use_of_run, reads_database);
     if databases.is_empty() && !use_of_run.reads_taxonomy_files(false) {
         return Vec::new();
     }
@@ -766,7 +805,7 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     files.extend(crate::seqdb::taxdb::lookup_files(
         blastdb.as_deref(),
         use_of_run,
-        !databases.is_empty() && use_of_run.database_looks_for_taxonomy(),
+        reads_database,
     ));
     files
 }

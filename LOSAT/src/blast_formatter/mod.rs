@@ -167,12 +167,13 @@ pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>,
             }
         }
     });
-    let archive_use = archive.use_of(crate::report::log_inputs::db_use(TOOL.program, words));
+    let (run_use, lookups) = crate::report::log_inputs::db_use(TOOL.program, words);
     for_logfile.extend(crate::report::log_inputs::tool_database_files(
         TOOL.program,
         words,
         &archive.databases,
-        archive_use,
+        archive.use_of(run_use),
+        lookups,
     ));
     (for_logfile, Vec::new())
 }

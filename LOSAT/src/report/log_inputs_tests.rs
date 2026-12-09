@@ -2335,25 +2335,33 @@ fn blast_formatter_looks_for_the_taxonomy_names_where_its_report_prints_them() {
         ("12", false, false),
     ] {
         let words = ["-archive", "a.asn", "-outfmt", fmt];
-        let run_use = db_use("blast_formatter", &words);
+        let (run_use, lookups) = db_use("blast_formatter", &words);
         assert_eq!(run_use.database_looks_for_taxonomy(), database, "{fmt}");
-        assert_eq!(run_use.reads_taxonomy_names(false), every_taxid, "{fmt}");
-        let with_db = tool_database_files("blast_formatter", &words, &db, run_use);
+        assert_eq!(
+            lookups.noted(run_use, false).reads_taxonomy_names(false),
+            every_taxid,
+            "{fmt}"
+        );
+        let with_db = tool_database_files("blast_formatter", &words, &db, run_use, lookups);
         assert_eq!(
             has_index(&with_db),
             database || every_taxid,
             "{fmt}, a database"
         );
-        let without = tool_database_files("blast_formatter", &words, &[], run_use);
+        let without = tool_database_files("blast_formatter", &words, &[], run_use, lookups);
         assert_eq!(has_index(&without), every_taxid, "{fmt}, no database");
     }
     // The default format is the pairwise report.
-    assert!(db_use("blast_formatter", &["-archive", "a.asn"]).database_looks_for_taxonomy());
+    assert!(db_use("blast_formatter", &["-archive", "a.asn"])
+        .0
+        .database_looks_for_taxonomy());
     // JSON and XML2 to a file read the subjects.
     for fmt in ["13", "14"] {
         let words = ["-archive", "a.asn", "-outfmt", fmt, "-out", "x"];
         assert!(
-            db_use("blast_formatter", &words).database_looks_for_taxonomy(),
+            db_use("blast_formatter", &words)
+                .0
+                .database_looks_for_taxonomy(),
             "{fmt}"
         );
     }
@@ -2369,8 +2377,43 @@ fn deltablast_s_domain_database_looks_for_no_taxonomy_names() {
     let subject = ["-subject", "s.faa", "-rpsdb", "cdd"];
     for (fmt, every_taxid) in [("6", false), ("18", true), ("6 std sscinames", true)] {
         let words = [&subject[..], &["-outfmt", fmt]].concat();
-        let run_use = db_use("deltablast", &words);
+        let (run_use, lookups) = db_use("deltablast", &words);
+        let run_use = lookups.noted(run_use, false);
         assert_eq!(run_use.reads_taxonomy_names(false), every_taxid, "{fmt}");
+    }
+}
+
+// Line WQA D35 (P4-CAUSE fix 1): a report's `-outfmt` is read for its taxonomy lookups only
+// where it decides, a run whose databases do not look for the taxonomy names; one whose databases
+// do looks for them whatever its report, and its use is left as the options made it.
+#[test]
+fn report_lookups_are_noted_only_where_no_database_looks_for_the_names() {
+    for (program, input) in [
+        ("blastp", "-subject"),
+        ("blastn", "-subject"),
+        ("deltablast", "-subject"),
+        ("blast_formatter", "-archive"),
+    ] {
+        let words = [input, "s", "-outfmt", "6 std sscinames"];
+        let (run_use, lookups) = db_use(program, &words);
+        assert!(!run_use.reads_taxonomy_names(false), "{program}");
+        assert!(
+            lookups.noted(run_use, false).reads_taxonomy_names(false),
+            "{program}"
+        );
+        assert_eq!(lookups.noted(run_use, true), run_use, "{program}");
+        assert!(
+            lookups.noted(run_use, true).reads_taxonomy_names(true),
+            "{program}"
+        );
+    }
+    // A report that looks no taxid up leaves the use as it is, a run without `-outfmt` too.
+    for words in [
+        &["-subject", "s", "-outfmt", "6"][..],
+        &["-subject", "s"][..],
+    ] {
+        let (run_use, lookups) = db_use("blastp", words);
+        assert_eq!(lookups.noted(run_use, false), run_use, "{words:?}");
     }
 }
 
@@ -2437,13 +2480,13 @@ fn blastdbcmd_looks_for_the_taxonomy_files_where_its_mode_reads_them() {
             false,
         ),
     ] {
-        let run_use = db_use("blastdbcmd", words);
+        let (run_use, _) = db_use("blastdbcmd", words);
         assert_eq!(run_use.database_looks_for_taxonomy(), names, "{words:?}");
         assert_eq!(run_use.reads_taxonomy_tree(), tree, "{words:?}");
         assert_eq!(run_use.reads_taxonomy_files(false), tree, "{words:?}");
     }
     // A directory walk opens no database's taxonomy names.
-    let list = db_use("blastdbcmd", &["-list", ".", "-list_outfmt", "%f %t"]);
+    let (list, _) = db_use("blastdbcmd", &["-list", ".", "-list_outfmt", "%f %t"]);
     assert!(!list.walked().database_looks_for_taxonomy());
 }
 
@@ -2467,8 +2510,9 @@ fn a_search_that_ends_at_the_xinclude_error_looks_no_taxonomy_name_up() {
         ] {
             let mut words = vec!["-db", "d", "-taxids", "9606", "-outfmt", fmt];
             words.extend(out.map(|out| ["-out", out]).into_iter().flatten());
-            let run_use = db_use(program, &words);
+            let (run_use, lookups) = db_use(program, &words);
             let reads_database = run_use.database_looks_for_taxonomy();
+            let run_use = lookups.noted(run_use, reads_database);
             assert_eq!(
                 run_use.reads_taxonomy_names(reads_database),
                 names,
@@ -2527,7 +2571,7 @@ fn a_search_widens_its_own_taxids_under_db_alone() {
             false,
         ),
     ] {
-        let run_use = db_use(program, words);
+        let (run_use, _) = db_use(program, words);
         assert_eq!(run_use.reads_taxonomy_tree(), tree, "{program} {words:?}");
     }
 }

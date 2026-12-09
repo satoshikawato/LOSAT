@@ -125,7 +125,7 @@ pub fn search_database_read_files(
     } = databases;
     let strategy_db = strategy.and_then(|reads| reads.database.as_deref());
     let strategy_filtering_db = strategy.and_then(|reads| reads.filtering_db.as_deref());
-    let mut db_use = crate::report::log_inputs::db_use(program.name(), arguments);
+    let (mut db_use, lookups) = crate::report::log_inputs::db_use(program.name(), arguments);
     // LOSAT Web writes outfmt 13 and 14 as the files of `-out results`, which the command that it
     // shows carries (docs/web/abi_v2.md, stream 4): its search reaches its report as that
     // command's does, never NCBI's XInclude error of a run without a file `-out`.
@@ -142,11 +142,12 @@ pub fn search_database_read_files(
     let filtering_use = crate::seqdb::DbUse::SEQUENCES;
     let searches_db = !dbs.is_empty() || strategy_db.is_some();
     let filters_db = !filtering_dbs.is_empty() || strategy_filtering_db.is_some();
+    let reads_database = (searches_db && db_use.database_looks_for_taxonomy())
+        || (filters_db && filtering_use.database_looks_for_taxonomy());
+    let db_use = lookups.noted(db_use, reads_database);
     if !searches_db && !filters_db && !db_use.reads_taxonomy_files(false) {
         return Vec::new();
     }
-    let reads_database = (searches_db && db_use.database_looks_for_taxonomy())
-        || (filters_db && filtering_use.database_looks_for_taxonomy());
     let blastdb = crate::blastinput::ncbi_environment::ApplicationStart::with_files(
         program.name(),
         arguments,

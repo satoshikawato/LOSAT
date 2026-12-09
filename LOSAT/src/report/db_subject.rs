@@ -108,6 +108,22 @@ pub struct ParsedSubject {
     titles: Option<crate::report::defline::BioseqTitles>,
 }
 
+// The size of a subject on 64-bit targets and on 32-bit ones (the Web build), so that a field added
+// later shows here. `titles` takes 16 and 8 bytes of it (the pointer and length of the one
+// allocation of a request Bioseq's two titles), which every database subject pays without holding
+// a title: one per reported database subject with parsed Seq-ids of a query batch (at most the
+// database's sequences, and at most the batch's queries times `-max_target_seqs`).
+const _: () = assert!(
+    std::mem::size_of::<Option<crate::report::defline::BioseqTitles>>()
+        == 2 * std::mem::size_of::<usize>()
+        && std::mem::size_of::<crate::report::defline::BioseqTitles>()
+            == 2 * std::mem::size_of::<usize>()
+);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 696);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 408);
+
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
 /// sequence without them has a `general` id of `BL_ORD_ID`, which is neither a text Seq-id nor a
 /// GI (`ParsedSubject::under_positive_list`).

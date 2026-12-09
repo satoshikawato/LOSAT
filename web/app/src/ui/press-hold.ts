@@ -31,10 +31,9 @@
 // page scrolls by as much. For an element in the held element, to a whole px (Chromium at a display scale such as 125 %
 // or 90 % lands on a device px near it, and scrolls once more where that is too far), and space above what the held
 // element shows takes the element down by what that scroll went past, below a px (a device px where that is longer), so
-// that it is back in its place. For an element outside it (the tabs), which no such space takes down, to its place
-// itself: Chromium lands on the device px nearest it (the nearest whole px at 100 %), Firefox on it, and WebKit on the
-// whole px below it, from where the page scrolls once more, to the nearest whole px, when that is more than half a px
-// off. That element is back within half a px of its place (half a device px where that is longer).
+// that it is back in its place. For an element outside it (the tabs), which no such space takes down, to the device px
+// or whole px next to its place that draws it where it was drawn (scrollToDraw), less than a px from its place in the
+// layout (a device px where that is longer).
 // Its top, as what it shows below its top stays under the pointer when the element itself grows or shrinks at its end (a
 // warning, a section that comes in it); the top of its box in the layout, as a pressed button is scaled about its middle.
 // Where the page cannot scroll that far (its end, its top), the held element makes the room until the click: it is
@@ -98,10 +97,42 @@ export function pressHeld(page: Document = document): boolean {
 /**
  * The least step by which a scroll of `view`'s page moves what it shows: a px, or a device px where that is longer (at a
  * display scale or a zoom below 100 %, a device px is 1/`devicePixelRatio` px). No scroll takes a place closer to where
- * it is to be than half of it. Also keep-in-place.ts's step.
+ * it is to be than half of it.
  */
 export function scrollUnit(view: Window | null): number {
   return Math.max(1, 1 / (view?.devicePixelRatio || 1));
+}
+
+/**
+ * Scrolls `view`'s page (`page`: its scrolling element) so that what is at `from` in the window is drawn where what is at
+ * `to` was drawn, as near as the page scrolls, never above the page's top; nothing scrolls where they are the same. A
+ * browser lays a box out to a fraction of a px and draws it at the device px nearest its top (a canvas at the whole px
+ * nearest it, in Chromium and WebKit), and scrolls by whole px or device px: of the scrolls next to the one that would take
+ * it to `to`, the page goes to the one that draws it where it was drawn. So it does not move on the screen, and in the
+ * layout it stays less than a step from `to`: no fraction adds up from one change to the next. The scroll nearest `to`
+ * drew a canvas a px off (at 300.03 px, kept by 1378.5 px at DPR 1: WebKit took 3078.5 down to 3078, and Firefox went
+ * there, each drawing it at 301; review of #2013, 2026-12-09). The page is asked for the device px first, where Chromium
+ * lands at a display scale that is no whole number (a scroll to 1019 went to 1019.2 at 125 %); where it landed elsewhere
+ * (WebKit and Chromium at DPR 2 scroll by whole px), for the whole px (scrollUnit). Where Firefox left the page at a
+ * fraction of a px (a scroll of its own), its drawing there is not known from the page: the first scroll goes to the whole
+ * px that draws it at the px nearest `to`. `scroll` takes the page to a scroll. Also keep-in-place.ts's scroll.
+ */
+export function scrollToDraw(
+  view: Window,
+  page: Element,
+  from: number,
+  to: number,
+  scroll: (top: number) => void = (top) => view.scrollTo({ top, behavior: 'instant' }),
+): void {
+  if (from === to) return;
+  const scrolled = page.scrollTop;
+  /** The scroll, a whole number of `step`s, that draws it as it was drawn: the device px or whole px nearest each top. */
+  const drawing = (step: number): number => Math.max(0, (Math.round((scrolled + from) / step) - Math.round(to / step)) * step);
+  const device = drawing(1 / (view.devicePixelRatio || 1));
+  if (device !== scrolled) scroll(device);
+  if (Math.abs(page.scrollTop - device) <= 1 / 64) return;
+  const whole = drawing(scrollUnit(view));
+  if (whole !== device && whole !== page.scrollTop) scroll(whole);
 }
 
 /** A point in the window. */
@@ -245,8 +276,8 @@ export function holdWhilePressed(
    * space above what the held element shows takes the element down by the rest, below a `unit`; where the page's top is
    * past the place, that space is as large as needed; the part of it below a `unit` that an earlier click left is counted
    * in it. What comes back above the element takes that space back first. For an element outside it, the page scrolls to
-   * the place, and to the nearest whole px where it landed on a whole px more than half a px from it. Where the page
-   * cannot scroll so far down, the held element is longer by what is missing.
+   * where it is drawn where it was (scrollToDraw). Where the page cannot scroll so far down, the held element is longer by
+   * what is missing.
    */
   const keep = (): boolean => {
     if (kept === undefined || view === null) return false;
@@ -267,22 +298,12 @@ export function holdWhilePressed(
     // its shown box to its own unit (1/60 px), so two readings of its middle differ by up to 1/60 px, a press during the
     // release of the one before included; and the page, which Firefox may leave scrolled to a fraction of a px, is not
     // scrolled to the next whole px for such a difference. An element outside the held element, which no space above
-    // takes down, is in its place within half a `unit`: no scroll takes it closer where a device px is longer than a px.
+    // takes down, stays within half a `unit` too: a reading of 1/60 px either side of where the px nearest it changes would
+    // else scroll the page a px down and back at each frame.
     if (Math.abs(moved) <= (around === undefined ? unit() / 2 : 0.5)) return true;
     const scrolled = page.scrollTop;
-    // Where the page would be scrolled for the element to be in its place with no space above what the held element shows.
-    const want = scrolled + moved - (around === undefined ? 0 : room);
-    // For an element in the held element, the page scrolls first to a whole px, not to a fraction of one: WebKit took a
-    // scroll to 1035.75 down to 1035, Chromium took it to the nearest px, and the element stayed up to 0.75 px from its
-    // place. To the whole px at or past `want`, and the space above takes the rest; but a `want` no more than a 16th of a
-    // px past a whole px scrolls to that px and leaves as much counted, up to a 16th of a px: two readings of one place
-    // differ by up to 1/60 px (above), and a line of a whole px would else scroll the page a px further, with a space of
-    // nearly a px that stays after the click. For an element outside it, which no space takes down, to `want` itself:
-    // Chromium lands on the device px nearest it (at a display scale, the device px nearest a whole px could be further
-    // from it), Firefox on it, and WebKit on the whole px below it (below). Never above the page's top.
-    const to = Math.max(0, around === undefined ? want : Math.ceil(want - 1 / 16));
-    if (around !== undefined) spaceAbove(around, Math.max(0, to - want));
-    if (to !== scrolled) {
+    /** Scrolls the page to `to`, with the held element longer where the page does not reach so far. */
+    const scroll = (to: number): void => {
       if (held !== undefined && to > scrolled) {
         // How far the page reaches: its scroll height, or where it fits the window (which that height then is), its own;
         // and what it lacks to reach `to`.
@@ -299,23 +320,41 @@ export function holdWhilePressed(
         held.style.minHeight = `${contentHeight(held) + to - page.scrollTop}px`;
         view.scrollTo({ top: to, behavior: 'instant' });
       }
-      // Chromium at a display scale that is no whole number (a display at 125 % or 150 %, a zoom of 90 %) scrolls to the
-      // nearest device px only: a scroll to 1019 went to 1019.2 at 125 %, to 1018.86 at 175 % and to 1018.75 at 80 %. The
-      // space above takes what the page went past `want`. Where the page is more than a 16th of a px below `want`, or a
-      // `unit` or more past it (to a 64th of a px, as the space would be), it scrolls once more, to the device px at or past
-      // a 16th of a px below `want` (as above). For an element outside the held element, where the page is more than half a
-      // `unit` from `want` (WebKit took a scroll to 1035.75 down to 1035), to the nearest whole px.
-      const landed = page.scrollTop;
-      const scale = view.devicePixelRatio || 1;
-      if (around === undefined ? Math.abs(landed - want) > unit() / 2 : landed < want - 1 / 16 || sixtyFourths(landed - want) >= unit()) {
-        const device = Math.max(0, around === undefined ? Math.round(want) : Math.ceil((want - 1 / 16) * scale) / scale);
-        if (device !== landed) view.scrollTo({ top: device, behavior: 'instant' });
+    };
+    if (around === undefined) {
+      // An element outside the held element is drawn where it was (scrollToDraw): its place in the window is `kept.place`
+      // less the page's scroll, with the scrolls of the boxes around it, whole px, which change no px nearest it.
+      scrollToDraw(view, page, now - scrolled, kept.place - scrolled, scroll);
+    } else {
+      // Where the page would be scrolled for the element to be in its place with no space above what the held element shows.
+      const want = scrolled + moved - room;
+      // The page scrolls first to a whole px, not to a fraction of one: WebKit took a scroll to 1035.75 down to 1035,
+      // Chromium took it to the nearest px, and the element stayed up to 0.75 px from its place. To the whole px at or past
+      // `want`, and the space above takes the rest; but a `want` no more than a 16th of a px past a whole px scrolls to that
+      // px and leaves as much counted, up to a 16th of a px: two readings of one place differ by up to 1/60 px (above), and
+      // a line of a whole px would else scroll the page a px further, with a space of nearly a px that stays after the
+      // click. Never above the page's top.
+      const to = Math.max(0, Math.ceil(want - 1 / 16));
+      spaceAbove(around, Math.max(0, to - want));
+      if (to !== scrolled) {
+        scroll(to);
+        // Chromium at a display scale that is no whole number (a display at 125 % or 150 %, a zoom of 90 %) scrolls to the
+        // nearest device px only: a scroll to 1019 went to 1019.2 at 125 %, to 1018.86 at 175 % and to 1018.75 at 80 %. The
+        // space above takes what the page went past `want`. Where the page is more than a 16th of a px below `want`, or a
+        // `unit` or more past it (to a 64th of a px, as the space would be), it scrolls once more, to the device px at or
+        // past a 16th of a px below `want` (as above).
+        const landed = page.scrollTop;
+        const scale = view.devicePixelRatio || 1;
+        if (landed < want - 1 / 16 || sixtyFourths(landed - want) >= unit()) {
+          const device = Math.max(0, Math.ceil((want - 1 / 16) * scale) / scale);
+          if (device !== landed) view.scrollTo({ top: device, behavior: 'instant' });
+        }
+        spaceAbove(around, Math.max(0, page.scrollTop - want));
       }
-      if (around !== undefined) spaceAbove(around, Math.max(0, page.scrollTop - want));
-      // What the page scrolled is taken back. What is left of `moved` stays counted for the next look: up to half a `unit`
-      // for an element outside the held element, up to a 16th of a px for one in it, or what the page could not scroll.
-      kept.place += page.scrollTop - scrolled;
     }
+    // What the page scrolled is taken back. What is left of `moved` stays counted for the next look: less than a `unit`
+    // for an element outside the held element, up to a 16th of a px for one in it, or what the page could not scroll.
+    kept.place += page.scrollTop - scrolled;
     // The styles set here changed the document: that is no change to look at again.
     observer?.takeRecords();
     return true;

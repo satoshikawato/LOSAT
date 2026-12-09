@@ -14,7 +14,7 @@ import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type Results
 import { flagGiven, windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { keepInPlace, NOWHERE, type Anchor } from './keep-in-place';
+import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
 import { placeParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
 import LosatLoader from './LosatLoader.vue';
@@ -101,7 +101,9 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
  * keep only the reader's place: a block that grows above the plot moves it as much.
  */
 function keepRangesInPlace(change: () => void): Promise<void> {
-  return keepInPlace(inView ? rangeAnchor : NOWHERE, change);
+  if (!inView) return keepInPlace(NOWHERE, change);
+  let anchor: Place | undefined;
+  return keepInPlace(() => (anchor ??= rangeAnchor())(), change);
 }
 
 /**
@@ -111,15 +113,17 @@ function keepRangesInPlace(change: () => void): Promise<void> {
  * being read down; a block that grew at the screen's top pushed what follows down by as much
  * (2026-12-04).
  */
-function rangeAnchor(): Anchor | undefined {
+function rangeAnchor(): Place {
   const blocks = [...(root.value?.querySelectorAll<HTMLElement>('section.range-block') ?? [])];
   const onScreen = (y: number) => y >= 0 && y < window.innerHeight;
   const first = blocks.find((block) => onScreen(block.getBoundingClientRect().top));
-  if (first !== undefined) return { element: first };
+  if (first !== undefined) return () => topOf(first);
   const end = root.value;
-  if (end !== undefined && onScreen(end.getBoundingClientRect().bottom)) return { element: end, end: true };
+  if (end !== undefined && onScreen(end.getBoundingClientRect().bottom)) {
+    return () => (end.isConnected ? end.getBoundingClientRect().bottom : undefined);
+  }
   const cut = blocks.find((block) => block.getBoundingClientRect().top < 0 && block.getBoundingClientRect().bottom > 0);
-  return cut === undefined ? undefined : { element: cut };
+  return () => topOf(cut);
 }
 
 function showEarlier(): void {

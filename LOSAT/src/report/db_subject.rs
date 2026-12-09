@@ -9296,13 +9296,13 @@ pub struct HeldHit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldHitCheck {
     /// Nothing: the load gives the record that the call of the report wrote (the subject's own,
-    /// checked in that call), or a later `Hit` of the report throws and the load finds the
+    /// checked in that call), or a later `Hit`'s throw fails the report and the load finds the
     /// subject.
     Nothing,
     /// The texts of the load, another sequence's blob, whose taxonomy texts can differ from the
     /// subject's (`shared::check_prefetched_parsed`): the record that the call of the report wrote
-    /// is that sequence's (`HeldHit::written`), or a later `Hit` of the report throws (no record
-    /// of the report is written).
+    /// is that sequence's (`HeldHit::written`), or a later `Hit`'s throw fails the report (no
+    /// record of the report is written).
     Texts,
     /// This load checked as a call's own `Hit`s' are (`ParsedSubject::fetched`): the load gives
     /// another sequence than the one whose record the call of the report wrote, or is refused; or
@@ -9314,7 +9314,7 @@ pub enum HeldHitCheck {
 
 impl HeldHit {
     /// What LOSAT checks of the `Hit`'s load `load` where a later call made its report, after
-    /// which a later `Hit` of the report threw or not (`report_fails`).
+    /// which a later `Hit`'s throw failed the report or not (`report_fails`).
     pub fn check_load(&self, load: HitLoad, report_fails: bool) -> HeldHitCheck {
         let Some(subject) = self.subject.as_deref() else {
             return HeldHitCheck::Nothing;
@@ -10751,7 +10751,7 @@ impl HitLoads {
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) -> rustc_hash::FxHashSet<usize> {
-        let mut made = run.map(|_| walk.made_later(call.dropped));
+        let mut made = run.map(|run| (run, walk.made_later(call.dropped)));
         let mut reads = rustc_hash::FxHashSet::default();
         let mut thrown = false;
         // A load of a subject here vetoes its `true` (`made_found`, as the walk's end does for
@@ -10777,7 +10777,7 @@ impl HitLoads {
             // The scope of the arrival that makes the report finds a query for the id
             // (`CallReads::later_found`): nothing of it is loaded there, and the report writes
             // that query's record (`held_report::MadeRecord`), whatever the call writes now.
-            let (Some(made), Some(subject)) = (made.as_mut(), subject) else {
+            let (Some((run, made)), Some(subject)) = (made.as_mut(), subject) else {
                 continue;
             };
             if call.later_found(*hit) {
@@ -10799,8 +10799,7 @@ impl HitLoads {
             };
             // A `Hit` that the `catch` writes (the Bioseq's build alone throws) leaves the later
             // `Hit`s to load their own ids, as `make_held` does.
-            thrown = exception.is_some()
-                && run.is_some_and(|run| run.end(subject.bioseq_load_throws()).0.ends_report());
+            thrown = exception.is_some() && run.end(subject.bioseq_load_throws()).0.ends_report();
             if let HeldKey::Key(key) = *hit {
                 if vetoes {
                     for &copy in keys {

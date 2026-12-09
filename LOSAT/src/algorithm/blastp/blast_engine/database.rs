@@ -295,7 +295,8 @@ impl BlastpDatabase {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410 (cited at
-    // `report::db_subject::HitLoads::make_held`: the `Hit`s load in order until one throws)
+    // `report::db_subject::HitLoads::make_held`: the `Hit`s load in order until a throw fails
+    // the report)
     /// LOSAT's refusal of a `Hit` of the held report that the calls before handed on (`held_in`,
     /// `CallReads::held_in`) whose load where this call made the report (`loads`,
     /// `HitLoads::made`) does not give the record that the call of its report wrote for it

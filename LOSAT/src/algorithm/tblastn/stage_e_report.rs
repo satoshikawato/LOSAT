@@ -750,14 +750,16 @@ pub(super) fn render(
                     batch_starts,
                 )
             });
-            crate::algorithm::common::database::refuse_display_ids_of_queries(
+            crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
                 0..query_records.len(),
                 reported_ranks,
                 |q_idx| Ok(described(view, q_idx)),
-                (parsed, &[]),
+                parsed,
                 oid_of,
-                |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
-                batches.generated(),
+                (
+                    ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
+                    &*batches,
+                ),
                 program,
             )?;
         }
@@ -1425,19 +1427,20 @@ fn write_tabular(
     Ok(())
 }
 
-/// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-/// (`report::tabular::RowStop`, the default fields' rows) says of it: a database sequence and the
-/// load that throws (`report::tabular::failed_database_subject`), or a `-subject` record's title
+/// How the end of the run at a row of subject `s_idx` where NCBI has no result
+/// (`report::tabular::RowStop`, the default fields' rows) names it
+/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws
+/// (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
 fn stopped_subject(
     shown: &ShownSubjects<'_>,
     subject_records: &[FastaRecord],
     s_idx: usize,
-) -> String {
+) -> crate::report::tabular::StoppedSubject {
     match shown {
         ShownSubjects::Database { reported, oids, .. } => {
-            crate::report::tabular::failed_database_subject(
+            crate::report::tabular::StoppedSubject::database(
                 oids.oid(reported.ordinals[s_idx]),
                 reported.loads.thrown(s_idx),
                 reported.parsed.get(s_idx).and_then(Option::as_deref),
@@ -1445,7 +1448,7 @@ fn stopped_subject(
             )
         }
         ShownSubjects::Fasta { .. } => {
-            crate::report::tabular::failed_record_title(s_idx, subject_records[s_idx].shown_id())
+            crate::report::tabular::StoppedSubject::record(s_idx, subject_records[s_idx].shown_id())
         }
     }
 }

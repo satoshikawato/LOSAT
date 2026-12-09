@@ -68,6 +68,11 @@ query for that sequence in `pdbonly` and `pdbtwo`.
 `pdb|1AB1|A` of `pdbdual`'s first record, so NCBI's scope finds the query for that sequence in the reports of PSIBLAST and
 DELTABLAST (rows `db.fqb.*`).
 
+`q_pdbonly_two.faa` (line RG-KB item 12-exc, review L1) holds two queries: `qd4`, the letters of `pdbonly`'s `1AB4` record
+(chain 65, which loads), whose best hit is that record, then `pdq`, the duplicated record's letters, whose best hit is
+`1AB3` (chain 383, an empty Bioseq handle): with `-max_target_seqs 1` the first query's report is written in full before
+the second query's row stops.
+
 `pdbn` (review 3 of item 12, F2) is the nucleotide database of `pdbonly`'s first two records back-translated (one codon
 per letter, BACK), with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb writes them (no rewrite), and
 `q_pdb1ab1.fna` the query `pdb|1AB1|A` of the duplicated record's letters back-translated: NCBI's scope finds the query
@@ -476,6 +481,9 @@ def main(ncbi_bin, names):
         f.write(">pdb|1AB1|A query title\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_pdbn_minus.faa"), "w") as f:
         f.write(">qminus minus frame of pdbnonly\n" + translate_no_stop(revcomp(back(record_letters(seq, 0)))) + "\n")
+    with open(os.path.join(HERE, "q_pdbonly_two.faa"), "w") as f:
+        f.write(">qd4 the letters of pdbonly's 1AB4 record\n" + record_letters(seq, 3) + "\n"
+                + ">pdq the duplicated record's letters\n" + seq + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1_tail.fna"), "w") as f:
         f.write(">pdb|1AB1|A short tail query\n" + back(seq)[360:660] + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1_straddle.fna"), "w") as f:

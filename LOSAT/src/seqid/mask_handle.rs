@@ -42,7 +42,8 @@
 //!
 //! The probes are in `tests/seqdb/mask_ids/` (`README.md` says how they were made).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 
 use super::model::{
     Date, DateStd, GiimportId, ObjectId, ParsedSeqId, PatentNumber, PdbSeqId, TextseqId,
@@ -576,6 +577,204 @@ pub(crate) fn textseq_pack_prefix(text: &TextseqId) -> Option<&[u8]> {
     }
     let acc = text.accession.as_deref()?;
     textseq_packed_split(acc).map(|(prefix_len, _)| &acc[..prefix_len])
+}
+
+/// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an
+/// accession, which NCBI's text tree keeps by its accession (`m_ByAcc`).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200
+pub(crate) fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
+    unpacked_accession_as_given(id)
+        .map(|(tree, accession)| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
+}
+
+/// `unpacked_accession` of the Seq-id whose handle key ([`mask_handle_key_into`]) is `key`: the
+/// tree and the accession in lower case (as the key keeps it), where the key is a text Seq-id's
+/// whose handle is not packed and that has an accession.
+pub(crate) fn unpacked_accession_of_key(key: &[u8]) -> Option<(u8, &[u8])> {
+    let (&tree, body) = key.split_first()?;
+    if !TEXT_TREES.contains(&tree) {
+        return None;
+    }
+    // `textseq_fields_key`'s plain form: `L`, the alternative, then the accession present.
+    let [b'L', _, 1, accession @ ..] = body else {
+        return None;
+    };
+    let (length, accession) = accession.split_first_chunk::<4>()?;
+    let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
+    accession.get(..length).map(|accession| (tree, accession))
+}
+
+/// `unpacked_accession` with the accession in its own letter case.
+fn unpacked_accession_as_given(id: &ParsedSeqId) -> Option<(u8, &[u8])> {
+    let text = id.textseq()?;
+    if textseq_packs(text) {
+        return None;
+    }
+    Some((handle_tree(id), text.accession.as_deref()?))
+}
+
+/// The handle trees of the text Seq-ids (`handle_tree`): GenBank (with EMBL and DDBJ), PIR,
+/// Swiss-Prot, other, PRF, TPA GenBank, TPA EMBL, TPA DDBJ, gpipe and named annotation track.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
+
+/// The unpacked accessions of NCBI's text trees (`unpacked_accession`) that the handles made so
+/// far hold, sorted by tree and upper-case accession: what decides whether a tree's `FindMatch` of
+/// a packed accession goes to that tree's accessions alone and returns ([`blocks`]), which skips
+/// a `pir` or `prf` accession's match to an id of that name and nothing else (`eOnlyName`). The
+/// owner of that rule for makeblastdb's titles (`writedb::asn_defline`) and the scope's weak
+/// keys (`seqid::relation::weak_keys_with`); `seqid::relation::loaded_find` still tests a loaded
+/// sequence's own ids by the same rule on its own (`holds_unpacked_prefix`), which line RG-KB
+/// item 12i-d moves here.
+///
+/// [`blocks`]: UnpackedAccessions::blocks
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1460
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:440-442, 524
+///
+/// Each accession keeps the moment of its first note ([`add_ids`], counted by [`now`]), so that a
+/// lookup can see the handles as they were at an earlier moment ([`blocks_until`]).
+///
+/// [`add_ids`]: UnpackedAccessions::add_ids
+/// [`now`]: UnpackedAccessions::now
+/// [`blocks_until`]: UnpackedAccessions::blocks_until
+///
+/// A set can keep some trees alone ([`in_trees`]): a tree's accessions block only that tree's
+/// name match, which finds only an id of that tree with a name and nothing else, so a caller
+/// whose data sources hold none in a tree needs none of its accessions.
+///
+/// [`in_trees`]: UnpackedAccessions::in_trees
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnpackedAccessions {
+    /// By tree (sorted, one entry per tree): each upper-case accession with the moment of its
+    /// first note. A note adds only the accessions not yet held, so that a repeated one costs a
+    /// lookup and not a pass over the set.
+    held: Vec<(u8, BTreeMap<Box<[u8]>, u32>)>,
+    /// The notes so far (`add_ids`).
+    notes: u32,
+    /// The trees (bit `1 << tree`) whose accessions the set keeps ([`in_trees`]); the others'
+    /// are not held, at the start or at a note.
+    ///
+    /// [`in_trees`]: UnpackedAccessions::in_trees
+    trees: u32,
+}
+
+impl UnpackedAccessions {
+    /// The set of the trees and accessions `held` (`unpacked_accession`), in any order.
+    pub(crate) fn of(held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
+        Self::in_trees(u32::MAX, held)
+    }
+
+    /// [`of`] that keeps the accessions of the trees `trees` alone (bit `1 << tree`), from
+    /// `held` and from every later note ([`add_ids`]): of the trees where the caller's data
+    /// sources hold an id with a name and nothing else (`relation::ScopeIndex::only_name_trees`),
+    /// the only trees whose accessions can block one of their lookups.
+    ///
+    /// [`of`]: UnpackedAccessions::of
+    /// [`add_ids`]: UnpackedAccessions::add_ids
+    pub(crate) fn in_trees(trees: u32, held: impl IntoIterator<Item = (u8, Box<[u8]>)>) -> Self {
+        let mut set = UnpackedAccessions {
+            held: Vec::new(),
+            notes: 0,
+            trees,
+        };
+        for (tree, accession) in held {
+            if set.keeps(tree) {
+                set.tree_mut(tree).entry(accession).or_insert(0);
+            }
+        }
+        set
+    }
+
+    /// The set of the unpacked accessions of the Seq-ids `ids`.
+    #[cfg(test)]
+    pub(crate) fn of_ids<'i>(ids: impl IntoIterator<Item = &'i ParsedSeqId>) -> Self {
+        Self::of(ids.into_iter().filter_map(unpacked_accession))
+    }
+
+    /// Whether the set keeps the accessions of the tree `tree` ([`in_trees`]).
+    ///
+    /// [`in_trees`]: UnpackedAccessions::in_trees
+    pub(crate) fn keeps(&self, tree: u8) -> bool {
+        1u32.checked_shl(u32::from(tree))
+            .is_some_and(|bit| self.trees & bit != 0)
+    }
+
+    /// Adds the unpacked accessions of the Seq-ids `ids` (handles made since) at a new moment.
+    /// One held already keeps the moment of its first note: a lookup at any moment since sees it.
+    /// The ids of a tree that the set does not keep add nothing (their tree is asked first).
+    pub(crate) fn add_ids<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>) {
+        self.notes = self.notes.saturating_add(1);
+        let moment = self.notes;
+        for id in ids {
+            if !self.keeps(handle_tree(id)) {
+                continue;
+            }
+            let Some((tree, accession)) = unpacked_accession_as_given(id) else {
+                continue;
+            };
+            let held = self.tree_mut(tree);
+            if accession.iter().any(u8::is_ascii_lowercase) {
+                held.entry(accession.to_ascii_uppercase().into_boxed_slice())
+                    .or_insert(moment);
+            } else if !held.contains_key(accession) {
+                held.insert(accession.into(), moment);
+            }
+        }
+    }
+
+    /// The accessions of the tree `tree`, added where it holds none yet.
+    fn tree_mut(&mut self, tree: u8) -> &mut BTreeMap<Box<[u8]>, u32> {
+        let at = match self.held.binary_search_by_key(&tree, |&(t, _)| t) {
+            Ok(at) => at,
+            Err(at) => {
+                self.held.insert(at, (tree, BTreeMap::new()));
+                at
+            }
+        };
+        &mut self.held[at].1
+    }
+
+    /// The moment now: a lookup at it sees every note so far ([`blocks_until`]).
+    ///
+    /// [`blocks_until`]: UnpackedAccessions::blocks_until
+    pub(crate) fn now(&self) -> u32 {
+        self.notes
+    }
+
+    /// Whether the tree `tree` holds an unpacked accession that starts with `prefix` in any
+    /// letter case: the first accession of the tree at or after `prefix` (`m_ByAcc.lower_bound`,
+    /// a map in `PNocase` order) is one (`GoodPrefix`). In a lexical order of the letters' one
+    /// case those that start with `prefix` follow it at once, so the first one tells.
+    pub(crate) fn blocks(&self, tree: u8, prefix: &[u8]) -> bool {
+        self.blocks_until(tree, prefix, u32::MAX)
+    }
+
+    /// [`blocks`] with the accessions noted by the moment `moment` ([`now`]): the tree's state
+    /// at a lookup then. Those that start with `prefix` follow one another, so any of them noted
+    /// by then is the first one at or after `prefix` of that state.
+    ///
+    /// [`blocks`]: UnpackedAccessions::blocks
+    /// [`now`]: UnpackedAccessions::now
+    pub(crate) fn blocks_until(&self, tree: u8, prefix: &[u8], moment: u32) -> bool {
+        let upper;
+        let prefix = if prefix.iter().any(u8::is_ascii_lowercase) {
+            upper = prefix.to_ascii_uppercase();
+            &upper[..]
+        } else {
+            prefix
+        };
+        let Ok(at) = self.held.binary_search_by_key(&tree, |&(t, _)| t) else {
+            return false;
+        };
+        self.held[at]
+            .1
+            .range::<[u8], _>((Bound::Included(prefix), Bound::Unbounded))
+            .take_while(|(accession, _)| accession.starts_with(prefix))
+            .any(|(_, &noted)| noted <= moment)
+    }
 }
 
 /// The handle's tree (`CSeq_id_Which_Tree::Initialize`, seq_id_tree.cpp:244-275): the alternative,

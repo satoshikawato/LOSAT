@@ -3512,6 +3512,29 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   against `rps_mini` with `../rps/wk101.*`, whose profile 101 has the unversioned `ref|XP_000101|`): NCBI's scope finds
   the query weakly by the profile's id and writes the query (its ids, title, length and letters), as for an own id.
 
+## `kb12c/qpp_sev*`, `qnn_sev*`: a query file that repeats a Seq-id (line RG-KB item b5-2, PR 2011, 2026-12-09)
+
+Rows `db.x73.bp.sev.*`, `db.x73.bp.sevd.*` (`../db_search_manifest/blastp.x73.tsv`, 28 rows) and `db.x73.bn.sev.f0`,
+`db.x73.bn.sevd.f0` (`blastn.x73.tsv`), frozen from NCBI BLAST+ 2.17.0 with `-evalue 1e-10 -parse_deflines`. Each query
+file holds two records with one Seq-id, so NCBI's scope has two Bioseqs for the id of a database sequence that is found
+as a query; it keeps the record that was added first, and every report writes that record's title, length and letters
+for the sequence (`lcl|kco1` and `lcl|kcd8` of `kcp`, the database of `kbx73/`).
+
+- `qpp_sev.faa` (the `pos1` and `pos2` records of `qpp_own_lcl_*.faa`, both `>lcl|kco1`) and `qpp_sevd.faa` (those of
+  `qpp_disp_*.faa`, both `>lcl|kcd8`, the display id of the database sequence `gi|91008|lcl|kcd8`): rows `sev` (the id is
+  the sequence's own) and `sevd` (the id is its display id). `sev` has formats `0`, `0h` (`-html`), `0g`
+  (`-show_gis`), `1` to `7`, `8`, `10`, `11`, `12`, `13` to `16` and `18`; `sevd` has `0`, `0h`, `0g` and `1` to `4`, the
+  formats that read the display id. The `pos1` record is the one NCBI writes in all of them, not the second one.
+- `qpp_sevd_sk1.faa` and `qpp_sevd_sk2.faa` (rows `db.x73.bp.sevd.sk1.ql.f0` and `sk2.ql.f0`, `-query_loc 11-120`): the
+  repeat is a record of 5 letters (`>lcl|kcd8 SKIPPED short rec`), which `-query_loc` skips (NCBI adds it to the scope
+  before it throws on the range, `blast_fasta_input.cpp:395`, `:450-453`; the batch reader passes over it,
+  `blast_input.cpp:153-155`). In `sk1` it comes first: the scope's first record for the id is the 5-letter one and NCBI
+  fails with `CSeqVector_CI: cannot locate segment at 0` (exit 3, prolog only), which LOSAT matches. In `sk2` it comes
+  after the searched record: NCBI writes the searched record (`Query= kcd8 q disp pos1`), and LOSAT no longer refuses the
+  skipped repeat.
+- `qnn_sev.fna` and `qnn_sevd.fna` (the same letters as DNA; rows `db.x73.bn.sev.f0` and `bn.sevd.f0`): NCBI's BLASTN
+  fails with exit 3 (`CSeqVector_CI: cannot locate segment at 480`, the prolog only on stdout), and LOSAT fails alike.
+
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 
 Rows `db.bptg.*` (`tests/db_search_manifest/blastp.bptg.tsv`). Committed under `tests/db_search/bptg/`: `gen.py`; the FASTA

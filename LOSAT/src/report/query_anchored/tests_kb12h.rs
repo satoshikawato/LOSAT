@@ -2,7 +2,10 @@
 //! `prepare_rows`): NCBI gives a row a frame only where its width in the merged map is 3
 //! (`frame[row]`), whatever the program, so a BLASTX section whose merge sets no widths (its only
 //! subject the query's own nucleotide Bioseq) has the frame 0 on the query's row and shows none of
-//! the query's masks of a frame (`blast_formatter` case `bxd_r2_of1`).
+//! the query's masks of a frame (`blast_formatter` case `kb12h_bxd_r2_1`). A query row of width 3
+//! has `s_GetFrame`'s frame of its positions (review rv_f55 LOW-1): on the plus strand that of its
+//! first position, also where it is not the group's (a BLASTP section's nucleotide query row, a
+//! BLASTX HSP of length 0 in the first group).
 
 use super::aln_vec::{AlnMap, MapBuffers};
 use super::{prepare_rows, Denseg, Mask, SeqKey, Sequences};
@@ -52,15 +55,21 @@ impl Sequences for Rows {
 }
 
 /// The frame that `prepare_rows` gives each row of a one-segment map of the query and subject 0
-/// with the widths `widths` (none: every row 1) and `len` columns, in the group of frame
-/// `group_frame`.
-fn row_frames(rows: &Rows, widths: Vec<u32>, len: u32, group_frame: i8) -> Vec<Option<i8>> {
+/// with the widths `widths` (none: every row 1) and `len` columns, the query's row from
+/// `query_start` on its plus strand or not (`query_plus`), in the group of frame `group_frame`.
+fn row_frames(
+    rows: &Rows,
+    widths: Vec<u32>,
+    len: u32,
+    (query_start, query_plus): (u32, bool),
+    group_frame: i8,
+) -> Vec<Option<i8>> {
     let ds = Denseg {
         ids: vec![SeqKey::Query, SeqKey::Subject(0)],
         lens: vec![len],
-        starts: vec![0, 0],
+        starts: vec![query_start, 0],
         wide: WidePositions::default(),
-        plus: vec![true, true],
+        plus: vec![query_plus, true],
         widths,
     };
     let mut buffers = MapBuffers::default();
@@ -81,19 +90,43 @@ fn a_query_row_of_width_1_has_the_frame_0_in_a_translated_group() {
         subject: QUERY,
         subject_protein: false,
     };
-    assert_eq!(row_frames(&rows, Vec::new(), 12, 2), [Some(0), Some(0)]);
+    assert_eq!(
+        row_frames(&rows, Vec::new(), 12, (0, true), 2),
+        [Some(0), Some(0)]
+    );
 }
 
 #[test]
-fn a_query_row_of_width_3_has_the_frame_of_its_group() {
+fn a_plus_query_row_of_width_3_has_the_frame_of_its_first_position() {
     // BLASTX with a protein subject: the merge gives the query's row the width 3 and the
-    // subject's 1 (lengths in residues).
+    // subject's 1 (lengths in residues). In a group of a plus frame its first position is in
+    // that frame; NCBI's `s_GetFrame` reads the position, not the group.
     let rows = Rows {
         subject: b"MAKF",
         subject_protein: true,
     };
-    assert_eq!(row_frames(&rows, vec![3, 1], 4, 2), [Some(2), Some(0)]);
-    assert_eq!(row_frames(&rows, vec![3, 1], 4, -3), [Some(-3), Some(0)]);
+    let frame = |len, start, plus, group| row_frames(&rows, vec![3, 1], len, (start, plus), group);
+    assert_eq!(frame(4, 0, true, 1), [Some(1), Some(0)]);
+    assert_eq!(frame(3, 2, true, 3), [Some(3), Some(0)]);
+    // A first position at 1 mod 3 in the first group (a BLASTP section's nucleotide query row,
+    // a BLASTX HSP of length 0 of frame +2): +2, not the group's +1.
+    assert_eq!(frame(3, 1, true, 1), [Some(2), Some(0)]);
+    // A plus row in a group of a minus frame (an HSP whose query row starts with a gap):
+    // the frame of its position.
+    assert_eq!(frame(3, 1, true, -3), [Some(2), Some(0)]);
+}
+
+#[test]
+fn a_minus_query_row_of_width_3_has_the_frame_of_its_group() {
+    // BLASTX's minus frames (`fForceTranslation`): the row on the minus strand takes the group's
+    // frame, that of its HSPs.
+    let rows = Rows {
+        subject: b"MAKF",
+        subject_protein: true,
+    };
+    let frame = |len, start, plus, group| row_frames(&rows, vec![3, 1], len, (start, plus), group);
+    assert_eq!(frame(4, 0, false, -3), [Some(-3), Some(0)]);
+    assert_eq!(frame(3, 1, false, -1), [Some(-1), Some(0)]);
 }
 
 #[test]
@@ -104,5 +137,8 @@ fn a_subject_row_of_width_3_has_no_frame_of_a_mask() {
         subject: QUERY,
         subject_protein: false,
     };
-    assert_eq!(row_frames(&rows, vec![1, 3], 4, 1), [Some(0), None]);
+    assert_eq!(
+        row_frames(&rows, vec![1, 3], 4, (0, true), 1),
+        [Some(0), None]
+    );
 }

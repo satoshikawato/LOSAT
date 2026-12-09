@@ -1608,7 +1608,9 @@ impl OpenFiles {
     /// `walked_folder` walks it, is a directory outside the working directory where the user makes
     /// entries (`user_makes`: `../db`, `sub/../../db`, `/tmp/x/db`) is made in a folder of the
     /// host's, one per folder (`file_key`: `../` and `sub/../../` are one), whose files the run
-    /// hands back under their names when it ends (`hand_back`); the path of `name` there.
+    /// hands back under their names when it ends (`hand_back`); the path of `name` there, joined
+    /// with the platform's separator as the listing of the folder joins its files' paths
+    /// (`host_separator`).
     /// `opened_name` is the path NCBI opens (`m_OutputDbName` for a database, `name` for a GI
     /// mask), recorded so `check_disk_path` and `hand_back` apply Linux's `NAME_MAX`/`PATH_MAX`
     /// limits to NCBI's path rather than the shorter host folder path. `None` on `Disk`, where the
@@ -1666,7 +1668,7 @@ impl OpenFiles {
         };
         let mut host_path =
             crate::utils::os_bytes::os_str_bytes(placed[index].folder.as_os_str()).into_owned();
-        host_path.push(b'/');
+        host_path.push(std::path::MAIN_SEPARATOR as u8);
         host_path.extend_from_slice(last);
         drop(placed);
         table
@@ -1843,6 +1845,14 @@ fn is_gi_mask_suffix(suffix: &[u8]) -> bool {
         .any(|ext| suffix.ends_with(*ext))
 }
 
+/// Whether `byte` separates the parts of a path of the host's folders: `/`, and on Windows `\`
+/// too, which joins the paths of a folder's listing there (`std::fs::read_dir`) and of
+/// `OpenFiles::place`. No NCBI counterpart: NCBI writes its files where it names them; the host's
+/// folders are LOSAT's.
+fn host_separator(byte: u8) -> bool {
+    byte == b'/' || (cfg!(windows) && byte == b'\\')
+}
+
 /// Maps a placed host path back to the path NCBI opens, or `None` if `host_path` is not inside a
 /// placed folder.
 fn ncbi_path_for(
@@ -1855,7 +1865,7 @@ fn ncbi_path_for(
         let Some(rest) = host_path.strip_prefix(prefix.host.as_slice()) else {
             continue;
         };
-        if !rest.is_empty() && rest[0] != b'.' && rest[0] != b'/' {
+        if !rest.is_empty() && rest[0] != b'.' && !host_separator(rest[0]) {
             continue;
         }
         let kind_match = prefix.gi_mask == is_gi_mask_suffix(rest);
@@ -1880,7 +1890,9 @@ fn ncbi_path_for(
         let folder = crate::utils::os_bytes::os_str_bytes(place.folder.as_os_str());
         if let Some(rest) = host_path
             .strip_prefix(folder.as_ref())
-            .and_then(|tail| tail.strip_prefix(b"/"))
+            .and_then(|tail| tail.split_first())
+            .filter(|(first, _)| host_separator(**first))
+            .map(|(_, rest)| rest)
         {
             return Some([place.opened.as_slice(), rest].concat());
         }

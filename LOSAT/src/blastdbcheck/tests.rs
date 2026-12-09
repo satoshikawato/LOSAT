@@ -12,6 +12,19 @@ fn run_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdb_aliastool")
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:300-306
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-97
+/// A line of the sample test of NCBI's report from Linux as NCBI's code writes it on this platform:
+/// the name of the volume that starts it (`GetDBNameList` of a volume that `FindVolumePaths`
+/// gives, its name's separators the platform's: `FixDelimiters`) in the platform's form
+/// (`ncbi_platform_path`).
+fn on_this_platform(line: Vec<u8>) -> Vec<u8> {
+    let line = String::from_utf8(line).unwrap();
+    let (volume, rest) = line.split_once(" / ").unwrap();
+    let volume = crate::utils::test_dir::ncbi_platform_path(volume);
+    format!("{volume} / {rest}").into_bytes()
+}
+
 /// The lines of the sample test (`/ Sample: `) of a report.
 fn sample_lines(report: &[u8]) -> Vec<Vec<u8>> {
     report
@@ -28,6 +41,8 @@ fn the_seeded_rows_draw_ncbis_sample() {
     let table = std::fs::read_to_string(fixtures.join("cases.tsv")).unwrap();
     let run = run_dir();
     let run_text = run.to_str().unwrap();
+    // The run's directory as LOSAT's report names it, in the platform's form.
+    let run_name = crate::utils::test_dir::ncbi_platform_path(run_text);
     let mut checked = 0;
     for row in table.lines().filter(|line| !line.starts_with('#')) {
         let fields: Vec<&str> = row.split('\t').collect();
@@ -46,11 +61,15 @@ fn the_seeded_rows_draw_ncbis_sample() {
             .map(|line| {
                 String::from_utf8(line)
                     .unwrap()
-                    .replace(run_text, "<RUN>")
+                    .replace(&run_name, "<RUN>")
                     .into_bytes()
             })
             .collect();
-        let want = sample_lines(&std::fs::read(fixtures.join(format!("ncbi/{id}.out"))).unwrap());
+        let want: Vec<Vec<u8>> =
+            sample_lines(&std::fs::read(fixtures.join(format!("ncbi/{id}.out"))).unwrap())
+                .into_iter()
+                .map(on_this_platform)
+                .collect();
         assert!(!want.is_empty(), "{id}: no sample lines in NCBI's report");
         assert_eq!(
             got,

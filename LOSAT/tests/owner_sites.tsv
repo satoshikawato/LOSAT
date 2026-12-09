@@ -486,7 +486,7 @@ scope	LOSAT/src/report/query_bioseq.rs	subject_keys	3	1	#1875 (deltablast -outfm
 scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	scope_index	1	1	
 scope	LOSAT/src/seqid/relation.rs	scope_index	4	4	
-scope	LOSAT/src/writedb/asn_defline.rs	lookup	13	13	
+scope	LOSAT/src/writedb/asn_defline.rs	lookup	14	13	wip/wqa-ar-d58-c-20261209: TseFeatureIndex::ref_chain asks whether a reference's Seq-id is a tie of the scope before the passes of a title (a tie leaves the chain to each pass, whose own chain goes through bio_of), as CSeqdesc_CI::x_CheckRef resolves the reference with the scope (c++/src/objmgr/seqdesc_ci.cpp:84-98)
 web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1	
 web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	
 web-wait	web/app/tests/e2e/results.spec.ts	waitForTimeout	3	3	

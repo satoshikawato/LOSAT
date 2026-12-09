@@ -94,7 +94,7 @@ export const FORMAT_NAMES: Readonly<Record<number, string>> = Object.freeze({
 /**
  * The formats that blast_formatter makes from a run's archive on this page, by number, in BLAST+'s order: its -outfmt list
  * without 13 and 14, whose several files only the adapter puts in one file, for a search's own 13 or 14
- * (web/adapter/src/zip.rs), which its tool path does not do yet (WUX-3 W5, coordinator decision (b) of 2026-12-09: they
+ * (web/adapter/src/zip.rs), which its tool path does not do yet (line WUX's W5-b, Owner-delegated, 2026-12-09: they
  * are offered after W1). Format Archive's choices of -outfmt and the formats of a run (Outputs, "Download All") are these.
  */
 export const FORMATTER_FORMATS: readonly number[] = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20]);

@@ -14,7 +14,8 @@ import {
   type ToolRunOptions,
   type ToolRunResult,
 } from 'losat/ports';
-import { Coordinator, isToolRun, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import { Coordinator, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import { isToolRun } from '../../src/application/run-kept';
 import { CountsLoader } from '../../src/application/counts';
 import { SearchDraft } from '../../src/application/draft';
 import { ResultsBrowser } from '../../src/application/results';

@@ -9,20 +9,12 @@
 // (application/results.ts).
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { runFileOption } from 'losat/domain';
-import {
-  isToolRun,
-  type AnyRunView,
-  type Coordinator,
-  type MadeDatabase,
-  type MaskDataHandover,
-  type RunView,
-  type SessionArchiveEntry,
-  type SessionCountsEntry,
-} from '../application/coordinator';
+import type { AnyRunView, Coordinator, MadeDatabase, MaskDataHandover, RunView, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
 import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
-import { archiveOf, keptOutputOf, keptOutputsWritten, type HspId, type ResultsBrowser } from '../application/results';
+import type { HspId, ResultsBrowser } from '../application/results';
+import { archiveOf, isToolRun, keptOutputOf, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
 import { recordName } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
@@ -603,7 +595,7 @@ async function toAlignments(id: HspId): Promise<void> {
           </template>
         </div>
         <div v-if="view === 'outputs'" v-bind="panel('outputs')" class="results-group">
-          <OutputsView :coordinator="coordinator" :run="loaded.run" @format-archive="emit('format-archive', $event)" />
+          <OutputsView :key="loaded.run.snapshot.runId" :coordinator="coordinator" :run="loaded.run" @format-archive="emit('format-archive', $event)" />
         </div>
         <div v-if="view === 'details'" v-bind="panel('details')" class="results-group">
           <RunDetails :run="loaded.run" :loaded="loaded" />

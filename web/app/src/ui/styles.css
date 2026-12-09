@@ -474,7 +474,8 @@ input[type='radio'] {
 }
 
 /* The output of the run's -outfmt is named by its fields, which can be longer than a phone's
-   width (one token too, a delim= value): its tab, its command, Export and its "Download All" item. */
+   width (one token too, a delim= value): its command, Download and its "Download All" item; the run's files' tab
+   (`custom-output`) is named by the files, as long as the user made them. */
 .tabs button.custom-output,
 .outputs-view .command,
 .outputs-panel > button,
@@ -3051,8 +3052,8 @@ body {
   margin: 6px 0;
 }
 
-/* Format Archive (blast_formatter) tab and OutputsView "Format archive…" action, beside Export; on narrow
-   screens a primary action fills the row (above), so it goes under Export, at its left edge. */
+/* Format Archive (blast_formatter) tab and OutputsView "Format archive…" action, beside Download; on narrow
+   screens a primary action fills the row (above), so it goes under Download, at its left edge. */
 .outputs-panel > button + button {
   margin-left: 8px;
 }

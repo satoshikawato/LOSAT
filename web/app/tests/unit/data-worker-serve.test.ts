@@ -333,6 +333,7 @@ describe('the Data worker while the storage opens', () => {
       discardRun: ['run-0'],
       keepFailedRun: ['run-0'],
       readOutput: ['run-0', 6],
+      getOutputFile: ['run-0', 13, 'run.asn', 'application/octet-stream'],
       readOutputRange: ['run-0', 6, 0, 1],
       readHits: ['run-0'],
       readHitTable: ['run-0'],

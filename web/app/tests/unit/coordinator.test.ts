@@ -34,7 +34,6 @@ import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft
 import {
   Coordinator,
   formatCommand,
-  isToolRun,
   MadeFilesNotSavedError,
   madeFormat,
   sessionArchiveOf,
@@ -43,6 +42,7 @@ import {
   type SearchRequest,
   type ToolRequest,
 } from '../../src/application/coordinator';
+import { isToolRun } from '../../src/application/run-kept';
 import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
 import { archiveFileName, archiveMediaType, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
@@ -1665,7 +1665,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     await Promise.all(blobs);
     expect(saved[1]).toMatchObject({ fileName: archive, type: archiveMediaType() });
     expect(runTool).toHaveBeenCalledTimes(1);
-    // 13 and 14 are written as files (`-out results`), which no page saves as one file yet (decision (b)).
+    // 13 and 14 are written as files (`-out results`), which no page saves as one file yet (line WUX's W5-b).
     const files = (await coordinator.format(runId, '13')) as MadeOutput;
     expect(runTool.mock.calls[1]![0]).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results']);
     expect(files.files.map((file) => file.name)).toEqual(['results']);

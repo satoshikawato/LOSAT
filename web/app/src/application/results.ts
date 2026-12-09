@@ -4,12 +4,12 @@
 // rank), never by a row number of a table, and a detail that arrives after the selection
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type RunOutput, type SequenceKind, type ToolDescription } from 'losat/domain';
+import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
 import { recordName } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
-import { archiveOutput, customOutfmt, runOutputs, storedOutputOf, type ArchiveOutput } from '../domain/output-format';
+import { customOutfmt } from '../domain/output-format';
 import { programById, residueUnit } from '../domain/programs';
 import {
   buildResultIndex,
@@ -41,8 +41,9 @@ import {
   type ToolOptionGrammar,
   type VerificationTable,
 } from '../domain/verification';
-import type { ArchiveLoss, RunStore } from '../ports/data';
-import { isToolRun, type AnyRunView, type AppState, type RunView, type ToolRunView } from './coordinator';
+import type { RunStore } from '../ports/data';
+import type { AnyRunView, AppState, RunView, ToolRunView } from './coordinator';
+import { failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import { Store } from './store';
 
 /** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
@@ -873,36 +874,6 @@ export class ResultsBrowser {
   }
 }
 
-/**
- * Where the error of the output `output` of a run is when the run could not write it, as the engine said
- * (`ResultSetRef.failed`); undefined where the run wrote it, or has no result.
- */
-export function failedOutput(run: AnyRunView, output: RunOutput): OutputPlace | undefined {
-  if (isToolRun(run)) return undefined;
-  return run.result?.failed.find((failed) => failed.output === output)?.error;
-}
-
-/** A run's archive (`archiveOf`): the output that holds it, or why the run has it no longer. */
-export type RunArchive = { readonly output: ArchiveOutput } | { readonly lost: ArchiveLoss };
-
-/**
- * The archive of a run, the BLAST archive from which the other formats are made: the output that holds it
- * (`archiveOutput`: the output of an own -outfmt 11, else stream 13), or why it is not stored (`lost`: the storage was
- * full, or the engine could not write it, with where its error is); undefined for a run that is not a completed search
- * with a result. The one rule of whether a run's archive can be read (WUX-3 design §5.3): the session's archives
- * (`sessionArchiveOf`) and the read of one (`Coordinator.getArchiveFile`) ask it, and a lost archive is not read.
- */
-export function archiveOf(run: AnyRunView): RunArchive | undefined {
-  if (isToolRun(run) || run.status !== 'completed' || run.result === undefined) return undefined;
-  const output = archiveOutput(run.snapshot.argv);
-  if (output === CUSTOM_OUTPUT) {
-    // The output of an own -outfmt 11 that the run could not write is reported as the run's outputs are (`failed`).
-    const error = failedOutput(run, CUSTOM_OUTPUT);
-    return error === undefined ? { output } : { lost: { reason: 'failed', error } };
-  }
-  return run.result.archiveLost === undefined ? { output } : { lost: run.result.archiveLost };
-}
-
 /** Why the selected query shows no HSP, in the order of the notices of the results (ResultNotices). */
 export type NoHspReason =
   | 'printed-help'
@@ -989,34 +960,6 @@ export function unavailableMessage(run: AnyRunView): string {
     default:
       return `Run ${n} has not finished yet. Its results appear when it completes.`;
   }
-}
-
-/**
- * The outputs that a run kept: for a completed run those that its argv writes and the engine wrote, for a failed run
- * the output that the CLI's run of the argv leaves before its error, from which the engine dropped the others (place
- * `run`, ABI v2 §5). None for a run that kept none (`RunView.result`).
- */
-export function keptOutputs(run: AnyRunView): readonly RunOutput[] {
-  if (isToolRun(run)) return [];
-  return run.result === undefined ? [] : runOutputs(run.snapshot.argv).filter((output) => failedOutput(run, output) !== 'run');
-}
-
-/**
- * The kept output (`keptOutputs`) that is -outfmt `value` of a run (`storedOutputOf`: 0, 6 and 7 without words, the run's
- * own -outfmt value), served without its archive; undefined for 11 and for a value made from the archive (`archiveOf`),
- * and for an output that a failed run did not keep. The one rule of what is served as stored: `Coordinator.format`, the
- * Outputs and "Download All" ask it.
- */
-export function keptOutputOf(run: AnyRunView, value: string): RunOutput | undefined {
-  if (isToolRun(run)) return undefined;
-  const stored = storedOutputOf(run.snapshot.argv, value);
-  return stored !== undefined && stored !== ARCHIVE_STREAM && keptOutputs(run).includes(stored) ? stored : undefined;
-}
-
-/** Whether a kept output of the run has bytes: an empty file is nothing that the run wrote before its error. */
-export function keptOutputsWritten(run: AnyRunView): boolean {
-  if (isToolRun(run)) return false;
-  return keptOutputs(run).some((output) => (run.result?.byteLengths[output] ?? 0) > 0);
 }
 
 /** A message as a sentence of its own: no trailing space or line break, and one full stop at most. */

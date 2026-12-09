@@ -61,7 +61,6 @@ import {
 } from '../domain/output-format';
 import {
   isTerminal,
-  isToolSnapshot,
   type ConffileSnapshot,
   type DatabaseSnapshot,
   type InputPart,
@@ -84,8 +83,7 @@ import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredT
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
-// results.ts imports `isToolRun` from here: the cycle is crossed only by functions called after both modules have loaded.
-import { archiveOf, keptOutputOf } from './results';
+import { archiveOf, isToolRun, keptOutputOf } from './run-kept';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
@@ -179,10 +177,6 @@ export interface ToolRunView {
 
 export type AnyRunView = SearchRunView | ToolRunView;
 export type RunView = SearchRunView;
-
-export function isToolRun(run: AnyRunView): run is ToolRunView {
-  return isToolSnapshot(run.snapshot);
-}
 
 /** A counts file produced in this session by WindowMasker (`-mk_counts` or `-convert`), offered to Mask and Convert. */
 export interface SessionCountsEntry {
@@ -288,14 +282,14 @@ export function madeFormat(
   description: ToolDescription,
 ): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
   const archiveName = archiveFileName(snapshot);
-  const argv = madeFormatterArgv(snapshot.argv, archiveName, value, description);
+  const argv = madeFormatterArgv(snapshot.argv, archiveName, value, description, snapshot.conffile?.name);
   return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot)) };
 }
 
 /**
  * The save of an output made as several files (blast_formatter's -outfmt 13 and 14 with `-out results`), which is not
  * made here: the one producer of the ZIP of such files is the adapter's (web/adapter/src/zip.rs), which writes the stored
- * 13 and 14 of a search; the made ones wait until its tool path makes theirs (WUX-3 W5, coordinator decision (b) of
+ * 13 and 14 of a search; the made ones wait until its tool path makes theirs (line WUX's W5-b, Owner-delegated,
  * 2026-12-09). No page offers a made 13 or 14 before that.
  */
 export class MadeFilesNotSavedError extends Error {
@@ -384,8 +378,9 @@ export class Coordinator {
   private readonly runInputs = new Map<string, Promise<RunInput>>();
   /**
    * The bytes of the registry file of each queued or running run whose argv has `-conffile` (read at
-   * enqueue, shared by a group), by run: the run's input until it ends, when they go; its snapshot
-   * keeps the name, the size and the SHA-256.
+   * enqueue, shared by a group), by run: the run's input until it ends, and kept with a completed run for the outputs
+   * made from its archive (`format`; WUX-3 design §5.2), as its directory is (`runDirectories`); its snapshot keeps the
+   * name, the size and the SHA-256.
    */
   private readonly conffiles = new Map<string, Blob>();
   /**
@@ -964,8 +959,8 @@ export class Coordinator {
     const archive = archiveOf(view);
     if (archive === undefined) throw new Error(`run ${view.snapshot.number} keeps no archive`);
     if ('lost' in archive) throw new Error(`the archive of run ${view.snapshot.number} is not stored`);
-    const bytes = await this.deps.data.readOutput(runId, archive.output);
-    return new File([bytes.slice()], fileName, { type: archiveMediaType() });
+    // The store's file, not a copy of the archive's bytes on the page (PR-2 review round 1, L5).
+    return this.deps.data.getOutputFile(runId, archive.output, fileName, archiveMediaType());
   }
 
   /**
@@ -1364,10 +1359,13 @@ export class Coordinator {
       });
     } finally {
       this.stopActive = undefined;
-      // The run's registry file goes with its run; the snapshot keeps its name, size and SHA-256. A completed run keeps its
-      // directory for the outputs made from its archive (`format`).
-      this.conffiles.delete(runId);
-      if (this.findSearch(runId)?.status !== 'completed') this.runDirectories.delete(runId);
+      // A run that does not complete lets its registry file and its directory go; a completed run keeps them for the
+      // outputs made from its archive (`format`; WUX-3 design §5.2), whose blast_formatter reads the registry as the
+      // search did. The snapshot keeps the registry's name, size and SHA-256.
+      if (this.findSearch(runId)?.status !== 'completed') {
+        this.conffiles.delete(runId);
+        this.runDirectories.delete(runId);
+      }
       this.releaseCounts(runId);
       this.cancelRequested.delete(runId);
       this.active = undefined;
@@ -1456,14 +1454,17 @@ export class Coordinator {
     try {
       const view = this.findSearch(job.runId);
       if (view === undefined) throw new Error('run has no outputs');
-      job.startedAt = Date.now();
+      job.startedAt = this.deps.now();
       this.publishFormats();
       const archiveName = archiveFileName(view.snapshot);
       const archive = await this.getArchiveFile(job.runId, archiveName);
       // blast_formatter's options and their defaults: without them the run's formatting options could not be given.
       const { argv, command } = madeFormat(view.snapshot, job.value, await this.formatterDescription());
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
-      const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => file.name !== archiveName), { name: archiveName, file: archive }];
+      // The archive, and the run's registry file under the name that its -conffile gives (`madeFormat` passes it).
+      const conffile = view.snapshot.conffile === undefined ? undefined : this.conffiles.get(job.runId);
+      const own: DirectoryFile[] = [{ name: archiveName, file: archive }, ...(conffile === undefined ? [] : [{ name: view.snapshot.conffile!.name, file: conffile }])];
+      const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => !own.some((mine) => mine.name === file.name)), ...own];
       const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined);
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
@@ -1473,9 +1474,10 @@ export class Coordinator {
       }
       job.resolve({ kind: 'made', id: job.id, command, stdoutSize: summary.stdoutSize, files: summary.files });
     } catch (error) {
-      // A cancel or a failure of the page's side leaves no answer: a later request makes the value again.
+      // A cancel or a failure of the page's side leaves no answer: a later request makes the value again. A cancel
+      // rejects as one (`RunCancelledError`), whatever the tool's run threw as it stopped: its save says nothing.
       if (this.made.get(key) === job) this.made.delete(key);
-      job.reject(error);
+      job.reject(this.cancelRequested.has(job.id) && !(error instanceof RunCancelledError) ? new RunCancelledError(job.id) : error);
     } finally {
       this.formatJobs.delete(job.id);
       this.cancelRequested.delete(job.id);

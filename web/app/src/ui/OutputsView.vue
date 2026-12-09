@@ -16,7 +16,7 @@ import { runFileOption, type ToolDescription } from 'losat/domain';
 import { formatCommand, madeFormat, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
 import { formatChoices } from '../application/format-choices';
 import { OutputReader, OutputSaver } from '../application/outputs';
-import { archiveOf, failedOutput, keptOutputOf } from '../application/results';
+import { archiveOf, failedOutput, keptOutputOf } from '../application/run-kept';
 import { fromText } from '../domain/input-parts';
 import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, storedOutputOf, type OutfmtWords } from '../domain/output-format';
 import { outfmtSpecifiers } from '../domain/tools';
@@ -63,9 +63,19 @@ watch([() => props.run.snapshot.runId, () => choice.value?.key], () => (edited.v
 const words = computed(() => edited.value ?? (choice.value === undefined ? undefined : outfmtWords(choice.value.value)));
 /** The -outfmt value shown: the choice's own, or the one that the words chosen make. */
 const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.value) : (choice.value?.value ?? '')));
-const configure = computed(() => outfmtChoices(words.value?.number ?? -1));
+/**
+ * The words that can be chosen for the format: only where the run keeps an archive to make the value from (`archiveOf`; a
+ * lost one says why). A run with none (a failed run, a run whose engine wrote no archive: line WUX's D-33-1, 2026-12-09)
+ * offers its kept outputs as written.
+ */
+const configure = computed(() => (archiveOf(props.run) === undefined ? outfmtChoices(-1) : outfmtChoices(words.value?.number ?? -1)));
 function change(next: Partial<OutfmtWords>): void {
   if (words.value !== undefined) edited.value = { ...words.value, ...next };
+}
+/** SAM's tags with `name` ticked or not, in the order the user gave them: a ticked tag goes last (PR-2 review round 1, B L3). */
+function toggleTag(name: string, ticked: boolean): void {
+  const tags = words.value?.tags ?? [];
+  change({ tags: ticked ? (tags.includes(name) ? tags : [...tags, name]) : tags.filter((tag) => tag !== name) });
 }
 
 /** blast_formatter's description: the columns and tags it takes, and the command of a format not made yet. */
@@ -95,6 +105,8 @@ const lost = computed(() => {
 /** The output of the value being made, or waiting to be. */
 const job = computed(() => app.value.formats?.find((format) => format.runId === props.run.snapshot.runId && format.value === value.value));
 const refused = computed(() => known.value?.kind === 'refused');
+/** The value is made from the archive and is not made yet, nor being made: Download makes it (line WUX's D-33-2, 2026-12-09). */
+const notMade = computed(() => known.value === undefined && kept.value === undefined && lost.value === undefined && job.value === undefined);
 const binary = computed(() => isBinaryFormat(value.value));
 /** The steps of the command of the value (`formatCommand`): one for an output that the run stored, two for one made from its archive (`madeFormat`). */
 const command = computed(() => {
@@ -211,14 +223,14 @@ watch(
           @change="change({ delimiter: ($event.target as HTMLInputElement).value.trim() })"
         />
       </div>
-      <div v-if="configure.tags && words && specifiers.tags.length > 0" class="outputs-format">
-        <span class="outputs-format-label">Tags</span>
+      <div v-if="configure.tags && words && specifiers.tags.length > 0" class="outputs-format" role="group" :aria-labelledby="`${ids}-tags`">
+        <span :id="`${ids}-tags`" class="outputs-format-label">Tags</span>
         <label v-for="tag in specifiers.tags" :key="tag.name" class="outputs-tag" :title="tag.help">
           <input
             type="checkbox"
             :checked="words.tags.includes(tag.name)"
             :data-testid="`output-tag-${tag.name}`"
-            @change="change({ tags: specifiers.tags.map((t) => t.name).filter((name) => (name === tag.name ? ($event.target as HTMLInputElement).checked : words!.tags.includes(name))) })"
+            @change="toggleTag(tag.name, ($event.target as HTMLInputElement).checked)"
           />
           {{ tag.name }}
         </label>
@@ -245,6 +257,7 @@ watch(
         data-testid="result-output"
         :data-shown="output.shown"
       />
+      <p v-if="notMade" class="results-message" data-testid="outputs-not-made">Download makes this format from the search's archive.</p>
       <!-- Next to Download, whose failure it also tells; where the text would be when the text could not be read. -->
       <p v-if="lost === undefined && output.problem" class="results-message error" role="alert" data-testid="outputs-problem" :data-failed="output.failed">{{ output.problem }}</p>
       <FormatProgress v-if="job" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" />

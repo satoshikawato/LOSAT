@@ -4,7 +4,7 @@
 import { CUSTOM_OUTPUT, type RunOutput } from 'losat/domain';
 import { customOutfmt, formatLabel, outfmtOf, ownRunOutput, programFormats, storedOutputOf } from '../domain/output-format';
 import type { RunView } from './coordinator';
-import { archiveOf, keptOutputs } from './results';
+import { archiveOf, keptOutputs } from './run-kept';
 
 /** A format offered: its -outfmt value, its name (`formatLabel`), and the key of its choice (`own` for the run's own -outfmt value that adds an output, else the number). */
 export interface FormatChoice {

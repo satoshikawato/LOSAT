@@ -95,6 +95,11 @@ export interface ResultSetRef {
    * one and lost it; absent where it is stored, or the run opened none. The run keeps its other outputs.
    */
   readonly archiveLost?: ArchiveLoss;
+  /**
+   * The bytes of the run's archive (stream 13) where the run stored it; absent where it opened none, or lost it
+   * (`archiveLost`). An archive of no bytes is none (`archiveOf`, application/run-kept.ts).
+   */
+  readonly archiveByteLength?: number;
 }
 
 /**
@@ -157,6 +162,12 @@ export interface RunStore {
   keepFailedRun(runId: string): Promise<KeptRun | undefined>;
   /** One output of a committed run, or its archive (stream 13) where the run stored it. */
   readOutput(runId: string, output: StoredOutput): Promise<Uint8Array>;
+  /**
+   * One output of a committed run, or its archive, as a `File` named `fileName` of media type `type`: the store's file
+   * (OPFS: on the disk), not a copy of its bytes, as `getToolOutputFile` gives a tool run's (blast_formatter reads the
+   * archive from it: `Coordinator.getArchiveFile`).
+   */
+  getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File>;
   /** Bytes [start, end) of one output of a committed run (an HSP's row or section). */
   readOutputRange(runId: string, output: RunOutput, start: number, end: number): Promise<Uint8Array>;
   readHits(runId: string): Promise<readonly HspRecord[]>;

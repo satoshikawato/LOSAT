@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { EngineRunRequest, RunOutputSink } from 'losat/ports';
-import { Coordinator, isToolRun } from '../../src/application/coordinator';
+import { Coordinator } from '../../src/application/coordinator';
+import { isToolRun } from '../../src/application/run-kept';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
 import { ResultsBrowser } from '../../src/application/results';
 import { buildArgv } from '../../src/domain/argv';

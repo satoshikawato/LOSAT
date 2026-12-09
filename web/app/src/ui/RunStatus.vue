@@ -6,7 +6,8 @@
 // time, nor the phase of a run that the page just shows, unless it waits for another run: that
 // says why it has not started); a run that ends is told by run-announcements.ts.
 import { computed, onBeforeUnmount, onBeforeUpdate, onUnmounted, onUpdated, ref, watch, watchEffect } from 'vue';
-import { isToolRun, type AnyRunView, type Coordinator } from '../application/coordinator';
+import type { AnyRunView, Coordinator } from '../application/coordinator';
+import { isToolRun } from '../application/run-kept';
 import { isTerminal, type RunStatus } from '../domain/run';
 import { withUnit } from '../domain/units';
 import { announce } from './announcer';

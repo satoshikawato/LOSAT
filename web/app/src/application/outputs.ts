@@ -3,6 +3,7 @@
 // clears the site's data): a read or an export that fails says why where the output is, and once
 // the read of the format chosen has failed, the text of the format shown before goes (WA2-BR-01).
 import { ARCHIVE_STREAM, failureText, type RunOutput } from 'losat/domain';
+import { RunCancelledError } from 'losat/ports';
 import type { Coordinator, RunView } from './coordinator';
 import { unreadableResults } from './results';
 import { Store } from './store';
@@ -151,6 +152,8 @@ async function saved(save: () => Promise<void>): Promise<string> {
     await save();
     return '';
   } catch (error) {
+    // The user cancelled the making of the format (FormatProgress's Cancel): nothing to tell, and no run's id to show.
+    if (error instanceof RunCancelledError) return '';
     return `Not saved: ${failureText(error).message}`;
   }
 }

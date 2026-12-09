@@ -248,13 +248,15 @@ export function formatterValues(argv: readonly string[], description: ToolDescri
 /**
  * The blast_formatter argv that makes -outfmt `value` from the archive of a search of `argv`, kept under `archiveName`
  * (`archiveFileName`): the form's builder (`buildBlastFormatterArgv`) with the search's formatting options
- * (`formatterValues`), and `-out results` for 13 and 14, whose files the CLI writes under that base (FILES_OUT).
+ * (`formatterValues`), `-out results` for 13 and 14, whose files the CLI writes under that base (FILES_OUT), and the
+ * search's `-conffile` name where it read a registry file (`conffile`), which the made output reads too (WUX-3 design §5.2).
  */
 export function madeFormatterArgv(
   argv: readonly string[],
   archiveName: string,
   value: string,
   description: ToolDescription | undefined,
+  conffile?: string,
 ): readonly string[] {
   const number = formatNumber(value);
   return buildBlastFormatterArgv({
@@ -263,6 +265,7 @@ export function madeFormatterArgv(
     ...(number === 13 || number === 14 ? { outName: FILES_OUT } : {}),
     values: formatterValues(argv, description),
     ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
   });
 }
 

@@ -425,7 +425,15 @@ export class DataService implements DataGateway {
     const custom = run.lengths[CUSTOM_OUTPUT];
     const byteLengths = { 0: run.lengths[0]!, 6: run.lengths[6]!, 7: run.lengths[7]!, ...(custom === undefined ? {} : { [CUSTOM_OUTPUT]: custom }) };
     const failed = [...run.failed].sort(([a], [b]) => a - b).map(([output, error]) => ({ output, error }));
-    return { runId, byteLengths, hitCount, failed, ...(run.archiveLost === undefined ? {} : { archiveLost: run.archiveLost }) };
+    const archive = run.lengths[ARCHIVE_STREAM];
+    return {
+      runId,
+      byteLengths,
+      hitCount,
+      failed,
+      ...(run.archiveLost === undefined ? {} : { archiveLost: run.archiveLost }),
+      ...(archive === undefined ? {} : { archiveByteLength: archive }),
+    };
   }
 
   async discardRun(runId: string): Promise<void> {
@@ -483,6 +491,11 @@ export class DataService implements DataGateway {
 
   async readOutput(runId: string, output: StoredOutput): Promise<Uint8Array> {
     return this.readStream(runId, output);
+  }
+
+  async getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File> {
+    this.committed(runId, output);
+    return this.storage.store.readFile(blockPath(this.runs.get(runId)!.token, output), fileName, type);
   }
 
   async readOutputRange(runId: string, format: RunOutput, start: number, end: number): Promise<Uint8Array> {
@@ -837,7 +850,13 @@ export class DataService implements DataGateway {
         }
         if (run.lengths[ARCHIVE_STREAM] === 0) throw error;
         this.dropArchive(run, { reason: 'storage-full' });
-        writer.append(bytes);
+        try {
+          writer.append(bytes);
+        } catch (retry) {
+          // A block that its store could not truncate back after the first failure takes no more bytes (OPFS 'full':
+          // "block ... is not open"): the run fails for the storage, as before the archive was stored.
+          throw isStorageFull(retry) ? retry : error;
+        }
       }
     } catch (error) {
       run.failure = toRunFailure(error);

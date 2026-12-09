@@ -95,8 +95,8 @@ describe('blast_formatter domain helpers', () => {
     expect(BLAST_FORMATTER_OUTFMT_CHOICES.at(-1)!.label).toBe('20 — Comma-separated values with header lines');
   });
 
-  // WUX-3 design §5.4: the Outputs' "Columns" and SAM tags are blast_formatter's own (its -outfmt help), until W1 gives
-  // describe.json's table of fields.
+  // The Outputs' "Columns" and SAM tags are read from blast_formatter's own -outfmt help until WUX-3 W1 gives describe.json's
+  // table of fields (WUX-3 design §5.5): line WUX's W6a-1 stopgap (Owner-delegated, 2026-12-09), which W1 deletes.
   it("reads the columns, the default columns and SAM's tags from blast_formatter's -outfmt help", () => {
     const { columns, std, tags } = outfmtSpecifiers(BF_DESC);
     expect(columns[0]).toEqual({ name: 'qseqid', help: 'Query Seq-id' });

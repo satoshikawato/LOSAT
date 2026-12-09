@@ -154,6 +154,18 @@ fn strings() -> Vec<Vec<u8>> {
             .to_vec(),
         (0u8..=255).collect(),
     ];
+    // Each byte at or next to a bound of the rules at each place of two 8-byte words, which
+    // `put_plain_run` tests at once (`all_plain`).
+    for byte in [
+        0x00, 0x01, b'\t', b'\n', 0x1f, b' ', b'!', b'"', b'#', b'\'', 0x7e, 0x7f, 0x80, 0x8a,
+        0xa0, 0xa2, 0xff,
+    ] {
+        for place in 0..16 {
+            let mut bytes = b"x".repeat(24);
+            bytes[place] = byte;
+            strings.push(bytes);
+        }
+    }
     // Deterministic pseudo-random strings over an alphabet weighted to the bytes with rules.
     let alphabet = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa      \"\"''\t\n\0\x01\x7f\xe9\xff";
     let mut state = 0x2545_f491_4f6c_dd1du64;

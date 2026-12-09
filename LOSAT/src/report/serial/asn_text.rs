@@ -25,9 +25,17 @@ const STRING_WRAP: usize = 78;
 /// The line length from which an OCTET STRING starts a new line (`WrapAt` at 78 with `false`).
 const OCTET_WRAP: usize = 78;
 
-// `octets` writes the digits of a wrap's bytes into a copy of `OCTET_WRAP` bytes; at the start of
-// a line those are `OCTET_WRAP.div_ceil(2)` bytes, whose digits fit only for an even `OCTET_WRAP`.
-const _: () = assert!(OCTET_WRAP.is_multiple_of(2));
+/// The two hexadecimal digits of each byte value (`octets`).
+const HEX_PAIRS: [[u8; 2]; 256] = {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut pairs = [[0; 2]; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        pairs[byte] = [HEX[byte >> 4], HEX[byte & 0xf]];
+        byte += 1;
+    }
+    pairs
+};
 
 /// The spaces of an indentation that `AsnTextEncoder::line_break` copies with its `,` and end of
 /// line in one copy of a fixed length.
@@ -143,6 +151,9 @@ impl<'b> AsnTextEncoder<'b> {
     /// fixed length, then cut after the indentation (a copy of a length known at compile time is
     /// a few stores, where a copy of the indentation's length is a call); an indentation past
     /// the constant's spaces adds the rest.
+    ///
+    /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:356-379
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:554-561
     #[inline(always)]
     fn line_break(&mut self, comma: bool) {
         let len = self.out.len();
@@ -391,22 +402,26 @@ impl Encoder for AsnTextEncoder<'_> {
     /// Each byte's wrap test comes before its two digits: after a test the line holds
     /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
     /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
-    /// are written at once, into a copy of fixed length cut after their digits.
+    /// are written at once: 8 bytes as one copy of their 16 digits (a copy of a length known at
+    /// compile time is a few stores), the bytes after the last 8 one by one.
     fn octets(&mut self, value: &[u8]) {
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
         self.put(b"'");
         let mut rest = value;
         while !rest.is_empty() {
             self.wrap_at_line_length(OCTET_WRAP);
             let count = rest.len().min((OCTET_WRAP - self.line_length).div_ceil(2));
             let (bytes, tail) = rest.split_at(count);
-            let len = self.out.len();
-            self.out.extend_from_slice(&[0; OCTET_WRAP]);
-            for (digits, &byte) in self.out[len..].chunks_exact_mut(2).zip(bytes) {
-                digits[0] = HEX[usize::from(byte >> 4)];
-                digits[1] = HEX[usize::from(byte & 0xf)];
+            let mut groups = bytes.chunks_exact(8);
+            for group in &mut groups {
+                let mut digits = [0; 16];
+                for (pair, &byte) in digits.chunks_exact_mut(2).zip(group) {
+                    pair.copy_from_slice(&HEX_PAIRS[usize::from(byte)]);
+                }
+                self.out.extend_from_slice(&digits);
             }
-            self.out.truncate(len + 2 * count);
+            for &byte in groups.remainder() {
+                self.out.extend_from_slice(&HEX_PAIRS[usize::from(byte)]);
+            }
             self.line_length += 2 * count;
             rest = tail;
         }
@@ -574,24 +589,25 @@ impl AsnTextEncoder<'_> {
     /// recorded at its line (before its wrap, `replace`) and `#` is written in its place, with
     /// `ALLOW` it is written as it is (a zero byte left out).
     ///
-    /// The bytes written as they are (`plain`) go in runs: each byte's wrap test
-    /// (`line_length > STRING_WRAP`) fails for the bytes of a run that the line holds before
-    /// it (`STRING_WRAP + 1 - line_length`), so a run of those is put at once, and every other
-    /// byte (a byte that is not plain, or the byte at which the test may wrap) takes NCBI's
-    /// steps one by one.
+    /// The bytes written as they are (`plain`) go in runs: a plain byte takes its wrap test
+    /// (`line_length > STRING_WRAP`), and the tests of the plain bytes after it fail while the
+    /// line holds `STRING_WRAP` bytes or fewer before them, so the byte and those bytes are put
+    /// at once (`put_plain_run`). A byte that is not plain takes NCBI's steps alone.
     #[inline(always)]
     fn write_string<const MODE: u8>(&mut self, value: &[u8]) {
         self.put(b"\"");
         let mut rest = value;
         while let Some((&byte, tail)) = rest.split_first() {
-            if self.line_length <= STRING_WRAP {
-                let room = STRING_WRAP + 1 - self.line_length;
-                let run = plain_run::<MODE>(&rest[..rest.len().min(room)]);
-                if run > 0 {
-                    self.put(&rest[..run]);
-                    rest = &rest[run..];
-                    continue;
+            if plain::<MODE>(byte) {
+                if self.line_length > STRING_WRAP {
+                    self.put_eol_at_word_end(STRING_WRAP);
                 }
+                let end = rest
+                    .len()
+                    .min(1 + STRING_WRAP.saturating_sub(self.line_length));
+                let run = self.put_plain_run::<MODE>(&rest[..end]);
+                rest = &rest[run..];
+                continue;
             }
             rest = tail;
             let byte = if MODE == ALLOW {
@@ -602,7 +618,7 @@ impl AsnTextEncoder<'_> {
                 }
                 self.raw_eols += u64::from(byte == b'\n');
                 byte
-            } else if !Stream::AsnText.replaces(byte) {
+            } else if byte == b'"' {
                 byte
             } else if MODE == REPLACE {
                 self.replace(byte);
@@ -628,6 +644,8 @@ impl AsnTextEncoder<'_> {
 /// Whether `write_string` in the mode `MODE` writes `byte` as it is, as one byte, with no other
 /// step than its wrap test: not a `"` (doubled), and in `ALLOW` neither a NUL (left out) nor an
 /// end of line (counted, `raw_eols`), in the other modes a byte that the stream does not replace.
+///
+/// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-467
 #[inline(always)]
 const fn plain<const MODE: u8>(byte: u8) -> bool {
     byte != b'"'
@@ -638,13 +656,54 @@ const fn plain<const MODE: u8>(byte: u8) -> bool {
         }
 }
 
-/// The plain bytes (`plain`) at the start of `bytes`.
+impl AsnTextEncoder<'_> {
+    /// Puts the plain bytes (`plain`) at the start of `bytes` and returns their count: 8 at a
+    /// time while the next 8 are all plain (`all_plain`; a copy of a length known at compile time
+    /// is a few stores, where a copy of the run's length is a call), then one by one.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-467
+    #[inline(always)]
+    fn put_plain_run<const MODE: u8>(&mut self, bytes: &[u8]) -> usize {
+        let mut count = 0;
+        while let Some(word) = bytes.get(count..).and_then(<[u8]>::first_chunk::<8>) {
+            if !all_plain::<MODE>(u64::from_le_bytes(*word)) {
+                break;
+            }
+            self.out.extend_from_slice(word);
+            count += 8;
+        }
+        while let Some(&byte) = bytes.get(count) {
+            if !plain::<MODE>(byte) {
+                break;
+            }
+            self.out.push(byte);
+            count += 1;
+        }
+        self.line_length += count;
+        count
+    }
+}
+
+/// Whether the 8 bytes of `word` are all plain (`plain`).
 #[inline(always)]
-fn plain_run<const MODE: u8>(bytes: &[u8]) -> usize {
-    bytes
-        .iter()
-        .position(|&byte| !plain::<MODE>(byte))
-        .unwrap_or(bytes.len())
+const fn all_plain<const MODE: u8>(word: u64) -> bool {
+    const LO: u64 = u64::from_ne_bytes([0x01; 8]);
+    const HI: u64 = LO * 0x80;
+    // The high bit of a lane that is zero (a lane above it may be set too, by a borrow; the
+    // word is then refused anyway).
+    const fn zero(word: u64) -> u64 {
+        word.wrapping_sub(LO) & !word
+    }
+    let quote = zero(word ^ (LO * b'"' as u64));
+    let refused = if MODE == ALLOW {
+        zero(word) | zero(word ^ (LO * b'\n' as u64)) | quote
+    } else {
+        // Outside 0x20..=0x7E (`Stream::AsnText.replaces`): the high bit, a low part below 0x20
+        // (a borrow) or 0x7F (a carry into the high bit).
+        let low = word & !HI;
+        word | low.wrapping_sub(LO * 0x20) | (low + LO) | quote
+    };
+    refused & HI == 0
 }
 
 /// Two-digit ASCII lookup table for base-10 integer formatting (`itoa_i32`, `itoa_i64`).

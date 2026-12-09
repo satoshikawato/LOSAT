@@ -1163,6 +1163,10 @@ pub(crate) struct SubjectFinds {
     finds: Vec<u32>,
     /// By `finds`: the Seq-id that LOSAT's refusals of the record name (`named`).
     named: Vec<crate::seqid::ParsedSeqId>,
+    /// The scope's numbers of the queries found for the records of `finds` (one query each, the
+    /// run's first batch's): the queries whose letters a report reads in a record's place
+    /// (`queries`).
+    queries: Vec<usize>,
 }
 
 impl SubjectFinds {
@@ -1287,6 +1291,7 @@ impl SubjectFinds {
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             resolved.finds.push(index);
             resolved.named.push(named);
+            resolved.queries.extend(item);
         }
         match refusal {
             None => Ok(resolved),
@@ -1304,6 +1309,13 @@ impl SubjectFinds {
         &self.finds
     }
 
+    /// The scope's numbers (input records) of the queries found for the records of `finds`, where
+    /// one query was found (BLASTN's batch keeps their letters for the reports, line RG-XT item
+    /// X7-6).
+    pub(crate) fn queries(&self) -> &[usize] {
+        &self.queries
+    }
+
     /// The Seq-id that LOSAT's refusals of the found record `subject` (its subject index) name
     /// (`report::query_bioseq::Named::Record`); `None` for a record not found.
     pub(crate) fn named(&self, subject: u32) -> Option<&crate::seqid::ParsedSeqId> {
@@ -1313,7 +1325,8 @@ impl SubjectFinds {
 
     /// The finds of a set of the one record `subject` (its subject index here) alone, whose subject
     /// index there is 0: deltablast's round 1 reports each record of a `-subject` set as a call of
-    /// its own, whose HSP lists name the record as subject 0 (`psi_round::subject_results`).
+    /// its own, whose HSP lists name the record as subject 0 (`psi_round::subject_results`). It
+    /// holds no found query (`queries`, which BLASTN's batch reads alone).
     pub(crate) fn of_one(&self, subject: usize) -> Self {
         let named = u32::try_from(subject)
             .ok()
@@ -1322,6 +1335,7 @@ impl SubjectFinds {
             Some(named) => Self {
                 finds: vec![0],
                 named: vec![named.clone()],
+                queries: Vec::new(),
             },
             None => Self::default(),
         }

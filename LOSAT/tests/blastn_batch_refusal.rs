@@ -514,3 +514,45 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
         }
     }
 }
+
+/// Line RG-XT item X7-6 (fix round F3): a `-subject` record that NCBI's scope finds as a query of
+/// a later batch (`tests/db_search/x76/qnn_batch_later.fna` against `kcn.fa`, `BATCH_SIZE=1`: the
+/// second batch's `gb|KCW91004.1|` for the record `gb|KCW91004|`) is refused at that batch, and SAM
+/// (outfmt 17) writes no bytes before it: NCBI goes on and its document's header names every query
+/// of the run, so no records of the batches before are a prefix of it (`SamAtStop::Unwritten`).
+/// Both report paths: streamed (`Stream::drop_sam`, also row
+/// `db.x76.blastn.batch_later.f17.reject`) and not (`Written::sam_unwritten`).
+#[test]
+fn a_later_batch_find_writes_no_sam_bytes_on_either_report_path() {
+    const LATER_FIND: &str = "a query and a subject record have the Seq-id gb|KCW91004.1| under \
+-parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by LOSAT's BLASTN";
+    let temp = TempDir::new("later-find");
+    let x76 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/x76");
+    let query = x76.join("qnn_batch_later.fna");
+    let subject = x76.join("kcn.fa");
+    for outfmt in ["17", "17 SQ"] {
+        for path in PATHS {
+            let case = format!("outfmt {outfmt}, {path:?}");
+            let mut env = path.to_vec();
+            env.push(("BATCH_SIZE", "1"));
+            let refused = losat(
+                temp.0.as_path(),
+                &env,
+                &[
+                    "blastn",
+                    "-query",
+                    query.to_str().unwrap(),
+                    "-subject",
+                    subject.to_str().unwrap(),
+                    "-evalue",
+                    "1e-10",
+                    "-parse_deflines",
+                    "-outfmt",
+                    outfmt,
+                ],
+            );
+            assert_refused(&refused, LATER_FIND, &case);
+            assert_bytes(&refused.stdout, b"", &format!("{case}: no SAM bytes"));
+        }
+    }
+}

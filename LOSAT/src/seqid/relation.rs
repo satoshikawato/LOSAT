@@ -24,6 +24,7 @@
 //! remap of their alignments; line RG-X item X7-1w), a question other than [`matches()`]'s, come
 //! here too.
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -786,7 +787,7 @@ impl ScopeIndex {
     /// tag string of a number outside int, whose forms NCBI does not link (`other_form`); `Several`
     /// there and where the keys hold more, which [`AddedHandles::finds`] tells apart by the
     /// Bioseqs' ids (the one that holds the id's own handle, or none).
-    pub(crate) fn finds_first_added_own(&self, own: &OwnKeys, id: &ParsedSeqId) -> Option<Finds> {
+    fn finds_first_added_own(&self, own: &OwnKeys, id: &ParsedSeqId) -> Option<Finds> {
         // The id's own keys, looked up once: their first Bioseq (`first_holding`) and what they
         // find (`finds`).
         let own = self.own_held(own);
@@ -821,6 +822,38 @@ impl ScopeIndex {
                 Some(Finds::One(other)) if other == first => Finds::One(first),
                 Some(_) => Finds::Several,
             }),
+            found => found,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+    /// What NCBI's scope finds for `id` (its own keys `own`, [`OwnKeys::of`] of `id`) among the
+    /// Bioseqs of this data source, added one by one in the order of their numbers
+    /// (`CScope::AddBioseq`: the request's query Bioseqs), as `x_GetSeqMatch` finds it: the first
+    /// added of those that hold `id`'s own handle, else of the handles that `id` matches weakly the
+    /// better one's first added ([`ScopeIndex::finds_first_added_own`], and where its keys find
+    /// several, [`AddedHandles::finds`]); `Several` where two handles are alike (NCBI's choice
+    /// follows the addresses of their records). The one owner of that rule, for
+    /// `blast_formatter`'s query Bioseqs (`ScopeBioseqs::queries_holding`) and the search's queries
+    /// of a scope (`report::query_bioseq`'s span holders and the held reports' numbered scope):
+    /// `handles` keeps the [`AddedHandles`] of the Bioseqs, made by the first lookup whose keys find
+    /// several of them from `added` (each Bioseq's ids with its number, in the order added); `ids_of`
+    /// gives the ids of a Bioseq.
+    pub(crate) fn finds_added<'i, 'j, A, I>(
+        &self,
+        (own, id): (&OwnKeys, &ParsedSeqId),
+        handles: &OnceCell<AddedHandles>,
+        added: impl FnOnce() -> A,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<Finds>
+    where
+        A: IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        match self.finds_first_added_own(own, id) {
+            Some(Finds::Several) => handles
+                .get_or_init(|| AddedHandles::new(added(), &ids_of))
+                .finds(id, ids_of),
             found => found,
         }
     }
@@ -959,7 +992,7 @@ struct WeakHandle<'i> {
 impl AddedHandles {
     /// The handles of the ids `added` (each with its Bioseq, in the order the Bioseqs were added);
     /// `ids_of` gives the ids of a Bioseq.
-    pub(crate) fn new<'i, 'j, I>(
+    fn new<'i, 'j, I>(
         added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
         ids_of: impl Fn(usize) -> I,
     ) -> Self
@@ -1026,11 +1059,7 @@ impl AddedHandles {
 
     /// The Bioseq that NCBI's scope finds for the id `id`, where the keys find several (`None`
     /// where it finds none); `ids_of` gives the ids of a Bioseq.
-    pub(crate) fn finds<'i, I>(
-        &self,
-        id: &ParsedSeqId,
-        ids_of: impl Fn(usize) -> I,
-    ) -> Option<Finds>
+    fn finds<'i, I>(&self, id: &ParsedSeqId, ids_of: impl Fn(usize) -> I) -> Option<Finds>
     where
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {

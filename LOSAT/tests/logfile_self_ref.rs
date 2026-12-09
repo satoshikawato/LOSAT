@@ -944,9 +944,11 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
 
 // Line WQA D35 (WQA DECISIONS 62): the taxonomy files that a run looks for along its search path
 // (the working directory first, then `BLASTDB`) are files it reads, as the native open trace shows
-// them: `taxdb.bti` up to the first found and the `taxdb.btd` beside it, for every search of a
-// database whatever its format and for a `-subject` search whose report looks every taxid up;
-// `taxonomy4blast.sqlite3` likewise for a taxonomy filter that is widened. A `-logfile` of such a
+// them: `taxdb.bti` up to the first found, for every search of a database whatever its format and
+// for a `-subject` search whose report looks every taxid up, and the `taxdb.btd` beside it where
+// the run looks names up (a database's subjects, the organism report; not the plural names of
+// `-subject`'s subjects, which carry no taxid: WQA DECISIONS 190); `taxonomy4blast.sqlite3`
+// likewise for a taxonomy filter that is widened. A `-logfile` of such a
 // name would be found by the run in place of the user's file (the names of outfmt 18 lost), so it
 // is refused, before the file is made; a name that the run does not look at is the run's log.
 #[test]
@@ -1057,6 +1059,26 @@ fn taxonomy_files_that_the_run_looks_for_are_refused() {
         let with_log = runs(&search(&format, "run.log"), "run.log", fmt);
         assert_eq!(with_bti, with_log, "-subject outfmt {fmt}");
     }
+    // The data file beside the index found: the organism report opens it for the names; the
+    // plural names look for the index alone, so there it is the run's log (last: the run writes
+    // it over the user's file).
+    let btd = "protdb/taxdb.btd";
+    let before = snapshot(&dir.join(btd));
+    let organism = search(&[&subject[..], &["-outfmt", "18"]].concat(), btd);
+    let words: Vec<&str> = organism.iter().map(String::as_str).collect();
+    let out = run_in(&dir, &words, &blastdb);
+    assert_refused_and_unchanged(
+        &out,
+        &[(&dir.join(btd), &before)],
+        "-subject outfmt 18: btd",
+    );
+    let plural = [&subject[..], &["-outfmt", "6 std sscinames"]].concat();
+    let with_log = runs(&search(&plural, "run.log"), "run.log", "sscinames");
+    let with_btd = runs(&search(&plural, btd), btd, "-subject sscinames: btd");
+    assert_eq!(
+        with_btd, with_log,
+        "-subject outfmt 6 std sscinames, -logfile {btd}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

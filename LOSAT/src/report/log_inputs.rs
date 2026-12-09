@@ -35,7 +35,7 @@ use crate::report::archive::read::import::{
 };
 use crate::report::run_files::OpenFiles;
 use crate::seqdb::find::{find, Found};
-use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType};
+use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType, TaxonomyRead};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
 use crate::utils::same_file::LogTarget;
 use crate::writedb::alias_file;
@@ -108,8 +108,8 @@ pub(crate) struct DirWalk {
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
-/// `-filtering_db` (nucleotide, the reads of its sequences alone, `DbUse::SEQUENCES`: its repeat
-/// search looks up no Seq-id of its hits, and the options filter `-db` alone),
+/// `-filtering_db` (nucleotide, the reads of its sequences alone, `DbUse::REPEATS`: its repeat
+/// search looks up no Seq-id nor name of its hits, and the options filter `-db` alone),
 /// `deltablast`'s `-rpsdb` (protein, RPS + CDD delta), the databases of an imported search
 /// strategy (`import::StrategyReads`, the strategy's program's molecule) and those of
 /// `blast_formatter`'s archive (each request's).
@@ -138,15 +138,20 @@ pub(crate) struct Supplied<'a> {
 }
 
 impl RunInputs {
-    /// Whether the run reads a database whose reading looks for NCBI's taxonomy name database
-    /// (`DbUse::database_looks_for_taxonomy`): one of `databases` with the run's use, or a named
-    /// database with its own (not `deltablast`'s domain database; line WQA D35).
-    fn reads_taxonomy_database(&self) -> bool {
-        (!self.databases.is_empty() && self.db_use.database_looks_for_taxonomy())
-            || self
-                .named_databases
-                .iter()
-                .any(|db| db.db_use.database_looks_for_taxonomy())
+    /// What the run's reading of its databases reads of NCBI's taxonomy name database, the most of
+    /// each one's (`DbUse::database_taxonomy`): `databases` with the run's use, and each named
+    /// database with its own (not `deltablast`'s domain database, `-filtering_db`'s index alone;
+    /// line WQA D35).
+    fn taxonomy_database(&self) -> TaxonomyRead {
+        let databases = if self.databases.is_empty() {
+            TaxonomyRead::None
+        } else {
+            self.db_use.database_taxonomy()
+        };
+        self.named_databases
+            .iter()
+            .map(|db| db.db_use.database_taxonomy())
+            .fold(databases, TaxonomyRead::max)
     }
 
     fn new(db_use: DbUse) -> Self {
@@ -195,10 +200,10 @@ pub(crate) fn db_use<'w, S: AsRef<OsStr>>(
 }
 
 /// The `-outfmt` of a run of `program` ([`db_use`]), whose report may look its subjects' taxids
-/// up in NCBI's taxonomy name database ([`note_outfmt`]). That decides whether the run looks for
-/// the database only where none of the run's databases looks for it already
-/// (`DbUse::reads_taxonomy_names`), so the format is read there alone ([`ReportLookups::noted`];
-/// line WQA D35: reading it for every run was most of the check's cost over dev's).
+/// up in NCBI's taxonomy name database ([`note_outfmt`]). That decides what the run reads of the
+/// database only where none of the run's databases reads its names already
+/// (`DbUse::taxonomy_names`), so the format is read there alone ([`ReportLookups::noted`]; line
+/// WQA D35: reading it for every run was most of the check's cost over dev's).
 #[must_use = "a report may look taxonomy names up: give the run's use to `noted`"]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReportLookups<'w> {
@@ -207,49 +212,55 @@ pub(crate) struct ReportLookups<'w> {
 }
 
 impl ReportLookups<'_> {
-    /// `db_use` with what the run's report looks up in the taxonomy name database
-    /// ([`note_outfmt`]) where `reads_database` is false: `reads_database` is whether the run
-    /// reads a database whose reading looks for that database (`DbUse::database_looks_for_taxonomy`
-    /// of one of its databases' uses), as the caller gives it to `DbUse::reads_taxonomy_names`,
-    /// which then looks for it whatever the report.
-    pub(crate) fn noted(self, mut db_use: DbUse, reads_database: bool) -> DbUse {
-        if let (false, Some(value)) = (reads_database, self.outfmt) {
+    /// `db_use` with what the run's report reads of the taxonomy name database ([`note_outfmt`])
+    /// where `database`, what the run's databases' reading reads of it (the greatest
+    /// `DbUse::database_taxonomy` of their uses, as the caller gives it to
+    /// `DbUse::taxonomy_names`), is less than the names, which no report adds to.
+    pub(crate) fn noted(self, mut db_use: DbUse, database: TaxonomyRead) -> DbUse {
+        if let (true, Some(value)) = (database < TaxonomyRead::Names, self.outfmt) {
             note_outfmt(&mut db_use, self.program, value);
         }
         db_use
     }
 }
 
-/// Takes in what the `-outfmt` `value` of `program` looks up in NCBI's taxonomy name database
-/// (line WQA D35, the native open trace): a search's report that looks every taxid of its
-/// subjects up, `-subject` too ([`DbUse::note_every_taxid`],
-/// `common::database::outfmts_need_subject_taxdb`: the plural names, the organism report), and
-/// blast_formatter's reports of a `-subject` object that look every taxid up
-/// (`blast_formatter::outfmt_looks_up_every_taxid`). Whether a report of blast_formatter looks a
-/// database's subjects up is `DbUse::note_option`'s, with what it reads of them.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:582-606
+/// Takes in what the `-outfmt` `value` of `program` reads of NCBI's taxonomy name database (line
+/// WQA D35, WQA DECISIONS 190, the native open trace): a report that looks every taxid of its
+/// subjects up, `-subject`'s too (a search's, `common::database::outfmts_need_subject_taxdb`;
+/// blast_formatter's of a `-subject` object, `blast_formatter::outfmt_looks_up_every_taxid`): the
+/// organism report reads the names ([`TaxonomyRead::Names`]); the plural names check that the
+/// index is on the search path (`x_CheckTaxDB`) and look no name up for subjects without a taxid
+/// ([`TaxonomyRead::Index`]). Whether a report of blast_formatter looks a database's subjects up is
+/// `DbUse::note_option`'s, with what it reads of them.
 fn note_outfmt(db_use: &mut DbUse, program: &str, value: &OsStr) {
     use crate::report::archive::options::RequestKind;
     let value = value.as_encoded_bytes();
-    let kind = match program {
-        "blastn" => RequestKind::Blastn,
-        "blastp" => RequestKind::Blastp,
-        "blastx" => RequestKind::Blastx,
-        "tblastn" => RequestKind::Tblastn,
-        "tblastx" => RequestKind::Tblastx,
-        "psiblast" => RequestKind::Psiblast,
-        "rpsblast" => RequestKind::Rpsblast,
-        "rpstblastn" => RequestKind::Rpstblastn,
-        "deltablast" => RequestKind::Deltablast,
-        "blast_formatter" => {
-            if crate::blast_formatter::outfmt_looks_up_every_taxid(value) {
-                db_use.note_every_taxid();
-            }
-            return;
-        }
-        _ => return,
+    let every_taxid = if program == "blast_formatter" {
+        crate::blast_formatter::outfmt_looks_up_every_taxid(value)
+    } else {
+        let kind = match program {
+            "blastn" => RequestKind::Blastn,
+            "blastp" => RequestKind::Blastp,
+            "blastx" => RequestKind::Blastx,
+            "tblastn" => RequestKind::Tblastn,
+            "tblastx" => RequestKind::Tblastx,
+            "psiblast" => RequestKind::Psiblast,
+            "rpsblast" => RequestKind::Rpsblast,
+            "rpstblastn" => RequestKind::Rpstblastn,
+            "deltablast" => RequestKind::Deltablast,
+            _ => return,
+        };
+        crate::algorithm::common::database::outfmts_need_subject_taxdb([value], kind)
     };
-    if crate::algorithm::common::database::outfmts_need_subject_taxdb([value], kind) {
-        db_use.note_every_taxid();
+    if every_taxid {
+        let organism = crate::blastinput::app::parse_formatting_string(value)
+            .is_ok_and(|choice| choice.number == crate::blastinput::app::output_format::TAX_FORMAT);
+        db_use.note_report_taxonomy(if organism {
+            TaxonomyRead::Names
+        } else {
+            TaxonomyRead::Index
+        });
     }
 }
 
@@ -439,7 +450,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
             inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
             inputs.entry = args.os_value("entry").map(OsStr::to_os_string);
         }
-        inputs.db_use = lookups.noted(inputs.db_use, inputs.reads_taxonomy_database());
+        inputs.db_use = lookups.noted(inputs.db_use, inputs.taxonomy_database());
     }
     inputs.reading = Some(reading);
     inputs
@@ -730,8 +741,8 @@ pub(crate) fn tool_read_files<S: AsRef<OsStr> + Clone>(
     if !databases.is_empty() {
         let blastdb = run_blastdb(program, words);
         let (use_of_run, lookups) = db_use(program, words);
-        let looks_for_taxonomy = use_of_run.database_looks_for_taxonomy();
-        let use_of_run = lookups.noted(use_of_run, looks_for_taxonomy);
+        let database = use_of_run.database_taxonomy();
+        let use_of_run = lookups.noted(use_of_run, database);
         for db in databases {
             let files = crate::seqdb::alias::database_files(
                 &crate::utils::os_bytes::os_str_bytes(&db),
@@ -747,9 +758,7 @@ pub(crate) fn tool_read_files<S: AsRef<OsStr> + Clone>(
             }
             for_log.extend(files.found.into_iter().filter(|path| !path.is_empty()));
         }
-        for path in
-            crate::seqdb::taxdb::lookup_files(blastdb.as_deref(), use_of_run, looks_for_taxonomy)
-        {
+        for path in crate::seqdb::taxdb::lookup_files(blastdb.as_deref(), use_of_run, database) {
             if databases_for_out {
                 for_out.push(path.clone());
             }
@@ -782,9 +791,13 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     use_of_run: DbUse,
     lookups: ReportLookups<'_>,
 ) -> Vec<Vec<u8>> {
-    let reads_database = !databases.is_empty() && use_of_run.database_looks_for_taxonomy();
-    let use_of_run = lookups.noted(use_of_run, reads_database);
-    if databases.is_empty() && !use_of_run.reads_taxonomy_files(false) {
+    let database = if databases.is_empty() {
+        TaxonomyRead::None
+    } else {
+        use_of_run.database_taxonomy()
+    };
+    let use_of_run = lookups.noted(use_of_run, database);
+    if databases.is_empty() && !use_of_run.reads_taxonomy_files(TaxonomyRead::None) {
         return Vec::new();
     }
     let blastdb = run_blastdb(program, words);
@@ -805,7 +818,7 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     files.extend(crate::seqdb::taxdb::lookup_files(
         blastdb.as_deref(),
         use_of_run,
-        reads_database,
+        database,
     ));
     files
 }
@@ -948,7 +961,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                     &mut inputs.named_databases,
                     value,
                     &[SeqType::Nucleotide],
-                    DbUse::SEQUENCES,
+                    DbUse::REPEATS,
                 );
             }
             _ => {}
@@ -1498,7 +1511,7 @@ fn matches_any_input(
         && inputs.new_alias.is_none()
         && inputs.output_dbs.is_empty()
         && inputs.walk.is_none()
-        && !inputs.db_use.reads_taxonomy_files(false)
+        && !inputs.db_use.reads_taxonomy_files(TaxonomyRead::None)
     {
         return false;
     }
@@ -1518,9 +1531,9 @@ fn matches_any_input(
             return true;
         }
     }
-    let reads_taxonomy_database = inputs.reads_taxonomy_database();
-    if inputs.db_use.reads_taxonomy_files(reads_taxonomy_database)
-        && crate::seqdb::taxdb::read_paths(&search_path, inputs.db_use, reads_taxonomy_database)
+    let taxonomy_database = inputs.taxonomy_database();
+    if inputs.db_use.reads_taxonomy_files(taxonomy_database)
+        && crate::seqdb::taxdb::read_paths(&search_path, inputs.db_use, taxonomy_database)
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
     {
@@ -1802,7 +1815,7 @@ impl RunInputs {
 
     /// The names that an imported strategy makes the run read (`reads`): its database as the type
     /// of its program's subjects, the repeat filter's database (with the reads of its sequences
-    /// alone, `DbUse::SEQUENCES`, as `-filtering_db`) and the window masker's database or counts of
+    /// alone, `DbUse::REPEATS`, as `-filtering_db`) and the window masker's database or counts of
     /// its taxid. Its MegaBLAST index is the run's unless the command line names one
     /// (`add_run_index`).
     fn add_strategy(&mut self, reads: &StrategyReads, start: &ApplicationStart) {
@@ -1819,7 +1832,7 @@ impl RunInputs {
                 &mut self.named_databases,
                 OsStr::new(database),
                 &[SeqType::Nucleotide],
-                DbUse::SEQUENCES,
+                DbUse::REPEATS,
             );
         }
         if let Some(taxid) = reads.window_masker_taxid {

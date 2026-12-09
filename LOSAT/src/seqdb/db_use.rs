@@ -39,11 +39,13 @@
 //! taxonomy name database (`taxdb.bti`, then the `taxdb.btd` beside the one found) by every run
 //! whose reading of a database looks taxonomy names up (a search whose report reaches its
 //! subjects, a tool that writes or checks definition lines, `blastdbcmd` where its mode prints the
-//! names) and by a search whose report looks every taxid up without one, and
-//! `taxonomy4blast.sqlite3` by a run that widens the taxonomy filter of its own options to the
-//! taxids below (a search's under `-db`, `blastdbcmd`'s retrieval), whatever it reads of the
-//! database (WQA DECISIONS 62 and 187: the files that the native open trace shows the run checking
-//! or opening, as NCBI BLAST+ 2.17.0's trace does).
+//! names) and by a search whose organism report looks every taxid up without one; `taxdb.bti`
+//! alone by a `-subject` search whose plural names look every taxid up and by LOSAT's opening of
+//! BLASTN's `-filtering_db` ([`TaxonomyRead`]); and `taxonomy4blast.sqlite3` by a run that widens
+//! the taxonomy filter of its own options to the taxids below (a search's under `-db`,
+//! `blastdbcmd`'s retrieval), whatever it reads of the database (WQA DECISIONS 62, 187 and 190: the
+//! files that the native open trace shows the run checking or opening, as NCBI BLAST+ 2.17.0's
+//! trace does).
 //!
 //! Two reads of a search follow LOSAT's engines where NCBI's run opens less (WQA DECISIONS 190): a
 //! search at `-outfmt` 13 or 14 without a file `-out` counts its databases' files as a search that
@@ -363,6 +365,22 @@ impl CmdRequest {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-146
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:582-606
+/// How far a run reads NCBI's taxonomy name database (line WQA D35, the native open trace,
+/// WQA DECISIONS 190): not at all, its index alone (`taxdb.bti`, looked for along the search path:
+/// the plural names of a `-subject` search's tabular report, whose subjects carry no taxid to look
+/// up, and LOSAT's opening of BLASTN's `-filtering_db`), or with the data file beside the index
+/// found (`taxdb.btd`, opened with it for the lookups of names: the subjects of a database whose
+/// report reaches them, the organism report). Ordered: each reads what the one before does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TaxonomyRead {
+    #[default]
+    None,
+    Index,
+    Names,
+}
+
 /// What a run can open of the files of a database (see the module).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DbUse {
@@ -458,12 +476,15 @@ pub(crate) struct DbUse {
     /// `deltablast`'s domain database, makeblastdb's copy, `blastdb_aliastool` nor a
     /// `blast_formatter` report that does not read the subjects' definition lines (the formats 8,
     /// 9, 11 and 12, and 13 and 14 on the standard output,
-    /// `blast_formatter::reads_subject_sequences`).
-    taxonomy: bool,
-    /// The run looks NCBI's taxonomy name database up even without a database: a report of the
-    /// search looks every taxid of its subjects up, those of `-subject` too (the plural names and
-    /// the organism report, `TabularSpec::looks_up_every_taxid`).
-    looks_up_taxonomy: bool,
+    /// `blast_formatter::reads_subject_sequences`). Each reads the names
+    /// ([`TaxonomyRead::Names`]), but LOSAT's opening of BLASTN's `-filtering_db`, which looks for
+    /// the index alone ([`DbUse::REPEATS`]).
+    taxonomy: TaxonomyRead,
+    /// What the run reads of NCBI's taxonomy name database even without a database: a report of
+    /// the search looks every taxid of its subjects up, those of `-subject` too
+    /// (`TabularSpec::looks_up_every_taxid`): the organism report reads the names, the plural names
+    /// the index ([`TaxonomyRead`]).
+    report_taxonomy: TaxonomyRead,
     /// `-no_taxid_expansion`: a taxonomy filter keeps its own taxids, and the run does not look
     /// for `taxonomy4blast.sqlite3`.
     no_taxid_expansion: bool,
@@ -501,8 +522,8 @@ impl DbUse {
         tool: false,
         taxid_filter: false,
         db_given: false,
-        taxonomy: true,
-        looks_up_taxonomy: false,
+        taxonomy: TaxonomyRead::Names,
+        report_taxonomy: TaxonomyRead::None,
         no_taxid_expansion: false,
     };
 
@@ -537,6 +558,15 @@ impl DbUse {
         ..Self::OPENING
     };
 
+    /// The use of BLASTN's `-filtering_db` (and a strategy's repeat filter database): the repeat
+    /// search reads the sequences alone ([`DbUse::SEQUENCES`]) and looks no name up; LOSAT's
+    /// opening of the database looks for the taxonomy name database's index (`SeqDb::taxdb_found`;
+    /// NCBI's looks for none, line WQA D35 item E2).
+    pub(crate) const REPEATS: Self = Self {
+        taxonomy: TaxonomyRead::Index,
+        ..Self::SEQUENCES
+    };
+
     /// The use of a search: [`DbUse::SEQUENCES`] and the id indexes of the hits' lookups, with
     /// a report that reaches the subjects until its options say otherwise.
     const SEARCH: Self = Self {
@@ -553,7 +583,7 @@ impl DbUse {
     pub(crate) const CDD_DELTA_SEARCH: Self = Self {
         rps: true,
         cdd_delta: true,
-        taxonomy: false,
+        taxonomy: TaxonomyRead::None,
         ..Self::SEARCH
     };
 
@@ -578,7 +608,7 @@ impl DbUse {
             "dustmasker" | "segmasker" | "windowmasker" | "makembindex" => Self::SEQUENCES,
             "makeblastdb" => Self {
                 masks: MaskUse::Every,
-                taxonomy: false,
+                taxonomy: TaxonomyRead::None,
                 ..Self::SEQUENCES
             },
             "blastdbcheck" => Self {
@@ -591,12 +621,12 @@ impl DbUse {
             },
             "blastdbcmd" => Self {
                 reader: Reader::BlastDbCmd(CmdRequest::NONE),
-                taxonomy: false,
+                taxonomy: TaxonomyRead::None,
                 ..Self::OPENING
             },
             "blastdb_aliastool" => Self {
                 reader: Reader::AliasTool,
-                taxonomy: false,
+                taxonomy: TaxonomyRead::None,
                 ..Self::OPENING
             },
             _ => Self::TOOL,
@@ -660,7 +690,11 @@ impl DbUse {
                 self.letters = shows;
                 // The reports that read the subjects' definition lines look their names up in the
                 // taxonomy name database (line WQA D35, the native open trace).
-                self.taxonomy = shows;
+                self.taxonomy = if shows {
+                    TaxonomyRead::Names
+                } else {
+                    TaxonomyRead::None
+                };
                 self.string_index = lookups;
                 self.gi_index = lookups;
                 self.trace_index = lookups;
@@ -716,10 +750,10 @@ impl DbUse {
         }
     }
 
-    /// Takes in that a report of the search looks every taxid of its subjects up in NCBI's
-    /// taxonomy name database (`TabularSpec::looks_up_every_taxid` of an `-outfmt`).
-    pub(crate) fn note_every_taxid(&mut self) {
-        self.looks_up_taxonomy = true;
+    /// Takes in what a report of the search reads of NCBI's taxonomy name database as it looks
+    /// every taxid of its subjects up (`TabularSpec::looks_up_every_taxid` of an `-outfmt`).
+    pub(crate) fn note_report_taxonomy(&mut self, read: TaxonomyRead) {
+        self.report_taxonomy = self.report_taxonomy.max(read);
     }
 
     /// Takes in what the options of a blast_formatter archive's first search object ask
@@ -795,7 +829,7 @@ impl DbUse {
         if request.tax_info {
             return Self {
                 taxids: true,
-                taxonomy: true,
+                taxonomy: TaxonomyRead::Names,
                 ..self
             };
         }
@@ -840,7 +874,11 @@ impl DbUse {
             taxids: request.taxids,
             taxid_oids: request.taxids,
             masks,
-            taxonomy: output.tax_names,
+            taxonomy: if output.tax_names {
+                TaxonomyRead::Names
+            } else {
+                TaxonomyRead::None
+            },
             taxid_filter: request.taxids,
             ..self
         }
@@ -878,7 +916,7 @@ impl DbUse {
         match self.reader {
             Reader::BlastDbCmd(request) => Self {
                 opens: request.list_opens,
-                taxonomy: false,
+                taxonomy: TaxonomyRead::None,
                 ..Self::OPENING
             },
             _ => self,
@@ -1040,26 +1078,30 @@ impl DbUse {
         self.listing
     }
 
-    /// Whether reading a database of this use looks for NCBI's taxonomy name database
-    /// (`taxonomy`, in `blastdbcmd`'s mode: [`DbUse::resolved`]).
-    pub(crate) fn database_looks_for_taxonomy(self) -> bool {
+    /// What reading a database of this use reads of NCBI's taxonomy name database (`taxonomy`, in
+    /// `blastdbcmd`'s mode: [`DbUse::resolved`]).
+    pub(crate) fn database_taxonomy(self) -> TaxonomyRead {
         self.resolved().taxonomy
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-133
-    /// Whether the run looks for NCBI's taxonomy name database on its search path
-    /// (`taxdb::read_paths`): every run that reads a database whose reading looks for it
-    /// (`reads_database`: [`DbUse::database_looks_for_taxonomy`] of one of its databases' uses),
-    /// and a search that looks it up without one (`looks_up_taxonomy`), where its report reaches
-    /// the subjects: NCBI's taxonomy name database is opened at the first lookup of a name
-    /// (`CSeqDBTaxInfo`), which a search that ends at the XInclude error (`-outfmt 13` and `14`
-    /// without a file `-out`) does not reach.
-    pub(crate) fn reads_taxonomy_names(self, reads_database: bool) -> bool {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-146
+    /// What the run reads of NCBI's taxonomy name database along its search path
+    /// (`taxdb::read_paths`): the most of what its databases' reading reads (`database`: the
+    /// greatest [`DbUse::database_taxonomy`] of its databases' uses) and what its report reads
+    /// without them (`report_taxonomy`), where its report reaches the subjects: NCBI's taxonomy
+    /// name database is opened at the first lookup of a name (`CSeqDBTaxInfo`), which a search
+    /// that ends at the XInclude error (`-outfmt 13` and `14` without a file `-out`) does not
+    /// reach.
+    pub(crate) fn taxonomy_names(self, database: TaxonomyRead) -> TaxonomyRead {
         let reaches_lookups = match self.reader {
             Reader::Search(report) => report.reads(),
             _ => true,
         };
-        (reads_database || self.looks_up_taxonomy) && reaches_lookups
+        if reaches_lookups {
+            database.max(self.report_taxonomy)
+        } else {
+            TaxonomyRead::None
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2492-2503
@@ -1078,10 +1120,10 @@ impl DbUse {
     }
 
     /// Whether the run looks for a taxonomy file on its search path (`taxdb::read_paths`): the
-    /// taxonomy name database ([`DbUse::reads_taxonomy_names`] of `reads_database`) or
+    /// taxonomy name database ([`DbUse::taxonomy_names`] of `database`) or
     /// `taxonomy4blast.sqlite3` ([`DbUse::reads_taxonomy_tree`]).
-    pub(crate) fn reads_taxonomy_files(self, reads_database: bool) -> bool {
-        self.reads_taxonomy_names(reads_database) || self.reads_taxonomy_tree()
+    pub(crate) fn reads_taxonomy_files(self, database: TaxonomyRead) -> bool {
+        self.taxonomy_names(database) != TaxonomyRead::None || self.reads_taxonomy_tree()
     }
 }
 

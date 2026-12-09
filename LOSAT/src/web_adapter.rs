@@ -105,10 +105,11 @@ pub use crate::report::log_inputs::SearchDatabases;
 /// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
 /// with `arguments` ([`SearchDatabases`]: `-db` and the strategy's database with the run's use,
 /// BLASTN's `-filtering_db` and a strategy's repeat filter database with the reads of their
-/// sequences alone, `DbUse::SEQUENCES`: the repeat search looks up no Seq-id of its hits;
+/// sequences alone, `DbUse::REPEATS`: the repeat search looks up no Seq-id nor name of its hits;
 /// `report::log_inputs::db_use`), and the taxonomy files that the search looks for along the
-/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` and the `taxdb.btd` beside it for a
-/// search of a database or one whose report looks every taxid up, `taxonomy4blast.sqlite3` for a
+/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` for a search of a database or one whose
+/// report looks every taxid up, the `taxdb.btd` beside it where it looks names up,
+/// `seqdb::TaxonomyRead`, and `taxonomy4blast.sqlite3` for a
 /// taxonomy filter that is widened), as the command line's refusal of `-logfile` reads them (lines
 /// WQA D19b, D26, D35). The databases of an imported strategy are opened as the type of its
 /// program's subjects (line RG-F item F2f).
@@ -139,13 +140,20 @@ pub fn search_database_read_files(
     // looking up subject Seq-ids in ISAMs. It opens `-filtering_db` (and a strategy's repeat
     // filter database) with the reads of their sequences alone: the options that filter or mask a
     // database are `-db`'s (`log_inputs::NamedDatabase`).
-    let filtering_use = crate::seqdb::DbUse::SEQUENCES;
+    let filtering_use = crate::seqdb::DbUse::REPEATS;
     let searches_db = !dbs.is_empty() || strategy_db.is_some();
     let filters_db = !filtering_dbs.is_empty() || strategy_filtering_db.is_some();
-    let reads_database = (searches_db && db_use.database_looks_for_taxonomy())
-        || (filters_db && filtering_use.database_looks_for_taxonomy());
-    let db_use = lookups.noted(db_use, reads_database);
-    if !searches_db && !filters_db && !db_use.reads_taxonomy_files(false) {
+    let none = crate::seqdb::TaxonomyRead::None;
+    let read_by = |reads: bool, db_use: crate::seqdb::DbUse| {
+        if reads {
+            db_use.database_taxonomy()
+        } else {
+            none
+        }
+    };
+    let database = read_by(searches_db, db_use).max(read_by(filters_db, filtering_use));
+    let db_use = lookups.noted(db_use, database);
+    if !searches_db && !filters_db && !db_use.reads_taxonomy_files(none) {
         return Vec::new();
     }
     let blastdb = crate::blastinput::ncbi_environment::ApplicationStart::with_files(
@@ -194,7 +202,7 @@ pub fn search_database_read_files(
     out.extend(crate::seqdb::taxdb::lookup_files(
         blastdb.as_deref(),
         db_use,
-        reads_database,
+        database,
     ));
     for fdb in filtering_dbs.iter().copied().chain(strategy_filtering_db) {
         push_db(

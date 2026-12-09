@@ -61,7 +61,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use super::file::DbFile;
-use super::{DbUse, SearchPath, SeqDbError};
+use super::{DbUse, SearchPath, SeqDbError, TaxonomyRead};
 
 /// Header of `taxdb.bti`: magic, count, four reserved words (seqdbtax.cpp,
 /// `data_start`).
@@ -92,24 +92,28 @@ fn data_name_for(index_name: &[u8]) -> Vec<u8> {
 // the sequences of a database looks for `taxdb.bti` along its search path whatever its report (a
 // `-logfile taxdb.bti` would be found first, in the working directory, in place of the user's
 // database), and so does a search whose report looks every taxid up without a database.
-/// The taxonomy files that a run of `db_use`, which reads a database whose reading looks for them
-/// or not (`reads_database`, `DbUse::database_looks_for_taxonomy`), checks or opens along
-/// `search`, each once, in the order that it looks for them; a missing one is listed too, since
-/// the run would find a file made there:
-/// - NCBI's taxonomy name database ([`DbUse::reads_taxonomy_names`]): `taxdb.bti` in each
+/// The taxonomy files that a run of `db_use`, whose databases' reading reads of them `database`
+/// (`DbUse::database_taxonomy`), checks or opens along `search`, each once, in the order that it
+/// looks for them; a missing one is listed too, since the run would find a file made there:
+/// - NCBI's taxonomy name database ([`DbUse::taxonomy_names`]): `taxdb.bti` in each
 ///   directory of the path up to the first that holds one ([`TaxDb::open`]), and the `taxdb.btd`
-///   beside the one found;
+///   beside the one found where the run looks names up ([`TaxonomyRead::Names`]);
 /// - `taxonomy4blast.sqlite3` in each directory up to the first that holds one
 ///   ([`DbUse::reads_taxonomy_tree`], whatever the run reads of the database).
 ///
 /// Which of them a run then opens depends on its subjects' taxids and on its report; the list
 /// holds every file that it can open.
-pub(crate) fn read_paths(search: &SearchPath, db_use: DbUse, reads_database: bool) -> Vec<Vec<u8>> {
+pub(crate) fn read_paths(
+    search: &SearchPath,
+    db_use: DbUse,
+    database: TaxonomyRead,
+) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    if db_use.reads_taxonomy_names(reads_database) {
+    let names = db_use.taxonomy_names(database);
+    if names != TaxonomyRead::None {
         let (checked, found) = search.resolve_file_checking(INDEX_FILE.as_bytes());
         out.extend(checked);
-        if let Some(index) = found {
+        if let (TaxonomyRead::Names, Some(index)) = (names, found) {
             out.push(data_name_for(&index));
         }
     }
@@ -126,12 +130,12 @@ pub(crate) fn read_paths(search: &SearchPath, db_use: DbUse, reads_database: boo
 pub(crate) fn lookup_files(
     blastdb: Option<&[u8]>,
     db_use: DbUse,
-    reads_database: bool,
+    database: TaxonomyRead,
 ) -> Vec<Vec<u8>> {
     let search = SearchPath::from_environment(blastdb);
     let relative_of = super::alias::under_working_directory(&search);
     let mut out: Vec<Vec<u8>> = Vec::new();
-    for path in read_paths(&search, db_use, reads_database) {
+    for path in read_paths(&search, db_use, database) {
         let relative = relative_of(&path);
         if !out.contains(&relative) {
             out.push(relative);

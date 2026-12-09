@@ -64,7 +64,7 @@ pub mod taxdb;
 pub type SeqBlockResult = Result<SequenceBlock, SeqDbError>;
 pub mod volume;
 
-pub(crate) use db_use::DbUse;
+pub(crate) use db_use::{DbUse, TaxonomyRead};
 pub use filter::{DbList, GiList, ListWarning, PigList, SeqidList, TaxidList};
 pub(crate) use filter::{DbSequence, Oid, OidMap};
 

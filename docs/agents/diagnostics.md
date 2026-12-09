@@ -330,7 +330,8 @@ their variables mean
   in `BPGAP`'s vector alignment, where its costs fit 16 bits; `BPGAP128` only where the AVX2 rows do not run
   (`=2`: in their place) and `BPGAP16` is on; `BPQBLOCK` takes the block path only for one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or 16, or a
   `run_local` call with several outputs, the hit records or an observer, with more than one block, and blastp's search of all queries
-  (the other reports, `-query_loc`) runs its preliminary stage in the same blocks (see its entry);
+  (the other reports, `-query_loc`) runs its preliminary stage in blocks of the same letters, closed on their words
+  before the search (see its entry);
   `BNSTREAM` only in blastn's `-subject` search at 2 or more threads;
   `TBXNEXT` only in TBLASTX's parallel subject loop (2 or more threads, several subjects; native
   builds and the threaded Wasm module); `TBXBOARD` in native builds with 2 or more threads (every batch: one
@@ -487,6 +488,7 @@ export LOSAT_X_PAIRPARMERGE=1
 export LOSAT_X_PAIRPARN1=1
 export LOSAT_X_PAIRPARNA=1
 export LOSAT_X_PAIRWISEPAR=1
+export LOSAT_X_PSIARCH=1
 export LOSAT_X_QGROUPPAR=1
 export LOSAT_X_QPREPPAR=1
 export LOSAT_X_QSTREAM=1
@@ -554,10 +556,11 @@ more, built-in 50,000: query letters per block; a value that is not a positive n
 built-in value; a block also ends before a batch whose lookup-table words would take it past the
 most of a block, NCBI's largest table or for the standard table at least 2^22 words, so a block of
 `-word_size 4` holds one batch or a few; the search of all queries, which writes the reports that
-the block search does not take, runs its preliminary stage in the same blocks, each with its own
-lookup table, and joins their hit lists before the redo and the reports, item SC8b-2). With
-`-word_size 4` the blocks take x1.07-1.36 of the time of one table (each block scans every subject
-again) for 66-96 % less memory, all of it below NCBI's, and the default word size 3 is faster
+the block search does not take, runs its preliminary stage in blocks of the same letters, closed on
+their words before the search, each with its own lookup table, and joins their hit lists before the
+redo and the reports, item SC8b-2). With `-word_size 4` the blocks take x1.07-1.36 of the time of
+one table (each block scans every subject again) for 66-96 % less memory, all of it below NCBI's,
+and the default word size 3 is faster
 (x0.60-0.74); the Owner accepted that exchange on 2026-11-15 (Ready for review on pull request
 #1165, which named that as the answer).
 
@@ -2202,8 +2205,11 @@ Rebuilding less:
   preliminary stage. It is kept to the end, as without the switch, only where the search gives its vectors to a spare of
   the block search that a later block's build takes (`LOSAT_X_BPLKPFLAT`, `LOSAT_X_BPLKPAHEAD`,
   `blast_engine/x_lookup_ahead.rs` `XAheadBlock::x_table_taken_later`): in the block search of `LOSAT_X_BPQBLOCK` with
-  more than one thread, every block but the last two where the build ahead acts (block i's vectors go to the build of
-  block i + 2, which starts when block i + 1's table is ready) and every block but the last where only
+  more than one thread: for exact blastp, every block but the last two where the build ahead acts (block i's vectors go
+  to the build of block i + 2, which starts when block i + 1's table is ready); for blastp-fast where the build
+  ahead acts, none (block i's thread gives the table's vectors to the spare right after the preliminary stage,
+  `XAheadBlock::after_prelim`, for Phase 2 of block i + 1's build, so the switch has nothing left to drop); and
+  every block but the last where only
   `LOSAT_X_BPLKPFLAT` acts (the next block's own build takes them). So the builds reuse the vectors as before, and only
   the tables that nothing reuses leave early. Reports do not change (`tests/blastp_redo_memory.rs`, which also shows by
   `LOSAT_X_REACH` that a block search of several blocks keeps the tables of its first blocks).
@@ -2629,8 +2635,27 @@ Rebuilding less:
   and the instructions are dev's: UniRef50 volume 00 (`-db`, `-evalue 1e-5`) with 42 residues, 3 proteins and 10
   proteins x1.0000 (cycles x1.002-1.004), exact blastp (1/10 of the Arabidopsis proteins x the yeast proteome)
   x1.0000; `=0` runs dev's instructions (x1.0000, cycles x0.992-1.031 of dev's in the same rounds). With two or
-  more threads the pool builds the table and the switch does not act. In the strict set from its first pull
-  request (no measured case slower; AGENTS.md "Speed-up switches").
+  more threads the pool builds the table, by the bucket fill in parts (`x_bp_buckets_in_pool`, line RG item
+  X-bxmem-r; `=0`: the count-and-fill builder in parts, `tblastx/lookup/x_clut_par.rs`). In the block search of
+  `LOSAT_X_BPQBLOCK` (any thread count; line RG item X-bxmem-r case 3a) it also chooses how the compressed
+  table's blocks close: on, each block's build records its entries, 4 bytes each, and closes the block at a
+  query batch boundary where its words pass the bound of the count it replaces, four entries per backbone cell
+  plus the largest batch (`tblastx/lookup/x_clut_block.rs`; with word sizes 6 and 7 the words of the letters
+  past the first wave are counted, not written, in the batches whose words decide whether a later batch fits),
+  and with `LOSAT_X_BPLKPAHEAD` (more than one thread) the next block's table is built ahead in two phases;
+  `=0` closes the blocks before their build by a count of their words (`blastp/blast_engine.rs`
+  `x_word_blocks`), each block builds its own table with the count-and-fill builder, and nothing is built
+  ahead at any thread count. Before case 3a the next block's table was built ahead with either setting
+  (`x_flat_ahead`, the count-and-fill builder); case 3a removed that build, so with more than one thread and two
+  or more blocks `=0` is not the run before it: compare against a build from before case 3a there.
+  With `LOSAT_X_STATS`, on, each block that a build closes prints `[X_STATS] BPCLUTBLOCK capped_fits=<m>
+  carried_in=<i> records=<r> entries=<e> max_entries=<x> carried=<c>`: `capped_fits`, its batches past the
+  count's bound that fit in the room left (each records into worker records of its own, so a block makes at most
+  parts x (1 + m) worker records besides those it carries out); `carried_in`, the worker records carried in from
+  the block before; `records`, the worker records its partition reads (the carried-in ones included, so the block
+  made r - i + c), with `entries` entries (4 bytes each), the largest record `max_entries`; `carried`, the worker
+  records it carries to the next block (their entries stay where they were written).
+  In the strict set from its first pull request (no measured case slower; AGENTS.md "Speed-up switches").
   The loop after the list. Until 2026-11-02 three more strict-set switches, `LOSAT_X_BPFSEED`,
   `LOSAT_X_BPFSTAGE` and `LOSAT_X_BPFLEAN`, chose its form; they were folded into it (line SF S3, family
   bpf-seed-loop) and select nothing now: no variable is read, so `=0` and `=1` give the same run. What runs, in
@@ -2697,34 +2722,55 @@ Rebuilding less:
   `[X_STATS] BPLKPFLAT tables= recycled= recycled_hits=` (`tables`: flat tables the switch's pool build made
   (each search's, each query chunk's and, with `LOSAT_X_BPLKPAHEAD`, each build ahead); `recycled` /
   `recycled_hits`: builds whose `starts` / whose `hits` are the buffer of an earlier table, `hits` only where
-  it had the room; with `LOSAT_X_BPLKPAHEAD` on, also builds ahead on the second spare's vectors, which
-  `x_make_room` allocated or moved there, since the reuse test sees only capacity). The unit tests of
+  it had the room; with `LOSAT_X_BPLKPAHEAD` on, a build ahead counts when it takes the vectors that the
+  block before it gave to the block search's one spare after its preliminary stage. Both counts test only the
+  capacity of the spare's vectors, not where they came from: `recycled_hits` also counts the `hits` that the
+  block's thread has just replaced with a new, larger vector before giving them, where the next block's
+  records were done first (`x_ensure_hits_room`); a build counts there without reusing the earlier table's
+  `hits`). The unit tests of
   `x_clut_par.rs` build on recycled vectors and on vectors of garbage (`u32::MAX`, `i32::MIN`) and compare
   every table with the serial build's and the reference's; those of `x_query_blocks.rs` and
   `x_lookup_ahead.rs` compare the contexts made with the Karlin tasks.
 - `LOSAT_X_BPLKPAHEAD=1` (BLASTP `-task blastp-fast`, and exact blastp since 2026-10-20 (perf/bp-lkp-exact), speed; in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`; acts only in the block search of `LOSAT_X_BPQBLOCK`, with `-subject`
   or `-db`, with more than one thread: for blastp-fast where `LOSAT_X_BPLKPFLAT` acts on the pool's flat table
-  of `LOSAT_X_BPCLUT`; for exact blastp where its table is built in place
+  of `LOSAT_X_BPCLUT` and `LOSAT_X_BPFFILL` is on (its record fill closes the blocks in their build; with
+  `LOSAT_X_BPFFILL=0` nothing is built ahead and each block builds its own table); for exact blastp where its table is built in place
   (not with `LOSAT_DIAGNOSTICS`, whose reference
   builder prints its phases)) builds the next query block's query frames, lookup
   table and contexts during the block before it, as one task on the search's pool, instead of at the start
   of the next block's own search (`blastp/blast_engine/x_lookup_ahead.rs`, exactness argument in its
-  header): the block loop runs each block's search in a `rayon::in_place_scope`, and when the block's table
-  is ready (at once when it was itself built ahead; for blastp-fast where a batch of the block is split, the
-  block's last table: that of the batch's last query chunk, built after the block's scan and the other
-  chunks', the call's own table freed before the chunks) the next block's build is spawned there; the next
-  block's search then takes the values instead of computing them. They are the values of the same calls
+  header): the block loop runs each block's search in a `rayon::in_place_scope`, and the next block's build is
+  spawned there, for exact blastp when the block's table is ready (at once when it was itself built ahead); the
+  next block's search then takes the values instead of computing them. They are the values of the same calls
   (`blastp_query_frames`, `blastp_compressed_lookup`; exact blastp: `blastp_aa_lookup`, a leaf task without
-  rayon) on the same records, batches and pool, so the reports do not change. A build ahead that fails, refuses, would need the reference builder (`TooLarge`) or lacks
-  the room in its vectors gives nothing, and the block builds inline, so an error is raised where it is
-  without the switch; a panic of the build is kept and resumed where the block's search would start (with
-  `panic = "abort"`, the release profile, it ends the process when it happens). Memory: one more table
-  (`starts`, `hits`, PV array) and one block's frames and contexts are alive while the next block's table
-  is built; every vector of that table is allocated by the block search's thread, never by a pool task:
-  that thread keeps a second spare (`x_query_blocks.rs` `XBlockSubjects`) with the room for the next block's
-  table: the most hits its words can add (`x_block_appends`, counted by the block plan), and at least the
-  largest table so far plus a half (new vectors of twice its hits where they are short; untouched capacity is
-  not resident), which the build ahead takes whole (`XFlatArgs::x_ahead`). Exact blastp: one more table
+  rayon) on the same records, batches and pool, so the reports do not change. A build ahead that fails, refuses, would
+  need the reference builder (`TooLarge`) or (exact blastp) lacks the room in its vectors gives nothing, and the block builds inline, so an error is raised
+  where it is without the switch; a panic of the build is kept and resumed where the block's search would start
+  (with `panic = "abort"`, the release profile, it ends the process when it happens). blastp-fast: the build ahead
+  is in two phases (`x_run_with_two_phase_ahead`, `x_bp_compressed_block_pass1` and
+  `x_bp_compressed_block_finish`). Phase 1 starts when the block's table is ready (at once when the block was
+  itself built ahead; where a batch of the block is split, the table of the batch's last query chunk) and runs
+  beside the block's preliminary stage: the next block's query frames and Karlin blocks, and the record fill,
+  4 bytes per entry, which in the block search (`LOSAT_X_BPQBLOCK`, with the defaults) also closes the block at a
+  query batch boundary, so no counting pass runs before it. It writes to no vector of the table that the
+  block's search reads. After the block's preliminary stage nothing reads that table, so the block's thread
+  gives its vectors (`starts`, `hits`, PV array) to the block search's one spare (`x_bp_lookup_spare`,
+  `XFlatSpare::give`; `x_release_hits` returns the pages of `hits` while the records are still being made), and
+  Phase 2 (layout and fill of the table from the records) runs on those vectors. Where Phase 1 has ended when
+  the table is given, the block's thread first sizes `hits` for the next block's entries
+  (`x_ensure_hits_room`), and Phase 2 runs as a task of its own beside the block's redo, traceback and output.
+  Where Phase 1 is still running (or has not started) when the table is given, Phase 2 runs in Phase 1's task
+  when Phase 1 ends, beside the rest of the block's search (or, if that has returned, before the scope ends),
+  unless the next block's entries need more room than the given `hits` and that room (1.25 times the entries,
+  4 bytes each) is below `X_MAPPED_BYTES` (`needs_main_hits_grow`): then Phase 2 runs only after the block's
+  whole search, on the block's thread at the end of the scope, which sizes `hits` there, so it does not overlap
+  the block's redo, traceback and output. Where that room is `X_MAPPED_BYTES` or more, Phase 2's pool task
+  sizes `hits` in mapped pages. A block whose search never gives its table runs Phase 2 at the end of the
+  scope, on its thread. Memory: one flat table is alive at a time beside the next block's records (4 bytes
+  per entry, in `XSegmentPool` buffers kept off transparent huge pages on Linux), the vectors of one table are
+  recycled for the next, and the block's frames and contexts are alive while the next block's table is built
+  (where `hits` are sized: above). If Phase 1 or Phase 2 gives nothing, the next block builds inline. Exact
+  blastp: one more table
   (backbone 0.44 MiB, overflow 6-8.5 MiB at 50,000-letter blocks, PV 3.5 KiB), on vectors the block search's
   thread allocates and recycles (`lookup/x_lut_direct.rs` `XAaSpares`: the same room rule for the overflow,
   with the block's words of the standard table and the 24 zero hits a table of 16-bit hits keeps after its
@@ -3203,9 +3249,8 @@ Rebuilding less:
   16, or a `run_local` call with several outputs, hit records or an observer (no `-db`; no outfmt 11 or 13 to 16 in
   such a call), no `-query_loc`, every batch read, more than one block, no subject whose tabular ID the reference path rejects, and none of the
   reference path's other refusals that come before its rows (a `-window_size` whose diagonal table with all
-  queries passes 2^30, a query split that LOSAT rejects, or with the compressed table a query batch whose
-  offsets add more than four times NCBI's overflow cells, about 859 million words, counted before the search);
-  otherwise the search of all queries. With `-db` the same, and the blocks run only when every definition line
+  queries passes 2^30, or a query split that LOSAT rejects); otherwise the search of all queries.
+  With `-db` the same, and the blocks run only when every definition line
   of the database reads and none of LOSAT's refusals of a reported title applies (`x_titles_allow_blocks`, one
   pass over the header files in the search pool before the first block); a query whose effective search space
   could pass NCBI's `Int8` (with `-db` or `-dbsize`) or an empty database also takes the search of all queries.
@@ -3249,10 +3294,11 @@ Rebuilding less:
   The output file is created when the first block's rows are written; a run that fails in a later block leaves
   the rows of the blocks before.
   With `LOSAT_TIMING=1` each block prints its own `[TIMING]` lines.
-  The block search's set-up uses its thread pool (no value changes): the count of the query batches' words
-  that closes the blocks of the compressed table runs on the pool before the first block (groups of
-  consecutive batches, one counter per group; when it fails nothing has been written and the search of all
-  queries runs); the subjects are
+  The block search's set-up uses its thread pool (no value changes): with `LOSAT_X_BPCLUT=0` or
+  `LOSAT_X_BPFFILL=0`, the count of the query batches' words that closes the blocks of the compressed table
+  runs on the pool before the first block (groups of consecutive batches, one counter per group; when it fails
+  nothing has been written and the search of all queries runs; with `LOSAT_X_BPCLUT` and `LOSAT_X_BPFFILL` on,
+  each block's build closes it, so no count runs before); the subjects are
   encoded once for all blocks (attached to the pool, `x_query_blocks::XBlockSubjects`); and with the
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's
@@ -3376,6 +3422,67 @@ Rebuilding less:
   instructions within the spread between runs of one binary. Measured again against the dev merged into the branch
   (ws, dev 9db9c19a3e vs eb6a835a21, 8 of these cases, medians of 11 runs): instructions x0.528-1.000, wall time
   x0.47-1.002, the archive and strategy file bytes the same.
+- `LOSAT_X_PSIARCH=1` (psiblast's BLAST archive, outfmt 11, beside its other formats in one call of the library's
+  `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
+  request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call
+  runs two psiblast searches with all their rounds; conditional: it acts where a format that cuts after the PSSM comes
+  before the archive and outfmt 18 is not asked, in a search of one round (`-num_iterations 1`) that writes no PSSM
+  file (`-out_pssm` and `-out_ascii_pssm` write one at one round only with `-save_pssm_after_last_round`, `-in_pssm`
+  or `-in_msa`) and has no `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and, where that format is
+  0 to 4, without `-num_descriptions`, `-line_length`, `-sorthits` and `-sorthsps`; `algorithm/blastp/args.rs`
+  `BlastpArgs::archive_joins` (the rule and its `x_reach!` mark, asked once per call where the archive follows such a
+  format) and `BlastpApp::search_cuts`, `blast_engine/report_prep.rs` `UncutLists`): psiblast's formats other than
+  XML and JSON cut a copy of each round's hit lists to the shown number of subjects after the round's PSSM is made,
+  while the archive writes the lists before that cut, so the library searched the archive apart: a second psiblast
+  search with all its rounds, about twice the instructions and the wall time of the run (+95.6 % to +99.6 %
+  instructions, wall x1.9-2.0, measured for the Web's archive in WUX-3). Now the archive joins the search of a format
+  before it that cuts after the PSSM: that search keeps a copy of the round's lists taken just before the cut,
+  recounts and shifts it as it does the cut lists, and the archive writes the copy; the copy is dropped when the
+  round's reports are written. The search's first format decides its reads of the subjects (the prefetch, the reads
+  of the PSSM) and the formatting handler's warnings, so the archive keeps a search of its own where they can change
+  what it writes: where it is the call's first format; at rounds after the first and with a PSSM file (the PSSM is
+  made of the subjects' reads that the first format's prefetch and reports leave, as NCBI's own run of each format
+  makes it, so the next round's lists can differ); with `-phi_pattern` (the PHI-BLAST round is written of the lists
+  that the first format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the
+  joined search would stop the other formats); after formats 0 to 4 with `-num_descriptions`, `-line_length`,
+  `-sorthits` or `-sorthsps` (the handler's warnings of those options differ by format); and where the organism
+  report (outfmt 18) is asked (that search keeps the lists whole already). XML and JSON (outfmt 5, 13 to 16), which
+  cut before the PSSM and so change the next round, stay apart as before. The Web adapter groups its formats by the
+  same rule (`web_adapter::psiblast_search_cuts`), but it writes the archive only as the format that the argv asks,
+  which comes first in its search, so no Web run joins until the Web writes the archive beside every search (wux3
+  DESIGN 5.1, STREAM_ARCHIVE). The holders' recount of the walk is not run again on the copy: the archive reads only
+  the identities and positives of the first recount, which a second one never overwrites. The same bytes in every
+  report: `tests/psiblast_archive_join.rs` (a member of the blastp suite) runs `run_collect` with the formats [6, 11],
+  [0, 6, 7, 11] and [7, 11, 0], and with `-line_length 80` [0, 11] and [6, 11], at `-num_iterations` 1 and 3,
+  `-max_target_seqs 2` (the cut drops subjects: the joined archive holds more alignments than the table's rows), with
+  a query whose reader posts the first format writes, by default and with `=0` (each in a child process), and
+  compares every report, the diagnostics, the hit records, the rounds and the statistics; it also shows the grouping
+  on each side of the rule and the sides that `LOSAT_X_REACH` records (a joined call, a call of three rounds). The
+  library's unit tests (`api/run_tests.rs`) compare each report of such calls with its format's alone with
+  `-line_length` and `-sorthits` after formats 0 and 6, at two rounds, with `-subject` at three rounds where the
+  archive fails (outfmt 6 is written whole), with `-in_pssm` and `-in_msa` against `-subject` at one round (the
+  archive fails apart), with `-query_loc` against a database and with `-query_loc` and `-subject_loc` against
+  `-subject` (joined: the copy is shifted), with several queries on two threads, and with `-phi_pattern`. A call
+  of `run` that fails keeps in its writers what was written before the error: where the joined search fails at a
+  later query batch on a refusal that only the first format's reads make, the archive's writer holds the archives
+  of the batches before it, where `=0` leaves it empty (its search never starts); the error is the same, and
+  `run_collect` returns no report on either side. With a PSSM file the archive joins no search, so a call of two
+  searches that writes one is refused, as before (`api::run`, `pssm_file_option`).
+  Gain: a call at one round that asks the archive after format 0, 6 or 7 runs one search instead of two: about half
+  the instructions and wall time; the calls that do not join (more rounds, no archive) take dev's instructions:u (within
+  0.005 %) and wall time (within 1 %). Memory: the copy of one round's lists, from its cut to the end of its reports;
+  max RSS 100 % (1/1.0) of dev in every case measured (medians of 21 runs), the joined ones included, up to 995
+  subjects (pdbaa with `-evalue 1000 -max_target_seqs 20000`): the copy does not raise the peak there; larger lists
+  were not measured. Evidence: line WUX-3a M2, release builds of the native Web adapter harness (formats from
+  `WUX3_FORMATS`, the emit counts bytes) at dev 86f19d2f3a and at the change merged with it (f85c3b2103), made on ws
+  in one tree path; psiblast with the formats 0, 6, 7 and 11, 1 thread; arms dev / head / head with `=0`. Every
+  stream, stderr, exit code and written file equal in 39 cases of the serial build and 13 of the parallel build at 4
+  threads. Callgrind Ir at one round: `prot_q.fa -db protdb` 1,626.9 M -> 864.5 M (x0.531), pdbaa 4,533.2 M ->
+  2,288.6 M (x0.505); at three rounds (no join) 15,103.9 / 15,104.0 M and 17,658.1 / 17,657.8 M (x1.000); `=0` within 0.04 % of dev.
+  Wall time on ws (one pinned core of node 0, median of 5 interleaved runs): 0.220 / 0.110 / 0.220 s and 0.450 / 0.230
+  / 0.450 s; three rounds 1.680 / 1.670 / 1.680 s and 1.690 / 1.690 / 1.690 s. Max RSS: 19,456 / 19,456 / 19,456 KiB
+  and 17,408 / 17,408 / 17,408 KiB; the 995 subjects 21,504 / 21,504 / 22,528 KiB at 1.460 / 0.740 / 1.450 s (one
+  pinned CPU, median of 21).
 - `LOSAT_X_PAIRWISEPAR=1` (BLASTN, TBLASTX, BLASTP, speed; in the strict set from the pull request that added it,
   2026-10-19, on by default; acts only with two or more threads on a pool (native, or Wasm with threads)) the pairwise
   report (outfmt 0) of BLASTN (every task, `-subject` and `-db`), TBLASTX and BLASTP is formatted on the search's pool

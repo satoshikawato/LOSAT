@@ -196,6 +196,21 @@ pub fn acc_case_variant_oids<R: ReadAt + ?Sized>(
     Ok(oids)
 }
 
+/// Whether a key of the `acc2oid` database `db` of `ndb` starts with `prefix` in any case of its
+/// ASCII letters: `MDB_SET_RANGE` at `prefix` (`Env::has_key_starting_with`), then at the prefixes
+/// of its case variants that `case_variant_keys` follows only where one is found (every prefix of
+/// a key is found), so a file without such a key is asked once for `prefix` and once for each of
+/// its letters.
+pub fn acc_key_starts_in_any_case<R: ReadAt + ?Sized>(
+    ndb: &Env<R>,
+    db: &crate::seqdb::lmdb_read::Db,
+    prefix: &[u8],
+) -> Result<bool, ReadError> {
+    Ok(ndb.has_key_starting_with(db, prefix)?
+        || !case_variant_keys(prefix, 0, |variant| ndb.has_key_starting_with(db, variant))?
+            .is_empty())
+}
+
 /// The strings other than `acc` that differ from it only in the case of ASCII letters at or after
 /// byte `from` and whose every prefix that leaves `acc`'s letters `has_prefix` finds (a key
 /// starts with it), in byte order: the candidates for keys of a case variant of `acc`. Along

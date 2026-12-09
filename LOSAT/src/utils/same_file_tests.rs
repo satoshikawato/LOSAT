@@ -181,3 +181,296 @@ fn a_path_resolved_by_its_names_is_canonicalize_s() {
         Some(root.join("a/b/c"))
     );
 }
+
+/// `same_file_target` as it was before [`LogTarget`] (line WQA D41, P4 recovery F1), kept as the
+/// tests' oracle: both paths read for each pair, and two missing paths each resolved in full
+/// (their chain of links, then their folder) before they are compared.
+fn old_same_file_target(log_path: &Path, input_path: &Path) -> bool {
+    match (std::fs::metadata(log_path), std::fs::metadata(input_path)) {
+        (Ok(log_meta), Ok(input_meta)) => {
+            if log_meta.is_dir() || input_meta.is_dir() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{FileTypeExt, MetadataExt};
+                if log_meta.file_type().is_char_device() {
+                    return false;
+                }
+                (log_meta.dev(), log_meta.ino()) == (input_meta.dev(), input_meta.ino())
+            }
+            #[cfg(windows)]
+            {
+                if let (Some(a), Some(b)) = (windows_file_id(log_path), windows_file_id(input_path))
+                {
+                    return a == b;
+                }
+                path_identity(log_path)
+                    .zip(path_identity(input_path))
+                    .is_some_and(|(a, b)| a == b)
+            }
+            #[cfg(not(any(unix, windows)))]
+            {
+                path_identity(log_path)
+                    .zip(path_identity(input_path))
+                    .is_some_and(|(a, b)| a == b)
+            }
+        }
+        (Err(_), Err(_)) => {
+            let (Some(a), Some(b)) = (
+                old_resolve_missing_target(log_path),
+                old_resolve_missing_target(input_path),
+            ) else {
+                return false;
+            };
+            old_paths_equal(&a, &b, cfg!(windows))
+        }
+        _ => false,
+    }
+}
+
+/// `resolve_missing_target` as it was before line WQA D41's F1 (the oracle's).
+fn old_resolve_missing_target(path: &Path) -> Option<PathBuf> {
+    const MAX_HOPS: usize = 40;
+    let mut current = path.to_path_buf();
+    for _ in 0..MAX_HOPS {
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let target = std::fs::read_link(&current).ok()?;
+                current = if target.is_absolute() {
+                    target
+                } else {
+                    match current.parent() {
+                        Some(parent) if !parent.as_os_str().is_empty() => parent.join(target),
+                        _ => target,
+                    }
+                };
+            }
+            _ => break,
+        }
+    }
+    if std::fs::symlink_metadata(&current)
+        .is_ok_and(|meta| meta.file_type().is_symlink() || meta.is_dir())
+    {
+        return None;
+    }
+    let file_name = current.file_name()?;
+    let parent = match current.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let resolved_parent = match canonical_path(parent) {
+        Some(canonical) => canonical,
+        None => lexical_absolute(parent)?,
+    };
+    Some(resolved_parent.join(file_name))
+}
+
+/// `paths_equal` as it was before line WQA D41's F1 (the oracle's), the Windows body where
+/// `windows` (on every platform, so that the tests check the Windows rule everywhere).
+fn old_paths_equal(a: &Path, b: &Path, windows: bool) -> bool {
+    if windows {
+        let (Some(a_parent), Some(b_parent)) = (a.parent(), b.parent()) else {
+            return a == b;
+        };
+        let (Some(a_name), Some(b_name)) = (a.file_name(), b.file_name()) else {
+            return a == b;
+        };
+        a_parent == b_parent
+            && a_name
+                .as_encoded_bytes()
+                .eq_ignore_ascii_case(b_name.as_encoded_bytes())
+    } else {
+        a == b
+    }
+}
+
+/// Line WQA D41, P4 recovery F1: a [`LogTarget`], read once and compared with every input in
+/// turn, answers each pair as the old `same_file_target` did ([`old_same_file_target`]), for
+/// paths where comparing last names first could go wrong: a missing name in another folder with
+/// the same last name, `.` and `..` (also after a missing folder, resolved by name), a missing
+/// folder, a final `/`, case variants, a relative name; on Unix also dangling links whose target's
+/// last name equals or differs from the link's or the other path's name, a chain of links (40
+/// hops resolve, 41 do not), an absolute link, a link to a folder, a loop, existing files and
+/// links to them, folders and `/dev/null`. Each path is a `-logfile` candidate and an input.
+#[test]
+fn a_log_target_answers_every_pair_as_the_old_formula() {
+    let out = crate::utils::test_dir::TempDir::unique("same-file-pairs");
+    let root: &Path = &out;
+    std::fs::create_dir_all(root.join("a/sub")).unwrap();
+    std::fs::create_dir_all(root.join("b")).unwrap();
+    std::fs::write(root.join("a/e.fa"), b">e\nACGT\n").unwrap();
+    let mut paths: Vec<PathBuf> = [
+        "a/t.fa",
+        "b/t.fa",
+        "b/T.fa",
+        "a/u.fa",
+        "a/./t.fa",
+        "a/sub/../t.fa",
+        "a/sub/../../b/t.fa",
+        "nodir/t.fa",
+        "nodir/./t.fa",
+        "nodir/../a/t.fa",
+        "nodir/sub/../t.fa",
+        "b/t.fa/",
+        "a/e.fa",
+        "a/sub/../e.fa",
+        "a/sub",
+        "a/.",
+        "a/..",
+        "nodir/..",
+    ]
+    .iter()
+    .map(|name| root.join(name))
+    .collect();
+    let relative = format!(
+        "losat-same-file-missing-{}.fa",
+        crate::utils::test_dir::process_id()
+    );
+    paths.push(PathBuf::from(&relative));
+    paths.push(std::env::current_dir().unwrap().join(&relative));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        // Dangling links: the target's last name (t.fa) is not the link's.
+        symlink("../b/t.fa", root.join("a/l_t")).unwrap();
+        symlink("t.fa", root.join("b/u.fa")).unwrap();
+        symlink("c2", root.join("a/c1")).unwrap();
+        symlink("../b/t.fa", root.join("a/c2")).unwrap();
+        symlink(root.join("a/t.fa"), root.join("b/abs_t")).unwrap();
+        symlink("../b/T.fa", root.join("a/l_case")).unwrap();
+        // Links to a folder, to a file, and a loop.
+        symlink("a", root.join("dirlink")).unwrap();
+        symlink("sub", root.join("a/l_sub")).unwrap();
+        symlink("e.fa", root.join("a/l_e")).unwrap();
+        symlink("loop2", root.join("a/loop1")).unwrap();
+        symlink("loop1", root.join("a/loop2")).unwrap();
+        // k0 -> k1 -> ... -> k40 -> k41 (missing): 40 links from k1, 41 from k0.
+        for hop in 0..=40 {
+            symlink(format!("k{}", hop + 1), root.join(format!("a/k{hop}"))).unwrap();
+        }
+        paths.extend(
+            [
+                "a/l_t",
+                "b/u.fa",
+                "a/c1",
+                "a/c2",
+                "b/abs_t",
+                "a/l_case",
+                "dirlink/t.fa",
+                "dirlink/../b/t.fa",
+                "dirlink",
+                "a/l_sub",
+                "a/l_sub/../t.fa",
+                "a/l_e",
+                "a/loop1",
+                "a/k0",
+                "a/k1",
+                "a/k41",
+            ]
+            .iter()
+            .map(|name| root.join(name)),
+        );
+        paths.push(PathBuf::from("/dev/null"));
+    }
+    // One target per candidate, reused for every input, as the -logfile check reads them.
+    let targets: Vec<LogTarget> = paths.iter().cloned().map(LogTarget::new).collect();
+    for input in &paths {
+        for target in &targets {
+            let log = target.path();
+            let old = old_same_file_target(log, input);
+            assert_eq!(
+                target.same_file(input),
+                old,
+                "{} vs {}",
+                log.display(),
+                input.display()
+            );
+            assert_eq!(
+                same_file_target(log, input),
+                old,
+                "{} vs {}",
+                log.display(),
+                input.display()
+            );
+        }
+    }
+    // What the old formula says on a few of them (so that the oracle is the rule it stands for).
+    let same = |log: &str, input: &str| same_file_target(&root.join(log), &root.join(input));
+    assert!(!same("a/t.fa", "b/t.fa"));
+    assert!(same("a/t.fa", "a/sub/../t.fa"));
+    assert!(same("nodir/t.fa", "nodir/./t.fa"));
+    assert!(!same("nodir/t.fa", "a/t.fa"));
+    assert_eq!(same("b/T.fa", "b/t.fa"), cfg!(windows));
+    #[cfg(unix)]
+    {
+        assert!(same("a/l_t", "b/t.fa"));
+        assert!(same("b/t.fa", "a/l_t"));
+        assert!(same("b/u.fa", "b/t.fa"));
+        assert!(!same("b/u.fa", "a/u.fa"));
+        assert!(same("a/c1", "b/t.fa"));
+        assert!(same("a/c1", "a/l_t"));
+        assert!(same("b/abs_t", "a/t.fa"));
+        assert!(same("dirlink/t.fa", "a/t.fa"));
+        assert!(!same("a/l_case", "b/t.fa"));
+        assert!(same("a/k1", "a/k41"));
+        assert!(!same("a/k0", "a/k41"));
+        assert!(!same("a/loop1", "a/loop1"));
+    }
+}
+
+/// Line WQA D41, P4 recovery F1: the last names that `LogTarget::same_file` compares first
+/// differ (`last_names_differ_by`) only where the resolved paths differ as `paths_equal` compares
+/// them, with each platform's rule (`fold_case`: Windows folds ASCII case), and they differ
+/// wherever the paths in one folder do: the old `paths_equal` ([`old_paths_equal`]) is the
+/// oracle, and `paths_equal_by` is it.
+#[test]
+fn the_last_names_differ_only_where_the_resolved_paths_do() {
+    let names = [
+        "t.fa",
+        "T.fa",
+        "t.FA",
+        "u.fa",
+        "t.fa.",
+        "t",
+        "\u{e4}.fa",
+        "\u{c4}.fa",
+    ];
+    let folders = [Path::new("/x/a"), Path::new("/x/b"), Path::new("/x/a/")];
+    for fold_case in [false, true] {
+        for a_name in names {
+            for b_name in names {
+                // The names as the chains end in them (any folder), and as resolved.
+                let differ = last_names_differ_by(
+                    &Path::new("c").join(a_name),
+                    &Path::new("d/e").join(b_name),
+                    fold_case,
+                );
+                for a_folder in folders {
+                    for b_folder in folders {
+                        let (a, b) = (a_folder.join(a_name), b_folder.join(b_name));
+                        let old = old_paths_equal(&a, &b, fold_case);
+                        assert_eq!(paths_equal_by(&a, &b, fold_case), old, "{a:?} {b:?}");
+                        if differ {
+                            assert!(!old, "{a:?} {b:?} fold {fold_case}");
+                        }
+                        if a_folder == b_folder {
+                            assert_eq!(differ, !old, "{a:?} {b:?} fold {fold_case}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(!last_names_differ_by(
+        Path::new("/x/a/t.fa"),
+        Path::new("/y/T.fa"),
+        true
+    ));
+    assert!(last_names_differ_by(
+        Path::new("/x/a/t.fa"),
+        Path::new("/y/T.fa"),
+        false
+    ));
+    assert_eq!(FOLD_NAME_CASE, cfg!(windows));
+}

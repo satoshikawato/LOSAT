@@ -34,7 +34,7 @@ const tabularError = computed(() => {
   const loaded = props.state.loaded;
   return loaded?.tabularError === undefined ? undefined : placeParts(loaded.tabularError, loaded.run);
 });
-/** Why the selected query shows no HSP (the Dot Plot tab says the same in place of its plot). */
+/** Why the selected query shows no HSP. */
 const reason = computed(() => noHspReason(props.state));
 /** What the engine wrote to the warnings (BLAST+'s "Query is Empty!"), as it wrote it. */
 const engineWarnings = computed(() => props.state.loaded?.diagnostics.trim() ?? '');

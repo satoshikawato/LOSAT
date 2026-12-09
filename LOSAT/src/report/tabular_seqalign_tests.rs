@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::blastinput::app::FormatChoice;
+use crate::report::archive::read::ArchiveReader;
 use crate::report::serial::asn_input::Names;
+use crate::report::serial::asn_types::stream::guess_encoding;
 use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::{read_document, Value};
@@ -130,6 +132,62 @@ fn qcovs_is_set_on_the_first_row_of_each_subject() {
     // The union of the query's ranges, 0..=11 of 20 letters: 60 %.
     assert_eq!(scores[0].0, 60);
     assert_eq!(scores[1].0, 60);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4838-4896
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1155
+// `GetUniqSeqCoverage` reads the first Seq-align's ranges in every form; a later one whose
+// subject range overlaps in part maps through `GetDenseg()` (NCBI's `CInvalidChoiceSelection` on
+// another form), or where the first is of Dense-diags through `CreateDensegFromDendiag` (whose
+// exception on another form is refused).
+#[test]
+fn qcovus_maps_a_later_seq_align_by_the_first_seq_align_s_form() {
+    let dense = |q: u32, s: u32| {
+        format!(
+            "{{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ local str \"q1\", \
+             local str \"s1\" }}, starts {{ {q}, {s} }}, lens {{ 10 }} }} }}"
+        )
+    };
+    let diag = |q: u32, s: u32| {
+        format!(
+            "{{ type diags, dim 2, segs dendiag {{ {{ dim 2, ids {{ local str \"q1\", local \
+             str \"s1\" }}, starts {{ {q}, {s} }}, len 10 }} }} }}"
+        )
+    };
+    let disc = |inner: String| format!("{{ type partial, dim 2, segs disc {{ {inner} }} }}");
+    let coverage = |first: String, later: String| {
+        let first = value(&format!("Seq-align ::= {first}"));
+        let later = value(&format!("Seq-align ::= {later}"));
+        let set = [
+            V::new(named::SEQ_ALIGN, &first),
+            V::new(named::SEQ_ALIGN, &later),
+        ];
+        uniq_seq_coverage(&read_set(&set, false))
+    };
+    // Query 0-9 over subject 10-19, then query 20-29 over subject 15-24: subject 20-24 is new,
+    // query 25-29: 15 letters.
+    assert_eq!(coverage(dense(0, 10), dense(20, 15)).unwrap(), 15);
+    assert_eq!(coverage(disc(dense(0, 10)), dense(20, 15)).unwrap(), 15);
+    assert_eq!(coverage(diag(0, 10), diag(20, 15)).unwrap(), 15);
+    let thrown = |first: String, later: String| match coverage(first, later) {
+        Err(ReadStop::Stop(Stop::InvalidSelection {
+            type_name: "Seq-align.segs",
+            required: "denseg",
+            current,
+            ..
+        })) => current,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(thrown(dense(0, 10), disc(dense(20, 15))), "disc");
+    assert_eq!(thrown(disc(dense(0, 10)), disc(dense(20, 15))), "disc");
+    assert_eq!(thrown(dense(0, 10), diag(20, 15)), "dendiag");
+    assert!(matches!(
+        coverage(diag(0, 10), dense(20, 15)),
+        Err(ReadStop::Unsupported(_))
+    ));
+    // A later Seq-align of a form NCBI does not map, whose subject letters are all new, adds its
+    // query range as it is.
+    assert_eq!(coverage(dense(0, 10), disc(dense(20, 30))).unwrap(), 20);
 }
 
 /// A Std-seg Seq-align of one segment whose query row is `query` and subject row `subject`.
@@ -264,7 +322,7 @@ fn a_tblastx_std_seg_is_a_dense_seg_of_codons_on_both_rows() {
     );
     let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
     let ds = read[0].dense_seg(true).unwrap();
-    assert_eq!((ds.lens.clone(), ds.widths), (vec![3], [3, 3]));
+    assert_eq!((ds.lens(), ds.widths), (&[3][..], [3, 3]));
     assert_eq!(ds.strands, [Strand::Plus, Strand::Minus]);
     // A segment of letters that are no whole codons.
     let uneven = std_seg(
@@ -350,7 +408,7 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
         let letters = RowLetters {
             query: RowSequence {
                 letters: RowSource::Held(&b"ATGGCCTTT"[..query_len as usize], 0),
-                size: query_len as u32,
+                size: query_len as u64,
                 protein: false,
             },
             subject: RowSequence {
@@ -378,4 +436,295 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
     let scores = row_scores(&read[0], &spec).unwrap();
     let plan = row_plan(&read[0], scores, &ctx).unwrap();
     assert!(plan.translation_stop(&ctx, 1).unwrap().is_none());
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313 (quoted at
+// `seq_string_range`): a database subject of 2^31 letters or more (line RG-D2 item ls, Owner
+// Q-LS-OUT=A, 2026-11-30) has its row's range (`row_extent`), its vector's range and the letters
+// held from a position past 2^32 at their values, as below 2^31.
+#[test]
+fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
+    use crate::report::row_letters::seq_string_range;
+    for base in [
+        (1u64 << 31) - 1,
+        1 << 31,
+        (1 << 32) - 1,
+        1 << 32,
+        (1 << 33) + 5,
+    ] {
+        let size = base + 20;
+        assert_eq!(
+            seq_string_range(size, false, base + 2, base + 5),
+            Some((base + 2, base + 6))
+        );
+        assert_eq!(
+            seq_string_range(size, false, base + 15, base + 40),
+            Some((base + 15, size))
+        );
+        assert_eq!(seq_string_range(size, true, base + 2, size), None);
+        // A row of 4 letters from `base + 12` and a gap, its subject's letters held from
+        // `base + 10`.
+        let start = crate::core::subject_pos::SubjectPos::try_from(base).unwrap();
+        let ds = PairDenseg::new(
+            &[0, start + 12, 4, -1],
+            [4, 2],
+            [Strand::Plus, Strand::Plus],
+            [1, 1],
+        );
+        assert_eq!(row_extent(&ds, 1), Some((base + 12, base + 15)));
+        let letters = RowLetters {
+            query: RowSequence::NONE,
+            subject: RowSequence {
+                letters: RowSource::Held(b"ACGTACGTAC", base + 10),
+                size,
+                protein: false,
+            },
+            codes: [None; 2],
+        };
+        let mut out = Vec::new();
+        letters.letters(SeqKey::Subject(0), base + 12, base + 15, &mut out);
+        assert_eq!(out, b"GTAC");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
+// (quoted at `frame`): the query's length is NCBI's `int` of its `TSeqPos` (Owner Q-LS-OUT=A,
+// 2026-11-30: the query row keeps NCBI's values; `AlignRow`), a subject's its value, as the
+// searches' frames of a subject of 2^31 letters or more are (`seq_range::record_frame`).
+#[test]
+fn a_subjects_minus_frame_counts_from_its_true_length() {
+    // A row whose first nucleotide (the high end on the minus strand) is the last letter of a
+    // sequence of 2^31 + 15, 2^32 - 1 and 2^32 + 15 letters: frame -1 by the true length.
+    for length in [(1i64 << 31) + 15, (1i64 << 32) - 1, (1i64 << 32) + 15] {
+        let start = length - 1;
+        assert_eq!(
+            frame(start, Strand::Minus, length, AlignRow::Subject),
+            -1,
+            "{length}"
+        );
+        assert_eq!(
+            frame(start, Strand::Plus, length, AlignRow::Subject),
+            (start % 3 + 1) as i32
+        );
+        assert_eq!(frame(start, Strand::Unknown, length, AlignRow::Subject), 0);
+    }
+    // NCBI's `int` length for the query: 2^31 + 15 is -2^31 + 15, which gives frame 0 here.
+    let length = (1i64 << 31) + 15;
+    assert_eq!(frame(length - 1, Strand::Minus, length, AlignRow::Query), 0);
+    // Below 2^31 both rows give NCBI's frame: -((20 - 10 - 1) % 3 + 1).
+    for row in [AlignRow::Query, AlignRow::Subject] {
+        assert_eq!(frame(10, Strand::Minus, 20, row), -1);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062 (quoted at
+// `row_hsp`): the query row's first and last positions are NCBI's `int` of its `TSeqPos` plus 1,
+// wrapping where the row ends at 2^31 or past it (Owner Q-LS-OUT=A, 2026-11-30: the query row
+// keeps NCBI's values; `AlignRow`), a subject row's their values. NCBI 2.17.0's rows of the
+// probes N5 and N6 (ls/probe_rvD/out/ncbi.N5.f6.out, ncbi.N6.f6.out), their minus-strand variants
+// N5m and N6m (ls/probe_13f/out/ncbi.N5m.f6.out, ncbi.N6m.f6.out) and Q1
+// (ls/probe_fixC/Q1.ncbi.out): a Dense-seg of 600 letters from query `q` and subject 50.
+#[test]
+fn a_query_row_that_ends_past_int4_prints_ncbis_int() {
+    let spec = spec("qstart qend sstart send");
+    let ctx = blastn_context(&spec);
+    let empty = RowLetters {
+        query: RowSequence::NONE,
+        subject: RowSequence::NONE,
+        codes: [None; 2],
+    };
+    for (q, strands, expected) in [
+        (
+            2_147_483_600,
+            "plus, plus",
+            (2_147_483_601, -2_147_483_096, 51, 650),
+        ),
+        (
+            2_147_483_048,
+            "plus, plus",
+            (2_147_483_049, -2_147_483_648, 51, 650),
+        ),
+        (
+            2_147_483_640,
+            "plus, plus",
+            (2_147_483_641, -2_147_483_056, 51, 650),
+        ),
+        (
+            2_147_483_600,
+            "minus, plus",
+            (2_147_483_601, -2_147_483_096, 650, 51),
+        ),
+        (
+            2_147_483_048,
+            "minus, plus",
+            (2_147_483_049, -2_147_483_648, 650, 51),
+        ),
+    ] {
+        let align = value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 585 }}, \
+             {{ id str \"e_value\", value real {{ 0, 10, 0 }} }}, \
+             {{ id str \"bit_score\", value real {{ 1081, 10, 0 }} }} }}, segs denseg {{ dim 2, \
+             numseg 1, ids {{ local str \"q1\", local str \"s1\" }}, starts {{ {q}, 50 }}, \
+             lens {{ 600 }}, strands {{ {strands} }} }} }}"
+        ));
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        let mut buffers = RowBuffers::default();
+        let row = hsp(&read[0], &ctx, &empty, &mut buffers).unwrap();
+        assert_eq!(
+            (row.q_start, row.q_end, row.s_start, row.s_end),
+            expected,
+            "query start {q} ({strands})"
+        );
+    }
+}
+
+/// The text of the archive fixture `rpstblastn_mixnh.asn`, which the tests edit in memory: its
+/// first Seq-align is a Std-seg of `Query_1` 79..=126 on the minus strand and CDD 101 135..=150.
+fn rpstblastn_archive() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archive_read/rpstblastn_mixnh.asn"
+    ))
+    .expect("the fixture")
+}
+
+/// `row` of the first Seq-align of the archive `text`, as the archive reader reads it (a subject
+/// row's Std-seg interval may hold a position past 2^32 - 1 only there).
+fn first_archive_align<R>(text: &str, row: impl FnOnce(&ReadAlign<'_>) -> R) -> R {
+    let guessed = guess_encoding(text.as_bytes());
+    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
+    let (archive, posts) = reader.next_archive().expect("an archive");
+    assert!(posts.is_empty(), "{posts:?}");
+    let archive = archive.expect("archive read");
+    let aligns = archive
+        .search
+        .as_ref()
+        .expect("search")
+        .as_ref()
+        .expect("some search")
+        .results
+        .alignments();
+    let read = read_set(&aligns[..1], false);
+    row(&read[0])
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:780-790
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
+// A Std-seg row with an interval whose `to` is below `from` (`TXw`, ls/probe_fixC/TXw.ncbi.out:
+// `101 99 101 99`): its length wraps in `TSeqPos`, so its stop ends at NCBI's wrapped 32-bit
+// position (`PairDenseg::wrapped` and `AlignRow::seq_stop`). The wrap is per row: when only the
+// query row runs backwards, a non-reversed subject row past 2^32 keeps its true positions.
+#[test]
+fn a_std_seg_interval_that_runs_backwards_ends_where_ncbis_does() {
+    const P32: i64 = 1 << 32;
+    let spec = spec("qstart qend sstart send");
+    let ctx = blastn_context(&spec);
+    let empty = RowLetters {
+        query: RowSequence::NONE,
+        subject: RowSequence::NONE,
+        codes: [None; 2],
+    };
+    let align = value(
+        "Seq-align ::= { type diags, segs std { { dim 2, ids { local str \"q1\", \
+         local str \"s1\" }, loc { int { from 100, to 98, strand plus, id local str \
+         \"q1\" }, int { from 100, to 98, strand plus, id local str \"s1\" } }, \
+         scores { { id str \"score\", value int 1060 }, { id str \"e_value\", value real \
+         { 0, 10, 0 } }, { id str \"bit_score\", value real { 488, 10, 0 } } } } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let mut buffers = RowBuffers::default();
+    let mut coords = |item: &crate::report::serial::seqalign_read::ReadAlign<'_>| {
+        let row = hsp(item, &ctx, &empty, &mut buffers).unwrap();
+        (row.q_start, row.q_end, row.s_start, row.s_end)
+    };
+    assert_eq!(coords(&read[0]), (101, 99, 101, 99));
+
+    // Per-row wrap in an archive: segment 1 aligns 15 bases at subject `P32 + 100..=P32 + 114`;
+    // segment 2 runs backwards on the query (`100..98`) opposite a subject gap, so only row 0
+    // wraps (`1..99`) while the non-reversed subject row keeps its true positions past 2^32.
+    let first_seg = rpstblastn_archive()
+        .replacen(
+            "from 79,\n                to 126,\n                strand minus",
+            "from 0,\n                to 14,\n                strand plus",
+            1,
+        )
+        .replacen(
+            "from 135,\n                to 150,\n                strand unknown",
+            &format!(
+                "from {},\n                to {},\n                strand plus",
+                P32 + 100,
+                P32 + 114
+            ),
+            1,
+        );
+    let marker = "\n          }\n        }\n      },";
+    let at = first_seg
+        .find(&format!("from {},", P32 + 100))
+        .expect("edited subject");
+    let end = at + first_seg[at..].find(marker).expect("Std-seg end") + "\n          }".len();
+    let archive_text = format!(
+        "{},\n          {{ dim 2, loc {{ int {{ from 100, to 98, strand plus, id local str \
+         \"Query_1\" }}, empty general {{ db \"CDD\", tag id 101 }} }} }}{}",
+        &first_seg[..end],
+        &first_seg[end..]
+    );
+    assert_eq!(
+        first_archive_align(&archive_text, coords),
+        (1, 99, P32 + 101, P32 + 115)
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1070-1093
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
+// (quoted at `row_hsp` and `frame`): a translated subject row's frame is `GetFrame` of its start,
+// on the minus strand counted from the subject's length: its value past 2^31 (Owner Q-LS-OUT=A,
+// 2026-11-30; PD-LOSAT-NCBI-DEFECTS exception 40), as the searches' frames are
+// (`seq_range::record_frame`), where NCBI's `int` of it (the query row's rule) gives 0.
+#[test]
+fn a_translated_minus_row_of_an_archive_takes_its_frame_from_the_true_subject_length() {
+    let spec = spec("qstart qend sstart send sframe");
+    let codes = GeneticCodes::new(1, 1);
+    let empty = RowLetters {
+        query: RowSequence::NONE,
+        subject: RowSequence::NONE,
+        codes: [None; 2],
+    };
+    // A TBLASTN Std-seg: 5 letters of the protein query opposite 15 nucleotides of the subject's
+    // minus strand, whose first one (the high end) is the subject's last letter, in a subject of
+    // 115 letters, 2^31 + 15, 2^32 - 1 and 2^32 + 15.
+    let protein_query = rpstblastn_archive().replacen(
+        "from 79,\n                to 126,\n                strand minus",
+        "from 0,\n                to 4,\n                strand unknown",
+        1,
+    );
+    for s0 in [100, 1i64 << 31, (1 << 32) - 16, 1 << 32] {
+        let length = s0 + 15;
+        let text = protein_query.replacen(
+            "from 135,\n                to 150,\n                strand unknown",
+            &format!(
+                "from {s0},\n                to {},\n                strand minus",
+                s0 + 14
+            ),
+            1,
+        );
+        let ctx = translated_context(&spec, length, [false, true], &codes);
+        let mut buffers = RowBuffers::default();
+        let row = first_archive_align(&text, |align| {
+            let row = hsp(align, &ctx, &empty, &mut buffers).unwrap();
+            (row.q_start, row.q_end, row.s_start, row.s_end, row.s_frame)
+        });
+        assert_eq!(row, (1, 5, length, s0 + 1, -1), "subject of {length}");
+    }
+}
+
+// The rows' buffers hold no Dense-seg until a row sets one (`RowBuffers::denseg`): buffers that
+// no row fills (`blast_formatter -outfmt 6`'s pre-pass) keep no block for it, as dev's rows, which
+// made one each. The first row makes it; the next ones reuse it.
+#[test]
+fn row_buffers_make_their_dense_seg_at_the_first_row() {
+    let mut buffers = RowBuffers::default();
+    assert!(buffers.ds.is_none());
+    let made: *const Denseg = RowBuffers::denseg(&mut buffers.ds);
+    assert!(std::ptr::eq(made, RowBuffers::denseg(&mut buffers.ds)));
+    assert!(buffers.ds.is_some());
 }

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "r41_jb",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "r41_jb.faa",
+  "number-of-letters": 160,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-07T20:04:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49667,
+  "bytes-to-cache": 258,
+  "files": [
+    "r41_jb.pdb",
+    "r41_jb.phr",
+    "r41_jb.pin",
+    "r41_jb.pog",
+    "r41_jb.pos",
+    "r41_jb.pot",
+    "r41_jb.psq",
+    "r41_jb.ptf",
+    "r41_jb.pto"
+  ]
+}

@@ -1,0 +1,276 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: 6h_f.fa
+           4 sequences; 2,000 total letters
+
+
+
+Query= qn test nucleotide query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000012.1 present one                                                527     2e-153
+m2 Unknown                                                            521     1e-151
+77 Unknown                                                            499     5e-145
+SRA:m4 Unknown                                                        460     2e-133
+m7 Unknown                                                            383     5e-110
+p6 present six                                                        377     2e-108
+sra:m5 Unknown                                                        366     5e-105
+p8 present eight                                                      294     3e-83 
+
+
+>AB000012.1 present one
+Length=500
+
+ Score = 527 bits (285),  Expect = 2e-153
+ Identities = 295/300 (98%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGTTTCACAGGAAAAGGGAGCTACATTACATCCACTTCGAATGGTCGGGGAAGTTACTT  60
+            |||||||||||||||| |||||||||||||||||||||||||||||||||||||| ||||
+Sbjct  101  ATGTTTCACAGGAAAAAGGAGCTACATTACATCCACTTCGAATGGTCGGGGAAGTAACTT  160
+
+Query  61   CAATTCGAAATACCAAAACCCCCTAATTACGCTCATATGGTCCACCACGATTGGGCATTC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  161  CAATTCGAAATACCAAAACCCCCTAATTACGCTCATATGGTCCACCACGATTGGGCATTC  220
+
+Query  121  GTCGCCCATGGCGCTTGTATTCCTAATTGTTTTGCTATGAACCAAGCTAAATGCGACGAA  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||
+Sbjct  221  GTCGCCCATGGCGCTTGTATTCCTAATTGTTTTGCTATGAACCAAGCTAAATGGGACGAA  280
+
+Query  181  TGGAACGATTATCATTTGCATCAGGCCCACCGGCATCCAACTAGATACCCTGGCTACGGC  240
+            ||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  281  TGGAACGTTTATCATTTGCATCAGGCCCACCGGCATCCAACTAGATACCCTGGCTACGGC  340
+
+Query  241  AATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAGGCATGAGATCCGACGGGTAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||
+Sbjct  341  AATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAGGCATGGGATCCGACGGGTAT  400
+
+
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+>p6 present six
+Length=500
+
+ Score = 377 bits (204),  Expect = 2e-108
+ Identities = 268/300 (89%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGTTTCACAGGAAAAGGGAGCTACATTACATCCACTTCGAATGGTCGGGGAAGTTACTT  60
+            |||| ||||||||||||||||||||||||| ||| ||||| ||||| ||||  || ||||
+Sbjct  101  ATGTGTCACAGGAAAAGGGAGCTACATTACCTCCGCTTCGGATGGTTGGGGCTGTAACTT  160
+
+Query  61   CAATTCGAAATACCAAAACCCCCTAATTACGCTCATATGGTCCACCACGATTGGGCATTC  120
+            ||||||||||||| ||||||||||||||||||||||| ||||||||||| ||||||||||
+Sbjct  161  CAATTCGAAATACGAAAACCCCCTAATTACGCTCATAAGGTCCACCACGTTTGGGCATTC  220
+
+Query  121  GTCGCCCATGGCGCTTGTATTCCTAATTGTTTTGCTATGAACCAAGCTAAATGCGACGAA  180
+            |||||||||||  ||| || | ||| || ||||||||||||||| | |||  |||||| |
+Sbjct  221  GTCGCCCATGGTCCTTCTAGTGCTAGTTTTTTTGCTATGAACCAGGGTAAGAGCGACGGA  280
+
+Query  181  TGGAACGATTATCATTTGCATCAGGCCCACCGGCATCCAACTAGATACCCTGGCTACGGC  240
+            ||||| |||||||| ||||||| ||||||| |||||||||||||||||||||||||||||
+Sbjct  281  TGGAAGGATTATCAGTTGCATCGGGCCCACTGGCATCCAACTAGATACCCTGGCTACGGC  340
+
+Query  241  AATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAGGCATGAGATCCGACGGGTAT  300
+            ||||||||||||||||| ||||||||||||| ||||| || || ||||||||||||||||
+Sbjct  341  AATTGGCAAAGTCAGAACCGGTATTATTTCCGTGAGCAAGACAGGAGATCCGACGGGTAT  400
+
+
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+>p8 present eight
+Length=500
+
+ Score = 294 bits (159),  Expect = 3e-83
+ Identities = 253/300 (84%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGTTTCACAGGAAAAGGGAGCTACATTACATCCACTTCGAATGGTCGGGGAAGTTACTT  60
+            |||||||  |||||||||||||||||||||||||||||| |||||| |  ||||| ||| 
+Sbjct  101  ATGTTTCCAAGGAAAAGGGAGCTACATTACATCCACTTCAAATGGTTGCCGAAGTCACTC  160
+
+Query  61   CAATTCGAAATACCAAAACCCCCTAATTACGCTCATATGGTCCACCACGATTGGGCATTC  120
+            |||||||| | |||| || | |||||| |||| ||||||| |||| | |||  ||| |||
+Sbjct  161  CAATTCGAGAAACCATAAGCACCTAATGACGCCCATATGGACCACTAAGATAAGGCGTTC  220
+
+Query  121  GTCGCCCATGGCGCTTGTATTCCTAATTGTTTTGCTATGAACCAAGCTAAATGCGACGAA  180
+            |||||||||||||||||||| ||||| |||||||||| ||||  |||  ||||||||| |
+Sbjct  221  GTCGCCCATGGCGCTTGTATCCCTAAATGTTTTGCTAAGAACGTAGCCCAATGCGACGTA  280
+
+Query  181  TGGAACGATTATCATTTGCATCAGGCCCACCGGCATCCAACTAGATACCCTGGCTACGGC  240
+            |||||||||||||||||||||| ||  |||| ||||||| |  |||||||||||||||||
+Sbjct  281  TGGAACGATTATCATTTGCATCTGGTTCACCTGCATCCATCGCGATACCCTGGCTACGGC  340
+
+Query  241  AATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAGGCATGAGATCCGACGGGTAT  300
+            ||| ||||||||||||||||||||||  |  |||| || ||||||| || | |||| |||
+Sbjct  341  AATCGGCAAAGTCAGAAGCGGTATTACCTTACTGAACGCGGCATGAAATGCCACGGTTAT  400
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+Query= qnone no hits
+
+Length=200
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+Query= qrc reverse complement
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000012.1 present one                                                527     2e-153
+m2 Unknown                                                            521     1e-151
+77 Unknown                                                            499     5e-145
+SRA:m4 Unknown                                                        460     2e-133
+m7 Unknown                                                            383     5e-110
+p6 present six                                                        377     2e-108
+sra:m5 Unknown                                                        366     5e-105
+p8 present eight                                                      294     3e-83 
+
+
+>AB000012.1 present one
+Length=500
+
+ Score = 527 bits (285),  Expect = 2e-153
+ Identities = 295/300 (98%), Gaps = 0/300 (0%)
+ Strand=Plus/Minus
+
+Query  1    ATACCCGTCGGATCTCATGCCTCGCTCAGGGAAATAATACCGCTTCTGACTTTGCCAATT  60
+            |||||||||||||| |||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  400  ATACCCGTCGGATCCCATGCCTCGCTCAGGGAAATAATACCGCTTCTGACTTTGCCAATT  341
+
+Query  61   GCCGTAGCCAGGGTATCTAGTTGGATGCCGGTGGGCCTGATGCAAATGATAATCGTTCCA  120
+            |||||||||||||||||||||||||||||||||||||||||||||||||||| |||||||
+Sbjct  340  GCCGTAGCCAGGGTATCTAGTTGGATGCCGGTGGGCCTGATGCAAATGATAAACGTTCCA  281
+
+Query  121  TTCGTCGCATTTAGCTTGGTTCATAGCAAAACAATTAGGAATACAAGCGCCATGGGCGAC  180
+            |||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  280  TTCGTCCCATTTAGCTTGGTTCATAGCAAAACAATTAGGAATACAAGCGCCATGGGCGAC  221
+
+Query  181  GAATGCCCAATCGTGGTGGACCATATGAGCGTAATTAGGGGGTTTTGGTATTTCGAATTG  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  220  GAATGCCCAATCGTGGTGGACCATATGAGCGTAATTAGGGGGTTTTGGTATTTCGAATTG  161
+
+Query  241  AAGTAACTTCCCCGACCATTCGAAGTGGATGTAATGTAGCTCCCTTTTCCTGTGAAACAT  300
+            |||| |||||||||||||||||||||||||||||||||||||| ||||||||||||||||
+Sbjct  160  AAGTTACTTCCCCGACCATTCGAAGTGGATGTAATGTAGCTCCTTTTTCCTGTGAAACAT  101
+
+
+Sequence with id m2 no longer exists in database...alignment skipped
+Sequence with id 77 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id SRA:m4 no longer exists in database...alignment skipped
+Sequence with id m7 no longer exists in database...alignment skipped
+>p6 present six
+Length=500
+
+ Score = 377 bits (204),  Expect = 2e-108
+ Identities = 268/300 (89%), Gaps = 0/300 (0%)
+ Strand=Plus/Minus
+
+Query  1    ATACCCGTCGGATCTCATGCCTCGCTCAGGGAAATAATACCGCTTCTGACTTTGCCAATT  60
+            |||||||||||||||| || || ||||| ||||||||||||| |||||||||||||||||
+Sbjct  400  ATACCCGTCGGATCTCCTGTCTTGCTCACGGAAATAATACCGGTTCTGACTTTGCCAATT  341
+
+Query  61   GCCGTAGCCAGGGTATCTAGTTGGATGCCGGTGGGCCTGATGCAAATGATAATCGTTCCA  120
+            ||||||||||||||||||||||||||||| ||||||| ||||||| |||||||| |||||
+Sbjct  340  GCCGTAGCCAGGGTATCTAGTTGGATGCCAGTGGGCCCGATGCAACTGATAATCCTTCCA  281
+
+Query  121  TTCGTCGCATTTAGCTTGGTTCATAGCAAAACAATTAGGAATACAAGCGCCATGGGCGAC  180
+            | ||||||  ||| | ||||||||||||||| || ||| | || |||  |||||||||||
+Sbjct  280  TCCGTCGCTCTTACCCTGGTTCATAGCAAAAAAACTAGCACTAGAAGGACCATGGGCGAC  221
+
+Query  181  GAATGCCCAATCGTGGTGGACCATATGAGCGTAATTAGGGGGTTTTGGTATTTCGAATTG  240
+            |||||||||| ||||||||||| ||||||||||||||||||||||| |||||||||||||
+Sbjct  220  GAATGCCCAAACGTGGTGGACCTTATGAGCGTAATTAGGGGGTTTTCGTATTTCGAATTG  161
+
+Query  241  AAGTAACTTCCCCGACCATTCGAAGTGGATGTAATGTAGCTCCCTTTTCCTGTGAAACAT  300
+            |||| ||  |||| ||||| ||||| ||| ||||||||||||||||||||||||| ||||
+Sbjct  160  AAGTTACAGCCCCAACCATCCGAAGCGGAGGTAATGTAGCTCCCTTTTCCTGTGACACAT  101
+
+
+Sequence with id sra:m5 no longer exists in database...alignment skipped
+>p8 present eight
+Length=500
+
+ Score = 294 bits (159),  Expect = 3e-83
+ Identities = 253/300 (84%), Gaps = 0/300 (0%)
+ Strand=Plus/Minus
+
+Query  1    ATACCCGTCGGATCTCATGCCTCGCTCAGGGAAATAATACCGCTTCTGACTTTGCCAATT  60
+            ||| |||| | || ||||||| || ||||  |  |||||||||||||||||||||| |||
+Sbjct  400  ATAACCGTGGCATTTCATGCCGCGTTCAGTAAGGTAATACCGCTTCTGACTTTGCCGATT  341
+
+Query  61   GCCGTAGCCAGGGTATCTAGTTGGATGCCGGTGGGCCTGATGCAAATGATAATCGTTCCA  120
+            |||||||||||||||||  | ||||||| ||||  || ||||||||||||||||||||||
+Sbjct  340  GCCGTAGCCAGGGTATCGCGATGGATGCAGGTGAACCAGATGCAAATGATAATCGTTCCA  281
+
+Query  121  TTCGTCGCATTTAGCTTGGTTCATAGCAAAACAATTAGGAATACAAGCGCCATGGGCGAC  180
+            | |||||||||  |||  |||| |||||||||| ||||| ||||||||||||||||||||
+Sbjct  280  TACGTCGCATTGGGCTACGTTCTTAGCAAAACATTTAGGGATACAAGCGCCATGGGCGAC  221
+
+Query  181  GAATGCCCAATCGTGGTGGACCATATGAGCGTAATTAGGGGGTTTTGGTATTTCGAATTG  240
+            ||| |||  ||| | |||| ||||||| |||| |||||| | || |||| | ||||||||
+Sbjct  220  GAACGCCTTATCTTAGTGGTCCATATGGGCGTCATTAGGTGCTTATGGTTTCTCGAATTG  161
+
+Query  241  AAGTAACTTCCCCGACCATTCGAAGTGGATGTAATGTAGCTCCCTTTTCCTGTGAAACAT  300
+             ||| |||||  | |||||| ||||||||||||||||||||||||||||||  |||||||
+Sbjct  160  GAGTGACTTCGGCAACCATTTGAAGTGGATGTAATGTAGCTCCCTTTTCCTTGGAAACAT  101
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+  Database: 6h_f.fa
+    Posted date:  Dec 8, 2026  1:03 AM
+  Number of letters in database: 2,000
+  Number of sequences in database:  4
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

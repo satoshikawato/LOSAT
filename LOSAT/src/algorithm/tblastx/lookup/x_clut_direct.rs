@@ -3439,11 +3439,13 @@ fn x_zeroed_on<T: XZeroed + Default>(mut vector: Vec<T>, n: usize) -> Result<Vec
 // that a large one is mapped and its pages are touched only when the fill writes them) of `n`
 // entries, or with `slack` (the hits, whose number changes from table to table) of `n + n / 4`
 // entries cut to `n`. Zero-filling them again cost the small searches 1-5 % of their user cycles.
-// That holds at every size: glibc maps a block from its dynamic mmap threshold on (128 KiB until a
-// larger mapped block is freed), far below `X_MAPPED_BYTES`, and from a heap calloc clears only
-// bytes written before, whose pages are resident already. Filling a block of room instead wrote
-// word size 5's 15^5 + 1 starts (2.9 MiB) twice: 0.2 ms on each blastp-fast run (line RG-X 3a).
-// The vector it replaces is freed first, so that the two are not held at once.
+// That holds at every size: glibc clears no block it maps (from its dynamic mmap threshold on,
+// 128 KiB until a larger mapped block is freed, where no free chunk or the heap's top holds it), and
+// clears one from a heap as `resize` would, but for fresh top memory, which it skips, and with
+// `slack` the last `n / 4` entries, whose pages the fill never writes (as on dev). Filling a block
+// of room instead wrote word size 5's starts (15^5 + 2 entries, 2.9 MiB) twice: 0.2 ms on each
+// blastp-fast run (line RG-X 3a). The vector it replaces is freed first, so that the two are not
+// held at once.
 // `S` is the bucket fill's matrix type (`x_buckets_with`), so that BLOSUM62's builders keep the
 // callers, and the inlining, of their own instances.
 #[expect(

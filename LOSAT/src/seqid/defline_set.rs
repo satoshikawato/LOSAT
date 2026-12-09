@@ -361,10 +361,20 @@ pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [Pa
 // `CAlignFormatUtil::GetLabel` of `seqID` with `CSeq_id::eContent` (the enum is the `bool`
 // parameter `with_version`: true) (showalign.cpp:2205-2209). `m_UseLongSeqIds` is the
 // `[BLAST] LONG_SEQID` registry value, false by default.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2262-2267, 2308-2345
+// A Bioseq without Blast-def-lines (`bdl.empty()`: a `-subject` record, or a query that the
+// scope finds in a subject's place) is written by its own branch, from the `WorstRank`-best id
+// of its Seq-ids and their first GI (`x_FillAlnDispParams(bsp_handle)`), whose test is
+// `!((A) || B)`: it leaves out an id whose FASTA form holds `gnl|BL_ORD_ID` or `lcl|Subject_`,
+// where the database branch's `!(A) || B` (showalign.cpp:2421-2422) writes a `lcl|Subject_`
+// label.
 /// The id that an outfmt 0 alignment block prints for `defline` (after `>` or ` `, before
 /// ` <title>`; `CDisplaySeqalign::x_PrintDefLine`): `gi|N|` and the FASTA form with
-/// `-show_gis` and a GI, else the bare id (a local id as its label).
-pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u8>) {
+/// `-show_gis` and a GI, else the bare id (a local id as its label). `record`: `defline` is the
+/// one line of a sequence without definition lines (`ParsedSubject::of_record`), whose id NCBI
+/// leaves out where it holds `gnl|BL_ORD_ID` or `lcl|Subject_` (a database sequence's only
+/// where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`); `gi|N|` stays.
+pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, record: bool, out: &mut Vec<u8>) {
     let Some(id) = defline.display_id() else {
         return;
     };
@@ -376,7 +386,16 @@ pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u
     }
     let mut fasta_form = Vec::new();
     fasta(id, &mut fasta_form);
-    if !contains(&fasta_form, b"gnl|BL_ORD_ID") || contains(&fasta_form, b"lcl|Subject_") {
+    let (ord_id, subject) = (
+        contains(&fasta_form, b"gnl|BL_ORD_ID"),
+        contains(&fasta_form, b"lcl|Subject_"),
+    );
+    let shown = if record {
+        !(ord_id || subject)
+    } else {
+        !ord_id || subject
+    };
+    if shown {
         if fasta_form.starts_with(b"lcl|") {
             format_label(id, true, out);
         } else if show_gis && gi > 0 {

@@ -7020,7 +7020,7 @@ impl ParsedSubject {
             let start = out.len();
             out.push(if first { b'>' } else { b' ' });
             match html {
-                None => alignment_line_id(defline, self.show_gis, &mut out),
+                None => alignment_line_id(defline, self.show_gis, self.record, &mut out),
                 Some(html) => {
                     if max_lines > html_ids::MAX_SHOWN_LINES && shown == html_ids::SHOWN_LINES + 1 {
                         let hidden = max_lines - html_ids::SHOWN_LINES;
@@ -7034,7 +7034,7 @@ impl ParsedSubject {
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
                             !self.record,
-                            |out| alignment_line_id(defline, self.show_gis, out),
+                            |out| alignment_line_id(defline, self.show_gis, self.record, out),
                             &mut out,
                         ) {
                             Ok(label) => id_label = label,
@@ -7046,7 +7046,10 @@ impl ParsedSubject {
                     }
                 }
             }
-            if !first || out.len() - start > 1 {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2361, 2461-2463
+            // The line of a Bioseq without definition lines (`self.record`) always has the space,
+            // also after a bare `>` whose id is left out (`alignment_line_id`).
+            if self.record || !first || out.len() - start > 1 {
                 out.push(b' ');
             }
             first = false;

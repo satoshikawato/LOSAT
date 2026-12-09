@@ -3419,6 +3419,42 @@ fn records_read_with_parse_deflines_follow_the_ncbi_oracle() {
     }
 }
 
+// NCBI BLAST+ 2.17.0 -parse_deflines (review RR3-a B1 of line RG X7-6, probes `E3.multi*`,
+// `E3.multi2*`, `E3.multiown*`, `E3.multidb*`, 2026-12-09): a sequence without definition lines
+// (a `-subject` record, or a query found in a subject's place) whose display id is
+// `lcl|Subject_1` among other ids, in either order, has the heading `> later`, `>gi|5| later`
+// with `-show_gis`: the id is left out (showalign.cpp:2335-2336). A database sequence with the
+// same ids keeps its `lcl|Subject_` label (showalign.cpp:2421-2422).
+#[test]
+fn a_record_heading_leaves_out_a_subject_id_among_others() {
+    let heading = |subject: &ParsedSubject| {
+        text(&subject.heading(true, false, None).unwrap().unwrap()).to_owned()
+    };
+    for defline in [">gi|5|lcl|Subject_1 later", ">lcl|Subject_1|gi|5 later"] {
+        let record = record_subject(defline, true);
+        assert!(!record.shown_as_record(), "{defline}");
+        assert_eq!(heading(&record), "> later\n", "{defline}");
+        assert_eq!(
+            heading(&record.showing_gis(true)),
+            ">gi|5| later\n",
+            "{defline}"
+        );
+    }
+    let stored = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![
+                ParsedSeqId::Gi(5),
+                ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec())),
+            ],
+            title: Some(b"later".to_vec()),
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    assert_eq!(heading(&stored), ">Subject_1 later\n");
+}
+
 // NCBI BLAST+ 2.17.0 `blastp -num_threads 1` on the version 5 database `psfx` of line RG
 // T5c (`tests/db_search/t5/make_t5.py --suffix-only`; rows `db.t5.sfx.blastp.*`): the heading
 // of an untitled line, outfmt 18 and the tabular word of `lcl|Subject_9nn` show the target's

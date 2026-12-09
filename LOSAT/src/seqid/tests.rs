@@ -541,7 +541,7 @@ fn block(set: &DeflineSet, protein: bool, show_gis: bool) -> String {
         if title.is_empty() && protein {
             title = b"unnamed protein product".to_vec();
         }
-        let id = with(|out| alignment_line_id(defline, show_gis, out));
+        let id = with(|out| alignment_line_id(defline, show_gis, false, out));
         let prefix = if i == 0 { ">" } else { " " };
         lines.push(format!("{prefix}{id} {}", wrap60(&text(&title))));
     }

@@ -3107,7 +3107,7 @@ class PlatformCertificationTests(unittest.TestCase):
             "authority_file_sha256": self.authority.file_sha256,
         }
 
-        def completions(steps, allowed_keys):
+        def completions(steps, allowed_keys, losat_words=False):
             completed = {}
             for step in steps:
                 if step.kind == "oracle":
@@ -3128,6 +3128,12 @@ class PlatformCertificationTests(unittest.TestCase):
                     output_sha256 = (
                         allowed_sha256 if allowed else step.expected_losat_sha256
                     )
+                    if losat_words and not allowed:
+                        # LOSAT's raw bytes in its own words (AGENTS.md rule 8), which
+                        # Gate A read back to the v0.1.x canonical hash.
+                        output_sha256 = hashlib.sha256(
+                            b"LOSAT words " + step.expected_losat_sha256.encode()
+                        ).hexdigest()
                     verification = {
                         "classification": (
                             "ALLOWED_KNOWN_MISMATCH"
@@ -3213,6 +3219,22 @@ class PlatformCertificationTests(unittest.TestCase):
                 exact_summary["cross_platform_losat"],
                 {"total": 43, "all_exact_bytes": True, "allowed_known_mismatches": 0},
             )
+            # `observed_sha256` is the hash Gate A compared (`gate_a_observed_sha256`), not the
+            # hash of LOSAT's raw bytes, which differ from the v0.1.x canonical hash since
+            # 2026-11-21 (AGENTS.md rule 8).
+            words = root / "losat-words"
+            platform_cert.finalize_evidence(
+                words, identity, steps, completions(steps, set(), losat_words=True), 61
+            )
+            lines = (words / "cross_platform_equalities.tsv").read_text(
+                encoding="utf-8"
+            ).splitlines()
+            header = lines[0].split("\t")
+            rows = [dict(zip(header, line.split("\t"))) for line in lines[1:]]
+            self.assertEqual(len(rows), 43)
+            for row in rows:
+                self.assertEqual(row["observed_sha256"], row["expected_sha256"])
+                self.assertEqual(row["status"], "EXACT_BYTES")
             for label, allowed_keys, cases in (
                 ("allowed step outside the allowlist", {SAKAI}, []),
                 ("listed case recorded as exact", set(), allowed_cases),

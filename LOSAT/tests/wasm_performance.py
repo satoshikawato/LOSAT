@@ -1050,6 +1050,12 @@ def run_warm(args, manifest, dest):
             with (dest / "samples.jsonl").open("a") as handle:
                 handle.write(json.dumps(sample) + "\n")
             continue
+        # The host refuses later repeats when a repeat's raw output differs from `expected_sha256`.
+        # The oracle passed `raw_gate` above, so its bytes are NCBI's output with `losat_sha256`, and
+        # LOSAT's text of them (AGENTS.md rule 8, `losat_wording`) is what each repeat must write.
+        losat_expected_sha256 = hashlib.sha256(
+            losat_wording.losat_output_bytes(Path(oracle["output"]).read_bytes())
+        ).hexdigest()
         jobs = []
         for i in range(warmups + repeats):
             output = directory / f"repeat-{i}.txt"
@@ -1063,7 +1069,7 @@ def run_warm(args, manifest, dest):
                     "repeat": i,
                     "argv": argv,
                     "output": str(output),
-                    "expected_sha256": case["losat_sha256"],
+                    "expected_sha256": losat_expected_sha256,
                 }
             )
         dump(directory / "jobs.json", jobs)

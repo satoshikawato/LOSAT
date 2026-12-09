@@ -21,6 +21,7 @@ import {
   openFiles,
   openParameters,
   openSearch,
+  openToolTab,
   pickRun,
   program,
   storedOutputs,
@@ -121,7 +122,7 @@ function ensureDir(dir: string): string {
 }
 
 async function showWmTab(page: Page): Promise<void> {
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
 }
 
 async function expectWmTabSelected(page: Page): Promise<void> {
@@ -354,8 +355,9 @@ test('WindowMasker tab: stages, -xmlhelp option filtering, -out default, BLASTN 
   await expect(page.getByTestId('param-window_masker_db-make-counts')).toBeVisible();
   await page.getByTestId('param-window_masker_db-make-counts').click();
 
-  // Lands on WindowMasker tab, Make counts stage, with -xmlhelp loaded.
+  // Lands on WindowMasker tab, Make counts stage, with -xmlhelp loaded; the focus is on the tab, not on the hidden button.
   await expectWmTabSelected(page);
+  await expect(page.getByTestId('tab-windowmasker')).toBeFocused();
   await expectWmReady(page);
   await expect(page.getByTestId('wm-stage-mk_counts')).toBeChecked();
 
@@ -737,6 +739,7 @@ test.describe('WindowMasker with real reactors and native CLI', () => {
     await openOutputTab(page, 'file-0');
     await clickMaskWithCounts(page);
     await expectWmTabSelected(page);
+    await expect(page.getByTestId('tab-windowmasker')).toBeFocused();
     await expect(page.getByTestId('wm-stage-mask')).toBeChecked();
     await expect(page.getByTestId('wm-ustat-chosen')).toContainText('wmasker.obinary');
     await clearWmFasta(page);

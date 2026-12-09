@@ -105,7 +105,8 @@ impl FoundQueries {
 pub struct FoundShown {
     pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
     /// By the first searched query of a scope's span (`QueryScopes::span_of`): the searched
-    /// queries of the span as NCBI's scope finds them ([`SpanHolders`]), made at the span's first
+    /// queries of the span, and the records that a `-query_loc` range skips in its scope, as
+    /// NCBI's scope finds them ([`SpanHolders`]), made at the span's first
     /// sequence that a query holds and read on as a later batch's caller has more of them (the
     /// scope of the run in outfmt 5), so that each query is walked once.
     holders: rustc_hash::FxHashMap<usize, SpanHolders>,
@@ -135,9 +136,10 @@ pub struct FoundShown {
 /// caller keeps LOSAT's refusal of it (`common::database::refuse_id_of_a_query`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotNoted {
-    /// No searched query of the span holds the keys (a record that a `-query_loc` range skips,
-    /// which NCBI's scope holds too), or the one that holds them weakly, or by a name-only text
-    /// id, is not one that NCBI's exact rule surely takes (`relation::weak_match_holds`).
+    /// No query of the span holds the keys (its searched queries, and for a display id the
+    /// records that a `-query_loc` range skips, `SeenRun::skipped`), or several do, or the one
+    /// that holds them weakly, or by a name-only text id, is not one that NCBI's exact rule
+    /// surely takes (`relation::weak_match_holds`).
     NoHolder,
     /// LOSAT does not write the holder's tabular ids as NCBI (`FoundBioseq::of_query`).
     Refused,
@@ -298,7 +300,15 @@ impl FoundShown {
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> Result<(), NotNoted> {
-        self.note_found(query, ordinal, reported, None, span, known, record, protein)
+        self.note_found(
+            query,
+            ordinal,
+            reported,
+            None,
+            (span, known),
+            (record, &no_skipped),
+            protein,
+        )
     }
 
     /// Notes a `-parse_deflines` find with the scope's own weakness (`expected_weak`: from
@@ -316,16 +326,21 @@ impl FoundShown {
             &crate::seqid::model::ParsedSeqId,
         ),
         expected_weak: Option<bool>,
-        span: std::ops::Range<usize>,
-        known: std::ops::Range<usize>,
-        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        (record, skipped): (
+            impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
         protein: bool,
     ) -> Result<(), NotNoted> {
-        let (holder, weak) =
-            self.span_holder(span, known, &record, |holders| holders.found(keys))?;
+        let first = span.start;
+        let (holder, weak) = self.span_holder(span, known, (&record, skipped), |holders| {
+            holders.found(keys)
+        })?;
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
         }
+        let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
         self.add_pair(query, ordinal, made);
         Ok(())
@@ -338,7 +353,9 @@ impl FoundShown {
     /// [`FoundShown::note_found`]'s): the description line (outfmt 0 to
     /// 4) looks its title up again by that id and writes that query's title, the line's id and
     /// the sequence's heading, `Length=` and rows staying the sequence's own (line RG item X7-3,
-    /// [`FoundShown::described_query`]). Not where the display id is the Seq-align id's
+    /// [`FoundShown::described_query`]). The query may be a record of the span's scope that a
+    /// `-query_loc` range skips (`skipped`, `SeenRun::skipped`): NCBI's scope holds it as a
+    /// searched one, and the line writes its title (item X7-3 b-6b, probe `b6b/pr`). Not where the display id is the Seq-align id's
     /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
     /// found query is then written whole, [`FoundShown::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries, a weak find that NCBI's exact rule
@@ -348,7 +365,10 @@ impl FoundShown {
         (query, ordinal): (usize, u32),
         (subject, keys): (&ParsedSubject, &crate::seqid::relation::ReportedKeys),
         (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
-        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        (record, skipped): (
+            impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
         protein: bool,
     ) -> Result<(), NotNoted> {
         let Some(display) = subject.display_other_id() else {
@@ -357,8 +377,11 @@ impl FoundShown {
         if self.pairs.contains_key(&(query, ordinal)) {
             return Err(NotNoted::NoHolder);
         }
-        let holder =
-            self.span_holder(span, known, &record, |holders| holders.display_found(keys))?;
+        let first = span.start;
+        let holder = self.span_holder(span, known, (&record, skipped), |holders| {
+            holders.display_found(keys)
+        })?;
+        let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq(holder, display, &record, protein)?;
         self.described.insert((query, ordinal), made);
         Ok(())
@@ -378,15 +401,19 @@ impl FoundShown {
         !self.described.is_empty()
     }
 
-    /// The searched query of `span` that NCBI's scope finds by `find` of the span's queries
+    /// The query of `span` that NCBI's scope finds by `find` of the span's queries
     /// ([`SpanHolders`], made at the span's first find and read on as a later batch's caller has
-    /// more of them), and whether weakly: `Err` where `known` does not hold the whole span or the
+    /// more of them; a searched query by its number, a skipped record by [`SKIPPED_HOLDER`] and
+    /// its number), and whether weakly: `Err` where `known` does not hold the whole span or the
     /// scope finds no single query.
     fn span_holder<'r>(
         &mut self,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
         find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
     ) -> Result<(usize, bool), NotNoted> {
         if span.start < known.start || span.end > known.end {
@@ -395,7 +422,7 @@ impl FoundShown {
         let holders = &self
             .holders
             .entry(span.start)
-            .or_insert_with(|| SpanHolders::from(span.start))
+            .or_insert_with(|| SpanHolders::from(span.start, skipped))
             .read(span, record)
             .index;
         // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
@@ -408,8 +435,8 @@ impl FoundShown {
         }
     }
 
-    /// The Bioseq of the searched query `holder` that the scope finds for the reported id
-    /// `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
+    /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
+    /// the scope finds for the reported id `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
     /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids.
     fn holder_bioseq<'r>(
         &mut self,
@@ -450,9 +477,22 @@ impl FoundShown {
     }
 }
 
-/// The searched queries of a scope's span as NCBI's scope finds them
-/// (`seqid::relation::QueryIndex`, numbered by searched query), read from the span's first as far
-/// as the callers have them (`read`). Cloned with the call's noted Bioseqs (`FoundShown`), as
+/// The number of `FoundShown`'s holder of the first input record that a `-query_loc` range skips
+/// (`SeenRun::skipped`): a skipped record `n` (its number among the run's input records) is the
+/// holder `SKIPPED_HOLDER + n`, past every searched query's number and unique in the run, which
+/// `FoundShown::made` keys; its `relation::Held` (shifted left by one in a `u64`) fits.
+const SKIPPED_HOLDER: usize = usize::MAX / 4;
+
+/// The queries of a scope's span as NCBI's scope finds them (`seqid::relation::QueryIndex`): the
+/// searched ones numbered by searched query, read from the span's first as far as the callers
+/// have them (`read`), and the records of the span's scope that a `-query_loc` range skips
+/// (`skipped`, numbered from [`SKIPPED_HOLDER`]), which `from` adds before the searched ones: the
+/// index is asked only by `found`/`display_found`, which do not depend on the order of `add`.
+/// NCBI's reader adds those to its scope as it
+/// adds the searched ones (`blast_fasta_input.cpp:395`) before it throws for a range that starts
+/// past the record's end (`blast_fasta_input.cpp:450-453`), which the batch's loop passes over
+/// (`blast_input.cpp:153-155`), and a description line's lookup by a display id finds them
+/// (line RG item X7-3 b-6b). Cloned with the call's noted Bioseqs (`FoundShown`), as
 /// deltablast's batch prefetch asks a later call's finds and puts them back
 /// (`ListedTitles::seen_state`).
 #[derive(Clone, Debug)]
@@ -463,12 +503,20 @@ struct SpanHolders {
 }
 
 impl SpanHolders {
-    /// The holders of a span from its first searched query `first`, none read yet.
-    fn from(first: usize) -> Self {
-        Self {
-            index: crate::seqid::relation::QueryIndex::default(),
-            next: first,
+    /// The holders of a span from its first searched query `first`: the records that a
+    /// `-query_loc` range skips in its scope (`skipped(first)`), no searched query read yet.
+    fn from<'r>(first: usize, skipped: &SkippedOf<'_, 'r>) -> Self {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+        // The skipped records stay in the scope that the reader added them to.
+        let mut index = crate::seqid::relation::QueryIndex::default();
+        for (n, found) in skipped(first) {
+            for id in found.believed.iter().flat_map(|believed| &believed.ids) {
+                index.add(SKIPPED_HOLDER.saturating_add(n), id);
+            }
         }
+        Self { index, next: first }
     }
 
     /// Reads the queries of `span` from the next one not read, as far as `record` gives them (to
@@ -489,6 +537,22 @@ impl SpanHolders {
             self.next = h + 1;
         }
         self
+    }
+}
+
+/// The record of the holder `holder` of the span whose first searched query is `first`
+/// (`SpanHolders`): a searched query's (`record`) or a skipped record's (`skipped`).
+fn holder_record<'r>(
+    holder: usize,
+    first: usize,
+    record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    skipped: &SkippedOf<'_, 'r>,
+) -> Option<QueryRecordRef<'r>> {
+    match holder.checked_sub(SKIPPED_HOLDER) {
+        None => record(holder),
+        Some(n) => skipped(first)
+            .into_iter()
+            .find_map(|(at, found)| (at == n).then_some(found)),
     }
 }
 
@@ -657,14 +721,18 @@ pub struct ScopeFinds {
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1079-1083
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
-pub fn ncbi_frame(plus: bool, start1: i32, bioseq_len: usize) -> i32 {
-    let start0 = start1.wrapping_sub(1);
-    if plus {
+/// NCBI's `int` arithmetic, in 64 bits for a subject start of 2^31 or more (line RG-D2 item ls,
+/// Owner Q-LS-OUT=A, 2026-11-30): a start and a length below 2^31 never overflow an `int` here,
+/// so every frame of such values is NCBI's. The frame is -3..=3.
+pub fn ncbi_frame(plus: bool, start1: i64, bioseq_len: usize) -> i32 {
+    let start0 = start1 - 1;
+    let frame = if plus {
         (start0 % 3) + 1
     } else {
-        let diff = (bioseq_len as i32).wrapping_sub(start0).wrapping_sub(1);
+        let diff = i64::from(bioseq_len as i32) - start0 - 1;
         -((diff % 3) + 1)
-    }
+    };
+    frame as i32
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:288-310
@@ -1535,6 +1603,13 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub shows: bool,
     pub known: std::ops::Range<usize>,
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
+    /// By the first searched query of a span (`QueryScopes::span_of`), the input records of the
+    /// span's scope that a `-query_loc` range skips (`seq_range::cut_queries`), in their order,
+    /// each with its number among the run's input records: NCBI's scope holds them, and a
+    /// description line's lookup by a display id finds them (`FoundShown::note_described`; line
+    /// RG item X7-3 b-6b). [`no_skipped`] where the run skips none or its reports write no found
+    /// title.
+    pub skipped: &'s SkippedOf<'s, 'r>,
     pub protein: bool,
     pub writers: Option<&'s FoundWriters<'s>>,
     pub taxdb: bool,
@@ -1587,6 +1662,7 @@ impl SeenRun<'static, 'static> {
         shows: false,
         known: 0..0,
         record: &no_record,
+        skipped: &no_skipped,
         protein: false,
         writers: None,
         taxdb: false,
@@ -1599,6 +1675,16 @@ impl SeenRun<'static, 'static> {
 /// No query record (`SeenRun::REFUSED`).
 fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
     None
+}
+
+/// `SeenRun::skipped`: the input records that a `-query_loc` range skips in the scope of the span
+/// whose first searched query is the argument, each with its number among the run's input
+/// records.
+pub(crate) type SkippedOf<'s, 'r> = dyn Fn(usize) -> Vec<(usize, QueryRecordRef<'r>)> + 's;
+
+/// `SeenRun::skipped` of a run that skips no record, or whose reports write no found title.
+pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
+    Vec::new()
 }
 
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence
@@ -1723,7 +1809,7 @@ pub(crate) fn check(
                 (query, ordinal),
                 (subject, keys),
                 (scopes.span_of(query), run.known.clone()),
-                run.record,
+                (run.record, run.skipped),
                 run.protein,
             );
         }
@@ -1738,9 +1824,8 @@ pub(crate) fn check(
                 ordinal,
                 (keys, subject.alignment_id()),
                 Some(found.weak()),
-                scopes.span_of(query),
-                run.known.clone(),
-                run.record,
+                (scopes.span_of(query), run.known.clone()),
+                (run.record, run.skipped),
                 run.protein,
             )
             .is_ok()
@@ -2020,14 +2105,6 @@ pub(crate) enum DroppedHit {
     /// The names that the `catch` of a `GenerateDefline` that threw writes (`Hit` of its
     /// Seq-align id alone; `SubjectNames::of_unknown`), with the sequence's length.
     Caught,
-    /// Refused: the query that the scope finds for the sequence's Seq-align id among the queries
-    /// of the batch whose result makes the report (`DroppedReport::maker`), which NCBI shows in
-    /// the sequence's place: `found`, by a generated id `Query_N` where `generated`
-    /// ([`ReportMaker::Generated`]).
-    Query {
-        found: crate::seqid::relation::Found,
-        generated: bool,
-    },
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may
     /// serve a sequence for the id (`ScopeDatabase::serves`: `Served::Kept`,
@@ -2043,21 +2120,15 @@ pub(crate) enum DroppedHit {
 }
 
 impl DroppedHit {
-    /// LOSAT's refusal of the reported sequence `subject` (OID `oid`) for this answer, `Ok` for
-    /// the answers that the report writes.
+    /// LOSAT's refusal of the reported sequence of OID `oid` for this answer, `Ok` for the
+    /// answers that the report writes.
     pub(crate) fn refuse(
         self,
-        subject: &ParsedSubject,
         oid: impl Fn() -> crate::seqdb::Oid,
         program: &str,
     ) -> anyhow::Result<()> {
         match self {
             DroppedHit::Database | DroppedHit::Caught => Ok(()),
-            DroppedHit::Query { found, generated } => {
-                crate::algorithm::common::database::refuse_id_of_a_held_query(
-                    subject, oid, found, generated, program,
-                )
-            }
             DroppedHit::Domain => Err(crate::algorithm::common::database::parsed_refusal(
                 oid(),
                 "has the Seq-align id of a query of its query batch (read with -parse_deflines, or \
@@ -2120,59 +2191,22 @@ impl DroppedQuery {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 /// NCBI's scope where it makes the XML2 and JSON report of a query that it dropped from the
 /// scope (`found_dropped_query`), as it decides what the report shows for each reported sequence
-/// (`hit`): the run's record of the query, the queries of the batch whose result makes the report,
-/// and deltablast's domain database. The call's prefetch asks with all three and refuses what the
-/// report cannot show (`ListedTitles::refuse_dropped_hits`); the writer, after it, asks with the
-/// record alone (`SubjectNameCache::dropped_hit`).
+/// (`hit`): the run's record of the query and deltablast's domain database. The call's prefetch
+/// asks with both and refuses what the report cannot show (`ListedTitles::refuse_dropped_hits`);
+/// the writer, after it, asks with the record alone (`SubjectNameCache::held`). A reported
+/// sequence whose Seq-align id the scope there finds as a query of the batch whose result makes
+/// the report is that query's record, which the held report's walk makes
+/// (`blastp::held_report::MadeRecord::of_found`, where the scope that makes the report finds it).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DroppedReport<'a> {
     /// The query's record, where the run checked it (`DroppedQueries::of`).
     pub(crate) query: Option<&'a DroppedQuery>,
-    /// The queries of the batch whose first result of another Seq-id makes the report
-    /// (`blast_engine::held_report_maker`); `None` where the epilog makes it.
-    pub(crate) maker: Option<ReportMaker<'a>>,
     /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db`: the domain database, which
     /// NCBI's scope asks before `-db` (`deltablast_app.cpp:252-256`), for the reports of `-db`'s
     /// sequences that the scope of the query's batch found as a query when the call loaded them
     /// (`ListedTitles::refuse_dropped_hits`; the domain loader's answers for the others are the
     /// call's domain records, `ListedTitles::domain_shown`, which every report writes).
     pub(crate) domain: Option<&'a ScopeDatabase<'a, 'a>>,
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767 (`PHashNocase`: the scope
-// finds a local string id in any case)
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
-/// The queries of the batch whose first result of another Seq-id makes a held report
-/// (`DroppedReport::maker`, `blast_engine::held_report_maker`), as NCBI's scope finds them for a
-/// reported sequence then: under `-parse_deflines`, the batch's scope (`Shown`,
-/// `query_batch::QueryScopes::of_query`); without it, the batch's input records (`Generated`, the
-/// run's indexes `first..end`, those that `-query_loc` drops included, as NCBI's reader adds them
-/// to its scope), whose generated local ids `Query_N` number them from 1 (`N` is the index plus
-/// one, `query_batch::BatchScopes::prefetch_end`): the scope finds such a query by a local string
-/// id `Query_N` in any letter case ([`crate::seqid::relation::ReportedKeys::generated`]).
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ReportMaker<'a> {
-    Shown(crate::seqid::relation::QueryFinds<'a>),
-    Generated { first: usize, end: usize },
-}
-
-impl ReportMaker<'_> {
-    /// What the batch's scope finds for a reported sequence with the keys `keys` by its Seq-align
-    /// id: `QueryFinds::found`, or the input record that its generated id numbers (`item` its
-    /// place in the batch; a generated id has no weak match).
-    pub(crate) fn found(
-        self,
-        keys: &crate::seqid::relation::ReportedKeys,
-    ) -> Option<crate::seqid::relation::Found> {
-        match self {
-            ReportMaker::Shown(scope) => scope.found(keys),
-            ReportMaker::Generated { first, end } => {
-                let index = keys.generated?.checked_sub(1)?;
-                let item = index.checked_sub(first).filter(|_| index < end)?;
-                Some(crate::seqid::relation::Found::Query { item, weak: false })
-            }
-        }
-    }
 }
 
 impl DroppedReport<'_> {
@@ -2197,15 +2231,15 @@ impl DroppedReport<'_> {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1954-1962
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
-    /// What the report shows for the reported sequence `subject`:
-    /// - [`DroppedHit::Query`] where a query of the batch that makes the report has the sequence's
-    ///   Seq-align id ([`ReportMaker::found`]), by an own or a weak key, or as its generated id
-    ///   `lcl|Query_N`: NCBI shows that later query's Bioseq (probes `other_then_qc.f15`,
-    ///   `other_then_unrel.f15` and `other_then_exact.f15` of line RG item X7-2c, round fixF12,
-    ///   NCBI BLAST+ 2.17.0: the `Hit` of `lcl|MyProt` is the second query, `"title": "q
-    ///   second"`; without `-parse_deflines`, review 30 of X7-2c, C1, `ga.ps.serp_lig.f15`: the
-    ///   `Hit` of the database's `lcl|Query_2` is the second query, `"title": "second q two"`,
-    ///   its `len` the query's). A weak find refuses alone.
+    /// What the report shows for the reported sequence `subject`, where no query of the batch
+    /// whose result makes the report has the sequence's Seq-align id (one that does, by an own or
+    /// a weak key, or as its generated id `lcl|Query_N`, shows that later query's Bioseq: probes
+    /// `other_then_qc.f15`, `other_then_unrel.f15` and `other_then_exact.f15` of line RG item
+    /// X7-2c, round fixF12, NCBI BLAST+ 2.17.0, the `Hit` of `lcl|MyProt` is the second query,
+    /// `"title": "q second"`; without `-parse_deflines`, review 30 of X7-2c, C1,
+    /// `ga.ps.serp_lig.f15`, the `Hit` of the database's `lcl|Query_2` is the second query,
+    /// `"title": "second q two"`, its `len` the query's; the held report's walk makes that record,
+    /// `blastp::held_report::MadeRecord::of_found`, which takes this answer's place):
     /// - [`DroppedHit::Domain`] where the domain database's data loader may serve a sequence for
     ///   the Seq-align id, or LOSAT cannot tell whether it does (`ScopeDatabase::serves` with
     ///   `LoaderLoads::Domain`, other than `Served::Nothing` and `Unsure::Utf8`; `x_GetOid`'s rule
@@ -2234,14 +2268,6 @@ impl DroppedReport<'_> {
     /// - Else the database's ([`DroppedHit::Database`]).
     pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
         let keys = subject.reported_keys();
-        if let Some(maker) = self.maker {
-            if let Some(found) = maker.found(keys) {
-                return DroppedHit::Query {
-                    found,
-                    generated: matches!(maker, ReportMaker::Generated { .. }),
-                };
-            }
-        }
         if let Some(domain) = self.domain {
             match domain.serves(subject.alignment_id(), LoaderLoads::Domain) {
                 Ok(Served::Nothing) => {}

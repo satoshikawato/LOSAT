@@ -7,3 +7,8 @@ e8d3cee03 (2026-11-14, RG K4b): `n_ctrl.fa`, `n_ff.fa`, `n_lcl_del.fa`, `n_two_e
 `s_p_e.fa`; in commit 85446c15b (2026-11-14, RG K4m): `n_m3.fa`, `s_m8.fa`; in commit 6f9b46b5c (2026-11-14, RG K4b
 review L7): `k_pallx.fa`, `s_pm24.fa`, `s_pmx.fa`. (`k_*.fa` are the queries of the strategy rows and `s_pm24.fa`, `s_pmx.fa`
 the subjects whose titles are in the archive's request, as `cases.tsv` says.)
+
+`in/pssm_dl3.asn` (line WQA-AR item D65, 2026-12-08): the PSSM of the rows `ps_dl3_*`,
+`../fixtures/pssm/d65_dl3_f_dbxref_null.asn.gz` without its `NULL` element (`,`, an end of line, the indent and `dbxref { NULL }`),
+made by `web-qa-20261119/fix-d65/p/mk_inputs.py` (`C_k3.asn`). The rows `ps_*` also read copies that the test makes:
+`tests/db_search/paja` under `in/d/` and `in/d\x01/`, and `../fixtures/pssm/ps9_xml_dl_base.xml` (rows `ps_xdl_*`).

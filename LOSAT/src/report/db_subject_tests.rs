@@ -3214,6 +3214,28 @@ fn the_walk_and_the_heading_read_one_title_fact_of_the_subject() {
 }
 
 #[test]
+fn a_records_heading_fact_is_made_once_or_kept_from_its_check() {
+    let record = || {
+        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()))],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        ParsedSubject::of_record(&ids, b"rec \x81 x")
+    };
+    // Made at the first read from the title, then kept.
+    let made = record();
+    assert!(made.record_heading_may_throw(|| true));
+    assert!(made.record_heading_may_throw(|| unreachable!("made once")));
+    // Kept from the check of its title (`set_record_heading_throws`): the title is not read.
+    let checked = record();
+    checked.set_record_heading_throws(false);
+    assert!(!checked.record_heading_may_throw(|| unreachable!("kept from the check")));
+    // A clone makes it again, and it takes no part in equality.
+    assert!(checked.clone().record_heading_may_throw(|| true));
+    assert_eq!(checked, record());
+}
+
+#[test]
 fn pdb_ids_without_a_chain_match_any_chain_of_the_molecule() {
     let pdb = |chain_id: Option<&str>| {
         let id = ParsedSeqId::Pdb(PdbSeqId {

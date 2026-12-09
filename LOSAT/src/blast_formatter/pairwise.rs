@@ -146,20 +146,26 @@ fn refused(what: &str) -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
 /// Refuses a subject Bioseq shown as a record whose protein title of punctuation NCBI's
-/// `x_CleanAndCompress` reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0).
-pub(crate) fn check_bioseq_record_title(title: &[u8], protein: bool) -> Result<()> {
-    let reads_past_end = protein
-        && [false, true].into_iter().any(|leave_prefix| {
-            crate::report::defline::generate_defline(title, true, leave_prefix)
-                .is_ok_and(|defline| defline.reads_past_end)
-        });
+/// `x_CleanAndCompress` reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0). Else,
+/// of a protein record, whether its alignment heading's definition line (`generate_defline`
+/// without `fLeavePrefixSuffix`, made first here) throws, which the record keeps
+/// (`ParsedSubject::set_record_heading_throws`); `None` of a nucleotide record (no line made).
+pub(crate) fn check_bioseq_record_title(title: &[u8], protein: bool) -> Result<Option<bool>> {
+    if !protein {
+        return Ok(None);
+    }
+    let heading = crate::report::defline::generate_defline(title, true, false);
+    let throws = heading.is_err();
+    let reads_past_end = heading.is_ok_and(|defline| defline.reads_past_end)
+        || crate::report::defline::generate_defline(title, true, true)
+            .is_ok_and(|defline| defline.reads_past_end);
     if reads_past_end {
         return Err(refused(concat!(
             "a subject Bioseq with a title ",
             crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0"),
         )));
     }
-    Ok(())
+    Ok(Some(throws))
 }
 
 /// The end of a read of a sequence's letters (`LetterEnd`): NCBI's exception is refused, as the
@@ -4678,7 +4684,9 @@ fn source_shown(
                     PROGRAM,
                 )?,
                 true => {
-                    check_bioseq_record_title(title, protein)?;
+                    if let Some(throws) = check_bioseq_record_title(title, protein)? {
+                        subject.set_record_heading_throws(throws);
+                    }
                 }
             }
             Ok(SourceShown {

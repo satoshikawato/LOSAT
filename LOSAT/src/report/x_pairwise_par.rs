@@ -429,7 +429,9 @@ impl<'h> QueryGroup<'h> {
     }
 
     /// Whether each subject's title (`subject_titles`) is ASCII text, so that no `-subject`
-    /// record's heading throws (`generate_defline_throws`, `QueryGroup::continues`).
+    /// record's heading throws (`generate_defline_throws`, `QueryGroup::continues`): asked of a
+    /// record that the report holds no parsed record of (a parsed record keeps its own fact,
+    /// `ParsedSubject::record_heading_may_throw`).
     pub(crate) fn titles_ascii(&self) -> bool {
         self.title_facts().0
     }

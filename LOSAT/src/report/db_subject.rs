@@ -59,6 +59,13 @@ impl SubjectFact {
             made => made == 2,
         }
     }
+
+    /// Keeps `fact`, made where its inputs were read for another purpose first.
+    #[inline]
+    fn set(&self, fact: bool) {
+        self.0
+            .store(1 + u8::from(fact), std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl Clone for SubjectFact {
@@ -146,7 +153,8 @@ pub struct ParsedSubject {
     reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
-    /// `heading_title_may_throw`, made at the first heading or walk of a query that asks.
+    /// `heading_title_may_throw` (a `-subject` record's `record_heading_may_throw`), made at the
+    /// first heading or walk of a query that asks.
     title_may_throw: SubjectFact,
 }
 
@@ -6852,6 +6860,25 @@ impl ParsedSubject {
                 .is_ascii()
                 || self.title_fields_past_ascii()
         })
+    }
+
+    /// Whether the alignment heading of this `-subject` record shown as a record
+    /// (`shown_as_record`; `generate_defline` of the record's title, `SubjectHeading::Record` of
+    /// `report::pairwise`) can throw, kept in `title_may_throw` (a record's generated title has no
+    /// other input): whether it throws where the heading's definition line was made before
+    /// (`set_record_heading_throws`, `blast_formatter`'s check of a protein record's title), else
+    /// `title_past_ascii()`, whether the record's title has a byte past ASCII (the only titles
+    /// whose heading can throw, `generate_defline_throws`), made at the first read. The walk of a
+    /// query's headings reads it (`group_heading_plain`), so it reads no record's title that the
+    /// check read before.
+    pub fn record_heading_may_throw(&self, title_past_ascii: impl FnOnce() -> bool) -> bool {
+        self.title_may_throw.get_or_make(title_past_ascii)
+    }
+
+    /// Keeps whether the alignment heading of this `-subject` record throws
+    /// (`record_heading_may_throw`), told by its definition line made before the report.
+    pub fn set_record_heading_throws(&self, throws: bool) {
+        self.title_may_throw.set(throws);
     }
 
     /// Whether a byte past ASCII is in an input other than the title of a title that NCBI

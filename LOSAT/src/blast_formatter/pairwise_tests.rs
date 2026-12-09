@@ -18,6 +18,32 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
     assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
 }
 
+// The check of a protein record's title makes its heading's definition line first and tells
+// whether it throws (the record keeps it for the walk of the headings); a nucleotide record's
+// check makes none.
+#[test]
+fn a_protein_records_check_tells_whether_its_heading_throws() {
+    assert_eq!(
+        check_bioseq_record_title(b"rec protein", true).unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        check_bioseq_record_title(b"id \x81 x", true).unwrap(),
+        Some(crate::report::defline::generate_defline_throws(
+            b"id \x81 x",
+            true
+        ))
+    );
+    assert_eq!(
+        check_bioseq_record_title(b"id \x81 x", true).unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        check_bioseq_record_title(b"id \x81 x", false).unwrap(),
+        None
+    );
+}
+
 // `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a
 // source as dev's `Option<(u32, u32)>`, and gives each position back whole: 0, 2^31, 2^32 - 3,
 // 2^32 - 2, 2^32 - 1, 2^32 + 15 and 2^33 (a range of letters holds no NCBI -1). A range that

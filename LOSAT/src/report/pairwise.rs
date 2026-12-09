@@ -1334,7 +1334,10 @@ fn group_heading<'g>(
 /// (`QueryGroup::continues`): one with parsed Seq-ids whose load does not throw (`thrown`) and
 /// whose heading is plain (`ParsedSubject::heading_is_plain`), a database sequence's stored title
 /// where no title of the group is empty (an empty one can be made of an undecodable name), a
-/// `-subject` record's where each title of the group is ASCII text (`generate_defline_throws`).
+/// `-subject` record's where its heading cannot throw (`generate_defline_throws`): told by the
+/// record's own fact where the report holds it parsed (`ParsedSubject::record_heading_may_throw`,
+/// made once per record, by `blast_formatter`'s check of its title or else of its title here),
+/// else where each title of the group is ASCII text.
 fn group_heading_plain(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -1345,7 +1348,12 @@ fn group_heading_plain(
     match parsed_subject(parsed, s_idx) {
         Some(subject) => subject.heading_is_plain() && !thrown(),
         None if database => group.titles_filled(),
-        None => group.titles_ascii(),
+        None => match parsed.get(s_idx as usize).and_then(Option::as_deref) {
+            Some(record) => {
+                !record.record_heading_may_throw(|| !group.subject_titles[&s_idx].is_ascii())
+            }
+            None => group.titles_ascii(),
+        },
     }
 }
 

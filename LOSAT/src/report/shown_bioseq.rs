@@ -29,7 +29,7 @@ use crate::seqdb::DbSequence;
 /// - A query of the batch's scope ([`FoundBioseq`], `S` = [`FoundQuery`]): one per found query and
 ///   batch, shared by its pairs (`report::query_bioseq::FoundShown`), the query record as NCBI's
 ///   scope holds its Bioseq.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ShownBioseq<S = DbSequence> {
     /// The record that the writers write: the holder's viewed by its loaded line (the B-line)
     /// with the subject's Seq-align id ([`ParsedSubject::shown_by`]), or the query's
@@ -60,8 +60,13 @@ pub struct FoundQuery {
     /// `slen`: the letters of the whole record.
     length: usize,
     /// The record's one line in the organism report (outfmt 18): its best id, the title made
-    /// from the record's title, no taxid (`ParsedSubject::tax_deflines`).
-    tax_deflines: Vec<crate::report::tax_report::TaxDefline>,
+    /// from the record's title, no taxid (`ParsedSubject::tax_deflines` of the record, `protein`
+    /// for a protein query's), made where the organism report first reads it: a found query that
+    /// other reports alone show makes none (line RG item X7-3 b-6b P4: a description line's
+    /// title, `FoundShown::note_described`).
+    tax_deflines: std::sync::OnceLock<Vec<crate::report::tax_report::TaxDefline>>,
+    /// Whether the record is a protein query's (`tax_deflines`).
+    protein: bool,
     /// The letters of the whole record as NCBI's scope holds its Bioseq (residues in upper case,
     /// a FASTA reader's mask lifted), which the rows of a reported pair read in the sequence's
     /// place (line RG item X7-2b, decision XT-X7-2c; empty where the caller has none: a row then
@@ -90,7 +95,8 @@ impl FoundBioseq {
         }
         let source = FoundQuery {
             gi: subject.tabular_gi(),
-            tax_deflines: subject.tax_deflines(protein),
+            tax_deflines: std::sync::OnceLock::new(),
+            protein,
             tabular,
             all_ids: ids,
             length: record.length,
@@ -135,11 +141,10 @@ impl FoundBioseq {
                 DeflineIds::of_record(word)
             },
             length: record.length,
-            tax_deflines: vec![crate::report::tax_report::TaxDefline::of_record(
-                id,
-                record.title,
-                protein,
-            )],
+            tax_deflines: std::sync::OnceLock::from(vec![
+                crate::report::tax_report::TaxDefline::of_record(id, record.title, protein),
+            ]),
+            protein,
             letters: bioseq_letters(record.letters),
         };
         ShownBioseq {
@@ -176,7 +181,9 @@ impl FoundBioseq {
 
     /// The record's line in the organism report (outfmt 18).
     pub fn tax_deflines(&self) -> &[crate::report::tax_report::TaxDefline] {
-        &self.source.tax_deflines
+        self.source
+            .tax_deflines
+            .get_or_init(|| self.record.tax_deflines(self.source.protein))
     }
 
     /// The letters of the whole record as the rows read them in the sequence's place (upper

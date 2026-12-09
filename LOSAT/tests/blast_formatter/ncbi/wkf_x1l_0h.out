@@ -1,0 +1,3318 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: fa/d_x1.fa
+           202 sequences; 15,783 total letters
+
+
+
+<b>Query=</b> AB12 query gb name AB12
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=prottop&blast_rank=1&RID=" >pir|AB12| </a>db pir AB12                                                 <a href=#AB12>209</a>     4e-75
+
+
+><a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=protalign&blast_rank=1&RID=0" >pir|AB12|</a><a name=AB12></a> db pir AB12
+Length=105
+
+ Score = 209 bits (532),  Expect = 4e-75, Method: Compositional matrix adjust.
+ Identities = 99/105 (94%), Positives = 105/105 (100%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAK+RQISFVKSHFSRQLEERLGLI+VQAPILSRVGDGTQDNLSGAEKAV+VKVK
+Sbjct  1    MKTAYIAKERQISFVKSHFSRQLEERLGLIDVQAPILSRVGDGTQDNLSGAEKAVKVKVK  60
+
+Query  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEV+HSLAKWKRQ+LGQHDFSAGEGLY+HMKALRPDEDR
+Sbjct  61   ALPDAQFEVIHSLAKWKRQSLGQHDFSAGEGLYSHMKALRPDEDR  105
+
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 500695
+
+
+<b>Query=</b> local query nine
+
+Length=78
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AA2199" href="https://www.ncbi.nlm.nih.gov/protein/AA2199?report=genbank&log$=prottop&blast_rank=1&RID=" >pir|AA2199| </a>filler AA2199                                             <a href=#AA2199>168</a>     1e-59
+<a title="Show report for AA2198" href="https://www.ncbi.nlm.nih.gov/protein/AA2198?report=genbank&log$=prottop&blast_rank=2&RID=" >pir|AA2198| </a>filler AA2198                                             <a href=#AA2198>168</a>     1e-59
+<a title="Show report for AA2197" href="https://www.ncbi.nlm.nih.gov/protein/AA2197?report=genbank&log$=prottop&blast_rank=3&RID=" >pir|AA2197| </a>filler AA2197                                             <a href=#AA2197>168</a>     1e-59
+<a title="Show report for AA2196" href="https://www.ncbi.nlm.nih.gov/protein/AA2196?report=genbank&log$=prottop&blast_rank=4&RID=" >pir|AA2196| </a>filler AA2196                                             <a href=#AA2196>168</a>     1e-59
+<a title="Show report for AA2195" href="https://www.ncbi.nlm.nih.gov/protein/AA2195?report=genbank&log$=prottop&blast_rank=5&RID=" >pir|AA2195| </a>filler AA2195                                             <a href=#AA2195>168</a>     1e-59
+<a title="Show report for AA2194" href="https://www.ncbi.nlm.nih.gov/protein/AA2194?report=genbank&log$=prottop&blast_rank=6&RID=" >pir|AA2194| </a>filler AA2194                                             <a href=#AA2194>168</a>     1e-59
+<a title="Show report for AA2193" href="https://www.ncbi.nlm.nih.gov/protein/AA2193?report=genbank&log$=prottop&blast_rank=7&RID=" >pir|AA2193| </a>filler AA2193                                             <a href=#AA2193>168</a>     1e-59
+<a title="Show report for AA2192" href="https://www.ncbi.nlm.nih.gov/protein/AA2192?report=genbank&log$=prottop&blast_rank=8&RID=" >pir|AA2192| </a>filler AA2192                                             <a href=#AA2192>168</a>     1e-59
+<a title="Show report for AA2191" href="https://www.ncbi.nlm.nih.gov/protein/AA2191?report=genbank&log$=prottop&blast_rank=9&RID=" >pir|AA2191| </a>filler AA2191                                             <a href=#AA2191>168</a>     1e-59
+<a title="Show report for AA2190" href="https://www.ncbi.nlm.nih.gov/protein/AA2190?report=genbank&log$=prottop&blast_rank=10&RID=" >pir|AA2190| </a>filler AA2190                                             <a href=#AA2190>168</a>     1e-59
+<a title="Show report for AA2189" href="https://www.ncbi.nlm.nih.gov/protein/AA2189?report=genbank&log$=prottop&blast_rank=11&RID=" >pir|AA2189| </a>filler AA2189                                             <a href=#AA2189>168</a>     1e-59
+<a title="Show report for AA2188" href="https://www.ncbi.nlm.nih.gov/protein/AA2188?report=genbank&log$=prottop&blast_rank=12&RID=" >pir|AA2188| </a>filler AA2188                                             <a href=#AA2188>168</a>     1e-59
+<a title="Show report for AA2187" href="https://www.ncbi.nlm.nih.gov/protein/AA2187?report=genbank&log$=prottop&blast_rank=13&RID=" >pir|AA2187| </a>filler AA2187                                             <a href=#AA2187>168</a>     1e-59
+<a title="Show report for AA2186" href="https://www.ncbi.nlm.nih.gov/protein/AA2186?report=genbank&log$=prottop&blast_rank=14&RID=" >pir|AA2186| </a>filler AA2186                                             <a href=#AA2186>168</a>     1e-59
+<a title="Show report for AA2185" href="https://www.ncbi.nlm.nih.gov/protein/AA2185?report=genbank&log$=prottop&blast_rank=15&RID=" >pir|AA2185| </a>filler AA2185                                             <a href=#AA2185>168</a>     1e-59
+<a title="Show report for AA2184" href="https://www.ncbi.nlm.nih.gov/protein/AA2184?report=genbank&log$=prottop&blast_rank=16&RID=" >pir|AA2184| </a>filler AA2184                                             <a href=#AA2184>168</a>     1e-59
+<a title="Show report for AA2183" href="https://www.ncbi.nlm.nih.gov/protein/AA2183?report=genbank&log$=prottop&blast_rank=17&RID=" >pir|AA2183| </a>filler AA2183                                             <a href=#AA2183>168</a>     1e-59
+<a title="Show report for AA2182" href="https://www.ncbi.nlm.nih.gov/protein/AA2182?report=genbank&log$=prottop&blast_rank=18&RID=" >pir|AA2182| </a>filler AA2182                                             <a href=#AA2182>168</a>     1e-59
+<a title="Show report for AA2181" href="https://www.ncbi.nlm.nih.gov/protein/AA2181?report=genbank&log$=prottop&blast_rank=19&RID=" >pir|AA2181| </a>filler AA2181                                             <a href=#AA2181>168</a>     1e-59
+<a title="Show report for AA2180" href="https://www.ncbi.nlm.nih.gov/protein/AA2180?report=genbank&log$=prottop&blast_rank=20&RID=" >pir|AA2180| </a>filler AA2180                                             <a href=#AA2180>168</a>     1e-59
+<a title="Show report for AA2179" href="https://www.ncbi.nlm.nih.gov/protein/AA2179?report=genbank&log$=prottop&blast_rank=21&RID=" >pir|AA2179| </a>filler AA2179                                             <a href=#AA2179>168</a>     1e-59
+<a title="Show report for AA2178" href="https://www.ncbi.nlm.nih.gov/protein/AA2178?report=genbank&log$=prottop&blast_rank=22&RID=" >pir|AA2178| </a>filler AA2178                                             <a href=#AA2178>168</a>     1e-59
+<a title="Show report for AA2177" href="https://www.ncbi.nlm.nih.gov/protein/AA2177?report=genbank&log$=prottop&blast_rank=23&RID=" >pir|AA2177| </a>filler AA2177                                             <a href=#AA2177>168</a>     1e-59
+<a title="Show report for AA2176" href="https://www.ncbi.nlm.nih.gov/protein/AA2176?report=genbank&log$=prottop&blast_rank=24&RID=" >pir|AA2176| </a>filler AA2176                                             <a href=#AA2176>168</a>     1e-59
+<a title="Show report for AA2175" href="https://www.ncbi.nlm.nih.gov/protein/AA2175?report=genbank&log$=prottop&blast_rank=25&RID=" >pir|AA2175| </a>filler AA2175                                             <a href=#AA2175>168</a>     1e-59
+<a title="Show report for AA2174" href="https://www.ncbi.nlm.nih.gov/protein/AA2174?report=genbank&log$=prottop&blast_rank=26&RID=" >pir|AA2174| </a>filler AA2174                                             <a href=#AA2174>168</a>     1e-59
+<a title="Show report for AA2173" href="https://www.ncbi.nlm.nih.gov/protein/AA2173?report=genbank&log$=prottop&blast_rank=27&RID=" >pir|AA2173| </a>filler AA2173                                             <a href=#AA2173>168</a>     1e-59
+<a title="Show report for AA2172" href="https://www.ncbi.nlm.nih.gov/protein/AA2172?report=genbank&log$=prottop&blast_rank=28&RID=" >pir|AA2172| </a>filler AA2172                                             <a href=#AA2172>168</a>     1e-59
+<a title="Show report for AA2171" href="https://www.ncbi.nlm.nih.gov/protein/AA2171?report=genbank&log$=prottop&blast_rank=29&RID=" >pir|AA2171| </a>filler AA2171                                             <a href=#AA2171>168</a>     1e-59
+<a title="Show report for AA2170" href="https://www.ncbi.nlm.nih.gov/protein/AA2170?report=genbank&log$=prottop&blast_rank=30&RID=" >pir|AA2170| </a>filler AA2170                                             <a href=#AA2170>168</a>     1e-59
+<a title="Show report for AA2169" href="https://www.ncbi.nlm.nih.gov/protein/AA2169?report=genbank&log$=prottop&blast_rank=31&RID=" >pir|AA2169| </a>filler AA2169                                             <a href=#AA2169>168</a>     1e-59
+<a title="Show report for AA2168" href="https://www.ncbi.nlm.nih.gov/protein/AA2168?report=genbank&log$=prottop&blast_rank=32&RID=" >pir|AA2168| </a>filler AA2168                                             <a href=#AA2168>168</a>     1e-59
+<a title="Show report for AA2167" href="https://www.ncbi.nlm.nih.gov/protein/AA2167?report=genbank&log$=prottop&blast_rank=33&RID=" >pir|AA2167| </a>filler AA2167                                             <a href=#AA2167>168</a>     1e-59
+<a title="Show report for AA2166" href="https://www.ncbi.nlm.nih.gov/protein/AA2166?report=genbank&log$=prottop&blast_rank=34&RID=" >pir|AA2166| </a>filler AA2166                                             <a href=#AA2166>168</a>     1e-59
+<a title="Show report for AA2165" href="https://www.ncbi.nlm.nih.gov/protein/AA2165?report=genbank&log$=prottop&blast_rank=35&RID=" >pir|AA2165| </a>filler AA2165                                             <a href=#AA2165>168</a>     1e-59
+<a title="Show report for AA2164" href="https://www.ncbi.nlm.nih.gov/protein/AA2164?report=genbank&log$=prottop&blast_rank=36&RID=" >pir|AA2164| </a>filler AA2164                                             <a href=#AA2164>168</a>     1e-59
+<a title="Show report for AA2163" href="https://www.ncbi.nlm.nih.gov/protein/AA2163?report=genbank&log$=prottop&blast_rank=37&RID=" >pir|AA2163| </a>filler AA2163                                             <a href=#AA2163>168</a>     1e-59
+<a title="Show report for AA2162" href="https://www.ncbi.nlm.nih.gov/protein/AA2162?report=genbank&log$=prottop&blast_rank=38&RID=" >pir|AA2162| </a>filler AA2162                                             <a href=#AA2162>168</a>     1e-59
+<a title="Show report for AA2161" href="https://www.ncbi.nlm.nih.gov/protein/AA2161?report=genbank&log$=prottop&blast_rank=39&RID=" >pir|AA2161| </a>filler AA2161                                             <a href=#AA2161>168</a>     1e-59
+<a title="Show report for AA2160" href="https://www.ncbi.nlm.nih.gov/protein/AA2160?report=genbank&log$=prottop&blast_rank=40&RID=" >pir|AA2160| </a>filler AA2160                                             <a href=#AA2160>168</a>     1e-59
+<a title="Show report for AA2159" href="https://www.ncbi.nlm.nih.gov/protein/AA2159?report=genbank&log$=prottop&blast_rank=41&RID=" >pir|AA2159| </a>filler AA2159                                             <a href=#AA2159>168</a>     1e-59
+<a title="Show report for AA2158" href="https://www.ncbi.nlm.nih.gov/protein/AA2158?report=genbank&log$=prottop&blast_rank=42&RID=" >pir|AA2158| </a>filler AA2158                                             <a href=#AA2158>168</a>     1e-59
+<a title="Show report for AA2157" href="https://www.ncbi.nlm.nih.gov/protein/AA2157?report=genbank&log$=prottop&blast_rank=43&RID=" >pir|AA2157| </a>filler AA2157                                             <a href=#AA2157>168</a>     1e-59
+<a title="Show report for AA2156" href="https://www.ncbi.nlm.nih.gov/protein/AA2156?report=genbank&log$=prottop&blast_rank=44&RID=" >pir|AA2156| </a>filler AA2156                                             <a href=#AA2156>168</a>     1e-59
+<a title="Show report for AA2155" href="https://www.ncbi.nlm.nih.gov/protein/AA2155?report=genbank&log$=prottop&blast_rank=45&RID=" >pir|AA2155| </a>filler AA2155                                             <a href=#AA2155>168</a>     1e-59
+<a title="Show report for AA2154" href="https://www.ncbi.nlm.nih.gov/protein/AA2154?report=genbank&log$=prottop&blast_rank=46&RID=" >pir|AA2154| </a>filler AA2154                                             <a href=#AA2154>168</a>     1e-59
+<a title="Show report for AA2153" href="https://www.ncbi.nlm.nih.gov/protein/AA2153?report=genbank&log$=prottop&blast_rank=47&RID=" >pir|AA2153| </a>filler AA2153                                             <a href=#AA2153>168</a>     1e-59
+<a title="Show report for AA2152" href="https://www.ncbi.nlm.nih.gov/protein/AA2152?report=genbank&log$=prottop&blast_rank=48&RID=" >pir|AA2152| </a>filler AA2152                                             <a href=#AA2152>168</a>     1e-59
+<a title="Show report for AA2151" href="https://www.ncbi.nlm.nih.gov/protein/AA2151?report=genbank&log$=prottop&blast_rank=49&RID=" >pir|AA2151| </a>filler AA2151                                             <a href=#AA2151>168</a>     1e-59
+<a title="Show report for AA2150" href="https://www.ncbi.nlm.nih.gov/protein/AA2150?report=genbank&log$=prottop&blast_rank=50&RID=" >pir|AA2150| </a>filler AA2150                                             <a href=#AA2150>168</a>     1e-59
+<a title="Show report for AA2149" href="https://www.ncbi.nlm.nih.gov/protein/AA2149?report=genbank&log$=prottop&blast_rank=51&RID=" >pir|AA2149| </a>filler AA2149                                             <a href=#AA2149>168</a>     1e-59
+<a title="Show report for AA2148" href="https://www.ncbi.nlm.nih.gov/protein/AA2148?report=genbank&log$=prottop&blast_rank=52&RID=" >pir|AA2148| </a>filler AA2148                                             <a href=#AA2148>168</a>     1e-59
+<a title="Show report for AA2147" href="https://www.ncbi.nlm.nih.gov/protein/AA2147?report=genbank&log$=prottop&blast_rank=53&RID=" >pir|AA2147| </a>filler AA2147                                             <a href=#AA2147>168</a>     1e-59
+<a title="Show report for AA2146" href="https://www.ncbi.nlm.nih.gov/protein/AA2146?report=genbank&log$=prottop&blast_rank=54&RID=" >pir|AA2146| </a>filler AA2146                                             <a href=#AA2146>168</a>     1e-59
+<a title="Show report for AA2145" href="https://www.ncbi.nlm.nih.gov/protein/AA2145?report=genbank&log$=prottop&blast_rank=55&RID=" >pir|AA2145| </a>filler AA2145                                             <a href=#AA2145>168</a>     1e-59
+<a title="Show report for AA2144" href="https://www.ncbi.nlm.nih.gov/protein/AA2144?report=genbank&log$=prottop&blast_rank=56&RID=" >pir|AA2144| </a>filler AA2144                                             <a href=#AA2144>168</a>     1e-59
+<a title="Show report for AA2143" href="https://www.ncbi.nlm.nih.gov/protein/AA2143?report=genbank&log$=prottop&blast_rank=57&RID=" >pir|AA2143| </a>filler AA2143                                             <a href=#AA2143>168</a>     1e-59
+<a title="Show report for AA2142" href="https://www.ncbi.nlm.nih.gov/protein/AA2142?report=genbank&log$=prottop&blast_rank=58&RID=" >pir|AA2142| </a>filler AA2142                                             <a href=#AA2142>168</a>     1e-59
+<a title="Show report for AA2141" href="https://www.ncbi.nlm.nih.gov/protein/AA2141?report=genbank&log$=prottop&blast_rank=59&RID=" >pir|AA2141| </a>filler AA2141                                             <a href=#AA2141>168</a>     1e-59
+<a title="Show report for AA2140" href="https://www.ncbi.nlm.nih.gov/protein/AA2140?report=genbank&log$=prottop&blast_rank=60&RID=" >pir|AA2140| </a>filler AA2140                                             <a href=#AA2140>168</a>     1e-59
+<a title="Show report for AA2139" href="https://www.ncbi.nlm.nih.gov/protein/AA2139?report=genbank&log$=prottop&blast_rank=61&RID=" >pir|AA2139| </a>filler AA2139                                             <a href=#AA2139>168</a>     1e-59
+<a title="Show report for AA2138" href="https://www.ncbi.nlm.nih.gov/protein/AA2138?report=genbank&log$=prottop&blast_rank=62&RID=" >pir|AA2138| </a>filler AA2138                                             <a href=#AA2138>168</a>     1e-59
+<a title="Show report for AA2137" href="https://www.ncbi.nlm.nih.gov/protein/AA2137?report=genbank&log$=prottop&blast_rank=63&RID=" >pir|AA2137| </a>filler AA2137                                             <a href=#AA2137>168</a>     1e-59
+<a title="Show report for AA2136" href="https://www.ncbi.nlm.nih.gov/protein/AA2136?report=genbank&log$=prottop&blast_rank=64&RID=" >pir|AA2136| </a>filler AA2136                                             <a href=#AA2136>168</a>     1e-59
+<a title="Show report for AA2135" href="https://www.ncbi.nlm.nih.gov/protein/AA2135?report=genbank&log$=prottop&blast_rank=65&RID=" >pir|AA2135| </a>filler AA2135                                             <a href=#AA2135>168</a>     1e-59
+<a title="Show report for AA2134" href="https://www.ncbi.nlm.nih.gov/protein/AA2134?report=genbank&log$=prottop&blast_rank=66&RID=" >pir|AA2134| </a>filler AA2134                                             <a href=#AA2134>168</a>     1e-59
+<a title="Show report for AA2133" href="https://www.ncbi.nlm.nih.gov/protein/AA2133?report=genbank&log$=prottop&blast_rank=67&RID=" >pir|AA2133| </a>filler AA2133                                             <a href=#AA2133>168</a>     1e-59
+<a title="Show report for AA2132" href="https://www.ncbi.nlm.nih.gov/protein/AA2132?report=genbank&log$=prottop&blast_rank=68&RID=" >pir|AA2132| </a>filler AA2132                                             <a href=#AA2132>168</a>     1e-59
+<a title="Show report for AA2131" href="https://www.ncbi.nlm.nih.gov/protein/AA2131?report=genbank&log$=prottop&blast_rank=69&RID=" >pir|AA2131| </a>filler AA2131                                             <a href=#AA2131>168</a>     1e-59
+<a title="Show report for AA2130" href="https://www.ncbi.nlm.nih.gov/protein/AA2130?report=genbank&log$=prottop&blast_rank=70&RID=" >pir|AA2130| </a>filler AA2130                                             <a href=#AA2130>168</a>     1e-59
+<a title="Show report for AA2129" href="https://www.ncbi.nlm.nih.gov/protein/AA2129?report=genbank&log$=prottop&blast_rank=71&RID=" >pir|AA2129| </a>filler AA2129                                             <a href=#AA2129>168</a>     1e-59
+<a title="Show report for AA2128" href="https://www.ncbi.nlm.nih.gov/protein/AA2128?report=genbank&log$=prottop&blast_rank=72&RID=" >pir|AA2128| </a>filler AA2128                                             <a href=#AA2128>168</a>     1e-59
+<a title="Show report for AA2127" href="https://www.ncbi.nlm.nih.gov/protein/AA2127?report=genbank&log$=prottop&blast_rank=73&RID=" >pir|AA2127| </a>filler AA2127                                             <a href=#AA2127>168</a>     1e-59
+<a title="Show report for AA2126" href="https://www.ncbi.nlm.nih.gov/protein/AA2126?report=genbank&log$=prottop&blast_rank=74&RID=" >pir|AA2126| </a>filler AA2126                                             <a href=#AA2126>168</a>     1e-59
+<a title="Show report for AA2125" href="https://www.ncbi.nlm.nih.gov/protein/AA2125?report=genbank&log$=prottop&blast_rank=75&RID=" >pir|AA2125| </a>filler AA2125                                             <a href=#AA2125>168</a>     1e-59
+<a title="Show report for AA2124" href="https://www.ncbi.nlm.nih.gov/protein/AA2124?report=genbank&log$=prottop&blast_rank=76&RID=" >pir|AA2124| </a>filler AA2124                                             <a href=#AA2124>168</a>     1e-59
+<a title="Show report for AA2123" href="https://www.ncbi.nlm.nih.gov/protein/AA2123?report=genbank&log$=prottop&blast_rank=77&RID=" >pir|AA2123| </a>filler AA2123                                             <a href=#AA2123>168</a>     1e-59
+<a title="Show report for AA2122" href="https://www.ncbi.nlm.nih.gov/protein/AA2122?report=genbank&log$=prottop&blast_rank=78&RID=" >pir|AA2122| </a>filler AA2122                                             <a href=#AA2122>168</a>     1e-59
+<a title="Show report for AA2121" href="https://www.ncbi.nlm.nih.gov/protein/AA2121?report=genbank&log$=prottop&blast_rank=79&RID=" >pir|AA2121| </a>filler AA2121                                             <a href=#AA2121>168</a>     1e-59
+<a title="Show report for AA2120" href="https://www.ncbi.nlm.nih.gov/protein/AA2120?report=genbank&log$=prottop&blast_rank=80&RID=" >pir|AA2120| </a>filler AA2120                                             <a href=#AA2120>168</a>     1e-59
+<a title="Show report for AA2119" href="https://www.ncbi.nlm.nih.gov/protein/AA2119?report=genbank&log$=prottop&blast_rank=81&RID=" >pir|AA2119| </a>filler AA2119                                             <a href=#AA2119>168</a>     1e-59
+<a title="Show report for AA2118" href="https://www.ncbi.nlm.nih.gov/protein/AA2118?report=genbank&log$=prottop&blast_rank=82&RID=" >pir|AA2118| </a>filler AA2118                                             <a href=#AA2118>168</a>     1e-59
+<a title="Show report for AA2117" href="https://www.ncbi.nlm.nih.gov/protein/AA2117?report=genbank&log$=prottop&blast_rank=83&RID=" >pir|AA2117| </a>filler AA2117                                             <a href=#AA2117>168</a>     1e-59
+<a title="Show report for AA2116" href="https://www.ncbi.nlm.nih.gov/protein/AA2116?report=genbank&log$=prottop&blast_rank=84&RID=" >pir|AA2116| </a>filler AA2116                                             <a href=#AA2116>168</a>     1e-59
+<a title="Show report for AA2115" href="https://www.ncbi.nlm.nih.gov/protein/AA2115?report=genbank&log$=prottop&blast_rank=85&RID=" >pir|AA2115| </a>filler AA2115                                             <a href=#AA2115>168</a>     1e-59
+<a title="Show report for AA2114" href="https://www.ncbi.nlm.nih.gov/protein/AA2114?report=genbank&log$=prottop&blast_rank=86&RID=" >pir|AA2114| </a>filler AA2114                                             <a href=#AA2114>168</a>     1e-59
+<a title="Show report for AA2113" href="https://www.ncbi.nlm.nih.gov/protein/AA2113?report=genbank&log$=prottop&blast_rank=87&RID=" >pir|AA2113| </a>filler AA2113                                             <a href=#AA2113>168</a>     1e-59
+<a title="Show report for AA2112" href="https://www.ncbi.nlm.nih.gov/protein/AA2112?report=genbank&log$=prottop&blast_rank=88&RID=" >pir|AA2112| </a>filler AA2112                                             <a href=#AA2112>168</a>     1e-59
+<a title="Show report for AA2111" href="https://www.ncbi.nlm.nih.gov/protein/AA2111?report=genbank&log$=prottop&blast_rank=89&RID=" >pir|AA2111| </a>filler AA2111                                             <a href=#AA2111>168</a>     1e-59
+<a title="Show report for AA2110" href="https://www.ncbi.nlm.nih.gov/protein/AA2110?report=genbank&log$=prottop&blast_rank=90&RID=" >pir|AA2110| </a>filler AA2110                                             <a href=#AA2110>168</a>     1e-59
+<a title="Show report for AA2109" href="https://www.ncbi.nlm.nih.gov/protein/AA2109?report=genbank&log$=prottop&blast_rank=91&RID=" >pir|AA2109| </a>filler AA2109                                             <a href=#AA2109>168</a>     1e-59
+<a title="Show report for AA2108" href="https://www.ncbi.nlm.nih.gov/protein/AA2108?report=genbank&log$=prottop&blast_rank=92&RID=" >pir|AA2108| </a>filler AA2108                                             <a href=#AA2108>168</a>     1e-59
+<a title="Show report for AA2107" href="https://www.ncbi.nlm.nih.gov/protein/AA2107?report=genbank&log$=prottop&blast_rank=93&RID=" >pir|AA2107| </a>filler AA2107                                             <a href=#AA2107>168</a>     1e-59
+<a title="Show report for AA2106" href="https://www.ncbi.nlm.nih.gov/protein/AA2106?report=genbank&log$=prottop&blast_rank=94&RID=" >pir|AA2106| </a>filler AA2106                                             <a href=#AA2106>168</a>     1e-59
+<a title="Show report for AA2105" href="https://www.ncbi.nlm.nih.gov/protein/AA2105?report=genbank&log$=prottop&blast_rank=95&RID=" >pir|AA2105| </a>filler AA2105                                             <a href=#AA2105>168</a>     1e-59
+<a title="Show report for AA2104" href="https://www.ncbi.nlm.nih.gov/protein/AA2104?report=genbank&log$=prottop&blast_rank=96&RID=" >pir|AA2104| </a>filler AA2104                                             <a href=#AA2104>168</a>     1e-59
+<a title="Show report for AA2103" href="https://www.ncbi.nlm.nih.gov/protein/AA2103?report=genbank&log$=prottop&blast_rank=97&RID=" >pir|AA2103| </a>filler AA2103                                             <a href=#AA2103>168</a>     1e-59
+<a title="Show report for AA2102" href="https://www.ncbi.nlm.nih.gov/protein/AA2102?report=genbank&log$=prottop&blast_rank=98&RID=" >pir|AA2102| </a>filler AA2102                                             <a href=#AA2102>168</a>     1e-59
+<a title="Show report for AA2101" href="https://www.ncbi.nlm.nih.gov/protein/AA2101?report=genbank&log$=prottop&blast_rank=99&RID=" >pir|AA2101| </a>filler AA2101                                             <a href=#AA2101>168</a>     1e-59
+<a title="Show report for AA2100" href="https://www.ncbi.nlm.nih.gov/protein/AA2100?report=genbank&log$=prottop&blast_rank=100&RID=" >pir|AA2100| </a>filler AA2100                                             <a href=#AA2100>168</a>     1e-59
+<a title="Show report for AA2099" href="https://www.ncbi.nlm.nih.gov/protein/AA2099?report=genbank&log$=prottop&blast_rank=101&RID=" >pir|AA2099| </a>filler AA2099                                             <a href=#AA2099>168</a>     1e-59
+<a title="Show report for AA2098" href="https://www.ncbi.nlm.nih.gov/protein/AA2098?report=genbank&log$=prottop&blast_rank=102&RID=" >pir|AA2098| </a>filler AA2098                                             <a href=#AA2098>168</a>     1e-59
+<a title="Show report for AA2097" href="https://www.ncbi.nlm.nih.gov/protein/AA2097?report=genbank&log$=prottop&blast_rank=103&RID=" >pir|AA2097| </a>filler AA2097                                             <a href=#AA2097>168</a>     1e-59
+<a title="Show report for AA2096" href="https://www.ncbi.nlm.nih.gov/protein/AA2096?report=genbank&log$=prottop&blast_rank=104&RID=" >pir|AA2096| </a>filler AA2096                                             <a href=#AA2096>168</a>     1e-59
+<a title="Show report for AA2095" href="https://www.ncbi.nlm.nih.gov/protein/AA2095?report=genbank&log$=prottop&blast_rank=105&RID=" >pir|AA2095| </a>filler AA2095                                             <a href=#AA2095>168</a>     1e-59
+<a title="Show report for AA2094" href="https://www.ncbi.nlm.nih.gov/protein/AA2094?report=genbank&log$=prottop&blast_rank=106&RID=" >pir|AA2094| </a>filler AA2094                                             <a href=#AA2094>168</a>     1e-59
+<a title="Show report for AA2093" href="https://www.ncbi.nlm.nih.gov/protein/AA2093?report=genbank&log$=prottop&blast_rank=107&RID=" >pir|AA2093| </a>filler AA2093                                             <a href=#AA2093>168</a>     1e-59
+<a title="Show report for AA2092" href="https://www.ncbi.nlm.nih.gov/protein/AA2092?report=genbank&log$=prottop&blast_rank=108&RID=" >pir|AA2092| </a>filler AA2092                                             <a href=#AA2092>168</a>     1e-59
+<a title="Show report for AA2091" href="https://www.ncbi.nlm.nih.gov/protein/AA2091?report=genbank&log$=prottop&blast_rank=109&RID=" >pir|AA2091| </a>filler AA2091                                             <a href=#AA2091>168</a>     1e-59
+<a title="Show report for AA2090" href="https://www.ncbi.nlm.nih.gov/protein/AA2090?report=genbank&log$=prottop&blast_rank=110&RID=" >pir|AA2090| </a>filler AA2090                                             <a href=#AA2090>168</a>     1e-59
+<a title="Show report for AA2089" href="https://www.ncbi.nlm.nih.gov/protein/AA2089?report=genbank&log$=prottop&blast_rank=111&RID=" >pir|AA2089| </a>filler AA2089                                             <a href=#AA2089>168</a>     1e-59
+<a title="Show report for AA2088" href="https://www.ncbi.nlm.nih.gov/protein/AA2088?report=genbank&log$=prottop&blast_rank=112&RID=" >pir|AA2088| </a>filler AA2088                                             <a href=#AA2088>168</a>     1e-59
+<a title="Show report for AA2087" href="https://www.ncbi.nlm.nih.gov/protein/AA2087?report=genbank&log$=prottop&blast_rank=113&RID=" >pir|AA2087| </a>filler AA2087                                             <a href=#AA2087>168</a>     1e-59
+<a title="Show report for AA2086" href="https://www.ncbi.nlm.nih.gov/protein/AA2086?report=genbank&log$=prottop&blast_rank=114&RID=" >pir|AA2086| </a>filler AA2086                                             <a href=#AA2086>168</a>     1e-59
+<a title="Show report for AA2085" href="https://www.ncbi.nlm.nih.gov/protein/AA2085?report=genbank&log$=prottop&blast_rank=115&RID=" >pir|AA2085| </a>filler AA2085                                             <a href=#AA2085>168</a>     1e-59
+<a title="Show report for AA2084" href="https://www.ncbi.nlm.nih.gov/protein/AA2084?report=genbank&log$=prottop&blast_rank=116&RID=" >pir|AA2084| </a>filler AA2084                                             <a href=#AA2084>168</a>     1e-59
+<a title="Show report for AA2083" href="https://www.ncbi.nlm.nih.gov/protein/AA2083?report=genbank&log$=prottop&blast_rank=117&RID=" >pir|AA2083| </a>filler AA2083                                             <a href=#AA2083>168</a>     1e-59
+<a title="Show report for AA2082" href="https://www.ncbi.nlm.nih.gov/protein/AA2082?report=genbank&log$=prottop&blast_rank=118&RID=" >pir|AA2082| </a>filler AA2082                                             <a href=#AA2082>168</a>     1e-59
+<a title="Show report for AA2081" href="https://www.ncbi.nlm.nih.gov/protein/AA2081?report=genbank&log$=prottop&blast_rank=119&RID=" >pir|AA2081| </a>filler AA2081                                             <a href=#AA2081>168</a>     1e-59
+<a title="Show report for AA2080" href="https://www.ncbi.nlm.nih.gov/protein/AA2080?report=genbank&log$=prottop&blast_rank=120&RID=" >pir|AA2080| </a>filler AA2080                                             <a href=#AA2080>168</a>     1e-59
+<a title="Show report for AA2079" href="https://www.ncbi.nlm.nih.gov/protein/AA2079?report=genbank&log$=prottop&blast_rank=121&RID=" >pir|AA2079| </a>filler AA2079                                             <a href=#AA2079>168</a>     1e-59
+<a title="Show report for AA2078" href="https://www.ncbi.nlm.nih.gov/protein/AA2078?report=genbank&log$=prottop&blast_rank=122&RID=" >pir|AA2078| </a>filler AA2078                                             <a href=#AA2078>168</a>     1e-59
+<a title="Show report for AA2077" href="https://www.ncbi.nlm.nih.gov/protein/AA2077?report=genbank&log$=prottop&blast_rank=123&RID=" >pir|AA2077| </a>filler AA2077                                             <a href=#AA2077>168</a>     1e-59
+<a title="Show report for AA2076" href="https://www.ncbi.nlm.nih.gov/protein/AA2076?report=genbank&log$=prottop&blast_rank=124&RID=" >pir|AA2076| </a>filler AA2076                                             <a href=#AA2076>168</a>     1e-59
+<a title="Show report for AA2075" href="https://www.ncbi.nlm.nih.gov/protein/AA2075?report=genbank&log$=prottop&blast_rank=125&RID=" >pir|AA2075| </a>filler AA2075                                             <a href=#AA2075>168</a>     1e-59
+<a title="Show report for AA2074" href="https://www.ncbi.nlm.nih.gov/protein/AA2074?report=genbank&log$=prottop&blast_rank=126&RID=" >pir|AA2074| </a>filler AA2074                                             <a href=#AA2074>168</a>     1e-59
+<a title="Show report for AA2073" href="https://www.ncbi.nlm.nih.gov/protein/AA2073?report=genbank&log$=prottop&blast_rank=127&RID=" >pir|AA2073| </a>filler AA2073                                             <a href=#AA2073>168</a>     1e-59
+<a title="Show report for AA2072" href="https://www.ncbi.nlm.nih.gov/protein/AA2072?report=genbank&log$=prottop&blast_rank=128&RID=" >pir|AA2072| </a>filler AA2072                                             <a href=#AA2072>168</a>     1e-59
+<a title="Show report for AA2071" href="https://www.ncbi.nlm.nih.gov/protein/AA2071?report=genbank&log$=prottop&blast_rank=129&RID=" >pir|AA2071| </a>filler AA2071                                             <a href=#AA2071>168</a>     1e-59
+<a title="Show report for AA2070" href="https://www.ncbi.nlm.nih.gov/protein/AA2070?report=genbank&log$=prottop&blast_rank=130&RID=" >pir|AA2070| </a>filler AA2070                                             <a href=#AA2070>168</a>     1e-59
+<a title="Show report for AA2069" href="https://www.ncbi.nlm.nih.gov/protein/AA2069?report=genbank&log$=prottop&blast_rank=131&RID=" >pir|AA2069| </a>filler AA2069                                             <a href=#AA2069>168</a>     1e-59
+<a title="Show report for AA2068" href="https://www.ncbi.nlm.nih.gov/protein/AA2068?report=genbank&log$=prottop&blast_rank=132&RID=" >pir|AA2068| </a>filler AA2068                                             <a href=#AA2068>168</a>     1e-59
+<a title="Show report for AA2067" href="https://www.ncbi.nlm.nih.gov/protein/AA2067?report=genbank&log$=prottop&blast_rank=133&RID=" >pir|AA2067| </a>filler AA2067                                             <a href=#AA2067>168</a>     1e-59
+<a title="Show report for AA2066" href="https://www.ncbi.nlm.nih.gov/protein/AA2066?report=genbank&log$=prottop&blast_rank=134&RID=" >pir|AA2066| </a>filler AA2066                                             <a href=#AA2066>168</a>     1e-59
+<a title="Show report for AA2065" href="https://www.ncbi.nlm.nih.gov/protein/AA2065?report=genbank&log$=prottop&blast_rank=135&RID=" >pir|AA2065| </a>filler AA2065                                             <a href=#AA2065>168</a>     1e-59
+<a title="Show report for AA2064" href="https://www.ncbi.nlm.nih.gov/protein/AA2064?report=genbank&log$=prottop&blast_rank=136&RID=" >pir|AA2064| </a>filler AA2064                                             <a href=#AA2064>168</a>     1e-59
+<a title="Show report for AA2063" href="https://www.ncbi.nlm.nih.gov/protein/AA2063?report=genbank&log$=prottop&blast_rank=137&RID=" >pir|AA2063| </a>filler AA2063                                             <a href=#AA2063>168</a>     1e-59
+<a title="Show report for AA2062" href="https://www.ncbi.nlm.nih.gov/protein/AA2062?report=genbank&log$=prottop&blast_rank=138&RID=" >pir|AA2062| </a>filler AA2062                                             <a href=#AA2062>168</a>     1e-59
+<a title="Show report for AA2061" href="https://www.ncbi.nlm.nih.gov/protein/AA2061?report=genbank&log$=prottop&blast_rank=139&RID=" >pir|AA2061| </a>filler AA2061                                             <a href=#AA2061>168</a>     1e-59
+<a title="Show report for AA2060" href="https://www.ncbi.nlm.nih.gov/protein/AA2060?report=genbank&log$=prottop&blast_rank=140&RID=" >pir|AA2060| </a>filler AA2060                                             <a href=#AA2060>168</a>     1e-59
+<a title="Show report for AA2059" href="https://www.ncbi.nlm.nih.gov/protein/AA2059?report=genbank&log$=prottop&blast_rank=141&RID=" >pir|AA2059| </a>filler AA2059                                             <a href=#AA2059>168</a>     1e-59
+<a title="Show report for AA2058" href="https://www.ncbi.nlm.nih.gov/protein/AA2058?report=genbank&log$=prottop&blast_rank=142&RID=" >pir|AA2058| </a>filler AA2058                                             <a href=#AA2058>168</a>     1e-59
+<a title="Show report for AA2057" href="https://www.ncbi.nlm.nih.gov/protein/AA2057?report=genbank&log$=prottop&blast_rank=143&RID=" >pir|AA2057| </a>filler AA2057                                             <a href=#AA2057>168</a>     1e-59
+<a title="Show report for AA2056" href="https://www.ncbi.nlm.nih.gov/protein/AA2056?report=genbank&log$=prottop&blast_rank=144&RID=" >pir|AA2056| </a>filler AA2056                                             <a href=#AA2056>168</a>     1e-59
+<a title="Show report for AA2055" href="https://www.ncbi.nlm.nih.gov/protein/AA2055?report=genbank&log$=prottop&blast_rank=145&RID=" >pir|AA2055| </a>filler AA2055                                             <a href=#AA2055>168</a>     1e-59
+<a title="Show report for AA2054" href="https://www.ncbi.nlm.nih.gov/protein/AA2054?report=genbank&log$=prottop&blast_rank=146&RID=" >pir|AA2054| </a>filler AA2054                                             <a href=#AA2054>168</a>     1e-59
+<a title="Show report for AA2053" href="https://www.ncbi.nlm.nih.gov/protein/AA2053?report=genbank&log$=prottop&blast_rank=147&RID=" >pir|AA2053| </a>filler AA2053                                             <a href=#AA2053>168</a>     1e-59
+<a title="Show report for AA2052" href="https://www.ncbi.nlm.nih.gov/protein/AA2052?report=genbank&log$=prottop&blast_rank=148&RID=" >pir|AA2052| </a>filler AA2052                                             <a href=#AA2052>168</a>     1e-59
+<a title="Show report for AA2051" href="https://www.ncbi.nlm.nih.gov/protein/AA2051?report=genbank&log$=prottop&blast_rank=149&RID=" >pir|AA2051| </a>filler AA2051                                             <a href=#AA2051>168</a>     1e-59
+<a title="Show report for AA2050" href="https://www.ncbi.nlm.nih.gov/protein/AA2050?report=genbank&log$=prottop&blast_rank=150&RID=" >pir|AA2050| </a>filler AA2050                                             <a href=#AA2050>168</a>     1e-59
+<a title="Show report for AA2049" href="https://www.ncbi.nlm.nih.gov/protein/AA2049?report=genbank&log$=prottop&blast_rank=151&RID=" >pir|AA2049| </a>filler AA2049                                             <a href=#AA2049>168</a>     1e-59
+<a title="Show report for AA2048" href="https://www.ncbi.nlm.nih.gov/protein/AA2048?report=genbank&log$=prottop&blast_rank=152&RID=" >pir|AA2048| </a>filler AA2048                                             <a href=#AA2048>168</a>     1e-59
+<a title="Show report for AA2047" href="https://www.ncbi.nlm.nih.gov/protein/AA2047?report=genbank&log$=prottop&blast_rank=153&RID=" >pir|AA2047| </a>filler AA2047                                             <a href=#AA2047>168</a>     1e-59
+<a title="Show report for AA2046" href="https://www.ncbi.nlm.nih.gov/protein/AA2046?report=genbank&log$=prottop&blast_rank=154&RID=" >pir|AA2046| </a>filler AA2046                                             <a href=#AA2046>168</a>     1e-59
+<a title="Show report for AA2045" href="https://www.ncbi.nlm.nih.gov/protein/AA2045?report=genbank&log$=prottop&blast_rank=155&RID=" >pir|AA2045| </a>filler AA2045                                             <a href=#AA2045>168</a>     1e-59
+<a title="Show report for AA2044" href="https://www.ncbi.nlm.nih.gov/protein/AA2044?report=genbank&log$=prottop&blast_rank=156&RID=" >pir|AA2044| </a>filler AA2044                                             <a href=#AA2044>168</a>     1e-59
+<a title="Show report for AA2043" href="https://www.ncbi.nlm.nih.gov/protein/AA2043?report=genbank&log$=prottop&blast_rank=157&RID=" >pir|AA2043| </a>filler AA2043                                             <a href=#AA2043>168</a>     1e-59
+<a title="Show report for AA2042" href="https://www.ncbi.nlm.nih.gov/protein/AA2042?report=genbank&log$=prottop&blast_rank=158&RID=" >pir|AA2042| </a>filler AA2042                                             <a href=#AA2042>168</a>     1e-59
+<a title="Show report for AA2041" href="https://www.ncbi.nlm.nih.gov/protein/AA2041?report=genbank&log$=prottop&blast_rank=159&RID=" >pir|AA2041| </a>filler AA2041                                             <a href=#AA2041>168</a>     1e-59
+<a title="Show report for AA2040" href="https://www.ncbi.nlm.nih.gov/protein/AA2040?report=genbank&log$=prottop&blast_rank=160&RID=" >pir|AA2040| </a>filler AA2040                                             <a href=#AA2040>168</a>     1e-59
+<a title="Show report for AA2039" href="https://www.ncbi.nlm.nih.gov/protein/AA2039?report=genbank&log$=prottop&blast_rank=161&RID=" >pir|AA2039| </a>filler AA2039                                             <a href=#AA2039>168</a>     1e-59
+<a title="Show report for AA2038" href="https://www.ncbi.nlm.nih.gov/protein/AA2038?report=genbank&log$=prottop&blast_rank=162&RID=" >pir|AA2038| </a>filler AA2038                                             <a href=#AA2038>168</a>     1e-59
+<a title="Show report for AA2037" href="https://www.ncbi.nlm.nih.gov/protein/AA2037?report=genbank&log$=prottop&blast_rank=163&RID=" >pir|AA2037| </a>filler AA2037                                             <a href=#AA2037>168</a>     1e-59
+<a title="Show report for AA2036" href="https://www.ncbi.nlm.nih.gov/protein/AA2036?report=genbank&log$=prottop&blast_rank=164&RID=" >pir|AA2036| </a>filler AA2036                                             <a href=#AA2036>168</a>     1e-59
+<a title="Show report for AA2035" href="https://www.ncbi.nlm.nih.gov/protein/AA2035?report=genbank&log$=prottop&blast_rank=165&RID=" >pir|AA2035| </a>filler AA2035                                             <a href=#AA2035>168</a>     1e-59
+<a title="Show report for AA2034" href="https://www.ncbi.nlm.nih.gov/protein/AA2034?report=genbank&log$=prottop&blast_rank=166&RID=" >pir|AA2034| </a>filler AA2034                                             <a href=#AA2034>168</a>     1e-59
+<a title="Show report for AA2033" href="https://www.ncbi.nlm.nih.gov/protein/AA2033?report=genbank&log$=prottop&blast_rank=167&RID=" >pir|AA2033| </a>filler AA2033                                             <a href=#AA2033>168</a>     1e-59
+<a title="Show report for AA2032" href="https://www.ncbi.nlm.nih.gov/protein/AA2032?report=genbank&log$=prottop&blast_rank=168&RID=" >pir|AA2032| </a>filler AA2032                                             <a href=#AA2032>168</a>     1e-59
+<a title="Show report for AA2031" href="https://www.ncbi.nlm.nih.gov/protein/AA2031?report=genbank&log$=prottop&blast_rank=169&RID=" >pir|AA2031| </a>filler AA2031                                             <a href=#AA2031>168</a>     1e-59
+<a title="Show report for AA2030" href="https://www.ncbi.nlm.nih.gov/protein/AA2030?report=genbank&log$=prottop&blast_rank=170&RID=" >pir|AA2030| </a>filler AA2030                                             <a href=#AA2030>168</a>     1e-59
+<a title="Show report for AA2029" href="https://www.ncbi.nlm.nih.gov/protein/AA2029?report=genbank&log$=prottop&blast_rank=171&RID=" >pir|AA2029| </a>filler AA2029                                             <a href=#AA2029>168</a>     1e-59
+<a title="Show report for AA2028" href="https://www.ncbi.nlm.nih.gov/protein/AA2028?report=genbank&log$=prottop&blast_rank=172&RID=" >pir|AA2028| </a>filler AA2028                                             <a href=#AA2028>168</a>     1e-59
+<a title="Show report for AA2027" href="https://www.ncbi.nlm.nih.gov/protein/AA2027?report=genbank&log$=prottop&blast_rank=173&RID=" >pir|AA2027| </a>filler AA2027                                             <a href=#AA2027>168</a>     1e-59
+<a title="Show report for AA2026" href="https://www.ncbi.nlm.nih.gov/protein/AA2026?report=genbank&log$=prottop&blast_rank=174&RID=" >pir|AA2026| </a>filler AA2026                                             <a href=#AA2026>168</a>     1e-59
+<a title="Show report for AA2025" href="https://www.ncbi.nlm.nih.gov/protein/AA2025?report=genbank&log$=prottop&blast_rank=175&RID=" >pir|AA2025| </a>filler AA2025                                             <a href=#AA2025>168</a>     1e-59
+<a title="Show report for AA2024" href="https://www.ncbi.nlm.nih.gov/protein/AA2024?report=genbank&log$=prottop&blast_rank=176&RID=" >pir|AA2024| </a>filler AA2024                                             <a href=#AA2024>168</a>     1e-59
+<a title="Show report for AA2023" href="https://www.ncbi.nlm.nih.gov/protein/AA2023?report=genbank&log$=prottop&blast_rank=177&RID=" >pir|AA2023| </a>filler AA2023                                             <a href=#AA2023>168</a>     1e-59
+<a title="Show report for AA2022" href="https://www.ncbi.nlm.nih.gov/protein/AA2022?report=genbank&log$=prottop&blast_rank=178&RID=" >pir|AA2022| </a>filler AA2022                                             <a href=#AA2022>168</a>     1e-59
+<a title="Show report for AA2021" href="https://www.ncbi.nlm.nih.gov/protein/AA2021?report=genbank&log$=prottop&blast_rank=179&RID=" >pir|AA2021| </a>filler AA2021                                             <a href=#AA2021>168</a>     1e-59
+<a title="Show report for AA2020" href="https://www.ncbi.nlm.nih.gov/protein/AA2020?report=genbank&log$=prottop&blast_rank=180&RID=" >pir|AA2020| </a>filler AA2020                                             <a href=#AA2020>168</a>     1e-59
+<a title="Show report for AA2019" href="https://www.ncbi.nlm.nih.gov/protein/AA2019?report=genbank&log$=prottop&blast_rank=181&RID=" >pir|AA2019| </a>filler AA2019                                             <a href=#AA2019>168</a>     1e-59
+<a title="Show report for AA2018" href="https://www.ncbi.nlm.nih.gov/protein/AA2018?report=genbank&log$=prottop&blast_rank=182&RID=" >pir|AA2018| </a>filler AA2018                                             <a href=#AA2018>168</a>     1e-59
+<a title="Show report for AA2017" href="https://www.ncbi.nlm.nih.gov/protein/AA2017?report=genbank&log$=prottop&blast_rank=183&RID=" >pir|AA2017| </a>filler AA2017                                             <a href=#AA2017>168</a>     1e-59
+<a title="Show report for AA2016" href="https://www.ncbi.nlm.nih.gov/protein/AA2016?report=genbank&log$=prottop&blast_rank=184&RID=" >pir|AA2016| </a>filler AA2016                                             <a href=#AA2016>168</a>     1e-59
+<a title="Show report for AA2015" href="https://www.ncbi.nlm.nih.gov/protein/AA2015?report=genbank&log$=prottop&blast_rank=185&RID=" >pir|AA2015| </a>filler AA2015                                             <a href=#AA2015>168</a>     1e-59
+<a title="Show report for AA2014" href="https://www.ncbi.nlm.nih.gov/protein/AA2014?report=genbank&log$=prottop&blast_rank=186&RID=" >pir|AA2014| </a>filler AA2014                                             <a href=#AA2014>168</a>     1e-59
+<a title="Show report for AA2013" href="https://www.ncbi.nlm.nih.gov/protein/AA2013?report=genbank&log$=prottop&blast_rank=187&RID=" >pir|AA2013| </a>filler AA2013                                             <a href=#AA2013>168</a>     1e-59
+<a title="Show report for AA2012" href="https://www.ncbi.nlm.nih.gov/protein/AA2012?report=genbank&log$=prottop&blast_rank=188&RID=" >pir|AA2012| </a>filler AA2012                                             <a href=#AA2012>168</a>     1e-59
+<a title="Show report for AA2011" href="https://www.ncbi.nlm.nih.gov/protein/AA2011?report=genbank&log$=prottop&blast_rank=189&RID=" >pir|AA2011| </a>filler AA2011                                             <a href=#AA2011>168</a>     1e-59
+<a title="Show report for AA2010" href="https://www.ncbi.nlm.nih.gov/protein/AA2010?report=genbank&log$=prottop&blast_rank=190&RID=" >pir|AA2010| </a>filler AA2010                                             <a href=#AA2010>168</a>     1e-59
+<a title="Show report for AA2009" href="https://www.ncbi.nlm.nih.gov/protein/AA2009?report=genbank&log$=prottop&blast_rank=191&RID=" >pir|AA2009| </a>filler AA2009                                             <a href=#AA2009>168</a>     1e-59
+<a title="Show report for AA2008" href="https://www.ncbi.nlm.nih.gov/protein/AA2008?report=genbank&log$=prottop&blast_rank=192&RID=" >pir|AA2008| </a>filler AA2008                                             <a href=#AA2008>168</a>     1e-59
+<a title="Show report for AA2007" href="https://www.ncbi.nlm.nih.gov/protein/AA2007?report=genbank&log$=prottop&blast_rank=193&RID=" >pir|AA2007| </a>filler AA2007                                             <a href=#AA2007>168</a>     1e-59
+<a title="Show report for AA2006" href="https://www.ncbi.nlm.nih.gov/protein/AA2006?report=genbank&log$=prottop&blast_rank=194&RID=" >pir|AA2006| </a>filler AA2006                                             <a href=#AA2006>168</a>     1e-59
+<a title="Show report for AA2005" href="https://www.ncbi.nlm.nih.gov/protein/AA2005?report=genbank&log$=prottop&blast_rank=195&RID=" >pir|AA2005| </a>filler AA2005                                             <a href=#AA2005>168</a>     1e-59
+<a title="Show report for AA2004" href="https://www.ncbi.nlm.nih.gov/protein/AA2004?report=genbank&log$=prottop&blast_rank=196&RID=" >pir|AA2004| </a>filler AA2004                                             <a href=#AA2004>168</a>     1e-59
+<a title="Show report for AA2003" href="https://www.ncbi.nlm.nih.gov/protein/AA2003?report=genbank&log$=prottop&blast_rank=197&RID=" >pir|AA2003| </a>filler AA2003                                             <a href=#AA2003>168</a>     1e-59
+<a title="Show report for AA2002" href="https://www.ncbi.nlm.nih.gov/protein/AA2002?report=genbank&log$=prottop&blast_rank=198&RID=" >pir|AA2002| </a>filler AA2002                                             <a href=#AA2002>168</a>     1e-59
+<a title="Show report for AA2001" href="https://www.ncbi.nlm.nih.gov/protein/AA2001?report=genbank&log$=prottop&blast_rank=199&RID=" >pir|AA2001| </a>filler AA2001                                             <a href=#AA2001>168</a>     1e-59
+<a title="Show report for AA2000" href="https://www.ncbi.nlm.nih.gov/protein/AA2000?report=genbank&log$=prottop&blast_rank=200&RID=" >pir|AA2000| </a>filler AA2000                                             <a href=#AA2000>168</a>     1e-59
+<a title="Show report for ABXY" href="https://www.ncbi.nlm.nih.gov/protein/ABXY?report=genbank&log$=prottop&blast_rank=201&RID=" >ABXY </a>db pir AA11 gb ABXY NAMEY                                        <a href=#ABXY>168</a>     1e-59
+
+
+><a title="Show report for AA2199" href="https://www.ncbi.nlm.nih.gov/protein/AA2199?report=genbank&log$=protalign&blast_rank=1&RID=0" >pir|AA2199|</a><a name=AA2199></a> filler AA2199
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2198" href="https://www.ncbi.nlm.nih.gov/protein/AA2198?report=genbank&log$=protalign&blast_rank=2&RID=0" >pir|AA2198|</a><a name=AA2198></a> filler AA2198
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2197" href="https://www.ncbi.nlm.nih.gov/protein/AA2197?report=genbank&log$=protalign&blast_rank=3&RID=0" >pir|AA2197|</a><a name=AA2197></a> filler AA2197
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2196" href="https://www.ncbi.nlm.nih.gov/protein/AA2196?report=genbank&log$=protalign&blast_rank=4&RID=0" >pir|AA2196|</a><a name=AA2196></a> filler AA2196
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2195" href="https://www.ncbi.nlm.nih.gov/protein/AA2195?report=genbank&log$=protalign&blast_rank=5&RID=0" >pir|AA2195|</a><a name=AA2195></a> filler AA2195
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2194" href="https://www.ncbi.nlm.nih.gov/protein/AA2194?report=genbank&log$=protalign&blast_rank=6&RID=0" >pir|AA2194|</a><a name=AA2194></a> filler AA2194
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2193" href="https://www.ncbi.nlm.nih.gov/protein/AA2193?report=genbank&log$=protalign&blast_rank=7&RID=0" >pir|AA2193|</a><a name=AA2193></a> filler AA2193
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2192" href="https://www.ncbi.nlm.nih.gov/protein/AA2192?report=genbank&log$=protalign&blast_rank=8&RID=0" >pir|AA2192|</a><a name=AA2192></a> filler AA2192
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2191" href="https://www.ncbi.nlm.nih.gov/protein/AA2191?report=genbank&log$=protalign&blast_rank=9&RID=0" >pir|AA2191|</a><a name=AA2191></a> filler AA2191
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2190" href="https://www.ncbi.nlm.nih.gov/protein/AA2190?report=genbank&log$=protalign&blast_rank=10&RID=0" >pir|AA2190|</a><a name=AA2190></a> filler AA2190
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2189" href="https://www.ncbi.nlm.nih.gov/protein/AA2189?report=genbank&log$=protalign&blast_rank=11&RID=0" >pir|AA2189|</a><a name=AA2189></a> filler AA2189
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2188" href="https://www.ncbi.nlm.nih.gov/protein/AA2188?report=genbank&log$=protalign&blast_rank=12&RID=0" >pir|AA2188|</a><a name=AA2188></a> filler AA2188
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2187" href="https://www.ncbi.nlm.nih.gov/protein/AA2187?report=genbank&log$=protalign&blast_rank=13&RID=0" >pir|AA2187|</a><a name=AA2187></a> filler AA2187
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2186" href="https://www.ncbi.nlm.nih.gov/protein/AA2186?report=genbank&log$=protalign&blast_rank=14&RID=0" >pir|AA2186|</a><a name=AA2186></a> filler AA2186
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2185" href="https://www.ncbi.nlm.nih.gov/protein/AA2185?report=genbank&log$=protalign&blast_rank=15&RID=0" >pir|AA2185|</a><a name=AA2185></a> filler AA2185
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2184" href="https://www.ncbi.nlm.nih.gov/protein/AA2184?report=genbank&log$=protalign&blast_rank=16&RID=0" >pir|AA2184|</a><a name=AA2184></a> filler AA2184
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2183" href="https://www.ncbi.nlm.nih.gov/protein/AA2183?report=genbank&log$=protalign&blast_rank=17&RID=0" >pir|AA2183|</a><a name=AA2183></a> filler AA2183
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2182" href="https://www.ncbi.nlm.nih.gov/protein/AA2182?report=genbank&log$=protalign&blast_rank=18&RID=0" >pir|AA2182|</a><a name=AA2182></a> filler AA2182
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2181" href="https://www.ncbi.nlm.nih.gov/protein/AA2181?report=genbank&log$=protalign&blast_rank=19&RID=0" >pir|AA2181|</a><a name=AA2181></a> filler AA2181
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2180" href="https://www.ncbi.nlm.nih.gov/protein/AA2180?report=genbank&log$=protalign&blast_rank=20&RID=0" >pir|AA2180|</a><a name=AA2180></a> filler AA2180
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2179" href="https://www.ncbi.nlm.nih.gov/protein/AA2179?report=genbank&log$=protalign&blast_rank=21&RID=0" >pir|AA2179|</a><a name=AA2179></a> filler AA2179
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2178" href="https://www.ncbi.nlm.nih.gov/protein/AA2178?report=genbank&log$=protalign&blast_rank=22&RID=0" >pir|AA2178|</a><a name=AA2178></a> filler AA2178
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2177" href="https://www.ncbi.nlm.nih.gov/protein/AA2177?report=genbank&log$=protalign&blast_rank=23&RID=0" >pir|AA2177|</a><a name=AA2177></a> filler AA2177
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2176" href="https://www.ncbi.nlm.nih.gov/protein/AA2176?report=genbank&log$=protalign&blast_rank=24&RID=0" >pir|AA2176|</a><a name=AA2176></a> filler AA2176
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2175" href="https://www.ncbi.nlm.nih.gov/protein/AA2175?report=genbank&log$=protalign&blast_rank=25&RID=0" >pir|AA2175|</a><a name=AA2175></a> filler AA2175
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2174" href="https://www.ncbi.nlm.nih.gov/protein/AA2174?report=genbank&log$=protalign&blast_rank=26&RID=0" >pir|AA2174|</a><a name=AA2174></a> filler AA2174
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2173" href="https://www.ncbi.nlm.nih.gov/protein/AA2173?report=genbank&log$=protalign&blast_rank=27&RID=0" >pir|AA2173|</a><a name=AA2173></a> filler AA2173
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2172" href="https://www.ncbi.nlm.nih.gov/protein/AA2172?report=genbank&log$=protalign&blast_rank=28&RID=0" >pir|AA2172|</a><a name=AA2172></a> filler AA2172
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2171" href="https://www.ncbi.nlm.nih.gov/protein/AA2171?report=genbank&log$=protalign&blast_rank=29&RID=0" >pir|AA2171|</a><a name=AA2171></a> filler AA2171
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2170" href="https://www.ncbi.nlm.nih.gov/protein/AA2170?report=genbank&log$=protalign&blast_rank=30&RID=0" >pir|AA2170|</a><a name=AA2170></a> filler AA2170
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2169" href="https://www.ncbi.nlm.nih.gov/protein/AA2169?report=genbank&log$=protalign&blast_rank=31&RID=0" >pir|AA2169|</a><a name=AA2169></a> filler AA2169
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2168" href="https://www.ncbi.nlm.nih.gov/protein/AA2168?report=genbank&log$=protalign&blast_rank=32&RID=0" >pir|AA2168|</a><a name=AA2168></a> filler AA2168
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2167" href="https://www.ncbi.nlm.nih.gov/protein/AA2167?report=genbank&log$=protalign&blast_rank=33&RID=0" >pir|AA2167|</a><a name=AA2167></a> filler AA2167
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2166" href="https://www.ncbi.nlm.nih.gov/protein/AA2166?report=genbank&log$=protalign&blast_rank=34&RID=0" >pir|AA2166|</a><a name=AA2166></a> filler AA2166
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2165" href="https://www.ncbi.nlm.nih.gov/protein/AA2165?report=genbank&log$=protalign&blast_rank=35&RID=0" >pir|AA2165|</a><a name=AA2165></a> filler AA2165
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2164" href="https://www.ncbi.nlm.nih.gov/protein/AA2164?report=genbank&log$=protalign&blast_rank=36&RID=0" >pir|AA2164|</a><a name=AA2164></a> filler AA2164
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2163" href="https://www.ncbi.nlm.nih.gov/protein/AA2163?report=genbank&log$=protalign&blast_rank=37&RID=0" >pir|AA2163|</a><a name=AA2163></a> filler AA2163
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2162" href="https://www.ncbi.nlm.nih.gov/protein/AA2162?report=genbank&log$=protalign&blast_rank=38&RID=0" >pir|AA2162|</a><a name=AA2162></a> filler AA2162
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2161" href="https://www.ncbi.nlm.nih.gov/protein/AA2161?report=genbank&log$=protalign&blast_rank=39&RID=0" >pir|AA2161|</a><a name=AA2161></a> filler AA2161
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2160" href="https://www.ncbi.nlm.nih.gov/protein/AA2160?report=genbank&log$=protalign&blast_rank=40&RID=0" >pir|AA2160|</a><a name=AA2160></a> filler AA2160
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2159" href="https://www.ncbi.nlm.nih.gov/protein/AA2159?report=genbank&log$=protalign&blast_rank=41&RID=0" >pir|AA2159|</a><a name=AA2159></a> filler AA2159
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2158" href="https://www.ncbi.nlm.nih.gov/protein/AA2158?report=genbank&log$=protalign&blast_rank=42&RID=0" >pir|AA2158|</a><a name=AA2158></a> filler AA2158
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2157" href="https://www.ncbi.nlm.nih.gov/protein/AA2157?report=genbank&log$=protalign&blast_rank=43&RID=0" >pir|AA2157|</a><a name=AA2157></a> filler AA2157
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2156" href="https://www.ncbi.nlm.nih.gov/protein/AA2156?report=genbank&log$=protalign&blast_rank=44&RID=0" >pir|AA2156|</a><a name=AA2156></a> filler AA2156
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2155" href="https://www.ncbi.nlm.nih.gov/protein/AA2155?report=genbank&log$=protalign&blast_rank=45&RID=0" >pir|AA2155|</a><a name=AA2155></a> filler AA2155
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2154" href="https://www.ncbi.nlm.nih.gov/protein/AA2154?report=genbank&log$=protalign&blast_rank=46&RID=0" >pir|AA2154|</a><a name=AA2154></a> filler AA2154
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2153" href="https://www.ncbi.nlm.nih.gov/protein/AA2153?report=genbank&log$=protalign&blast_rank=47&RID=0" >pir|AA2153|</a><a name=AA2153></a> filler AA2153
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2152" href="https://www.ncbi.nlm.nih.gov/protein/AA2152?report=genbank&log$=protalign&blast_rank=48&RID=0" >pir|AA2152|</a><a name=AA2152></a> filler AA2152
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2151" href="https://www.ncbi.nlm.nih.gov/protein/AA2151?report=genbank&log$=protalign&blast_rank=49&RID=0" >pir|AA2151|</a><a name=AA2151></a> filler AA2151
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2150" href="https://www.ncbi.nlm.nih.gov/protein/AA2150?report=genbank&log$=protalign&blast_rank=50&RID=0" >pir|AA2150|</a><a name=AA2150></a> filler AA2150
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2149" href="https://www.ncbi.nlm.nih.gov/protein/AA2149?report=genbank&log$=protalign&blast_rank=51&RID=0" >pir|AA2149|</a><a name=AA2149></a> filler AA2149
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2148" href="https://www.ncbi.nlm.nih.gov/protein/AA2148?report=genbank&log$=protalign&blast_rank=52&RID=0" >pir|AA2148|</a><a name=AA2148></a> filler AA2148
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2147" href="https://www.ncbi.nlm.nih.gov/protein/AA2147?report=genbank&log$=protalign&blast_rank=53&RID=0" >pir|AA2147|</a><a name=AA2147></a> filler AA2147
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2146" href="https://www.ncbi.nlm.nih.gov/protein/AA2146?report=genbank&log$=protalign&blast_rank=54&RID=0" >pir|AA2146|</a><a name=AA2146></a> filler AA2146
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2145" href="https://www.ncbi.nlm.nih.gov/protein/AA2145?report=genbank&log$=protalign&blast_rank=55&RID=0" >pir|AA2145|</a><a name=AA2145></a> filler AA2145
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2144" href="https://www.ncbi.nlm.nih.gov/protein/AA2144?report=genbank&log$=protalign&blast_rank=56&RID=0" >pir|AA2144|</a><a name=AA2144></a> filler AA2144
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2143" href="https://www.ncbi.nlm.nih.gov/protein/AA2143?report=genbank&log$=protalign&blast_rank=57&RID=0" >pir|AA2143|</a><a name=AA2143></a> filler AA2143
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2142" href="https://www.ncbi.nlm.nih.gov/protein/AA2142?report=genbank&log$=protalign&blast_rank=58&RID=0" >pir|AA2142|</a><a name=AA2142></a> filler AA2142
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2141" href="https://www.ncbi.nlm.nih.gov/protein/AA2141?report=genbank&log$=protalign&blast_rank=59&RID=0" >pir|AA2141|</a><a name=AA2141></a> filler AA2141
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2140" href="https://www.ncbi.nlm.nih.gov/protein/AA2140?report=genbank&log$=protalign&blast_rank=60&RID=0" >pir|AA2140|</a><a name=AA2140></a> filler AA2140
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2139" href="https://www.ncbi.nlm.nih.gov/protein/AA2139?report=genbank&log$=protalign&blast_rank=61&RID=0" >pir|AA2139|</a><a name=AA2139></a> filler AA2139
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2138" href="https://www.ncbi.nlm.nih.gov/protein/AA2138?report=genbank&log$=protalign&blast_rank=62&RID=0" >pir|AA2138|</a><a name=AA2138></a> filler AA2138
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2137" href="https://www.ncbi.nlm.nih.gov/protein/AA2137?report=genbank&log$=protalign&blast_rank=63&RID=0" >pir|AA2137|</a><a name=AA2137></a> filler AA2137
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2136" href="https://www.ncbi.nlm.nih.gov/protein/AA2136?report=genbank&log$=protalign&blast_rank=64&RID=0" >pir|AA2136|</a><a name=AA2136></a> filler AA2136
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2135" href="https://www.ncbi.nlm.nih.gov/protein/AA2135?report=genbank&log$=protalign&blast_rank=65&RID=0" >pir|AA2135|</a><a name=AA2135></a> filler AA2135
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2134" href="https://www.ncbi.nlm.nih.gov/protein/AA2134?report=genbank&log$=protalign&blast_rank=66&RID=0" >pir|AA2134|</a><a name=AA2134></a> filler AA2134
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2133" href="https://www.ncbi.nlm.nih.gov/protein/AA2133?report=genbank&log$=protalign&blast_rank=67&RID=0" >pir|AA2133|</a><a name=AA2133></a> filler AA2133
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2132" href="https://www.ncbi.nlm.nih.gov/protein/AA2132?report=genbank&log$=protalign&blast_rank=68&RID=0" >pir|AA2132|</a><a name=AA2132></a> filler AA2132
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2131" href="https://www.ncbi.nlm.nih.gov/protein/AA2131?report=genbank&log$=protalign&blast_rank=69&RID=0" >pir|AA2131|</a><a name=AA2131></a> filler AA2131
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2130" href="https://www.ncbi.nlm.nih.gov/protein/AA2130?report=genbank&log$=protalign&blast_rank=70&RID=0" >pir|AA2130|</a><a name=AA2130></a> filler AA2130
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2129" href="https://www.ncbi.nlm.nih.gov/protein/AA2129?report=genbank&log$=protalign&blast_rank=71&RID=0" >pir|AA2129|</a><a name=AA2129></a> filler AA2129
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2128" href="https://www.ncbi.nlm.nih.gov/protein/AA2128?report=genbank&log$=protalign&blast_rank=72&RID=0" >pir|AA2128|</a><a name=AA2128></a> filler AA2128
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2127" href="https://www.ncbi.nlm.nih.gov/protein/AA2127?report=genbank&log$=protalign&blast_rank=73&RID=0" >pir|AA2127|</a><a name=AA2127></a> filler AA2127
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2126" href="https://www.ncbi.nlm.nih.gov/protein/AA2126?report=genbank&log$=protalign&blast_rank=74&RID=0" >pir|AA2126|</a><a name=AA2126></a> filler AA2126
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2125" href="https://www.ncbi.nlm.nih.gov/protein/AA2125?report=genbank&log$=protalign&blast_rank=75&RID=0" >pir|AA2125|</a><a name=AA2125></a> filler AA2125
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2124" href="https://www.ncbi.nlm.nih.gov/protein/AA2124?report=genbank&log$=protalign&blast_rank=76&RID=0" >pir|AA2124|</a><a name=AA2124></a> filler AA2124
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2123" href="https://www.ncbi.nlm.nih.gov/protein/AA2123?report=genbank&log$=protalign&blast_rank=77&RID=0" >pir|AA2123|</a><a name=AA2123></a> filler AA2123
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2122" href="https://www.ncbi.nlm.nih.gov/protein/AA2122?report=genbank&log$=protalign&blast_rank=78&RID=0" >pir|AA2122|</a><a name=AA2122></a> filler AA2122
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2121" href="https://www.ncbi.nlm.nih.gov/protein/AA2121?report=genbank&log$=protalign&blast_rank=79&RID=0" >pir|AA2121|</a><a name=AA2121></a> filler AA2121
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2120" href="https://www.ncbi.nlm.nih.gov/protein/AA2120?report=genbank&log$=protalign&blast_rank=80&RID=0" >pir|AA2120|</a><a name=AA2120></a> filler AA2120
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2119" href="https://www.ncbi.nlm.nih.gov/protein/AA2119?report=genbank&log$=protalign&blast_rank=81&RID=0" >pir|AA2119|</a><a name=AA2119></a> filler AA2119
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2118" href="https://www.ncbi.nlm.nih.gov/protein/AA2118?report=genbank&log$=protalign&blast_rank=82&RID=0" >pir|AA2118|</a><a name=AA2118></a> filler AA2118
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2117" href="https://www.ncbi.nlm.nih.gov/protein/AA2117?report=genbank&log$=protalign&blast_rank=83&RID=0" >pir|AA2117|</a><a name=AA2117></a> filler AA2117
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2116" href="https://www.ncbi.nlm.nih.gov/protein/AA2116?report=genbank&log$=protalign&blast_rank=84&RID=0" >pir|AA2116|</a><a name=AA2116></a> filler AA2116
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2115" href="https://www.ncbi.nlm.nih.gov/protein/AA2115?report=genbank&log$=protalign&blast_rank=85&RID=0" >pir|AA2115|</a><a name=AA2115></a> filler AA2115
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2114" href="https://www.ncbi.nlm.nih.gov/protein/AA2114?report=genbank&log$=protalign&blast_rank=86&RID=0" >pir|AA2114|</a><a name=AA2114></a> filler AA2114
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2113" href="https://www.ncbi.nlm.nih.gov/protein/AA2113?report=genbank&log$=protalign&blast_rank=87&RID=0" >pir|AA2113|</a><a name=AA2113></a> filler AA2113
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2112" href="https://www.ncbi.nlm.nih.gov/protein/AA2112?report=genbank&log$=protalign&blast_rank=88&RID=0" >pir|AA2112|</a><a name=AA2112></a> filler AA2112
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2111" href="https://www.ncbi.nlm.nih.gov/protein/AA2111?report=genbank&log$=protalign&blast_rank=89&RID=0" >pir|AA2111|</a><a name=AA2111></a> filler AA2111
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2110" href="https://www.ncbi.nlm.nih.gov/protein/AA2110?report=genbank&log$=protalign&blast_rank=90&RID=0" >pir|AA2110|</a><a name=AA2110></a> filler AA2110
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2109" href="https://www.ncbi.nlm.nih.gov/protein/AA2109?report=genbank&log$=protalign&blast_rank=91&RID=0" >pir|AA2109|</a><a name=AA2109></a> filler AA2109
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2108" href="https://www.ncbi.nlm.nih.gov/protein/AA2108?report=genbank&log$=protalign&blast_rank=92&RID=0" >pir|AA2108|</a><a name=AA2108></a> filler AA2108
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2107" href="https://www.ncbi.nlm.nih.gov/protein/AA2107?report=genbank&log$=protalign&blast_rank=93&RID=0" >pir|AA2107|</a><a name=AA2107></a> filler AA2107
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2106" href="https://www.ncbi.nlm.nih.gov/protein/AA2106?report=genbank&log$=protalign&blast_rank=94&RID=0" >pir|AA2106|</a><a name=AA2106></a> filler AA2106
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2105" href="https://www.ncbi.nlm.nih.gov/protein/AA2105?report=genbank&log$=protalign&blast_rank=95&RID=0" >pir|AA2105|</a><a name=AA2105></a> filler AA2105
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2104" href="https://www.ncbi.nlm.nih.gov/protein/AA2104?report=genbank&log$=protalign&blast_rank=96&RID=0" >pir|AA2104|</a><a name=AA2104></a> filler AA2104
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2103" href="https://www.ncbi.nlm.nih.gov/protein/AA2103?report=genbank&log$=protalign&blast_rank=97&RID=0" >pir|AA2103|</a><a name=AA2103></a> filler AA2103
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2102" href="https://www.ncbi.nlm.nih.gov/protein/AA2102?report=genbank&log$=protalign&blast_rank=98&RID=0" >pir|AA2102|</a><a name=AA2102></a> filler AA2102
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2101" href="https://www.ncbi.nlm.nih.gov/protein/AA2101?report=genbank&log$=protalign&blast_rank=99&RID=0" >pir|AA2101|</a><a name=AA2101></a> filler AA2101
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2100" href="https://www.ncbi.nlm.nih.gov/protein/AA2100?report=genbank&log$=protalign&blast_rank=100&RID=0" >pir|AA2100|</a><a name=AA2100></a> filler AA2100
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2099" href="https://www.ncbi.nlm.nih.gov/protein/AA2099?report=genbank&log$=protalign&blast_rank=101&RID=0" >pir|AA2099|</a><a name=AA2099></a> filler AA2099
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2098" href="https://www.ncbi.nlm.nih.gov/protein/AA2098?report=genbank&log$=protalign&blast_rank=102&RID=0" >pir|AA2098|</a><a name=AA2098></a> filler AA2098
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2097" href="https://www.ncbi.nlm.nih.gov/protein/AA2097?report=genbank&log$=protalign&blast_rank=103&RID=0" >pir|AA2097|</a><a name=AA2097></a> filler AA2097
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2096" href="https://www.ncbi.nlm.nih.gov/protein/AA2096?report=genbank&log$=protalign&blast_rank=104&RID=0" >pir|AA2096|</a><a name=AA2096></a> filler AA2096
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2095" href="https://www.ncbi.nlm.nih.gov/protein/AA2095?report=genbank&log$=protalign&blast_rank=105&RID=0" >pir|AA2095|</a><a name=AA2095></a> filler AA2095
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2094" href="https://www.ncbi.nlm.nih.gov/protein/AA2094?report=genbank&log$=protalign&blast_rank=106&RID=0" >pir|AA2094|</a><a name=AA2094></a> filler AA2094
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2093" href="https://www.ncbi.nlm.nih.gov/protein/AA2093?report=genbank&log$=protalign&blast_rank=107&RID=0" >pir|AA2093|</a><a name=AA2093></a> filler AA2093
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2092" href="https://www.ncbi.nlm.nih.gov/protein/AA2092?report=genbank&log$=protalign&blast_rank=108&RID=0" >pir|AA2092|</a><a name=AA2092></a> filler AA2092
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2091" href="https://www.ncbi.nlm.nih.gov/protein/AA2091?report=genbank&log$=protalign&blast_rank=109&RID=0" >pir|AA2091|</a><a name=AA2091></a> filler AA2091
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2090" href="https://www.ncbi.nlm.nih.gov/protein/AA2090?report=genbank&log$=protalign&blast_rank=110&RID=0" >pir|AA2090|</a><a name=AA2090></a> filler AA2090
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2089" href="https://www.ncbi.nlm.nih.gov/protein/AA2089?report=genbank&log$=protalign&blast_rank=111&RID=0" >pir|AA2089|</a><a name=AA2089></a> filler AA2089
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2088" href="https://www.ncbi.nlm.nih.gov/protein/AA2088?report=genbank&log$=protalign&blast_rank=112&RID=0" >pir|AA2088|</a><a name=AA2088></a> filler AA2088
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2087" href="https://www.ncbi.nlm.nih.gov/protein/AA2087?report=genbank&log$=protalign&blast_rank=113&RID=0" >pir|AA2087|</a><a name=AA2087></a> filler AA2087
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2086" href="https://www.ncbi.nlm.nih.gov/protein/AA2086?report=genbank&log$=protalign&blast_rank=114&RID=0" >pir|AA2086|</a><a name=AA2086></a> filler AA2086
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2085" href="https://www.ncbi.nlm.nih.gov/protein/AA2085?report=genbank&log$=protalign&blast_rank=115&RID=0" >pir|AA2085|</a><a name=AA2085></a> filler AA2085
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2084" href="https://www.ncbi.nlm.nih.gov/protein/AA2084?report=genbank&log$=protalign&blast_rank=116&RID=0" >pir|AA2084|</a><a name=AA2084></a> filler AA2084
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2083" href="https://www.ncbi.nlm.nih.gov/protein/AA2083?report=genbank&log$=protalign&blast_rank=117&RID=0" >pir|AA2083|</a><a name=AA2083></a> filler AA2083
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2082" href="https://www.ncbi.nlm.nih.gov/protein/AA2082?report=genbank&log$=protalign&blast_rank=118&RID=0" >pir|AA2082|</a><a name=AA2082></a> filler AA2082
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2081" href="https://www.ncbi.nlm.nih.gov/protein/AA2081?report=genbank&log$=protalign&blast_rank=119&RID=0" >pir|AA2081|</a><a name=AA2081></a> filler AA2081
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2080" href="https://www.ncbi.nlm.nih.gov/protein/AA2080?report=genbank&log$=protalign&blast_rank=120&RID=0" >pir|AA2080|</a><a name=AA2080></a> filler AA2080
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2079" href="https://www.ncbi.nlm.nih.gov/protein/AA2079?report=genbank&log$=protalign&blast_rank=121&RID=0" >pir|AA2079|</a><a name=AA2079></a> filler AA2079
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2078" href="https://www.ncbi.nlm.nih.gov/protein/AA2078?report=genbank&log$=protalign&blast_rank=122&RID=0" >pir|AA2078|</a><a name=AA2078></a> filler AA2078
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2077" href="https://www.ncbi.nlm.nih.gov/protein/AA2077?report=genbank&log$=protalign&blast_rank=123&RID=0" >pir|AA2077|</a><a name=AA2077></a> filler AA2077
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2076" href="https://www.ncbi.nlm.nih.gov/protein/AA2076?report=genbank&log$=protalign&blast_rank=124&RID=0" >pir|AA2076|</a><a name=AA2076></a> filler AA2076
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2075" href="https://www.ncbi.nlm.nih.gov/protein/AA2075?report=genbank&log$=protalign&blast_rank=125&RID=0" >pir|AA2075|</a><a name=AA2075></a> filler AA2075
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2074" href="https://www.ncbi.nlm.nih.gov/protein/AA2074?report=genbank&log$=protalign&blast_rank=126&RID=0" >pir|AA2074|</a><a name=AA2074></a> filler AA2074
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2073" href="https://www.ncbi.nlm.nih.gov/protein/AA2073?report=genbank&log$=protalign&blast_rank=127&RID=0" >pir|AA2073|</a><a name=AA2073></a> filler AA2073
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2072" href="https://www.ncbi.nlm.nih.gov/protein/AA2072?report=genbank&log$=protalign&blast_rank=128&RID=0" >pir|AA2072|</a><a name=AA2072></a> filler AA2072
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2071" href="https://www.ncbi.nlm.nih.gov/protein/AA2071?report=genbank&log$=protalign&blast_rank=129&RID=0" >pir|AA2071|</a><a name=AA2071></a> filler AA2071
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2070" href="https://www.ncbi.nlm.nih.gov/protein/AA2070?report=genbank&log$=protalign&blast_rank=130&RID=0" >pir|AA2070|</a><a name=AA2070></a> filler AA2070
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2069" href="https://www.ncbi.nlm.nih.gov/protein/AA2069?report=genbank&log$=protalign&blast_rank=131&RID=0" >pir|AA2069|</a><a name=AA2069></a> filler AA2069
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2068" href="https://www.ncbi.nlm.nih.gov/protein/AA2068?report=genbank&log$=protalign&blast_rank=132&RID=0" >pir|AA2068|</a><a name=AA2068></a> filler AA2068
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2067" href="https://www.ncbi.nlm.nih.gov/protein/AA2067?report=genbank&log$=protalign&blast_rank=133&RID=0" >pir|AA2067|</a><a name=AA2067></a> filler AA2067
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2066" href="https://www.ncbi.nlm.nih.gov/protein/AA2066?report=genbank&log$=protalign&blast_rank=134&RID=0" >pir|AA2066|</a><a name=AA2066></a> filler AA2066
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2065" href="https://www.ncbi.nlm.nih.gov/protein/AA2065?report=genbank&log$=protalign&blast_rank=135&RID=0" >pir|AA2065|</a><a name=AA2065></a> filler AA2065
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2064" href="https://www.ncbi.nlm.nih.gov/protein/AA2064?report=genbank&log$=protalign&blast_rank=136&RID=0" >pir|AA2064|</a><a name=AA2064></a> filler AA2064
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2063" href="https://www.ncbi.nlm.nih.gov/protein/AA2063?report=genbank&log$=protalign&blast_rank=137&RID=0" >pir|AA2063|</a><a name=AA2063></a> filler AA2063
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2062" href="https://www.ncbi.nlm.nih.gov/protein/AA2062?report=genbank&log$=protalign&blast_rank=138&RID=0" >pir|AA2062|</a><a name=AA2062></a> filler AA2062
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2061" href="https://www.ncbi.nlm.nih.gov/protein/AA2061?report=genbank&log$=protalign&blast_rank=139&RID=0" >pir|AA2061|</a><a name=AA2061></a> filler AA2061
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2060" href="https://www.ncbi.nlm.nih.gov/protein/AA2060?report=genbank&log$=protalign&blast_rank=140&RID=0" >pir|AA2060|</a><a name=AA2060></a> filler AA2060
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2059" href="https://www.ncbi.nlm.nih.gov/protein/AA2059?report=genbank&log$=protalign&blast_rank=141&RID=0" >pir|AA2059|</a><a name=AA2059></a> filler AA2059
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2058" href="https://www.ncbi.nlm.nih.gov/protein/AA2058?report=genbank&log$=protalign&blast_rank=142&RID=0" >pir|AA2058|</a><a name=AA2058></a> filler AA2058
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2057" href="https://www.ncbi.nlm.nih.gov/protein/AA2057?report=genbank&log$=protalign&blast_rank=143&RID=0" >pir|AA2057|</a><a name=AA2057></a> filler AA2057
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2056" href="https://www.ncbi.nlm.nih.gov/protein/AA2056?report=genbank&log$=protalign&blast_rank=144&RID=0" >pir|AA2056|</a><a name=AA2056></a> filler AA2056
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2055" href="https://www.ncbi.nlm.nih.gov/protein/AA2055?report=genbank&log$=protalign&blast_rank=145&RID=0" >pir|AA2055|</a><a name=AA2055></a> filler AA2055
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2054" href="https://www.ncbi.nlm.nih.gov/protein/AA2054?report=genbank&log$=protalign&blast_rank=146&RID=0" >pir|AA2054|</a><a name=AA2054></a> filler AA2054
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2053" href="https://www.ncbi.nlm.nih.gov/protein/AA2053?report=genbank&log$=protalign&blast_rank=147&RID=0" >pir|AA2053|</a><a name=AA2053></a> filler AA2053
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2052" href="https://www.ncbi.nlm.nih.gov/protein/AA2052?report=genbank&log$=protalign&blast_rank=148&RID=0" >pir|AA2052|</a><a name=AA2052></a> filler AA2052
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2051" href="https://www.ncbi.nlm.nih.gov/protein/AA2051?report=genbank&log$=protalign&blast_rank=149&RID=0" >pir|AA2051|</a><a name=AA2051></a> filler AA2051
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2050" href="https://www.ncbi.nlm.nih.gov/protein/AA2050?report=genbank&log$=protalign&blast_rank=150&RID=0" >pir|AA2050|</a><a name=AA2050></a> filler AA2050
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2049" href="https://www.ncbi.nlm.nih.gov/protein/AA2049?report=genbank&log$=protalign&blast_rank=151&RID=0" >pir|AA2049|</a><a name=AA2049></a> filler AA2049
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2048" href="https://www.ncbi.nlm.nih.gov/protein/AA2048?report=genbank&log$=protalign&blast_rank=152&RID=0" >pir|AA2048|</a><a name=AA2048></a> filler AA2048
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2047" href="https://www.ncbi.nlm.nih.gov/protein/AA2047?report=genbank&log$=protalign&blast_rank=153&RID=0" >pir|AA2047|</a><a name=AA2047></a> filler AA2047
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2046" href="https://www.ncbi.nlm.nih.gov/protein/AA2046?report=genbank&log$=protalign&blast_rank=154&RID=0" >pir|AA2046|</a><a name=AA2046></a> filler AA2046
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2045" href="https://www.ncbi.nlm.nih.gov/protein/AA2045?report=genbank&log$=protalign&blast_rank=155&RID=0" >pir|AA2045|</a><a name=AA2045></a> filler AA2045
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2044" href="https://www.ncbi.nlm.nih.gov/protein/AA2044?report=genbank&log$=protalign&blast_rank=156&RID=0" >pir|AA2044|</a><a name=AA2044></a> filler AA2044
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2043" href="https://www.ncbi.nlm.nih.gov/protein/AA2043?report=genbank&log$=protalign&blast_rank=157&RID=0" >pir|AA2043|</a><a name=AA2043></a> filler AA2043
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2042" href="https://www.ncbi.nlm.nih.gov/protein/AA2042?report=genbank&log$=protalign&blast_rank=158&RID=0" >pir|AA2042|</a><a name=AA2042></a> filler AA2042
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2041" href="https://www.ncbi.nlm.nih.gov/protein/AA2041?report=genbank&log$=protalign&blast_rank=159&RID=0" >pir|AA2041|</a><a name=AA2041></a> filler AA2041
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2040" href="https://www.ncbi.nlm.nih.gov/protein/AA2040?report=genbank&log$=protalign&blast_rank=160&RID=0" >pir|AA2040|</a><a name=AA2040></a> filler AA2040
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2039" href="https://www.ncbi.nlm.nih.gov/protein/AA2039?report=genbank&log$=protalign&blast_rank=161&RID=0" >pir|AA2039|</a><a name=AA2039></a> filler AA2039
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2038" href="https://www.ncbi.nlm.nih.gov/protein/AA2038?report=genbank&log$=protalign&blast_rank=162&RID=0" >pir|AA2038|</a><a name=AA2038></a> filler AA2038
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2037" href="https://www.ncbi.nlm.nih.gov/protein/AA2037?report=genbank&log$=protalign&blast_rank=163&RID=0" >pir|AA2037|</a><a name=AA2037></a> filler AA2037
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2036" href="https://www.ncbi.nlm.nih.gov/protein/AA2036?report=genbank&log$=protalign&blast_rank=164&RID=0" >pir|AA2036|</a><a name=AA2036></a> filler AA2036
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2035" href="https://www.ncbi.nlm.nih.gov/protein/AA2035?report=genbank&log$=protalign&blast_rank=165&RID=0" >pir|AA2035|</a><a name=AA2035></a> filler AA2035
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2034" href="https://www.ncbi.nlm.nih.gov/protein/AA2034?report=genbank&log$=protalign&blast_rank=166&RID=0" >pir|AA2034|</a><a name=AA2034></a> filler AA2034
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2033" href="https://www.ncbi.nlm.nih.gov/protein/AA2033?report=genbank&log$=protalign&blast_rank=167&RID=0" >pir|AA2033|</a><a name=AA2033></a> filler AA2033
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2032" href="https://www.ncbi.nlm.nih.gov/protein/AA2032?report=genbank&log$=protalign&blast_rank=168&RID=0" >pir|AA2032|</a><a name=AA2032></a> filler AA2032
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2031" href="https://www.ncbi.nlm.nih.gov/protein/AA2031?report=genbank&log$=protalign&blast_rank=169&RID=0" >pir|AA2031|</a><a name=AA2031></a> filler AA2031
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2030" href="https://www.ncbi.nlm.nih.gov/protein/AA2030?report=genbank&log$=protalign&blast_rank=170&RID=0" >pir|AA2030|</a><a name=AA2030></a> filler AA2030
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2029" href="https://www.ncbi.nlm.nih.gov/protein/AA2029?report=genbank&log$=protalign&blast_rank=171&RID=0" >pir|AA2029|</a><a name=AA2029></a> filler AA2029
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2028" href="https://www.ncbi.nlm.nih.gov/protein/AA2028?report=genbank&log$=protalign&blast_rank=172&RID=0" >pir|AA2028|</a><a name=AA2028></a> filler AA2028
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2027" href="https://www.ncbi.nlm.nih.gov/protein/AA2027?report=genbank&log$=protalign&blast_rank=173&RID=0" >pir|AA2027|</a><a name=AA2027></a> filler AA2027
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2026" href="https://www.ncbi.nlm.nih.gov/protein/AA2026?report=genbank&log$=protalign&blast_rank=174&RID=0" >pir|AA2026|</a><a name=AA2026></a> filler AA2026
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2025" href="https://www.ncbi.nlm.nih.gov/protein/AA2025?report=genbank&log$=protalign&blast_rank=175&RID=0" >pir|AA2025|</a><a name=AA2025></a> filler AA2025
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2024" href="https://www.ncbi.nlm.nih.gov/protein/AA2024?report=genbank&log$=protalign&blast_rank=176&RID=0" >pir|AA2024|</a><a name=AA2024></a> filler AA2024
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2023" href="https://www.ncbi.nlm.nih.gov/protein/AA2023?report=genbank&log$=protalign&blast_rank=177&RID=0" >pir|AA2023|</a><a name=AA2023></a> filler AA2023
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2022" href="https://www.ncbi.nlm.nih.gov/protein/AA2022?report=genbank&log$=protalign&blast_rank=178&RID=0" >pir|AA2022|</a><a name=AA2022></a> filler AA2022
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2021" href="https://www.ncbi.nlm.nih.gov/protein/AA2021?report=genbank&log$=protalign&blast_rank=179&RID=0" >pir|AA2021|</a><a name=AA2021></a> filler AA2021
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2020" href="https://www.ncbi.nlm.nih.gov/protein/AA2020?report=genbank&log$=protalign&blast_rank=180&RID=0" >pir|AA2020|</a><a name=AA2020></a> filler AA2020
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2019" href="https://www.ncbi.nlm.nih.gov/protein/AA2019?report=genbank&log$=protalign&blast_rank=181&RID=0" >pir|AA2019|</a><a name=AA2019></a> filler AA2019
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2018" href="https://www.ncbi.nlm.nih.gov/protein/AA2018?report=genbank&log$=protalign&blast_rank=182&RID=0" >pir|AA2018|</a><a name=AA2018></a> filler AA2018
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2017" href="https://www.ncbi.nlm.nih.gov/protein/AA2017?report=genbank&log$=protalign&blast_rank=183&RID=0" >pir|AA2017|</a><a name=AA2017></a> filler AA2017
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2016" href="https://www.ncbi.nlm.nih.gov/protein/AA2016?report=genbank&log$=protalign&blast_rank=184&RID=0" >pir|AA2016|</a><a name=AA2016></a> filler AA2016
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2015" href="https://www.ncbi.nlm.nih.gov/protein/AA2015?report=genbank&log$=protalign&blast_rank=185&RID=0" >pir|AA2015|</a><a name=AA2015></a> filler AA2015
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2014" href="https://www.ncbi.nlm.nih.gov/protein/AA2014?report=genbank&log$=protalign&blast_rank=186&RID=0" >pir|AA2014|</a><a name=AA2014></a> filler AA2014
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2013" href="https://www.ncbi.nlm.nih.gov/protein/AA2013?report=genbank&log$=protalign&blast_rank=187&RID=0" >pir|AA2013|</a><a name=AA2013></a> filler AA2013
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2012" href="https://www.ncbi.nlm.nih.gov/protein/AA2012?report=genbank&log$=protalign&blast_rank=188&RID=0" >pir|AA2012|</a><a name=AA2012></a> filler AA2012
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2011" href="https://www.ncbi.nlm.nih.gov/protein/AA2011?report=genbank&log$=protalign&blast_rank=189&RID=0" >pir|AA2011|</a><a name=AA2011></a> filler AA2011
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2010" href="https://www.ncbi.nlm.nih.gov/protein/AA2010?report=genbank&log$=protalign&blast_rank=190&RID=0" >pir|AA2010|</a><a name=AA2010></a> filler AA2010
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2009" href="https://www.ncbi.nlm.nih.gov/protein/AA2009?report=genbank&log$=protalign&blast_rank=191&RID=0" >pir|AA2009|</a><a name=AA2009></a> filler AA2009
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2008" href="https://www.ncbi.nlm.nih.gov/protein/AA2008?report=genbank&log$=protalign&blast_rank=192&RID=0" >pir|AA2008|</a><a name=AA2008></a> filler AA2008
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2007" href="https://www.ncbi.nlm.nih.gov/protein/AA2007?report=genbank&log$=protalign&blast_rank=193&RID=0" >pir|AA2007|</a><a name=AA2007></a> filler AA2007
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2006" href="https://www.ncbi.nlm.nih.gov/protein/AA2006?report=genbank&log$=protalign&blast_rank=194&RID=0" >pir|AA2006|</a><a name=AA2006></a> filler AA2006
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2005" href="https://www.ncbi.nlm.nih.gov/protein/AA2005?report=genbank&log$=protalign&blast_rank=195&RID=0" >pir|AA2005|</a><a name=AA2005></a> filler AA2005
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2004" href="https://www.ncbi.nlm.nih.gov/protein/AA2004?report=genbank&log$=protalign&blast_rank=196&RID=0" >pir|AA2004|</a><a name=AA2004></a> filler AA2004
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2003" href="https://www.ncbi.nlm.nih.gov/protein/AA2003?report=genbank&log$=protalign&blast_rank=197&RID=0" >pir|AA2003|</a><a name=AA2003></a> filler AA2003
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2002" href="https://www.ncbi.nlm.nih.gov/protein/AA2002?report=genbank&log$=protalign&blast_rank=198&RID=0" >pir|AA2002|</a><a name=AA2002></a> filler AA2002
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2001" href="https://www.ncbi.nlm.nih.gov/protein/AA2001?report=genbank&log$=protalign&blast_rank=199&RID=0" >pir|AA2001|</a><a name=AA2001></a> filler AA2001
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for AA2000" href="https://www.ncbi.nlm.nih.gov/protein/AA2000?report=genbank&log$=protalign&blast_rank=200&RID=0" >pir|AA2000|</a><a name=AA2000></a> filler AA2000
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+><a title="Show report for ABXY" href="https://www.ncbi.nlm.nih.gov/protein/ABXY?report=genbank&log$=protalign&blast_rank=201&RID=0" >ABXY</a><a name=ABXY></a> db pir AA11 gb ABXY NAMEY
+Length=78
+
+ Score = 168 bits (425),  Expect = 1e-59, Method: Compositional matrix adjust.
+ Identities = 78/78 (100%), Positives = 78/78 (100%), Gaps = 0/78 (0%)
+
+Query  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+           PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY
+Sbjct  1   PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAVAVILILILFYFYFY  60
+
+Query  61  GPGPGPHWHWHWMCMCMC  78
+           GPGPGPHWHWHWMCMCMC
+Sbjct  61  GPGPGPHWHWHWMCMCMC  78
+
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 500695
+
+
+  Database: fa/d_x1.fa
+    Posted date:  Dec 6, 2026  10:40 PM
+  Number of letters in database: 15,783
+  Number of sequences in database:  202
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

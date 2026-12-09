@@ -1526,6 +1526,64 @@ fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
     assert!(refuse(&owns, &[]).is_err());
 }
 
+// Line RG item X7-3 b-6b, CI fix f1 (rows `db.hr2.dl.*.qz.f0.reject`): BLASTN's, BLASTX's,
+// TBLASTN's and TBLASTX's refusal asks the run's scopes of queries read with `-parse_deflines`
+// about any display id (here `ref|XX_000009.1|`, a query's own id), and the generated ids of a
+// run without scopes only about a local one.
+#[test]
+fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
+    use crate::blastinput::query_batch::{AnchoredBatchScopes, QueryScopeSpan, QueryScopes};
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let subject = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![ParsedSeqId::Other(TextseqId {
+                accession: Some(b"XX_000009".to_vec()),
+                version: Some(1),
+                ..Default::default()
+            })],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    let parsed = [Some(std::sync::Arc::new(subject))];
+    let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTX", false, false)
+        .with_parse_deflines(true);
+    let fasta = format!(">ref|XX_000009.1| qZ\n{}\n", "ACGT".repeat(15));
+    let mut source =
+        crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
+    let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
+    scopes.add_batch(&records, &[false], 0).unwrap();
+    let local_ids = ["Query_1"];
+    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..1]);
+    let refuse = |run: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>| {
+        refuse_display_ids_in_run_scopes(
+            0..1,
+            |_| vec![0],
+            |_| Ok(vec![0]),
+            &parsed,
+            |_| crate::seqdb::Oid::of_unrestricted(1),
+            (run, &shown),
+            "BLASTX",
+        )
+    };
+    let refused = refuse(Some(scopes.numbered_from(0))).unwrap_err();
+    let text = format!("{refused:#}");
+    assert!(
+        text.contains("has the display id ref|XX_000009.1| (the id of its description line)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("the id of a query read with -parse_deflines"),
+        "{text}"
+    );
+    refuse(None).unwrap();
+}
+
 // blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by
 // start, merged unless it starts more than 1024 bases after the range before.
 #[test]

@@ -4,6 +4,7 @@
 // of each, `outfmtSpecifiers`), and "std" back to the format's default. No column chosen is the default, whose columns
 // show as they are written.
 import { computed } from 'vue';
+import { movedColumn, removedColumn } from '../domain/output-format';
 import type { OutfmtSpecifier } from '../domain/tools';
 
 const props = defineProps<{
@@ -26,11 +27,6 @@ const addable = computed(() => props.specifiers.filter((specifier) => !shown.val
 function set(columns: readonly string[]): void {
   emit('update:columns', columns);
 }
-function move(at: number, by: -1 | 1): void {
-  const columns = [...shown.value];
-  [columns[at], columns[at + by]] = [columns[at + by]!, columns[at]!];
-  set(columns);
-}
 function add(event: Event): void {
   const select = event.target as HTMLSelectElement;
   if (select.value !== '') set([...shown.value, select.value]);
@@ -43,9 +39,9 @@ function add(event: Event): void {
     <ol class="column-list" data-testid="column-list">
       <li v-for="(name, at) in shown" :key="`${at}:${name}`" class="column-item" :data-testid="`column-${name}`">
         <code :title="meaning(name)">{{ name }}</code>
-        <button type="button" class="link" :aria-label="`Move ${name} up`" :disabled="at === 0" @click="move(at, -1)">↑</button>
-        <button type="button" class="link" :aria-label="`Move ${name} down`" :disabled="at === shown.length - 1" @click="move(at, 1)">↓</button>
-        <button type="button" class="link" :aria-label="`Remove ${name}`" :disabled="shown.length === 1" @click="set(shown.filter((other) => other !== name))">×</button>
+        <button type="button" class="link" :aria-label="`Move ${name} up`" :disabled="at === 0" @click="set(movedColumn(shown, at, -1))">↑</button>
+        <button type="button" class="link" :aria-label="`Move ${name} down`" :disabled="at === shown.length - 1" @click="set(movedColumn(shown, at, 1))">↓</button>
+        <button type="button" class="link" :aria-label="`Remove ${name}`" :disabled="shown.length === 1" @click="set(removedColumn(shown, at))">×</button>
       </li>
     </ol>
     <div class="column-actions">

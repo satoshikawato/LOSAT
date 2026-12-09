@@ -148,6 +148,23 @@ export function outfmtWords(value: string): OutfmtWords | undefined {
   return { number, delimiter: delimited ? words[0]!.slice(DELIMITER_KEY.length) : '', columns: delimited ? words.slice(1) : words, tags: [] };
 }
 
+/**
+ * The columns with the one at `at` moved one place up (`by` -1) or down (1); the same columns where it cannot move. By place, not
+ * by name: an -outfmt value may name a column twice (`6 qseqid qseqid`), and each is moved on its own.
+ */
+export function movedColumn(columns: readonly string[], at: number, by: -1 | 1): readonly string[] {
+  const to = at + by;
+  if (at < 0 || at >= columns.length || to < 0 || to >= columns.length) return columns;
+  const moved = [...columns];
+  [moved[at], moved[to]] = [moved[to]!, moved[at]!];
+  return moved;
+}
+
+/** The columns without the one at `at` (by place, as `movedColumn`: of a column named twice, the other stays). */
+export function removedColumn(columns: readonly string[], at: number): readonly string[] {
+  return columns.filter((_, index) => index !== at);
+}
+
 /** The -outfmt value of chosen words (`outfmtWords`): the number, then `delim=` and the columns, or SAM's tags. */
 export function outfmtValue(words: OutfmtWords): string {
   const delimiter = words.delimiter === '' ? [] : [`${DELIMITER_KEY}${words.delimiter}`];

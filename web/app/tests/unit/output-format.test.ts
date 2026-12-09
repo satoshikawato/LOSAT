@@ -12,6 +12,7 @@ import {
   FORMATTER_FORMATS,
   isBinaryFormat,
   isBinaryOutput,
+  movedColumn,
   outfmtChoices,
   outfmtOf,
   outfmtOption,
@@ -21,6 +22,7 @@ import {
   outputMediaType,
   ownRunOutput,
   programFormats,
+  removedColumn,
   runOutputs,
   storedOutputOf,
 } from '../../src/domain/output-format';
@@ -254,5 +256,22 @@ describe('outfmtWords and outfmtValue', () => {
     expect(outfmtValue({ number: 6, delimiter: ',', columns: ['qseqid', 'evalue'], tags: [] })).toBe('6 delim=, qseqid evalue');
     expect(outfmtValue({ number: 7, delimiter: '', columns: [], tags: [] })).toBe('7');
     expect(outfmtValue({ number: 17, delimiter: '', columns: [], tags: ['SR'] })).toBe('17 SR');
+  });
+});
+
+describe('movedColumn and removedColumn', () => {
+  it('move a column one place up or down, and leave the columns where it cannot move', () => {
+    const columns = ['qseqid', 'sseqid', 'evalue'];
+    expect(movedColumn(columns, 1, -1)).toEqual(['sseqid', 'qseqid', 'evalue']);
+    expect(movedColumn(columns, 1, 1)).toEqual(['qseqid', 'evalue', 'sseqid']);
+    expect(movedColumn(columns, 0, -1)).toBe(columns);
+    expect(movedColumn(columns, 2, 1)).toBe(columns);
+    expect(columns).toEqual(['qseqid', 'sseqid', 'evalue']);
+  });
+
+  it('remove the column at its place: of a column named twice, the other stays', () => {
+    expect(removedColumn(['qseqid', 'sseqid', 'qseqid'], 2)).toEqual(['qseqid', 'sseqid']);
+    expect(removedColumn(['qseqid', 'sseqid', 'qseqid'], 0)).toEqual(['sseqid', 'qseqid']);
+    expect(movedColumn(['qseqid', 'sseqid', 'qseqid'], 0, 1)).toEqual(['sseqid', 'qseqid', 'qseqid']);
   });
 });

@@ -2972,11 +2972,12 @@ body {
 }
 
 /* The Outputs' choice of a format (WUX-3 design §5.4): "Output format", "Columns", "Delimiter" and "Tags", each a label
-   and its control on one row, the control under its label on a phone. */
+   and its control on one row, the label on the first line of a control that wraps (Columns), and below 801 px the control
+   under its label, as the search form's rows. */
 .outputs-format {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 4px 10px;
   margin: 0 0 8px;
 }
@@ -2984,6 +2985,12 @@ body {
 .outputs-format-label {
   flex: 0 0 7em;
   font-weight: 600;
+}
+
+@media (max-width: 800px) {
+  .outputs-format-label {
+    flex-basis: 100%;
+  }
 }
 
 .outputs-format > .select-clip {

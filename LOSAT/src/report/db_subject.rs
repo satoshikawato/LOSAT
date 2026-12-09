@@ -10700,9 +10700,7 @@ impl HitLoads {
             // A making in the batch's scope finds what the batch found (`CallReads::making_reads`):
             // nothing of a found `Hit` is loaded there, nothing thrown; its reports show the found
             // query by the find that their rows read (`SubjectNameCache::held`).
-            if matches!(*hit, HeldKey::Key(key) if batch_found.contains(&key))
-                && !call.making_reads(None, *hit)
-            {
+            if matches!(*hit, HeldKey::Key(key) if batch_found.contains(&key)) {
                 continue;
             }
             let load = made.load(subject);

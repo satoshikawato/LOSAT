@@ -6349,6 +6349,10 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught_or_refu
                 ));
             }
             let (load, seen) = loads.load_seen(0, true);
+            // Every scope's record reads the call's rule (`ScopeLoads::load_seen`).
+            if (0..reports.len()).any(|at| loads.in_report(at).load_seen(0, true) != (load, seen)) {
+                wrong.push(format!("{case} {run:?}: a scope's load_seen differs"));
+            }
             let check = q.fetched_with_scope(reads, load, seen);
             let refused = check.as_ref().err().is_some_and(|words| {
                 words.contains(ThrowRefusal::Mixed.words())

@@ -3072,17 +3072,16 @@ fn source_facts(
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:166-196, 246-255
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:834-878
-/// The refusal of a table row (outfmt 6, 7, 10) of a subject that no Bioseq holds
-/// ([`SubjectSource::NoBioseq`]): NCBI's table keeps no Seq-id of the subject for its accession
-/// fields (`sacc`, `saccver`, the default table's second field), whose best choice of no Seq-id it
-/// follows as a null pointer, an exception whose trace changes from run to run (exit 255); its
-/// other formats write the subject. A table without those fields (`-outfmt "6 qseqid slen"`) is
-/// deterministic in NCBI BLAST+, and LOSAT does not write the other tables yet.
-pub(super) const NO_BIOSEQ_ROW: &str = "a row of a local or SRA subject Seq-id that neither the \
-     request nor the database holds (NCBI BLAST+ follows a null pointer at its accession \
-     fields; LOSAT does not write the other tables yet)";
+/// What LOSAT's refusal at a row where NCBI has no result (`report::tabular::row_stop_refusal`)
+/// says of the subject `subject` that no Bioseq holds ([`SubjectSource::NoBioseq`]): its
+/// Seq-align id, as `failed_database_subject` names a database sequence.
+fn failed_no_bioseq(subject: &ParsedSubject) -> String {
+    format!(
+        "subject Seq-id {} is a local or SRA Seq-id that neither the request nor the database \
+         holds, by which NCBI BLAST+'s scope gets no Bioseq",
+        String::from_utf8_lossy(&subject.alignment_fasta())
+    )
+}
 
 /// The refusal of a database sequence whose load by an id of an archive NCBI's places may answer
 /// with another sequence, or with none.
@@ -3141,8 +3140,8 @@ fn lookup_database_oid(
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
 /// search programs' Seq-align id). Not found is NCBI's ask of its servers, or for an id of
 /// `asks_no_server` no sequence and no ask (`SubjectSource::NoBioseq`: an empty Bioseq handle,
-/// which the pairwise, structured and organism formats write as NCBI does and the tables refuse,
-/// [`NO_BIOSEQ_ROW`]); a lookup that throws, a
+/// which every format writes as NCBI does, the tables up to a row where NCBI has no result,
+/// `failed_no_bioseq`); a lookup that throws, a
 /// header with a UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as
 /// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
 /// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
@@ -3509,7 +3508,27 @@ fn subject_entries<'d>(
                     }
                 }
             }
-            (SubjectSource::NoBioseq(_), _) => return Err(refused(NO_BIOSEQ_ROW)),
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:808-882
+            // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+            // An empty Bioseq handle (`ParsedSubject::scope_finds_none`): the rows of the search
+            // programs' empty handle (`FailedLookup::empty_handle`), with the length
+            // `kInvalidSeqPos` that `GetSequenceLength` gives where no Bioseq holds the id (`slen`
+            // of a row that leaves the subject block out; a row that reads the handle prints 0).
+            (SubjectSource::NoBioseq(subject), _) => SubjectValues::of_parsed(
+                subject,
+                spec,
+                u32::MAX as usize,
+                std::borrow::Cow::Owned(TabularTaxonomy::default()),
+                protein,
+                false,
+                index,
+                |problem| {
+                    refused(&format!(
+                        "a subject Seq-id {} that has {problem}",
+                        String::from_utf8_lossy(&subject.alignment_fasta())
+                    ))
+                },
+            )?,
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), _) => {
                 let replaced = records.replaced[index].as_ref();
                 let shown = replaced
@@ -3605,6 +3624,11 @@ pub(super) fn print_object(
         crate::blastinput::app::Program::Blastp
     };
     let writer = TabularWriter::new(&spec, row_program, &version, matrix);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:757,915,978-980,1071-1085
+    // A Std-seg row's (`kTranslated`): the report's program decides its letters (`GetNoFetch`,
+    // BLASTN's fetches none for the identities), the row's form its minus-strand subject frame,
+    // which reads the subject's Bioseq handle (`GetFrame`), as for its look-ups (`lookups`).
+    let std_writer = TabularWriter::new(&spec, row_program, &version, matrix).translated_rows();
     let database_text: &[u8] = match inputs.database {
         Some((name, _)) => name,
         None => b"User specified sequence set (Input: )",
@@ -3925,13 +3949,12 @@ pub(super) fn print_object(
     // of a database whose constructor did not (probe O4-20, rows `aff_g4n_*`); where the
     // prefetch does not run, the first row that looks its subject up makes it (below), and a
     // table whose rows look up none writes no line (`6 qseqid evalue`). Which rows do is the
-    // field list's rule for a Dense-seg row (BLASTN's without fetches) and for a Std-seg row (a
-    // translated search's, whose counts' block also looks the subject up for its frame).
+    // field list's rule for the report's program (BLASTN's without fetches) for a Dense-seg row
+    // and for a Std-seg row (`kTranslated`, whose counts' block also looks the subject up for its
+    // frame).
     let mut looked_up = prefetched;
-    let lookups = [row_program, crate::blastinput::app::Program::Tblastn]
-        .map(|program| spec.subject_lookup(program));
-    let fetches = [row_program, crate::blastinput::app::Program::Tblastn]
-        .map(|program| spec.subject_fetch(program));
+    let lookups = [false, true].map(|std_seg| spec.subject_lookup_rows(row_program, std_seg));
+    let fetches = [false, true].map(|std_seg| spec.subject_fetch_rows(row_program, std_seg));
     if prefetched {
         inputs.loaders.note_subjects_read();
         sink.lookup(&mut Vec::new())?;
@@ -3991,7 +4014,14 @@ pub(super) fn print_object(
             let (qcovs, qcovus) = plan.scores.get(n).copied().unwrap_or((-1, -1));
             let align = &plan.aligns[n];
             let query = checks.lookups.entry(&queries, q_idx);
-            let mut ctx = row_context(&spec, blastn, &codes, query, subjects.facts[s_idx]);
+            let mut ctx = row_context(
+                &spec,
+                blastn,
+                &codes,
+                query,
+                subjects.facts[s_idx],
+                &subjects.sources[s_idx],
+            );
             if let Some(length) = row.query_length {
                 ctx.query_length = i64::from(length);
             }
@@ -4000,12 +4030,13 @@ pub(super) fn print_object(
                 .map_err(read_stop)?;
             // The row's reads before its subject's (its scores, its query block) look nothing
             // of the database up, and the planning pass met none of their exceptions here.
-            let std = usize::from(align.variant() == "std");
-            if !looked_up && planned.looks_up_subject(&spec, lookups[std]) {
+            let std_row = align.variant() == "std";
+            let lookup = lookups[usize::from(std_row)];
+            if !looked_up && planned.looks_up_subject(&spec, lookup) {
                 looked_up = true;
                 sink.lookup(&mut out)?;
             }
-            if planned.looks_up_subject(&spec, fetches[std]) {
+            if planned.looks_up_subject(&spec, fetches[usize::from(std_row)]) {
                 inputs.loaders.note_subjects_read();
             }
             let hsp = if row.length_throws {
@@ -4087,7 +4118,8 @@ pub(super) fn print_object(
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;
             // A row where NCBI has no result ends the run after the bytes before its stop
             // (`report::tabular::row_stop_end`).
-            if let Some(stop) = writer.row(
+            let row_writer = if std_row { &std_writer } else { &writer };
+            if let Some(stop) = row_writer.row(
                 &mut out,
                 &mut rows,
                 &shown_query,
@@ -4104,7 +4136,7 @@ pub(super) fn print_object(
                     SubjectSource::Bioseq(at) | SubjectSource::Query(at) => {
                         failed_record_title(*at, records.records[stop.subject].shown_id())
                     }
-                    SubjectSource::NoBioseq(_) => return Err(refused(NO_BIOSEQ_ROW)),
+                    SubjectSource::NoBioseq(subject) => failed_no_bioseq(subject),
                 };
                 return Err(row_stop_refusal(stop, describe, PROGRAM));
             }
@@ -4744,6 +4776,8 @@ impl<'p> PrePass<'p, '_, '_> {
             TabularField::QueryCovHsp,
         ]);
         let subject_block = spec.reads_subject_bioseq();
+        // A subject that no Bioseq holds: an empty Bioseq handle (`FailedLookup::empty_handle`).
+        let no_bioseq = matches!(subjects.sources[s_idx], SubjectSource::NoBioseq(_));
         let made = &self.made;
         let scope = self.scope;
         let read_length = |key: BioseqKey| match made.map_length(key, key.bioseq(scope)) {
@@ -4779,6 +4813,7 @@ impl<'p> PrePass<'p, '_, '_> {
             self.codes,
             query,
             subjects.facts[s_idx],
+            &subjects.sources[s_idx],
         );
         if let Some(length) = row.query_length {
             ctx.query_length = i64::from(length);
@@ -4794,7 +4829,10 @@ impl<'p> PrePass<'p, '_, '_> {
             End::Ncbi(error) if translated => at_row(error),
             other => other.into(),
         })?;
-        if length_throws {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-882
+        // The subject block's catch ends the row (`return -1`) where its load throws, and where
+        // its Bioseq handle is empty (`SetSubjectId` of the handle throws).
+        if length_throws || (no_bioseq && subject_block) {
             return Ok(row);
         }
         if subject_block {
@@ -4857,6 +4895,17 @@ impl<'p> PrePass<'p, '_, '_> {
             // reading the sequence map's length where the map has been made.
             let translated_rows = if read.is_ok() { 2 } else { reached };
             for row in 0..translated_rows {
+                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
+                // The subject row of a subject that no Bioseq holds throws at its Bioseq handle
+                // (`CAlnVec::GetBioseqHandle`), after the query row's letters and translation,
+                // where the counts' block opens (`RowPlan::rows_plus`; `nident` alone opens it
+                // only with identities).
+                if row == 1 && no_bioseq && plan.rows_plus().is_some() {
+                    let exception = crate::report::tabular::unresolved_row(id);
+                    return Err(at_row(
+                        crate::cli::NativeError::exception(&exception).into(),
+                    ));
+                }
                 if let Some(Ok(length)) =
                     keys[row].and_then(|key| self.made.map_length(key, key.bioseq(self.scope)))
                 {
@@ -4926,14 +4975,15 @@ fn length_end(error: RenderError, key: BioseqKey, s_idx: usize) -> RowEnd {
     }
 }
 
-/// What the row of the query `query` and a subject of `facts` (`Subjects::facts`) reads besides
-/// its Seq-align (`RowContext`).
+/// What the row of the query `query` and a subject of `facts` (`Subjects::facts`) and of source
+/// `subject` reads besides its Seq-align (`RowContext`).
 fn row_context<'s>(
     spec: &'s TabularSpec,
     blastn: bool,
     codes: &'s GeneticCodes,
     query: &QueryEntry<'_>,
     (subject_nucleotide, subject_length): (bool, i64),
+    subject: &SubjectSource,
 ) -> RowContext<'s> {
     RowContext {
         spec,
@@ -4943,6 +4993,7 @@ fn row_context<'s>(
         nucleotide: [query.nucleotide, subject_nucleotide],
         codes,
         query_found: query.found(),
+        subject_found: !matches!(subject, SubjectSource::NoBioseq(_)),
     }
 }
 

@@ -31,6 +31,7 @@ import certify_platform_native_v010 as authority
 import certify_integrated_runtime_v010 as integrated
 import certify_blastn_v010 as blastn_cert
 import audit_tblastx_v010 as tblastx_audit
+import losat_wording  # LOSAT's words in NCBI's output, AGENTS.md rule 8
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / "LOSAT/tests"
@@ -566,7 +567,9 @@ def oracle_contract(case, oracle, result):
         return "NOT_RUN"
     ncbi, losat = Path(oracle["output"]), Path(result["output"])
     if case["classification"] == "EXACT_TEXT":
-        return "PASS" if ncbi.read_bytes() == losat.read_bytes() else "ORACLE_FAIL"
+        # LOSAT's output against LOSAT's text of NCBI's (AGENTS.md rule 8, `losat_wording`).
+        exact = losat_wording.losat_output_bytes(ncbi.read_bytes()) == losat.read_bytes()
+        return "PASS" if exact else "ORACLE_FAIL"
     if case["classification"] == "SOURCE_UNDETERMINED_ACCEPTED":
         try:
             exceptions = blastn_cert.read_source_exceptions(

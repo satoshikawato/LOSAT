@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import hashlib
 import importlib.util
 import io
 import json
@@ -23,6 +24,8 @@ assert SPEC is not None and SPEC.loader is not None
 comparison = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = comparison
 SPEC.loader.exec_module(comparison)
+sys.path.insert(0, str(SCRIPT.parent))
+import losat_wording  # noqa: E402  (LOSAT's words in NCBI's output, AGENTS.md rule 8)
 
 
 # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
@@ -88,6 +91,31 @@ class CompareBlastnParityTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 1, completed.stdout + completed.stderr)
         self.assertIn("raw_bytes: DIFFER", completed.stdout)
         self.assertIn("structured_equal: True", completed.stdout)
+
+    # AGENTS.md rule 8: LOSAT's output is compared with LOSAT's text of NCBI's
+    # (`losat_wording.losat_output_bytes`); NCBI's file and its hash stay NCBI's.
+    def test_raw_bytes_compare_with_losat_text_of_ncbi_output(self) -> None:
+        body = "# Query: query\n# Subject: subject\n# 1 hits found\n" + tabular_row(1)
+        ncbi_bytes = ("# BLASTN 2.17.0+\n" + body).encode()
+        losat_bytes = b"# BLASTN " + losat_wording.REPORT_VERSION + b"\n" + body.encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_dir = Path(tmp)
+            ncbi = temp_dir / "ncbi.out"
+            losat = temp_dir / "losat.out"
+            ncbi.write_bytes(ncbi_bytes)
+            losat.write_bytes(losat_bytes)
+            with contextlib.redirect_stdout(io.StringIO()) as captured:
+                exact = comparison.compare_raw_bytes(ncbi, losat)
+            # LOSAT writing NCBI's name and version is a difference.
+            losat.write_bytes(ncbi_bytes)
+            with contextlib.redirect_stdout(io.StringIO()):
+                ncbi_words = comparison.compare_raw_bytes(ncbi, losat)
+            on_disk = ncbi.read_bytes()
+        self.assertTrue(exact)
+        self.assertIn("raw_bytes: exact", captured.getvalue())
+        self.assertIn(f"raw_sha256_ncbi: {hashlib.sha256(ncbi_bytes).hexdigest()}", captured.getvalue())
+        self.assertFalse(ncbi_words)
+        self.assertEqual(on_disk, ncbi_bytes)
 
     # NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:828-832
     def test_structured_equality_detects_row_order(self) -> None:

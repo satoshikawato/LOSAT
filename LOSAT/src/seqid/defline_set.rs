@@ -364,7 +364,8 @@ pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [Pa
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2262-2267, 2308-2345
 // A Bioseq without Blast-def-lines (`bdl.empty()`: a `-subject` record, or a query that the
 // scope finds in a subject's place) is written by its own branch, from the `WorstRank`-best id
-// of its Seq-ids and their first GI (`x_FillAlnDispParams(bsp_handle)`), whose test is
+// of its Seq-ids and their first GI (filled by `x_FillAlnDispParams` from the Bioseq handle,
+// showalign.cpp:2262-2267), whose test is
 // `!((A) || B)`: it leaves out an id whose FASTA form holds `gnl|BL_ORD_ID` or `lcl|Subject_`,
 // where the database branch's `!(A) || B` (showalign.cpp:2421-2422) writes a `lcl|Subject_`
 // label.

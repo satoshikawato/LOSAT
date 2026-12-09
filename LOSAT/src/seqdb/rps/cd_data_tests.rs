@@ -7,6 +7,16 @@ fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
     ))
 }
 
+/// The file `name` of the test's directory `dir` as NCBI's messages name it
+/// (`canonical_volume_path`): the directory as the database reader names it (`ncbi_dir`: on
+/// Windows as the test made it, a short name such as `RUNNER~1` kept, with no `\\?\` prefix).
+fn shown(dir: &Path, name: &str) -> String {
+    crate::utils::test_dir::ncbi_dir(dir)
+        .join(name)
+        .display()
+        .to_string()
+}
+
 /// The columns `from..to` of the profile `oid`, as a hit of one segment reads them.
 fn columns(
     files: &CdProfileFiles,
@@ -154,18 +164,24 @@ fn a_missing_file_is_ncbis_error() {
     let Err(RpsOpenError::Ncbi(text)) = CdProfileFiles::open(&base, "DELTABLAST") else {
         panic!("expected NCBI's error");
     };
-    let text = String::from_utf8_lossy(&text);
-    assert!(
-        text.starts_with("Cannot memory map RPS-BLAST database file: ")
-            && text.ends_with("/cd.obsr"),
-        "{text}"
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        format!(
+            "Cannot memory map RPS-BLAST database file: {}",
+            shown(&dir, "cd.obsr")
+        )
     );
     std::fs::remove_file(dir.join("cd.wcounts")).unwrap();
     let Err(RpsOpenError::Ncbi(text)) = CdProfileFiles::open(&base, "DELTABLAST") else {
         panic!("expected NCBI's error");
     };
-    let text = String::from_utf8_lossy(&text);
-    assert!(text.ends_with("/cd.wcounts"), "{text}");
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        format!(
+            "Cannot memory map RPS-BLAST database file: {}",
+            shown(&dir, "cd.wcounts")
+        )
+    );
 }
 
 #[test]
@@ -176,13 +192,12 @@ fn a_wrong_magic_number_is_ncbis_error() {
     let Err(RpsOpenError::Ncbi(text)) = CdProfileFiles::open(&base, "DELTABLAST") else {
         panic!("expected NCBI's error");
     };
-    let text = String::from_utf8_lossy(&text);
-    assert!(
-        text.starts_with("RPS BLAST profile file (")
-            && text.ends_with(
-                "/cd.wcounts) is either corrupt or constructed for an incompatible architecture"
-            ),
-        "{text}"
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        format!(
+            "RPS BLAST profile file ({}) is either corrupt or constructed for an incompatible architecture",
+            shown(&dir, "cd.wcounts")
+        )
     );
 }
 

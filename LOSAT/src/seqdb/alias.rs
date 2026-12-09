@@ -812,8 +812,10 @@ fn may_write(_path: &Path, _folder: bool) -> bool {
 }
 
 /// `path` (relative to the current folder of `search`) with its folder normalised
-/// (`normalize_path`, links followed): one text for the names of a file in a folder that exists.
-fn written_identity(path: &[u8], search: &SearchPath) -> Vec<u8> {
+/// (`normalize_path`, links followed): one text for the names of a file in a folder that exists,
+/// and the name the reader records for a volume (`Resolver::normal_name`; on Windows the RPS
+/// volume of NCBI's messages, `rps::canonical_volume_path`).
+pub(super) fn written_identity(path: &[u8], search: &SearchPath) -> Vec<u8> {
     let path = combine_path(&search.cwd, &fix_delimiters(path));
     let mut identity = normalize_path(dir_name(&path));
     identity.push(SEPARATOR);

@@ -35,7 +35,10 @@ Blast4-archive ::= {
       subject sequences {
         {
           id {
-            genbank { accession "AB000001", version 1 },
+            genbank {
+              accession "AB000001",
+              version 1
+            },
             local str "Subject_1"
           },
           descr {

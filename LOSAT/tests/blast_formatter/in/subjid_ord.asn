@@ -35,7 +35,10 @@ Blast4-archive ::= {
       subject sequences {
         {
           id {
-            general { db "BL_ORD_ID", tag id 7 }
+            general {
+              db "BL_ORD_ID",
+              tag id 7
+            }
           },
           descr {
             user {
@@ -119,7 +122,10 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           numseg 1,
           ids {
             local str "Query_1",
-            general { db "BL_ORD_ID", tag id 7 }
+            general {
+              db "BL_ORD_ID",
+              tag id 7
+            }
           },
           starts {
             0,

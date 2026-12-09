@@ -36,7 +36,10 @@ Blast4-archive ::= {
         {
           id {
             local str "Subject_1",
-            genbank { accession "AB000001", version 1 }
+            genbank {
+              accession "AB000001",
+              version 1
+            }
           },
           descr {
             source {

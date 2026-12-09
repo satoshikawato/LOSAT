@@ -36,7 +36,10 @@ Blast4-archive ::= {
         {
           id {
             local str "Subject_1",
-            general { db "BL_ORD_ID", tag id 7 }
+            general {
+              db "BL_ORD_ID",
+              tag id 7
+            }
           },
           descr {
             source {

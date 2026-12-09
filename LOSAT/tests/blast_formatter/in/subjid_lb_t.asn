@@ -36,7 +36,10 @@ Blast4-archive ::= {
         {
           id {
             local str "s1",
-            genbank { accession "AB000001", version 1 }
+            genbank {
+              accession "AB000001",
+              version 1
+            }
           },
           descr {
             user {
@@ -120,7 +123,10 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           numseg 1,
           ids {
             local str "Query_1",
-            genbank { accession "AB000001", version 1 }
+            genbank {
+              accession "AB000001",
+              version 1
+            }
           },
           starts {
             0,

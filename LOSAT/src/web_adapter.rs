@@ -138,7 +138,7 @@ pub fn search_database_read_files(
     let filtering_use = crate::seqdb::DbUse::SEQUENCES;
     let searches_db = !dbs.is_empty() || strategy_db.is_some();
     let filters_db = !filtering_dbs.is_empty() || strategy_filtering_db.is_some();
-    if !searches_db && !filters_db && !db_use.reads_taxonomy_names(false) {
+    if !searches_db && !filters_db && !db_use.reads_taxonomy_files(false) {
         return Vec::new();
     }
     let reads_database = (searches_db && db_use.database_looks_for_taxonomy())

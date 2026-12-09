@@ -989,7 +989,11 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     let mut every_taxid = DbUse::of_program("blastp");
     every_taxid.note_every_taxid();
     let mut filtered = DbUse::of_program("blastp");
+    filtered.note_option("db", Some(std::ffi::OsStr::new("protdb")));
     filtered.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
+    // NCBI's database arguments make the taxonomy filter under `-db` alone (R-D35r1a L1).
+    let mut no_db = DbUse::of_program("blastp");
+    no_db.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
     let mut kept = filtered;
     kept.note_option("no_taxid_expansion", None);
     // The taxids of an imported strategy are kept as they are; `blastdbcmd` widens its own
@@ -997,6 +1001,7 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     let mut strategy = DbUse::of_program("blastp");
     strategy.note_option("import_search_strategy", None);
     let mut tool_taxids = DbUse::TOOL;
+    tool_taxids.note_option("db", Some(std::ffi::OsStr::new("protdb")));
     tool_taxids.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
 
     // No taxonomy file anywhere: a search of a database looks in every directory, whatever its
@@ -1038,6 +1043,16 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     ]);
     assert_eq!(read_paths(&search, filtered, true), with_tree);
     assert_eq!(read_paths(&search, kept, true), in_dir);
+    assert_eq!(read_paths(&search, no_db, true), in_dir);
+    // The filter is made before the run reads the database and whatever its report (R-D35r1a
+    // M2): the tree without the names.
+    assert_eq!(
+        read_paths(&search, filtered, false),
+        vec![
+            at(&cwd, "taxonomy4blast.sqlite3"),
+            at(&dir, "taxonomy4blast.sqlite3"),
+        ]
+    );
 
     // A database in the working directory hides `dir`'s: the run looks no further, and a name
     // in `dir` is not one that it reads.

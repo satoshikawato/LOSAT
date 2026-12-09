@@ -1042,6 +1042,20 @@ pub fn xinclude_check_for(choice: &FormatChoice, out: Option<&Path>) -> anyhow::
     }
 }
 
+/// Whether a run of the format choice `choice`, with an `-out` that names a file
+/// (`out_names_a_file`) or the standard output (`-`, its default), ends at NCBI's XInclude error
+/// ([`xinclude_check`]) before its report reads a subject (no NCBI counterpart: line WQA D35, WQA
+/// DECISIONS 186 and 187, the files of `-logfile` that the run reads, `seqdb::DbUse`).
+pub(crate) fn ends_at_xinclude(choice: &FormatChoice, out_names_a_file: bool) -> bool {
+    !out_names_a_file && xinclude_check(choice).is_err()
+}
+
+/// [`ends_at_xinclude`] of the `-outfmt` value `outfmt`; a value that reads as no format ends
+/// elsewhere.
+pub(crate) fn outfmt_ends_at_xinclude(outfmt: &[u8], out_names_a_file: bool) -> bool {
+    parse_formatting_string(outfmt).is_ok_and(|choice| ends_at_xinclude(&choice, out_names_a_file))
+}
+
 /// Whether NCBI refuses the format choice `choice` of a `program` run with `-out` `out` itself,
 /// later than its parse: SAM, AIRR and FASTA outside their programs and a custom delimiter that
 /// the field list uses (`formatting_handler_check`), and an XInclude format (13, 14) without a

@@ -8,8 +8,8 @@
 //! `blastinput::report_counts` (from the object's hit list size, with no prefix on the posts).
 
 use crate::blastinput::app::{
-    formatting_handler_check_with, options_error, output_format, parse_formatting_string,
-    xinclude_check, FormatChoice,
+    ends_at_xinclude, formatting_handler_check_with, options_error, output_format,
+    parse_formatting_string, FormatChoice,
 };
 use crate::blastinput::report_counts::{
     kept_hitlist_counts, report_counts_from, FormattingArgs, ReportCounts,
@@ -106,7 +106,7 @@ pub(crate) fn extract_formatting(
 /// DECISIONS 186, the files of `-logfile` that the run reads, `seqdb::DbUse`; traced): every
 /// report that shows the subjects does (0-7, 10, 13-18 and 20); the Seq-align reports (8, 9, 12)
 /// and the archive (11) open the database without them, and so does JSON or XML2 (13, 14) on the
-/// standard output, which ends with NCBI's error after the database opens (`xinclude_check`);
+/// standard output, which ends with NCBI's error after the database opens (`ends_at_xinclude`);
 /// the formats of other programs (19, 21) end the run before it opens the database
 /// (`formats_before_database`), and so does a value that reads as no format
 /// (`parse_formatting_string`). Two reads depend on the archive's program, which the options do
@@ -125,7 +125,7 @@ pub(crate) fn reads_subject_sequences(outfmt: &[u8], out_names_a_file: bool) -> 
         ) && !matches!(
             choice.number,
             ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
-        ) && (out_names_a_file || xinclude_check(&choice).is_ok())
+        ) && !ends_at_xinclude(&choice, out_names_a_file)
     })
 }
 

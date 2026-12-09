@@ -2307,7 +2307,7 @@ fn a_gi_file_out_that_cannot_be_made_reads_no_gi_file_in() {
 // Line WQA D35 (WQA DECISIONS 62, 186), as the native open trace shows it: blast_formatter's
 // reports of a database object look the database's subjects up in the taxonomy name database,
 // its formats 8, 9, 11 and 12 do not, and its report of a `-subject` object looks every taxid up for
-// the plural names; LOSAT Web's list (`tool_database_files`) reads the same use as the command
+// the plural names and in the organism report (`-outfmt 18`, `organism.rs`); LOSAT Web's list (`tool_database_files`) reads the same use as the command
 // line (`db_use`). `taxdb.bti` is listed where the run looks for it, found or not.
 #[test]
 fn blast_formatter_looks_for_the_taxonomy_names_where_its_report_prints_them() {
@@ -2327,7 +2327,7 @@ fn blast_formatter_looks_for_the_taxonomy_names_where_its_report_prints_them() {
         ("15", true, false),
         ("16", true, false),
         ("17", true, false),
-        ("18", true, false),
+        ("18", true, true),
         ("20", true, false),
         ("8", false, false),
         ("9", false, false),
@@ -2371,5 +2371,163 @@ fn deltablast_s_domain_database_looks_for_no_taxonomy_names() {
         let words = [&subject[..], &["-outfmt", fmt]].concat();
         let run_use = db_use("deltablast", &words);
         assert_eq!(run_use.reads_taxonomy_names(false), every_taxid, "{fmt}");
+    }
+}
+
+// Line WQA D35 (WQA DECISIONS 187, R-D35r1a M1): blastdbcmd looks the taxonomy's names up where its
+// mode prints them (`-tax_info`; the FASTA and Bioseq formatters and `%L %B %K %S %C %N` of its
+// retrieval), not for `-info`, `-metadata`, a format without them nor a run without a mode (NCBI's
+// "Must specify query type"). Its own `-taxids` and `-taxidlist` are widened with
+// `taxonomy4blast.sqlite3` whatever its `-outfmt` (`x_InitBlastDB_TaxIdList`), unless
+// `-no_taxid_expansion`.
+#[test]
+fn blastdbcmd_looks_for_the_taxonomy_files_where_its_mode_reads_them() {
+    for (words, names, tree) in [
+        (&["-db", "d", "-info"][..], false, false),
+        (&["-db", "d", "-metadata"], false, false),
+        (&["-db", "d", "-tax_info"], true, false),
+        (&["-db", "d"], false, false),
+        (&["-db", "d", "-entry", "all"], true, false),
+        (&["-db", "d", "-entry", "all", "-outfmt", "%f"], true, false),
+        (&["-db", "d", "-entry", "all", "-outfmt", "%b"], true, false),
+        (
+            &["-db", "d", "-entry", "all", "-outfmt", "%a"],
+            false,
+            false,
+        ),
+        (
+            &["-db", "d", "-entry", "all", "-outfmt", "%a %T %X"],
+            false,
+            false,
+        ),
+        (
+            &["-db", "d", "-entry", "all", "-outfmt", "%a %S"],
+            true,
+            false,
+        ),
+        (&["-db", "d", "-entry", "all", "-outfmt", "%L"], true, false),
+        (&["-db", "d", "-entry", "all", "-outfmt", "%N"], true, false),
+        (
+            &["-db", "d", "-taxids", "9606", "-outfmt", "%a"],
+            false,
+            true,
+        ),
+        (&["-db", "d", "-taxids", "9606"], true, true),
+        (
+            &["-db", "d", "-taxidlist", "t.txt", "-outfmt", "%T"],
+            false,
+            true,
+        ),
+        (
+            &["-db", "d", "-taxids", "9606", "-no_taxid_expansion"],
+            true,
+            false,
+        ),
+        (
+            &[
+                "-db",
+                "d",
+                "-taxids",
+                "9606",
+                "-outfmt",
+                "%a",
+                "-no_taxid_expansion",
+            ],
+            false,
+            false,
+        ),
+    ] {
+        let run_use = db_use("blastdbcmd", words);
+        assert_eq!(run_use.database_looks_for_taxonomy(), names, "{words:?}");
+        assert_eq!(run_use.reads_taxonomy_tree(), tree, "{words:?}");
+        assert_eq!(run_use.reads_taxonomy_files(false), tree, "{words:?}");
+    }
+    // A directory walk opens no database's taxonomy names.
+    let list = db_use("blastdbcmd", &["-list", ".", "-list_outfmt", "%f %t"]);
+    assert!(!list.walked().database_looks_for_taxonomy());
+}
+
+// Line WQA D35 (WQA DECISIONS 187, R-D35r1a M2): a search whose JSON or XML2 report goes to the
+// standard output ends at NCBI's XInclude error before it runs (`UseXInclude`), so it looks no
+// taxonomy name up; its own taxonomy filter is made before (`taxonomy4blast.sqlite3`).
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_looks_no_taxonomy_name_up() {
+    for program in [
+        "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast",
+    ] {
+        for (fmt, out, names) in [
+            ("13", None, false),
+            ("14", None, false),
+            ("13", Some("-"), false),
+            ("14", Some("-"), false),
+            ("13", Some("x"), true),
+            ("14", Some("x"), true),
+            ("6", None, true),
+            ("15", None, true),
+        ] {
+            let mut words = vec!["-db", "d", "-taxids", "9606", "-outfmt", fmt];
+            words.extend(out.map(|out| ["-out", out]).into_iter().flatten());
+            let run_use = db_use(program, &words);
+            let reads_database = run_use.database_looks_for_taxonomy();
+            assert_eq!(
+                run_use.reads_taxonomy_names(reads_database),
+                names,
+                "{program} {words:?}"
+            );
+            assert!(run_use.reads_taxonomy_tree(), "{program} {words:?}");
+            assert!(run_use.reads_taxonomy_files(false), "{program} {words:?}");
+        }
+    }
+}
+
+// Line WQA D35 (WQA DECISIONS 187, R-D35r1a L1): a search widens its own taxonomy filter with
+// `taxonomy4blast.sqlite3` where NCBI's database arguments make the filter: under `-db`
+// (`CBlastDatabaseArgs::ExtractAlgorithmOptions`), which an imported strategy reads only when the
+// command line gives `-db` or `-subject`; not `blastdb_aliastool -taxidlist`.
+#[test]
+fn a_search_widens_its_own_taxids_under_db_alone() {
+    for (program, words, tree) in [
+        ("blastp", &["-db", "d", "-taxids", "9606"][..], true),
+        (
+            "blastp",
+            &["-db", "d", "-negative_taxidlist", "t.txt"],
+            true,
+        ),
+        (
+            "blastn",
+            &["-db", "d", "-taxidlist", "t.txt", "-outfmt", "6"],
+            true,
+        ),
+        (
+            "blastp",
+            &["-db", "d", "-taxids", "9606", "-no_taxid_expansion"],
+            false,
+        ),
+        ("blastp", &["-db", "d"], false),
+        (
+            "blastp",
+            &["-import_search_strategy", "s.asn", "-taxids", "9606"],
+            false,
+        ),
+        (
+            "blastp",
+            &[
+                "-import_search_strategy",
+                "s.asn",
+                "-db",
+                "d",
+                "-taxids",
+                "9606",
+            ],
+            true,
+        ),
+        (
+            "blastdb_aliastool",
+            &["-db", "d", "-taxidlist", "t.txt", "-out", "x"],
+            false,
+        ),
+    ] {
+        let run_use = db_use(program, words);
+        assert_eq!(run_use.reads_taxonomy_tree(), tree, "{program} {words:?}");
     }
 }

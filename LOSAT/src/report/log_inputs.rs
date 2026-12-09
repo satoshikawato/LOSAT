@@ -745,7 +745,7 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     databases: &[(Vec<u8>, SeqType)],
     use_of_run: DbUse,
 ) -> Vec<Vec<u8>> {
-    if databases.is_empty() && !use_of_run.reads_taxonomy_names(false) {
+    if databases.is_empty() && !use_of_run.reads_taxonomy_files(false) {
         return Vec::new();
     }
     let blastdb = run_blastdb(program, words);
@@ -1459,7 +1459,7 @@ fn matches_any_input(
         && inputs.new_alias.is_none()
         && inputs.output_dbs.is_empty()
         && inputs.walk.is_none()
-        && !inputs.db_use.reads_taxonomy_names(false)
+        && !inputs.db_use.reads_taxonomy_files(false)
     {
         return false;
     }
@@ -1480,7 +1480,7 @@ fn matches_any_input(
         }
     }
     let reads_taxonomy_database = inputs.reads_taxonomy_database();
-    if inputs.db_use.reads_taxonomy_names(reads_taxonomy_database)
+    if inputs.db_use.reads_taxonomy_files(reads_taxonomy_database)
         && crate::seqdb::taxdb::read_paths(&search_path, inputs.db_use, reads_taxonomy_database)
             .iter()
             .any(|file| matches_bytes_path(candidates, file))

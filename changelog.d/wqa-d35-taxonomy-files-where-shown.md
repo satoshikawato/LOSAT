@@ -1,10 +1,13 @@
 - `-logfile` named like a taxonomy file that the run looks for is now refused on the command line as
   in LOSAT Web, before the file is made: `taxdb.bti` (and the `taxdb.btd` beside the one found) for
-  every search of a database (also one named in an imported search strategy), for a `-subject`
-  search with `sscinames`-like fields or `-outfmt 18`, for `blast_formatter` writing a report of a
-  database search (not `-outfmt 8`, `9`, `11` or `12`, nor `13` or `14` without a file `-out`), and
-  for `dustmasker`, `segmasker`, `windowmasker`, `makembindex`, `blastdbcmd` and `blastdbcheck` with
-  a database; `taxonomy4blast.sqlite3` with `-taxids` or `-taxidlist`. `deltablast -subject` still
+  every search of a database (also one named in an imported search strategy; not `-outfmt 13` or
+  `14` without a file `-out`, which end with an error before the search), for a `-subject` search
+  or `blast_formatter` archive with `sscinames`-like fields or `-outfmt 18`, for `blast_formatter`
+  writing a report of a database search (not `-outfmt 8`, `9`, `11` or `12`, nor `13` or `14`
+  without a file `-out`), for `dustmasker`, `segmasker`, `windowmasker`, `makembindex` and
+  `blastdbcheck` with a database, and for `blastdbcmd` where it prints taxonomy names (`-tax_info`,
+  FASTA, `%S`-like letters; not `-info` or `%a`); `taxonomy4blast.sqlite3` with `-db` and `-taxids`
+  or `-taxidlist`, and with `blastdbcmd -taxids` or `-taxidlist`. `deltablast -subject` still
   runs with them unless its format asks for the names of every taxid: its domain database (`-rpsdb`)
   is not looked up there. The run looks for these names in its working directory first, so it used
   to find its own empty log there instead of your taxonomy files and lost the names. LOSAT Web now

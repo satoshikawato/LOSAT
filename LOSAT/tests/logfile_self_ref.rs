@@ -1169,6 +1169,8 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
         ("db.asn", "11", false),
         ("db.asn", "12", false),
         ("sub.asn", "6 std sscinames", true),
+        // The organism report looks every taxid up (R-D35r1a H1).
+        ("sub.asn", "18", true),
         ("sub.asn", "0", false),
         ("sub.asn", "6", false),
         ("sub.asn", "11", false),
@@ -1223,6 +1225,43 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
     runs(
         &[&delta_subject[..], &["-outfmt", "6"]].concat(),
         "deltablast -subject outfmt 6",
+    );
+    // blastdbcmd looks the names up where its mode prints them (R-D35r1a M1).
+    let blastdbcmd = ["blastdbcmd", "-db", "protdb/tfp"];
+    for (more, refuses) in [
+        (&["-tax_info"][..], true),
+        (&["-entry", "all"], true),
+        (&["-entry", "all", "-outfmt", "%a %S"], true),
+        (&["-entry", "all", "-outfmt", "%a %C"], true),
+        (&["-info"], false),
+        (&["-entry", "all", "-outfmt", "%a %T"], false),
+    ] {
+        let args = [&blastdbcmd[..], more].concat();
+        let label = format!("blastdbcmd {more:?}");
+        if refuses {
+            refused(&args, &label);
+        } else {
+            runs(&args, &label);
+        }
+    }
+    // A search whose JSON or XML2 report goes to the standard output ends at NCBI's XInclude
+    // error before it looks a name up (R-D35r1a M2): it ends alike with the log `taxdb.bti`.
+    for fmt in ["13", "14"] {
+        let mut ends = Vec::new();
+        for log in ["taxdb.bti", "run.log"] {
+            let words = with_log(&[&blastp_db[..], &["-outfmt", fmt]].concat(), log);
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let out = run(&words);
+            let logged = fs::read(dir.join(log)).unwrap_or_default();
+            let _ = fs::remove_file(dir.join(log));
+            ends.push((out.status.code(), out.stdout, logged));
+        }
+        assert_ne!(ends[0].0, Some(0), "blastp outfmt {fmt}");
+        assert_eq!(ends[0], ends[1], "blastp outfmt {fmt}");
+    }
+    refused(
+        &[&blastp_db[..], &["-outfmt", "13", "-out", "j"]].concat(),
+        "blastp outfmt 13 -out j",
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1317,6 +1356,34 @@ fn taxonomy_tree_is_looked_for_only_for_the_run_s_own_taxonomy_filter() {
     refused(
         &["blastdbcmd", "-db", "protdb/tfp", "-taxids", "9606"],
         "blastdbcmd -taxids",
+    );
+    // Whatever its format prints (R-D35r1a M1).
+    refused(
+        &[
+            "blastdbcmd",
+            "-db",
+            "protdb/tfp",
+            "-taxids",
+            "9606",
+            "-outfmt",
+            "%a",
+        ],
+        "blastdbcmd -taxids -outfmt %a",
+    );
+    // An imported strategy reads the command line's taxonomy filter under its `-db` alone
+    // (R-D35r1a L1).
+    let import = ["blastp", "-import_search_strategy", "tx.str"];
+    refused(
+        &[
+            &import[..],
+            &["-db", "protdb/tfp", "-taxids", "9606", "-outfmt", "6"],
+        ]
+        .concat(),
+        "strategy, -db -taxids",
+    );
+    runs(
+        &[&import[..], &["-taxids", "9606", "-outfmt", "6"]].concat(),
+        "strategy, -taxids without -db",
     );
     runs(
         &[

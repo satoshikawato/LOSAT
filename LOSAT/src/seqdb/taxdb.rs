@@ -100,7 +100,7 @@ fn data_name_for(index_name: &[u8]) -> Vec<u8> {
 ///   directory of the path up to the first that holds one ([`TaxDb::open`]), and the `taxdb.btd`
 ///   beside the one found;
 /// - `taxonomy4blast.sqlite3` in each directory up to the first that holds one
-///   ([`DbUse::reads_taxonomy_tree`]).
+///   ([`DbUse::reads_taxonomy_tree`], whatever the run reads of the database).
 ///
 /// Which of them a run then opens depends on its subjects' taxids and on its report; the list
 /// holds every file that it can open.
@@ -113,7 +113,7 @@ pub(crate) fn read_paths(search: &SearchPath, db_use: DbUse, reads_database: boo
             out.push(data_name_for(&index));
         }
     }
-    if db_use.reads_taxonomy_tree(reads_database) {
+    if db_use.reads_taxonomy_tree() {
         let tree = crate::blastinput::db_filter::TAXONOMY_FILE.as_bytes();
         out.extend(search.resolve_file_checking(tree).0);
     }

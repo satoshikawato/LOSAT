@@ -616,10 +616,11 @@ the run opens or checks for reading even when that file is missing (a `-db` sear
 candidates (alias `.nal`/`.pal`, index `.nin`/`.pin`, `index.alx`, `DBLIST` targets and local-copy/search-path
 candidates), alias lists and the files of each volume that the run can open (its index, header and sequence files and the LMDB file that its index names; an id index file (string, GI, trace id) only when the other file of its pair exists and the run looks that kind of id up, as the command line's refusals page says (line WQA D41), and for the repeat search of `-filtering_db` only those that the id lists of its alias files (`GILIST`, `TILIST`, `SEQIDLIST`) look ids up in; the LMDB lookup files only with an id list or taxonomy option, the IPG index only with an IPG list, the masks only with `-db_soft_mask` or `-db_hard_mask`, not for `-filtering_db` (the GI-mask files and each volume's `.nog` of a database whose alias files name GI masks, the column files of any other; a GI index `.nni`/`.nnd` whose two files exist is read without them); the id-lookup files that the database's alias files' id lists read; with `-import_search_strategy` the database that the import's arguments name) — the taxonomy files that the run looks for along its search path, which the command line refuses
 too (line WQA D35): `taxdb.bti` in each directory up to the first that holds one and the `taxdb.btd`
-beside it, for every search of a database, a tool's `-infmt blastdb` database, `blast_formatter`'s
+beside it, for every search of a database (but `-outfmt` 13 and 14 without a file `-out`, which end with
+NCBI's error before the search), a tool's `-infmt blastdb` database, `blast_formatter`'s
 every report but `-outfmt` 8, 9, 11 and 12 (and 13 and 14 without a file `-out`) of a database archive and a `-subject` search or archive whose `-outfmt`
 looks every taxid up (plural names, 18), and `taxonomy4blast.sqlite3` likewise for a widened taxonomy filter
-(`-taxids` or `-taxidlist` without `-no_taxid_expansion`), or `windowmasker`'s `-in`, `-fa_list true` listed entries, `-ustat`,
+(`-taxids` or `-taxidlist` with `-db` and without `-no_taxid_expansion`, whatever the `-outfmt`), or `windowmasker`'s `-in`, `-fa_list true` listed entries, `-ustat`,
 `-ids` or `-exclude_ids`, without making missing parent folders present), and a `windowmasker` `-out`
 that names an existing file or a missing input the command line reads after opening `-out` (`-in` of
 `-mk_counts`, including `-fa_list true` listed entries and the lookup candidates and alias lists of an

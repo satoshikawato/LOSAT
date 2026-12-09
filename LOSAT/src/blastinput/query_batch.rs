@@ -1161,9 +1161,9 @@ impl SubjectFinds {
     /// records, `ParsedSubject::of_record`) read in the scope `scope`, against the queries of the
     /// batch's scope `queries` (`QueryScopes::of_query`; `record(item)`: the query record of each
     /// number of that scope), for the run's reports `writers` of `program`. A record that the
-    /// scope's lookups of its Seq-align id or display id find a query for (`QueryFinds::found`,
-    /// else `display_found`) and that is not that query's record (`IdScope::collision`) is refused,
-    /// in this order:
+    /// scope's lookups of its Seq-align id or display id find a query for
+    /// (`QueryFinds::record_found`) and that is not that query's record (`IdScope::collision`) is
+    /// refused, in this order:
     /// 1. BLASTX and TBLASTN, where the remap's mapper takes the record and the found query for one
     ///    sequence (`relation::mapper_synonyms` of their Seq-align ids, as
     ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
@@ -1190,8 +1190,9 @@ impl SubjectFinds {
     /// refusal names the id of the found query that the scope finds the record by
     /// (`IdScope::collision` of the query's ids); a find of several queries or of none numbered
     /// names, alike, the first query read (by number, below `read.end`) that the record's lookup
-    /// finds as weakly (by its Seq-align id, else its display id), where the read's refusal of the
-    /// record came, not a query found as another record; else the record's id.
+    /// finds by the same id and as weakly (`QueryIndex::finds_as` of a scope of that query's ids),
+    /// where the read's refusal of the record came, not a query found as another record; else the
+    /// record's id.
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
@@ -1203,6 +1204,7 @@ impl SubjectFinds {
     ) -> Result<Self, RefusedFind> {
         use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
         use crate::seqid::id_scope::Collision;
+        use crate::seqid::relation::{Found, RecordFound};
         let mut resolved = Self::default();
         if !scope.differs() {
             return Ok(resolved);
@@ -1223,10 +1225,7 @@ impl SubjectFinds {
         for (index, subject) in subjects {
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
-            let found = match queries.found(keys) {
-                Some(found) => Some((found, true)),
-                None => queries.display_found(keys).map(|found| (found, false)),
-            };
+            let found = queries.record_found(keys);
             let unseen = found.is_none();
             if unseen && read.start > 0 {
                 continue;
@@ -1235,11 +1234,12 @@ impl SubjectFinds {
             let Collision::Differs { id: met } = scope.collision(ids, "subject") else {
                 continue;
             };
-            let own = found.is_some_and(|(_, own)| own);
+            let own = found.is_some_and(|find| find.own);
             let (item, query) = match found {
-                Some((crate::seqid::relation::Found::Query { item, .. }, _)) => {
-                    (Some(item), record(item).and_then(|record| record.believed))
-                }
+                Some(RecordFound {
+                    found: Found::Query { item, .. },
+                    ..
+                }) => (Some(item), record(item).and_then(|record| record.believed)),
                 _ => (None, None),
             };
             let met_id =
@@ -1251,21 +1251,11 @@ impl SubjectFinds {
                 };
             let named = match (item, found) {
                 (Some(_), _) => query.and_then(met_id),
-                // The first query read that the record's lookup finds, as weakly as `found`
-                // (a scope of that one query, `QueryIndex::found`, `display_found`).
-                (None, Some((found, own))) => (0..read.end).find_map(|item| {
+                // The first query read that the record's lookup finds as `found` does (a scope
+                // of that one query, `QueryIndex::finds_as`).
+                (None, Some(find)) => (0..read.end).find_map(|item| {
                     let query = record(item)?.believed?;
-                    met_id(query).filter(|_| {
-                        let one = crate::seqid::relation::QueryIndex::of_shown(
-                            query.ids.iter().map(|id| (0, id)),
-                        );
-                        let one_found = if own {
-                            one.found(keys)
-                        } else {
-                            one.display_found(keys)
-                        };
-                        one_found.is_some_and(|one_found| one_found.weak() == found.weak())
-                    })
+                    met_id(query).filter(|_| index_of_bioseq_ids(&query.ids).finds_as(keys, find))
                 }),
                 (None, None) => None,
             }

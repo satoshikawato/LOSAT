@@ -1750,6 +1750,15 @@ impl Found {
     }
 }
 
+/// What a scope finds among its queries for a reported sequence by its Seq-align id (`own`), else
+/// by its display id ([`QueryFinds::record_found`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RecordFound {
+    pub(crate) found: Found,
+    /// Whether by the Seq-align id ([`QueryFinds::found`]), not by the display id alone.
+    pub(crate) own: bool,
+}
+
 /// What a scope of NCBI's finds among its queries for a reported sequence, as the readers of a
 /// searched query's scope ask it (`query_batch::QueryScopes::of_query`; fix 4 of line XT item
 /// X7-2a-1): a scope of the run or of shown records ([`QueryIndex`]), or a scope of one batch once
@@ -1778,6 +1787,18 @@ impl QueryFinds<'_> {
         match self {
             QueryFinds::Keys(set) => set.finds_keys(&keys.display, &keys.display_weak),
             QueryFinds::Index(index) => index.display_found(keys),
+        }
+    }
+
+    /// What the scope finds for a reported sequence with the keys `keys` by its Seq-align id
+    /// ([`QueryFinds::found`]), else by its display id ([`QueryFinds::display_found`]): the find
+    /// of a `-subject` record that `query_batch::SubjectFinds::resolve` judges.
+    pub(crate) fn record_found(self, keys: &ReportedKeys) -> Option<RecordFound> {
+        match self.found(keys) {
+            Some(found) => Some(RecordFound { found, own: true }),
+            None => self
+                .display_found(keys)
+                .map(|found| RecordFound { found, own: false }),
         }
     }
 }
@@ -1949,6 +1970,20 @@ impl QueryIndex {
     /// keys `keys` (the description lines' second lookup).
     pub(crate) fn display_found(&self, keys: &ReportedKeys) -> Option<Found> {
         Self::of_items(self.shown.finds_keys(&keys.display, &keys.display_weak))
+    }
+
+    /// Whether these queries find a reported sequence with the keys `keys` as `find` does: by the
+    /// same id of it (its Seq-align id where `find.own`, `found`; else its display id,
+    /// `display_found`) and as weakly ([`Found::weak`]). Of a scope of one query's ids: whether
+    /// the record of a find of several or unnumbered queries holds that query, which
+    /// `query_batch::SubjectFinds::resolve` names where it is the first query read so held.
+    pub(crate) fn finds_as(&self, keys: &ReportedKeys, find: RecordFound) -> bool {
+        let found = if find.own {
+            self.found(keys)
+        } else {
+            self.display_found(keys)
+        };
+        found.is_some_and(|found| found.weak() == find.found.weak())
     }
 
     fn of_items((finds, weak): (Option<Finds>, bool)) -> Option<Found> {

@@ -75,7 +75,8 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    asks_name_blockers, loaded_find, AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
+    asks_name_blockers, loaded_find, AddedHandles, HandleRanks, LoadedFind, NameBlockers, OwnKeys,
+    PICKED_BY_ADDRESS, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -1294,7 +1295,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 .get_or_init(|| {
                     AddedHandles::new(self.query_bioseq_ids(), |at| self.query_ids_of(at))
                 })
-                .finds(id, blockers, |at| self.query_ids_of(at)),
+                // The records' ranks are not known yet (line RG-F3 item WKF-L3, step 2).
+                .finds(id, blockers, &HandleRanks::default(), |at| {
+                    self.query_ids_of(at)
+                }),
             found => found,
         }
     }
@@ -1403,7 +1407,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             Some(Finds::Several) => {
                 return Err(refused_in(
                     inputs.format,
-                    "a query id that names several query Bioseqs of the request",
+                    &format!(
+                        "a query id that names several query Bioseqs of the request, \
+                         {PICKED_BY_ADDRESS}"
+                    ),
                 ))
             }
             None => match inputs.database {
@@ -2837,7 +2844,10 @@ impl<'db> Subjects<'db> {
             Some(Finds::Several) => {
                 return Err(refused_in(
                     inputs.formats(),
-                    "a subject id that names several query Bioseqs of the request",
+                    &format!(
+                        "a subject id that names several query Bioseqs of the request, \
+                         {PICKED_BY_ADDRESS}"
+                    ),
                 ))
             }
             None => match inputs.database {
@@ -4450,7 +4460,11 @@ fn subject_header_texts(
                 Some(Finds::One(at)) => scope.subjects[at],
                 _ => return Err(refused("a subject id that names several -subject Bioseqs")),
             },
-            _ => return Err(refused("a subject id that names several query Bioseqs")),
+            _ => {
+                return Err(refused(&format!(
+                    "a subject id that names several query Bioseqs, {PICKED_BY_ADDRESS}"
+                )))
+            }
         };
         texts.push(acknowledged_title(shown, inputs.believe));
     }

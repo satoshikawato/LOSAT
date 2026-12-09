@@ -152,6 +152,7 @@ fn first_added_id(added: &[ParsedSeqId], sought: &ParsedSeqId) -> Option<Finds> 
         Some(Finds::Several) => AddedHandles::new(added.iter().enumerate(), ids_of).finds(
             sought,
             NameBlockers::Unknown,
+            &HandleRanks::default(),
             ids_of,
         ),
         found => found,
@@ -200,10 +201,12 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
         first_added(&named, "gb|AB000011.1|NAMEQ"),
         Some(Finds::One(0))
     );
-    // Neither holds its handle and both are of its version: NCBI's pick follows its set's order.
+    // Neither holds its handle and both are of its version: NCBI's pick follows its set's order,
+    // where the handle that packs (`gb|AB000011.1|`) comes before the named one, which the walk
+    // takes last (`weak_pick`, line RG-F3 item WKF-L3).
     assert_eq!(
         first_added(&named, "gb|AB000011.1|OTHER"),
-        Some(Finds::Several)
+        Some(Finds::One(0))
     );
     let unpacked = ["gb|ABCDE12345.1|", "emb|ABCDE12345.1|"].map(id);
     assert_eq!(
@@ -487,19 +490,19 @@ fn added_handles_confirm_a_key_by_the_handle() {
     // hold Bioseq 1 (`beta`'s) finds none for `alpha`, whose other ids it does not match either.
     let mut wrong = AddedHandles::default();
     wrong.exact.insert(key, 1);
-    assert_eq!(wrong.finds(&added[0], NameBlockers::Unknown, ids_of), None);
+    assert_eq!(wrong.finds(&added[0], NameBlockers::Unknown, &HandleRanks::default(), ids_of), None);
     let built = AddedHandles::new(added.iter().enumerate(), ids_of);
     assert!(built.collided.is_empty());
     assert_eq!(
-        built.finds(&added[0], NameBlockers::Unknown, ids_of),
+        built.finds(&added[0], NameBlockers::Unknown, &HandleRanks::default(), ids_of),
         Some(Finds::One(0))
     );
     assert_eq!(
-        built.finds(&added[1], NameBlockers::Unknown, ids_of),
+        built.finds(&added[1], NameBlockers::Unknown, &HandleRanks::default(), ids_of),
         Some(Finds::One(1))
     );
     assert_eq!(
-        built.finds(&id("lcl|gamma"), NameBlockers::Unknown, ids_of),
+        built.finds(&id("lcl|gamma"), NameBlockers::Unknown, &HandleRanks::default(), ids_of),
         None
     );
 }
@@ -1211,5 +1214,201 @@ fn only_packed_pir_or_prf_accessions_alone_ask_the_blockers_of_the_name_only_tre
     assert_eq!(
         names.finds_with(&id("pir|AB12|"), NameBlockers::Known(&held, held.now())),
         Some(Finds::One(0))
+    );
+}
+
+/// The handle of the FASTA id `text` for the item `item`, of the rank `rank` ([`weak_pick`]).
+fn weak(text: &str, rank: Option<u64>, item: usize) -> WeakHandle {
+    WeakHandle::of(&id(text), rank, item)
+}
+
+// Item WKF-L3 of line RG-F3 (2026-12-09; NCBI BLAST+ 2.17.0 blast_formatter of the edge archives
+// `P_pg`, `P_gp`, `P_pge` and `P_epg`, rc 0, `pir|AB12|` as the subject id): NCBI walks its set
+// of the handles that the id matches weakly, the one that packs (`gb|AB12.1|`) first, the others
+// after it in the order their records were made, and takes each one unless the one it took before
+// is better; a handle of another tree is never worse, so the last made of `prf||AB12` and
+// `emb||AB12` wins, and `emb||AB12` made before `gb|AB12.1|`'s turn is kept out by it.
+#[test]
+fn weak_pick_walks_the_packed_handles_first_then_the_others_by_rank() {
+    assert!(weak("gb|AB12.1|", None, 0).order < weak("prf||AB12", None, 0).order);
+    // `P_pg` and `P_gp`: either order of creation.
+    for (prf, gb) in [(0, 1), (1, 0)] {
+        let mut handles = [
+            weak("prf||AB12", Some(prf), 0),
+            weak("gb|AB12.1|", Some(gb), 1),
+        ];
+        assert_eq!(weak_pick(&mut handles), Some(Finds::One(0)));
+        let mut unknown = handles.map(|handle| WeakHandle {
+            rank: None,
+            ..handle
+        });
+        assert_eq!(weak_pick(&mut unknown), Some(Finds::One(0)));
+    }
+    // `P_pge`: prf, gb.1, emb.
+    let pge = [
+        weak("prf||AB12", Some(0), 0),
+        weak("gb|AB12.1|", Some(1), 1),
+        weak("emb||AB12", Some(2), 2),
+    ];
+    assert_eq!(weak_pick(&mut pge.clone()), Some(Finds::One(2)));
+    // `P_epg`: emb, prf, gb.1.
+    let epg = [
+        weak("emb||AB12", Some(0), 0),
+        weak("prf||AB12", Some(1), 1),
+        weak("gb|AB12.1|", Some(2), 2),
+    ];
+    assert_eq!(weak_pick(&mut epg.clone()), Some(Finds::One(1)));
+    // Ranks not known, or two of one rank: either of the two that do not pack may be last.
+    for mut handles in [
+        pge.map(|handle| WeakHandle {
+            rank: None,
+            ..handle
+        }),
+        [pge[0], pge[1], WeakHandle { rank: Some(0), ..pge[2] }],
+        [pge[0], pge[1], WeakHandle { rank: None, ..pge[2] }],
+    ] {
+        assert_eq!(weak_pick(&mut handles), Some(Finds::Several));
+    }
+    // Both of the item of the one Bioseq: one.
+    let mut same = [
+        weak("prf||AB12", None, 4),
+        weak("gb|AB12.1|", None, 1),
+        weak("emb||AB12", None, 4),
+    ];
+    assert_eq!(weak_pick(&mut same), Some(Finds::One(4)));
+    assert_eq!(weak_pick(&mut []), None);
+}
+
+// Item WKF-L3 of line RG-F3: `IsBetter` (one tree, a version above the other's or the only one)
+// keeps a handle out of the walk where the one taken before is better, whatever the order of the
+// others; a pick before a group stays where it is better than each of the group's.
+#[test]
+fn weak_pick_skips_a_handle_that_the_one_taken_before_is_better_than() {
+    let (two, one) = ("gb|AB000011.2|NAMEA", "gb|AB000011.1|NAMEB");
+    for ranks in [[Some(0), Some(1)], [Some(1), Some(0)], [None, None]] {
+        let mut handles = [weak(two, ranks[0], 0), weak(one, ranks[1], 1)];
+        assert_eq!(weak_pick(&mut handles), Some(Finds::One(0)), "{ranks:?}");
+    }
+    // A version beats none.
+    let mut handles = [weak("gb|AB000011|NAMEC", None, 0), weak(one, None, 1)];
+    assert_eq!(weak_pick(&mut handles), Some(Finds::One(1)));
+    // One version in one tree (`emb|` is GenBank's), or another tree: the order decides.
+    let mut handles = [weak(one, None, 0), weak("emb|AB000011.1|NAMED", None, 1)];
+    assert_eq!(weak_pick(&mut handles), Some(Finds::Several));
+    for (ranks, item) in [([1, 0], 0), ([0, 1], 1)] {
+        let mut handles = [
+            weak(one, Some(ranks[0]), 0),
+            weak("prf||NAMEB", Some(ranks[1]), 1),
+        ];
+        assert_eq!(weak_pick(&mut handles), Some(Finds::One(item)), "{ranks:?}");
+    }
+    // The packed `gb|AB000011.2|` walked first is better than each handle of the group after it.
+    let mut handles = [
+        weak("gb|AB000011.1|NAMEE", None, 1),
+        weak("gb|AB000011|NAMEF", None, 2),
+        weak("gb|AB000011.2|", None, 0),
+    ];
+    assert_eq!(weak_pick(&mut handles), Some(Finds::One(0)));
+}
+
+// Item WKF-L3 of line RG-F3: the picks after a group walked in an order not known
+// (`group_picks`) are the last handles of the walks of every order of the group, from each pick
+// before it; checked against those walks for every group of up to four handles of two trees and
+// three versions.
+#[test]
+fn group_picks_end_where_some_order_of_the_group_ends() {
+    let kinds: Vec<(u8, Option<i32>)> = [0, 1]
+        .into_iter()
+        .flat_map(|tree| [None, Some(1), Some(2)].map(|version| (tree, version)))
+        .collect();
+    let handle = |(tree, version): (u8, Option<i32>), order: u64| WeakHandle {
+        tree,
+        version,
+        order,
+        rank: None,
+        item: 0,
+    };
+    fn orders(rest: &mut Vec<usize>, done: &mut Vec<usize>, each: &mut dyn FnMut(&[usize])) {
+        if rest.is_empty() {
+            each(done);
+        }
+        for at in 0..rest.len() {
+            let next = rest.remove(at);
+            done.push(next);
+            orders(rest, done, each);
+            done.pop();
+            rest.insert(at, next);
+        }
+    }
+    for size in 1..=4u32 {
+        for code in 0..kinds.len().pow(size) {
+            let mut group = Vec::new();
+            let mut rest = code;
+            for _ in 0..size {
+                group.push(kinds[rest % kinds.len()]);
+                rest /= kinds.len();
+            }
+            for start in std::iter::once(None).chain(kinds.iter().copied().map(Some)) {
+                // The pick before the group at 0, the group after it.
+                let mut handles = vec![handle(start.unwrap_or((0, None)), 0)];
+                handles.extend(group.iter().map(|&kind| handle(kind, 1)));
+                let before = start.map(|_| 0);
+                let mut walked = Vec::new();
+                orders(&mut (1..handles.len()).collect(), &mut Vec::new(), &mut |order| {
+                    let mut pick = before;
+                    for &at in order {
+                        if !pick.is_some_and(|pick: usize| handles[pick].is_better(&handles[at])) {
+                            pick = Some(at);
+                        }
+                    }
+                    walked.push(pick);
+                });
+                walked.sort_unstable();
+                walked.dedup();
+                let mut picks = Vec::new();
+                group_picks(&handles, 1..handles.len(), &[before], &mut picks);
+                picks.sort_unstable();
+                assert_eq!(picks, walked, "{start:?} then {group:?}");
+            }
+        }
+    }
+}
+
+// Item WKF-L3 of line RG-F3: a record's rank is that of the first Seq-id of its info (a packed
+// accession's family shares one), the next where the moment it is made is known, none where not;
+// `AddedHandles::finds` walks the handles in those ranks (`P_pge`: `emb||AB12`, made last).
+#[test]
+fn handle_ranks_follow_the_first_seq_id_of_each_record() {
+    let mut ranks = HandleRanks::default();
+    ranks.add(&id("lcl|first"), true);
+    ranks.add(&id("prf||AB12"), true);
+    ranks.add(&id("gb|AB000011.1|"), true);
+    ranks.add(&id("emb||AB12"), false);
+    ranks.add(&id("prf||AB12"), false);
+    ranks.add(&id("emb||AB12"), true);
+    assert_eq!(ranks.rank(&id("lcl|first")), None);
+    assert_eq!(ranks.rank(&id("prf||AB12")), Some(0));
+    assert_eq!(ranks.rank(&id("gb|AB000011.1|")), Some(1));
+    assert_eq!(ranks.rank(&id("emb|AB000099.1|")), Some(1));
+    assert_eq!(ranks.rank(&id("gb|AB000011.2|")), None);
+    assert_eq!(ranks.rank(&id("emb||AB12")), None);
+    assert_eq!(HandleRanks::default().rank(&id("prf||AB12")), None);
+    let added = ["prf||AB12", "gb|AB12.1|", "emb||AB12"].map(id);
+    let ids_of = |item: usize| [&added[item]];
+    let handles = AddedHandles::new(added.iter().enumerate(), ids_of);
+    let mut made = HandleRanks::default();
+    for each in &added {
+        made.add(each, true);
+    }
+    let held = crate::seqid::mask_handle::UnpackedAccessions::of([]);
+    let blockers = NameBlockers::Known(&held, held.now());
+    let sought = id("pir|AB12|");
+    assert_eq!(
+        handles.finds(&sought, blockers, &made, ids_of),
+        Some(Finds::One(2))
+    );
+    assert_eq!(
+        handles.finds(&sought, blockers, &HandleRanks::default(), ids_of),
+        Some(Finds::Several)
     );
 }

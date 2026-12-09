@@ -334,82 +334,123 @@ fn a_gang_helper_that_comes_after_the_first_pass_serves_each_later_pass() {
     }
 }
 
-// No NCBI counterpart: line RG item X 3a (hs 16 t). A thread that takes a gang's seat while it
-// waits inside another job (a search's `rayon::scope` beside the build) goes on with that job after
-// a pass once the job can, while the gang is still open (`XGang::serve`). On a pool of 3 threads: a
-// job on a second thread joins with a half that the third thread takes and holds, so the second
-// thread waits in the join and takes a seat of the gang; the caller's first item of the first pass
-// waits for an item made by it. The half is let go after that pass, and the caller posts passes until
-// it sees the job ended (30 s at most), then the last one.
+// No NCBI counterpart: line RG item X 3a (hs 16 t), the bound since line RG item X 3a-nits. A thread
+// that takes a gang's seat while it waits inside another job (a search's `rayon::scope` beside the
+// build) goes on with that job once the job can (`XGang::serve`): of the passes after the one in
+// which the job could go on, it serves none inside the job, and the job ends while the gang is open.
+// On a pool of 3 threads: a job on a second thread joins with a half that the third thread takes and
+// holds, so the second thread waits in the join and takes a seat of the gang; the caller's first item
+// of each pass up to pass `freed` waits for an item made by it. Its first item of pass `freed` lets
+// the half go and waits for a task that the half posts on its own thread's queue: that thread runs
+// it only after the half has ended and set the join's latch, so from then on the job can go on. The
+// caller posts passes until it sees the job ended (30 s at most), then the last one. A seat posted
+// again only after every second pass holds the job's thread for the pass after `freed` too, for
+// `freed` 0 or 1.
 #[test]
 fn a_thread_that_takes_a_seat_inside_another_job_goes_on_with_it_after_a_pass() {
-    let (stolen, release, job_done) = (
-        AtomicBool::new(false),
-        AtomicBool::new(false),
-        AtomicBool::new(false),
-    );
-    let made_by_others = AtomicUsize::new(0);
-    let ended_while_open = in_pool(3, || {
-        let caller = std::thread::current().id();
-        rayon::scope(|scope| {
-            scope.spawn(|_| {
-                rayon::join(
-                    // Ends once the other half is taken by the third thread, so that this thread
-                    // then waits for it in the join.
-                    || holds_within(X_LONG_WAIT, || stolen.load(Ordering::Acquire)),
-                    || {
-                        stolen.store(true, Ordering::Release);
-                        holds_within(X_LONG_WAIT, || release.load(Ordering::Acquire))
-                    },
-                );
-                job_done.store(true, Ordering::Release);
-            });
-            assert!(
-                holds_within(X_LONG_WAIT, || stolen.load(Ordering::Acquire)),
-                "the third thread takes the join's other half"
-            );
-            let ended_while_open = x_with_gang(3, |gang| {
-                let deadline = std::time::Instant::now() + X_LONG_WAIT;
-                let mut pass = 0usize;
-                loop {
-                    let ended = job_done.load(Ordering::Acquire);
-                    let last = ended || std::time::Instant::now() >= deadline;
-                    let made = gang.pass(
-                        16,
-                        last,
-                        || true,
-                        |first, index| {
-                            if std::thread::current().id() != caller {
-                                made_by_others.fetch_add(1, Ordering::AcqRel);
-                            } else if std::mem::take(first) && pass == 0 {
-                                assert!(
-                                    holds_within(X_LONG_WAIT, || {
-                                        made_by_others.load(Ordering::Acquire) > 0
-                                    }),
-                                    "the waiting thread takes a seat"
-                                );
-                            }
-                            index
+    for freed in [0usize, 1] {
+        let (stolen, release, can_go_on, job_done) = (
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+        );
+        let job_thread: OnceLock<std::thread::ThreadId> = OnceLock::new();
+        // The items the job's thread made in passes 0..=freed.
+        let by_job: [AtomicUsize; 2] = Default::default();
+        // The passes in which the job's thread made an item inside the job once it could go on.
+        let held: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+        let ended_while_open = in_pool(3, || {
+            let caller = std::thread::current().id();
+            rayon::scope(|scope| {
+                scope.spawn(|scope| {
+                    let _ = job_thread.set(std::thread::current().id());
+                    rayon::join(
+                        // Ends once the other half is taken by the third thread, so that this
+                        // thread then waits for it in the join.
+                        || holds_within(X_LONG_WAIT, || stolen.load(Ordering::Acquire)),
+                        || {
+                            stolen.store(true, Ordering::Release);
+                            let _ = holds_within(X_LONG_WAIT, || release.load(Ordering::Acquire));
+                            // On this thread's own queue (no other thread looks for work while
+                            // the gang's pass holds the caller and the job's thread): it runs once
+                            // this half has returned and the join's latch is set.
+                            scope.spawn(|_| can_go_on.store(true, Ordering::Release));
                         },
                     );
-                    assert_eq!(made, (0..16).collect::<Vec<_>>());
-                    release.store(true, Ordering::Release);
-                    if last {
-                        break ended;
+                    job_done.store(true, Ordering::Release);
+                });
+                assert!(
+                    holds_within(X_LONG_WAIT, || stolen.load(Ordering::Acquire)),
+                    "the third thread takes the join's other half"
+                );
+                let ended_while_open = x_with_gang(3, |gang| {
+                    let deadline = std::time::Instant::now() + X_LONG_WAIT;
+                    let mut pass = 0usize;
+                    loop {
+                        let ended = job_done.load(Ordering::Acquire);
+                        let last = ended || std::time::Instant::now() >= deadline;
+                        let made = gang.pass(
+                            16,
+                            last,
+                            || true,
+                            |first, index| {
+                                let me = std::thread::current().id();
+                                if job_thread.get() == Some(&me) {
+                                    if pass <= freed
+                                        && by_job[pass].fetch_add(1, Ordering::AcqRel) == 0
+                                        && pass == freed
+                                    {
+                                        release.store(true, Ordering::Release);
+                                        let _ = holds_within(X_LONG_WAIT, || {
+                                            can_go_on.load(Ordering::Acquire)
+                                        });
+                                    }
+                                    // This thread ends the job: inside it, it has not.
+                                    if can_go_on.load(Ordering::Acquire)
+                                        && !job_done.load(Ordering::Acquire)
+                                    {
+                                        held.lock().expect("held").push(pass);
+                                    }
+                                } else if me == caller && std::mem::take(first) && pass <= freed {
+                                    assert!(
+                                        holds_within(X_LONG_WAIT, || {
+                                            by_job[pass].load(Ordering::Acquire) > 0
+                                        }),
+                                        "freed {freed}: the waiting thread serves pass {pass}"
+                                    );
+                                }
+                                index
+                            },
+                        );
+                        assert_eq!(made, (0..16).collect::<Vec<_>>());
+                        if last {
+                            break ended;
+                        }
+                        pass += 1;
+                        std::thread::yield_now();
                     }
-                    pass += 1;
-                    std::thread::yield_now();
-                }
-            });
-            release.store(true, Ordering::Release);
-            ended_while_open
-        })
-    });
-    assert!(job_done.load(Ordering::Acquire), "the job ends");
-    assert!(
-        ended_while_open,
-        "the job ended while the gang was open (its thread left the gang after a pass)"
-    );
+                });
+                release.store(true, Ordering::Release);
+                ended_while_open
+            })
+        });
+        assert!(
+            job_done.load(Ordering::Acquire),
+            "freed {freed}: the job ends"
+        );
+        assert!(
+            ended_while_open,
+            "freed {freed}: the job ended while the gang was open"
+        );
+        let mut held = held.into_inner().expect("held");
+        held.dedup();
+        assert_eq!(
+            held,
+            [freed],
+            "freed {freed}: the passes the job's thread served inside the job once it could go on"
+        );
+    }
 }
 
 fn in_pool<R: Send>(threads: usize, work: impl FnOnce() -> R + Send) -> R {

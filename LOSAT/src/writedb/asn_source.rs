@@ -10,9 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
 use super::asn_defline::{
-    generate_asn_bioseq_title, lone_titles_without_index, make_asn_bioseq_title,
-    title_pick_refusal, AsnTitle, BioseqDescrs, BioseqShape, HandleKey, RefChainEnd, TitleFlags,
-    TseFeatureIndex,
+    generate_asn_bioseq_title, lone_titles_without_index, make_asn_bioseq_title, no_ref_chain,
+    AsnTitle, BioseqDescrs, BioseqShape, HandleKey, TitleFlags, TseFeatureIndex,
 };
 use super::bioseq::SeqData;
 use super::deflines::best_non_local_rank;
@@ -400,7 +399,7 @@ impl SeqEntrySource {
 
         let ancestors = self.ancestor_descrs(slot.parent_set);
         let passed = self.ref_passed.borrow();
-        let refs = self.ref_descrs(bio_idx, &passed)?;
+        let refs = |at: usize| self.ref_descrs(at, &passed);
         let AsnTitle {
             text: generated_title,
             alternatives: title_alternatives,
@@ -419,7 +418,6 @@ impl SeqEntrySource {
             self.features.as_deref(),
             warn,
         )?;
-        drop(refs);
         drop(passed);
         if self.ref_targets.contains(&bio_idx) {
             let mut descr = slot.descr.clone();
@@ -496,40 +494,28 @@ impl SeqEntrySource {
         })
     }
 
-    /// The descriptors of the Bioseqs of the reference chain of Bioseq `bio_idx`
-    /// (`TseFeatureIndex::ref_chain`), as its title reads them: those of a Bioseq passed from
-    /// `passed`, of one still to come from its slot. None for a chain that comes back to a
-    /// Bioseq, which the title refuses (`resolve_references`); a tie is refused here.
+    /// The descriptors of Bioseq `at` of a reference chain (`TseFeatureIndex::ref_chain`) as a
+    /// title reads them: those of a Bioseq passed from `passed` (`ref_targets` holds every
+    /// Bioseq a chain may reach), of one still to come from its slot.
     fn ref_descrs<'s>(
         &'s self,
-        bio_idx: usize,
+        at: usize,
         passed: &'s HashMap<usize, RefTarget>,
-    ) -> Result<Vec<BioseqDescrs<'s>>, WriteDbError> {
-        let Some(features) = self.features.as_deref() else {
-            return Ok(Vec::new());
+    ) -> BioseqDescrs<'s> {
+        let (own, parent) = match passed.get(&at) {
+            Some(target) => (target.descr.as_slice(), target.parent_set),
+            None => {
+                let slot = at
+                    .checked_sub(self.cursor)
+                    .and_then(|k| self.bioseqs.as_slice().get(k))
+                    .expect("a Bioseq of a reference chain is passed or to come");
+                (slot.descr.as_slice(), slot.parent_set)
+            }
         };
-        let chain = match features.ref_chain(bio_idx) {
-            Ok(chain) => chain,
-            Err(RefChainEnd::Cycle) => return Ok(Vec::new()),
-            Err(RefChainEnd::Tie) => return Err(title_pick_refusal(None)),
-        };
-        let coming = self.bioseqs.as_slice();
-        Ok(chain
-            .into_iter()
-            .map(|at| {
-                let (own, parent) = match passed.get(&at) {
-                    Some(target) => (target.descr.as_slice(), target.parent_set),
-                    None => {
-                        let slot = &coming[at - self.cursor];
-                        (slot.descr.as_slice(), slot.parent_set)
-                    }
-                };
-                BioseqDescrs {
-                    own,
-                    sets: self.ancestor_descrs(parent),
-                }
-            })
-            .collect())
+        BioseqDescrs {
+            own,
+            sets: self.ancestor_descrs(parent),
+        }
     }
 
     fn ancestor_descrs(&self, mut parent: Option<usize>) -> Vec<&[Value]> {
@@ -711,8 +697,6 @@ fn slot_titles(
     let mut quiet = |_: &[u8]| {};
     let mut title =
         |leave_prefix_suffix: bool| -> Result<Result<Defline, UnknownEncoding>, LoneTitleEnd> {
-            // A Bioseq that its scope holds as a Seq-entry of its own: its reference finds no
-            // other Bioseq (one that finds itself is a cycle, which the title refuses).
             let made = make_asn_bioseq_title(
                 0,
                 ids,
@@ -720,7 +704,7 @@ fn slot_titles(
                 &[],
                 inst,
                 shape,
-                &[],
+                &no_ref_chain,
                 index,
                 TitleFlags {
                     leave_prefix_suffix,

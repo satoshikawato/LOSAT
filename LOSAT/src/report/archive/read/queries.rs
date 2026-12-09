@@ -571,28 +571,17 @@ fn query_title(
         i32::try_from(repr).unwrap_or_default(),
         u64::from(length),
     );
-    let chain = match index.map(|index| index.ref_chain(at)) {
-        None => Vec::new(),
-        Some(Ok(chain)) => chain,
+    if let Some(Err(RefChainEnd::Cycle)) = index.map(|index| index.ref_chain(at)) {
         // NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:258-283
-        Some(Err(RefChainEnd::Cycle)) => {
-            return Err(RenderError::Unsupported(
-                "a query Bioseq whose chain of references comes back to a Bioseq".into(),
-            ))
-        }
-        Some(Err(RefChainEnd::Tie)) => {
-            return Err(RenderError::Unsupported(
-                "a query reference that two Bioseqs of its entry match alike".into(),
-            ))
-        }
+        return Err(RenderError::Unsupported(
+            "a query Bioseq whose chain of references comes back to a Bioseq".into(),
+        ));
+    }
+    // The index's Bioseqs are the entry's queries, in the same order (`query_entry_index`).
+    let refs = |next: usize| BioseqDescrs {
+        own: descriptors(queries[next].bioseq.value().get(member::bioseq::DESCR)),
+        sets: queries[next].parents.clone(),
     };
-    let refs: Vec<BioseqDescrs<'_>> = chain
-        .into_iter()
-        .map(|next| BioseqDescrs {
-            own: descriptors(queries[next].bioseq.value().get(member::bioseq::DESCR)),
-            sets: queries[next].parents.clone(),
-        })
-        .collect();
     // The import does not write the accession guide's warnings (`posts`).
     let mut quiet = |_: &[u8]| {};
     let made = make_asn_bioseq_title(

@@ -3517,20 +3517,32 @@ impl TseFeatureIndex {
     /// one that this Bioseq's reference finds, and so on, up to a Bioseq without a reference or
     /// whose reference finds no Bioseq of the TSE. `Err(RefChainEnd::Cycle)` where the chain
     /// comes back to a Bioseq (NCBI's iterator never ends; `resolve_references` refuses it),
-    /// `Err(RefChainEnd::Tie)` where a reference's Seq-id is a tie of the scope.
+    /// `Err(RefChainEnd::Tie)` where a reference's Seq-id is a tie of the scope, whose Bioseq
+    /// each pass of a title picks (`BioseqFeatureView::resolve_references`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
     pub(crate) fn ref_chain(&self, bio_idx: usize) -> Result<Vec<usize>, RefChainEnd> {
-        let mut chain = Vec::new();
-        let mut at = bio_idx;
-        while let Some(&r) = self.ref_ids.get(&at) {
+        self.walk_ref_chain(bio_idx, |_, r| {
             if self.scope().tie(r).is_some() {
                 return Err(RefChainEnd::Tie);
             }
-            let Some(next) = self.bio_of[r as usize] else {
+            Ok(self.bio_of[r as usize].map(|b| b as usize))
+        })
+    }
+
+    /// The reference chain of Bioseq `bio_idx` (`ref_chain`), each reference's Bioseq as `find`
+    /// gives it (from the Bioseq that holds the reference and its Seq-id).
+    fn walk_ref_chain(
+        &self,
+        bio_idx: usize,
+        mut find: impl FnMut(usize, IdRef) -> Result<Option<usize>, RefChainEnd>,
+    ) -> Result<Vec<usize>, RefChainEnd> {
+        let mut chain = Vec::new();
+        let mut at = bio_idx;
+        while let Some(&r) = self.ref_ids.get(&at) {
+            let Some(next) = find(at, r)? else {
                 break;
             };
-            let next = next as usize;
             if next == bio_idx || chain.contains(&next) {
                 return Err(RefChainEnd::Cycle);
             }
@@ -3540,14 +3552,19 @@ impl TseFeatureIndex {
         Ok(chain)
     }
 
-    /// The Bioseqs of the TSE that the reference chain of some Bioseq reaches (`ref_chain`):
-    /// those whose descriptors a title of another Bioseq reads.
+    /// The Bioseqs of the TSE that the reference chain of some Bioseq may reach (`ref_chain`):
+    /// those whose descriptors a title of another Bioseq reads; every Bioseq where a chain meets
+    /// a tie, whose picks the titles make.
     pub(crate) fn ref_targets(&self) -> std::collections::HashSet<usize> {
-        self.ref_ids
-            .keys()
-            .filter_map(|&bio_idx| self.ref_chain(bio_idx).ok())
-            .flatten()
-            .collect()
+        let mut targets = std::collections::HashSet::new();
+        for &bio_idx in self.ref_ids.keys() {
+            match self.ref_chain(bio_idx) {
+                Ok(chain) => targets.extend(chain),
+                Err(RefChainEnd::Cycle) => {}
+                Err(RefChainEnd::Tie) => return (0..self.n_bioseqs).collect(),
+            }
+        }
+        targets
     }
 
     pub(crate) fn enable_autodef(&mut self) {
@@ -8445,25 +8462,23 @@ impl BioseqFeatureView<'_> {
 
     /// `CSeqdesc_CI` on a `ref` Bioseq resolves its reference with the scope when the title
     /// starts; when that finds another `ref` Bioseq, reading on past the Bioseq's descriptors
-    /// resolves that one's reference too, and so on (`note_made`). A chain that comes back to a
-    /// Bioseq never ends in NCBI: LOSAT refuses it.
+    /// resolves that one's reference too, and so on (`note_made`). The chain this pass reads
+    /// (`TseFeatureIndex::ref_chain`, a tie at this pass's pick); `None` where it comes back to a
+    /// Bioseq, which never ends in NCBI: LOSAT refuses it.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,129-138,258-283
-    fn resolve_references(&self) {
-        let mut b = self.bio_idx;
-        let mut seen = Vec::new();
-        while let Some(&r) = self.index.ref_ids.get(&b) {
-            if seen.contains(&b) {
-                self.throw(Thrown::Unmodeled(REFERENCE_CYCLE));
-                return;
-            }
-            seen.push(b);
-            if b != self.bio_idx {
+    fn resolve_references(&self) -> Option<Vec<usize>> {
+        let chain = self.index.walk_ref_chain(self.bio_idx, |at, r| {
+            if at != self.bio_idx {
                 self.index.note_made(r);
             }
-            match self.index.bio_of(r) {
-                Some(next) => b = next,
-                None => break,
+            Ok(self.index.bio_of(r))
+        });
+        match chain {
+            Ok(chain) => Some(chain),
+            Err(_) => {
+                self.throw(Thrown::Unmodeled(REFERENCE_CYCLE));
+                None
             }
         }
     }
@@ -8923,6 +8938,9 @@ const FEAT_HANDLE_ORDER: &str = "picks a feature for a location on more than one
      memory)";
 const REFERENCE_CYCLE: &str = "follows a chain of references that comes back to a Bioseq (NCBI \
      never ends)";
+const REFERENCE_PICK: &str = "follows a reference whose Seq-id two Bioseqs match alike to the \
+     descriptors of one of them that give an AutodefOptions user object or a descriptor stated as \
+     NULL, which the other does not";
 
 impl Thrown {
     /// The exception NCBI throws, or LOSAT's refusal.
@@ -9153,17 +9171,17 @@ pub(crate) fn title_pick_refusal(order: Option<&'static str>) -> WriteDbError {
 /// present.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(crate) fn generate_asn_bioseq_title(
+pub(crate) fn generate_asn_bioseq_title<'a>(
     bio_idx: usize,
-    ids: &[ParsedSeqId],
-    bio_descr: &[Value],
-    ancestors: &[&[Value]],
-    inst: &Value,
+    ids: &'a [ParsedSeqId],
+    bio_descr: &'a [Value],
+    ancestors: &[&'a [Value]],
+    inst: &'a Value,
     is_aa: bool,
     is_na: bool,
     repr: i32,
     length: u64,
-    refs: &[BioseqDescrs<'_>],
+    refs: &dyn Fn(usize) -> BioseqDescrs<'a>,
     index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
@@ -9246,19 +9264,20 @@ pub(crate) struct TitleFlags {
 }
 
 /// `CDeflineGenerator::GenerateDefline` of Bioseq `bio_idx` of a TSE (`generate_asn_bioseq_title`)
-/// with the flags `flags`, its reference chain's descriptors `refs`. The ends that NCBI's
+/// with the flags `flags`; `refs` gives the descriptors of a Bioseq of the TSE (by its index)
+/// that the reference chain reaches (`TseFeatureIndex::ref_chain`). The ends that NCBI's
 /// generator itself reaches (a descriptor stated as NULL, an exception of its feature walks)
 /// write their posts with `warn` and are `Err`; so are LOSAT's refusals, which write none.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(crate) fn make_asn_bioseq_title(
+pub(crate) fn make_asn_bioseq_title<'a>(
     bio_idx: usize,
-    ids: &[ParsedSeqId],
-    bio_descr: &[Value],
-    ancestors: &[&[Value]],
-    inst: &Value,
+    ids: &'a [ParsedSeqId],
+    bio_descr: &'a [Value],
+    ancestors: &[&'a [Value]],
+    inst: &'a Value,
     shape: BioseqShape,
-    refs: &[BioseqDescrs<'_>],
+    refs: &dyn Fn(usize) -> BioseqDescrs<'a>,
     index: Option<&TseFeatureIndex>,
     flags: TitleFlags,
     warn: Warn<'_>,
@@ -9266,19 +9285,34 @@ pub(crate) fn make_asn_bioseq_title(
     // The posts are written once the title is; a refusal writes none.
     let mut posts: Vec<Vec<u8>> = Vec::new();
     let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
-    let mut inp = DeflineInput::default();
-    match asn_defline_input(
-        ids,
-        bio_descr,
-        ancestors,
-        inst,
-        shape,
-        refs,
-        may_have_autodef,
-        &mut posts,
-        &mut inp,
-    ) {
-        Ok(()) => {}
+    // The chain without a tie; a pass whose pick of a tie reaches other Bioseqs reads theirs
+    // (`pass_input`). A chain that comes back to a Bioseq is refused by each pass.
+    let chain = match index.map(|index| index.ref_chain(bio_idx)) {
+        Some(Ok(chain)) => chain,
+        _ => Vec::new(),
+    };
+    let input = |chain: &[usize], posts: &mut Vec<Vec<u8>>| {
+        let chain: Vec<BioseqDescrs<'a>> = chain.iter().map(|&at| refs(at)).collect();
+        let mut inp = DeflineInput::default();
+        asn_defline_input(
+            ids,
+            bio_descr,
+            ancestors,
+            inst,
+            shape,
+            &chain,
+            may_have_autodef,
+            posts,
+            &mut inp,
+        )
+        .map(|()| {
+            inp.leave_prefix_suffix = flags.leave_prefix_suffix;
+            inp.fasta_format = flags.fasta_format;
+            inp
+        })
+    };
+    let inp = match input(&chain, &mut posts) {
+        Ok(inp) => inp,
         Err(()) => {
             let muted = crate::ncbi_exception::main_diag_failbit();
             if muted {
@@ -9289,11 +9323,9 @@ pub(crate) fn make_asn_bioseq_title(
             return Err(super::asn_source::null_pointer(muted));
         }
     };
-    inp.leave_prefix_suffix = flags.leave_prefix_suffix;
-    inp.fasta_format = flags.fasta_format;
     if inp.has_autodef
         && inp.is_na
-        && !refs.is_empty()
+        && !chain.is_empty()
         && super::asn_autodef::find_autodef_options_user(bio_descr, ancestors).is_none()
     {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3990
@@ -9304,6 +9336,7 @@ pub(crate) fn make_asn_bioseq_title(
         ));
     }
 
+    let mut titled_by_pass = None;
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
         // The maps of Bioseqs of unset length that each pass built (`Progress::maps`).
@@ -9313,6 +9346,8 @@ pub(crate) fn make_asn_bioseq_title(
             ancestors,
             ids,
         });
+        // Whether the first pass's input has a title descriptor (`MadeAsnTitle::titled`).
+        let titled: Cell<Option<bool>> = Cell::new(None);
         let make = || {
             let view = BioseqFeatureView {
                 index,
@@ -9324,8 +9359,26 @@ pub(crate) fn make_asn_bioseq_title(
                 map_uses: RefCell::new(Vec::new()),
                 autodef_ctx: autodef_ctx.as_ref(),
             };
-            view.resolve_references();
-            let defline = generate_defline_core(&inp, Some(&view))
+            // A pass whose pick of a tie reaches other Bioseqs reads their descriptors; one that
+            // finds an AutodefOptions user object or a NULL descriptor that the others do not is
+            // refused.
+            let pass_input = match view.resolve_references() {
+                Some(pass_chain) if pass_chain != chain => {
+                    match input(&pass_chain, &mut Vec::new()) {
+                        Ok(pass_inp) if pass_inp.has_autodef == inp.has_autodef => Some(pass_inp),
+                        _ => {
+                            view.throw(Thrown::Unmodeled(REFERENCE_PICK));
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let pass_inp = pass_input.as_ref().unwrap_or(&inp);
+            if titled.get().is_none() {
+                titled.set(Some(!pass_inp.main_title.is_empty()));
+            }
+            let defline = generate_defline_core(pass_inp, Some(&view))
                 .map(|d| (d.text, d.reads_past_end))
                 .map_err(|_| ());
             pass_maps.borrow_mut().push(view.map_uses.into_inner());
@@ -9365,6 +9418,7 @@ pub(crate) fn make_asn_bioseq_title(
             ));
         }
         index.end_title();
+        titled_by_pass = titled.get();
         res
     } else {
         let defline = generate_defline_core(&inp, None)
@@ -9391,7 +9445,7 @@ pub(crate) fn make_asn_bioseq_title(
         pick_order,
         posts,
         has_autodef: inp.has_autodef,
-        titled: !inp.main_title.is_empty(),
+        titled: titled_by_pass.unwrap_or(!inp.main_title.is_empty()),
     })
 }
 
@@ -9410,6 +9464,16 @@ pub(crate) enum RefChainEnd {
 pub(crate) struct BioseqDescrs<'a> {
     pub(crate) own: &'a [Value],
     pub(crate) sets: Vec<&'a [Value]>,
+}
+
+/// The descriptors `make_asn_bioseq_title` reads for a Bioseq of a TSE without another Bioseq
+/// (a Bioseq that its scope holds as a Seq-entry of its own): its reference chain reaches none
+/// (one that finds itself is a cycle, which the title refuses).
+pub(crate) fn no_ref_chain<'a>(_: usize) -> BioseqDescrs<'a> {
+    BioseqDescrs {
+        own: &[],
+        sets: Vec::new(),
+    }
 }
 
 /// What `make_asn_bioseq_title` reads of a Bioseq's `inst`: its molecule (`is_aa`, `is_na`),

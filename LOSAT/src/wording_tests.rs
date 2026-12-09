@@ -1283,7 +1283,7 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     use crate::seqdb::Oid;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ObjectId, ParsedSeqId, TextseqId};
-    use crate::writedb::asn_defline::generate_asn_bioseq_title;
+    use crate::writedb::asn_defline::{generate_asn_bioseq_title, no_ref_chain};
     use crate::writedb::WriteDbError;
 
     let punct = b", ,";
@@ -1399,7 +1399,7 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
         false,
         2,
         10,
-        &[],
+        &no_ref_chain,
         None,
         &mut noop_warn,
     ) {

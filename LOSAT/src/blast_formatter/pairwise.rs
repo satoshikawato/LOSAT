@@ -2145,7 +2145,8 @@ fn plan_std_align(
 /// `range_failures`), then its conversion to a Dense-seg (TBLASTX's `tblastx`): its stop (into
 /// `failures`) or a conversion that LOSAT does not write (into `unsupported`). The one owner of
 /// these for the plan (`plan_std_align`) and for the hits that the report reads
-/// (`sorted_read_hits`).
+/// (`sorted_read_hits`). (Inlined: read per Std-seg Seq-align of a sorted query.)
+#[inline(always)]
 fn sorted_std_reads(
     align: &ReadAlign<'_>,
     at: usize,

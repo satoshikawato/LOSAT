@@ -122,12 +122,12 @@
       "A": {
         "name": "integrated_runtime",
         "tool": "LOSAT/tests/certify_integrated_runtime_v010.py",
-        "evidence_sha256": null
+        "evidence_sha256": "9611c02551b7fb355ac0aa8e2f54c863891af36115e85561989704f5c941cf1e"
       },
       "D": {
         "name": "oracle_rerun_subject",
         "tool": "docs/evidence/losat_web_e2a/run_oracle.py + check_losat.py",
-        "evidence_sha256": null
+        "evidence_sha256": "eb359f01ae2e67c98cda607f34a284915fba1fdc8e6c618746c7740d116370a0"
       },
       "E": {
         "name": "oracle_rerun_db",

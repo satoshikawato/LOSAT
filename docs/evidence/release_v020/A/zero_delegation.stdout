@@ -1,0 +1,25 @@
+LOSAT pure-Rust runtime boundary audit
+production_rust_files	1522
+temporary_production_findings	0
+cargo_links_findings	2
+rust_implemented_abi	16
+INFO	build.rust_wasi_crt	LOSAT/build.rs:1	crt1-reactor.o	reviewed_rust_toolchain_startup
+INFO	rust.implemented_abi	LOSAT/src/cli/standard_output.rs:241	record	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:927	losat_web_alloc	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:1106	losat_web_clear	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:994	losat_web_clear_fasta_store	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:935	losat_web_dealloc	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:1101	losat_web_error_len	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:1096	losat_web_error_ptr	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:1112	losat_web_has_direct_api	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:978	losat_web_release_fasta	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:1091	losat_web_result_len	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:1083	losat_web_result_ptr	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:1007	losat_web_run_pair	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:1050	losat_web_run_pair_handles	rust_implemented_export_or_callback
+INFO	rust.implemented_abi	LOSAT/src/web_api.rs:945	losat_web_store_fasta	rust_implemented_export_or_callback
+INFO	rust.reviewed_libc_call	LOSAT/src/cleanup_blastdb_volumes/mod.rs:67	libc::signal(libc::SIGXFSZ, libc::SIG_IGN)	reviewed_process_signal_setup
+REVIEWED_DEPENDENCY	cargo.links_metadata	LOSAT/Cargo.lock:1	rayon-core@1.13.0|links=rayon-core|kinds=normal	reviewed_non_algorithm_integration
+REVIEWED_DEPENDENCY	cargo.links_metadata	LOSAT/Cargo.lock:1	wasm-bindgen-shared@0.2.121|links=wasm_bindgen|kinds=normal	reviewed_non_algorithm_integration
+summary	temporary_allowed=0	temporary_unexpected=0	temporary_stale=0	temporary_invalid=0	dependencies_reviewed=2	dependencies_unexpected=0	dependencies_stale=0	dependencies_invalid=0
+result	PASS

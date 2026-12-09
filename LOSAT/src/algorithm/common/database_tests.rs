@@ -2189,7 +2189,9 @@ fn the_line_check_reads_each_header_once_without_a_list() {
     let header = dir.join("lnn.nhr");
     let bytes = std::fs::read(&header).unwrap();
     std::fs::File::create(&header).unwrap();
-    assert!(db.line_read(1).is_err());
+    for ordinal in 0..db.num_seqs() {
+        assert!(db.line_read(ordinal).is_err(), "ordinal {ordinal} still reads");
+    }
     for ordinal in 0..db.num_seqs() {
         assert_eq!(
             answer(check.read(ordinal).unwrap()),

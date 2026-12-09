@@ -177,13 +177,21 @@ impl BioseqTitles {
         })
     }
 
-    /// `title`, in the allocation of the titles (no copy where it is the heading).
+    /// `title`, in the allocation of the titles (no copy where it is the heading). Where the
+    /// other flag's title is stored too, the allocation shrinks to the title (in place), so that
+    /// a reader that keeps it holds no byte of the other; where both flags share the text, only
+    /// the length and the flags (`LENGTH` + 1 bytes) follow it, fewer than a block can give back
+    /// (glibc's `realloc` keeps a remainder under 32 bytes in the block).
     pub fn into_title(self, leave_prefix_suffix: bool) -> Result<Defline, UnknownEncoding> {
         let reads_past_end = self.title(leave_prefix_suffix)?.reads_past_end;
         let (at, _) = self.slot(leave_prefix_suffix);
+        let shared = self.packed[self.packed.len() - 1] & SHARED != 0;
         let mut text = self.packed.into_vec();
         text.truncate(at.end);
         text.drain(..at.start);
+        if !shared {
+            text.shrink_to_fit();
+        }
         Ok(Defline {
             text,
             reads_past_end,

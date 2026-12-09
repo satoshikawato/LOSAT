@@ -2,7 +2,7 @@
 //! and the refusal of what NCBI crashes on (DESIGN_OF4 1.5, 2.2, 2.3). NCBI's XML stream writes
 //! every other text itself, a byte >= 0x80 or a control byte included (`report::serial::xml`).
 
-use crate::report::defline::generate_defline;
+use crate::report::defline::{first_word, generate_defline};
 
 /// NCBI's `-outfmt 5` crashes making the text; LOSAT refuses the search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,7 +120,7 @@ pub fn xml_subject_names_of(
     let Some(text) = generated_of(defline)? else {
         return Ok(None);
     };
-    let word = text.split(|&byte| byte == b' ').next().unwrap_or(&[]);
+    let word = first_word(&text);
     let id = if word.is_empty() {
         local_id.to_vec()
     } else {

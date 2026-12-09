@@ -1244,3 +1244,34 @@ fn bioseq_titles_keep_each_flags_title() {
         assert_eq!(titles.reads_past_end(), past_end);
     }
 }
+
+// A title moved out of `BioseqTitles` (the XML query and subject names, kept for the run) holds
+// none of the other flag's bytes: where both titles are stored, its allocation is the title's
+// alone; where both flags share the text, the move keeps the allocation (no copy, no realloc).
+#[test]
+fn a_moved_title_holds_no_byte_of_the_other() {
+    let made = |text: &[u8]| {
+        Ok(Defline {
+            text: text.to_vec(),
+            reads_past_end: false,
+        })
+    };
+    for (heading, description) in [
+        (made(b"MAG: p1 subject one"), made(b"p1 subject one")),
+        (made(b"x"), made(b"TPA: x")),
+        (made(b"a"), made(b"")),
+    ] {
+        let titles = BioseqTitles::new(heading.clone(), description.clone());
+        for (leave_prefix_suffix, title) in [(false, &heading), (true, &description)] {
+            let moved = titles.clone().into_title(leave_prefix_suffix);
+            assert_eq!(&moved, title);
+            let moved = moved.unwrap().text;
+            assert_eq!(moved.capacity(), moved.len(), "{moved:?}");
+        }
+    }
+    let shared = made(b"s1 subject one");
+    let moved = BioseqTitles::new(shared.clone(), shared.clone()).into_title(true);
+    assert_eq!(moved, shared);
+    let moved = moved.unwrap().text;
+    assert_eq!(moved.capacity(), moved.len() + LENGTH + 1);
+}

@@ -29,8 +29,8 @@ use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
 
 use super::blast_xml::HitTaxonomy;
 use super::defline::{
-    bioseq_facts, bioseq_title_from_source, generate_bioseq_defline, BioseqFacts, Defline,
-    SourceTaxname, UnknownEncoding,
+    bioseq_facts, bioseq_title_from_source, first_word, generate_bioseq_defline, BioseqFacts,
+    Defline, SourceTaxname, UnknownEncoding,
 };
 use super::html_ids::{self, HtmlHeading};
 
@@ -7334,16 +7334,6 @@ enum HandleLookup {
     /// load reads the ids (one definition line with the chains 321 and 65: its first pdb id is not
     /// the handle's): the load throws (`ParsedSubject::bioseq_load_throws`).
     Throws,
-}
-
-/// The first word of a generated title (the bytes before its first space), which `seq_id_list`
-/// puts in the place of a replaced id.
-fn first_word(title: &[u8]) -> &[u8] {
-    let end = title
-        .iter()
-        .position(|&byte| byte == b' ')
-        .unwrap_or(title.len());
-    &title[..end]
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:386-431

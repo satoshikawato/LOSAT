@@ -128,6 +128,10 @@ pub struct BufferPiece {
     /// alive, posting `line N: <trace>: write fault` instead of `~CObjectOStream::Close`'s
     /// `byte P: stack is empty: write fault`.
     pub byte_block_trace: Option<String>,
+    /// In a byte block, the ends of line of the document before it that NCBI's line count does
+    /// not count (those of a delay buffer's or a string's bytes, `Encoder::raw_eols`): the
+    /// post's line leaves them out (`ostream::write_fault_post`). 0 outside a byte block.
+    pub raw_eols: u64,
 }
 
 impl BufferPiece {
@@ -138,6 +142,7 @@ impl BufferPiece {
             size,
             leave,
             byte_block_trace: None,
+            raw_eols: 0,
         }
     }
 }

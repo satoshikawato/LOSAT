@@ -42,12 +42,13 @@ pub struct AsnTextEncoder<'b> {
     error: Option<SerialError>,
     /// The bytes that `visible_str_replacing` replaced (`replace`).
     replaced: Vec<Replaced>,
-    /// `line`'s count of the ends of line: those before `lines_to` (the start of the line it
-    /// was on at its last call) in `out`.
-    lines_to: usize,
-    lines: u64,
-    /// The ends of line written (`Encoder::eols`).
+    /// The ends of line that NCBI's line count counts (`Encoder::eols`): those of `eol`, the
+    /// wraps and `put_eol_at_word_end`.
     eols: u64,
+    /// The ends of line written as bytes of a delay buffer, of a UTF8String or of the separator
+    /// after the document (`end_document`), which NCBI's line count does not count
+    /// (`Encoder::raw_eols`).
+    raw_eols: u64,
     /// The bytes of the document after which NCBI's write to a failed stream threw
     /// (`failed_after`); `usize::MAX` for a stream that writes.
     failed_after: usize,
@@ -66,9 +67,8 @@ impl<'b> AsnTextEncoder<'b> {
             block_start: false,
             error: None,
             replaced: Vec::new(),
-            lines_to: start,
-            lines: 0,
             eols: 0,
+            raw_eols: 0,
             failed_after: usize::MAX,
         }
     }
@@ -97,21 +97,17 @@ impl<'b> AsnTextEncoder<'b> {
         });
     }
 
-    /// `m_Output.GetLine()`: 1 + the ends of line that the encoder holds (`encoder::Traced` adds
-    /// those that `flush_to` handed on, which starts the count again). The count goes on from the
-    /// start of the line of the last call: the string wrap inserts its end of line in the current
-    /// line only, and the lines before it are final.
-    fn line(&mut self) -> u64 {
-        if self.lines_to < self.start || self.lines_to > self.out.len() {
-            self.lines_to = self.start;
-            self.lines = 0;
-        }
-        let tail = &self.out[self.lines_to..];
-        if let Some(last) = find_last_byte(tail, b'\n') {
-            self.lines += count_byte(&tail[..=last], b'\n') as u64;
-            self.lines_to += last + 1;
-        }
-        1 + self.lines
+    /// `m_Output.GetLine()`: 1 + the ends of line of the document that NCBI's stream counts
+    /// (`eols`), whether held or handed on. `COStreamBuffer::m_Line` rises in `PutEol` and
+    /// `PutEolAtWordEnd` only: the ends of line that `Write` copies from a delay buffer
+    /// (`delayed`) and that `PutChar` writes in a UTF8String (`write_string`) are not counted
+    /// (`raw_eols`).
+    ///
+    /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:315-319, :366-379
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139, :1164-1182
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
+    fn line(&self) -> u64 {
+        1 + self.eols
     }
 
     /// `COStreamBuffer::PutString` / `PutChar`: bytes without an end of line.
@@ -242,12 +238,15 @@ impl Encoder for AsnTextEncoder<'_> {
     }
 
     /// The separator `"\n"` that the auto separator writes after the object
-    /// (`CObjectOStream::Write`, objostr.cpp:623-624).
+    /// (`CObjectOStream::Write`, objostr.cpp:623-624), by `PutString`, which NCBI's line count
+    /// does not count (`raw_eols`; `EndOfWrite` writes no end of line of its own).
     ///
-    /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:941-945
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:70-71, :941-945
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:559-564
+    /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:329-338
     fn end_document(&mut self) {
         self.put(b"\n");
-        self.eols += 1;
+        self.raw_eols += 1;
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:669-672
@@ -308,7 +307,9 @@ impl Encoder for AsnTextEncoder<'_> {
 
     /// `WriteInt8`: the decimal digits, as `WriteInt4`.
     fn big_int(&mut self, value: i64) {
-        self.put(value.to_string().as_bytes());
+        let mut digits = itoa_i64(value);
+        let text = digits.text();
+        self.put(text);
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:113-127
@@ -383,12 +384,15 @@ impl Encoder for AsnTextEncoder<'_> {
     }
 
     /// The member's name was written (`member`); the bytes follow as they were read, and the line
-    /// length stays what it was (`COStreamBuffer::Write` counts no byte of the line).
+    /// length and the line count stay what they were (`COStreamBuffer::Write` counts no byte of
+    /// the line and none of its ends of line: `raw_eols`).
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:716-733
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1164-1182
     fn delayed(&mut self, text: &[u8]) {
         self.out.extend_from_slice(text);
-        self.eols += count_byte(text, b'\n') as u64;
+        self.raw_eols += count_byte(text, b'\n') as u64;
     }
 
     fn unread_delayed(&mut self) {
@@ -461,10 +465,12 @@ impl Encoder for AsnTextEncoder<'_> {
         Some(self.eols)
     }
 
+    fn raw_eols(&self) -> u64 {
+        self.raw_eols
+    }
+
     fn drop_held(&mut self, count: usize) {
         drop_front(self.out, self.origin, &mut self.start, count);
-        // `line` counts again from the bytes held (`encoder::Traced` adds those handed on).
-        (self.lines_to, self.lines) = (self.start, 0);
     }
 
     /// The document's bytes stop where NCBI's stream throws (`encoder::NullElement`): the
@@ -475,7 +481,7 @@ impl Encoder for AsnTextEncoder<'_> {
         }
     }
 
-    /// `line N` of the bytes held (`line`).
+    /// `line N` of the document (`line`).
     fn position(&mut self) -> Option<StreamPosition> {
         Some(StreamPosition::Line(self.line()))
     }
@@ -525,11 +531,11 @@ impl AsnTextEncoder<'_> {
         for &byte in value {
             let byte = if MODE == ALLOW {
                 // A NUL byte is skipped (objostrasn.cpp:436-438); an end of line is written as it
-                // is (`eols`).
+                // is, by `PutChar`, which NCBI's line count does not count (`raw_eols`).
                 if byte == 0 {
                     continue;
                 }
-                self.eols += u64::from(byte == b'\n');
+                self.raw_eols += u64::from(byte == b'\n');
                 byte
             } else if !Stream::AsnText.replaces(byte) {
                 byte
@@ -554,15 +560,24 @@ impl AsnTextEncoder<'_> {
     }
 }
 
+/// Two-digit ASCII lookup table for base-10 integer formatting (`itoa_i32`, `itoa_i64`).
+const DEC_DIGITS_PAIR: &[u8; 200] = b"\
+0001020304050607080910111213141516171819\
+2021222324252627282930313233343536373839\
+4041424344454647484950515253545556575859\
+6061626364656667686970717273747576777879\
+8081828384858687888990919293949596979899";
+
 /// The decimal digits of an `Int4` (`COStreamBuffer::PutInt4`, NStr's `IntToString`).
 pub(crate) struct DecimalI32 {
     buffer: [u8; 11],
-    start: usize,
+    start: u8,
 }
 
 impl DecimalI32 {
+    #[inline(always)]
     pub(crate) fn text(&mut self) -> &[u8] {
-        &self.buffer[self.start..]
+        &self.buffer[usize::from(self.start)..]
     }
 }
 
@@ -570,21 +585,85 @@ impl DecimalI32 {
 /// `i32::MIN` is written as its digits. NCBI's `-n` overflows there and its build writes `-8`
 /// (the archive's `WordThreshold` of a `-threshold` past `Int4`, NCBI BLAST+ 2.17.0); LOSAT does
 /// not reproduce that overflow. Positions, lengths, counts and scores of BLAST do not reach it.
+#[inline(never)]
 pub(crate) fn itoa_i32(value: i32) -> DecimalI32 {
     let mut buffer = [0u8; 11];
     let mut pos = buffer.len();
     let mut n = value.unsigned_abs();
-    loop {
+    while n >= 100 {
+        let pair = ((n % 100) * 2) as usize;
+        n /= 100;
+        pos -= 2;
+        buffer[pos] = DEC_DIGITS_PAIR[pair];
+        buffer[pos + 1] = DEC_DIGITS_PAIR[pair + 1];
+    }
+    if n >= 10 {
+        let pair = (n * 2) as usize;
+        pos -= 2;
+        buffer[pos] = DEC_DIGITS_PAIR[pair];
+        buffer[pos + 1] = DEC_DIGITS_PAIR[pair + 1];
+    } else {
         pos -= 1;
-        buffer[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
+        buffer[pos] = b'0' + n as u8;
     }
     if value < 0 {
         pos -= 1;
         buffer[pos] = b'-';
     }
-    DecimalI32 { buffer, start: pos }
+    DecimalI32 {
+        buffer,
+        start: pos as u8,
+    }
+}
+
+/// The decimal digits of an `Int8`.
+pub(crate) struct DecimalI64 {
+    buffer: [u8; 20],
+    start: u8,
+}
+
+impl DecimalI64 {
+    #[inline(always)]
+    pub(crate) fn text(&mut self) -> &[u8] {
+        &self.buffer[usize::from(self.start)..]
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:951-975
+/// `COStreamBuffer::PutInt8`, NStr's `Int8ToString` (two decimal digits per division).
+#[inline(never)]
+pub(crate) fn format_i64(value: i64, buffer: &mut [u8; 20]) -> &[u8] {
+    let mut pos = buffer.len();
+    let mut n = value.unsigned_abs();
+    while n >= 100 {
+        let pair = ((n % 100) * 2) as usize;
+        n /= 100;
+        pos -= 2;
+        buffer[pos] = DEC_DIGITS_PAIR[pair];
+        buffer[pos + 1] = DEC_DIGITS_PAIR[pair + 1];
+    }
+    if n >= 10 {
+        let pair = (n * 2) as usize;
+        pos -= 2;
+        buffer[pos] = DEC_DIGITS_PAIR[pair];
+        buffer[pos + 1] = DEC_DIGITS_PAIR[pair + 1];
+    } else {
+        pos -= 1;
+        buffer[pos] = b'0' + n as u8;
+    }
+    if value < 0 {
+        pos -= 1;
+        buffer[pos] = b'-';
+    }
+    &buffer[pos..]
+}
+
+/// `COStreamBuffer::PutInt8`, NStr's `Int8ToString`.
+pub(crate) fn itoa_i64(value: i64) -> DecimalI64 {
+    let mut buffer = [0u8; 20];
+    let len = format_i64(value, &mut buffer).len();
+    DecimalI64 {
+        buffer,
+        start: (buffer.len() - len) as u8,
+    }
 }

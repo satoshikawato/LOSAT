@@ -38,6 +38,7 @@
 //! own line only when the last thing written was a closing tag (`m_EndTag`): a primitive
 //! member is one line, `<T_m>value</T_m>`.
 
+use super::asn_text::itoa_i64;
 use super::encoder::{drop_front, Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
 use super::real::write_xml_double;
 use crate::ncbi_exception::NcbiException;
@@ -132,12 +133,17 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     /// The control characters that `visible_str_replacing` replaced (`replace`), in the object
     /// mode (`encoder::Traced` adds their stack trace).
     replaced: Vec<Replaced>,
-    /// `replace`'s count of the ends of line: those of the document before `lines_to` in `out`
-    /// (the drained ones too: `drain_front` takes the count of its caller's model).
+    /// `replace`'s count of the ends of line outside the object mode: those of the document
+    /// before `lines_to` in `out` (the drained ones too: `drain_front` takes the count of its
+    /// caller's model).
     lines_to: usize,
     lines: u64,
-    /// The ends of line written in the object mode (`Encoder::eols`, `wrote_eols`).
+    /// The ends of line written in the object mode that NCBI's line count counts
+    /// (`Encoder::eols`, `wrote_eols`): those of the tags and the header.
     eols: u64,
+    /// The ends of line of the delay buffers' bytes written in the object mode, which NCBI's
+    /// line count does not count (`Encoder::raw_eols`).
+    raw_eols: u64,
     /// The standard-XML mode: a bit for each depth of `marks` whose tag is a CHOICE's type tag
     /// (`variant`), for the frames of a post or an exception (`frames`).
     choices: u64,
@@ -361,6 +367,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
             lines_to: start,
             lines: 0,
             eols: 0,
+            raw_eols: 0,
             choices: 0,
             posts: Vec::new(),
             thrown: None,
@@ -512,9 +519,10 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
 
     /// `x_VerifyChar` of the control character `byte`: `ReplaceVisibleChar` without the
     /// string, reported at the line (`Replaced`, `encoder::Traced`); `write_string` then writes
-    /// `#`. The line is 1 + the ends of line that the encoder holds (`Traced` adds those that
-    /// `flush_to` handed on, which starts the count again), counted on from the last call: the XML
-    /// stream only appends (the `>` that `value_attribute` takes back is no end of line).
+    /// `#`. The line is 1 + the ends of line that NCBI's line count has counted (`eols`): those of
+    /// the tags and the header, not those of a delay buffer's bytes (`raw_eols`). Outside the
+    /// object mode it is 1 + the ends of line of the document, counted on from the last call:
+    /// the XML stream only appends (the `>` that `value_attribute` takes back is no end of line).
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:548-554
     ///
@@ -527,9 +535,9 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         if !OBJECT && self.thrown.is_some() {
             return;
         }
-        self.count_lines();
         let at = self.drained + self.out.len() - self.start;
         if !OBJECT {
+            self.count_lines();
             let erased = u64::from(self.piece == Piece::Fragment);
             self.posts.push(XmlPost {
                 at,
@@ -544,7 +552,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         }
         self.replaced.push(Replaced {
             byte,
-            position: StreamPosition::Line(1 + self.lines),
+            position: StreamPosition::Line(1 + self.eols),
             with_string: false,
             at,
         });
@@ -672,8 +680,8 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         self.marks.pop().expect("a close call matches an open call")
     }
 
-    /// Counts `count` ends of line written (`Encoder::eols`), in the object mode only: the
-    /// other pieces are not written through `encoder::Traced`.
+    /// Counts `count` ends of line written that NCBI's line count counts (`Encoder::eols`), in
+    /// the object mode only: the other pieces are not written through `encoder::Traced`.
     #[inline(always)]
     fn wrote_eols(&mut self, count: u64) {
         if OBJECT {
@@ -798,8 +806,8 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         self.open_tag(start);
     }
 
-    /// Counts the ends of line held after those counted (`lines`, from the bytes held after the
-    /// last hand-on).
+    /// Counts the ends of line held after those counted (`lines`), for `replace` outside the
+    /// object mode.
     fn count_lines(&mut self) {
         debug_assert!(
             self.lines_to >= self.start,
@@ -1161,10 +1169,13 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     /// and the member's closing tag follows them (`CObjectOStream::WriteClassMember` of a buffer of
     /// its format: `Write` of the buffer's source writes no tag of its own).
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:919-933
+    // `COStreamBuffer::Write` of the buffer's reader counts none of its ends of line (`raw_eols`).
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1164-1182
     fn delayed(&mut self, bytes: &[u8]) {
         self.out.extend_from_slice(bytes);
         if OBJECT {
-            self.wrote_eols(count_byte(bytes, b'\n') as u64);
+            self.raw_eols += count_byte(bytes, b'\n') as u64;
         }
     }
 
@@ -1239,7 +1250,7 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
             // The bytes handed on that `drop_held` kept (`drop_front`) go with the last (where
             // bytes were held, their drop above removed those already: none is held after).
             self.out.truncate(self.origin);
-            (self.start, self.lines_to, self.lines) = (self.origin, self.origin, 0);
+            self.start = self.origin;
         }
         Ok(())
     }
@@ -1254,8 +1265,6 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
 
     fn drop_held(&mut self, count: usize) {
         drop_front(self.out, self.origin, &mut self.start, count);
-        // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
-        (self.lines_to, self.lines) = (self.start, 0);
     }
 
     /// The object mode's count (`wrote_eols`); the other pieces' positions are not given by
@@ -1264,15 +1273,15 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         OBJECT.then_some(self.eols)
     }
 
+    fn raw_eols(&self) -> u64 {
+        self.raw_eols
+    }
+
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:193-196
     /// The position of NCBI's XML stream in the object mode, the line count of its output buffer:
-    /// 1 + the ends of line held (`encoder::Traced` adds those handed on).
+    /// 1 + the ends of line that it counted (`eols`).
     fn position(&mut self) -> Option<StreamPosition> {
-        if !OBJECT {
-            return None;
-        }
-        self.count_lines();
-        Some(StreamPosition::Line(1 + self.lines))
+        OBJECT.then_some(StreamPosition::Line(1 + self.eols))
     }
 
     fn error(&self) -> Option<SerialError> {
@@ -1282,37 +1291,6 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     fn take_replaced(&mut self) -> Vec<Replaced> {
         std::mem::take(&mut self.replaced)
     }
-}
-
-/// The decimal digits of an `Int8`.
-struct DecimalI64 {
-    buffer: [u8; 20],
-    start: usize,
-}
-
-impl DecimalI64 {
-    fn text(&mut self) -> &[u8] {
-        &self.buffer[self.start..]
-    }
-}
-
-fn itoa_i64(value: i64) -> DecimalI64 {
-    let mut buffer = [0u8; 20];
-    let mut pos = buffer.len();
-    let mut n = value.unsigned_abs();
-    loop {
-        pos -= 1;
-        buffer[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    if value < 0 {
-        pos -= 1;
-        buffer[pos] = b'-';
-    }
-    DecimalI64 { buffer, start: pos }
 }
 
 #[cfg(test)]

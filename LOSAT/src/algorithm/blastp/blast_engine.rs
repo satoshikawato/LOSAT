@@ -768,7 +768,7 @@ fn blastp_cutoff_score_max(
             gapped_params,
             gumbel_params,
             query_length,
-            subject_length_for_hit_cutoff,
+            i64::from(subject_length_for_hit_cutoff),
         ),
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:942-944
         None => {
@@ -1444,7 +1444,7 @@ fn x_build_compact_preliminary_hsp_list<'h>(
                     karlin_params,
                     gumbel_params,
                     query_length as i32,
-                    subject_length as i32,
+                    subject_length as i64,
                 ),
             })
             .collect(),
@@ -3185,7 +3185,7 @@ pub(crate) fn set_row_masks(
                 row.as_bytes()[column] != b'-'
                     || query_stored.binary_search(&(column as u32)).is_ok()
             },
-            seq_range: (hit.hit.q_start as u32 - 1, hit.hit.q_end as u32 - 1),
+            seq_range: (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
             plus: true,
             width: 1,
         });
@@ -3196,11 +3196,11 @@ pub(crate) fn set_row_masks(
         let subject_loc = subject_row.map(|row| {
             let (seq_range, plus, width) = match (hit.query_frame, hit.subject_frame) {
                 (None, Some(frame)) => {
-                    let (start, end) = (hit.hit.s_start as u32, hit.hit.s_end as u32);
+                    let (start, end) = (hit.hit.s_start as u64, hit.hit.s_end as u64);
                     ((start.min(end) - 1, start.max(end) - 1), frame > 0, 3)
                 }
                 _ => (
-                    (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+                    (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
                     true,
                     1,
                 ),
@@ -13082,33 +13082,37 @@ fn prefetch_call<'a>(
     // sequence that a dropped query's report cannot show, `refuse_dropped_hits`) is refused at its
     // reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
-    report_prep::refuse_unreportable(&prep, &rows_of, &prefetched.shown_records)
-        .and_then(|()| {
-            refuse_dropped_loads(
-                &args,
-                database,
-                listed_titles.as_ref(),
-                &prefetched.dropped_loads,
-                reports.scope_records.is_none(),
-            )
-        })
-        .and_then(|()| match &listed_titles {
-            Some(titles) if dropped => refuse_dropped_hits(
-                titles,
-                database,
-                &hit_lists,
-                &args,
-                query_records,
-                ranges.searched_base,
-            ),
-            _ => Ok(()),
-        })
-        .map_err(|error| {
-            // The batch's title posts before its prefetch's, as written before its report.
-            let mut posts = std::mem::take(&mut prefetched.title_posts);
-            posts.append(&mut prefetched.posts);
-            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
-        })?;
+    report_prep::refuse_unreportable(
+        &prep,
+        &rows_of,
+        (&prefetched.shown_records, &prefetched.scoped_records),
+    )
+    .and_then(|()| {
+        refuse_dropped_loads(
+            &args,
+            database,
+            listed_titles.as_ref(),
+            &prefetched.dropped_loads,
+            reports.scope_records.is_none(),
+        )
+    })
+    .and_then(|()| match &listed_titles {
+        Some(titles) if dropped => refuse_dropped_hits(
+            titles,
+            database,
+            &hit_lists,
+            &args,
+            query_records,
+            ranges.searched_base,
+        ),
+        _ => Ok(()),
+    })
+    .map_err(|error| {
+        // The batch's title posts before its prefetch's, as written before its report.
+        let mut posts = std::mem::take(&mut prefetched.title_posts);
+        posts.append(&mut prefetched.posts);
+        crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
@@ -13193,8 +13197,16 @@ fn prefetch_call<'a>(
     let described = listed_titles.as_ref().map_or_else(Vec::new, |titles| {
         titles.described_records(&hit_lists, &prefetched.shown_records)
     });
+    // And the holders' records that the reports of some query batches only write, by the pair of
+    // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
+    let scope_reports = |scope: u32| prefetched.hit_loads.scope_reports(scope);
     let held = report_prep::HeldLetters::recounted(
-        (&prefetched.shown_records, found, described),
+        (
+            &prefetched.shown_records,
+            (&prefetched.scoped_records, &scope_reports),
+            found,
+            described,
+        ),
         &ranges.query_input.placements,
         (
             database,

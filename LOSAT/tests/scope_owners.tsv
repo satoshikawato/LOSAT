@@ -39,6 +39,7 @@ owner	BatchQueries	the batch's queries held for a lookup	-
 owner	ScopeIndex	both key indexes (seqid/relation.rs, report/db_subject.rs; design 2.1)	-
 owner	ScopeWalk	the database's scope cache and walk (design 2.1)	-
 owner	HitLoads	the walk's loads of one call (design 2.1)	-
+owner	ScopeLoads	HitLoads' answers in the scope of one report (line DBID-HLB hlb: NCBI's scope is emptied after each query batch, so the record of a subject is per batch scope; report/db_subject.rs)	feature/dbid-hlb
 owner	RunLoads	the walk's loads of one run	-
 owner	CallReads	the prefetched reads of one call	-
 owner	PrefetchQueries	the queries the prefetch asks whether they take a subject	-
@@ -85,6 +86,10 @@ typed	repeat	QueryScopes::repeat and QueryScopesFrom::repeat (the earlier record
 not-a-site	ScopeWalk::order	the walk's order (a getter); a common name of other types	-
 not-a-site	ScopeWalk::enter	the walk's batch (a setter); a common name of other types	-
 not-a-site	QueryIndex::finish	the end of a builder; a common name of other types (about 90 calls)	-
+not-a-site	HitLoads::merged	a builder of the call-wide view (ScopeLoads) of the walk's record; asks nothing (the lookups made through the view count where they are made)	feature/dbid-hlb
+not-a-site	HitLoads::in_report	a builder of the view (ScopeLoads) of one report's scope; asks nothing (the lookups made through the view count where they are made)	feature/dbid-hlb
+not-a-site	HitLoads::scope_reports	a getter: the range of the reports of one scope of the walk	feature/dbid-hlb
+not-a-site	scope_loads.scope	a getter of a ScopeLoads (the scope index of the view), not the query batch's QueryScope getter of that name (blastp/blast_engine/database.rs ListedTitles::check_parsed_reports)	feature/dbid-hlb
 not-a-site	taxdb.found	the taxonomy database's own `found` (whether it holds a database)	-
 not-a-site	run.found	the taxonomy run's own `found` (whether it holds a database)	-
 not-a-site	self.found	a non-owner type's own `found` (common/database.rs: the taxonomy run)	-

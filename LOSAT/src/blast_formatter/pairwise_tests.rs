@@ -4,14 +4,12 @@ use super::*;
 // not one.
 #[test]
 fn stored_gap_columns_are_letters_shown_as_gaps() {
-    let ds = PairDenseg {
-        starts: vec![0, 0, -1, 3, 3, 5],
-        lens: vec![3, 2, 2],
-        strands: [Strand::Unknown, Strand::Unknown],
-        widths: [1, 1],
-        first_minus: false,
-        translated: false,
-    };
+    let ds = PairDenseg::new(
+        &[0, 0, -1, 3, 3, 5],
+        [3, 2, 2],
+        [Strand::Unknown, Strand::Unknown],
+        [1, 1],
+    );
     // Query row: letters, then a gap of 2, then letters; its `-` at column 1 is a residue.
     assert_eq!(stored_gap_columns(&ds, b"A-C--DE", 0), vec![1]);
     // Subject row: letters everywhere; its `-` at columns 3 and 6 are residues.
@@ -19,18 +17,48 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
     assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
 }
 
+// `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a
+// source as dev's `Option<(u32, u32)>`, and gives each position back whole: 0, 2^31, 2^32 - 3,
+// 2^32 - 2, 2^32 - 1, 2^32 + 15 and 2^33 (a range of letters holds no NCBI -1). A range that
+// grows down from a wide start reads its new start.
+#[test]
+fn checked_extents_round_trip_in_four_bytes_a_position() {
+    let ranges: [(u64, u64); 4] = [
+        (0, 1 << 31),
+        ((1 << 32) - 3, (1 << 32) - 2),
+        ((1 << 32) - 1, (1 << 32) + 15),
+        (1 << 33, (1 << 33) + 7),
+    ];
+    let mut checked = CheckedExtents::new(ranges.len() + 1);
+    for (source, &range) in ranges.iter().enumerate() {
+        assert_eq!(checked.get(source), None);
+        checked.set(source, range);
+    }
+    for (source, &range) in ranges.iter().enumerate() {
+        assert_eq!(checked.get(source), Some(range), "source {source}");
+    }
+    assert_eq!(checked.get(ranges.len()), None);
+    checked.set(3, (5, (1 << 33) + 7));
+    assert_eq!(checked.get(3), Some((5, (1 << 33) + 7)));
+    checked.set(0, (0, 9));
+    assert_eq!(checked.get(0), Some((0, 9)));
+    assert_eq!(
+        std::mem::size_of_val(&*checked.stored),
+        12 * (ranges.len() + 1),
+        "12 bytes a subject source"
+    );
+}
+
 // The subject letters that the rows read (`row_extent` of row 1): from the first to the last
 // letter of row 1.
 #[test]
 fn row_extent_spans_row_one() {
-    let ds = PairDenseg {
-        starts: vec![10, 20, 13, -1, 15, 23],
-        lens: vec![3, 2, 4],
-        strands: [Strand::Plus, Strand::Plus],
-        widths: [1, 1],
-        first_minus: false,
-        translated: false,
-    };
+    let ds = PairDenseg::new(
+        &[10, 20, 13, -1, 15, 23],
+        [3, 2, 4],
+        [Strand::Plus, Strand::Plus],
+        [1, 1],
+    );
     assert_eq!(row_extent(&ds, 1), Some((20, 26)));
 }
 
@@ -559,5 +587,277 @@ fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
         let ncbi = std::fs::read(format!("{rows}/ncbi/{row}.out")).unwrap();
         let ncbi = crate::wording::losat_output_bytes(&ncbi);
         assert!(out == *ncbi, "{row}:\n{}", String::from_utf8_lossy(&out));
+    }
+}
+
+#[test]
+fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
+    use crate::seqid::model::{ObjectId, TextseqId};
+    let local = |s: &[u8]| ParsedSeqId::Local(ObjectId::Str(s.to_vec()));
+    let genbank = |version: Option<i32>| {
+        ParsedSeqId::Genbank(TextseqId {
+            name: None,
+            accession: Some(b"AB000011".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    fn mismatch(mask: &ParsedSeqId, rows: &[(&ParsedSeqId, &ParsedSeqId)]) -> bool {
+        let list = [MaskRange {
+            id: mask,
+            from: 200,
+            to: 280,
+            frame: 0,
+        }];
+        let mut check = MaskIdCheck::new(Some(&list), true);
+        for &(query, subject) in rows {
+            check.visit(rows[0].0, (query, subject), subject);
+        }
+        check.mismatch
+    }
+    let (q1, q2) = (local(b"q1"), local(b"q2"));
+    // Query 2's masks on query 1's block (a two-query search of which only query 2 is masked,
+    // line RG-KB item 12f): no row shows them, whichever subject row is query 2's.
+    assert!(!mismatch(&q2, &[(&q1, &q1), (&q1, &q2)]));
+    // The query's own masks, also through its own subject row (line RG-KB item 12d).
+    assert!(!mismatch(&q1, &[(&q1, &q1), (&q1, &q2)]));
+    // Still refused: query rows of other Seq-ids that the mask matches unevenly, and a mask that
+    // matches the query's id but not the same subject rows (a version on one id only).
+    assert!(mismatch(&q2, &[(&q1, &q1), (&q2, &q1)]));
+    let (bare, v1, v2) = (genbank(None), genbank(Some(1)), genbank(Some(2)));
+    assert!(mismatch(&v2, &[(&bare, &v1)]));
+    assert!(!mismatch(&v1, &[(&bare, &v1)]));
+}
+
+/// A protein Seq-align (one gap, in the subject's row) with the bit score `bits`.
+fn protein_align(bits: u32) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value real {{ {bits}, 10, 0 }} }}, \
+         {{ id str \"num_ident\", value int 30 }} }}, segs denseg {{ dim 2, numseg 3, \
+         ids {{ local str \"q1\", local str \"s1\" }}, starts {{ 0, 15, 5, -1, 7, 20 }}, \
+         lens {{ 5, 2, 3 }}, strands {{ plus, plus, plus, plus, plus, plus }} }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
+/// A BLASTX Seq-align (`segs std`) of one segment with the bit score `bits`: the query's nucleotides
+/// 0..=11 on the minus strand against the protein's 2..=5.
+fn blastx_minus_align(bits: u32) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value real {{ {bits}, 10, 0 }} }}, \
+         {{ id str \"num_ident\", value int 3 }} }}, segs std {{ {{ dim 2, loc {{ \
+         int {{ from 0, to 11, strand minus, id local str \"q1\" }}, \
+         int {{ from 2, to 5, id local str \"s1\" }} }} }} }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
+// The values that `validate_object_hits` hands to `check_query_record_rows` (`HspCore::sort_scores`)
+// are those of the row that `build_query_hits` makes of the same HSP (`HspScores::of`): of a
+// protein HSP, and of a BLASTX one on the query's minus strand (the translated coordinates), also
+// where the row is not translated (`PairwiseEdge::NullbSkipTranslate`).
+#[test]
+fn the_values_of_a_converted_hsp_are_its_rows() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let translated = Some(Translated::Blastx);
+    let cases: [(
+        fn(u32) -> crate::report::serial::asn_types::Value,
+        Option<Translated>,
+        bool,
+        usize,
+        usize,
+    ); 2] = [
+        (protein_align, None, false, 10, 40),
+        (blastx_minus_align, translated, true, 12, 20),
+    ];
+    for (make, translated, nucleotide, query_length, subject_length) in cases {
+        for bits in [100, 250] {
+            let value = make(bits);
+            let set = [V::new(named::SEQ_ALIGN, &value)];
+            let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+            let ds = aligns[0].dense_seg(false).unwrap();
+            let mut scratch = HspScratch::new();
+            let core = hsp_core(
+                &ds,
+                nucleotide,
+                translated,
+                [query_length, subject_length],
+                hsp_scores(&aligns[0], None).unwrap(),
+                &mut scratch,
+            )
+            .unwrap();
+            let handed = core.sort_scores();
+            let context = HitContext {
+                nucleotide,
+                // As object_rows: translated rows are protein rows.
+                rows_nucleotide: nucleotide && translated.is_none(),
+                matrix: ScoringMatrix::Blosum62,
+                query_length,
+                subject_length,
+                title: b"s1",
+                translated,
+                table: None,
+                read: None,
+            };
+            let mut row =
+                pairwise_hit(&aligns[0], &ds, 0, 0, &context, None, &mut scratch).unwrap();
+            assert_eq!(handed, crate::report::hit_sort::HspScores::of(&row));
+            assert_eq!(handed.bits, f64::from(bits));
+            row.edge = PairwiseEdge::NullbSkipTranslate;
+            assert_eq!(handed, crate::report::hit_sort::HspScores::of(&row));
+            if translated.is_none() {
+                assert_eq!((handed.length, handed.num_ident), (10, 30));
+            } else {
+                // The minus strand's query row, nucleotides 12 down to 1 (0-based 0..=11).
+                assert_eq!((handed.query_from, handed.query_to), (0, 11));
+            }
+        }
+    }
+}
+
+// An HSP that `handed` has no values of takes the next row of `rows`, in order, and one with
+// values never reads a row; with `all_rows` every HSP reads its own row.
+#[test]
+fn record_rule_scores_take_the_handed_values_and_the_rows_of_the_others_in_order() {
+    let row = |bits: f64| {
+        let mut row = translated_query_hit("ACDE", (1, 12), 1);
+        row.hit.bit_score = bits;
+        row
+    };
+    let handed = |bits: f64| Some(crate::report::hit_sort::HspScores::of(&row(bits)));
+    let bits = |values: Vec<crate::report::hit_sort::HspScores>| {
+        values.iter().map(|v| v.bits).collect::<Vec<_>>()
+    };
+    let rows = [row(2.0), row(4.0)];
+    let partial = [handed(1.0), None, handed(3.0), None];
+    assert_eq!(
+        bits(record_rule_scores(&partial, &rows, false, 4)),
+        vec![1.0, 2.0, 3.0, 4.0]
+    );
+    let all = [row(1.0), row(2.0), row(3.0)];
+    assert_eq!(
+        bits(record_rule_scores(
+            &[handed(9.0), None, None],
+            &all,
+            true,
+            3
+        )),
+        vec![1.0, 2.0, 3.0]
+    );
+    assert_eq!(
+        bits(record_rule_scores(&[], &all, false, 3)),
+        vec![1.0, 2.0, 3.0]
+    );
+}
+
+// No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40): NCBI
+// BLAST+ 2.17.0 writes a subject position of 2^31 or more of an archive as a negative `int`.
+/// The HSP of a translated archive's Std-seg (`pairwise_hit`: the pairwise report's, with the
+/// rows' letters, and the query-anchored reports', without) whose subject row starts at 2^31 or
+/// ends at 2^32 - 2: its subject's ends are their true 1-based positions (from the high end on the
+/// minus strand), its frame is that of its first nucleotide in the subject's true length, and the
+/// subject's codons past 2^31 are read; the query's row keeps its positions. A TBLASTN Std-seg (a protein query) and a
+/// TBLASTX one (a nucleotide query of frame +1).
+#[test]
+fn translated_archive_hits_keep_subject_positions_past_int4() {
+    use crate::core::subject_pos::SubjectPos;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    use crate::report::tabular_seqalign::{RowSequence, RowSource};
+    // ATG CGT AAA GTT CTG: MRKVL; its reverse complement, held on the plus strand.
+    const CODONS: &[u8] = b"ATGCGTAAAGTTCTG";
+    const MINUS: &[u8] = b"CAGAACTTTACGCAT";
+    let codes = GeneticCodes::new(1, 1);
+    for translated in [Translated::Tblastn, Translated::Tblastx] {
+        let tblastx = translated == Translated::Tblastx;
+        let (query_letters, query_to, query_strand): (&[u8], u64, &str) = if tblastx {
+            (CODONS, 14, "plus")
+        } else {
+            (b"MRKVL", 4, "unknown")
+        };
+        for s0 in [1u64 << 31, (1u64 << 32) - 16] {
+            for minus in [false, true] {
+                let text = format!(
+                    "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int \
+                     61 }}, {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, {{ id str \
+                     \"bit_score\", value real {{ 1105, 10, -1 }} }}, {{ id str \"num_ident\", \
+                     value int 5 }} }}, segs std {{ {{ dim 2, ids {{ local str \"q1\", local str \
+                     \"s1\" }}, loc {{ int {{ from 0, to {query_to}, strand {query_strand}, id \
+                     local str \"q1\" }}, int {{ from {s0}, to {}, strand {}, id local str \"s1\" \
+                     }} }} }} }} }}",
+                    s0 + 14,
+                    if minus { "minus" } else { "plus" }
+                );
+                let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+                assert!(posts.is_empty(), "{posts:?}");
+                let value = value.expect("a Seq-align");
+                let read = read_set(&[V::new(named::SEQ_ALIGN, &value)], false);
+                let ds = read[0].dense_seg(tblastx).expect("a Dense-seg");
+                assert_eq!(ds.widths, translated.widths(), "{translated:?}");
+                assert!(ds.starts().eq([0, s0 as SubjectPos]), "{translated:?}");
+                let subject_length = usize::try_from(s0 + 15).expect("a 64-bit usize");
+                let context = HitContext {
+                    nucleotide: false,
+                    rows_nucleotide: false,
+                    matrix: ScoringMatrix::Blosum62,
+                    query_length: query_letters.len(),
+                    subject_length,
+                    title: b"",
+                    translated: Some(translated),
+                    table: None,
+                    read: None,
+                };
+                let letters = RowLetters {
+                    query: RowSequence {
+                        letters: RowSource::Held(query_letters, 0),
+                        size: query_letters.len() as u64,
+                        protein: !tblastx,
+                    },
+                    subject: RowSequence {
+                        letters: RowSource::Held(if minus { MINUS } else { CODONS }, s0),
+                        size: s0 + 15,
+                        protein: false,
+                    },
+                    codes: codes.display_for_widths(ds.widths),
+                };
+                let (first, last) = (s0 as usize + 1, s0 as usize + 15);
+                let subject_ends = if minus { (last, first) } else { (first, last) };
+                let case = format!("{translated:?} {s0} minus {minus}");
+                for letters in [Some(&letters), None] {
+                    let mut scratch = HspScratch::new();
+                    let hit = pairwise_hit(&read[0], &ds, 0, 0, &context, letters, &mut scratch)
+                        .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
+                    assert_eq!((hit.hit.s_start, hit.hit.s_end), subject_ends, "{case}");
+                    assert_eq!(
+                        (hit.hit.q_start, hit.hit.q_end),
+                        (1, query_letters.len()),
+                        "{case}"
+                    );
+                    assert_eq!(hit.query_frame, tblastx.then_some(1), "{case}");
+                    // The frame of the first nucleotide's position (`GetFrame`): on the minus
+                    // strand from the subject's true length, of which the row ends at the last
+                    // letter (NCBI's `int` length would give 0 or -2 here).
+                    let subject_frame = if minus { -1 } else { (s0 % 3 + 1) as i8 };
+                    assert_eq!(hit.subject_frame, Some(subject_frame), "{case}");
+                    let rows = letters.map(|_| "MRKVL".to_string());
+                    assert_eq!((&hit.query_seq, &hit.subject_seq), (&rows, &rows), "{case}");
+                }
+            }
+        }
     }
 }

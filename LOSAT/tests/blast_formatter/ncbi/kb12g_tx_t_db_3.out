@@ -1,0 +1,241 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12f_t.fna
+           2 sequences; 975 total letters
+
+
+
+Query= first
+
+Length=450
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+t1 first                                                              370     2e-107  1
+t2 second                                                             189     4e-101  2
+
+
+
+For reading frame +1 of query sequence:
+
+t1  1    MNWSLR*VYERQLEQASHQGCYLSFIVRSKAWFVSCGWFDTRYRLSGRKINTLPFVGEGF  180
+t2  1    ......*.....................................................  180
+
+t1  181  EPRN*HLTDPLPRIVIRPLK*RTR*LTMVPRKDR*QDMSPPLATTTLFSSGGQHHFHGEQ  360
+t1  141   .Q.*.V.                                                      161
+t2  181  ....*..........PP.                                            234
+t2  301                 .....*...*.........*.........................  435
+t2  141   .Q.*.V.                                                      161
+
+t1  361  QNGPPYSRRN*R*AVT*LISWGYMQTPRAK  450
+t2  436  ..........*.*...*.............  525
+
+For reading frame +2 of query sequence:
+
+t1  2    *TGVYDECTNVSWNRLPTRVATYHLLYVQRRGLFLVAGSIQGTDYQAAKLTRYLL*GKGL  181
+t1  326                                    ......                      343
+t2  2    *......................................................*....  181
+t2  401                                    ......                      418
+
+t1  182  NHGTDILQTRSLASLSGP*NKELDN*QWSRGRTGSKI*ALLWRLQHFSLVAGSITSMVSN  361
+t1  104                                                  ......        121
+t2  182  ..............FPP.                                            235
+t2  302                 ...*......*...........*......................  436
+t2  104                                                  ......        121
+
+t1  362  KTAPLTRGEIEDEPLHD*YPGGTCRRRGP  448
+t2  437  .................*...........  523
+
+For reading frame +3 of query sequence:
+
+t1  3    ELESTMSVRTSAGTGFPPGLLLIIYCTFKGVVCFLWLVRYKVPIIRPQN*HVTFCRGRV*  182
+t1  184                                                .R.*.L.         204
+t2  3    .................................................*.........*  182
+t2  184                                                .R.*.L.         204
+
+t1  183  TTELTSYRPAPSHRYPAPKIKNSITNNGPEEGQVARYEPSFGDYNTFL*WRAASLPW*AT  362
+t2  183  ..............S.P.                                            236
+t2  300                H.................................*........*..  437
+
+t1  363  KRPPLLAEKLKMSRYMTDILGVHADAEGQ  449
+t2  438  .............................  524
+
+For reading frame -1 of query sequence:
+
+t1  450  LGPRRLHVPPGYQSCNGSSSISPRVRGAVLLLTMEVMLPATREKCCSRQRRAHILLPVLP  271
+t2  525  ............................................................  346
+
+t1  270  RDHC*LSSSLF*GPDNDARERVCKMSVPWFKPFPYKR*RVNFAA**SVPCIEPATRNKPR  91
+t2  234              .GG......................*......**..............  91
+t2  345  ....*......*...                                               301
+
+t1  90   L*TYNK**VATLVGSLFQLTFVHSS*TPVH  1
+t2  90   .*....**.................*....  1
+
+For reading frame -2 of query sequence:
+
+t1  449  LALGVCMYPQDISHVTAHLQFLRE*GGPFCCSPWK*CCPPLEKSVVVAKGGLISCYLSFL  270
+t2  524  ........................*..........*........................  345
+
+t1  269  GTIVSYRVLYFRGRITMRGSGSVRCQFRGSNPSPTKGNVLILRPDNRYLVSNQPQETNHA  90
+t2  344  ..............M                                               300
+t2  224                 .............................................  90
+
+t1  89   FERTINDK*QPWWEACSS*RSYTHRRLQF  3
+t2  89   ........*.........*..........  3
+
+For reading frame -3 of query sequence:
+
+t1  448  WPSASACTPRISVM*RLIFNFSASKGGRFVAHHGSDAARH*RKVL*SPKEGSYLATCPSS  269
+t2  523  ..............*.........................*....*..............  344
+
+t1  268  GPLLVIEFFILGAG*RCEGAGL*DVSSVVQTLPLQKVTC*FCGLIIGTLYRTSHKKQTTP  89
+t2  235             .G.E.......*................*....................  89
+t2  343  ..............W.                                              296
+
+t1  88   LNVQ*MISSNPGGKPVPADVRTLIVDSSS  2
+t2  88   ....*........................  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 38148
+
+
+Query= second
+
+Length=525
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+t2 second                                                             200     2e-105  2
+t1 first                                                              188     4e-99   2
+
+
+
+For reading frame +1 of query sequence:
+
+t2  1    MNWSLR*VYERQLEQASHQGCYLSFIVRSKAWFVSCGWFDTRYRLSGRKINTLPFVGEGF  180
+t1  1    ......*.....................................................  180
+
+t2  181  EPRN*HLTDPLPRIVPPPPPQQQQQPPPPPQQQQQSSSSSIRPLK*RTR*LTMVPRKDR*  360
+t2  301                                          .....*...*.........*  360
+t2  141   .Q.*.V.                                                      161
+t1  181  ....*..........                                               225
+t1  226                                          .....*...*.........*  285
+t1  141   .Q.*.V.                                                      161
+
+t2  361  QDMSPPLATTTLFSSGGQHHFHGEQQNGPPYSRRN*R*AVT*LISWGYMQTPRAK  525
+t2  361  ...................................*.*...*.............  525
+t1  286  ...................................*.*...*.............  450
+
+For reading frame +2 of query sequence:
+
+t2  2    *TGVYDECTNVSWNRLPTRVATYHLLYVQRRGLFLVAGSIQGTDYQAAKLTRYLL*GKGL  181
+t2  401                                    ......                      418
+t1  2    *......................................................*....  181
+t1  326                                    ......                      343
+
+t2  182  NHGTDILQTRSLASFPPPPPSSSSSPPPPPSSSSSPPPPPSGP*NKELDN*QWSRGRTGS  361
+t2  305                                           ..*......*.........  361
+t1  182  ..............                                                223
+t1  230                                           ..*......*.........  286
+
+t2  362  KI*ALLWRLQHFSLVAGSITSMVSNKTAPLTRGEIEDEPLHD*YPGGTCRRRGP  523
+t2  362  ..*.......................................*...........  523
+t2  104               ......                                     121
+t1  287  ..*.......................................*...........  448
+t1  104               ......                                     121
+
+For reading frame +3 of query sequence:
+
+t2  3    ELESTMSVRTSAGTGFPPGLLLIIYCTFKGVVCFLWLVRYKVPIIRPQN*HVTFCRGRV*  182
+t2  3    .................................................*.........*  182
+t2  184                                                .R.*.L.         204
+t1  3    .................................................*.........*  182
+t1  184                                                .R.*.L.         204
+
+t2  183  TTELTSYRPAPSHRSPPPPPAAAAAPPPPPAAAAVLLLLHPAPKIKNSITNNGPEEGQVA  362
+t2  183  .......                                                       203
+t1  237                                             .................  287
+t1  183  .......                                                       203
+
+t2  363  RYEPSFGDYNTFL*WRAASLPW*ATKRPPLLAEKLKMSRYMTDILGVHADAEGQ  524
+t1  288  .............*........*...............................  449
+
+For reading frame -1 of query sequence:
+
+t2  525  LGPRRLHVPPGYQSCNGSSSISPRVRGAVLLLTMEVMLPATREKCCSRQRRAHILLPVLP  346
+t1  450  ............................................................  271
+
+t2  345  RDHC*LSSSLF*GPDGGGGGLLLLLGGGGGLLLLLGGGGGNDARERVCKMSVPWFKPFPY  166
+t2  225                                          ....................  166
+t1  270  ....*......*...                                               226
+t1  225                                          ....................  166
+
+t2  165  KR*RVNFAA**SVPCIEPATRNKPRL*TYNK**VATLVGSLFQLTFVHSS*TPVH  1
+t2  165  ..*......**...............*....**.................*....  1
+t1  165  ..*......**...............*....**.................*....  1
+
+For reading frame -2 of query sequence:
+
+t2  524  LALGVCMYPQDISHVTAHLQFLRE*GGPFCCSPWK*CCPPLEKSVVVAKGGLISCYLSFL  345
+t1  449  ........................*..........*........................  270
+
+t2  344  GTIVSYRVLYFRGRMEEEEDCCCCWGGGGGCCCCWGGGGGTMRGSGSVRCQFRGSNPSPT  165
+t2  224                                          ....................  165
+t1  269  ..............I                                               225
+t1  224                                          ....................  165
+
+t2  164  KGNVLILRPDNRYLVSNQPQETNHAFERTINDK*QPWWEACSS*RSYTHRRLQF  3
+t2  164  .................................*.........*..........  3
+t1  164  .................................*.........*..........  3
+
+For reading frame -3 of query sequence:
+
+t2  523  WPSASACTPRISVM*RLIFNFSASKGGRFVAHHGSDAARH*RKVL*SPKEGSYLATCPSS  344
+t1  448  ..............*.........................*....*..............  269
+
+t2  343  GPLLVIEFFILGAGWRRRRTAAAAGGGGGAAAAAGGGGGERCEGAGL*DVSSVVQTLPLQ  164
+t2  205                                                .*............  164
+t1  268  ...........                                                   236
+t1  205                                                .*............  164
+
+t2  163  KVTC*FCGLIIGTLYRTSHKKQTTPLNVQ*MISSNPGGKPVPADVRTLIVDSSS  2
+t2  163  ....*........................*........................  2
+t1  163  ....*........................*........................  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 38148
+
+
+  Database: in/kb12f_t.fna
+    Posted date:  Dec 5, 2026  12:01 AM
+  Number of letters in database: 975
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -39,6 +39,48 @@ use super::html_ids::{self, HtmlHeading};
 /// lines stops (`ParsedSubject::description_meets_lineless_line`).
 const MAX_DESCRIPTION_LENGTH: usize = 4096;
 
+/// A fact of a `ParsedSubject` made at its first read and kept without a lock
+/// (`ParsedSubject::heading_title_may_throw`): 0 not made yet, 1 false, 2 true. Threads that read
+/// it first each make the same value. A clone makes it again, and it takes no part in equality.
+#[derive(Default)]
+struct SubjectFact(std::sync::atomic::AtomicU8);
+
+impl SubjectFact {
+    /// The fact, made by `make` at the first read.
+    #[inline]
+    fn get_or_make(&self, make: impl FnOnce() -> bool) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        match self.0.load(Relaxed) {
+            0 => {
+                let fact = make();
+                self.0.store(1 + u8::from(fact), Relaxed);
+                fact
+            }
+            made => made == 2,
+        }
+    }
+}
+
+impl Clone for SubjectFact {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for SubjectFact {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SubjectFact {}
+
+impl std::fmt::Debug for SubjectFact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SubjectFact")
+    }
+}
+
 /// A reported database sequence with parsed Seq-ids: its definition lines, its Seq-align id
 /// and the definition line of its Bioseq.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +143,8 @@ pub struct ParsedSubject {
     reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
+    /// `heading_title_may_throw`, made at the first heading or walk of a query that asks.
+    title_may_throw: SubjectFact,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4916,6 +4960,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            title_may_throw: SubjectFact::default(),
         })
     }
 
@@ -4960,6 +5005,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            title_may_throw: SubjectFact::default(),
         })
     }
 
@@ -5070,6 +5116,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            title_may_throw: SubjectFact::default(),
         }
     }
 
@@ -5107,6 +5154,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            title_may_throw: SubjectFact::default(),
         }
     }
 
@@ -5730,6 +5778,7 @@ impl ParsedSubject {
         if self.title_from_taxonomy() || self.adjusted_title_shown(protein) {
             if let Some(taxid) = self.first_source_taxid() {
                 self.source = names(taxid);
+                self.title_may_throw = SubjectFact::default();
             }
         }
         self
@@ -6721,15 +6770,19 @@ impl ParsedSubject {
     /// without `fLeavePrefixSuffix`, which can add the source's name to a protein title) can
     /// throw: a byte past ASCII in its title or in another of its inputs
     /// (`title_fields_past_ascii`), the only inputs for which `html_decode` can return
-    /// `UnknownEncoding` (`heading_skipped_id` makes the title only then).
+    /// `UnknownEncoding` (`heading_skipped_id` makes the title only then). Made once for the
+    /// subject (`title_may_throw`), which the walk of a query's headings (`heading_is_plain`) and
+    /// the heading itself (`heading_skipped_id`) both read.
     fn heading_title_may_throw(&self) -> bool {
-        !self
-            .target()
-            .title
-            .as_deref()
-            .unwrap_or_default()
-            .is_ascii()
-            || self.title_fields_past_ascii()
+        self.title_may_throw.get_or_make(|| {
+            !self
+                .target()
+                .title
+                .as_deref()
+                .unwrap_or_default()
+                .is_ascii()
+                || self.title_fields_past_ascii()
+        })
     }
 
     /// Whether a byte past ASCII is in an input other than the title of a title that NCBI

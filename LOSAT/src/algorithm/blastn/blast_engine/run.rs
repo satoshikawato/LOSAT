@@ -7089,7 +7089,8 @@ fn search_cli(
         strategy: args.strategy.is_some(),
         // A `-subject` record read under `-parse_deflines` can be found as a query too: its finds
         // are resolved before each batch's search (`resolve_subject_finds`; line RG-XT item X7-6),
-        // and the batch keeps the letters of the queries found alone (`SubjectFindRun::in_batch`).
+        // and the batch keeps the letters of the queries found alone
+        // (`SubjectFindRun::kept_letters`).
         found_queries: database
             .as_ref()
             .is_some_and(database::BlastnDatabase::parsed_seqids),
@@ -9326,7 +9327,7 @@ fn check_batch_subject_finds(
     // `check_batch_found_queries`). Where the loop takes the batches out of a store, those of
     // the batches before are the records that it kept (`earlier`, every one of them: a run with
     // a find, `SubjectFindRun::keeps`), their lengths the store's (their letters are dropped,
-    // but those of the queries found where a report reads them, `SubjectFindRun::in_batch`).
+    // but those of the queries found where a report reads them, `SubjectFindRun::kept_letters`).
     let span = scopes.span_of(start);
     let run_searched = match queries {
         x_query_stream::Queries::Records { searched: run, .. } if span.start < start => {
@@ -9411,12 +9412,12 @@ fn check_batch_subject_finds(
 /// The `-subject` records of a run that NCBI's scope finds as a query with other contents (line
 /// RG-XT item X7-6), for `run_in_pool`: their reports' parsed records (`parsed`, made once where a
 /// read met one) and the finds of the batch being searched (`finds`; none else), with the
-/// positions in the batch of the queries found (`in_batch`).
+/// positions in the batch of the queries found whose letters it keeps (`kept_letters`).
 #[derive(Default)]
 struct SubjectFindRun {
     parsed: std::cell::OnceCell<ParsedSubjectRecords>,
     finds: crate::blastinput::query_batch::SubjectFinds,
-    in_batch: Vec<usize>,
+    kept_letters: Vec<usize>,
 }
 
 /// The records of the batches before the batch from input record `start` where the loop kept
@@ -9467,18 +9468,18 @@ impl SubjectFindRun {
             )?;
             // The found queries of the batch whose letters a report reads in a record's place
             // (SAM's `SQ`, `reads_letters(true)`), each once; none where no report reads them.
-            self.in_batch.clear();
+            self.kept_letters.clear();
             if output_formats
                 .iter()
                 .any(|format| format.reads_letters(true))
             {
-                self.in_batch.extend(
+                self.kept_letters.extend(
                     (self.finds.queries().iter())
                         .filter_map(|query| query.checked_sub(input_start))
                         .filter(|&at| at < input.len()),
                 );
-                self.in_batch.sort_unstable();
-                self.in_batch.dedup();
+                self.kept_letters.sort_unstable();
+                self.kept_letters.dedup();
             }
         }
         Ok(())
@@ -9486,8 +9487,8 @@ impl SubjectFindRun {
 
     /// The positions in the batch of the queries found, whose letters the batch keeps for the
     /// reports (`x_query_drop::BatchQueries::Held`); none in a run without a find.
-    fn in_batch(&self) -> &[usize] {
-        &self.in_batch
+    fn kept_letters(&self) -> &[usize] {
+        &self.kept_letters
     }
 
     /// Whether the loop keeps the records of every batch for a later batch's finds (`kept`): from
@@ -10244,7 +10245,7 @@ fn run_in_pool(
         let searched = if args.ungapped {
             search_query_batch::<true>(
                 &args,
-                batch_records.batch_queries(subject_finds.in_batch()),
+                batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
@@ -10266,7 +10267,7 @@ fn run_in_pool(
         } else {
             search_query_batch::<false>(
                 &args,
-                batch_records.batch_queries(subject_finds.in_batch()),
+                batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,

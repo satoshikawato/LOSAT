@@ -20,8 +20,9 @@
 //! generated id (line RG item X7-1, `x_query_drop::Rule::found_queries`), where `-subject` records
 //! read under `-parse_deflines` keep the letters of the queries found alone (line RG-XT item X7-6);
 //! a batch split into query chunks (`CHUNK_SIZE`), which cuts its chunks from the records' letters
-//! after the encoding, drops them after its chunks. The records are packed whatever the size of the file
-//! and from standard input. That those bytes equal NCBI's is the business of the fixture suites.
+//! after the encoding, drops them after its chunks. The records are packed whatever the size of
+//! the file and from standard input. That those bytes equal NCBI's is the business of the fixture
+//! suites.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

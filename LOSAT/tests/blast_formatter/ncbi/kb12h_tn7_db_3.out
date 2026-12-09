@@ -1,0 +1,168 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12g_tn7.fna
+           4 sequences; 2,610 total letters
+
+
+
+Query= no own record
+
+Length=250
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+z1 other                                                              289     5e-102
+p1 prot 300                                                           94.0    6e-29 
+
+
+
+p3  1    MKRKRXXVFFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+z1  1    .....**...................................**................  180
+z1  135          .................A................**................  290
+z1  396                                                   ......       413
+p1  1    ............................................................  60
+p1  135          SXKKMKIKPVYFTCLIPSESIDLXHSF                           161
+p1  38                                                    MKRKRXXVFFK  48
+
+p3  61   FLLFLQKCsrgkngxngkgskffsrssksxkksIXASFYIFLYEKFILssksxkksIXAS  120
+z1  181  ..............*..............*....*.................*....*..  360
+z1  291  ..H.                                                          302
+z1  60                                    .*......                     83
+p1  61   ........                                                      68
+p1  49   K.EIVK.I                                                      56
+p1  60                                    LFLL.LQK                     67
+
+p3  121  FCIFLYEKVILssksxkkmkikPVYFTCLIPSESIDLXHSFKRKCMKSSIYVLQFEKLNS  180
+z1  361  ...............*.....................*......................  540
+
+p3  181  TNNLXKKCFXSALFLHTLFLKTXSQTHIREiifyyliyihifEKSSFTIXYIHRYVERDY  240
+z1  541  ....*....*............*..........................*..........  720
+z1  654                          H.....                                671
+
+p3  241  TSFSMIQL  248
+z1  721  ........  744
+
+
+Lambda      K        H
+   0.333    0.142    0.423 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 161756
+
+
+Query= prot 300
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+z1 other                                                              336     9e-120
+p1 prot 300                                                           94.0    2e-28 
+
+
+
+p1  1    MKRKRXXVFFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+z1  1    .....**...................................**................  180
+z1  135          .................A................**................  290
+p1  1    XXXXX..XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX..XXXXXXXXXXXXXXXX  180
+p1  135          XXXXXXXXXXXXXXXXXXXXXXXXXXX                           215
+p1  38                                                    XXXXXXXXXXX  70
+
+p1  61   FLLFLQKCsrgkngxngkgskffsrssksxkksIXASFYIFLYEKFILssksxkksIXAS  120
+z1  181  ..............*..............*....*.................*....*..  360
+z1  291  ..H.                                                          302
+z1  60                                    .*......                     83
+p1  181  XXXXXXXX                                                      204
+p1  71   XXXXXXXX                                                      94
+p1  60                                    X.XXXXXX                     83
+p1  176                                                            XX  181
+
+p1  121  FCIFLYEKVILssksxkkmkikPVYFTCLIPSESIDLXHSFKRKCMKSSIYVLQFEKLNS  180
+z1  361  ...............*.....................*......................  540
+p1  182  XXXX                                                          193
+
+p1  181  TNNLXKKCFXSALFLHTLFLKTXSQTHIREiifyyliyihifEKSSFTIXYIHRYVERDY  240
+z1  541  ....*....*............*..........................*..........  720
+z1  654                          H.....                                671
+
+p1  241  TSFSMIQLXLFNFNQihlifhniixyfiisiqyqTFSILIFFLNLYCFDIFLMLEIVFYI  300
+z1  721  ........*...............*...................................  900
+
+
+Lambda      K        H
+   0.333    0.142    0.423 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 161756
+
+
+Query= prot 300 minus
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+z2 other minus                                                        629     0.0  
+p2 prot 300 minus                                                     186     3e-64
+
+
+
+p2  1    THTHTIFIHCSPRSLXLHRTMDSPISCYNRLASQIFITIADSQSANESSFLVGTHCILHS  60
+z2  1000 ...............*............................................  821
+p2  270  XXXXXXXXXXXXXXX.XXXXXXXXXXXXXXXXXXXXXXXXXXXX*XXXXXXXXXXXXXXX  91
+
+p2  61   FGPLIRGADNETADDVVDVKAFIDDPSLKPKGNNLEVAVRVYTGDDCLNYENQTEDIISS  120
+z2  820  ............................................................  641
+z2  423                                                           ...  431
+p2  90   XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX                                1
+
+p2  121  EKKKLEKAAYENKRRAATSIECD---TLNSPYPKDNILLNGKGQASTRSIVMSIAGHTTL  177
+z2  640  .......................---..................................  470
+z2  432  DFS..LF.LHLSL.VVCPA.DITIDRV.AC.F.FRS..SL.*.ELRVSH---..LVAAL.  602
+
+p2  178  NDRWSANNNFEKSDDM-------------QFYTRGEGEKRTPAIIARIDTLFRSNREKEM  224
+z2  469  ................-------------...............................  329
+z2  603  LFS*A.FS..FF....ISSVWFS*FKQSSPV...TATS.LL.                    728
+
+p2  225  CADAIRLDMESGAFYWVVMPKIPATKDELTCLAMTIDWGQFGNTFCKSGRHFMVQLPKFT  284
+z2  328  ............................................................  149
+
+p2  285  TANSYSGLENILSKLK  300
+z2  148  ................  101
+
+
+Lambda      K        H
+   0.333    0.142    0.423 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 161756
+
+
+  Database: in/kb12g_tn7.fna
+    Posted date:  Dec 5, 2026  7:35 AM
+  Number of letters in database: 2,610
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -1124,8 +1124,9 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     // One gang (`XGang`) around all of Pass 1 (line RG item X 3a, hs 16 t): its helpers serve each
     // of its passes, batch 0's (with the contexts' Karlin blocks) and every later batch's, as dev's
     // one appends pass kept its helpers through the search beside it; a thread that takes a seat
-    // inside a job of that search is held one pass at most (`XGang::serve`). It closes before the
-    // records are paid.
+    // inside a job of that search is held, once that job can go on, for the wait for one pass and
+    // that pass at most (`XGang::serve`; line RG item X 3a-nits). It closes before the records are
+    // paid.
     let closed = XBucketPasses::with_gang(parts, |passes| {
         // Batch 0 (always accepted into this block).
         let b0_pieces = if parts > 1 { x_bucket_pieces(parts) } else { 1 };
@@ -1604,8 +1605,9 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
         // a thread waiting there may take a helper's task of this build. A gang then kept the
         // helpers of its first pass until it closed, so such a thread held the search's frames (its
         // POST) across every pass of Phase 2; a one-latch pass's helpers leave once its items run
-        // out, so it is held one pass at most, as a gang's helper now is (`XGang::serve`, which
-        // Pass 1 keeps, `x_pass1_close_block`).
+        // out, so it is held one pass at most (a gang's helper now, once that job can go on, for
+        // the wait for one pass and that pass at most: `XGang::serve`, which Pass 1 keeps,
+        // `x_pass1_close_block`; line RG item X 3a-nits).
         let passes = XBucketPasses::latched(parts, None);
         let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
             res.workers,
@@ -2355,19 +2357,20 @@ pub(crate) fn x_bp_compressed_block_finish(
     };
     let (hits, pv) = if waves == 1 && res.stop.is_none() {
         let total = res.total_appends;
-        if fill.spare.is_some() && kept.hits.capacity() != 0 && kept.hits.capacity() >= total {
+        // Whether `x_room_on` keeps the taken hits, decided before it may free them (line RG item
+        // X 3a-nits): a new buffer can be mapped where they were.
+        let kept_hits = x_room_keeps(&kept.hits, total);
+        if fill.spare.is_some() && kept.hits.capacity() != 0 && kept_hits {
             X_LKPFLAT_RECYCLED_HITS.fetch_add(1, Ordering::Relaxed);
         }
-        let lent_at = kept.hits.as_ptr();
         let hits = x_room_on(kept.hits, total, fill.pooled || fill.spare.is_some());
-        if let Ok(hits) = &hits {
+        if hits.is_ok() {
             // The partition owes one returned page per hits page it must fault: those past the
-            // resident ones (all of them where `x_room_on` gave another buffer).
-            let resident = if hits.as_ptr() == lent_at {
-                resident
-            } else {
-                0
-            };
+            // resident ones, all of them where `x_room_on` gave another buffer or nothing was
+            // lent (the block search's first block). Such a build still keeps an account (line
+            // RG item X 3a-nits): it returns as many bytes of record pages as its records hold,
+            // which leaves up to about a page per record resident (`XHitsDebt`).
+            let resident = if kept_hits { resident } else { 0 };
             debt = (total - resident) * std::mem::size_of::<i32>();
         }
         let pv = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1);
@@ -2382,7 +2385,7 @@ pub(crate) fn x_bp_compressed_block_finish(
     };
     // A waved build writes its hits over several partitions, the earlier ones keeping the records
     // they read (`x_read_record_end::<_, true>`): its partitions keep no account and return every page
-    // they read, as do builds with no lend (their debt is every hits page).
+    // they read. A one-wave build keeps one whether or not hits were lent (above).
     let hits_debt = XHitsDebt::new(debt);
     let fill = XRecordFill {
         hits_debt: (waves == 1).then_some(&hits_debt),

@@ -405,7 +405,9 @@ impl FoundShown {
     /// keys find, and the id looked up) ([`SpanHolders`], made at the span's first find and read
     /// on as a later batch's caller has more of them; a searched query by its number, a skipped
     /// record by [`SKIPPED_HOLDER`] and its number), and whether weakly: `Err` where `known` does
-    /// not hold the whole span or the scope finds no single query.
+    /// not hold the whole span, the scope finds no single query, or the query it finds is a
+    /// searched one past the skipped records that the holders hold
+    /// ([`SpanHolders::found_holder`]).
     fn span_holder<'r, 'i>(
         &mut self,
         span: std::ops::Range<usize>,
@@ -433,7 +435,10 @@ impl FoundShown {
         // A query found weakly is written as one found by its own id where NCBI's exact rule of
         // the pair takes it, else LOSAT keeps its refusal (decision XT-X7-2b-2).
         match find(&holders.index) {
-            (Some(Found::Query { item, weak }), _) => Ok((holders.holder(item), weak)),
+            (Some(Found::Query { item, weak }), _) => holders
+                .found_holder(item)
+                .map(|holder| (holder, weak))
+                .ok_or(NotNoted::NoHolder),
             // Several records of the span's scope (a query file that repeats an id): NCBI's scope
             // finds the first added (decision XT-X7-2g, settled by item b5-2 of line RG-KB),
             // which `SpanHolders::first_added` gives where it is determined.
@@ -613,6 +618,18 @@ impl SpanHolders {
         self.holders[place]
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+    /// The holder at the place `place` of `index` that the span's scope surely finds there:
+    /// `None` for a searched query past the skipped records that the holders hold
+    /// (`skipped_through`; line RG-KB item b-6b-L2: outfmt 5's scope of the run holds later
+    /// batches' skipped records too, and one that holds the id may come before it). The one
+    /// filter of a single holder and of the first added of several (`first_added`; review rv_b57
+    /// LOW-1 of item b5-2).
+    fn found_holder(&self, place: usize) -> Option<usize> {
+        let holder = self.holder(place);
+        (holder >= SKIPPED_HOLDER || holder < self.skipped_through).then_some(holder)
+    }
+
     /// The holder that NCBI's scope finds for `id` where the keys of the span's records find
     /// several (a query file that repeats an id, read with `-parse_deflines`): its reader adds
     /// the records to the scope one by one, in the input's order, the skipped ones too, and the
@@ -621,8 +638,7 @@ impl SpanHolders {
     /// follow; probe `m53/b5` of line RG-KB item b-5: the first record's title and letters, rc
     /// 0). `None` where two handles are alike (NCBI's choice follows the addresses of their
     /// records), and where it would be a searched query past the skipped records that the
-    /// holders hold (`skipped_through`; line RG-KB item b-6b-L2: outfmt 5's scope of the run holds
-    /// later batches' skipped records too, which may come before it).
+    /// holders hold (`found_holder`).
     fn first_added<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
@@ -663,8 +679,7 @@ impl SpanHolders {
                 || (0..places).flat_map(move |place| ids_of(place).map(move |id| (place, id))),
                 ids_of,
             )
-            .map(|place| self.holder(place))
-            .filter(|&holder| holder >= SKIPPED_HOLDER || holder < self.skipped_through);
+            .and_then(|place| self.found_holder(place));
         self.handles = handles.into_inner();
         found
     }

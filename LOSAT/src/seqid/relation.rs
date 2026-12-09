@@ -468,8 +468,22 @@ pub(crate) fn weak_match_holds_with(
     query: &ParsedSeqId,
     blockers: NameBlockers<'_>,
 ) -> bool {
+    weak_match_with(reported, query, blockers) == Some(true)
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1507
+/// NCBI's weak match of the pair of [`weak_match_holds_with`]: `Some(true)` where it surely takes
+/// `query`'s id, `Some(false)` where it surely does not, and `None` where only the name lookup of
+/// a `pir` or `prf` accession alone that packs would take it and `blockers` do not tell whether
+/// the name's tree blocks that lookup (`NameBlockers::Unknown`). [`AddedHandles::finds`] keeps
+/// such a handle as one that may be in NCBI's set of matching handles.
+fn weak_match_with(
+    reported: &ParsedSeqId,
+    query: &ParsedSeqId,
+    blockers: NameBlockers<'_>,
+) -> Option<bool> {
     let (Some(text), Some(held)) = (reported.textseq(), query.textseq()) else {
-        return false;
+        return Some(false);
     };
     let same = |a: &Option<Vec<u8>>, b: &Option<Vec<u8>>| matches!((a, b), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b));
     if same(&text.accession, &held.accession)
@@ -477,7 +491,7 @@ pub(crate) fn weak_match_holds_with(
             .version
             .is_none_or(|version| held.version == Some(version))
     {
-        return true;
+        return Some(true);
     }
     if same(&text.name, &held.name) && (text.accession.is_none() || held.accession.is_none()) {
         let release_holds = match (&text.release, &held.release) {
@@ -489,19 +503,25 @@ pub(crate) fn weak_match_holds_with(
             }
         };
         if release_holds {
-            return true;
+            return Some(true);
         }
     }
-    only_name_lookup(reported).is_some_and(|(accession, prefix)| {
-        held.accession.is_none()
-            && held.version.is_none()
-            && held.release.is_none()
-            && held
-                .name
-                .as_deref()
-                .is_some_and(|name| name.eq_ignore_ascii_case(accession))
-            && blockers.blocks_packed(handle_tree(query), prefix) == Some(false)
-    })
+    match only_name_lookup(reported) {
+        Some((accession, prefix))
+            if held.accession.is_none()
+                && held.version.is_none()
+                && held.release.is_none()
+                && held
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(accession)) =>
+        {
+            blockers
+                .blocks_packed(handle_tree(query), prefix)
+                .map(|blocks| !blocks)
+        }
+        _ => Some(false),
+    }
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
@@ -1142,6 +1162,9 @@ struct WeakHandle<'i> {
     version: Option<i32>,
     /// Its first Bioseq.
     item: usize,
+    /// Whether the weak match surely takes it (`weak_match_with`): `false` where NCBI's set of
+    /// matching handles may or may not hold it (a `pir` or `prf` name, `NameBlockers::Unknown`).
+    sure: bool,
 }
 
 impl AddedHandles {
@@ -1212,9 +1235,11 @@ impl AddedHandles {
             })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
     /// The Bioseq that NCBI's scope finds for the id `id`, where the keys find several (`None`
     /// where it finds none) of a lookup whose handles' unpacked accessions are `blockers`
-    /// (`weak_match_holds_with`); `ids_of` gives the ids of a Bioseq.
+    /// (`weak_match_with`; `Several` also where a handle that may match, a `pir` or `prf` name
+    /// under `NameBlockers::Unknown`, decides the choice); `ids_of` gives the ids of a Bioseq.
     fn finds<'i, I>(
         &self,
         id: &ParsedSeqId,
@@ -1238,11 +1263,13 @@ impl AddedHandles {
             .collect();
         items.sort_unstable();
         items.dedup();
-        // Each handle that `id` matches weakly, once (a key confirmed by the handle's bytes).
+        // Each handle that `id` matches weakly, surely or maybe, once (a key confirmed by the
+        // handle's bytes).
         let mut handles: Vec<WeakHandle<'i>> = Vec::new();
         for item in items {
             for held in ids_of(item) {
-                if !weak_match_holds_with(id, held, blockers) {
+                let matched = weak_match_with(id, held, blockers);
+                if matched == Some(false) {
                     continue;
                 }
                 let Some((key, seen)) = with_handle_key(held, |handle| {
@@ -1261,6 +1288,7 @@ impl AddedHandles {
                         tree: handle_tree(held),
                         version: held.textseq().and_then(|text| text.version),
                         item,
+                        sure: matched.is_some(),
                     });
                 }
             }
@@ -1270,15 +1298,19 @@ impl AddedHandles {
                 && a.version
                     .is_some_and(|version| b.version.is_none_or(|other| version > other))
         };
+        // The best is a handle that surely matches and is better than every other, one that may
+        // match too: NCBI's set holds that one or not, and the best stays the best either way. Else
+        // the choice depends on what NCBI's set holds (review rv_b57 LOW-2 of line RG-KB item b5-2).
         Some(
             handles
                 .iter()
                 .enumerate()
                 .find(|&(at, a)| {
-                    handles
-                        .iter()
-                        .enumerate()
-                        .all(|(other, b)| other == at || better(a, b))
+                    a.sure
+                        && handles
+                            .iter()
+                            .enumerate()
+                            .all(|(other, b)| other == at || better(a, b))
                 })
                 .map_or(Finds::Several, |(_, best)| Finds::One(best.item)),
         )

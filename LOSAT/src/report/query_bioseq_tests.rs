@@ -338,6 +338,65 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
     assert_eq!(described(1, 0), Err(NotNoted::NoHolder));
 }
 
+/// Review rv_b57 LOW-1 of line RG-KB item b5-2: a display id that one searched query of the span
+/// holds names it only where it comes before the end of the batch whose skipped records the span's
+/// holders hold (`SpanSkipped::covers`), as for the first added of several
+/// (`SpanHolders::found_holder`): past it, a skipped record of a later batch that the holders do
+/// not hold may hold the id and come first in NCBI's scope, and the refusal stays.
+#[test]
+fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder() {
+    let queries = [(believed("lcl|kcd8"), &b"q disp searched"[..], 160)];
+    let skipped_believed = believed("lcl|kcd7");
+    let skipped_believed = &skipped_believed;
+    let skipped = |covers: usize| {
+        move |first: usize| {
+            if first != 0 {
+                return SpanSkipped::default();
+            }
+            let records = vec![SkippedRecord {
+                number: 0,
+                after: 0,
+                record: QueryRecordRef {
+                    believed: Some(skipped_believed),
+                    local_id: "",
+                    title: b"SKIPPED other id",
+                    length: 5,
+                    letters: &[],
+                },
+            }];
+            SpanSkipped { records, covers }
+        }
+    };
+    let disp = subject("gi|91008|lcl|kcd8");
+    let described = |covers: usize| {
+        let mut seen = FoundShown::default();
+        seen.note_described(
+            (0, 4),
+            (&disp, disp.reported_keys()),
+            (0..usize::MAX, 0..usize::MAX),
+            (records(&queries), &skipped(covers)),
+            false,
+        )
+        .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
+    };
+    assert_eq!(described(1), Ok(Some(160)));
+    assert_eq!(described(0), Err(NotNoted::NoHolder));
+    // A run that skips no record (`no_skipped`): no bound.
+    let mut seen = FoundShown::default();
+    seen.note_described(
+        (0, 4),
+        (&disp, disp.reported_keys()),
+        (0..usize::MAX, 0..usize::MAX),
+        (records(&queries), &no_skipped),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        seen.described_query(0, 4).map(FoundBioseq::length),
+        Some(160)
+    );
+}
+
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
 /// whose record is the query record as NCBI's scope holds it (its ids and title, no Blast-def-line) and
 /// whose tabular view is that record's; per pair of a searched query and an ordinal, so the same

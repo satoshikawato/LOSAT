@@ -272,6 +272,45 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
     assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
 }
 
+// Review rv_b57 LOW-2 of line RG-KB item b5-2 (2026-12-09): a `pir` or `prf` accession alone that
+// packs finds an id of that name alone only where the name's tree holds no unpacked accession of
+// its prefix, which the search programs' lookups do not know (`NameBlockers::Unknown`). Such a
+// handle may be in NCBI's set of matching handles: the choice is left open (`Several`, refused)
+// unless a handle that surely matches is better than it, and every other.
+#[test]
+fn finds_added_leaves_the_choice_open_where_a_name_may_match() {
+    let unknown = NameBlockers::Unknown;
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("pir||AB12"), unknown),
+        None
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|ABXY|"), &id("pir||ABXY"), unknown),
+        Some(true)
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("gb|AB12.1|"), unknown),
+        Some(true)
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("pir||AB13"), unknown),
+        Some(false)
+    );
+    // `pir||AB12` may match `pir|AB12|`, and `gb|AB12.1|` does, in another tree: if NCBI's set
+    // holds both, neither is better, and its order follows the records' addresses.
+    let other_tree = ["pir||AB12", "gb|AB12.1|"].map(id);
+    assert_eq!(first_added(&other_tree, "pir|AB12|"), Some(Finds::Several));
+    let other_tree = ["gb|AB12.1|", "pir||AB12"].map(id);
+    assert_eq!(first_added(&other_tree, "pir|AB12|"), Some(Finds::Several));
+    // A version in the name's tree is better than it: that one, whether NCBI's set holds the name
+    // or not.
+    let same_tree = ["pir||AB12", "pir|AB12.2|"].map(id);
+    assert_eq!(first_added(&same_tree, "pir|AB12|"), Some(Finds::One(1)));
+    // A name that does not pack matches surely: two trees, neither better.
+    let not_packed = ["pir||ABXY", "gb|ABXY.1|"].map(id);
+    assert_eq!(first_added(&not_packed, "pir|ABXY|"), Some(Finds::Several));
+}
+
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
 // `lc4`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 5 and 6, two runs equal): the own key of a local or
 // general tag of a number holds both its forms (`id 123`, `str "123"`), and a patent's its `number`

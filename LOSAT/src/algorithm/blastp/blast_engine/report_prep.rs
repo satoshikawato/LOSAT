@@ -405,8 +405,9 @@ impl<'a> MakingScope<'a> {
     /// Seq-align id of a `Hit`'s subject `subject` (a `Hit` that the calls before handed on, or
     /// one of the call's own reports), and asks for the `Hit`'s Bioseq: the scope's one lookup
     /// (`lookup`), the query that the batch's numbered scope finds (`BatchScopes::found_record`).
-    /// `None`: no query is found; `Some(None)`: several queries of the batch, or none that the
-    /// numbered scope names.
+    /// `None`: no query is found; `Some(None)`: several queries of the batch where the rule of the
+    /// first added does not determine one (`narrow_to_first_added`, `AddedHandles::finds`), or none
+    /// that the numbered scope names.
     pub(super) fn arrival_found(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,

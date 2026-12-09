@@ -477,6 +477,7 @@ export LOSAT_X_MBHITPF=1
 export LOSAT_X_MBLUTKEEP=1
 export LOSAT_X_MBLUTONCE=1
 export LOSAT_X_MBLUTPREFAULT=1
+export LOSAT_X_MBONCEBAR=1
 export LOSAT_X_NEWTONBATCH=1
 export LOSAT_X_NEWTONDROP=1
 export LOSAT_X_PAIRPARDISC=1
@@ -4016,6 +4017,25 @@ Scheduling (each value computed by one thread with the original function; order 
   1-16 threads), because of the slots, not of the round. On this WSL machine (THP `always`) megablast of 5 kb to 4.6
   Mb of MG1655 against LC738868 at 8 threads kept its max RSS within 0.4 MiB of the fill without the round, at 0.57-0.86
   of the time from 150 kb on.
+- `LOSAT_X_MBONCEBAR=1` (BLASTN wherever the read-once fill of `LOSAT_X_MBLUTONCE` builds the contiguous megablast
+  lookup table on a pool; in the strict set since its PR (perf/paud-d1b-mboncebar): on unless it is `0`) the fill's
+  phases as one `rayon::broadcast` (`blastn/x_mb_lookup_once.rs`, module documentation "One broadcast"): on a pool of
+  exactly as many threads as the fill's parts (2 to 255) thread `i` runs job `i` of every phase (per chunk the links of
+  the chunk before and the reading, the prefault round where it runs, the owners' updates; then the last links and
+  the flush) and passes a spin barrier of the pool's threads where the scopes joined (`x_dc_csr::barrier_broadcast`,
+  the form of the CSR builds of `LOSAT_X_DCCSR` / `LOSAT_X_BNCSR`). With `=0` each phase of each chunk is one
+  `rayon::scope`, whose last job starts about 0.19 ms late (the pool's sleeping workers wake; 950 scopes in 26 builds
+  of megablast of SISTR's alleles at 16 threads, 0.157 s of their 0.40 s pool fill, perf audit 2026-12-09 D1b). The
+  OR of the readers' prefault marks, which the calling thread makes between two scopes, is made by the broadcast's
+  threads in shares between two barriers. The jobs, their order and what each touches are the same in both forms, so
+  every array and every report is the same; the barrier orders each phase's writes before the next phase as the join
+  did. The barrier needs every pool thread: the fill runs on the search thread before its batch is scanned, with
+  nothing else queued on the pool, a thread waiting in a join takes its broadcast job before it steals (rayon), and no
+  job waits for anything but the barrier; a job that panics poisons it (unwinding builds). Reach: the broadcast's side
+  where the fill runs on a pool of its parts; the reference side at one thread or with no pool (the loop), and with
+  `=0`. Memory: none (the same arena); with the prefault round the OR row is allocated before the broadcast instead of
+  between two scopes. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` counts each phase from the end of the one
+  before it (the barrier opens at its last arrival); the round's times include the OR of the marks.
 - `LOSAT_X_MB24=1` (BLASTN megablast, the contiguous megablast table of `build_mb_lookup` with 4^12 cells; memory; in the
   strict set from the pull request that added it, 2026-10-26 (perf/mb-narrow); `=0` builds the 4-byte table) keeps the
   table's head table (`hashtable`) and chains (`next_pos`) with elements of 3 bytes instead of 4 (`blastn/x_mb_narrow.rs`,

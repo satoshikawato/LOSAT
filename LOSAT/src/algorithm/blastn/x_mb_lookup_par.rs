@@ -248,6 +248,9 @@ pub(super) fn parts(eligible: bool) -> Option<usize> {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
         if once {
             crate::utils::xreach::x_reach!("LOSAT_X_MBLUTONCE", false);
+            if super::x_mb_lookup_once::bar_on() {
+                crate::utils::xreach::x_reach!("LOSAT_X_MBONCEBAR", false);
+            }
         }
         return None;
     }
@@ -255,6 +258,11 @@ pub(super) fn parts(eligible: bool) -> Option<usize> {
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", parts.is_some());
     if once {
         crate::utils::xreach::x_reach!("LOSAT_X_MBLUTONCE", parts.is_some());
+        // LOSAT_X_MBONCEBAR acts in the read-once fill on a pool only (where
+        // `x_mb_lookup_once::fill_chunked` marks its decision); without one the loop runs.
+        if parts.is_none() && super::x_mb_lookup_once::bar_on() {
+            crate::utils::xreach::x_reach!("LOSAT_X_MBONCEBAR", false);
+        }
     }
     parts
 }

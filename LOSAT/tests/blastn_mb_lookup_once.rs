@@ -21,10 +21,18 @@
 //! way. With `LOSAT_X_MB24` (the strict set, since 2026-10-26) the table's cells have 3 bytes: 12,289
 //! pages (12,290 where it starts inside a page), at least 98,304 positions; `LOSAT_X_MB24=0` gives
 //! the 4-byte table.
+//!
+//! The fill as one broadcast (`LOSAT_X_MBONCEBAR`, in the strict set: on unless it is `0`) runs the
+//! read-once fill's phases as one `rayon::broadcast` whose threads pass a barrier between phases,
+//! instead of one `rayon::scope` per phase and chunk: the same jobs in the same order. The report
+//! is the same with it, with `=0` and at 1, 2 and 4 threads, megablast and blastn (chunks in
+//! reverse); `LOSAT_X_REACH` shows the broadcast ran at 2 and 4 threads by default and that the
+//! reference side (the loop) ran at one thread.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod reach_support;
 mod temp_support;
 use temp_support::{worker_log_if_unset, TempFile};
 
@@ -33,6 +41,7 @@ const OFF: (&str, &str) = ("LOSAT_X_MBLUTONCE", "0");
 const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
 const PREFAULT_OFF: (&str, &str) = ("LOSAT_X_MBLUTPREFAULT", "0");
 const MB24_OFF: (&str, &str) = ("LOSAT_X_MB24", "0");
+const BAR_OFF: (&str, &str) = ("LOSAT_X_MBONCEBAR", "0");
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -189,4 +198,38 @@ fn megablast_prefaults_the_table_where_the_first_chunk_is_dense() {
     let (report, stderr, _log) = blastn(task, query, query, 2, &[TIMING]);
     assert!(report == reference, "the report differs at 2 threads");
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), 0, "{stderr}");
+}
+
+/// LOSAT_X_MBONCEBAR for one search: the report of `=0` at 4 threads, the same by default and with
+/// `=0` at 1, 2 and 4 threads; the broadcast's side reached by default at 2 and 4 threads, only the
+/// reference side at one thread; the switch writes nothing on standard error.
+fn check_broadcast(task: &str, query: &str, subject: &str) {
+    let (reference, stderr, _log) = blastn(task, query, subject, 4, &[BAR_OFF]);
+    assert!(!reference.is_empty(), "{task}: no hits");
+    assert_eq!(stderr, "", "{task}");
+    for threads in [1u32, 2, 4] {
+        let (report, stderr, _log) = blastn(task, query, subject, threads, &[BAR_OFF]);
+        assert!(report == reference, "{task} =0 threads {threads}: the report differs");
+        assert_eq!(stderr, "", "{task} =0 threads {threads}");
+        let reach = reach_support::Reach::new("mboncebar");
+        let (report, stderr, _log) = blastn(task, query, subject, threads, &[reach.var()]);
+        assert!(report == reference, "{task} threads {threads}: the report differs");
+        assert_eq!(stderr, "", "{task} threads {threads}: the switch writes nothing");
+        let (new, old) = reach.sides("LOSAT_X_MBONCEBAR");
+        if threads == 1 {
+            assert!(!new && old, "{task}: one thread runs the loop ({new}, {old})");
+        } else {
+            assert!(new, "{task} threads {threads}: the broadcast did not run");
+        }
+    }
+}
+
+#[test]
+fn megablast_gives_the_same_report_with_the_fill_as_one_broadcast() {
+    check_broadcast("megablast", "LC738868.fasta", "LC738868.fasta");
+}
+
+#[test]
+fn blastn_gives_the_same_report_with_the_fill_as_one_broadcast() {
+    check_broadcast("blastn", "LC738868.fasta", "LC738869.fasta");
 }

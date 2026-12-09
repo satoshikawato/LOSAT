@@ -148,12 +148,13 @@ impl Case {
         helper0: &[u32],
         pv0: &[PvArrayType],
     ) -> (Built, OnceStats) {
-        let (b, stats) = self.once_mode(shape, parts, in_pool, chunk, helper0, pv0, true);
+        let (b, stats) = self.once_mode(shape, parts, in_pool, chunk, helper0, pv0, true, true);
         check_prefault(&b.hashtable, &stats, self.first_chunk(chunk), true);
         (b, stats)
     }
 
-    /// `once` with LOSAT_X_MBLUTPREFAULT given (`prefault`), unchecked.
+    /// `once` with LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`) given,
+    /// unchecked.
     #[allow(clippy::too_many_arguments)]
     fn once_mode(
         &self,
@@ -164,6 +165,7 @@ impl Case {
         helper0: &[u32],
         pv0: &[PvArrayType],
         prefault: bool,
+        bar: bool,
     ) -> (Built, OnceStats) {
         let (cells, bts) = shape;
         let refs = self.refs();
@@ -189,13 +191,15 @@ impl Case {
             false,
             chunk,
             prefault,
+            bar,
         );
         (b, stats)
     }
 
     /// LOSAT_X_MB24: the read-once fill from zero start values into 3-byte elements of `cells`
-    /// cells (newest first), with LOSAT_X_MBLUTPREFAULT given (`prefault`) and checked on the
-    /// words of the heads (`check_prefault`); the tables widened, and the pages touched.
+    /// cells (newest first), with LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`)
+    /// given and the round checked on the words of the heads (`check_prefault`); the tables
+    /// widened, and the pages touched.
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -208,6 +212,7 @@ impl Case {
         in_pool: bool,
         chunk: usize,
         prefault: bool,
+        bar: bool,
     ) -> (Built, OnceStats, usize) {
         use super::super::x_mb_narrow::{widen, words_for};
         assert!(!self.ascending);
@@ -237,6 +242,7 @@ impl Case {
             false,
             chunk,
             prefault,
+            bar,
         );
         let pages = check_prefault(&hashtable, &stats, self.first_chunk(chunk), prefault);
         b.hashtable = widen(&hashtable, cells);
@@ -505,6 +511,7 @@ fn once_fill_on_pools_builds_the_loops_tables() {
                 let (b, stats) = pool.install(|| c.once0(&reference, bts, threads, true, chunk));
                 let what = format!("case {i} pool {threads} chunk {chunk}");
                 assert_built(&reference, chain, &b, &what);
+                assert!(stats.broadcast, "{what}: LOSAT_X_MBONCEBAR on a pool of the parts");
                 assert_eq!(stats.subranges, stats.subranges_in_order, "{what}");
                 if i >= 6 && threads >= 3 {
                     assert!(stats.owners_with_values >= 2, "{what}: {stats:?}");
@@ -539,13 +546,10 @@ fn once_fill_with_many_parts_builds_the_loops_tables() {
             assert_built(&reference, chain, &b, &format!("lut {lut} parts {parts}"));
         }
         for chunk in [999usize, CHUNK_POSITIONS] {
-            let (b, _) = pool.install(|| c.once0(&reference, bts, 255, true, chunk));
-            assert_built(
-                &reference,
-                chain,
-                &b,
-                &format!("lut {lut} pool 64 parts 255 chunk {chunk}"),
-            );
+            let (b, stats) = pool.install(|| c.once0(&reference, bts, 255, true, chunk));
+            let what = format!("lut {lut} pool 64 parts 255 chunk {chunk}");
+            assert_built(&reference, chain, &b, &what);
+            assert!(!stats.broadcast, "{what}: the scopes on a pool of other size");
         }
     }
 }
@@ -688,6 +692,7 @@ fn prefault_touches_the_first_chunks_pages_and_changes_no_table() {
                             &zeros.0,
                             &zeros.1,
                             prefault,
+                            true,
                         )
                     });
                     assert_built(&reference, chain, &b, &format!("{what} {prefault}"));
@@ -723,7 +728,7 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
         let (reference, bts, chain) = c.reference(1_000_000);
         for parts in 1..=8usize {
             for chunk in [7usize, 1000, CHUNK_POSITIONS] {
-                let (b, stats, _) = c.once_h24(&reference, bts, parts, false, chunk, true);
+                let (b, stats, _) = c.once_h24(&reference, bts, parts, false, chunk, true, true);
                 let what = format!("case {case} parts {parts} chunk {chunk}");
                 assert_built(&reference, chain, &b, &what);
                 assert_eq!(stats.subranges, stats.subranges_in_order, "{what}");
@@ -753,7 +758,7 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
                 for prefault in [true, false] {
                     let what = format!("case {i} pool {threads} chunk {chunk} {prefault}");
                     let (b, stats, pages) = pool
-                        .install(|| c.once_h24(&reference, bts, threads, true, chunk, prefault));
+                        .install(|| c.once_h24(&reference, bts, threads, true, chunk, prefault, true));
                     assert_built(&reference, chain, &b, &what);
                     if prefault {
                         most = most.max(pages);
@@ -824,6 +829,7 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
                         true,
                         false,
                         chunk,
+                        true,
                         true,
                     )
                 });
@@ -1037,4 +1043,215 @@ fn csr_on_a_pool_is_the_serial_build() {
     let mut helper = vec![0u32; (1 << 22) >> 11];
     let (_, on_pool) = csr(4, &words, 1 << 22, &mut pv, bts, &mut helper, Vec::new());
     assert!(!on_pool, "off a pool");
+}
+
+// LOSAT_X_MBONCEBAR: on pools of 2, 3, 4 and 16 threads the fill as one broadcast and as the
+// scopes (`=0`) both give the loop's tables word for word (`reference`): random cases in both
+// orders (`ascending_cells`), long repeats (many words per cell), all-N queries (chunks whose spans
+// hold no word) and no position at all; chunks of 1 position (small cases, small pools), 7 (words
+// across chunk ends), 1000 and the default (one chunk); with and without the prefault round
+// (`check_prefault`: the broadcast's round touches the first chunk's pages too). The broadcast ran
+// exactly where the switch is on and the fill has a position.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn broadcast_and_scopes_build_the_loops_tables() {
+    let mut rng = Lcg(0x0BCA_57BA);
+    let mut cases = Vec::new();
+    for case in 0..8 {
+        cases.push(Case::random(&mut rng, case % 2 == 1));
+    }
+    cases.push(Case::one(vec![14u8; 500], 12, 8, false));
+    cases.push(Case::one(Vec::new(), 12, 8, true));
+    for (lut, asc) in [(11usize, false), (12, true)] {
+        cases.push(Case::one(repeat_case(&mut rng, 20_000), lut + 5, lut, asc));
+    }
+    let pools: Vec<_> = [2usize, 3, 4, 16]
+        .into_iter()
+        .map(|threads| {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            (threads, pool)
+        })
+        .collect();
+    let (mut multi_chunk, mut rounds) = (0usize, 0usize);
+    for (i, c) in cases.iter().enumerate() {
+        let (reference, bts, chain) = c.reference(1_000_000);
+        let positions = c.positions();
+        let shape = (reference.hashtable.len(), bts);
+        let zeros = (
+            vec![0u32; reference.helper_array.len()],
+            vec![0 as PvArrayType; reference.pv_array.len()],
+        );
+        for (threads, pool) in &pools {
+            for chunk in [1usize, 7, 1000, CHUNK_POSITIONS] {
+                if chunk == 1 && (positions > 3000 || *threads > 4) {
+                    continue;
+                }
+                for prefault in [true, false] {
+                    for bar in [true, false] {
+                        let what =
+                            format!("case {i} pool {threads} chunk {chunk} {prefault} bar {bar}");
+                        let (b, stats) = pool.install(|| {
+                            c.once_mode(
+                                shape, *threads, true, chunk, &zeros.0, &zeros.1, prefault, bar,
+                            )
+                        });
+                        assert_built(&reference, chain, &b, &what);
+                        assert_eq!(stats.broadcast, bar && positions > 0, "{what}");
+                        assert_eq!(stats.chunks, positions.div_ceil(chunk), "{what}");
+                        assert_eq!(stats.subranges, stats.subranges_in_order, "{what}");
+                        check_prefault(&b.hashtable, &stats, c.first_chunk(chunk), prefault);
+                        multi_chunk += usize::from(bar && stats.chunks >= 2);
+                        rounds += usize::from(bar && stats.prefault_rounds > 0);
+                    }
+                }
+            }
+        }
+    }
+    assert!(multi_chunk > 100, "{multi_chunk}");
+    assert!(rounds > 0, "no broadcast ran the prefault round");
+}
+
+// LOSAT_X_MBONCEBAR with LOSAT_X_MB24 (3-byte cells, whose prefault round writes whole words that
+// may hold another owner's cell: the barrier after the round orders it before phase B): on pools
+// of 2, 5 and 16 threads the broadcast and the scopes give the loop's tables, with and without the
+// round (`once_h24` checks it).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn broadcast_fill_of_3_byte_cells_builds_the_loops_tables() {
+    let mut rng = Lcg(0x0BCA_5724);
+    let random = |rng: &mut Lcg, len: usize| (0..len).map(|_| rng.below(4) as u8).collect();
+    let cases = [
+        Case::one(random(&mut rng, 150_000), 16, 12, false),
+        Case::one(repeat_case(&mut rng, 40_000), 15, 11, false),
+    ];
+    let mut rounds = 0usize;
+    for (i, c) in cases.iter().enumerate() {
+        let (reference, bts, chain) = c.reference(1_000_000);
+        for threads in [2usize, 5, 16] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            for chunk in [4_096usize, 70_000, CHUNK_POSITIONS] {
+                for prefault in [true, false] {
+                    for bar in [true, false] {
+                        let what =
+                            format!("case {i} pool {threads} chunk {chunk} {prefault} bar {bar}");
+                        let (b, stats, _) = pool.install(|| {
+                            c.once_h24(&reference, bts, threads, true, chunk, prefault, bar)
+                        });
+                        assert_built(&reference, chain, &b, &what);
+                        assert_eq!(stats.broadcast, bar, "{what}");
+                        rounds += usize::from(bar && stats.prefault_rounds > 0);
+                    }
+                }
+            }
+        }
+    }
+    assert!(rounds > 0, "no broadcast ran the prefault round");
+}
+
+// A job queued on the pool before the broadcast fill (a search queues none there) ends, and the
+// fill still gives the loop's tables: a pool thread takes its broadcast job once the job it runs
+// has ended, or while it waits in a join.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_job_queued_on_the_pool_lets_the_broadcast_fill_end() {
+    use std::sync::atomic::AtomicBool;
+    let mut rng = Lcg(0x0BCA_0B0B);
+    let c = Case::one(repeat_case(&mut rng, 20_000), 16, 11, false);
+    let (reference, bts, chain) = c.reference(1_000_000);
+    let zeros = (
+        vec![0u32; reference.helper_array.len()],
+        vec![0 as PvArrayType; reference.pv_array.len()],
+    );
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    for chunk in [1000usize, CHUNK_POSITIONS] {
+        let done = AtomicBool::new(false);
+        let (b, stats) = pool.install(|| {
+            rayon::scope(|s| {
+                s.spawn(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    done.store(true, Ordering::SeqCst);
+                });
+                let shape = (reference.hashtable.len(), bts);
+                c.once_mode(shape, 4, true, chunk, &zeros.0, &zeros.1, true, true)
+            })
+        });
+        assert!(done.load(Ordering::SeqCst), "chunk {chunk}");
+        assert!(stats.broadcast, "chunk {chunk}");
+        assert_built(&reference, chain, &b, &format!("queued job, chunk {chunk}"));
+    }
+}
+
+// `barrier_broadcast`: runs only on a worker of a pool of exactly `parts` threads (`on_pool_of`);
+// without a panic every job passes every barrier; a job that panics before the first barrier,
+// between two or after the last makes the call panic on the caller, and no job waits for ever
+// (the barrier is poisoned); the pool stays usable after it.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads"),
+    panic = "unwind"
+))]
+#[test]
+fn a_panic_in_a_broadcast_job_surfaces_and_parks_no_job() {
+    use super::super::x_dc_csr::{barrier_broadcast, on_pool_of};
+    use std::sync::atomic::AtomicUsize;
+    const ROUNDS: usize = 5;
+    assert!(!on_pool_of(4), "off a pool");
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        assert!(on_pool_of(4));
+        assert!(!on_pool_of(3) && !on_pool_of(5) && !on_pool_of(1));
+    });
+    let all_pass = |pool: &rayon::ThreadPool| {
+        let passed = AtomicUsize::new(0);
+        pool.install(|| {
+            barrier_broadcast(4, |_, bar| {
+                for _ in 0..ROUNDS {
+                    bar.wait();
+                    passed.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+        });
+        assert_eq!(passed.load(Ordering::Relaxed), 4 * ROUNDS);
+    };
+    all_pass(&pool);
+    for at in 0..=ROUNDS {
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pool.install(|| {
+                barrier_broadcast(4, |i, bar| {
+                    for round in 0..ROUNDS {
+                        if i == 1 && round == at {
+                            panic!("job 1 before barrier {at}");
+                        }
+                        bar.wait();
+                    }
+                    if i == 1 && at == ROUNDS {
+                        panic!("job 1 after the last barrier");
+                    }
+                })
+            })
+        }));
+        assert!(got.is_err(), "panic at {at}");
+        all_pass(&pool);
+    }
 }

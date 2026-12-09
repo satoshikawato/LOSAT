@@ -1259,7 +1259,7 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
 /// length, identities and letters, as the command line's (rows `db.x76.blastp.own_lcl.p2.f*`,
 /// `db.x76.blastp.weak_unver.p2.f6`, `db.x76.blastn.own_lcl.p2.f*`, `db.x76.tblastx.own_lcl.p2.f*`),
 /// and so do those of a database sequence found as a query (rows `db.x72.bp.own_lcl.*`,
-/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`).
+/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; BLASTX's and TBLASTN's id and length).
 #[test]
 fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
     let fixture = |name: &str| {
@@ -1333,6 +1333,82 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
                 .unwrap_or_else(|error| panic!("{context}: {error}"))
         };
         check_found_records(&context, collect, |outfmt| case.cli(outfmt));
+    }
+    // Fix round F3 (review RR-c3b, N7): BLASTX's and TBLASTN's records of a database sequence
+    // found as a query hold the found query's `saccver` and `slen`, as their tables (whose letter
+    // columns NCBI refuses for such a sequence) print them; the reviewer's cells, one per case.
+    const IDS: &str = "6 qseqid sseqid saccver slen evalue bitscore";
+    for (program, query, db, found) in [
+        (
+            Program::Blastx,
+            "db_search/x76/qpn_own_lcl_1.fna",
+            "db_search/kb12c/kcp",
+            ("kco1", 480),
+        ),
+        (
+            Program::Blastx,
+            "db_search/x76/qpn_weak_pir_2.fna",
+            "db_search/kb12c/kcp",
+            ("KCPIR7", 960),
+        ),
+        (
+            Program::Blastx,
+            "db_search/x76/qpn_weak_unver_2.fna",
+            "db_search/kb12c/kcp",
+            ("KCW91004.1", 960),
+        ),
+        (
+            Program::Tblastn,
+            "db_search/x76/qnp_own_ref_1.faa",
+            "db_search/kb12c/kcn",
+            ("NM_912002.1", 121),
+        ),
+        (
+            Program::Tblastn,
+            "db_search/x76/qnp_weak_pir_2.faa",
+            "db_search/kb12c/kcn",
+            ("KCPIR7", 320),
+        ),
+    ] {
+        let case = DatabaseCase {
+            program,
+            query,
+            db,
+            options,
+        };
+        let context = format!("{program} {query} -db {db}");
+        let (_, records, search) = case.read();
+        let db = engine_tests(case.db);
+        let query_name = engine_tests(case.query);
+        let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
+        let outcome = run_collect(&search, inputs, &[IDS])
+            .unwrap_or_else(|error| panic!("{context}: {error}"));
+        let report = &outcome.reports[0];
+        assert!(
+            report.bytes == case.cli(IDS),
+            "{context}\n--- api\n{}",
+            String::from_utf8_lossy(&report.bytes)
+        );
+        assert!(!outcome.hsps.is_empty(), "{context}");
+        for hsp in &outcome.hsps {
+            let span = report.spans[hsp.index]
+                .clone()
+                .unwrap_or_else(|| panic!("{context}: HSP {} has no row", hsp.index));
+            let row = std::str::from_utf8(&report.bytes[span]).unwrap().trim_end();
+            let fields: Vec<&str> = row.split('\t').collect();
+            assert_eq!(
+                (hsp.subject_id.as_bytes(), hsp.subject_length as i64),
+                (fields[2].as_bytes(), fields[3].parse::<i64>().unwrap()),
+                "{context}: the subject of {row}"
+            );
+        }
+        assert!(
+            outcome.hsps.iter().any(|hsp| {
+                (hsp.subject_id.as_bytes(), hsp.subject_length as i64)
+                    == (found.0.as_bytes(), found.1)
+            }),
+            "{context}: no record of the found query {found:?}"
+        );
     }
 }
 
@@ -2604,6 +2680,57 @@ fn a_database_search_is_the_command_lines() {
             check_statistics(&context, &outcome, &xml, &searched);
         }
     }
+}
+
+/// Fix round F3 of #1991 (review RR-b3b, N3): under `-db_hard_mask` the Seq-align of a BLASTN HSP
+/// counts a masked letter as a mismatch, and the shown rows count it from the stored letters
+/// (`blastn::pairwise`; rows `db.dbmask.hard.*`). The record's identities are the rows', and its
+/// mismatches are the alignment's length less those and the gaps, as the table whose fields read
+/// the rows (`COLUMNS`) writes them: q4 against s1 of the alias `zh_a5` has 594 and 6 there, and 570
+/// and 30 in NCBI's table without such fields (row `db.dbmask.hard.za5.mega.6`).
+#[test]
+fn a_hard_masked_blastn_record_has_the_mismatches_of_its_row() {
+    let case = DatabaseCase {
+        program: Program::Blastn,
+        query: "db_search/dbmask/q.fna",
+        db: "db_search/dbmask/zh_a5",
+        options: &["-db_hard_mask", "11"],
+    };
+    let context = format!("{} {} -db_hard_mask 11", case.program, case.db);
+    let (_, records, search) = case.read();
+    let db = engine_tests(case.db);
+    let query_name = engine_tests(case.query);
+    let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
+    let outcome = run_collect(&search, inputs, &[COLUMNS]).unwrap();
+    let table = &outcome.reports[0].bytes;
+    assert!(*table == case.cli(COLUMNS), "{context}");
+    let rows = rows(table);
+    assert_eq!(rows.len(), outcome.hsps.len(), "{context}");
+    for (hsp, row) in outcome.hsps.iter().zip(rows) {
+        check_columns(&context, hsp, &table[row]);
+    }
+    // The case keeps an HSP whose Seq-align counts (NCBI's frozen table: nident, mismatch) are not
+    // its record's, else it pins nothing.
+    let frozen = std::fs::read_to_string(engine_tests(
+        "fixtures/db_search/db.dbmask.hard.za5.mega.6.out",
+    ))
+    .unwrap();
+    let aligned: Vec<(usize, i64)> = frozen
+        .lines()
+        .map(|row| {
+            let fields: Vec<&str> = row.split('\t').collect();
+            (fields[13].parse().unwrap(), fields[4].parse().unwrap())
+        })
+        .collect();
+    assert_eq!(aligned.len(), outcome.hsps.len(), "{context}");
+    assert!(
+        outcome
+            .hsps
+            .iter()
+            .zip(&aligned)
+            .any(|(hsp, &counts)| (hsp.num_ident, hsp.mismatch) != counts),
+        "{context}: every record has the Seq-align's counts"
+    );
 }
 
 /// A PSSM query (series Q item Q6b): `Inputs::pssm` and `Inputs::pssm_database`, the command

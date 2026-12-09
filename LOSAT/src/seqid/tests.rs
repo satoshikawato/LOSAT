@@ -2744,3 +2744,21 @@ fn collapsed_name_held_keys_preserve_ncbi_release_rules_and_key_count() {
         }
     }
 }
+
+// Fix round F3 of #1991 (review RR-c3, N5): a record's mark takes its letters in upper case (and a
+// nucleotide record's `U` as `T`) without a copy of them: the marks of the letters in either case
+// are one, and other letters are another.
+#[test]
+fn a_record_mark_takes_its_letters_in_upper_case() {
+    use super::id_scope::RecordMark;
+    let mark = |protein: bool, letters: &[u8]| {
+        RecordMark::new(b">lcl|k1 s", protein, letters, std::iter::empty())
+    };
+    assert_eq!(mark(true, b"mkTAyiak"), mark(true, b"MKTAYIAK"));
+    assert_eq!(mark(false, b"acgUuT"), mark(false, b"ACGTTT"));
+    assert_ne!(mark(true, b"MKTAYIAU"), mark(true, b"MKTAYIAT"));
+    assert_ne!(mark(true, b"MKTAYIAK"), mark(true, b"MKTAYIAR"));
+    // More letters than one piece of the hash's stream.
+    let long: Vec<u8> = (0..10_000).map(|at| b"acgt"[at % 4]).collect();
+    assert_eq!(mark(false, &long), mark(false, &long.to_ascii_uppercase()));
+}

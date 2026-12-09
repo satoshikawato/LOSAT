@@ -21,7 +21,7 @@ use super::{
     subjects::Subjects,
 };
 use crate::algorithm::common::database::library_subject;
-use crate::api::local_blast::{FormatProbe, ReportOutputs, ReportedSubject};
+use crate::api::local_blast::{FormatProbe, FoundSubject, ReportOutputs, ReportedSubject};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
 use crate::blastinput::fasta_reader;
@@ -643,11 +643,14 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         (Some(hold), Err(error)) => hold.end_document_with(error, &refused)?,
         (None, _) => {}
     }
-    let (run_hits, run_subjects) = written?;
+    let (run_hits, run_subjects, run_found) = written?;
     if let Some(sink) = hits_sink {
         sink(std::sync::Arc::new(run_hits));
         if let (true, Some(observer)) = (database.is_some(), observer.as_deref_mut()) {
             observer.database_subjects(run_subjects);
+            if !run_found.is_empty() {
+                observer.found_subjects(run_found);
+            }
         }
     }
     Ok(())
@@ -705,6 +708,7 @@ fn write_run(
 ) -> Result<(
     Vec<crate::report::pairwise::PairwiseHit>,
     Vec<ReportedSubject>,
+    Vec<FoundSubject>,
 )> {
     let &RunReports {
         lowercase,
@@ -893,6 +897,8 @@ fn write_run(
     // and the place in them of each ordinal id: a batch names them by its own ranks.
     let mut run_subjects: Vec<ReportedSubject> = Vec::new();
     let mut subject_places = std::collections::HashMap::new();
+    // The pairs of the run's hit list whose sequence the scope finds as a query.
+    let mut run_found: Vec<FoundSubject> = Vec::new();
     let mut first_hsp = 0;
     let asks = ReportedAsks::of_all(resolved, other_outfmts);
     // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
@@ -1191,10 +1197,16 @@ fn write_run(
             None => report::reported_hsps(results, search_options.gapped),
         };
         // The run's hit list numbers the queries of the run, and a database's sequences in the
-        // order that it first names them.
+        // order that it first names them. A pair whose sequence the scope finds as a query of the
+        // batch has that query's id and length in the tables (`ReportedSubjects::seen_of`), and
+        // so in the caller's records (`FormatObserver::found_subjects`).
         if wants_hits {
+            let finds = reported
+                .as_ref()
+                .is_some_and(ReportedSubjects::finds_queries);
             for mut hit in hits.into_iter().flatten() {
-                hit.hit.q_idx = u32::try_from(queries_before + hit.hit.q_idx as usize)?;
+                let q_idx = hit.hit.q_idx as usize;
+                hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
                 if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
                     let rank = hit.hit.s_idx as usize;
                     let ordinal = reported.ordinal(rank);
@@ -1217,6 +1229,15 @@ fn write_run(
                         }
                     };
                     hit.hit.s_idx = u32::try_from(place)?;
+                    if let Some(bioseq) = finds.then(|| reported.seen_of(q_idx, rank)).flatten() {
+                        let pair = (hit.hit.q_idx, hit.hit.s_idx);
+                        if run_found
+                            .last()
+                            .is_none_or(|last: &FoundSubject| last.pair != pair)
+                        {
+                            run_found.push(FoundSubject::of_bioseq(pair, bioseq));
+                        }
+                    }
                 }
                 run_hits.push(hit);
             }
@@ -1273,7 +1294,9 @@ fn write_run(
         // An error of the format's epilog fails the call, or this format alone (`FormatRefusal`).
         refusal.check(ended)?;
     }
-    Ok((run_hits, run_subjects))
+    run_found.sort_by_key(|subject| subject.pair);
+    run_found.dedup_by_key(|subject| subject.pair);
+    Ok((run_hits, run_subjects, run_found))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200

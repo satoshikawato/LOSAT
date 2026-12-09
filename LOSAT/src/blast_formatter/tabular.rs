@@ -328,7 +328,7 @@ fn check_mixed_alternatives(
         }
     };
     if spec.has(TabularField::QuerySeqId) {
-        let mut seen_queries = vec![false; queries.len() + lookups.rows.len()];
+        let mut seen_queries = vec![false; lookups.entries(queries)];
         for plan in plans {
             for row in &plan.rows {
                 let q_idx = row.query as usize;
@@ -2004,6 +2004,11 @@ impl<'r> QueryLookups<'r> {
             row_of: FxHashMap::default(),
             blocks: Vec::new(),
         }
+    }
+
+    /// How many queries `entry` gives, of the queries `queries`: theirs, then the rows' others.
+    pub(super) fn entries(&self, queries: &[QueryEntry<'_>]) -> usize {
+        queries.len() + self.rows.len()
     }
 
     /// The query of the index `at` that `ScopeBioseqs::row_query` gives, of the queries

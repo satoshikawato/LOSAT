@@ -17,7 +17,7 @@
 //! the object's first byte (`Refusal::NotCovered`).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::ops::Range;
 use std::sync::Arc;
@@ -2749,11 +2749,14 @@ fn validate_object_hits<'r>(
     // The sequences that the rows read, each checked whole once before its first row
     // (`read_bioseq_map`: a read that throws is refused; a query location's database sequence,
     // `QueryEntry::letters`), by `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a
-    // `-subject` Bioseq.
+    // `-subject` Bioseq; `read_bioseqs[kind][index]` marks each checked (no hash per HSP).
     let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
-    let mut read_bioseqs: HashSet<(u8, usize)> = HashSet::new();
+    let mut read_bioseqs = [
+        vec![false; lookups.entries(queries)],
+        vec![false; subject_bioseqs.len()],
+    ];
     let mut check_read = |key: (u8, usize)| -> Result<()> {
-        if !read_bioseqs.insert(key) {
+        if std::mem::replace(&mut read_bioseqs[usize::from(key.0)][key.1], true) {
             return Ok(());
         }
         let (bioseq, what) = match key {

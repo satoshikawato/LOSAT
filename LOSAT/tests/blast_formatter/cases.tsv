@@ -4243,3 +4243,38 @@ wkf_mu_m1_0	-archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0
 # Rows from d65_bm2_11 on (line WQA-AR item D65, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build of 2.17.0 on ws), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs in/d65_bm2.xml and in/d65_bctrl2.xml: ncbi/bad_title_1_11_xml.out (NCBI's XML archive of in/bad1.asn) with the DefLine user field `>q1 query one` as `a&#xA;&#xA;b` and the first query's title `q1 query#one` as `q1 query&#x9;one` (in/d65_bctrl2.xml: `q1 queryXone`), made by web-qa-20261119/fix-d65/p/mk_b.py (probe P-D65). NCBI's ASN.1 text writer writes the UTF8String's two ends of line as they are and leaves them out of its line count: its 803.7 post of the TAB names line 23 of physical line 25; d65_bctrl2_11 has no post.
 d65_bm2_11	-archive in/d65_bm2.xml -outfmt 11
 d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
+# Rows from d60_g_f0 on (line WQA items D60-global and D60-swgap, ad-WQA-63, 2026-12-09): NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every NCBI run under timeout 60 unshare -cn prlimit with BLAST_USAGE_REPORT=false and NCBI_CONFIG_PATH = this directory, twice with identical bytes (web-qa-20261119/fix-d60g/impl/freeze/freeze.sh). Inputs by web-qa-20261119/fix-d60g/impl/mk_new.py: in/d60_<name>.asn are the probe's archives (web-qa-20261119/fix-d60g/mk_d60g.py from NCBI 2.17.0 blastp, blastn, blastn -ungapped and tblastx searches of small FASTA): their Seq-aligns of `type global` (all, the first, a later one, the first of a query, the lowest-scoring hit first so that -sorthits puts a local or a global one first, a Std-seg alone, a Disc-seg, matrix-only scoring), and Dense-segs with end gaps in the query row (bp_endgap_l, bn_endgap_l: local; _g: global). in/d60_global.asn = in/bx_subj.asn (blastx) and in/d60_global_broken.asn = in/d43n_broken.asn (a Std-seg whose Seq-ids do not convert) with every Seq-align `type global` (web-qa-20261119/fix-d43/u3/mk_global.py). in/d60_tn_gall.asn = in/tn_subj.asn (tblastn) and in/d60_ps_gall.asn = in/ps.asn (psiblast, two rounds) with every Seq-align `type global`, in/d60_ps_g2.asn = in/ps.asn with round 2's first Seq-align `type global`. in/d60_swgap_subp.asn and in/d60_swgap_dbp.asn are NCBI 2.17.0's own blastp -use_sw_tback -outfmt 11 archives (query ../fasta/swgap/f101.faa; -subject ../fasta/rps/nest.faa, -db ../db_search/swgap/nestaa, the database path made relative to this directory): a Smith-Waterman alignment that starts with 95 gaps in the query row. NCBI's report of a query whose first Seq-align (after -sorthits or -sorthsps) is `type global` has no description table and each HSP's score line is `NW Score = <raw score>`, its Gaps every gap column (blast_format.cpp, showalign.cpp); every HSP header's Identities, Positives and Gaps count all columns of the alignment, the query row's end gaps included.
+d60_g_f0	-archive in/d60_global.asn -outfmt 0
+d60_g_f1	-archive in/d60_global.asn -outfmt 1
+d60_g_html	-archive in/d60_global.asn -outfmt 0 -html
+d60_g_nd0	-archive in/d60_global.asn -num_descriptions 0
+d60_g_na0	-archive in/d60_global.asn -num_alignments 0
+d60_gb_f0	-archive in/d60_global_broken.asn -outfmt 0
+d60_bp_g1_f0	-archive in/d60_bp_g1.asn -outfmt 0
+d60_bp_g2_f0	-archive in/d60_bp_g2.asn -outfmt 0
+d60_bp_gq2_f0	-archive in/d60_bp_gq2.asn -outfmt 0
+d60_bp_lowg_sh0	-archive in/d60_bp_lowg.asn -sorthits 0
+d60_bp_lowg_sh1	-archive in/d60_bp_lowg.asn -sorthits 1
+d60_bp_lowl_sh1	-archive in/d60_bp_lowl.asn -sorthits 1
+d60_bp_endgap_g_f0	-archive in/d60_bp_endgap_g.asn -outfmt 0
+d60_bp_endgap_l_f0	-archive in/d60_bp_endgap_l.asn -outfmt 0
+d60_bp_endgap_l_sh3	-archive in/d60_bp_endgap_l.asn -sorthits 3
+d60_bp_endgap_l_hs3	-archive in/d60_bp_endgap_l.asn -sorthsps 3
+d60_bp_gall_f6x	-archive in/d60_bp_gall.asn -outfmt '6 qseqid sseqid pident length mismatch gapopen gaps evalue bitscore score qstart qend sstart send'
+d60_bn_endgap_g_f0	-archive in/d60_bn_endgap_g.asn -outfmt 0
+d60_bn_endgap_l_f0	-archive in/d60_bn_endgap_l.asn -outfmt 0
+d60_bn_endgap_l_sh3	-archive in/d60_bn_endgap_l.asn -sorthits 3
+d60_bn_endgap_l_hs3	-archive in/d60_bn_endgap_l.asn -sorthsps 3
+d60_bn_gall_f0	-archive in/d60_bn_gall.asn -outfmt 0
+d60_bn_hsp_f0	-archive in/d60_bn_hsp.asn -outfmt 0
+d60_bn_hsp_hs1	-archive in/d60_bn_hsp.asn -sorthsps 1
+d60_bn_discg_sh1	-archive in/d60_bn_discg.asn -sorthits 1
+d60_bn_mo_g1_f0	-archive in/d60_bn_mo_g1.asn -outfmt 0
+d60_bnu_gall_f0	-archive in/d60_bnu_gall.asn -outfmt 0
+d60_tx_gall_f0	-archive in/d60_tx_gall.asn -outfmt 0
+d60_tx_g1std_f0	-archive in/d60_tx_g1std.asn -outfmt 0
+d60_tn_gall_f0	-archive in/d60_tn_gall.asn
+d60_ps_gall_f0	-archive in/d60_ps_gall.asn
+d60_ps_g2_f0	-archive in/d60_ps_g2.asn
+d60_swgap_subp_f0	-archive in/d60_swgap_subp.asn
+d60_swgap_dbp_f0	-archive in/d60_swgap_dbp.asn

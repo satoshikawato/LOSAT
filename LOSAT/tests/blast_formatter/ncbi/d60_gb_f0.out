@@ -1,0 +1,61 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 100 total letters
+
+
+
+Query= qx1 blastx query one
+
+Length=293
+
+> p1 subject one
+Length=40
+
+ NW Score = 204
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+ Frame = +2
+
+Query  32   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  151
+            DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV
+Sbjct  1    DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+
+
+ NW Score = 109
+ Identities = 29/36 (81%), Positives = 29/36 (81%), Gaps = 0/36 (0%)
+ Frame = -3
+
+Query  276  AKKIELDahaxhllasANRWEACSKIKQALDDGIHA  169
+             KKIELD HA HLL SANRWE CSKIKQ LDDGIH 
+Sbjct  4    TKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHV  39
+
+
+> sp|P0E1A1.1|E1A1_TEST subject two
+Length=40
+
+ NW Score = 128
+ Identities = 34/40 (85%), Positives = 34/40 (85%), Gaps = 0/40 (0%)
+ Frame = +2
+
+Query  32   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  151
+            DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V
+Sbjct  1    DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+
+
+ NW Score = 121
+ Identities = 35/36 (97%), Positives = 35/36 (97%), Gaps = 0/36 (0%)
+ Frame = -3
+
+Query  276  AKKIELDahaxhllasANRWEACSKIKQALDDGIHA  169
+            AKKIELDAHA HLLASANRWEACSKIKQALDDGIHA
+Sbjct  4    AKKIELDAHAAHLLASANRWEACSKIKQALDDGIHA  39
+
+

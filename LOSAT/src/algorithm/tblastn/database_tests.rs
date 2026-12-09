@@ -301,6 +301,7 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
             title: b"query",
             length: 10,
             letters: &[],
+            source: None,
         })
     };
     let mut seen = FoundShown::default();

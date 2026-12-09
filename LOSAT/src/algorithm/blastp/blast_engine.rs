@@ -11442,12 +11442,17 @@ fn resolve_seen_queries(
         return Ok(());
     };
     let all_queries = reports.all_searched_queries;
+    // `-in_pssm`: the scope's one query is the PSSM's, whose Bioseq's descriptors the
+    // reports read (`PsiSearch::query_source`).
+    let source = batch_scopes
+        .in_pssm()
+        .and_then(|psi| psi.query_source.as_deref());
     let record = |query: usize| {
         let found = match all_queries {
             Some(all) => all.get(query)?,
             None => query_records.get(query.checked_sub(scopes.first())?)?,
         };
-        Some(crate::report::query_bioseq::QueryRecordRef::of(found))
+        Some(crate::report::query_bioseq::QueryRecordRef::of(found).with_source(source))
     };
     let known = if all_queries.is_some() {
         0..usize::MAX

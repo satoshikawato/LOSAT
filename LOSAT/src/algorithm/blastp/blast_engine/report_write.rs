@@ -2186,10 +2186,28 @@ pub(super) fn write_custom_tabular(
         }
         _ => Vec::new(),
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:601-635
+    // The rows of a query Bioseq that the scope finds for a reported sequence look up the
+    // taxids of its descriptors (a PSSM query's BioSource or Org-ref,
+    // `FoundBioseq::taxonomy`) as those of a database sequence: asked with them.
+    let found_taxonomy: Vec<_> = match listed_titles.as_ref() {
+        Some(titles) if needs.taxonomy && database.is_some() => titles
+            .seen()
+            .taxonomies()
+            .filter(|found| found.taxid != 0 || !found.taxids.is_empty())
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let asked = if found_taxonomy.is_empty() {
+        std::borrow::Cow::Borrowed(taxonomy.as_slice())
+    } else {
+        std::borrow::Cow::Owned([taxonomy.as_slice(), &found_taxonomy].concat())
+    };
     // A `-subject` search's organism report (outfmt 18) looks names up in the run's
     // database.
     let names = match database {
-        Some(database) => database.tabular_names(spec, &taxonomy, args.formatter_app().name())?,
+        Some(database) => database.tabular_names(spec, &asked, args.formatter_app().name())?,
         None => args
             .subject_taxdb
             .as_ref()

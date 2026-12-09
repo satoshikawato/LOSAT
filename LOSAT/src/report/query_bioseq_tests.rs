@@ -42,6 +42,7 @@ fn records<'a>(
                 title,
                 length: *length,
                 letters: &[],
+                source: None,
             })
     }
 }
@@ -213,6 +214,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
                         title,
                         length: *length,
                         letters: &[],
+                        source: None,
                     },
                 )
             })
@@ -840,6 +842,7 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
             title: b"q",
             length: 5,
             letters: b"ACGTA",
+            source: None,
         })
     };
     let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, false);
@@ -2325,6 +2328,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
             title,
             length: 5,
             letters: b"mkLvA",
+            source: None,
         })
     };
     let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, true);
@@ -2422,6 +2426,7 @@ fn the_check_of_a_generated_find() {
             title: b"pq",
             length: 5,
             letters: b"MKLVA",
+            source: None,
         })
     };
     let with_records =

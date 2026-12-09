@@ -898,6 +898,7 @@ fn a_found_subject_reads_the_found_query_letters() {
             title: b"q",
             length: 6,
             letters: b"acgTNa",
+            source: None,
         },
         false,
     );

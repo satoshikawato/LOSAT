@@ -39,7 +39,8 @@ use crate::report::shown_bioseq::FoundBioseq;
 /// A query record as the programs give it to [`FoundShown::note_found`] and
 /// [`FoundShown::note_generated`]: its ids (`-parse_deflines`; `None` without the option: its
 /// generated local id `local_id` then, `Query_N` or a PSSM query's local id), title, the length
-/// and the letters of the whole record (empty where the caller has none).
+/// and the letters of the whole record (empty where the caller has none), and what its Bioseq's
+/// descriptors give ([`QuerySource`]; `None` for a FASTA record, whose Bioseq has none).
 #[derive(Clone, Copy, Debug)]
 pub struct QueryRecordRef<'r> {
     pub believed: Option<&'r BelievedIds>,
@@ -47,6 +48,7 @@ pub struct QueryRecordRef<'r> {
     pub title: &'r [u8],
     pub length: usize,
     pub letters: &'r [u8],
+    pub source: Option<&'r QuerySource>,
 }
 
 impl<'r> QueryRecordRef<'r> {
@@ -58,8 +60,25 @@ impl<'r> QueryRecordRef<'r> {
             title: &record.title,
             length: record.seq().len(),
             letters: record.seq(),
+            source: None,
         }
     }
+
+    /// This record with what its Bioseq's descriptors give, `source` (the PSSM's query of
+    /// `-in_pssm`: `pssm_search::PsiSearch::query_source`, the one query of its scope).
+    pub fn with_source(self, source: Option<&'r QuerySource>) -> Self {
+        QueryRecordRef { source, ..self }
+    }
+}
+
+/// What the descriptors of a query Bioseq give the reports of a database sequence that NCBI's
+/// scope finds it for (`FoundBioseq`): a PSSM's query of `-in_pssm` may hold a BioSource or an
+/// Org-ref, whose taxids NCBI's tables read (`writedb::deflines::descr_taxonomy`); a FASTA
+/// query's Bioseq holds none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuerySource {
+    /// `staxid` and `staxids` of the Bioseq.
+    pub taxonomy: crate::report::tabular::TabularTaxonomy,
 }
 
 /// The searched queries whose scopes find a database sequence (`FoundShown::by_ordinal`): one
@@ -581,6 +600,21 @@ impl<'a> FoundFrom<'a> {
     #[inline]
     pub fn of(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
         self.seen?.of(self.first + query, ordinal)
+    }
+
+    /// The taxonomies of the query Bioseqs that the scopes of the call's queries find for
+    /// database sequences ([`FoundFrom::of`]), in any order: the taxids that their rows look up
+    /// in the taxonomy database (`report::tabular::TabularNames::look_up`), as NCBI's
+    /// `x_SetTaxInfo` and `x_SetTaxInfoAll` do for the found Bioseq.
+    pub fn taxonomies(&self) -> impl Iterator<Item = &'a crate::report::tabular::TabularTaxonomy> {
+        let calls = self.first..self.end;
+        self.seen.into_iter().flat_map(move |seen| {
+            let calls = calls.clone();
+            seen.pairs
+                .iter()
+                .filter(move |((query, _), _)| calls.contains(query))
+                .map(|(_, found)| found.taxonomy())
+        })
     }
 
     /// The query Bioseq of [`FoundFrom::of`], with whether it is the call's query `query`'s own

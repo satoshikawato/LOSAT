@@ -9020,6 +9020,7 @@ fn check_batch_found_queries(
             length,
             letters: if found_letters { record.seq() } else { &[] },
             ..crate::report::query_bioseq::QueryRecordRef::of(record)
+            source: None,
         }
     }
     // The scope's span of the batch (`QueryScopes::span_of`). Where it starts before the batch

@@ -96,6 +96,12 @@ pub struct PsiSearch {
     /// `None` otherwise. The query source is fixed for the run: a PSSM query's later rounds keep
     /// it (`blast_engine::psi_round`); a FASTA query's rounds have none but deltablast's range.
     pub(crate) bioseq_letters: Option<BioseqLetters>,
+    /// What the descriptors of the PSSM's query Bioseq of `-in_pssm` give the reports of a
+    /// database sequence that NCBI's scope finds it for (its taxids,
+    /// [`crate::report::query_bioseq::QuerySource`]), `None` where they give nothing (a FASTA
+    /// query's rounds). Fixed for the run as `bioseq_letters`: a PSSM query's later rounds keep
+    /// it (`blast_engine::psi_round`).
+    pub(crate) query_source: Option<std::sync::Arc<crate::report::query_bioseq::QuerySource>>,
     /// The Seq-ids of the PSSM's query Bioseq of `-in_pssm` (at least one), the one owner of them:
     /// the first is the id of the query's Seq-loc (psiblast_app.cpp:540, `GetFirstId()`), which
     /// its Seq-aligns, the later rounds' PSSMs and the warnings take; the reports show them as
@@ -408,6 +414,14 @@ impl PsiSearch {
         &self.query
     }
 
+    /// The query record made from the PSSM's Bioseq with what its descriptors give
+    /// (`query_source`), as the reports write it for a database sequence that NCBI's scope finds
+    /// it for (`report::query_bioseq::FoundShown`).
+    pub(crate) fn query_ref(&self) -> crate::report::query_bioseq::QueryRecordRef<'_> {
+        crate::report::query_bioseq::QueryRecordRef::of(&self.query)
+            .with_source(self.query_source.as_deref())
+    }
+
     /// The query record of the PSSM search of `-in_pssm` as the reports show it (psiblast's,
     /// tblastn's PSI-TBLASTN): the record of the PSSM's Bioseq (`in_pssm::psi_search_and_object`),
     /// whose one local id `-parse_deflines` shows as it shows a FASTA query's ids (NCBI's formatter
@@ -561,6 +575,7 @@ impl PsiSearch {
             },
             query,
             bioseq_letters: None,
+            query_source: None,
             query_ids: Vec::new(),
             validation_error: None,
             scores_error: None,

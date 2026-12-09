@@ -534,6 +534,7 @@ fn stopped_as_query_joins_scope(
         ),
         // No report reads the query of a run that stops as its query joins the scope.
         bioseq_letters: None,
+        query_source: query_source(query),
         query_ids: query.ids.clone(),
         validation_error: None,
         scores_error: None,
@@ -1265,6 +1266,7 @@ pub(crate) fn psi_search_and_object_of(
         query: query_record_of(ids, title, &letters),
         bioseq_letters: bioseq
             .map(|letters| super::BioseqLetters::LowerCasePssm(std::sync::Arc::from(letters))),
+        query_source: query_source(query),
         query_ids: ids.to_vec(),
         validation_error,
         scores_error,
@@ -1300,6 +1302,17 @@ pub(crate) fn psi_search_and_object_of(
         ascii_refusal,
     };
     Ok((search, file))
+}
+
+/// What the descriptors of the PSSM's query Bioseq `query` give the reports of a database
+/// sequence that NCBI's scope finds it for (`PsiSearch::query_source`): its taxids
+/// (`writedb::deflines::descr_taxonomy`); `None` where it has neither taxid.
+fn query_source(
+    query: &crate::report::serial::pssm::PssmQuery,
+) -> Option<std::sync::Arc<crate::report::query_bioseq::QuerySource>> {
+    let taxonomy = crate::writedb::deflines::descr_taxonomy(query.descr.as_deref()?);
+    (taxonomy.taxid != 0 || !taxonomy.taxids.is_empty())
+        .then(|| std::sync::Arc::new(crate::report::query_bioseq::QuerySource { taxonomy }))
 }
 
 /// Records LOSAT's refusal `refusal` of a value of the PSSM that NCBI reads only after the search

@@ -59,6 +59,9 @@ pub struct FoundQuery {
     all_ids: Vec<DeflineIds>,
     /// `slen`: the letters of the whole record.
     length: usize,
+    /// `staxid` and `staxids`: of the record's Bioseq's descriptors
+    /// (`report::query_bioseq::QuerySource`; none for a FASTA query's, as a FASTA subject's).
+    taxonomy: TabularTaxonomy,
     /// The record's one line in the organism report (outfmt 18): its best id, the title made
     /// from the record's title, no taxid (`ParsedSubject::tax_deflines` of the record, `protein`
     /// for a protein query's), made where the organism report first reads it: a found query that
@@ -100,6 +103,7 @@ impl FoundBioseq {
             tabular,
             all_ids: ids,
             length: record.length,
+            taxonomy: record_taxonomy(record),
             letters: bioseq_letters(record.letters),
         };
         Some(ShownBioseq {
@@ -116,8 +120,9 @@ impl FoundBioseq {
     /// Records`): `sseqid`, `sacc` and `saccver` the local id (`SetSubjectId` keeps a local id
     /// without `-parse_deflines`), `sall*` the first word of the title (`x_SetSubjectIds`'s
     /// `s_ReplaceLocalId`, `FastaRecord::shown_id`; probe `bp.qid.f6c` of line RG item X7-1:
-    /// `Query_1`, `pq`), `sgi` 0, no title or taxonomy (`N/A`); the organism report its one line
-    /// of that id and the record's generated title (`TaxDefline::of_record`).
+    /// `Query_1`, `pq`), `sgi` 0, no title (`N/A`), the taxonomy of the Bioseq's descriptors
+    /// (`FoundBioseq::taxonomy`); the organism report its one line of that id and the record's
+    /// generated title (`TaxDefline::of_record`).
     pub(crate) fn of_generated(record: QueryRecordRef<'_>, protein: bool) -> Self {
         let id = record.local_id.as_bytes();
         let word = crate::blastinput::fasta_reader::RecordNames {
@@ -141,6 +146,7 @@ impl FoundBioseq {
                 DeflineIds::of_record(word)
             },
             length: record.length,
+            taxonomy: record_taxonomy(record),
             tax_deflines: std::sync::OnceLock::from(vec![
                 crate::report::tax_report::TaxDefline::of_record(id, record.title, protein),
             ]),
@@ -173,10 +179,13 @@ impl FoundBioseq {
         self.source.length
     }
 
-    /// The taxonomy of the tabular fields: none (`staxid` 0, `staxids` `N/A`), as a FASTA
-    /// subject's.
-    pub fn taxonomy(&self) -> TabularTaxonomy {
-        TabularTaxonomy::default()
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:601-603,654-669
+    /// The taxonomy of the tabular fields: the Bioseq has no Blast-def-line, so `x_SetTaxInfo`
+    /// and `x_SetTaxInfoAll` read its descriptors (`sequence::GetTaxId`, each source's and
+    /// org's taxid): a PSSM query's BioSource or Org-ref gives them; a FASTA query's Bioseq
+    /// none (`staxid` 0, `staxids` `N/A`), as a FASTA subject's.
+    pub fn taxonomy(&self) -> &TabularTaxonomy {
+        &self.source.taxonomy
     }
 
     /// The record's line in the organism report (outfmt 18).
@@ -191,6 +200,15 @@ impl FoundBioseq {
     pub fn letters(&self) -> &[u8] {
         &self.source.letters
     }
+}
+
+/// The taxonomy of the descriptors of the query record `record`'s Bioseq
+/// (`FoundBioseq::taxonomy`): none without them.
+fn record_taxonomy(record: QueryRecordRef<'_>) -> TabularTaxonomy {
+    record
+        .source
+        .map(|source| source.taxonomy.clone())
+        .unwrap_or_default()
 }
 
 /// The letters of a query record's Bioseq from the record's letters `letters` as the FASTA reader

@@ -4294,6 +4294,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
                 title: b"q",
                 length: 3,
                 letters: &[],
+                source: None,
             })
     };
     let mut own = crate::report::query_bioseq::FoundShown::default();

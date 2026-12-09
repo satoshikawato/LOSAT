@@ -1788,6 +1788,7 @@ pub(super) fn reported_batch(
                 title: &record.title,
                 length: record.sequence.len(),
                 letters: &record.sequence,
+                source: None,
             })
         };
         let writers = super::report::found_writers(options);

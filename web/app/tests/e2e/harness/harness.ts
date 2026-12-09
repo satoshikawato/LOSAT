@@ -66,7 +66,8 @@ function blockStore(backend: 'opfs' | 'memory'): Promise<CaseResult[]> {
         logResult(backend, message.result);
         return;
       }
-      void (message.type === 'exhaust' ? exhaust() : restore()).then(() => post({ type: 'done', id: message.id }));
+      const change = message.type === 'quota' ? window.setStorageQuota!(message.bytes) : message.type === 'exhaust' ? exhaust() : restore();
+      void change.then(() => post({ type: 'done', id: message.id }));
     };
     post({ type: 'start', backend, unavailable: pageUnavailable() });
   });

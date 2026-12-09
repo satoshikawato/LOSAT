@@ -21,6 +21,7 @@ describe('BlockStore contract: memory', () => {
       await contractCase.run({
         store,
         exhaust: async () => store.setCapacity(store.usage()),
+        limit: async (bytes) => store.setCapacity(store.usage() + bytes),
         restore: async () => store.setCapacity(Number.POSITIVE_INFINITY),
       });
     });

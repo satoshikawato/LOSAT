@@ -3,6 +3,7 @@
 // it in a browser worker (tests/e2e/contracts.spec.ts).
 import type { BlockStore } from '../../src/infra/data/block-store';
 import {
+  check,
   concatBytes,
   MiB,
   pattern,
@@ -19,7 +20,12 @@ export interface BlockStoreEnv {
   readonly store: BlockStore;
   /** Makes the storage refuse more data: a memory budget, or a browser quota at the current usage. */
   exhaust(): Promise<void>;
-  /** Undoes `exhaust`. */
+  /**
+   * Makes the storage refuse data beyond about `bytes` more than it holds now: a memory budget, or a browser quota
+   * (whose usage the browser may report late, so the room left is only about `bytes`).
+   */
+  limit(bytes: number): Promise<void>;
+  /** Undoes `exhaust` and `limit`. */
   restore(): Promise<void>;
 }
 
@@ -230,7 +236,53 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
     },
   },
   {
-    name: 'storage full: an append fails with StorageFullError, the block can only be discarded, and sealed blocks stay readable',
+    // WUX-3 design §5.2 (r3 M-r3-2, r4 M-r4-1): the data layer drops a run's archive when the storage is full and stores
+    // the failed chunk of another output in the space that the archive held, in the same call.
+    name: "storage full: a failed append leaves the block as it was and open, and another block's clear() gives the space back at once",
+    needs: 'quota',
+    async run(env) {
+      const { store } = env;
+      const head = pattern(1000, 10);
+      const writer = await store.create('full/b');
+      writer.append(head);
+      const room = await store.create('full/room');
+      const chunk = 256 * 1024;
+      const tail = pattern(MiB, 11);
+      let held = 0;
+      await env.limit(16 * MiB);
+      try {
+        // Fills the storage through `room`; its failed append leaves it open, with what it held.
+        for (let seed = 20; ; seed++) {
+          check(held <= 80 * MiB, 'the storage took 80 MiB under a limit of 16 MiB more than it held');
+          const usage = store.usage();
+          try {
+            room.append(pattern(chunk, seed));
+          } catch (error) {
+            check(/StorageFullError/.test(String(error)), `the append beyond the storage threw ${String(error)}`);
+            same(store.usage(), usage, 'usage after the failed append of the block that fills the storage');
+            break;
+          }
+          held += chunk;
+        }
+        check(held >= tail.length, `the block that fills the storage holds ${held} bytes, fewer than the append to retry`);
+        const usage = store.usage();
+        throws(() => writer.append(tail), /StorageFullError/, 'an append beyond the storage');
+        same(store.usage(), usage, 'usage after the failed append');
+        room.clear();
+        same(store.usage(), usage - held, "usage after the other block's clear");
+        // The same append, with no await between: the space came back when clear() returned.
+        writer.append(tail);
+        same(store.usage(), usage - held + tail.length, 'usage after the append that failed before');
+      } finally {
+        await env.restore();
+      }
+      same(await writer.seal(), head.length + tail.length, 'sealed length');
+      sameBytes(await store.read('full/b', 0, head.length + tail.length), concatBytes([head, tail]), 'the bytes before the failure and of the append');
+      same(await room.seal(), 0, 'the cleared block');
+    },
+  },
+  {
+    name: 'storage full: a writeAt fails with StorageFullError, at the block\'s end too, the block can only be discarded, and sealed blocks stay readable',
     needs: 'quota',
     async run(env) {
       const { store } = env;
@@ -239,17 +291,22 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
       await env.exhaust();
       try {
         const writer = await store.create('full/b');
-        throws(() => writer.append(pattern(4 * MiB, 10)), /StorageFullError/, 'an append beyond the storage');
+        throws(() => writer.writeAt(0, pattern(4 * MiB, 10)), /StorageFullError/, 'a writeAt at the end, beyond the storage');
         throws(() => writer.append(pattern(1, 11)), /not open/, 'an append after the failure');
         await rejects(writer.seal(), /StorageFullError/, 'seal after the failure');
         await writer.discard();
         same(store.usage(), before, 'usage after the discard');
+        const open = await store.create('full/c');
+        throws(() => open.append(pattern(4 * MiB, 12)), /StorageFullError/, 'an append beyond the storage');
+        same(store.usage(), before, 'usage after the failed append');
+        open.append(new Uint8Array(0));
+        same(await open.seal(), 0, 'the block of the failed append, sealed');
         sameBytes(await store.read('kept/a', 0, kept.length), kept, 'a sealed block while the storage is full');
       } finally {
         await env.restore();
       }
-      const after = await store.create('full/c');
-      after.append(pattern(1000, 12));
+      const after = await store.create('full/d');
+      after.append(pattern(1000, 13));
       same(await after.seal(), 1000, 'a block after the storage is restored');
     },
   },

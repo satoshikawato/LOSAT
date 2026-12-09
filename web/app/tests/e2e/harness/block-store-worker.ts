@@ -21,13 +21,19 @@ function progress(result: CaseResult): void {
 
 const waiting = new Map<number, () => void>();
 
-/** Asks the page to change the origin's quota (Playwright does it through CDP). */
-function ask(type: 'exhaust' | 'restore'): Promise<void> {
+/** Asks the page to change the origin's quota (Playwright does it through CDP): to `bytes` for 'quota'. */
+function ask(type: 'exhaust' | 'restore' | 'quota', bytes = 0): Promise<void> {
   const id = ++nextId;
   return new Promise((resolve) => {
     waiting.set(id, resolve);
-    scope.postMessage({ type, id });
+    scope.postMessage(type === 'quota' ? { type, id, bytes } : { type, id });
   });
+}
+
+/** A quota of about `bytes` more than the origin uses now (its estimate may lag: BlockStoreEnv `limit`). */
+async function limit(bytes: number): Promise<void> {
+  const { usage = 0 } = await navigator.storage.estimate();
+  await ask('quota', usage + bytes);
 }
 
 async function runOpfs(unavailable: Partial<Record<Need, string>>): Promise<CaseResult[]> {
@@ -40,6 +46,7 @@ async function runOpfs(unavailable: Partial<Record<Need, string>>): Promise<Case
       async (): Promise<BlockStoreEnv> => ({
         store: new OpfsBlockStore(await scratch.getDirectoryHandle(`case-${++count}`, { create: true })),
         exhaust: () => ask('exhaust'),
+        limit,
         restore: () => ask('restore'),
       }),
       { onResult: progress, unavailable },
@@ -58,6 +65,7 @@ async function runMemory(): Promise<CaseResult[]> {
       return {
         store,
         exhaust: async () => store.setCapacity(store.usage()),
+        limit: async (bytes) => store.setCapacity(store.usage() + bytes),
         restore: async () => store.setCapacity(Number.POSITIVE_INFINITY),
       };
     },

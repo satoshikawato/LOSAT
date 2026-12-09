@@ -766,10 +766,12 @@ const X_GANG_SPINS: u32 = 1 << 10;
 /// queue) for the passes after it, and ends (line RG item X 3a, hs 16 t and S.6). A thread can take a
 /// seat while it waits inside another job (a subject run of a search beside the build, in
 /// `rayon::scope`'s wait): after each pass it is back in that wait, which goes on with its job once
-/// the job can (rayon tests the job's latch before it takes a task of its own queue), so such a
-/// thread is held one pass at most, as by a one-latch pass; an idle thread takes its seat back at
-/// once, without a search of the other threads' queues, and so serves every pass after the one it
-/// joined, whether or not it came in time for the gang's first.
+/// the job can (rayon tests the job's latch before it takes a task of its own queue), so once the job
+/// can go on, such a thread is held for the wait for one pass and that pass at most (the rest of the
+/// caller's gap before the pass it waits in, and that pass; line RG item X 3a-nits), where a
+/// one-latch pass's helper, which waits for no pass, is held that pass at most; an idle thread takes
+/// its seat back at once, without a search of the other threads' queues, and so serves every pass
+/// after the one it joined, whether or not it came in time for the gang's first.
 pub(super) struct XGang {
     threads: usize,
     slot: Mutex<XGangSlot>,

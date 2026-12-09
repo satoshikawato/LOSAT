@@ -1124,8 +1124,9 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     // One gang (`XGang`) around all of Pass 1 (line RG item X 3a, hs 16 t): its helpers serve each
     // of its passes, batch 0's (with the contexts' Karlin blocks) and every later batch's, as dev's
     // one appends pass kept its helpers through the search beside it; a thread that takes a seat
-    // inside a job of that search is held one pass at most (`XGang::serve`). It closes before the
-    // records are paid.
+    // inside a job of that search is held, once that job can go on, for the wait for one pass and
+    // that pass at most (`XGang::serve`; line RG item X 3a-nits). It closes before the records are
+    // paid.
     let closed = XBucketPasses::with_gang(parts, |passes| {
         // Batch 0 (always accepted into this block).
         let b0_pieces = if parts > 1 { x_bucket_pieces(parts) } else { 1 };
@@ -1604,8 +1605,9 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
         // a thread waiting there may take a helper's task of this build. A gang then kept the
         // helpers of its first pass until it closed, so such a thread held the search's frames (its
         // POST) across every pass of Phase 2; a one-latch pass's helpers leave once its items run
-        // out, so it is held one pass at most, as a gang's helper now is (`XGang::serve`, which
-        // Pass 1 keeps, `x_pass1_close_block`).
+        // out, so it is held one pass at most (a gang's helper now, once that job can go on, for
+        // the wait for one pass and that pass at most: `XGang::serve`, which Pass 1 keeps,
+        // `x_pass1_close_block`; line RG item X 3a-nits).
         let passes = XBucketPasses::latched(parts, None);
         let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
             res.workers,

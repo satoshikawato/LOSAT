@@ -1189,8 +1189,9 @@ impl SubjectFinds {
     /// read's refusal of such a record came at the first query read that the scope found as it. The
     /// refusal names the id of the found query that the scope finds the record by
     /// (`IdScope::collision` of the query's ids); a find of several queries or of none numbered
-    /// names the first query read (by number, below `read.end`) whose ids the scope finds as
-    /// another record, as the read's refusal did; else the record's id.
+    /// names, alike, the first query read (by number, below `read.end`) that the record's lookup
+    /// finds as weakly (by its Seq-align id, else its display id), where the read's refusal of the
+    /// record came, not a query found as another record; else the record's id.
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
@@ -1248,10 +1249,25 @@ impl SubjectFinds {
                     Collision::Differs { id } => query.ids.get(id),
                     _ => None,
                 };
-            let named = match item {
-                Some(_) => query.and_then(met_id),
-                None if unseen => None,
-                None => (0..read.end).find_map(|item| record(item)?.believed.and_then(met_id)),
+            let named = match (item, found) {
+                (Some(_), _) => query.and_then(met_id),
+                // The first query read that the record's lookup finds, as weakly as `found`
+                // (a scope of that one query, `QueryIndex::found`, `display_found`).
+                (None, Some((found, own))) => (0..read.end).find_map(|item| {
+                    let query = record(item)?.believed?;
+                    met_id(query).filter(|_| {
+                        let one = crate::seqid::relation::QueryIndex::of_shown(
+                            query.ids.iter().map(|id| (0, id)),
+                        );
+                        let one_found = if own {
+                            one.found(keys)
+                        } else {
+                            one.display_found(keys)
+                        };
+                        one_found.is_some_and(|one_found| one_found.weak() == found.weak())
+                    })
+                }),
+                (None, None) => None,
             }
             .unwrap_or(&ids[met])
             .clone();

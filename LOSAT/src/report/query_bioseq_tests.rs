@@ -4818,13 +4818,18 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     use crate::blastinput::query_batch::SubjectFinds;
     use crate::seqid::id_scope::{subject_find_refusal, IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
-    // (the subject, the query) of the probe's pairs: own, display (`x76/fx`).
+    // (the subject, the query) of the probe's pairs: own, display (`x76/fx`). The subjects after
+    // the first, separated by a space, are other `-subject` records of the scope (not resolved).
     let resolve = |(subject_ids, query_ids): (&str, &str),
                    writers: Vec<FoundWriter<'static>>,
                    program: (Program, &str)| {
         let scope = IdScope::new();
-        let subject_record = believed(subject_ids);
+        let mut subjects = subject_ids.split(' ');
+        let subject_record = believed(subjects.next().unwrap());
         scope.add_record(&subject_record.ids, mark(b"MKW"), "subject");
+        for other in subjects {
+            scope.add_record(&believed(other).ids, mark(b"MKW"), "subject");
+        }
         // The queries, separated by a space; those after a `/` are a later batch's (a leading `/`:
         // a call after others of one run, which holds none of the run's first batch).
         let first = query_ids
@@ -4982,6 +4987,28 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         ),
         Ok((vec![4], Some(id("gb|KCW91004.1|")), None))
     );
+    // ... and not a query read before them that the scope finds as another `-subject` record
+    // (`lcl|kco1`, whose own find is written; fix round F4 of #1991, input `sev`), in the first
+    // batch or a later one.
+    for queries in [
+        "lcl|kco1 / gb|KCW91004.1| gb|KCW91004.2|",
+        "lcl|kco1 gb|KCW91004.2| gb|KCW91004.1|",
+    ] {
+        let named = if queries.contains('/') {
+            "gb|KCW91004.1|"
+        } else {
+            "gb|KCW91004.2|"
+        };
+        assert_eq!(
+            resolve(
+                ("gb|KCW91004| lcl|kco1", queries),
+                vec![FoundWriter::Table(None)],
+                blastp
+            ),
+            Ok((vec![4], Some(id(named)), None)),
+            "{queries}"
+        );
+    }
 }
 
 // Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, F3): two queries with a `-subject`

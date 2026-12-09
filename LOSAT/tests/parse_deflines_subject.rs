@@ -209,6 +209,59 @@ fn blastx_and_tblastn_refuse_a_query_and_a_subject_with_one_id() {
     );
 }
 
+// The pairwise report (outfmt 0) of BLASTN and BLASTP shows a `-subject` record that NCBI's scope
+// finds as a query with the query's title, in its heading and its description line, and not the
+// record's own title (line RG-XT item X7-6 fix round F3, review RR-a3 N1): a record without an id
+// (generated id `lcl|Subject_1`) found by the query `>Subject_1 a`, and the record
+// `lcl|Subject_1 subjtitle` found by the query `lcl|Subject_1 later`. The rows
+// `db.x76.{blastn,blastp}.gen.f0` and `db.x76.blastp.subj1_titled.f0` hold NCBI's bytes.
+#[test]
+fn blastn_and_blastp_outfmt_0_show_a_subject_found_as_a_query_with_the_query_s_title() {
+    for &(program, query_letters, subject_letters) in &PROGRAMS[..2] {
+        for (tag, queries, subjects, title, own_title) in [
+            ("gen0", ["Subject_1 a"], [""], "a", None),
+            (
+                "titled0",
+                ["lcl|Subject_1 later"],
+                ["lcl|Subject_1 subjtitle"],
+                "later",
+                Some("subjtitle"),
+            ),
+        ] {
+            let (status, stdout, stderr) = run(
+                tag,
+                program,
+                query_letters,
+                subject_letters,
+                &queries,
+                &subjects,
+                "0",
+            );
+            assert_eq!(status, 0, "{program} {tag}: {stderr}");
+            let stdout = String::from_utf8_lossy(&stdout);
+            let lines: Vec<&str> = stdout.lines().collect();
+            let heading = format!("> {title}");
+            let headings: Vec<&str> = lines
+                .iter()
+                .copied()
+                .filter(|line| line.starts_with('>'))
+                .collect();
+            assert_eq!(headings, [heading.as_str()], "{program} {tag}: {stdout}");
+            let table = lines
+                .iter()
+                .position(|line| line.starts_with("Sequences producing significant alignments:"))
+                .unwrap_or_else(|| panic!("{program} {tag}: {stdout}"));
+            assert!(
+                lines[table + 2].starts_with(&format!("{title} ")),
+                "{program} {tag}: {stdout}"
+            );
+            if let Some(own_title) = own_title {
+                assert!(!stdout.contains(own_title), "{program} {tag}: {stdout}");
+            }
+        }
+    }
+}
+
 // NCBI BLAST+ 2.17.0 on these records (probe of fix round 1 of line RG-X item X7-1w,
 // fix1/tests_probe): a subject `NP_000001` beside a query `NP_000001.1` is shown as the query
 // (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`), which LOSAT writes (line RG-XT item X7-6,

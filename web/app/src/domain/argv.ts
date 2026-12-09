@@ -231,13 +231,41 @@ export function toShellCommand(argv: readonly string[], output: RunOutput, env?:
 
 /** The words of `toShellCommand`'s command. */
 export function commandWords(argv: readonly string[], output: RunOutput, env?: CommandEnv): readonly string[] {
-  const prefix = env?.blastdb !== undefined && env.blastdb !== '' ? [`BLASTDB=${env.blastdb}`] : [];
+  const prefix = envWords(env);
   if (output === CUSTOM_OUTPUT) {
     return isFilesOutput(argv, output) ? [...prefix, 'losat', ...argv, '-out', FILES_OUT] : [...prefix, 'losat', ...argv];
   }
+  return [...prefix, 'losat', ...withoutOutfmt(argv), '-outfmt', String(output)];
+}
+
+/**
+ * The steps of the command that makes an output of a run from its archive (DESIGN §5.4), each with `commandWords`' prefix
+ * and `losat`: the run's command with `-outfmt 11 -out <archive name>` in place of its -outfmt, which writes the archive
+ * under its name (`archiveFileName`), then blast_formatter's words (`madeFormatterArgv`), which make the output from it.
+ * The shell runs the second after the first has succeeded (`&&`).
+ */
+export function madeCommandWords(
+  argv: readonly string[],
+  archiveName: string,
+  formatterArgv: readonly string[],
+  env?: CommandEnv,
+): readonly (readonly string[])[] {
+  const prefix = envWords(env);
+  return [
+    [...prefix, 'losat', ...withoutOutfmt(argv), '-outfmt', '11', '-out', archiveName],
+    [...prefix, 'losat', ...formatterArgv],
+  ];
+}
+
+/** The `BLASTDB=<folders>` before `losat`, where the run has one. */
+function envWords(env: CommandEnv | undefined): readonly string[] {
+  return env?.blastdb !== undefined && env.blastdb !== '' ? [`BLASTDB=${env.blastdb}`] : [];
+}
+
+/** An argv without its -outfmt (`outfmtOption`). */
+function withoutOutfmt(argv: readonly string[]): readonly string[] {
   const option = outfmtOption(argv);
-  const words = option === undefined ? argv : [...argv.slice(0, option.at), ...argv.slice(option.at + option.words)];
-  return [...prefix, 'losat', ...words, '-outfmt', String(output)];
+  return option === undefined ? argv : [...argv.slice(0, option.at), ...argv.slice(option.at + option.words)];
 }
 
 const SAFE_SHELL_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;

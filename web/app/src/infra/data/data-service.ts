@@ -42,6 +42,7 @@ import type {
   CleanupState,
   DataGateway,
   KeptRun,
+  MadeOf,
   ResultSetRef,
   RunInput,
   SessionFileRef,
@@ -152,7 +153,10 @@ interface StagedToolFile {
 
 interface StagedToolRun {
   readonly state: 'staged';
-  readonly token: string;
+  /** The directory of the run's blocks: `tools/<token>`, or a search run's `made-<hash>` (`openToolRun`'s `madeOf`). */
+  readonly prefix: string;
+  /** The search run whose archive the run formats (`MadeOf.runId`), whose deletion deletes it; absent for a run of Tools. */
+  readonly madeOf: string | undefined;
   /** The commands of the run, one after another (toolOutput). */
   chain: Promise<unknown>;
   readonly stdout: BlockWriter;
@@ -170,7 +174,8 @@ interface CommittedToolFile extends StoredToolFile {
 
 interface CommittedToolRun {
   readonly state: 'committed';
-  readonly token: string;
+  readonly prefix: string;
+  readonly madeOf: string | undefined;
   readonly stdoutSize: number;
   readonly stderrSize: number;
   readonly files: ReadonlyMap<string, CommittedToolFile>;
@@ -511,21 +516,31 @@ export class DataService implements DataGateway {
 
   // --- tool runs and OPFS-backed session files (WW3b) -----------------------------------
 
-  async openToolRun(runId: string): Promise<void> {
+  async openToolRun(runId: string, madeOf?: MadeOf): Promise<void> {
     if (this.runs.has(runId) || this.toolRuns.has(runId)) throw new Error(`run ${runId} already exists`);
-    const token = this.deps.newToken();
+    // An output made from a search run's archive is kept among that run's blocks, one directory per -outfmt value
+    // (DESIGN §5.2's `out-<hash>` and `diag-<hash>` are its `stdout` and `stderr`), so that it goes with the run.
+    let prefix: string;
+    if (madeOf === undefined) prefix = toolRunPrefix(this.deps.newToken());
+    else {
+      const search = this.runs.get(madeOf.runId);
+      if (search?.state !== 'committed') throw new Error(`run ${madeOf.runId} has no stored results`);
+      prefix = `${runPrefix(search.token)}/made-${await sha256Hex(madeOf.value)}`;
+      if (this.runs.get(madeOf.runId) !== search) throw new Error(`run ${madeOf.runId} has no stored results`);
+    }
     let stdout: BlockWriter;
     let stderr: BlockWriter;
     try {
-      stdout = await this.storage.store.create(toolBlockPath(token, 'stdout'));
-      stderr = await this.storage.store.create(toolBlockPath(token, 'stderr'));
+      stdout = await this.storage.store.create(`${prefix}/stdout`);
+      stderr = await this.storage.store.create(`${prefix}/stderr`);
     } catch (error) {
-      await this.storage.store.removeAll(toolRunPrefix(token)).catch(() => undefined);
+      await this.storage.store.removeAll(prefix).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
     const run: StagedToolRun = {
       state: 'staged',
-      token,
+      prefix,
+      madeOf: madeOf?.runId,
       chain: Promise.resolve(),
       stdout,
       stderr,
@@ -588,7 +603,8 @@ export class DataService implements DataGateway {
       | { readonly kind: 'tool'; readonly runId: string; readonly run: StagedToolRun | CommittedToolRun };
     const entries: Entry[] = [
       ...[...this.runs].map(([runId, run]): Entry => ({ kind: 'search', runId, run })),
-      ...[...this.toolRuns].map(([runId, run]): Entry => ({ kind: 'tool', runId, run })),
+      // An output made from a search run's archive is in that run's directory, which the run's check reads.
+      ...[...this.toolRuns].filter(([, run]) => run.madeOf === undefined).map(([runId, run]): Entry => ({ kind: 'tool', runId, run })),
     ];
     const outcomes: StoredOutcome[] = entries.map(() => 'kept');
     let next = 0;
@@ -629,7 +645,7 @@ export class DataService implements DataGateway {
     if (run.state !== 'committed') return 'kept';
     let failure: { readonly error: unknown } | undefined;
     try {
-      await this.storage.store.read(toolBlockPath(run.token, 'stdout'), 0, Math.min(1, run.stdoutSize));
+      await this.storage.store.read(`${run.prefix}/stdout`, 0, Math.min(1, run.stdoutSize));
     } catch (error) {
       failure = { error };
     }
@@ -653,7 +669,7 @@ export class DataService implements DataGateway {
     // Best effort, and never throws: a store that throws at once is caught like one that rejects.
     const removeToolBlocks = async () => {
       try {
-        await this.storage.store.removeAll(toolRunPrefix(run.token));
+        await this.storage.store.removeAll(run.prefix);
       } catch {
         // Ignored, as a removal that failed always was.
       }
@@ -705,7 +721,7 @@ export class DataService implements DataGateway {
         if (match === null) throw new Error(`invalid tool output key ${cmd.key}`);
         if (run.files.has(cmd.key)) throw new Error(`tool output ${cmd.key} is already open`);
         const blockName = `f${match[1]}`;
-        const writer = await this.storage.store.create(toolBlockPath(run.token, blockName));
+        const writer = await this.storage.store.create(`${run.prefix}/${blockName}`);
         if (this.toolRuns.get(runId) !== run) {
           await removeToolBlocks();
           reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
@@ -752,7 +768,8 @@ export class DataService implements DataGateway {
         }
         this.toolRuns.set(runId, {
           state: 'committed',
-          token: run.token,
+          prefix: run.prefix,
+          madeOf: run.madeOf,
           stdoutSize,
           stderrSize,
           files: committedFiles,
@@ -769,16 +786,16 @@ export class DataService implements DataGateway {
   private committedToolOutput(runId: string, key: string): { readonly path: string; readonly size: number } {
     const run = this.toolRuns.get(runId);
     if (run?.state !== 'committed') throw new Error(`tool run ${runId} has no committed output`);
-    if (key === 'stdout') return { path: toolBlockPath(run.token, 'stdout'), size: run.stdoutSize };
-    if (key === 'stderr') return { path: toolBlockPath(run.token, 'stderr'), size: run.stderrSize };
+    if (key === 'stdout') return { path: `${run.prefix}/stdout`, size: run.stdoutSize };
+    if (key === 'stderr') return { path: `${run.prefix}/stderr`, size: run.stderrSize };
     const file = run.files.get(key);
     if (file === undefined) throw new Error(`tool run ${runId} has no output ${key}`);
-    return { path: toolBlockPath(run.token, file.blockName), size: file.size };
+    return { path: `${run.prefix}/${file.blockName}`, size: file.size };
   }
 
   private async dropTool(runId: string, run: StagedToolRun | CommittedToolRun): Promise<void> {
     this.toolRuns.delete(runId);
-    await this.storage.store.removeAll(toolRunPrefix(run.token));
+    await this.storage.store.removeAll(run.prefix);
   }
 
   async storageInfo(): Promise<StorageInfo> {
@@ -910,6 +927,8 @@ export class DataService implements DataGateway {
   private async drop(runId: string, run: StagedRun | CommittedRun): Promise<void> {
     this.runs.delete(runId);
     if (run.state === 'staged') run.receiver.close();
+    // The outputs made from its archive are blocks of its directory.
+    for (const [id, made] of [...this.toolRuns]) if (made.madeOf === runId) this.toolRuns.delete(id);
     await this.storage.store.removeAll(runPrefix(run.token));
   }
 
@@ -953,8 +972,10 @@ function toolRunPrefix(token: string): string {
   return `tools/${token}`;
 }
 
-function toolBlockPath(token: string, name: string): string {
-  return `${toolRunPrefix(token)}/${name}`;
+/** The SHA-256 of a text's UTF-8 bytes, in lower-case hex: the name of an output made from a run's archive. */
+async function sha256Hex(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function sessionFilePrefix(token: string): string {

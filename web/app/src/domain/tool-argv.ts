@@ -4,8 +4,9 @@
 // displayed beside "Run LOSAT" as `losat windowmasker ...` and shown in Run details. Defaults are
 // omitted; Make counts and Convert counts write `-out wmasker.<sformat>` until the user edits it.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
-import { splitOptions } from './argv';
+import { optionValue, splitOptions } from './argv';
 import { primaryBlastDb } from './blast-db';
+import { FILES_OUT, formatNumber } from './output-format';
 import { isSeqdbList } from './list-flags';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
 import {
@@ -224,6 +225,45 @@ export function buildBlastFormatterArgv(input: BlastFormatterArgvInput): readonl
   pushOptionWords(argv, blastFormatterOptionParameters(input.description), input.values, BLAST_FORMATTER_BLOCK_FLAGS, input.fileNames);
   pushExtraWords(argv, input.extra);
   return Object.freeze(argv);
+}
+
+/**
+ * The values of blast_formatter's formatting options (`blastFormatterOptionParameters`) that a search's argv gives, for an
+ * output made from the search's archive (DESIGN §5.3): the options that blast_formatter takes; the search's other options
+ * are in the archive. A flag is set where the argv names it, an option with a value takes the argv's (`optionValue`).
+ */
+export function formatterValues(argv: readonly string[], description: ToolDescription | undefined): FormValues {
+  const values: Record<string, FieldValue> = {};
+  for (const param of blastFormatterOptionParameters(description)) {
+    if (param.kind === 'Flag') {
+      if (argv.includes(param.flag)) values[param.flag] = true;
+    } else {
+      const value = optionValue(argv, param.flag);
+      if (value !== undefined) values[param.flag] = value;
+    }
+  }
+  return values;
+}
+
+/**
+ * The blast_formatter argv that makes -outfmt `value` from the archive of a search of `argv`, kept under `archiveName`
+ * (`archiveFileName`): the form's builder (`buildBlastFormatterArgv`) with the search's formatting options
+ * (`formatterValues`), and `-out results` for 13 and 14, whose files the CLI writes under that base (FILES_OUT).
+ */
+export function madeFormatterArgv(
+  argv: readonly string[],
+  archiveName: string,
+  value: string,
+  description: ToolDescription | undefined,
+): readonly string[] {
+  const number = formatNumber(value);
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: value,
+    ...(number === 13 || number === 14 ? { outName: FILES_OUT } : {}),
+    values: formatterValues(argv, description),
+    ...(description === undefined ? {} : { description }),
+  });
 }
 
 /** Count of changed options inside the collapsible "Formatting options" section (plus Additional options). */

@@ -1,4 +1,4 @@
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type PrintedKind, type RunFileOption, type RunOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type PrintedKind, type RunFileOption, type RunOutput, type StoredOutput } from 'losat/domain';
 // The compatibility outputs that LOSAT Web stores and exports byte for byte: the formats that every
 // run writes, and the output of the argv's own -outfmt: any other format that the CLI writes, and
 // 6 or 7 with fields (WA2-OP-03 and W11, Owner 2026-11-05; docs/web/abi_v2.md §5, §7).
@@ -193,10 +193,37 @@ export function outfmtOf(argv: readonly string[], output: RunOutput): string {
 export function outputFileName(run: ExportedRun, output: RunOutput): string {
   // The run's own -outfmt 11 is its archive: the archive's one name.
   if (output === archiveOutput(run.argv)) return archiveFileName(run);
-  const number = outputNumber(run.argv, output);
-  const format = output === CUSTOM_OUTPUT && configures(outfmtOf(run.argv, output)) ? `${number}-custom` : String(number);
+  return formatFileName(run, outfmtOf(run.argv, output));
+}
+
+/**
+ * The file name of -outfmt `value` of a run, stored (`outputFileName`) or made from its archive (DESIGN §5.3): the run's
+ * start of names, the format's number (`-custom` after it where words configure it) and its extension.
+ */
+export function formatFileName(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>, value: string): string {
+  const number = formatNumber(value) ?? 0;
+  const format = configures(value) ? `${number}-custom` : String(number);
   const { extension } = FILE_TYPES[number] ?? TEXT_FILE;
   return `${exportPrefix(run)}.outfmt${format}.${extension}`;
+}
+
+/** The media type of the file of -outfmt `value` (`formatFileName`). */
+export function formatMediaType(value: string): string {
+  return (FILE_TYPES[formatNumber(value) ?? 0] ?? TEXT_FILE).type;
+}
+
+/**
+ * Where a run of `argv` keeps -outfmt `value`, if it does (DESIGN §5.3): the argv's own -outfmt value is its own output,
+ * 0, 6 and 7 without the words that configure them are the formats that every run writes, and 11 is the run's archive
+ * (`archiveOutput`); undefined for a value that is made from the archive by blast_formatter.
+ */
+export function storedOutputOf(argv: readonly string[], value: string): StoredOutput | undefined {
+  const trimmed = value.replace(NCBI_SPACE, '');
+  if (trimmed !== '' && trimmed === customOutfmt(argv)) return CUSTOM_OUTPUT;
+  const number = formatNumber(trimmed);
+  if (number === ARCHIVE_FORMAT) return archiveOutput(argv);
+  if ((number === 0 || number === 6 || number === 7) && !configures(trimmed)) return number;
+  return undefined;
 }
 
 /**

@@ -24,9 +24,9 @@ import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
-import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
+import { DIAGNOSTICS_STREAM, isStoredOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
 import type { CountsUse } from '../../domain/counts.js';
-import type { RunOutput } from '../../domain/output-format.js';
+import type { StoredOutput } from '../../domain/output-format.js';
 import { ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import {
   discardSignal,
@@ -665,9 +665,9 @@ function inUse<T>(use: InstanceUse | undefined, body: () => T): T {
  * file of -logfile), nowhere, or the error that ended the run (an output that a failed run does not keep, version 7). Another
  * number breaks the ABI.
  */
-function discardedOutput(bytes: Uint8Array): [RunOutput, OutputPlace] {
+function discardedOutput(bytes: Uint8Array): [StoredOutput, OutputPlace] {
   const { stream, errorStream, ended } = discardSignal(bytes);
-  if (!isRunOutput(stream)) throw new Error(`the engine discarded stream ${stream}, which is not an output of a run`);
+  if (!isStoredOutput(stream)) throw new Error(`the engine discarded stream ${stream}, which is not an output of a run`);
   const error: OutputPlace | undefined = ended ? 'run' : errorStream === undefined ? 'nowhere' : PLACES.get(errorStream);
   if (error === undefined) throw new Error(`the engine put the error of output stream ${stream} on stream ${errorStream}, which holds no error`);
   return [stream, error];

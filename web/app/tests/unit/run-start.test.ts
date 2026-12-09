@@ -3,15 +3,25 @@
 // of `start` and of a registry file held in memory, `validate` with the registry file of -conffile on
 // the Data worker's instance, the Engine worker's runtime (the registry file for one search, the
 // files of stream 8 apart from the outputs, with the result or the error), the gateway that hands
-// them on, and the names of their downloads. The coordinator, the draft and the results have their
-// cases in coordinator.test.ts, draft.test.ts and results.test.ts. With LOSAT_WEB_REACTORS, the same
+// them on, and the names of their downloads; and the run's archive (stream 13, line WUX's WUX-3), which the
+// Engine worker sends to the Data worker as it sends the outputs. The coordinator, the draft and the results have
+// their cases in coordinator.test.ts, draft.test.ts and results.test.ts. With LOSAT_WEB_REACTORS, the same
 // calls go to the built serial reactor.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { instantiateSerial, reactorControl, reopening, RunDirectory, WasmEngine } from 'losat';
-import { readStoredZip, type RegistryFile, type RunFile } from 'losat/domain';
-import { FileReadError, isFileReadError, runFilesOf, runOutputFailedOf, withRunFiles, type EngineRunRequest } from 'losat/ports';
+import { instantiateSerial, reactorControl, reopening, RunDirectory, RunOutputReceiver, WasmEngine } from 'losat';
+import { ARCHIVE_STREAM, readStoredZip, type OutputPlace, type RegistryFile, type RunFile } from 'losat/domain';
+import {
+  DIAGNOSTICS_STREAM,
+  FileReadError,
+  HITS_STREAM,
+  isFileReadError,
+  runFilesOf,
+  runOutputFailedOf,
+  withRunFiles,
+  type EngineRunRequest,
+} from 'losat/ports';
 import { findReactors } from '../../build/reactors';
 import { outputFileName, runFileName } from '../../src/domain/output-format';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
@@ -539,7 +549,8 @@ describe("the Data worker's validate with the registry file of -conffile", () =>
  * the archive of `runFiles` on stream 8 (in two chunks), and then fails with `fail`, or stops.
  * `heldName` is the name of a file that the instance holds (a WindowMasker counts file): `file_begin`
  * refuses it, as the adapter does. `discard`: after outfmt 6, the signal of stream 9 that discards
- * it (its bytes), then outfmt 7 (ABI v2 §5).
+ * it (its bytes), then outfmt 7 (ABI v2 §5). `archive`: the chunks of the run's archive (stream 13), after outfmt 6
+ * and the warnings.
  */
 /** The signal of stream 10 (ABI v2 §5): the place of the run's messages, 4 bytes (line WQA's sweep, D7, 2026-11-20). */
 function placeSignal(place: number): Uint8Array {
@@ -562,6 +573,7 @@ function fakeAbi(
     heldName?: string;
     discard?: Uint8Array;
     warnings?: readonly Uint8Array[];
+    archive?: readonly Uint8Array[];
     messages?: Uint8Array | 'none';
     /** The run prints this text in place of a search (its start says `prints: 'help'`). */
     printed?: Uint8Array;
@@ -636,6 +648,7 @@ function fakeAbi(
       }
       sink(6, encode('q\ts\n'));
       for (const chunk of options.warnings ?? []) sink(3, chunk);
+      for (const chunk of options.archive ?? []) sink(ARCHIVE_STREAM, chunk);
       if (options.discard !== undefined) {
         sink(DISCARD_STREAM, options.discard);
         sink(7, encode('# 0 hits found\n'));
@@ -886,6 +899,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     // the run fails.
     for (const [bytes, error] of [
       [signal(1, 3), 'which is not an output of a run'],
+      [signal(14, 3), 'which is not an output of a run'],
       [signal(0x1000006, 3), 'which is not an output of a run'],
       [signal(6, 6), 'on stream 6, which holds no error'],
     ] as const) {
@@ -1132,6 +1146,77 @@ describe("the Engine worker's runtime and the files of a run", () => {
     await expect(runtime.run({ ...database, subject: run.subject! }, sink, () => undefined)).rejects.toThrow('a run of -db has no subject: give no subject');
     await expect(runtime.run({ ...withoutSubject }, sink, () => undefined)).rejects.toThrow('this run needs a subject (or -db)');
     close();
+  });
+});
+
+// --- the run's archive (stream 13) -----------------------------------------------------------------
+
+// Line WUX's WUX-3 (DESIGN §5.2): every search writes its archive (`-outfmt 11`) on stream 13 beside its outputs, which
+// the host stores as a file of the run (`ARCHIVE_STREAM`, a `StoredOutput`, not a `RunOutput`). Its chunks and its
+// discard (the adapter discards it with every failed run) take the way of an output's, from the Engine worker's
+// runtime to the Data worker's receiver; the HSP records and the diagnostics are still no output that a discard may name.
+describe("the run's archive (stream 13) on the way from the engine to the Data worker", () => {
+  const signal = (stream: number, place: number) => {
+    const bytes = new Uint8Array(8);
+    new DataView(bytes.buffer).setUint32(0, stream, true);
+    new DataView(bytes.buffer).setUint32(4, place, true);
+    return bytes;
+  };
+
+  it("sends the archive's chunks to the Data worker in their order among the run's outputs", async () => {
+    const archive = [encode('Blast4-archive ::= {\n'), encode('}\n')];
+    const { abi } = fakeAbi({ warnings: [encode('Warning: w\n')], archive });
+    const { run, sink, delivered, close } = workerRun([]);
+    await runtimeWith(abi).run(run, sink, () => undefined);
+    expect(await delivered()).toEqual([
+      { type: 'chunk', stream: 6, bytes: encode('q\ts\n') },
+      { type: 'chunk', stream: DIAGNOSTICS_STREAM, bytes: encode('Warning: w\n') },
+      { type: 'chunk', stream: ARCHIVE_STREAM, bytes: archive[0] },
+      { type: 'chunk', stream: ARCHIVE_STREAM, bytes: archive[1] },
+      { type: 'end', chunks: 4, bytes: 4 + 11 + archive[0]!.length + archive[1]!.length },
+    ]);
+    close();
+  });
+
+  it("forwards the engine's discard of the archive (stream 9) with where its error is", async () => {
+    for (const [place, error] of [
+      [3, 'diagnostics'],
+      [PLACE_RUN, 'run'],
+    ] as const) {
+      const { abi } = fakeAbi({ discard: signal(ARCHIVE_STREAM, place) });
+      const { run, sink, delivered, close } = workerRun([]);
+      await runtimeWith(abi).run(run, sink, () => undefined);
+      expect(await delivered()).toEqual([
+        { type: 'chunk', stream: 6, bytes: encode('q\ts\n') },
+        { type: 'discard', stream: ARCHIVE_STREAM, error },
+        { type: 'chunk', stream: 7, bytes: encode('# 0 hits found\n') },
+        { type: 'end', chunks: 2, bytes: 19 },
+      ]);
+      close();
+    }
+  });
+
+  it("lets the Data worker's receiver take the archive's chunks and its discard; a discard of the HSP records or the diagnostics still breaks the run", async () => {
+    const chunks: Array<readonly [number, Uint8Array]> = [];
+    const discards: Array<readonly [number, OutputPlace]> = [];
+    const receiver = new RunOutputReceiver(
+      (stream, bytes) => void chunks.push([stream, bytes]),
+      (stream, error) => void discards.push([stream, error]),
+    );
+    receiver.postMessage({ type: 'chunk', stream: ARCHIVE_STREAM, bytes: encode('archive') });
+    receiver.postMessage({ type: 'discard', stream: ARCHIVE_STREAM, error: 'run' });
+    receiver.postMessage({ type: 'fail', chunks: 1, bytes: 7 });
+    expect(await receiver.finished).toEqual({ state: 'failed' });
+    expect(chunks).toEqual([[ARCHIVE_STREAM, encode('archive')]]);
+    expect(discards).toEqual([[ARCHIVE_STREAM, 'run']]);
+    for (const stream of [HITS_STREAM, DIAGNOSTICS_STREAM]) {
+      const broken = new RunOutputReceiver(
+        () => undefined,
+        () => undefined,
+      );
+      broken.postMessage({ type: 'discard', stream, error: 'run' });
+      expect(await broken.finished).toEqual({ state: 'broken', detail: 'a message that is not part of the run output protocol arrived' });
+    }
   });
 });
 

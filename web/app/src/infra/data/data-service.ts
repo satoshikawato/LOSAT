@@ -10,6 +10,7 @@
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
 import { RunOutputReceiver } from 'losat';
 import {
+  ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   failureText,
   OUTPUT_FORMATS,
@@ -19,6 +20,7 @@ import {
   type OutputPlace,
   type RecordKey,
   type RunOutput,
+  type StoredOutput,
 } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
@@ -94,6 +96,7 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   6: 'out6',
   7: 'out7',
   [CUSTOM_OUTPUT]: 'outcustom',
+  [ARCHIVE_STREAM]: 'arch',
   [HITS_STREAM]: 'hits',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
@@ -820,11 +823,14 @@ export class DataService implements DataGateway {
    * §5: it failed alone, or its search failed in a run of two searches), and drops what the run received of it: the
    * output stays empty. After a failure, the run keeps nothing.
    */
-  private clear(run: StagedRun, stream: RunOutput, error: OutputPlace): void {
+  private clear(run: StagedRun, stream: StoredOutput, error: OutputPlace): void {
     if (run.failure !== undefined) return;
     try {
       const writer = run.writers.get(stream);
-      if (writer === undefined) throw new Error(`The engine discarded output stream ${stream}, which this run does not write`);
+      // `openRun` opens no archive (stream 13), which is not one of the outputs of `failed` either (`ResultSetRef.failed`).
+      if (writer === undefined || stream === ARCHIVE_STREAM) {
+        throw new Error(`The engine discarded output stream ${stream}, which this run does not write`);
+      }
       writer.clear();
     } catch (error) {
       run.failure = toError(error);

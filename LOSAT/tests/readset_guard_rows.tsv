@@ -1,7 +1,7 @@
 row	rc	known	argv
 # Rows of readset_guard.py: a name, the exit status of the run, the findings an open item owns (leak:PATH@ITEM or over:PATH@ITEM, comma-separated; - for none), the argv (shell words, run in the corpus).
 # Exit other than 0: blastn-gilist4 2 (n4 has no GI index; NCBI 2.17.0 exits 2 alike), half4-entry 1 (entry not found, as NCBI), blastdbcmd-entry-ord5 1 (NCBI 2.17.0 resolves no `gnl|BL_ORD_ID|` id on a version 5 volume: entry not found, 1), blastdbcmd-entry-pig 1 (n5 holds no PIG: entry not found, as NCBI), blastdbcmd-entry-gi5 1 (n5 holds no GI: entry not found, as NCBI), half4-entry-ti 1 (h4 has no trace id index and an incomplete string index: entry not found, as NCBI), half4-blastn 1 (LOSAT refuses the Seq-align id its formatter cannot find; NCBI 2.17.0 stops on a null pointer, 255).
-# Over-predictions kept by decision (in the known column, owned by the item that decided them): blastdbcmd-entry-gi5 n5.nhr, n5.nsq (D41; a version 5 `gi|N` is looked up as the accession N of the LMDB file where no GI index finds it, NCBI 2.17.0 blastdbcmd.cpp:186-197, and NCBI opens .nhr and .nsq only when the LMDB file finds it, seqdbimpl.cpp:1237-1250; the prediction counts them without the lookup, an upper bound, decision 162b of line WQA-LOG; n5's LMDB file holds no accession 1).
+# Over-predictions kept by decision (in the known column, owned by the item that decided them): blastdbcmd-entry-gi5 n5.nhr, n5.nsq (D41; a version 5 `gi|N` is looked up as the accession N of the LMDB file where no GI index finds it, NCBI 2.17.0 blastdbcmd.cpp:186-197, and NCBI opens .nhr and .nsq only when the LMDB file finds it, seqdbimpl.cpp:1237-1250; the prediction counts them without the lookup, an upper bound, decision 162b of line WQA-LOG; n5's LMDB file holds no accession 1); taxdb.btd, taxdb.bti of 13 rows (D35, decision 62 of line WQA: content-dependent, recorded as D26 does): the read set is decided from the command line before the run, and by the corpus's content these runs end without a taxonomy look-up: blastn-negtaxids, blastn-negtaxidlist (every n5 subject has taxid 9606 and is excluded: no hit), blastn-filtdb (n4 holds the query's sequence, so the query is masked: no hit), blastn-gilist4 (n4 has no GI index: exit 2 before the search), blastdbcmd-entry-ord, blastdbcmd-batch4, half4-all, half4-entry-ord (version 4 volumes made without a taxid map: no taxid to look up), blastdbcmd-entry-ord5, blastdbcmd-entry-pig, blastdbcmd-entry-gi5, half4-entry, half4-entry-ti (entry not found).
 blastn-db	0	-	blastn -db n5 -query nq.fa -outfmt 6
 blastn-db4	0	-	blastn -db n4 -query nq.fa -outfmt 6
 blastn-fmt0	0	-	blastn -db n5 -query nq.fa -outfmt 0
@@ -10,14 +10,14 @@ blastn-seqidlist	0	over:n5.nos@D26	blastn -db n5 -query nq.fa -outfmt 6 -seqidli
 blastn-seqidlist4	0	-	blastn -db n4 -query nq.fa -outfmt 6 -seqidlist nids.txt
 blastn-taxids	0	over:n5.not@D26	blastn -db n5 -query nq.fa -outfmt 6 -taxids 9606
 blastn-taxidlist	0	over:n5.not@D26	blastn -db n5 -query nq.fa -outfmt 6 -taxidlist tl.txt
-blastn-negtaxids	0	-	blastn -db n5 -query nq.fa -outfmt 6 -negative_taxids 9606
-blastn-negtaxidlist	0	-	blastn -db n5 -query nq.fa -outfmt 6 -negative_taxidlist tl.txt
+blastn-negtaxids	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastn -db n5 -query nq.fa -outfmt 6 -negative_taxids 9606
+blastn-negtaxidlist	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastn -db n5 -query nq.fa -outfmt 6 -negative_taxidlist tl.txt
 blastn-tax-taxids	0	over:n5.not@D26	blastn -db n5 -query nq.fa -outfmt '6 sseqid staxids sscinames' -taxids 9606
-blastn-gilist4	2	over:n4.nhr@D26,over:n4.nsd@D26,over:n4.nsi@D26,over:n4.nsq@D26	blastn -db n4 -query nq.fa -outfmt 6 -gilist gis.txt
+blastn-gilist4	2	over:n4.nhr@D26,over:n4.nsd@D26,over:n4.nsi@D26,over:n4.nsq@D26,over:taxdb.btd@D35,over:taxdb.bti@D35	blastn -db n4 -query nq.fa -outfmt 6 -gilist gis.txt
 blastn-alias	0	-	blastn -db na -query nq.fa -outfmt 6
 blastn-subject	0	-	blastn -query nq.fa -subject n.fa -outfmt 6
 blastn-wmdb	0	-	blastn -db n5 -query nq.fa -window_masker_db wm.counts -outfmt 6
-blastn-filtdb	0	-	blastn -db n5 -query nq.fa -filtering_db n4 -outfmt 6
+blastn-filtdb	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastn -db n5 -query nq.fa -filtering_db n4 -outfmt 6
 blastn-strategy	0	over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26	blastn -import_search_strategy s.asn -outfmt 6
 blastp-db	0	-	blastp -db p5 -query pq.fa -outfmt 6
 blastp-tax	0	-	blastp -db p5 -query pq.fa -outfmt '6 sseqid staxids sscinames'
@@ -33,13 +33,13 @@ rpstblastn-db	0	-	rpstblastn -db deltatest -query nq.fa -outfmt 6
 blast_formatter	0	-	blast_formatter -archive a.asn -outfmt 6
 blastdbcmd-all	0	-	blastdbcmd -db n5 -entry all
 blastdbcmd-entry	0	-	blastdbcmd -db n5 -entry gnl|x|n3
-blastdbcmd-entry-ord	0	-	blastdbcmd -db n4 -entry gnl|BL_ORD_ID|3
-blastdbcmd-entry-ord5	1	-	blastdbcmd -db n5 -entry gnl|BL_ORD_ID|3
-blastdbcmd-entry-pig	1	-	blastdbcmd -db n5 -entry gnl|PIG|3
-blastdbcmd-entry-gi5	1	over:n5.nhr@D41,over:n5.nsq@D41	blastdbcmd -db n5 -entry gi|1
+blastdbcmd-entry-ord	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db n4 -entry gnl|BL_ORD_ID|3
+blastdbcmd-entry-ord5	1	over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db n5 -entry gnl|BL_ORD_ID|3
+blastdbcmd-entry-pig	1	over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db n5 -entry gnl|PIG|3
+blastdbcmd-entry-gi5	1	over:n5.nhr@D41,over:n5.nsq@D41,over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db n5 -entry gi|1
 blastdbcmd-taxids	0	-	blastdbcmd -db n5 -taxids 9606 -outfmt %a
 blastdbcmd-info	0	-	blastdbcmd -db n5 -info
-blastdbcmd-batch4	0	-	blastdbcmd -db n4 -entry_batch nids.txt
+blastdbcmd-batch4	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db n4 -entry_batch nids.txt
 blastdbcmd-list	0	-	blastdbcmd -list dbs -list_outfmt '%f %t'
 blastdbcmd-list-rec	0	-	blastdbcmd -list . -recursive -list_outfmt '%f %t'
 blastdbcmd-list-rr	0	-	blastdbcmd -list dbs -remove_redundant_dbs -list_outfmt '%f %t'
@@ -64,7 +64,7 @@ dustmasker	0	-	dustmasker -in nq.fa -outfmt interval
 segmasker	0	-	segmasker -in pq.fa
 convert2blastmask	0	-	convert2blastmask -in nm.fa -masking_algorithm repeat -masking_options none -out m.asnb
 half4-blastn	1	-	blastn -db h4 -query nq.fa -outfmt 6
-half4-entry	1	-	blastdbcmd -db h4 -entry gnl|x|n3
-half4-all	0	-	blastdbcmd -db h4 -entry all
-half4-entry-ti	1	-	blastdbcmd -db h4 -entry gnl|ti|5
-half4-entry-ord	0	-	blastdbcmd -db h4 -entry gnl|BL_ORD_ID|3
+half4-entry	1	over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db h4 -entry gnl|x|n3
+half4-all	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db h4 -entry all
+half4-entry-ti	1	over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db h4 -entry gnl|ti|5
+half4-entry-ord	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastdbcmd -db h4 -entry gnl|BL_ORD_ID|3

@@ -1,21 +1,29 @@
 <script setup lang="ts">
 // The compatibility outputs of a run, byte for byte as the engine wrote them, with the CLI
-// command of each format and their export (plan §5.8; the view filters never apply here): the
-// formats of every run, and the output of the run's own -outfmt (W10, W11). A binary output
-// (outfmt 9, and the ZIP archive of the files of 13 and 14) is exported, not shown. An output that cannot be read, or an export that is not
+// command of each format and their export (plan §5.8; the view filters never apply here). One select, "Output format",
+// offers the formats of the run by BLAST+'s names, its own -outfmt value first (WUX-3 design §5.4, `formatChoices`): those
+// that the run wrote are served as written, the others are made from its archive by blast_formatter when Download is
+// pressed (`Coordinator.format`), and the Command: line shows the two steps that make them. "Columns" choose the format
+// specifiers of 6, 7, 10 and 20 (ColumnPicker), "Delimiter" the `delim=` of 6, 7 and 10, and "SQ"/"SR" SAM's tags of 17.
+// A binary output (outfmt 9, and the ZIP archive of the files of 13 and 14) is exported, not shown. An output that cannot be read, or an export that is not
 // saved, says why (application/outputs.ts), and so does an output that the run could not write, which is empty, with
-// where its error is (`ResultSetRef.failed`; line WQA's sweep, D7, 2026-11-19 and 2026-11-20). After the formats, the files that the run made besides
+// where its error is (`ResultSetRef.failed`; line WQA's sweep, D7, 2026-11-19 and 2026-11-20), and a run whose archive is
+// lost, for the formats made from it (`archiveOf`, `archiveLostParts`). After the formats, the files that the run made besides
 // its outputs (the file of -logfile; line RG E1w-3b) are a tab of their own (RunFiles). A run that printed the command line's help or
 // version in place of a search has that text as its one output, "Help" or "Version" (PrintedText; line WQA's D14, 2026-11-20).
-import { computed, ref, useId, watch } from 'vue';
-import { CUSTOM_OUTPUT, runFileOption, type RunOutput } from 'losat/domain';
-import { formatCommand, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
+import { computed, onMounted, ref, useId, watch } from 'vue';
+import { runFileOption, type ToolDescription } from 'losat/domain';
+import { formatCommand, madeFormat, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
+import { formatChoices } from '../application/format-choices';
 import { OutputReader, OutputSaver } from '../application/outputs';
-import { failedOutput, keptOutputs } from '../application/results';
+import { archiveOf, failedOutput, keptOutputOf } from '../application/results';
 import { fromText } from '../domain/input-parts';
-import { archiveOutput, isBinaryOutput, outfmtOf } from '../domain/output-format';
+import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, storedOutputOf, type OutfmtWords } from '../domain/output-format';
+import { outfmtSpecifiers } from '../domain/tools';
+import ColumnPicker from './ColumnPicker.vue';
 import CommandText from './CommandText.vue';
-import { placeParts } from './message-place-text';
+import FormatProgress from './FormatProgress.vue';
+import { archiveLostParts, placeParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
 import OptionName from './OptionName.vue';
 import OutputText from './OutputText.vue';
@@ -30,60 +38,88 @@ import { useStore } from './useStore';
  */
 const props = withDefaults(defineProps<{ coordinator: Coordinator; run: RunView; files?: boolean }>(), { files: true });
 const emit = defineEmits<{ 'format-archive': [entry: SessionArchiveEntry] }>();
+/** The tab of the formats. */
+const FORMATS = 'formats';
 /** The tab of the run's files, after the formats. */
 const FILES = 'run-files';
 /** The tab of the text that the run printed in place of a search, its one output. */
 const PRINTED = 'printed';
-type Tab = RunOutput | typeof FILES | typeof PRINTED;
-const chosen = ref<RunOutput>(6);
-/** The tab of the run's files is chosen (the output chosen before stays read). */
+type Tab = typeof FORMATS | typeof FILES | typeof PRINTED;
+/** The tab of the run's files is chosen (the format chosen before stays). */
 const filesChosen = ref(false);
 /** What the run printed in place of a search (the command line's help or version), if it did. */
 const printed = computed(() => props.run.snapshot.prints);
-/** The outputs that the run kept: all of a completed run's, the argv's own for a failed run (`keptOutputs`); none of a run that printed. */
-const outputs = computed(() => (printed.value === undefined ? keptOutputs(props.run) : []));
 const runFiles = computed(() => (props.files ? (props.run.record.runFiles ?? []) : []));
-/** The output shown: the one chosen, or outfmt 6 for a run that does not keep it, else the first that it kept. */
-const format = computed(() => (outputs.value.includes(chosen.value) ? chosen.value : outputs.value.includes(6) ? 6 : (outputs.value[0] ?? 6)));
-const binary = computed(() => isBinaryOutput(props.run.snapshot.argv, format.value));
-/** The steps of the command of the output shown (`formatCommand`): one for an output that the run stored. */
-const command = computed(() => formatCommand(props.run.snapshot, { kind: 'stored', output: format.value }));
+const app = useStore(props.coordinator.state);
+
+/** The formats offered (`formatChoices`), the run's own value first; none for a run that printed. */
+const choices = computed(() => (printed.value === undefined ? formatChoices(props.run) : []));
+/** The key of the format chosen; the run's own value until one is chosen. */
+const chosenKey = ref<string>();
+const choice = computed(() => choices.value.find((option) => option.key === chosenKey.value) ?? choices.value[0]);
+/** The words chosen for the format (columns, delimiter, SAM's tags); undefined while they are the choice's own. */
+const edited = ref<OutfmtWords>();
+watch([() => props.run.snapshot.runId, () => choice.value?.key], () => (edited.value = undefined));
+const words = computed(() => edited.value ?? (choice.value === undefined ? undefined : outfmtWords(choice.value.value)));
+/** The -outfmt value shown: the choice's own, or the one that the words chosen make. */
+const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.value) : (choice.value?.value ?? '')));
+const configure = computed(() => outfmtChoices(words.value?.number ?? -1));
+function change(next: Partial<OutfmtWords>): void {
+  if (words.value !== undefined) edited.value = { ...words.value, ...next };
+}
+
+/** blast_formatter's description: the columns and tags it takes, and the command of a format not made yet. */
+const description = ref<ToolDescription>();
+onMounted(() => {
+  props.coordinator.formatterDescription().then(
+    (described) => (description.value = described),
+    () => undefined,
+  );
+});
+const specifiers = computed(() => outfmtSpecifiers(description.value));
+const ids = useId();
+
+/** The kept output that is the value (`keptOutputOf`), served as written; undefined for 11 and a made value. */
+const kept = computed(() => keptOutputOf(props.run, value.value));
+/** What the coordinator has of the value (`formatted`), read again as the outputs being made change. */
+const known = computed(() => {
+  void app.value.formats;
+  void props.run.result;
+  return props.coordinator.formatted(props.run.snapshot.runId, value.value);
+});
+/** Why the value cannot be had: the run's archive is lost (`archiveOf`) and the value is not a kept output. */
+const lost = computed(() => {
+  const archive = archiveOf(props.run);
+  return kept.value === undefined && archive !== undefined && 'lost' in archive ? archiveLostParts(archive.lost, props.run) : undefined;
+});
+/** The output of the value being made, or waiting to be. */
+const job = computed(() => app.value.formats?.find((format) => format.runId === props.run.snapshot.runId && format.value === value.value));
+const refused = computed(() => known.value?.kind === 'refused');
+const binary = computed(() => isBinaryFormat(value.value));
+/** The steps of the command of the value (`formatCommand`): one for an output that the run stored, two for one made from its archive (`madeFormat`). */
+const command = computed(() => {
+  const served = known.value;
+  if (served !== undefined && served.kind !== 'refused') return formatCommand(props.run.snapshot, served);
+  if (kept.value !== undefined) return formatCommand(props.run.snapshot, { kind: 'stored', output: kept.value });
+  return description.value === undefined ? [] : madeFormat(props.run.snapshot, value.value, description.value).command;
+});
 /** Where the error of the output shown is, in words, when the run could not write it, as the engine said (it is empty); undefined where it was written. */
 const notWritten = computed(() => {
-  const error = failedOutput(props.run, format.value);
+  const error = kept.value === undefined ? undefined : failedOutput(props.run, kept.value);
   return error === undefined ? undefined : placeParts(error, props.run);
 });
-/** The run's files are shown, in place of an output. */
+/** The run's files are shown, in place of the formats. */
 const filesShown = computed(() => filesChosen.value && runFiles.value.length > 0);
-/** The formats, then the run's files: tabs of one panel, the output or the files shown (WA2-AX-12). */
-const ids = useId();
+/** Tabs when the formats are not alone: the printed text, or the formats, then the run's files (WA2-AX-12). */
+const tabbed = computed(() => printed.value !== undefined || runFiles.value.length > 0);
 const shown = computed({
-  get: (): Tab => (filesShown.value ? FILES : printed.value !== undefined ? PRINTED : format.value),
-  set: (value: Tab) => {
-    filesChosen.value = value === FILES;
-    if (value !== FILES && value !== PRINTED) chosen.value = value;
-  },
+  get: (): Tab => (filesShown.value ? FILES : printed.value !== undefined ? PRINTED : FORMATS),
+  set: (tab: Tab) => (filesChosen.value = tab === FILES),
 });
 const tabs = computed(() => [
-  ...(printed.value === undefined
-    ? []
-    : [
-        {
-          value: PRINTED as Tab,
-          label: printed.value === 'help' ? 'Help' : 'Version',
-          testid: 'format-printed',
-          id: `${ids}-tab-${PRINTED}`,
-          panel: `${ids}-panel`,
-        },
-      ]),
-  ...outputs.value.map((f) => ({
-    value: f as Tab,
-    label: `outfmt ${outfmtOf(props.run.snapshot.argv, f)}`,
-    testid: f === CUSTOM_OUTPUT ? 'format-custom' : `format-${f}`,
-    id: `${ids}-tab-${f}`,
-    panel: `${ids}-panel`,
-    ...(f === CUSTOM_OUTPUT ? { class: 'custom-output' } : {}),
-  })),
+  printed.value === undefined
+    ? { value: FORMATS as Tab, label: 'Formats', testid: 'format-outputs', id: `${ids}-tab-${FORMATS}`, panel: `${ids}-panel` }
+    : { value: PRINTED as Tab, label: printed.value === 'help' ? 'Help' : 'Version', testid: 'format-printed', id: `${ids}-tab-${PRINTED}`, panel: `${ids}-panel` },
   ...(runFiles.value.length === 0
     ? []
     : [
@@ -97,11 +133,15 @@ const tabs = computed(() => [
         },
       ]),
 ]);
+/** The attributes of the panel shown: a tab's panel where there are tabs. */
+const panel = computed(() => (tabbed.value ? { id: `${ids}-panel`, role: 'tabpanel', 'aria-labelledby': `${ids}-tab-${shown.value}` } : {}));
 /**
- * The archive that "Format archive…" opens in Format Archive: the `-outfmt 11` output of a completed search, when it is the
- * one shown (the output that holds the run's archive, `archiveOutput`; a lost one is not offered, `sessionArchiveOf`).
+ * The archive that "Format archive…" opens in Format Archive: the run's archive when it is the value shown (11, whichever
+ * output holds it, `archiveOutput`; a lost one is not offered, `sessionArchiveOf`).
  */
-const archive = computed(() => (format.value === archiveOutput(props.run.snapshot.argv) ? sessionArchiveOf(props.run) : undefined));
+const archive = computed(() =>
+  storedOutputOf(props.run.snapshot.argv, value.value) === archiveOutput(props.run.snapshot.argv) ? sessionArchiveOf(props.run) : undefined,
+);
 
 const reader = new OutputReader(props.coordinator);
 /**
@@ -118,12 +158,12 @@ const madeInputs = computed(() =>
 const inputSaver = new OutputSaver(props.coordinator);
 const inputProblem = useStore(inputSaver.problem);
 const output = useStore(reader.state);
-// The reader keeps the latest choice: a later one may be read first.
+// The reader keeps the latest choice: a later one may be read first. A value is read again once it is made.
 // A run that printed a text in place of a search has no output to read.
 watch(
-  [() => props.run, format],
-  ([run, fmt]) => {
-    if (run.snapshot.prints === undefined) void reader.show(run, fmt, !isBinaryOutput(run.snapshot.argv, fmt));
+  [() => props.run, value, () => known.value?.kind, () => (known.value?.kind === 'made' ? known.value.id : '')],
+  ([run, shownValue]) => {
+    if (run.snapshot.prints === undefined && shownValue !== '') void reader.show(run, shownValue, !isBinaryFormat(shownValue));
   },
   { immediate: true },
 );
@@ -132,15 +172,58 @@ watch(
 <template>
   <div class="outputs-view" data-testid="results-outputs">
     <!-- Chosen by Enter or Space: each output shown is read from storage, the largest first (WA2-AX-12). -->
-    <TabList v-model="shown" label="Output format" :tabs="tabs" manual />
-    <div v-if="filesShown" :id="`${ids}-panel`" role="tabpanel" :aria-labelledby="`${ids}-tab-${FILES}`" class="outputs-panel">
+    <TabList v-if="tabbed" v-model="shown" label="Outputs" :tabs="tabs" manual />
+    <div v-if="filesShown" v-bind="panel" class="outputs-panel">
       <RunFiles :key="run.snapshot.runId" :coordinator="coordinator" :run="run" />
     </div>
-    <div v-else-if="printed !== undefined" :id="`${ids}-panel`" role="tabpanel" :aria-labelledby="`${ids}-tab-${PRINTED}`" class="outputs-panel">
+    <div v-else-if="printed !== undefined" v-bind="panel" class="outputs-panel">
       <PrintedText :key="run.snapshot.runId" :coordinator="coordinator" :run="run" />
     </div>
-    <div v-else :id="`${ids}-panel`" role="tabpanel" :aria-labelledby="`${ids}-tab-${format}`" class="outputs-panel">
-      <p class="command">
+    <div v-else v-bind="panel" class="outputs-panel">
+      <div class="outputs-format">
+        <label class="outputs-format-label" :for="`${ids}-format`">Output format</label>
+        <span class="select-clip">
+          <select :id="`${ids}-format`" :value="choice?.key" data-testid="output-format" @change="chosenKey = ($event.target as HTMLSelectElement).value">
+            <option v-for="option in choices" :key="option.key" :value="option.key" :data-testid="`output-format-${option.key}`">{{ option.label }}</option>
+          </select>
+        </span>
+      </div>
+      <div v-if="configure.columns && words" class="outputs-format">
+        <span :id="`${ids}-columns`" class="outputs-format-label">Columns</span>
+        <ColumnPicker
+          :columns="words.columns"
+          :std="specifiers.std"
+          :specifiers="specifiers.columns"
+          :labelledby="`${ids}-columns`"
+          @update:columns="change({ columns: $event })"
+        />
+      </div>
+      <div v-if="configure.delimiter && words" class="outputs-format">
+        <label class="outputs-format-label" :for="`${ids}-delimiter`">Delimiter</label>
+        <input
+          :id="`${ids}-delimiter`"
+          class="outputs-delimiter"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          :value="words.delimiter"
+          data-testid="output-delimiter"
+          @change="change({ delimiter: ($event.target as HTMLInputElement).value.trim() })"
+        />
+      </div>
+      <div v-if="configure.tags && words && specifiers.tags.length > 0" class="outputs-format">
+        <span class="outputs-format-label">Tags</span>
+        <label v-for="tag in specifiers.tags" :key="tag.name" class="outputs-tag" :title="tag.help">
+          <input
+            type="checkbox"
+            :checked="words.tags.includes(tag.name)"
+            :data-testid="`output-tag-${tag.name}`"
+            @change="change({ tags: specifiers.tags.map((t) => t.name).filter((name) => (name === tag.name ? ($event.target as HTMLInputElement).checked : words!.tags.includes(name))) })"
+          />
+          {{ tag.name }}
+        </label>
+      </div>
+      <p v-if="command.length > 0" class="command">
         <!-- The command as Run details shows it: a line does not break after an option's leading hyphen (line WQA's sweep, D7, 2026-11-20).
              The steps of a made output's command are joined by `&&` (WUX-3 design §5.4). -->
         Command: <code data-testid="result-command"><template v-for="(step, i) in command" :key="i">{{ i === 0 ? '' : ' && ' }}<CommandText :words="step" /></template></code>
@@ -152,20 +235,20 @@ watch(
       </p>
       <p v-if="inputProblem" class="results-message error" role="alert" data-testid="outputs-input-problem">{{ inputProblem }}</p>
       <p v-if="notWritten !== undefined" class="results-message" data-testid="outputs-not-written">
-        outfmt {{ outfmtOf(run.snapshot.argv, format) }} could not be written: its error is <PlaceWords :parts="notWritten" />.
+        outfmt {{ value }} could not be written: its error is <PlaceWords :parts="notWritten" />.
       </p>
+      <p v-if="lost !== undefined" class="results-message" data-testid="outputs-archive-lost"><PlaceWords :parts="lost" /></p>
       <OutputText
-        v-if="!output.failed && !binary"
+        v-if="lost === undefined && !output.failed && !binary && output.shown !== ''"
         :text="output.text"
-        :label="`outfmt ${outfmtOf(run.snapshot.argv, format)} output`"
+        :label="`outfmt ${value} output`"
         data-testid="result-output"
         :data-shown="output.shown"
       />
-      <!-- Next to Export, whose failure it also tells; where the text would be when the text could not be read. -->
-      <p v-if="output.problem" class="results-message error" role="alert" data-testid="outputs-problem" :data-failed="output.failed">{{ output.problem }}</p>
-      <button data-testid="export-output" @click="reader.export(run, format)">
-        Export outfmt {{ outfmtOf(run.snapshot.argv, format) }}
-      </button>
+      <!-- Next to Download, whose failure it also tells; where the text would be when the text could not be read. -->
+      <p v-if="lost === undefined && output.problem" class="results-message error" role="alert" data-testid="outputs-problem" :data-failed="output.failed">{{ output.problem }}</p>
+      <FormatProgress v-if="job" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" />
+      <button data-testid="export-output" :disabled="lost !== undefined || refused" @click="reader.export(run, value)">Download</button>
       <button v-if="archive" type="button" class="primary-action" data-testid="format-archive-action" @click="emit('format-archive', archive)">
         Format archive…
       </button>

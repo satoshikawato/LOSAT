@@ -91,6 +91,69 @@ export const FORMAT_NAMES: Readonly<Record<number, string>> = Object.freeze({
   20: 'Comma-separated values with header lines',
 });
 
+/**
+ * The formats that blast_formatter makes from a run's archive on this page, by number, in BLAST+'s order: its -outfmt list
+ * without 13 and 14, whose several files only the adapter puts in one file, for a search's own 13 or 14
+ * (web/adapter/src/zip.rs), which its tool path does not do yet (WUX-3 W5, coordinator decision (b) of 2026-12-09: they
+ * are offered after W1). Format Archive's choices of -outfmt and the formats of a run (Outputs, "Download All") are these.
+ */
+export const FORMATTER_FORMATS: readonly number[] = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20]);
+
+/** The formats of a run of `program` that the Outputs and "Download All" offer: FORMATTER_FORMATS, with SAM (17) for BLASTN alone (WUX-3 design §5.5). */
+export function programFormats(program: string): readonly number[] {
+  return FORMATTER_FORMATS.filter((number) => number !== 17 || program === 'blastn');
+}
+
+/** The name of -outfmt `value` in the Outputs and "Download All": BLAST+'s name of its format, then the value (`Tabular (outfmt 6 qseqid)`). */
+export function formatLabel(value: string): string {
+  return `${FORMAT_NAMES[formatNumber(value) ?? 0]} (outfmt ${value.replace(NCBI_SPACE, '')})`;
+}
+
+/** The formats whose columns are chosen (BLAST+'s format specifiers: "Columns"). */
+const COLUMN_FORMATS: ReadonlySet<number> = new Set([6, 7, 10, 20]);
+/** The formats that take a delimiter (`delim=`; BLAST+'s -outfmt help: "in the case of options 6, 7, and 10"). */
+const DELIMITER_FORMATS: ReadonlySet<number> = new Set([6, 7, 10]);
+/** The format whose words are SAM's tags (`SQ`, `SR`). */
+const SAM_FORMAT = 17;
+/** The keyword of a delimiter (BLAST+'s -outfmt help: it "must appear after the numeric output format specification"). */
+const DELIMITER_KEY = 'delim=';
+
+/** The words of an -outfmt value as the Outputs choose them (`outfmtWords`, `outfmtValue`). */
+export interface OutfmtWords {
+  readonly number: number;
+  /** The token after `delim=` (6, 7, 10); '' for none. */
+  readonly delimiter: string;
+  /** The format specifiers in order (6, 7, 10, 20); none for the format's default (`std`). */
+  readonly columns: readonly string[];
+  /** SAM's tags (17: `SQ`, `SR`). */
+  readonly tags: readonly string[];
+}
+
+/** What the Outputs choose of the words of format `number`: columns, a delimiter, SAM's tags, or nothing. */
+export function outfmtChoices(number: number): { readonly columns: boolean; readonly delimiter: boolean; readonly tags: boolean } {
+  return { columns: COLUMN_FORMATS.has(number), delimiter: DELIMITER_FORMATS.has(number), tags: number === SAM_FORMAT };
+}
+
+/**
+ * The words of an -outfmt value, split at NCBI's white space: its number, its `delim=` token (first after the number),
+ * its columns, or SAM's tags for 17; undefined where the value does not start with a number. Words that the format does
+ * not read stay where they are, as columns (`outfmtValue` gives them back).
+ */
+export function outfmtWords(value: string): OutfmtWords | undefined {
+  const number = formatNumber(value);
+  if (number === undefined) return undefined;
+  const words = value.replace(NCBI_SPACE, '').split(/[ \t\n\v\f\r]+/).slice(1);
+  if (number === SAM_FORMAT) return { number, delimiter: '', columns: [], tags: words };
+  const delimited = words[0]?.startsWith(DELIMITER_KEY) === true;
+  return { number, delimiter: delimited ? words[0]!.slice(DELIMITER_KEY.length) : '', columns: delimited ? words.slice(1) : words, tags: [] };
+}
+
+/** The -outfmt value of chosen words (`outfmtWords`): the number, then `delim=` and the columns, or SAM's tags. */
+export function outfmtValue(words: OutfmtWords): string {
+  const delimiter = words.delimiter === '' ? [] : [`${DELIMITER_KEY}${words.delimiter}`];
+  return [String(words.number), ...delimiter, ...words.columns, ...words.tags].join(' ');
+}
+
 /** The file extension and media type of each format's file; text for the rest. */
 const FILE_TYPES: Readonly<Record<number, { readonly extension: string; readonly type: string }>> = Object.freeze({
   5: { extension: 'xml', type: 'application/xml' },
@@ -133,6 +196,11 @@ const BINARY: ReadonlySet<number> = new Set([9, 13, 14]);
 /** Whether an output of a run of `argv` is binary (BINARY), which the Outputs do not show as text. */
 export function isBinaryOutput(argv: readonly string[], output: RunOutput): boolean {
   return BINARY.has(outputNumber(argv, output));
+}
+
+/** Whether the output of -outfmt `value` is binary (BINARY), stored or made. */
+export function isBinaryFormat(value: string): boolean {
+  return BINARY.has(formatNumber(value) ?? 0);
 }
 
 /** The media type of an output's file. */

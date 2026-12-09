@@ -85,7 +85,7 @@ import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
 // results.ts imports `isToolRun` from here: the cycle is crossed only by functions called after both modules have loaded.
-import { archiveOf, keptOutputs } from './results';
+import { archiveOf, keptOutputOf, keptOutputs } from './results';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
@@ -278,6 +278,21 @@ export function formatCommand(snapshot: RunSnapshot, served: FormatServed): read
 }
 
 /**
+ * blast_formatter's argv that makes -outfmt `value` of a run from its archive (`madeFormatterArgv`, on the archive's name,
+ * `archiveFileName`), and the steps of the command of that output (`madeCommandWords`). The one builder of both: the make
+ * (`Coordinator.format`) runs this argv, and the Outputs show this command before the output is made.
+ */
+export function madeFormat(
+  snapshot: RunSnapshot,
+  value: string,
+  description: ToolDescription,
+): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
+  const archiveName = archiveFileName(snapshot);
+  const argv = madeFormatterArgv(snapshot.argv, archiveName, value, description);
+  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot)) };
+}
+
+/**
  * The save of an output made as several files (blast_formatter's -outfmt 13 and 14 with `-out results`), which is not
  * made here: the one producer of the ZIP of such files is the adapter's (web/adapter/src/zip.rs), which writes the stored
  * 13 and 14 of a search; the made ones wait until its tool path makes theirs (WUX-3 W5, coordinator decision (b) of
@@ -293,10 +308,27 @@ export class MadeFilesNotSavedError extends Error {
   }
 }
 
+/**
+ * An output being made from a run's archive (`Coordinator.format`), in the queue of the runs or making: the run, the
+ * -outfmt value, and when it started (`startedAt`, while it has the engine). The Outputs and "Download All" show it
+ * (`Formatting outfmt 5…`, `Waiting for run N`), and a run that waits for it says so.
+ */
+export interface FormatJobView {
+  readonly runId: string;
+  readonly runNumber: number;
+  readonly value: string;
+  readonly startedAt?: number;
+}
+
+/** What `Coordinator.formatted` knows of -outfmt `value` of a run without making it: served, refused, or not made yet. */
+export type FormatKnown = FormatServed | { readonly kind: 'refused'; readonly error: unknown };
+
 export interface AppState {
   readonly runs: readonly AnyRunView[];
   /** Temporary storage in use, shown without blocking any action (plan §5.6). */
   readonly storage?: StorageInfo;
+  /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
+  readonly formats?: readonly FormatJobView[];
 }
 
 export interface CoordinatorDeps {
@@ -366,8 +398,8 @@ export class Coordinator {
   private readonly made = new Map<string, MadeJob>();
   /** The jobs of `made` in the queue or running, by their id in the queue (`queue`, `active`). */
   private readonly formatJobs = new Map<string, MadeJob>();
-  /** blast_formatter's description, once read (`format`): its options' order and defaults. */
-  private formatterDescription: Promise<ToolDescription> | undefined;
+  /** blast_formatter's description, once read (`formatterDescription`): its options' order and defaults, its -outfmt help. */
+  private formatterDescribed: Promise<ToolDescription> | undefined;
   /** Working directory files held for queued/running tool runs; cleared when the run finishes or is cancelled. */
   private readonly toolDirectories = new Map<string, readonly DirectoryFile[]>();
   /** The database of each completed makeblastdb run handed over (`madeDatabase`), by run: its Files, read once. */
@@ -945,17 +977,9 @@ export class Coordinator {
    * lost rejects, and runs no tool.
    */
   format(runId: string, value: string): Promise<FormatServed> {
-    const view = this.findSearch(runId);
-    if (view?.result === undefined) return Promise.reject(new Error('run has no outputs'));
-    const stored = storedOutputOf(view.snapshot.argv, value);
-    if (stored !== undefined && stored !== ARCHIVE_STREAM && keptOutputs(view).includes(stored)) {
-      return Promise.resolve({ kind: 'stored', output: stored });
-    }
-    const archive = archiveOf(view);
-    if (archive === undefined) return Promise.reject(new Error(`run ${view.snapshot.number} keeps no archive`));
-    if ('lost' in archive) return Promise.reject(new Error(`the archive of run ${view.snapshot.number} is not stored`));
-    // 11 is the archive; a value that the run stores but did not keep is made, as the others are.
-    if (stored === ARCHIVE_STREAM) return Promise.resolve({ kind: 'stored', output: archive.output });
+    const now = this.servedNow(runId, value);
+    if (now instanceof Error) return Promise.reject(now);
+    if (now !== undefined) return Promise.resolve(now);
     const key = madeKey(runId, value);
     let job = this.made.get(key);
     if (job === undefined) {
@@ -963,9 +987,47 @@ export class Coordinator {
       this.made.set(key, job);
       this.formatJobs.set(job.id, job);
       this.queue.push(job.id);
+      this.publishFormats();
       this.pump();
     }
     return job.done;
+  }
+
+  /**
+   * What is known of -outfmt `value` of a run without making it (`format`): the stored output or the archive, the output
+   * made, why it is not served (a lost archive, blast_formatter's refusal), or undefined while it is not made (or being
+   * made). The Outputs show the preview of what is served, and make the rest on Download.
+   */
+  formatted(runId: string, value: string): FormatKnown | undefined {
+    const now = this.servedNow(runId, value);
+    if (now instanceof Error) return { kind: 'refused', error: now };
+    if (now !== undefined) return now;
+    const settled = this.made.get(madeKey(runId, value))?.settled;
+    if (settled === undefined) return undefined;
+    return 'made' in settled ? settled.made : { kind: 'refused', error: settled.error };
+  }
+
+  /**
+   * -outfmt `value` of a run where it is served without blast_formatter (`keptOutputOf`: a kept output; 11: the archive),
+   * an Error where it cannot be served (no outputs, no archive, a lost archive: no tool runs), or undefined for a value
+   * made from the archive. The one rule of `format` and `formatted`.
+   */
+  private servedNow(runId: string, value: string): FormatServed | Error | undefined {
+    const view = this.findSearch(runId);
+    if (view?.result === undefined) return new Error('run has no outputs');
+    const kept = keptOutputOf(view, value);
+    if (kept !== undefined) return { kind: 'stored', output: kept };
+    const archive = archiveOf(view);
+    if (archive === undefined) return new Error(`run ${view.snapshot.number} keeps no archive`);
+    if ('lost' in archive) return new Error(`the archive of run ${view.snapshot.number} is not stored`);
+    // 11 is the archive; a value that the run stores but did not keep is made, as the others are.
+    if (storedOutputOf(view.snapshot.argv, value) === ARCHIVE_STREAM) return { kind: 'stored', output: archive.output };
+    return undefined;
+  }
+
+  /** blast_formatter's description (its options, its -outfmt help), read once and again after a failure: `format` and the Outputs' columns read it. */
+  formatterDescription(): Promise<ToolDescription> {
+    return (this.formatterDescribed ??= this.describeFormatter());
   }
 
   /** Cancels the making of -outfmt `value` of a run (`format`), queued or running; its request rejects, and a later one makes it again. */
@@ -979,6 +1041,7 @@ export class Coordinator {
       this.formatJobs.delete(job.id);
       this.made.delete(madeKey(runId, value));
       job.reject(error);
+      this.publishFormats();
       return;
     }
     this.cancelRequested.add(job.id);
@@ -1393,15 +1456,15 @@ export class Coordinator {
     try {
       const view = this.findSearch(job.runId);
       if (view === undefined) throw new Error('run has no outputs');
+      job.startedAt = Date.now();
+      this.publishFormats();
       const archiveName = archiveFileName(view.snapshot);
       const archive = await this.getArchiveFile(job.runId, archiveName);
       // blast_formatter's options and their defaults: without them the run's formatting options could not be given.
-      const description = await (this.formatterDescription ??= this.describeFormatter());
-      const argv = madeFormatterArgv(view.snapshot.argv, archiveName, job.value, description);
+      const { argv, command } = madeFormat(view.snapshot, job.value, await this.formatterDescription());
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
       const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => file.name !== archiveName), { name: archiveName, file: archive }];
       const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined);
-      const command = madeCommandWords(view.snapshot.argv, archiveName, argv, runCommandEnv(view.snapshot));
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(job.id, 'stderr', 0, summary.stderrSize)).trim();
@@ -1417,20 +1480,32 @@ export class Coordinator {
       this.formatJobs.delete(job.id);
       this.cancelRequested.delete(job.id);
       this.active = undefined;
+      this.publishFormats();
       void this.refreshStorage();
       this.pump();
     }
   }
 
-  /** blast_formatter's description (`format`), asked again after a failure. */
+  /** Asks the engine for blast_formatter's description (`formatterDescription`); a failure is forgotten, so that it is asked again. */
   private describeFormatter(): Promise<ToolDescription> {
     const describeTool = this.deps.engine.describeTool;
     if (describeTool === undefined) return Promise.reject(new Error('This engine does not support running tools.'));
     const asked = describeTool.call(this.deps.engine, 'blast_formatter');
     asked.catch(() => {
-      if (this.formatterDescription === asked) this.formatterDescription = undefined;
+      if (this.formatterDescribed === asked) this.formatterDescribed = undefined;
     });
     return asked;
+  }
+
+  /** Shows the outputs being made (`AppState.formats`): those of `formatJobs`, in the order they were asked, the one making with its start. */
+  private publishFormats(): void {
+    const formats = [...this.formatJobs.values()].map((job): FormatJobView => ({
+      runId: job.runId,
+      runNumber: this.findSearch(job.runId)?.snapshot.number ?? 0,
+      value: job.value,
+      ...(job.startedAt === undefined ? {} : { startedAt: job.startedAt }),
+    }));
+    this.state.set({ ...this.state.get(), formats: Object.freeze(formats) });
   }
 
   /**
@@ -1565,18 +1640,40 @@ interface MadeJob {
   readonly done: Promise<MadeOutput>;
   readonly resolve: (made: MadeOutput) => void;
   readonly reject: (error: unknown) => void;
+  /** How it ended, once it has (`Coordinator.formatted`). */
+  readonly settled: { readonly made: MadeOutput } | { readonly error: unknown } | undefined;
+  /** When it got the engine; undefined while it is queued. */
+  startedAt: number | undefined;
 }
 
 function madeJob(id: string, runId: string, value: string): MadeJob {
-  let resolve!: (made: MadeOutput) => void;
-  let reject!: (error: unknown) => void;
-  const done = new Promise<MadeOutput>((ok, fail) => {
-    resolve = ok;
-    reject = fail;
+  let ok!: (made: MadeOutput) => void;
+  let fail!: (error: unknown) => void;
+  const done = new Promise<MadeOutput>((resolve, reject) => {
+    ok = resolve;
+    fail = reject;
   });
   // A request that nobody waits for any more does not end as an unhandled rejection.
   done.catch(() => undefined);
-  return { id, runId, value, done, resolve, reject };
+  let settled: MadeJob['settled'];
+  return {
+    id,
+    runId,
+    value,
+    done,
+    resolve: (made) => {
+      settled ??= { made };
+      ok(made);
+    },
+    reject: (error) => {
+      settled ??= { error };
+      fail(error);
+    },
+    get settled() {
+      return settled;
+    },
+    startedAt: undefined,
+  };
 }
 
 /** The key of an output made from a run's archive: the run and the -outfmt value as given. */

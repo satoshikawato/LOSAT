@@ -4,12 +4,12 @@
 // rank), never by a row number of a table, and a detail that arrives after the selection
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
-import { CUSTOM_OUTPUT, failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type RunOutput, type SequenceKind, type ToolDescription } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type RunOutput, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
 import { recordName } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
-import { archiveOutput, customOutfmt, runOutputs, type ArchiveOutput } from '../domain/output-format';
+import { archiveOutput, customOutfmt, runOutputs, storedOutputOf, type ArchiveOutput } from '../domain/output-format';
 import { programById, residueUnit } from '../domain/programs';
 import {
   buildResultIndex,
@@ -999,6 +999,18 @@ export function unavailableMessage(run: AnyRunView): string {
 export function keptOutputs(run: AnyRunView): readonly RunOutput[] {
   if (isToolRun(run)) return [];
   return run.result === undefined ? [] : runOutputs(run.snapshot.argv).filter((output) => failedOutput(run, output) !== 'run');
+}
+
+/**
+ * The kept output (`keptOutputs`) that is -outfmt `value` of a run (`storedOutputOf`: 0, 6 and 7 without words, the run's
+ * own -outfmt value), served without its archive; undefined for 11 and for a value made from the archive (`archiveOf`),
+ * and for an output that a failed run did not keep. The one rule of what is served as stored: `Coordinator.format`, the
+ * Outputs and "Download All" ask it.
+ */
+export function keptOutputOf(run: AnyRunView, value: string): RunOutput | undefined {
+  if (isToolRun(run)) return undefined;
+  const stored = storedOutputOf(run.snapshot.argv, value);
+  return stored !== undefined && stored !== ARCHIVE_STREAM && keptOutputs(run).includes(stored) ? stored : undefined;
 }
 
 /** Whether a kept output of the run has bytes: an empty file is nothing that the run wrote before its error. */

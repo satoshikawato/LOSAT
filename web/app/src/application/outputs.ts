@@ -2,22 +2,22 @@
 // engine wrote it, and its export. The stored results can go while they are shown (the browser
 // clears the site's data): a read or an export that fails says why where the output is, and once
 // the read of the format chosen has failed, the text of the format shown before goes (WA2-BR-01).
-import { failureText, type RunOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, failureText, type RunOutput } from 'losat/domain';
 import type { Coordinator, RunView } from './coordinator';
 import { unreadableResults } from './results';
 import { Store } from './store';
 
 export type OutputPort = Pick<
   Coordinator,
-  'readOutput' | 'checkOutput' | 'exportOutput' | 'exportFormat' | 'exportRunFile' | 'exportPrinted' | 'exportInput'
+  'formatted' | 'readFormat' | 'checkOutput' | 'exportOutput' | 'exportFormat' | 'exportRunFile' | 'exportPrinted' | 'exportInput'
 >;
 
 export interface OutputState {
-  /** The run and format of `text` ("<number>:<format>") once it is read; '' while it is read, or when it could not be. */
+  /** The run and -outfmt value of `text` ("<number>:<value>") once it is read; '' while it is read, before it is made, or when it could not be. */
   readonly shown: string;
   /** The output as the engine wrote it; '' when it could not be read. */
   readonly text: string;
-  /** The run and format ("<number>:<format>") whose read failed, which leaves no text to show; '' when the latest read did not fail. */
+  /** The run and -outfmt value ("<number>:<value>") whose read failed or was refused, which leaves no text to show; '' when the latest read did not fail. */
   readonly failed: string;
   /** Why the latest export was not saved, else why the output could not be read; '' when neither. */
   readonly problem: string;
@@ -86,12 +86,14 @@ export class OutputSaver {
   }
 }
 
-/** The output shown in the Outputs: the latest choice of a run and a format wins. */
+/** The output shown in the Outputs: the latest choice of a run and an -outfmt value wins. */
 export class OutputReader {
   readonly state = new Store<OutputState>({ shown: '', text: '', failed: '', problem: '' });
   private readonly saver: OutputSaver;
   private reads = 0;
   private readProblem = '';
+  /** The run and value of the latest read ("<number>:<value>"): a read of the same one again (it was made) keeps what its save says. */
+  private choice = '';
 
   constructor(private readonly outputs: OutputPort) {
     this.saver = new OutputSaver(outputs);
@@ -99,36 +101,38 @@ export class OutputReader {
   }
 
   /**
-   * Reads one output of a completed run; a binary one (not `text`) is only opened, to know that it
-   * can be read, and shows no text. What is shown stays until it is read; an export of the output
-   * before says no more.
+   * Reads -outfmt `value` of a run where its bytes are there (`Coordinator.formatted`: an output that the run stored, its
+   * archive, an output made from it); a binary one (not `text`) is only opened, to know that it can be read, and shows no
+   * text. A value not made yet shows nothing until it is (Download makes it); one that cannot be made says why
+   * (blast_formatter's refusal, in its words). What is shown stays until it is read; another choice ends what an export
+   * of the one before says.
    */
-  async show(run: RunView, format: RunOutput, text = true): Promise<void> {
+  async show(run: RunView, value: string, text = true): Promise<void> {
     const read = ++this.reads;
-    this.saver.reset();
+    const choice = `${run.snapshot.number}:${value}`;
+    if (choice !== this.choice) this.saver.reset();
+    this.choice = choice;
     this.publish({ shown: '' });
-    const choice = `${run.snapshot.number}:${format}`;
-    let output: string;
+    const known = this.outputs.formatted(run.snapshot.runId, value);
+    let output = '';
     try {
-      if (text) output = await this.outputs.readOutput(run.snapshot.runId, format);
-      else {
-        await this.outputs.checkOutput(run.snapshot.runId, format);
-        output = '';
-      }
+      if (known?.kind === 'refused') throw known.error;
+      if (known !== undefined && text) output = await this.outputs.readFormat(run.snapshot.runId, value);
+      else if (known?.kind === 'stored' && known.output !== ARCHIVE_STREAM) await this.outputs.checkOutput(run.snapshot.runId, known.output);
     } catch (error) {
       if (read !== this.reads) return;
-      this.readProblem = unreadableResults(run, error);
+      this.readProblem = known?.kind === 'refused' ? failureText(error).message : unreadableResults(run, error);
       this.publish({ text: '', failed: choice });
       return;
     }
     if (read !== this.reads) return;
     this.readProblem = '';
-    this.publish({ shown: choice, text: output, failed: '' });
+    this.publish({ shown: known === undefined ? '' : choice, text: output, failed: '' });
   }
 
-  /** Saves an output as a file; one that is not saved says why, until the next export or choice. */
-  export(run: RunView, format: RunOutput): Promise<void> {
-    return this.saver.save(run, format);
+  /** Saves -outfmt `value` of a run as a file, made first where it is not yet (`OutputSaver.saveFormat`); one that is not saved says why, until the next export or choice. */
+  export(run: RunView, value: string): Promise<void> {
+    return this.saver.saveFormat(run, value);
   }
 
   private publish(change: Partial<Omit<OutputState, 'problem'>>): void {

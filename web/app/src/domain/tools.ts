@@ -5,7 +5,7 @@
 // ParameterDescription, and output file naming. Nothing here lists option defaults, value lists or
 // ranges: all of those come from `ToolEngine.describeTool(...)`.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
-import { exportPrefix, FORMAT_NAMES } from './output-format';
+import { exportPrefix, FORMAT_NAMES, FORMATTER_FORMATS } from './output-format';
 import type { ParameterField } from './programs';
 
 /** Structural mirror of `ParameterDescription` so the domain layer stays independent of `ports`. */
@@ -167,13 +167,12 @@ export const BLAST_FORMATTER_USAGE_ORDER: readonly string[] = Object.freeze([
 ]);
 
 /**
- * The `-outfmt` choices of the Format Archive tab: the formats that LOSAT's `blast_formatter` writes
- * (`docs/manual/src/programs/blast_formatter.md`); "Other / custom format…" takes any other value.
- * Each PR that makes `blast_formatter` write another format adds it here, and the e2e test runs every
- * choice on the engine (`tests/e2e/blast-formatter-tool.spec.ts`).
+ * The `-outfmt` choices of the Format Archive tab: the formats that LOSAT's `blast_formatter` writes on this page
+ * (`FORMATTER_FORMATS`, the same list as a run's formats in the Outputs); "Other / custom format…" takes any other value.
+ * The e2e test runs every choice on the engine (`tests/e2e/blast-formatter-tool.spec.ts`).
  */
 export const BLAST_FORMATTER_OUTFMT_CHOICES: readonly { readonly value: string; readonly label: string }[] = Object.freeze(
-  ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20] as const).map((num) => ({
+  FORMATTER_FORMATS.map((num) => ({
     value: String(num),
     label: `${num} — ${FORMAT_NAMES[num]}`,
   })),
@@ -181,6 +180,55 @@ export const BLAST_FORMATTER_OUTFMT_CHOICES: readonly { readonly value: string; 
 
 /** Default `-outfmt` selected in the Format Archive tab (the first of the choices: 0, `blast_formatter`'s own default). */
 export const BLAST_FORMATTER_DEFAULT_OUTFMT = BLAST_FORMATTER_OUTFMT_CHOICES[0]!.value;
+
+/** A word of an -outfmt value that blast_formatter's help names: a format specifier (a column) or a SAM tag, and its meaning. */
+export interface OutfmtSpecifier {
+  readonly name: string;
+  readonly help: string;
+}
+
+/** The columns and SAM tags that blast_formatter takes (`outfmtSpecifiers`). */
+export interface OutfmtSpecifiers {
+  /** The format specifiers of 6, 7 and 10 (and 20), in the help's order. */
+  readonly columns: readonly OutfmtSpecifier[];
+  /** The columns of the default (`std`). */
+  readonly std: readonly string[];
+  /** The tags of 17 (SQ, SR). */
+  readonly tags: readonly OutfmtSpecifier[];
+}
+
+/** A line of the help that names a specifier: `\t    qseqid means Query Seq-id`. */
+const SPECIFIER_LINE = /^\s+(\S+) means (.*)$/;
+/** The line of the help that gives the default columns: `'qaccver saccver …', which is equivalent to the keyword 'std'`. */
+const STD_LINE = /^'([^']+)', which is equivalent to the keyword 'std'/;
+
+/**
+ * The columns and SAM tags of an -outfmt value, as blast_formatter's own -outfmt help lists them (the engine's words; the
+ * Outputs' "Columns" offer them until describe.json gives the engine's table of fields, WUX-3 W1): the specifiers after
+ * "format specifiers for options 6, 7 and 10", the default after "the default value is", the tags after "for option 17".
+ * A line indented further continues the meaning before it. None while the description is not read.
+ */
+export function outfmtSpecifiers(description: ToolDescription | undefined): OutfmtSpecifiers {
+  const help = description?.parameters.find((param) => param.flag === '-outfmt')?.help ?? '';
+  const columns: OutfmtSpecifier[] = [];
+  const tags: OutfmtSpecifier[] = [];
+  let std: readonly string[] = [];
+  let list: OutfmtSpecifier[] | undefined;
+  for (const line of help.split('\n')) {
+    if (line.includes('format specifiers for options 6, 7 and 10')) list = columns;
+    else if (line.includes('format specifier for option 17')) list = tags;
+    else if (line.startsWith('When not provided')) list = undefined;
+    const named = SPECIFIER_LINE.exec(line);
+    const last = list?.[list.length - 1];
+    if (list !== undefined && named !== null) list.push({ name: named[1]!, help: named[2]!.trim() });
+    else if (list !== undefined && last !== undefined && /^\s/.test(line) && line.trim() !== '') {
+      list[list.length - 1] = { name: last.name, help: `${last.help} ${line.trim()}` };
+    }
+    const defaults = STD_LINE.exec(line);
+    if (defaults !== null) std = defaults[1]!.split(' ').filter((word) => word !== '');
+  }
+  return { columns, std, tags };
+}
 
 /** All group-defined non-hidden options of `blast_formatter` in NCBI `-help` usage order. */
 export function allBlastFormatterParameters(description: ToolDescription | undefined): readonly ToolParameterDescription[] {

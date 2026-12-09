@@ -166,6 +166,15 @@ const CLAMPED: [&str; 2] = [
     "blast_formatter/ncbi/refused_filter_seg_abc_11.out",
 ];
 
+/// The archives with raw line feeds in a string (`data str "a` LF LF `b"`: NCBI BLAST+ 2.17.0's
+/// `-outfmt 11` writes a UTF8String of an XML archive as it is; rows `d65_bm2_11`, `d65_bctrl2_11`
+/// of `blast_formatter/cases.tsv`). The reader joins a string's lines as NCBI's `ReadStringValue`
+/// does, so their values written back are their bytes without those line feeds (`unwrapped`).
+const JOINED: [&str; 2] = [
+    "blast_formatter/ncbi/d65_bm2_11.out",
+    "blast_formatter/ncbi/d65_bctrl2_11.out",
+];
+
 /// Whether a fixture holds a placeholder that its test replaces by a path (`@CWD@`, `{db_dir}`: an
 /// upper-case name between `@`, a lower-case one between braces).
 fn has_placeholder(text: &[u8]) -> bool {
@@ -220,9 +229,10 @@ fn unwrapped(text: &[u8]) -> Vec<u8> {
 /// whose rows freeze NCBI's writing of it), the `.merged` files of `archive_replaced` (a run's
 /// stdout and stderr in one file, with NCBI's messages inside the archive's text), and the archives
 /// that their writer cut (`cut_by_its_writer`), whose cut object (the first or a later archive in
-/// a multi-archive output) must end with the reader's error. An archive whose paths the tests
-/// replaced by a placeholder (`has_placeholder`) is compared without the line breaks inside its
-/// strings: NCBI broke those lines where the real path put them.
+/// a multi-archive output) must end with the reader's error. The archives with raw line feeds in a
+/// string (`JOINED`) are written back as their bytes with those strings' lines joined. An archive
+/// whose paths the tests replaced by a placeholder (`has_placeholder`) is compared without the line
+/// breaks inside its strings: NCBI broke those lines where the real path put them.
 #[test]
 fn every_archive_of_the_fixtures_is_written_back_as_read() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
@@ -295,6 +305,11 @@ fn every_archive_of_the_fixtures_is_written_back_as_read() {
                     }
                 }
             }
+            let text = if JOINED.iter().any(|name| path.ends_with(name)) {
+                unwrapped(&text)
+            } else {
+                text
+            };
             let placeholder = has_placeholder(&text);
             // Device-limit fixtures cut at the final byte (`db.device.*.last.11.out`) lack only
             // the trailing line break after `}`: the archive itself reads whole and writes back

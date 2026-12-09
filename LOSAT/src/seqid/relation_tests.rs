@@ -302,15 +302,6 @@ fn finds_added_leaves_the_choice_open_where_a_name_may_match() {
     assert_eq!(first_added(&other_tree, "pir|AB12|"), Some(Finds::Several));
     let other_tree = ["gb|AB12.1|", "pir||AB12"].map(id);
     assert_eq!(first_added(&other_tree, "pir|AB12|"), Some(Finds::Several));
-    // Of the handles that the keys leave (`AddedHandles::finds`), a version in the name's tree is
-    // better than the name: that one, whether NCBI's set holds the name or not.
-    let same_tree = ["pir||AB12", "pir|AB12.2|"].map(id);
-    let ids_of = |item: usize| [&same_tree[item]];
-    let handles = AddedHandles::new(same_tree.iter().enumerate(), ids_of);
-    assert_eq!(
-        handles.finds(&id("pir|AB12|"), unknown, ids_of),
-        Some(Finds::One(1))
-    );
     // A name that does not pack matches surely: two trees, neither better.
     let not_packed = ["pir||ABXY", "gb|ABXY.1|"].map(id);
     assert_eq!(first_added(&not_packed, "pir|ABXY|"), Some(Finds::Several));

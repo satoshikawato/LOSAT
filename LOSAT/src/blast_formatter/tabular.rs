@@ -70,13 +70,13 @@ use crate::seqid::defline_set::{
 };
 use crate::seqid::id_scope::{Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
-    packed_genbank_family, unpacked_accession, PackedGenbankFamily, UnpackedAccessions,
+    mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
+    PackedGenbankFamily, UnpackedAccessions,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    asks_name_blockers, loaded_find, AddedHandles, HandleRanks, LoadedFind, NameBlockers, OwnKeys,
-    PICKED_BY_ADDRESS, UNSURE_FIND,
+    asks_name_blockers, loaded_find, weak_pick, AddedHandles, HandleRanks, LoadedFind,
+    NameBlockers, OwnKeys, WeakHandle, PICKED_BY_ADDRESS, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -993,6 +993,18 @@ pub(super) fn scope_index<'r>(bioseqs: impl IntoIterator<Item = Bioseq<'r>>) -> 
     index
 }
 
+/// The handles of the ids of the `-subject` Bioseqs `subjects`, by position (`AddedHandles`),
+/// for the lookups whose keys find several of them.
+fn subject_handles(subjects: &[Bioseq<'_>]) -> AddedHandles {
+    AddedHandles::new(
+        subjects
+            .iter()
+            .enumerate()
+            .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id))),
+        |at| subjects[at].ids(),
+    )
+}
+
 /// The request's Bioseqs as NCBI's scope finds them by id (`id_scope::ScopeIndex::finds`: a
 /// Bioseq of the id itself, else one that the id matches weakly; a versioned text Seq-id finds no
 /// Bioseq of that accession without its version): the queries' scope, which blast_formatter adds
@@ -1018,6 +1030,16 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The handles of the query Bioseqs' text ids, made by the first lookup whose keys find
     /// several of them (`queries_holding`).
     added_handles: OnceCell<AddedHandles>,
+    /// The handles of the `-subject` Bioseqs' ids, made by the first lookup whose keys find
+    /// several of them (`subjects_holding`).
+    subject_handles: OnceCell<AddedHandles>,
+    /// Whether the object is the run's first (`LoaderRun::first_object`), whose handles' records
+    /// have known ranks (`handle_ranks`).
+    first_object: bool,
+    /// The ranks of the records of the queries' and the `-subject` Bioseqs' handles, which order
+    /// the handles that an id matches alike (`relation::weak_pick`): made by the first lookup that
+    /// finds several handles (`handle_ranks`).
+    ranks: OnceCell<HandleRanks>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
@@ -1166,6 +1188,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subjects,
             subject_ids,
             added_handles: OnceCell::new(),
+            subject_handles: OnceCell::new(),
+            first_object: loaders.first_object(),
+            ranks: OnceCell::new(),
             handles: handles.map(RefCell::new),
             bioseqs_found: Vec::new(),
         };
@@ -1295,12 +1320,35 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 .get_or_init(|| {
                     AddedHandles::new(self.query_bioseq_ids(), |at| self.query_ids_of(at))
                 })
-                // The records' ranks are not known yet (line RG-F3 item WKF-L3, step 2).
-                .finds(id, blockers, &HandleRanks::default(), |at| {
+                .finds(id, blockers, self.handle_ranks(), |at| {
                     self.query_ids_of(at)
                 }),
             found => found,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166, 202-209, 235-240
+    /// The ranks of the records of the handles that NCBI's process makes for the request
+    /// (`relation::HandleRanks`), as it makes them: the queries' (`x_ExtractQueries`: each query
+    /// Bioseq's ids, in order; a query location's Seq-id, made at a moment not known), then the
+    /// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`); none past the run's
+    /// first object (`first_object`). Made once, by the first lookup that needs them.
+    fn handle_ranks(&self) -> &HandleRanks {
+        self.ranks.get_or_init(|| {
+            let queries = self.queries.iter().flat_map(|query| {
+                let bioseq = query.location.is_none().then(|| query.bioseq()).flatten();
+                (query.location.iter().map(|id| (id, false))).chain(
+                    bioseq
+                        .into_iter()
+                        .flat_map(Bioseq::ids)
+                        .map(|id| (id, true)),
+                )
+            });
+            let subjects = (self.subjects.iter())
+                .flat_map(|bioseq| bioseq.ids())
+                .map(|id| (id, true));
+            HandleRanks::of(self.first_object, queries.chain(subjects))
+        })
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -1468,9 +1516,19 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
     }
 
-    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id`.
+    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id`: where the keys find
+    /// several, the Bioseq that holds `id`'s own handle first, else the one of the handles that
+    /// `id` matches weakly that NCBI's walk of them picks (`AddedHandles::finds`).
     fn subjects_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.with_blockers(|blockers| self.subject_ids.finds_with(id, blockers))
+        self.with_blockers(|blockers| match self.subject_ids.finds_with(id, blockers) {
+            Some(Finds::Several) => self
+                .subject_handles
+                .get_or_init(|| subject_handles(self.subjects))
+                .finds(id, blockers, self.handle_ranks(), |at| {
+                    self.subjects[at].ids()
+                }),
+            found => found,
+        })
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
@@ -1767,6 +1825,8 @@ impl LoaderState {
 #[derive(Default)]
 pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
+    /// The archive objects begun so far (`next_object`; 0 before the first, as in a test).
+    objects: std::cell::Cell<u64>,
 }
 
 impl LoaderRun {
@@ -1775,6 +1835,13 @@ impl LoaderRun {
     /// handle's).
     pub(super) fn next_object(&self) {
         self.state.borrow_mut().flush_pending();
+        self.objects.set(self.objects.get() + 1);
+    }
+
+    /// Whether the object begun last is the run's first, whose Seq-ids' records lie in memory in
+    /// the order NCBI's process made them (`relation::HandleRanks`, line RG-F3 item WKF-L3).
+    pub(super) fn first_object(&self) -> bool {
+        self.objects.get() <= 1
     }
 
     /// `f`, whose lookups are of a hit that NCBI's report does not look up
@@ -2287,10 +2354,10 @@ impl<'r> QueryLookups<'r> {
     /// resolved a Bioseq of the id, true for each loaded one, whose Bioseq's record in the scope
     /// indexes every id of it; then the blob order, equal for a database's sequences; then the
     /// load index), else of those that it matches weakly, by an accession without a version: of
-    /// the ids by which they hold it, the last of the latest version in the order of NCBI's
-    /// handles (`IsBetter`; a handle that packs before one that does not), the first loaded of its
-    /// holders; refused where two such ids have the same place in that order, which memory
-    /// addresses decide in NCBI BLAST+. `None` where no loaded sequence has it.
+    /// the ids by which they hold it, the one that NCBI's walk of their handles picks
+    /// (`relation::weak_pick`), the first loaded of its holders; refused where the order of two
+    /// handles that memory addresses decide in NCBI BLAST+ decides the pick. `None` where no loaded
+    /// sequence has it.
     fn loaded_sequence(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
@@ -2336,34 +2403,21 @@ impl<'r> QueryLookups<'r> {
                 }
             }
         }
-        // NCBI walks those ids in their handles' order and takes each one that the id before
-        // is not better than (`IsBetter`: a version beats none and a higher one a lower), so the
-        // last of the latest version wins: in that order the handles that pack come first, by
-        // their packed value, the others after them (`mask_handle_order`), and two of the same
-        // value by memory address.
-        let latest = held
+        // NCBI walks those ids in their handles' order and takes each one unless the one taken
+        // before is better (`relation::weak_pick`); the loads made their records at moments that
+        // LOSAT does not follow, so two handles of one place in that order (`mask_handle_order`)
+        // are of no known rank.
+        let mut handles: Vec<WeakHandle> = held
             .iter()
-            .map(|(id_held, _)| id_held.textseq().and_then(|text| text.version))
-            .max()
-            .flatten();
-        let last = held
-            .iter()
-            .filter(|(id_held, _)| id_held.textseq().and_then(|text| text.version) == latest)
-            .map(|&(id_held, at)| (mask_handle_order(mask_handle_packed(id_held)), at))
-            .collect::<Vec<_>>();
-        let order = last.iter().map(|&(order, _)| order).max();
-        match last
-            .iter()
-            .filter(|&&(at_order, _)| Some(at_order) == order)
-            .collect::<Vec<_>>()
-            .as_slice()
-        {
-            [(_, at)] => Ok(Some(self.loaded[*at])),
-            _ => Err(Cow::Borrowed(
-                "a query id that two loaded database sequences of the same latest version match, \
-                 by an accession without a version, where NCBI BLAST+'s choice between them \
-                 depends on memory addresses",
-            )),
+            .map(|&(id_held, at)| WeakHandle::of(id_held, None, at))
+            .collect();
+        match weak_pick(&mut handles) {
+            None => Ok(None),
+            Some(Finds::One(at)) => Ok(Some(self.loaded[at])),
+            Some(Finds::Several) => Err(Cow::Owned(format!(
+                "a query id, an accession without a version, that names several loaded database \
+                 sequences, {PICKED_BY_ADDRESS}"
+            ))),
         }
     }
 }
@@ -2852,18 +2906,24 @@ impl<'db> Subjects<'db> {
             }
             None => match inputs.database {
                 None => {
-                    let unheld = || {
-                        refused_in(
-                            inputs.formats(),
-                            "a subject id that names no -subject Bioseq of the request, or \
-                             several",
-                        )
-                    };
                     match scope.subjects_holding(id) {
                         Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                         // Built on the miss path alone.
-                        None => SubjectSource::no_bioseq(id).ok_or_else(unheld)?,
-                        Some(Finds::Several) => return Err(unheld()),
+                        None => SubjectSource::no_bioseq(id).ok_or_else(|| {
+                            refused_in(
+                                inputs.formats(),
+                                "a subject id that names no -subject Bioseq of the request",
+                            )
+                        })?,
+                        Some(Finds::Several) => {
+                            return Err(refused_in(
+                                inputs.formats(),
+                                &format!(
+                                    "a subject id that names several -subject Bioseqs of the \
+                                     request, {PICKED_BY_ADDRESS}"
+                                ),
+                            ))
+                        }
                     }
                 }
                 Some((name, db)) => {
@@ -4246,10 +4306,29 @@ pub(super) fn located_queries<'r>(
         let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
             NameBlockers::Known(held, held.now())
         });
+        // Where the keys find several `-subject` Bioseqs: their handles, and the ranks of the
+        // records that the query locations' Seq-ids (at a moment not known) and then the
+        // `-subject` Bioseqs' ids made (`ScopeBioseqs::handle_ranks`), made once.
+        let mut tie: Option<(AddedHandles, HandleRanks)> = None;
         let mut out = Vec::new();
         for id in ids() {
             let id = id?;
-            match index.finds_with(id, blockers) {
+            let found = match index.finds_with(id, blockers) {
+                Some(Finds::Several) => {
+                    let (handles, ranks) = tie.get_or_insert_with(|| {
+                        let located = ids().filter_map(|id| id.ok()).map(|id| (id, false));
+                        let held = subjects.iter().flat_map(|b| b.ids()).map(|id| (id, true));
+                        let first = inputs.loaders.first_object();
+                        (
+                            subject_handles(subjects),
+                            HandleRanks::of(first, located.chain(held)),
+                        )
+                    });
+                    handles.finds(id, blockers, ranks, |at| subjects[at].ids())
+                }
+                found => found,
+            };
+            match found {
                 Some(Finds::One(at)) => {
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
@@ -4258,7 +4337,10 @@ pub(super) fn located_queries<'r>(
                 Some(Finds::Several) => {
                     return Err(refused_in(
                         format,
-                        "a query location whose id names several -subject Bioseqs",
+                        &format!(
+                            "a query location whose id names several -subject Bioseqs, \
+                             {PICKED_BY_ADDRESS}"
+                        ),
                     ))
                 }
             }
@@ -4458,7 +4540,11 @@ fn subject_header_texts(
             Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
             None => match scope.subjects_holding(id) {
                 Some(Finds::One(at)) => scope.subjects[at],
-                _ => return Err(refused("a subject id that names several -subject Bioseqs")),
+                _ => {
+                    return Err(refused(&format!(
+                        "a subject id that names several -subject Bioseqs, {PICKED_BY_ADDRESS}"
+                    )))
+                }
             },
             _ => {
                 return Err(refused(&format!(

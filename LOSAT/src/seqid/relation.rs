@@ -1385,6 +1385,22 @@ pub(crate) struct HandleRanks {
 }
 
 impl HandleRanks {
+    /// The ranks of the records that the Seq-ids `made` make, in that order, each with whether
+    /// the moment it is made is known ([`add`](Self::add)); none where they are made after the
+    /// run's first archive object (`first` false).
+    pub(crate) fn of<'i>(
+        first: bool,
+        made: impl IntoIterator<Item = (&'i ParsedSeqId, bool)>,
+    ) -> Self {
+        let mut ranks = Self::default();
+        if first {
+            for (id, sure) in made {
+                ranks.add(id, sure);
+            }
+        }
+        ranks
+    }
+
     /// Records the record of the text id `id` (no other) where it is the first of its info: of the
     /// next rank where the moment it is made is known (`sure`), else of none.
     pub(crate) fn add(&mut self, id: &ParsedSeqId, sure: bool) {

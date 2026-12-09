@@ -156,6 +156,33 @@ class GateTests(unittest.TestCase):
         for data in (b"b\na\n", b"a\r\nb\r\n"):
             self.assertEqual(self.gate(b"a\nb\n", data), "BASELINE_PARITY_FAIL")
 
+    def losat_gate(self, expected, observed):
+        output = self.root / "losat.out"
+        output.write_bytes(observed)
+        return perf.losat_gate(
+            {
+                "status": "PASS",
+                "output": str(output),
+                "raw_output_sha256": hashlib.sha256(observed).hexdigest(),
+            },
+            hashlib.sha256(expected).hexdigest(),
+        )
+
+    # AGENTS.md rule 8: `losat_sha256` is the hash of a LOSAT v0.1.x output, in NCBI's words. LOSAT's
+    # output is read back in NCBI's words (`losat_gate`); the NCBI oracle stays on `raw_gate`.
+    def test_losat_gate_reads_losat_words_back_to_the_frozen_hash(self):
+        words = perf.losat_wording
+        frozen = b"# BLASTN " + words.NCBI_VERSION + b"\n# Query: x\na\n"
+        losat = b"# BLASTN " + words.REPORT_VERSION + b"\n# Query: x\na\n"
+        self.assertEqual(self.losat_gate(frozen, losat), "PASS")
+        self.assertEqual(self.gate(frozen, losat), "BASELINE_PARITY_FAIL")
+        # An output that still writes NCBI's words, and a real difference, fail.
+        self.assertEqual(self.losat_gate(frozen, frozen), "BASELINE_PARITY_FAIL")
+        self.assertEqual(
+            self.losat_gate(frozen, losat.replace(b"a\n", b"b\n")), "BASELINE_PARITY_FAIL"
+        )
+        self.assertEqual(perf.losat_gate({"status": "BAD_EXIT"}, "0" * 64), "BAD_EXIT")
+
     def test_serial_threaded_mislabel(self):
         serial = {"imports": [], "exports": [{"name": "_start"}]}
         threaded = {

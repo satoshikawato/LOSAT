@@ -96,7 +96,7 @@ class CompareBlastnParityTests(unittest.TestCase):
     # (`losat_wording.losat_output_bytes`); NCBI's file and its hash stay NCBI's.
     def test_raw_bytes_compare_with_losat_text_of_ncbi_output(self) -> None:
         body = "# Query: query\n# Subject: subject\n# 1 hits found\n" + tabular_row(1)
-        ncbi_bytes = ("# BLASTN 2.17.0+\n" + body).encode()
+        ncbi_bytes = b"# BLASTN " + losat_wording.NCBI_VERSION + b"\n" + body.encode()
         losat_bytes = b"# BLASTN " + losat_wording.REPORT_VERSION + b"\n" + body.encode()
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = Path(tmp)

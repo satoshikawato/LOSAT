@@ -21,9 +21,10 @@ sys.path.insert(0, str(SCRIPT.parent))
 import losat_wording  # noqa: E402  (LOSAT's words in NCBI's output, AGENTS.md rule 8)
 
 EXCEPTION_CASE = "Sakai.MG1655.megablast"
-# NCBI BLAST+ 2.17.0 `-outfmt 7` names the program and version in its first comment line; LOSAT writes its
-# own name and version there (Owner 2026-11-21 Q1=B Q2=B, `losat_wording.REPORT_VERSION`).
-NCBI_PROGRAM_LINE = b"# BLASTN 2.17.0+\n"
+# NCBI BLAST+ `-outfmt 7` names the program and version in its first comment line (the pinned NCBI release,
+# `losat_wording.NCBI_VERSION`); LOSAT writes its own name and version there (Owner 2026-11-21 Q1=B Q2=B,
+# `losat_wording.REPORT_VERSION`).
+NCBI_PROGRAM_LINE = b"# BLASTN " + losat_wording.NCBI_VERSION + b"\n"
 LOSAT_PROGRAM_LINE = b"# BLASTN " + losat_wording.REPORT_VERSION + b"\n"
 
 

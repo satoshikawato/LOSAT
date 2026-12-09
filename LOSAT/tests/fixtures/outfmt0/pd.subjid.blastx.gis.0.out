@@ -8,7 +8,8 @@ protein database search programs", Nucleic Acids Res. 25:3389-3402.
 
 
 
-Database: User specified sequence set (Input: in/xA.faa).
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/pd_subjid_x.faa).
            1 sequences; 66 total letters
 
 
@@ -49,7 +50,8 @@ Lambda      K        H        a         alpha    sigma
 Effective search space used: 6888
 
 
-  Database: User specified sequence set (Input: in/xA.faa).
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/pd_subjid_x.faa).
     Posted date:  Unknown
   Number of letters in database: 66
   Number of sequences in database:  1

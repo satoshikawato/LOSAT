@@ -16,7 +16,8 @@ Res. 29:2994-3005.
 
 
 
-Database: User specified sequence set (Input: in/pG.faa).
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/pd_subjid_lcl_p.faa).
            1 sequences; 40 total letters
 
 
@@ -52,7 +53,8 @@ Lambda      K        H        a         alpha    sigma
 Effective search space used: 1600
 
 
-  Database: User specified sequence set (Input: in/pG.faa).
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/pd_subjid_lcl_p.faa).
     Posted date:  Unknown
   Number of letters in database: 40
   Number of sequences in database:  1

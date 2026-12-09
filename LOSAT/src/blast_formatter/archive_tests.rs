@@ -1538,11 +1538,18 @@ fn the_classes_built_after_pssm_and_seq_loc_list_archives_are_those_measured() {
         // psiblast -in_pssm against a protein database, with hits and without.
         ("P1", (QueryKind::Pssm, true, false)),
         ("P2", (QueryKind::Pssm, false, false)),
+        // The same two archives with the queries' PSSM added to their results, as the results
+        // of a search done by the service carry it (a local search's archive does not).
+        ("PB", (QueryKind::Pssm, true, true)),
+        ("P2B", (QueryKind::Pssm, false, true)),
+        // The archive with hits made a tblastn search of a nucleotide database.
+        ("TPh", (QueryKind::Pssm, true, false)),
         // blastp of a query given as a location in the database, with hits and without, and
-        // blastn's with hits.
+        // blastn's with hits and without.
         ("L", (QueryKind::SeqLocList, true, false)),
         ("L0", (QueryKind::SeqLocList, false, false)),
         ("Ln", (QueryKind::SeqLocList, true, false)),
+        ("Ln0", (QueryKind::SeqLocList, false, false)),
     ]);
     let mut cells: BTreeMap<&str, usize> = BTreeMap::new();
     for (point, measured) in &sets {
@@ -1711,7 +1718,7 @@ fn the_pairwise_reports_read_a_subject_where_the_prefetch_ran_or_they_show_one()
 // its queries (`GetBioseqSet` of its query factory), unless the task is psiblast and the results
 // hold a PSSM, which the archive is then written from (NCBI 2.17.0: `Bioseq-set` and `Date` not
 // found after -outfmt 11 of psiblast archives whose results hold the PSSM, with hits and
-// without; found after the same archives without it, and after a tblastn one with it). No other
+// without; found after the same archives without it, and after a tblastn one). No other
 // format builds it, nor a definition line of a PSSM's queries. Before, -outfmt 11 built it
 // whatever the results held.
 #[test]

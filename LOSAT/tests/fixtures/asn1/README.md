@@ -41,7 +41,11 @@ archive added, and `after_archive_outfmt5_no_hits` what an `-outfmt 5` archive w
 what reading the archive `<A>` built (the `:Name` as the archive's own first message) and
 `after_archive_<A>_outfmt<n>` what formatting it in `-outfmt <n>` added (the `:Name` in the message of an
 error archive after it, less what reading `<A>` built and `Blast4-get-request-info-request`, which the
-reading of that error archive builds), for `P1` (psiblast `-in_pssm`, queries `pssm`, hits from a
-database), `P2` (the same, no hit), `L` (blastp, queries `seq-loc-list`, hits), `Ln` (the same with
-blastn) and `L0` (`L` without a hit); `-outfmt` 13 to 16 (blastxml2) are left out. Read by
+reading of that error archive builds; with `_no_alignments` at `-num_alignments 0`, with
+`_no_descriptions` at `-num_descriptions 0`, with `_prefetch_0` at `PRE_FETCH_SEQS_LIMIT=0`, else with
+the variable unset), for `P1` (psiblast `-in_pssm`, queries `pssm`, hits from a database), `P2` (the
+same, no hit), `PB` and `P2B` (`P1` and `P2` with the queries' `pssm` added to their results, as the
+results of a search done by the service carry it), `TPh` (`P1` as a tblastn search of a nucleotide
+database), `L` (blastp, queries `seq-loc-list`, hits), `Ln` (the same with blastn), `L0` (`L` without a
+hit) and `Ln0` (`Ln` without a hit); `-outfmt` 13 to 16 (blastxml2) are left out. Read by
 `src/report/serial/asn_types/built_sets_tests.rs` and `src/blast_formatter/archive_tests.rs`.

@@ -657,7 +657,7 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
     };
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/prot_v4");
     let db = super::super::database::BlastpDatabase::open(
-        path.to_str().expect("fixture path is UTF-8").to_string(),
+        path.to_str().expect("fixture path is UTF-8"),
         &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
         "BLASTP",
     )

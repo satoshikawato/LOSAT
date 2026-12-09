@@ -33,7 +33,7 @@ pub const DEFAULT_LINE_LENGTH: usize = 60;
 
 /// Configuration for pairwise output
 #[derive(Debug, Clone)]
-pub struct PairwiseConfig {
+pub struct PairwiseConfig<'r> {
     /// Line length for sequence display
     pub line_length: usize,
     /// Show frame information (for translated searches)
@@ -76,11 +76,12 @@ pub struct PairwiseConfig {
     /// `blast_formatter`): the description table takes a subject's row from them where its first
     /// HSP is one of them (`GivenRows`). Empty for every search.
     pub(crate) table_values: Vec<(u32, super::serial::seqalign_read::TableValues)>,
-    /// The Seq-align id of the query's subjects, by subject index in increasing order, whose
-    /// alignments' own id is not their parsed subject's (`ParsedSubject::alignment_id`):
-    /// `blast_formatter`'s runs of one sequence under another of its ids, which NCBI's display
-    /// compares as their own (`QueryGroup::continues`). Empty for every search.
-    pub(crate) own_alignment_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
+    /// The Seq-align id of each of the query's subjects, by subject index: `blast_formatter`'s
+    /// runs (`PlannedQuery::run_ids`), whose id can be another than their parsed subject's
+    /// (`ParsedSubject::alignment_id`: a sequence's second id form), which NCBI's display
+    /// compares as their own (`QueryGroup::continues`), read only where it compares. Empty for
+    /// every search.
+    pub(crate) run_ids: &'r [&'r crate::seqid::ParsedSeqId],
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
     /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
@@ -110,7 +111,7 @@ impl SectionHeading {
     }
 }
 
-impl Default for PairwiseConfig {
+impl Default for PairwiseConfig<'_> {
     fn default() -> Self {
         Self {
             line_length: DEFAULT_LINE_LENGTH,
@@ -124,13 +125,13 @@ impl Default for PairwiseConfig {
             section: None,
             unconverted: None,
             table_values: Vec::new(),
-            own_alignment_ids: Vec::new(),
+            run_ids: &[],
             rows_nucleotide: None,
         }
     }
 }
 
-impl PairwiseConfig {
+impl PairwiseConfig<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
     /// Whether the program's display is a nucleotide alignment's (`m_AlignType`,
@@ -315,7 +316,7 @@ pub struct PairwiseReading {
     pub shown: crate::report::db_subject::Shown,
 }
 
-impl PairwiseConfig {
+impl PairwiseConfig<'_> {
     /// The run's `-html` data of the report's prolog (`write_prolog`), `None` for the plain report.
     pub(crate) fn html_links(&self) -> Option<&super::html_ids::HtmlLinks> {
         self.html.as_ref().map(|report| &*report.links)
@@ -341,7 +342,7 @@ impl PairwiseConfig {
     }
 }
 
-impl PairwiseConfig {
+impl PairwiseConfig<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1525-1528
     /// Whether the report is TBLASTX's (`m_Program` is "tblastx"): the sorts and the description
     /// table's identities read its alignment lengths in nucleotides (`HspScores::alignment_length`).
@@ -1366,7 +1367,7 @@ fn write_subject_part<'h, W: Write>(
     protein: bool,
     html: Option<&super::html_ids::HtmlReport>,
     records: &'h [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (oids, own_ids): (Option<&[u32]>, &'h [(u32, crate::seqid::ParsedSeqId)]),
+    (oids, run_ids): (Option<&[u32]>, &'h [&'h crate::seqid::ParsedSeqId]),
     (heading_of, plain_of): (impl Fn(u32) -> SubjectHeading<'h>, impl Fn(u32) -> bool),
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
@@ -1374,18 +1375,21 @@ fn write_subject_part<'h, W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1972-1975
     // The Seq-align id that NCBI's display compares with the last shown alignment's: none shown
     // of a subject whose load throws or whose scope gets no Bioseq (`DatabaseHeading::loaded`),
-    // the subject's own where it is not its parsed subject's (`own_ids`,
-    // `PairwiseConfig::own_alignment_ids`), `gnl|BL_ORD_ID|n` of a database sequence without
-    // parsed Seq-ids (its OID); with the headings the subject starts, made only where asked.
+    // the run's own of a subject with parsed Seq-ids (`run_ids`, `PairwiseConfig::run_ids`: it
+    // can be another of the sequence's ids than its parsed subject's), `gnl|BL_ORD_ID|n` of a
+    // database sequence without parsed Seq-ids (its OID); with the headings the subject starts,
+    // made only where asked.
     let id_of = |subject: u32| {
         use super::x_pairwise_par::AlignId;
         let heading = heading_of(subject);
         if let SubjectHeading::Database(DatabaseHeading::Skipped(_)) = heading {
             return None;
         }
-        let id = move || match own_ids.binary_search_by_key(&subject, |&(s_idx, _)| s_idx) {
-            Ok(at) => AlignId::Parsed(&own_ids[at].1),
-            Err(_) => own_id(heading, records, oids, subject),
+        let id = move || match (heading, run_ids.get(subject as usize)) {
+            (SubjectHeading::Database(DatabaseHeading::Parsed(..)), Some(&id)) => {
+                AlignId::Parsed(id)
+            }
+            _ => own_id(heading, records, oids, subject),
         };
         Some((id, move || heading.starts(protein)))
     };
@@ -1554,7 +1558,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         true,
         config.html.as_ref(),
         parsed_subjects,
-        (None, &config.own_alignment_ids),
+        (None, config.run_ids),
         (
             |subject| {
                 group_heading(
@@ -3972,7 +3976,7 @@ pub(crate) fn write_blastp_epilog<W: ReportWrite>(
 
 /// The parts of one query's BLASTP pairwise report (`x_pairwise_par::QuerySections`).
 struct BlastpSections<'a> {
-    config: &'a PairwiseConfig,
+    config: &'a PairwiseConfig<'a>,
     queries: &'a [BlastpPairwiseQuery],
     query_titles: &'a [Arc<[u8]>],
     report: &'a BlastpPairwiseReport,
@@ -6404,7 +6408,7 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
 
 /// The parts of one query's BLASTN pairwise report (`x_pairwise_par::QuerySections`).
 struct BlastnSections<'a> {
-    config: &'a PairwiseConfig,
+    config: &'a PairwiseConfig<'a>,
     queries: &'a [BlastnPairwiseQuery],
     report: &'a BlastnPairwiseReport,
     /// The sequences of the query-anchored sections (outfmt 1 to 4; `None` for outfmt 0).
@@ -6588,7 +6592,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             false,
             config.html.as_ref(),
             parsed,
-            (report.subject_oids.as_deref(), &config.own_alignment_ids),
+            (report.subject_oids.as_deref(), config.run_ids),
             (
                 |subject| {
                     group_heading(
@@ -7207,7 +7211,7 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
 
 /// The parts of one query's TBLASTX pairwise report (`x_pairwise_par::QuerySections`).
 struct TblastxSections<'a> {
-    config: &'a PairwiseConfig,
+    config: &'a PairwiseConfig<'a>,
     queries: &'a [TblastxPairwiseQuery],
     report: &'a TblastxPairwiseReport,
     database: Option<&'a PairwiseDatabase>,
@@ -7327,7 +7331,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             false,
             config.html.as_ref(),
             parsed,
-            (None, &config.own_alignment_ids),
+            (None, config.run_ids),
             (
                 |subject| {
                     group_heading(
@@ -7552,7 +7556,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
 
 /// The parts of one query's TBLASTN pairwise report (`x_pairwise_par::QuerySections`).
 struct TblastnSections<'a> {
-    config: &'a PairwiseConfig,
+    config: &'a PairwiseConfig<'a>,
     queries: &'a [BlastpPairwiseQuery],
     /// The title bytes of the records by query index (`Query=`).
     query_titles: &'a [Arc<[u8]>],
@@ -7771,7 +7775,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 false,
                 config.html.as_ref(),
                 parsed,
-                (self.subject_oids, &config.own_alignment_ids),
+                (self.subject_oids, config.run_ids),
                 (heading, plain),
                 place,
                 write_hsp,
@@ -8160,7 +8164,7 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
 /// The parts of one query's BLASTX pairwise report (`x_pairwise_par::QuerySections`), RPSTBLASTN's
 /// too (`write_blastx_pairwise_report`).
 struct BlastxSections<'a> {
-    config: &'a PairwiseConfig,
+    config: &'a PairwiseConfig<'a>,
     options: &'a BlastxPairwiseOptions,
     queries: &'a [BlastpPairwiseQuery],
     /// The description line of each subject, by subject index (`database_description_label`).
@@ -8266,7 +8270,7 @@ impl BlastxSections<'_> {
             true,
             config.html.as_ref(),
             self.records_parsed,
-            (None, &config.own_alignment_ids),
+            (None, config.run_ids),
             (heading_of, plain_of),
             place,
             write_hsp,

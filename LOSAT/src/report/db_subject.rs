@@ -7042,10 +7042,20 @@ impl ParsedSubject {
     // next one throws too).
     /// Whether the alignment heading of the subject is made and shown (`heading_skipped_id` is
     /// `None` with either `every_line`), told without making its title: the scope gets its Bioseq
-    /// (`scope_finds_none`), each definition line has a Seq-id (`has_lineless_line`) and no input
-    /// of its generated title has a byte past ASCII (`heading_title_may_throw`).
+    /// (`scope_finds_none`), each definition line has a Seq-id (`has_lineless_line`), and either
+    /// no line shows the generated title (`heading_generates`: a `-subject` record's, or a line
+    /// without a title) or no input of that title has a byte past ASCII
+    /// (`heading_title_may_throw`), read only then.
     pub fn heading_is_plain(&self) -> bool {
-        !self.scope_finds_none && !self.has_lineless_line() && !self.heading_title_may_throw()
+        let generated = self.record
+            || self
+                .set
+                .deflines
+                .iter()
+                .any(|defline| defline.title.as_deref().is_none_or(<[u8]>::is_empty));
+        !self.scope_finds_none
+            && !self.has_lineless_line()
+            && !(generated && self.heading_title_may_throw())
     }
 
     /// The Seq-id text (`CSeq_id::GetSeqIdString` of the Seq-align id) that outfmt 0 writes in
@@ -11153,10 +11163,9 @@ impl HitLoads {
 
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
-        if self.shown.contains_key(&key) {
-            return None;
-        }
-        self.throws.get(&key)
+        // `throws` first: a run without a load that throws asks no map.
+        let exception = self.throws.get(&key)?;
+        (!self.shown.contains_key(&key)).then_some(exception)
     }
 
     /// Whether the throw at subject `key` ends the query's report or the run

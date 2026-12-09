@@ -139,7 +139,7 @@ pub(crate) fn write_psiblast_round_report(
 
 /// The parts of one round's query report (`BlastpSections` with the round).
 struct RoundSections<'a> {
-    config: &'a PairwiseConfig,
+    config: &'a PairwiseConfig<'a>,
     queries: &'a [BlastpPairwiseQuery],
     query_titles: &'a [Arc<[u8]>],
     report: &'a BlastpPairwiseReport,

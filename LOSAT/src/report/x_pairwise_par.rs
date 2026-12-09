@@ -164,10 +164,9 @@ pub(crate) struct QueryGroup<'h> {
     /// Whether no hit of the query is skipped before its heading
     /// (`PairwiseHit::skips_pairwise_hsp`).
     hsps_shown: bool,
-    /// Whether each subject's title is ASCII text (`titles_ascii`).
-    titles_ascii: bool,
-    /// Whether no subject's title is empty (`titles_filled`).
-    titles_filled: bool,
+    /// Whether each subject's title is ASCII text and whether none is empty (`titles_ascii`,
+    /// `titles_filled`), made where a subject without parsed Seq-ids first asks.
+    title_facts: std::sync::OnceLock<(bool, bool)>,
     /// After a sort that moves the subjects (`sort`), a bit for each position whose subject came
     /// right after the subject before it in the order of `new` (`after_previous`); `None`: each
     /// position's does.
@@ -202,15 +201,12 @@ impl<'h> QueryGroup<'h> {
                 .or_default()
                 .push(hsp_index);
         }
-        let (mut titles_ascii, mut titles_filled) = (true, true);
         let subject_titles: HashMap<u32, Vec<u8>> = subject_order
             .iter()
             .map(|&s_idx| {
                 let title = subject_titles
                     .get(s_idx as usize)
                     .map_or(&b""[..], |title| title.as_ref());
-                titles_ascii &= title.is_ascii();
-                titles_filled &= !title.is_empty();
                 (s_idx, title.to_vec())
             })
             .collect();
@@ -222,8 +218,7 @@ impl<'h> QueryGroup<'h> {
             heading_ranks: std::sync::OnceLock::new(),
             continued: std::sync::OnceLock::new(),
             hsps_shown,
-            titles_ascii,
-            titles_filled,
+            title_facts: std::sync::OnceLock::new(),
             unmoved: None,
         })
     }
@@ -436,13 +431,25 @@ impl<'h> QueryGroup<'h> {
     /// Whether each subject's title (`subject_titles`) is ASCII text, so that no `-subject`
     /// record's heading throws (`generate_defline_throws`, `QueryGroup::continues`).
     pub(crate) fn titles_ascii(&self) -> bool {
-        self.titles_ascii
+        self.title_facts().0
     }
 
     /// Whether no subject's title (`subject_titles`) is empty, so that no database sequence's
     /// stored title is made of its source's name (`QueryGroup::continues`).
     pub(crate) fn titles_filled(&self) -> bool {
-        self.titles_filled
+        self.title_facts().1
+    }
+
+    /// `titles_ascii` and `titles_filled`, made at the first call: only a subject without parsed
+    /// Seq-ids reads them (`group_heading_plain` of `report::pairwise`).
+    fn title_facts(&self) -> (bool, bool) {
+        *self.title_facts.get_or_init(|| {
+            self.subject_titles
+                .values()
+                .fold((true, true), |(ascii, filled), title| {
+                    (ascii && title.is_ascii(), filled && !title.is_empty())
+                })
+        })
     }
 
     /// The number of the hits of subject `s_idx` that are its own, not those of the subjects

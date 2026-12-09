@@ -1392,8 +1392,8 @@ pub(super) fn print_object(
         section: None,
         unconverted: None,
         table_values: Vec::new(),
-        // Filled per query (`run_values`).
-        own_alignment_ids: Vec::new(),
+        // Each query's (`PlannedQuery::run_ids`), set before its write.
+        run_ids: &[],
     };
     let query_titles: Vec<Arc<[u8]>> = block_queries
         .iter()
@@ -1544,13 +1544,9 @@ pub(super) fn print_object(
             pq,
             &shown,
             db,
-            (
-                &mut q_subject_titles,
-                &mut q_run_parsed,
-                &mut q_subject_sources,
-                &mut config.own_alignment_ids,
-            ),
+            (&mut q_subject_titles, &mut q_run_parsed, &mut q_subject_sources),
         );
+        config.run_ids = &pq.run_ids;
         let (keep_s_idx_end, align_s_idx_end) = if sort.sorts() || psi_task {
             (usize::MAX, usize::MAX)
         } else {
@@ -2049,6 +2045,7 @@ fn plan_std_align(
 /// no Bioseq holds (`scope_finds_none`) whose parsed id is another text of `id` (`lcl|nowhere` of
 /// `lcl|NOWHERE`, one `FoundKey`), the subject of `id` alone: NCBI's description line and its
 /// line in place of an alignment name each Seq-align's own id (showalign.cpp:1976-1981).
+#[inline]
 fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject>> {
     match &shown.parsed {
         Some(parsed) if parsed.scope_finds_none() && parsed.alignment_id() != id => Some(Arc::new(
@@ -2060,18 +2057,16 @@ fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject
 
 /// The values of the runs of the query `pq`'s report as its writers read them: the titles, parsed
 /// subjects (`PlannedQuery::runs_parsed`) and sources of the runs' subjects as shown (`shown`),
-/// and the first Seq-align ids of the runs whose parsed subject has another
-/// (`PairwiseConfig::own_alignment_ids`: a sequence's second id form), into the four buffers;
-/// the OIDs of a database's subjects.
+/// into the three buffers; the OIDs of a database's subjects. The writers read the runs' Seq-align
+/// ids themselves (`PairwiseConfig::run_ids`).
 fn run_values(
     pq: &PlannedQuery<'_>,
     shown: &[SourceShown],
     db: Option<&crate::seqdb::SeqDb>,
-    (titles, parsed, sources, own_ids): (
+    (titles, parsed, sources): (
         &mut Vec<Arc<[u8]>>,
         &mut Vec<Option<Arc<ParsedSubject>>>,
         &mut Vec<SourceTaxname>,
-        &mut Vec<(u32, ParsedSeqId)>,
     ),
 ) -> Option<Arc<[u32]>> {
     let (runs, of) = (&pq.runs, |at: &u32| &shown[*at as usize]);
@@ -2079,13 +2074,6 @@ fn run_values(
     titles.extend(runs.iter().map(|at| Arc::clone(&of(at).title)));
     parsed.clear();
     parsed.extend(pq.runs_parsed(shown));
-    own_ids.clear();
-    own_ids.extend((0u32..).zip(parsed.iter().zip(&pq.run_ids)).filter_map(
-        |(s_idx, (subject, &id))| {
-            let other = subject.as_deref()?.alignment_id() != id;
-            other.then(|| (s_idx, id.clone()))
-        },
-    ));
     sources.clear();
     sources.extend(runs.iter().map(|at| of(at).source.clone()));
     db.map(|db| {

@@ -908,7 +908,10 @@ fn default_rows_stop_at_saccver() {
     let (written, stop) = rows.default_stop(b"q1", Some(failed), 3).unwrap();
     assert_eq!(written, b"q1\t");
     assert_eq!(stop.subject, 3);
-    assert_eq!(stop.reason, FAILED_LOOKUP_NULL_POINTER);
+    assert_eq!(
+        stop.kind,
+        RowStopKind::Refused(RowRefusal::NullPointerAccession)
+    );
     assert!(rows
         .default_stop(b"q1", Some(LookupFailure::thrown()), 4)
         .is_some());
@@ -956,10 +959,10 @@ fn row_stop_end_writes_the_bytes_before_and_refuses() {
         b"q1\t",
         RowStop {
             subject: 1,
-            reason: FAILED_LOOKUP_NULL_POINTER,
+            kind: RowStopKind::Refused(RowRefusal::NullPointerAccession),
             lineless: false,
         },
-        failed_record_title(1, b"Subject_9"),
+        StoppedSubject::record(1, b"Subject_9"),
         "BLASTN",
         || ended = true,
     );
@@ -972,6 +975,90 @@ fn row_stop_end_writes_the_bytes_before_and_refuses() {
     assert!(text.starts_with("subject record 2 (Subject_9) has a title"));
     assert!(text.contains("null pointer exception"));
     assert!(text.ends_with("which is not supported by LOSAT's BLASTN"));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
+// The end of the run at the alignment exception of a subject whose Bioseq handle is empty (line
+// RG-KB item 12-exc): the bytes before it, flushed, the reads ended, and NCBI's exception naming
+// the subject's Seq-align id, exit status 255 (NCBI BLAST+ 2.17.0, probe x12e: `blastp -db
+// pdbonly -outfmt "6 qseqid sseq"` writes these 345 bytes for `pdb|1AB3|` chain 383, here a
+// chain-id `A`). Without the Seq-align id (a `-subject` record) the stop stays LOSAT's refusal.
+#[test]
+fn row_stop_end_writes_the_bytes_before_and_ncbi_s_alignment_exception() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    struct Spy {
+        bytes: Vec<u8>,
+        ncbi_flushed: bool,
+    }
+    impl std::io::Write for Spy {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::report::ostream::ReportWrite for Spy {
+        fn ncbi_flush(&mut self) -> std::io::Result<()> {
+            self.ncbi_flushed = true;
+            Ok(())
+        }
+    }
+    let id = seq_id_from_text(b"pdb|1AB3|A", parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id");
+    let subject = crate::report::db_subject::ParsedSubject::no_bioseq(id);
+    let stop = RowStop {
+        subject: 2,
+        kind: RowStopKind::UnresolvedRow,
+        lineless: false,
+    };
+    let mut out = Spy {
+        bytes: Vec::new(),
+        ncbi_flushed: false,
+    };
+    let mut ended = false;
+    let error = row_stop_end(
+        &mut out,
+        b"q1\tAAA\nq1\t",
+        stop,
+        StoppedSubject::database(2, None, Some(&subject), false),
+        "BLASTP",
+        || ended = true,
+    );
+    assert_eq!(out.bytes, b"q1\tAAA\nq1\t");
+    assert!(out.ncbi_flushed);
+    assert!(ended);
+    let native = error
+        .downcast_ref::<crate::cli::NativeError>()
+        .expect("NCBI's exception");
+    assert_eq!(native.exit, 255);
+    let thrown = unresolved_row(subject.alignment_id());
+    assert_eq!(
+        String::from_utf8(thrown.ncbi_what()).unwrap(),
+        format!(
+            "NCBI C++ Exception:\n    T0 \"{}/src/objtools/alnmgr/alnvec.cpp\", line 102: Error: \
+             (CAlnException::eInvalidSeqId) CAlnVec::GetBioseqHandle(): Seq-id cannot be \
+             resolved: pdb|1AB3|A\n",
+            crate::ncbi_exception::NCBI_BUILD_ROOT
+        )
+    );
+    assert_eq!(
+        native.message,
+        [b"Error: ".as_slice(), &thrown.what(), b"\n"].concat()
+    );
+    let refused = row_stop_end(
+        &mut Vec::new(),
+        b"",
+        stop,
+        StoppedSubject::record(2, b"Subject_3"),
+        "BLASTP",
+        || {},
+    );
+    assert!(refused.downcast_ref::<FailedLookupRefusal>().is_some());
+    assert!(refused
+        .to_string()
+        .contains("NCBI BLAST+ stops with an alignment exception (exit 255)"));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:828-875 (the catch of the subject block, `SetSubjectId` of `list`, then a return of -1)
@@ -1434,7 +1521,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
     for first in [true, false] {
         assert_eq!(
             failed_lookup_stop(Some(&spec("qseqid sallacc")), lineless, first),
-            Some(LINELESS_ACCESSION_NULL_POINTER)
+            Some(RowStopKind::Refused(RowRefusal::LinelessAccession))
         );
         assert!(failed_lookup_stop(
             Some(&spec("qseqid sallseqid sallgi salltitles saccver")),
@@ -1509,7 +1596,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
         stop,
         Some(RowStop {
             subject: 1,
-            reason: LINELESS_ACCESSION_NULL_POINTER,
+            kind: RowStopKind::Refused(RowRefusal::LinelessAccession),
             lineless: true,
         })
     );
@@ -1518,7 +1605,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
         &mut out,
         &buf,
         stop.unwrap(),
-        failed_database_subject(1, None, None, true),
+        StoppedSubject::database(1, None, None, true),
         "BLASTP",
         || {},
     );
@@ -1883,9 +1970,11 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
                 spec(fields).empty_handle_reads_letters(program),
                 "{fields} {program:?}"
             );
-            let reason =
-                failed_lookup_stop_for(Some(&spec(fields)), empty, false, program, false).unwrap();
-            assert!(reason.contains("alignment exception"), "{reason}");
+            assert_eq!(
+                failed_lookup_stop_for(Some(&spec(fields)), empty, false, program, false),
+                Some(RowStopKind::UnresolvedRow),
+                "{fields} {program:?}"
+            );
             assert!(
                 failed_lookup_stop_for(Some(&spec(fields)), plain, false, program, false).is_none(),
                 "{fields} {program:?}"
@@ -1911,22 +2000,38 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     // translated-subject minus-strand HSPs only; plus-strand HSPs do not stop.
     for fields in ["qseqid qstart sframe", "qseqid length frames"] {
         let s = spec(fields);
-        assert!(s.empty_handle_reads_minus_frame(Program::Tblastn));
-        assert!(s.empty_handle_reads_minus_frame(Program::Tblastx));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastp));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastn));
-        assert!(!s.empty_handle_reads_minus_frame(Program::Blastx));
+        assert!(s.empty_handle_reads_minus_frame(true));
+        assert!(!s.empty_handle_reads_minus_frame(false));
+        for program in [Program::Blastp, Program::Blastn, Program::Blastx] {
+            assert!(
+                failed_lookup_stop_for(Some(&s), empty, false, program, true).is_none(),
+                "{fields} {program:?}"
+            );
+        }
         for program in [Program::Tblastn, Program::Tblastx] {
             assert!(
                 failed_lookup_stop_for(Some(&s), empty, true, program, false).is_none(),
                 "plus-strand row must not stop for {fields} in {program:?}"
             );
-            let reason = failed_lookup_stop_for(Some(&s), empty, false, program, true).unwrap();
+            assert_eq!(
+                failed_lookup_stop_for(Some(&s), empty, false, program, true),
+                Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame)),
+                "{fields} {program:?}"
+            );
             assert!(
-                reason.contains("null pointer exception") && reason.contains("minus-strand"),
-                "{reason}"
+                s.empty_handle_stop(program, true, true)
+                    == Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+                    && s.empty_handle_stop(program, true, false).is_none(),
+                "{fields} {program:?}"
             );
         }
+        // The row's form decides the frame, whatever the report's program (blast_formatter's
+        // Std-seg rows of a BLASTN file, `translated_rows`).
+        assert_eq!(
+            s.empty_handle_stop(Program::Blastn, true, true),
+            Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+        );
+        assert_eq!(s.empty_handle_stop(Program::Tblastn, false, true), None);
     }
     // `TabularWriter::row` writes plus-strand empty-handle rows and stops before writing any byte
     // of a minus-strand empty-handle row (with earlier rows intact).
@@ -1985,7 +2090,69 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     hsp.s_frame = -1;
     let stop = write_row(&mut buf, &hsp).unwrap();
     assert_eq!(buf, first_row);
-    assert!(stop.reason.contains("null pointer exception"), "{stop:?}");
+    assert_eq!(
+        stop.kind,
+        RowStopKind::Refused(RowRefusal::EmptyHandleFrame)
+    );
+    // The refusal's words are those of the minus-strand frame's null pointer.
+    let text = RowRefusal::EmptyHandleFrame.text();
+    assert!(
+        text.contains("null pointer exception") && text.contains("minus-strand"),
+        "{text}"
+    );
+    // A row that reads the subject's letters stops at NCBI's alignment exception on either
+    // strand, before any byte of it (`row_stop_end` writes the exception).
+    let letters_spec = spec("qseqid sseq");
+    let letters = TabularWriter::new(&letters_spec, Program::Tblastn, "TBLASTN 2.17.0+", None);
+    let mut letters_rows = TabularRows::default();
+    for s_frame in [1, -1] {
+        hsp.s_frame = s_frame;
+        let mut out = b"q0\tAAA\n".to_vec();
+        let stop = letters
+            .row(
+                &mut out,
+                &mut letters_rows,
+                &query,
+                &empty_subject,
+                None,
+                &hsp,
+            )
+            .expect("a stop");
+        assert_eq!(out, b"q0\tAAA\n");
+        assert_eq!(stop.kind, RowStopKind::UnresolvedRow);
+        assert_eq!(stop.subject, 0);
+    }
+    // blast_formatter's Std-seg rows of a BLASTN report (`translated_rows`): the letters follow
+    // BLASTN (`mismatch` fetches none, tabular.cpp:978-980), the minus-strand frame the row's
+    // form (tabular.cpp:1071-1085).
+    let mismatch_spec = spec("qseqid mismatch");
+    let std_rows = [&mismatch_spec, &frame_spec]
+        .map(|s| TabularWriter::new(s, Program::Blastn, "BLASTN 2.17.0+", None).translated_rows());
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    assert!(std_rows[0]
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\n");
+    let stop = std_rows[1]
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .unwrap();
+    assert_eq!(
+        stop.kind,
+        RowStopKind::Refused(RowRefusal::EmptyHandleFrame)
+    );
+    assert_eq!(
+        mismatch_spec.subject_fetch_rows(Program::Blastn, true),
+        SubjectFetch::Never
+    );
+    assert_eq!(
+        mismatch_spec.subject_fetch_rows(Program::Blastp, true),
+        mismatch_spec.subject_fetch(Program::Tblastn)
+    );
+    assert_eq!(
+        frame_spec.subject_fetch_rows(Program::Blastn, true),
+        frame_spec.subject_fetch(Program::Tblastn)
+    );
     // Standalone `sframe`/`frames` never open the alignment block.
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastx));
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastn));

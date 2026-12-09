@@ -44,7 +44,7 @@ SKIP_FILES = {"package-lock.json", "Cargo.lock"}
 V4 = {"A", "B", "C", "D", "E", "F", "G", "R", "S", "W", "MF", "MEM", "NL", "BPF", "P0",
       "A10", "A12", "A14", "A15", "B10", "D12", "D14", "R6"}
 LINES = {"SF", "NP", "DI", "DBID", "BDC", "OF", "CLI", "PS", "GZ", "WF", "WA", "WR", "WO", "WG", "WFL",
-         "SX", "TS", "ST", "EB", "BW", "LIB", "RL", "NCMEM", "SW", "MK"}
+         "SX", "TS", "ST", "EB", "BW", "LIB", "RL", "NCMEM", "SW", "MK", "WQA"}
 
 
 def _line_mention(m: re.Match[str]) -> str | None:

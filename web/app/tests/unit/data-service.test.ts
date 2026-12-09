@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { DataService, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
@@ -598,7 +598,7 @@ describe('DataService runs and storage status', () => {
 // archive bytes to give back, the run fails as on dev.
 describe("DataService storage full: the run's archive goes first", () => {
   const CAPACITY = 100;
-  const ARCHIVED = [...OUTPUT_FORMATS, ARCHIVE_STREAM];
+  const ARCHIVED: readonly StoredOutput[] = [...OUTPUT_FORMATS, ARCHIVE_STREAM];
   const fill = (length: number, seed: number) => Uint8Array.from({ length }, (_, index) => (seed * 31 + index) & 255);
   const row = encoder.encode('row\n');
 

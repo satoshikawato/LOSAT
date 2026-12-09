@@ -237,9 +237,9 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
   },
   {
     // WUX-3 design §5.2 (r3 M-r3-2, r4 M-r4-1; line WUX's W3-C1, 2026-12-09): the data layer drops a run's archive when
-    // the storage is full (`clear(); void discard();`) and stores the failed chunk of another output in the space that
-    // the archive held, in the same call. In Chromium a `clear()` alone gives OPFS's space back to no other block; the
-    // access handle's close in `discard` does, before its first await.
+    // the storage is full (it clears the archive's block, then discards it without waiting) and stores the failed chunk
+    // of another output in the space that the archive held, in the same call. In Chromium a `clear()` alone gives OPFS's
+    // space back to no other block; the access handle's close in `discard` does, before its first await.
     name: "storage full: a failed append leaves the block as it was and open, and another block's discard() gives the space back before it returns",
     needs: 'quota',
     async run(env) {

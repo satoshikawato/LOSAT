@@ -30,5 +30,5 @@ load throws in a call that makes a PSSM, with outfmt 13 to 16 (NCBI writes that 
 after it dropped the queries from its scope; decision PS-FQB-3). deltablast's calls that make no PSSM write that case
 differently from NCBI, as before. Rows `db.fqb.*` (psiblast and deltablast) and the rows that
 were refusals before (`db.dl.pd.clash.it2.6i`, `db.dl15b6.r.nzp.first.it0.15` and `.16`, `db.ps.q1.in.pd.q1db.0`,
-`db.ps.q1b.rej.sp.6`, `db.ps.q1b.rej.sp.pd.0`) hold NCBI 2.17.0's bytes; rows `db.fqb.qa.it2.15.reject` and
-`db.fqb.dl.qa.it2.14.reject` hold the refusal of decision PS-FQB-3.
+`db.ps.q1b.rej.sp.6`, `db.ps.q1b.rej.sp.pd.0`) hold NCBI 2.17.0's bytes; rows `db.fqb.qa.it2.15.reject`,
+`db.fqb.dl.qa.it2.14.reject` and `db.fqb.dl.qab.it2.15` hold the refusal of decision PS-FQB-3.

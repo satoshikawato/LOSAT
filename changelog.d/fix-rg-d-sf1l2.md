@@ -1,1 +1,0 @@
-- BLASTP, PSI-BLAST and RPSBLAST: a query that has no valid search context (for example, one made only of `X`) now takes NCBI's search space and length adjustment (the `-searchsp` given, else 0, and 0) in one step, whatever the database length, where it was computed as for a valid query and replaced only when it overflowed; the reports are unchanged.

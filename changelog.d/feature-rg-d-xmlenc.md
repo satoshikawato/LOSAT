@@ -1,1 +1,0 @@
-- XML output (`-outfmt 5`, `14`, `16` and the XML archive of `-outfmt 11`) is written faster. No output change.

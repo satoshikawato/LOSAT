@@ -1,1 +1,0 @@
-- PHI-BLAST (`psiblast -phi_pattern`) uses less memory on long subjects, with the same reports: against one subject of 5 million residues it peaks at 22 MiB instead of 24 (NCBI BLAST+ 2.17.0: 40) with one thread; with `-db` and `-outfmt 6` the peak falls from 35 to 28 MiB (NCBI: 69). The traceback reads each kept subject in place instead of a copy.

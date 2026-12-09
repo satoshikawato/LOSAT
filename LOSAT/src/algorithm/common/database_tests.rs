@@ -2153,3 +2153,51 @@ fn kept_bioseq_finds_the_id_in_the_line_it_builds_the_bioseq_of() {
         read(NotFound, true)
     );
 }
+
+// Line PAUD SIS-1: without a list (`SeqDb::drops_lineless_hits` false), the line check reads each
+// sequence's header once (the walk to its first Seq-id, `seqdb::header::holds_a_seqid`) and keeps
+// its answer, as under a list: once the header file is emptied, a new read fails, while the check
+// gives the answers of its first reads; a read that fails is not kept, so the check reads again
+// once the file is back. lnn's sequence 0 has one line, with no Seq-id (filter_tests.rs).
+#[cfg(unix)]
+#[test]
+fn the_line_check_reads_each_header_once_without_a_list() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let dir = crate::utils::test_dir::TempDir::unique("line-check-once");
+    for entry in std::fs::read_dir(&source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if name.starts_with("lnn.") {
+            std::fs::copy(&path, dir.join(&name)).unwrap();
+        }
+    }
+    let db = SeqDb::open(dir.join("lnn").to_str().unwrap(), SeqType::Nucleotide).unwrap();
+    assert!(!db.drops_lineless_hits());
+    let fresh: Vec<(bool, bool)> = (0..db.num_seqs())
+        .map(|ordinal| db.line_read(ordinal).unwrap())
+        .collect();
+    assert_eq!(fresh, [(false, false), (true, false), (true, false)]);
+    let answer = |read: LineRead| (read.kept, read.utf8);
+    let check = LineCheck::new(&db);
+    for ordinal in (0..db.num_seqs()).chain((0..db.num_seqs()).rev()) {
+        assert_eq!(
+            answer(check.read(ordinal).unwrap()),
+            fresh[ordinal as usize]
+        );
+    }
+    // The same file, which the database holds open, emptied.
+    let header = dir.join("lnn.nhr");
+    let bytes = std::fs::read(&header).unwrap();
+    std::fs::File::create(&header).unwrap();
+    assert!(db.line_read(1).is_err());
+    for ordinal in 0..db.num_seqs() {
+        assert_eq!(
+            answer(check.read(ordinal).unwrap()),
+            fresh[ordinal as usize]
+        );
+    }
+    let other = LineCheck::new(&db);
+    assert!(other.read(1).is_err());
+    std::fs::write(&header, &bytes).unwrap();
+    assert_eq!(answer(other.read(1).unwrap()), fresh[1]);
+}

@@ -9861,8 +9861,9 @@ impl HitLoads {
         // The reports given, of which the run reaches those before the first that comes after
         // its end (`reached`).
         let mut given = 0;
-        // The batch whose prefetch ran last (`ScopeWalk::bulk`), by the index of its first report.
-        let mut prefetched = None;
+        // The batch whose prefetch ran last (`ScopeWalk::bulk`), by the index of its first report,
+        // with its end (`batch_end`).
+        let mut prefetched: Option<(usize, usize)> = None;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2399
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
         // The held report's `Hit`s not loaded yet (`CallReads::held`): those that the calls before
@@ -9916,14 +9917,15 @@ impl HitLoads {
                 // ended before.
                 if ended.get() {
                     passed.extend(keys.keys());
-                } else if prefetched.is_none_or(|first| !same_batch(reports, first, report)) {
+                } else if prefetched.is_none_or(|(_, end)| report >= end) {
                     // The batch's other calls' subjects load in the walk's first prefetch, in
                     // one pass with the call's own (`CallReads::batch_pass`).
                     if prefetched.is_none() {
                         loads.batch_pass.clone_from(&call.batch_pass);
                     }
-                    prefetched = Some(report);
-                    let (shown_keys, further) = batch_prefetch_set(reports, report, call);
+                    let end = batch_end(reports, report);
+                    prefetched = Some((report, end));
+                    let (shown_keys, further) = batch_prefetch_set(reports, report..end, call);
                     let subjects: Vec<(usize, &ParsedSubject)> = shown_keys
                         .iter()
                         .chain(&further)
@@ -10000,7 +10002,7 @@ impl HitLoads {
                     // read each other subject with parsed Seq-ids. No writer reads a held
                     // report's `Hit`s in its batch's cache: they are read where it is made
                     // (`make_held`, `hand_held_on`).
-                    let batch = prefetched.map(|first| reports[first].0.batch);
+                    let batch = prefetched.map(|(first, _)| reports[first].0.batch);
                     let cached = !call.held;
                     reserve_keys(
                         if cached { &mut loaded } else { &mut counted },
@@ -10953,7 +10955,8 @@ impl HitLoads {
     ) {
         let mut subjects: Vec<(usize, &ParsedSubject)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let mut prefetched = None;
+        // The end of the batch whose prefetch ran last (`batch_end`).
+        let mut prefetched_end = None;
         // Every other subject is loaded: those that the scope finds as a query in each report
         // that shows them, which no read of a report and no making of a held report reads
         // (`HitLoads::made_reads`, `HitLoads::held_unordered`), are not (`HitLoads::loaded`).
@@ -10973,9 +10976,10 @@ impl HitLoads {
                         subjects.extend(parsed(key).map(|subject| (key, subject)));
                     }
                 }
-            } else if prefetched.is_none_or(|first| !same_batch(reports, first, report)) {
-                prefetched = Some(report);
-                let (shown_keys, further) = batch_prefetch_set(reports, report, call);
+            } else if prefetched_end.is_none_or(|end| report >= end) {
+                let end = batch_end(reports, report);
+                prefetched_end = Some(end);
+                let (shown_keys, further) = batch_prefetch_set(reports, report..end, call);
                 let batch: Vec<(usize, &ParsedSubject)> = shown_keys
                     .iter()
                     .chain(&further)
@@ -12342,28 +12346,31 @@ fn described_line<'p>(
     Some(display.and_then(|display| walk.display_held(display.as_ref(), holder, line as u32)))
 }
 
-/// Whether the reports `one` and `other` (`other` after `one`) of `reports` are of one query
-/// batch: `other` names no batch (`ReportRead::batch`: the batch of the report before) or the
-/// batch of `one`, as do the reports between.
-fn same_batch(reports: &[(ReportRead, ReportKeys)], one: usize, other: usize) -> bool {
-    let batch = reports[one].0.batch;
-    reports[one + 1..=other]
+/// The end of the query batch of report `first` of `reports`, which the walks enter there: the
+/// first report after it that names another batch (`ReportRead::batch`; a report that names none
+/// is read in the scope of the report before, so of the same batch), else the end of `reports`.
+/// A later report is of `first`'s batch, with every report between, exactly where it comes before
+/// this end; one pass over the batch's reports, so the walks over a call's reports stay linear
+/// (line PAUD SIS-1: a test of each report against the batch's first rescanned the reports
+/// between, quadratic in a batch's reports).
+fn batch_end(reports: &[(ReportRead, ReportKeys)], first: usize) -> usize {
+    let batch = reports[first].0.batch;
+    reports[first + 1..]
         .iter()
-        .all(|(read, _)| read.batch.is_none() || read.batch == batch)
+        .position(|(read, _)| read.batch.is_some() && read.batch != batch)
+        .map_or(reports.len(), |at| first + 1 + at)
 }
 
-/// The prefetch set of the batch whose first report is `first` of `reports`: the subjects of its
-/// reports (as a set), and its further subjects that no report of it shows (`call`,
-/// [`CallReads::prefetched`]); not those that the batch's scope finds as a query
-/// ([`CallReads::found`]), whose Seq-align ids the scope resolves before the data loader's
+/// The prefetch set of the batch whose reports are `batch` of `reports` (its first report to its
+/// `batch_end`): the subjects of its reports (as a set), and its further subjects that no report
+/// of it shows (`call`, [`CallReads::prefetched`]); not those that the batch's scope finds as a
+/// query ([`CallReads::found`]), whose Seq-align ids the scope resolves before the data loader's
 /// prefetch, which then neither looks them up nor loads them.
 fn batch_prefetch_set(
     reports: &[(ReportRead, ReportKeys)],
-    first: usize,
+    batch: std::ops::Range<usize>,
     call: &CallReads,
 ) -> (std::collections::HashSet<usize>, Vec<usize>) {
-    let batch =
-        (first..reports.len()).take_while(|&at| at == first || same_batch(reports, first, at));
     let mut shown = std::collections::HashSet::new();
     let mut further = Vec::new();
     let any_found = !call.found.is_empty();

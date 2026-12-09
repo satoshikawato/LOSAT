@@ -1544,7 +1544,11 @@ pub(super) fn print_object(
             pq,
             &shown,
             db,
-            (&mut q_subject_titles, &mut q_run_parsed, &mut q_subject_sources),
+            (
+                &mut q_subject_titles,
+                &mut q_run_parsed,
+                &mut q_subject_sources,
+            ),
         );
         config.run_ids = &pq.run_ids;
         let (keep_s_idx_end, align_s_idx_end) = if sort.sorts() || psi_task {

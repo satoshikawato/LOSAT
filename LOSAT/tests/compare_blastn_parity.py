@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import math
 import os
 import shlex
@@ -23,6 +24,7 @@ from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from db_search_fixtures import ncbi_env  # noqa: E402  (NCBI's runs: the usage report off)
+import losat_wording  # noqa: E402  (LOSAT's words in NCBI's output, AGENTS.md rule 8)
 
 
 # NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
@@ -110,9 +112,16 @@ class HspRow:
         return self.length * bitscore
 
 
-def parse_outfmt(path: Path) -> list[HspRow]:
+def parse_outfmt(path: Path, data: bytes | None = None) -> list[HspRow]:
+    """The rows of the tabular output `path`; `data`, when given, is read in place of the file's
+    bytes (LOSAT's text of NCBI's output, `losat_wording.losat_output_bytes`)."""
     rows: list[HspRow] = []
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
+    handle = (
+        path.open("r", encoding="utf-8", errors="replace")
+        if data is None
+        else io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace")
+    )
+    with handle:
         for line in handle:
             line = line.rstrip("\n")
             if not line or line.startswith("#"):
@@ -143,22 +152,26 @@ def parse_outfmt(path: Path) -> list[HspRow]:
 # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1098-1108
 def compare_raw_bytes(ncbi_path: Path, losat_path: Path) -> bool:
     ncbi_bytes = ncbi_path.read_bytes()
+    # LOSAT's text of NCBI's output (AGENTS.md rule 8): LOSAT names itself where NCBI writes its program
+    # and version (`-outfmt 7`: `# BLASTN (LOSAT 0.2.0)` for `# BLASTN 2.17.0+`). NCBI's file stays as
+    # written; raw_sha256_ncbi is the hash of NCBI's bytes.
+    expected = losat_wording.losat_output_bytes(ncbi_bytes)
     losat_bytes = losat_path.read_bytes()
-    if ncbi_bytes == losat_bytes:
-        print(f"  raw_bytes: exact ({len(ncbi_bytes)} bytes)")
+    if expected == losat_bytes:
+        print(f"  raw_bytes: exact ({len(losat_bytes)} bytes, LOSAT's text of NCBI's)")
         print(f"  raw_sha256_ncbi: {hashlib.sha256(ncbi_bytes).hexdigest()}")
         print(f"  raw_sha256_losat: {hashlib.sha256(losat_bytes).hexdigest()}")
         return True
 
-    common_len = min(len(ncbi_bytes), len(losat_bytes))
+    common_len = min(len(expected), len(losat_bytes))
     first_diff = next(
-        (index for index in range(common_len) if ncbi_bytes[index] != losat_bytes[index]),
+        (index for index in range(common_len) if expected[index] != losat_bytes[index]),
         common_len,
     )
     print(
         "  raw_bytes: DIFFER"
-        f" (ncbi={len(ncbi_bytes)} bytes, losat={len(losat_bytes)} bytes,"
-        f" first_diff={first_diff})"
+        f" (ncbi={len(ncbi_bytes)} bytes, LOSAT's text of NCBI's={len(expected)} bytes,"
+        f" losat={len(losat_bytes)} bytes, first_diff={first_diff})"
     )
     print(f"  raw_sha256_ncbi: {hashlib.sha256(ncbi_bytes).hexdigest()}")
     print(f"  raw_sha256_losat: {hashlib.sha256(losat_bytes).hexdigest()}")
@@ -265,7 +278,8 @@ def total_alignment_length(rows: Iterable[HspRow]) -> int:
 
 # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
 def compare_case(case_id: str, ncbi_path: Path, losat_path: Path, limit: int) -> dict[str, object]:
-    ncbi_rows = parse_outfmt(ncbi_path)
+    # NCBI's rows in LOSAT's text of NCBI's output (AGENTS.md rule 8, `losat_wording`).
+    ncbi_rows = parse_outfmt(ncbi_path, losat_wording.losat_output_bytes(ncbi_path.read_bytes()))
     losat_rows = parse_outfmt(losat_path)
     ncbi_structured_rows = [row.structured_key for row in ncbi_rows]
     losat_structured_rows = [row.structured_key for row in losat_rows]

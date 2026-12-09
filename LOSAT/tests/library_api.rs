@@ -2682,6 +2682,57 @@ fn a_database_search_is_the_command_lines() {
     }
 }
 
+/// Fix round F3 of #1991 (review RR-b3b, N3): under `-db_hard_mask` the Seq-align of a BLASTN HSP
+/// counts a masked letter as a mismatch, and the shown rows count it from the stored letters
+/// (`blastn::pairwise`; rows `db.dbmask.hard.*`). The record's identities are the rows', and its
+/// mismatches are the alignment's length less those and the gaps, as the table whose fields read
+/// the rows (`COLUMNS`) writes them: q4 against s1 of the alias `zh_a5` has 594 and 6 there, and 570
+/// and 30 in NCBI's table without such fields (row `db.dbmask.hard.za5.mega.6`).
+#[test]
+fn a_hard_masked_blastn_record_has_the_mismatches_of_its_row() {
+    let case = DatabaseCase {
+        program: Program::Blastn,
+        query: "db_search/dbmask/q.fna",
+        db: "db_search/dbmask/zh_a5",
+        options: &["-db_hard_mask", "11"],
+    };
+    let context = format!("{} {} -db_hard_mask 11", case.program, case.db);
+    let (_, records, search) = case.read();
+    let db = engine_tests(case.db);
+    let query_name = engine_tests(case.query);
+    let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
+    let outcome = run_collect(&search, inputs, &[COLUMNS]).unwrap();
+    let table = &outcome.reports[0].bytes;
+    assert!(*table == case.cli(COLUMNS), "{context}");
+    let rows = rows(table);
+    assert_eq!(rows.len(), outcome.hsps.len(), "{context}");
+    for (hsp, row) in outcome.hsps.iter().zip(rows) {
+        check_columns(&context, hsp, &table[row]);
+    }
+    // The case keeps an HSP whose Seq-align counts (NCBI's frozen table: nident, mismatch) are not
+    // its record's, else it pins nothing.
+    let frozen = std::fs::read_to_string(engine_tests(
+        "fixtures/db_search/db.dbmask.hard.za5.mega.6.out",
+    ))
+    .unwrap();
+    let aligned: Vec<(usize, i64)> = frozen
+        .lines()
+        .map(|row| {
+            let fields: Vec<&str> = row.split('\t').collect();
+            (fields[13].parse().unwrap(), fields[4].parse().unwrap())
+        })
+        .collect();
+    assert_eq!(aligned.len(), outcome.hsps.len(), "{context}");
+    assert!(
+        outcome
+            .hsps
+            .iter()
+            .zip(&aligned)
+            .any(|(hsp, &counts)| (hsp.num_ident, hsp.mismatch) != counts),
+        "{context}: every record has the Seq-align's counts"
+    );
+}
+
 /// A PSSM query (series Q item Q6b): `Inputs::pssm` and `Inputs::pssm_database`, the command
 /// line's `-in_pssm` of psiblast and tblastn (PSI-TBLASTN), against records and a database. The
 /// whole set of PSSM queries through the API is `tests/db_search_fixtures.py check --library`.

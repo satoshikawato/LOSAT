@@ -19,7 +19,7 @@
 
 **LOSAT** is a fast, drop-in Rust implementation of the local search programs and database tools of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one standalone executable—no BLAST+ installation or NCBI libraries needed. Run `losat --install-shims` to put it in place of `blastn` or `makeblastdb` so existing pipelines work unchanged.
 
-On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17.0, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), and the same output at every `-num_threads`. Unlike NCBI BLAST+, it searches `-subject` FASTA on all requested threads, and its search programs—like `makeblastdb`—read `.gz`, `.bz2`, and `.zst` FASTA directly. On large databases resident memory stays small: searching `core_nt` (319.4 GB) peaked at 407 MiB vs. NCBI BLAST+'s 257.4 GiB (`0.15% (1/647)`; LOSAT `095ff0c16`, an earlier development build; NCBI's figure includes memory-mapped database pages).
+On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17.0, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), and the same output at every `-num_threads`. Unlike NCBI BLAST+, it searches `-subject` FASTA on all requested threads, and its search programs—like `makeblastdb`—read `.gz`, `.bz2`, and `.zst` FASTA directly. On large databases resident memory stays small: searching `core_nt` (319.4 GB) peaked at 407 MiB vs. NCBI BLAST+'s 257.4 GiB (0.15% (1/647); LOSAT `095ff0c16`, an earlier development build; NCBI's figure includes memory-mapped database pages).
 
 <p align="center">
   <picture>

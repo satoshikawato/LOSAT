@@ -69,7 +69,8 @@ pub(crate) enum TabularSubjects<'a> {
     /// read (empty without the option).
     Records {
         ids: &'a [SubjectId],
-        length: &'a dyn Fn(usize) -> usize,
+        /// `Sync`, so that the subjects are shared by the threads of a parallel writer.
+        length: &'a (dyn Fn(usize) -> usize + Sync),
         parsed: &'a [Option<Arc<ParsedSubject>>],
         /// The records, by subject index: the Seq-align id (`FastaRecord::local_id`) of one whose
         /// lookup fails (`None` in `ids`) and the first word of the title that `sall*` print.
@@ -470,6 +471,22 @@ impl SubjectValues<'_> {
             None => crate::report::tabular::SubjectLookup::Found,
         }
     }
+
+    /// Whether every lookup of the subject's rows finds what it asks, whatever the fields: its
+    /// lookup is `SubjectLookup::Found` (no load throws, no id fails) and none of its definition
+    /// lines lacks a Seq-id (where `sallacc` stops a row, `RowRefusal::LinelessAccession`). Its
+    /// rows then neither stop nor read the subject of an earlier row (`TabularRows::last_found`).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the pre-check of LOSAT_X_BNFIELDPAR's parallel writer calls it"
+        )
+    )]
+    pub(crate) fn finds_every_lookup(&self) -> bool {
+        matches!(self.lookup(), crate::report::tabular::SubjectLookup::Found)
+            && !self.all_ids.iter().any(|ids| ids.lineless)
+    }
 }
 
 /// Which lookups of subject `s_idx` fail for a row of the default fields
@@ -866,3 +883,7 @@ pub(crate) fn write_tax_report(
     write_report(writer, warnings, queries, &report)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tabular_tests.rs"]
+mod tests;

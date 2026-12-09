@@ -3236,7 +3236,7 @@ pub(super) struct BioseqRecords {
     replaced: Vec<Option<ReplacedLocals>>,
     pub(super) records: Vec<FastaRecord>,
     /// The lengths as `TabularSubjects::Records` reads them (`lengths`, by subject index).
-    length_of: Box<dyn Fn(usize) -> usize>,
+    length_of: Box<dyn Fn(usize) -> usize + Sync>,
     /// Whether each Bioseq is no nucleotide sequence (`bioseq_protein`), by subject index.
     pub(super) protein: Vec<bool>,
 }

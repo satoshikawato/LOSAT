@@ -28,7 +28,7 @@ import { uploadableName } from '../support/artifact-names';
 import { axeViolations } from '../support/axe';
 import { NATIVE } from '../support/native';
 import { navigate, reload } from '../support/navigate';
-import { described, storedOutputs } from '../support/search';
+import { described, showDotPlot, storedOutputs } from '../support/search';
 import { alphabetOf, pickFor, type FixtureLibrary } from './fixtures';
 import {
   emptyModel,
@@ -782,11 +782,29 @@ async function runDetails(page: Page, run: number): Promise<{ inputs: Record<Rol
   const inputs = {} as Record<Role, string>;
   for (const role of ROLES) inputs[role] = ((await page.getByTestId(`run-input-${role}`).textContent()) ?? '').trim();
   const options = await page.getByTestId('run-argv').locator('.option-name').allTextContents();
-  const commands = new Map<string, string[]>();
+  const detailsCommands = new Map<string, string[]>();
   for (const format of [...FORMATS.map(String), 'custom']) {
     const command = page.getByTestId(`run-command-${format}`);
-    if ((await command.count()) > 0) commands.set(format, parseShellWords(((await command.textContent()) ?? '').trim()));
+    if ((await command.count()) > 0) detailsCommands.set(format, parseShellWords(((await command.textContent()) ?? '').trim()));
   }
+  const commands = new Map<string, string[]>();
+  await page.getByTestId('results-view-outputs').click();
+  for (const format of [...FORMATS.map(String), 'custom']) {
+    const tab = page.getByTestId(`format-${format}`);
+    if ((await tab.count()) === 0) continue;
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    const words = parseShellWords(((await page.getByTestId('result-command').textContent()) ?? '').trim());
+    commands.set(format, words);
+  }
+  for (const [format, words] of detailsCommands) {
+    const fromOutputs = commands.get(format);
+    if (fromOutputs !== undefined && words.join('\0') !== fromOutputs.join('\0')) {
+      throw new StepFailure('command', `run ${run}: Run details command for ${format} differs from Outputs`);
+    }
+    if (fromOutputs === undefined) commands.set(format, words);
+  }
+  await page.getByTestId('results-view-details').click();
   return { inputs, options, commands };
 }
 
@@ -1122,9 +1140,9 @@ const view: StepBody = async (walker, draws) => {
     const text = ((await page.getByTestId('results-status').textContent().catch(() => '')) ?? '').trim();
     throw new StepFailure('results-unread', `run ${run} completed, but its results were not shown: ${text}`);
   }
-  const views = ['hits', 'dotplot', 'details', 'outputs'] as const;
+  const views = ['hits', 'details', 'outputs'] as const;
   const chosen = draws.pick(views);
-  const testid = { hits: 'results-view-hits', dotplot: 'pane-dotplot', details: 'results-view-details', outputs: 'results-view-outputs' }[chosen];
+  const testid = { hits: 'results-view-hits', details: 'results-view-details', outputs: 'results-view-outputs' }[chosen];
   await page.getByTestId(testid).click();
   let note = `run ${run} ${chosen}`;
   if (chosen === 'outputs') {
@@ -1142,6 +1160,11 @@ const view: StepBody = async (walker, draws) => {
       const button = sorts.nth(draws.index(count));
       note += ` ${await button.getAttribute('data-testid')}`;
       await button.click();
+    }
+    // The Dot Plot mounts only as its section comes into view; sometimes bring it there.
+    if ((await page.getByTestId('results-dotplot').count()) > 0 && draws.next() < 0.3) {
+      await showDotPlot(page);
+      note += ' dotplot';
     }
   }
   return note;

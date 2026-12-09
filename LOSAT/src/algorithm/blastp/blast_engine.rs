@@ -13002,6 +13002,7 @@ fn prefetch_call<'a>(
         pssm_making: &pssm_making,
         contexts: &contexts,
         gapped_params: &gapped_params,
+        phi: phi_call.as_ref(),
     };
     let (mut query_warning_lines, kept) = report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.

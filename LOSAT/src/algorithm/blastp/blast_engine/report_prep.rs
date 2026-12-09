@@ -96,6 +96,9 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) pssm_making: &'a psi_round::PssmMaking<'a>,
     pub(super) contexts: &'a [QueryContext],
     pub(super) gapped_params: &'a KarlinParams,
+    /// psiblast `-phi_pattern`: the call's PHI-BLAST searches, whose reports look the subjects of
+    /// each pattern occurrence up in turn (`PhiCall::lookup_results`).
+    pub(super) phi: Option<&'a super::phi_hooks::PhiCall>,
 }
 
 impl ReportPrep<'_, '_> {
@@ -705,9 +708,14 @@ pub(super) fn phi_result_warnings(
         })
         .collect()
 }
-/// What query `query`'s pairwise report (outfmt 0 to 4) of its hit list `shown` reads, by rank
-/// (`QueryGroup::read_order` of the rows' hits as the writer reads them, `reading`; psiblast's
-/// later round's two-part table, `found_before`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+/// What query `query`'s pairwise report (outfmt 0 to 4) of the results `shown` reads, by rank
+/// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`;
+/// psiblast's later round's two-part table, `found_before`): one result but PHI-BLAST's, whose
+/// report shows the description lines of each pattern occurrence's result in turn, then the
+/// alignments of each in turn (`PhiCall::lookup_results`, `report::phi_round`), each result's
+/// lines and alignments counted apart (`-num_descriptions`, `-num_alignments`).
 fn pairwise_read_order(
     titles: &database::ListedTitles<'_>,
     shown: &[Option<BlastpHitList>],
@@ -716,24 +724,79 @@ fn pairwise_read_order(
     reading: crate::report::pairwise::PairwiseReading,
     found_before: Option<&[bool]>,
 ) -> crate::report::db_subject::PairwiseReads {
-    let hits = collect_hits_and_methods_from_hit_lists(shown, query, engine_counts);
-    crate::report::x_pairwise_par::QueryGroup::read_order(
-        hits.into_iter()
-            .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident))),
-        |(hit, seqalign_num_ident)| {
-            crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
-        },
-        |previous, s_idx| {
-            crate::report::db_subject::rank_joins_as_copy(
-                &titles.parsed,
-                previous as usize,
-                s_idx as usize,
-            )
-        },
-        reading,
-        false,
-        found_before,
-    )
+    let mut results = shown.iter().map(|result| {
+        let hits = collect_hits_and_methods_from_hit_lists(
+            std::slice::from_ref(result),
+            query,
+            engine_counts,
+        );
+        crate::report::x_pairwise_par::QueryGroup::read_order(
+            hits.into_iter()
+                .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident))),
+            |(hit, seqalign_num_ident)| {
+                crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
+            },
+            |previous, s_idx| {
+                crate::report::db_subject::rank_joins_as_copy(
+                    &titles.parsed,
+                    previous as usize,
+                    s_idx as usize,
+                )
+            },
+            reading,
+            false,
+            found_before,
+        )
+    });
+    let first = results.next().unwrap_or_default();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2110-2116
+    // Where the first result has no hits the report says so and reads nothing, whatever the
+    // other occurrences found (`report::phi_round`'s `No hits found`).
+    if first.hits.is_empty() {
+        return first;
+    }
+    results.fold(first, then_result)
+}
+
+/// The reads of a report of the results whose reads are `before`, then of the result whose reads
+/// are `next` (`pairwise_read_order`): the description lines of `before`, then those of `next`;
+/// the alignments of `before`, then those of `next`. The aligned hits come first
+/// (`PairwiseReads::aligned`: `before`'s, then `next`'s), then the other hits; a subject that
+/// both results show is a hit of each, whose second read finds the first's load.
+fn then_result(
+    before: crate::report::db_subject::PairwiseReads,
+    next: crate::report::db_subject::PairwiseReads,
+) -> crate::report::db_subject::PairwiseReads {
+    let (aligned, next_aligned) = (before.aligned, next.aligned);
+    let before_len = before.hits.len();
+    let at_before = |hit: usize| {
+        if hit < aligned {
+            hit
+        } else {
+            hit + next_aligned
+        }
+    };
+    let at_next = |hit: usize| {
+        if hit < next_aligned {
+            aligned + hit
+        } else {
+            before_len + hit
+        }
+    };
+    let described = (before.described.iter().map(|&hit| at_before(hit)))
+        .chain(next.described.iter().map(|&hit| at_next(hit)))
+        .collect();
+    let (mut hits, mut next_hits) = (before.hits, next.hits);
+    let before_rest = hits.split_off(aligned);
+    let next_rest = next_hits.split_off(next_aligned);
+    hits.extend(next_hits);
+    hits.extend(before_rest);
+    hits.extend(next_rest);
+    crate::report::db_subject::PairwiseReads {
+        hits,
+        described,
+        aligned: aligned + next_aligned,
+    }
 }
 
 /// What the prefetch of the reported subjects gives the reports (`prefetch_reported_subjects`).
@@ -929,6 +992,7 @@ pub(super) fn prefetch_reported_subjects(
         listed_titles,
         format_plans,
         hit_lists,
+        phi,
         engine_counts,
         psiblast_hits_found,
         batches_prefetch,
@@ -1598,7 +1662,11 @@ pub(super) fn prefetch_reported_subjects(
                                 break;
                             }
                             if report_loads && rows != crate::report::tabular::SubjectFetch::Never {
-                                let shown = std::slice::from_ref(&hit_lists[query]);
+                                // In the order of the lookups (PHI-BLAST's: by pattern
+                                // occurrence, `PhiCall::lookup_results`).
+                                let shown = super::phi_hooks::PhiCall::lookup_results(
+                                    phi, hit_lists, query,
+                                );
                                 // Rows that read a subject only for its identities (`nident` alone)
                                 // read none of a query whose HSPs have none, which looks no taxid up.
                                 // Truncate per query at a throwing `Hit` for `EndsReport`/`EndsRun`
@@ -2301,6 +2369,7 @@ fn call_hit_loads(
         listed_titles,
         engine_counts,
         batch_prefetch,
+        phi,
         ..
     } = *prep;
     match listed_titles.as_ref() {
@@ -2323,14 +2392,14 @@ fn call_hit_loads(
                 // The batches numbered from the call's first input record (psiblast's rounds of a
                 // query, one batch, share it).
                 (database, ranges.batch_base()),
-                reported_lists,
+                (reported_lists, phi),
                 batch_prefetch,
                 (after_throw, call_reads),
                 |query| {
                     pairwise_reading.map_or_else(Default::default, |reading| {
                         pairwise_read_order(
                             titles,
-                            std::slice::from_ref(&reported_lists[query]),
+                            super::phi_hooks::PhiCall::lookup_results(phi, reported_lists, query),
                             query,
                             engine_counts,
                             reading,

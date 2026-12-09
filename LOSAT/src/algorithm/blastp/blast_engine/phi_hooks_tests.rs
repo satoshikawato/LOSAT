@@ -643,3 +643,125 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         (5, 4, 4, 2, -1, 2)
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056
+// Line DBID hlb step 2c, review rv2c2 B2: PHI-BLAST's tables write each pattern occurrence's
+// result in turn, so where the batch reads one by one its lookups follow the occurrences
+// (`PhiCall::lookup_results`), not the query's merged hit list. Subject 0 (E 1e-10, first in the
+// merged list, found by occurrence 2) throws on its lookup and ends the report; subject 1 (found by
+// occurrence 1) is looked up before it, so it loads; in the merged list's order it is never read.
+#[test]
+fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
+    use crate::report::db_subject::{
+        AfterThrow, CallReads, FormatThrow, FoundInstead, HitLoad, LookupFailure, RunThrow,
+    };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/prot_v4");
+    let db = super::super::database::BlastpDatabase::open(
+        path.to_str().expect("fixture path is UTF-8").to_string(),
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        "BLASTP",
+    )
+    .unwrap();
+    let hsp_list = |oid: u32, e_value: f64| {
+        let hsp = BlastpHsp {
+            identity: 100.0,
+            length: 10,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            gapped_q_start: 0,
+            gapped_s_start: 0,
+            e_value,
+            bit_score: 30.0,
+            num_ident: 10,
+            query_context: 0,
+            query_frame: 0,
+            subject_frame: 0,
+            query_length: 20,
+            q_idx: 0,
+            s_idx: oid,
+            raw_score: 60,
+            gap_info: None,
+            num_positives: 10,
+            comp_adjustment_method: 0,
+            seqalign_ends_from_ops: false,
+            engine_uncounted: false,
+            num: 1,
+        };
+        BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![hsp],
+            best_evalue: e_value,
+        }
+    };
+    let mut merged = BlastpHitList::new(10);
+    merged.update(hsp_list(0, 1e-10));
+    merged.update(hsp_list(1, 1e-5));
+    let mut hit_lists = vec![Some(merged)];
+    let listed =
+        super::super::database::ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let mut titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let lists = &hit_lists[0].as_ref().unwrap().hsplist_array;
+    assert_eq!(
+        lists.iter().map(|list| list.oid).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let rank = |at: usize| lists[at].hsps[0].s_idx as usize;
+    let (thrown, found) = (rank(0), rank(1));
+    // Both subjects with parsed Seq-ids, 0's lookup throwing.
+    let parsed = |at: usize| {
+        let deflines = db.seqdb().defline_set(lists[at].oid).unwrap();
+        crate::report::db_subject::ParsedSubject::new(deflines).unwrap()
+    };
+    titles.parsed = vec![None; 2];
+    titles.parsed[found] = Some(std::sync::Arc::new(parsed(1)));
+    titles.parsed[thrown] = Some(std::sync::Arc::new(parsed(0).found_instead(Some(
+        FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )),
+    ))));
+    let occurrence = |at: usize| {
+        let mut list = BlastpHitList::new(10);
+        list.update(lists[at].clone());
+        Some(list)
+    };
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    let batches = vec![PhiBatch {
+        queries: 0..1,
+        searched: 0,
+    }];
+    let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
+    assert_eq!(phi.occurrences(0), 2);
+    phi.occurrence_lists = vec![vec![occurrence(1), occurrence(0)]];
+    // PRE_FETCH_SEQS_LIMIT=0: the batch reads its subjects one by one.
+    let prefetch = crate::algorithm::common::database::BatchPrefetch::at(
+        Some(0),
+        crate::algorithm::common::database::PrefetchFormat::of(6, false),
+        1,
+        0,
+        &[0..1],
+        (|_| 2, |_| false),
+    );
+    let load = |phi: Option<&PhiCall>| {
+        let (loads, _) = titles.hit_loads(
+            (None, 0),
+            (&hit_lists, phi),
+            &prefetch,
+            (
+                FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsReport)),
+                &CallReads::default(),
+            ),
+            |_| Default::default(),
+        );
+        (loads.load(found), loads.load(thrown))
+    };
+    assert_eq!(load(Some(&phi)), (HitLoad::Loaded, HitLoad::Throws));
+    // Another call's report is its one hit list, in its order.
+    assert_eq!(load(None), (HitLoad::Unread, HitLoad::Throws));
+}

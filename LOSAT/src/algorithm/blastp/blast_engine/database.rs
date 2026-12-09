@@ -5157,7 +5157,9 @@ impl ListedTitles<'_> {
 
     /// What the XML2 and JSON reports of the final hit lists `hit_lists` (in the order of the
     /// reports) do at each subject's `Hit`, by rank (`HitLoads::of_call`, the one answer of the
-    /// call): `prefetch` tells by query whether its batch loads one by one
+    /// call), each report's entries the HSP lists of its results in the order that NCBI's
+    /// formatter looks them up (`PhiCall::lookup_results`: PHI-BLAST's `phi`, by pattern
+    /// occurrence): `prefetch` tells by query whether its batch loads one by one
     /// (`BatchPrefetch::report_read`); the `Hit`s are those that `blast_xml::write_blastp_xml`
     /// makes, of the lists with HSPs. `run`: what the run's formats do after a subject whose
     /// lookup throws (the call's answer, `FormatThrow::of_outfmts` and `FormatThrow::of_search`;
@@ -5178,7 +5180,7 @@ impl ListedTitles<'_> {
     pub(super) fn hit_loads(
         &self,
         (database, batch_base): (Option<&BlastpDatabase>, usize),
-        hit_lists: &[Option<BlastpHitList>],
+        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
         prefetch: &shared::BatchPrefetch,
         (run, call): (
             crate::report::db_subject::FormatThrow,
@@ -5186,10 +5188,16 @@ impl ListedTitles<'_> {
         ),
         pairwise_reads: impl Fn(usize) -> crate::report::db_subject::PairwiseReads,
     ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
+        // The HSP lists of each result of the query's report, in the order of the lookups.
         let lists = |query: usize| {
-            hit_lists[query].as_ref().map_or(&[][..], |hit_list| {
-                &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
-            })
+            super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query)
+                .iter()
+                .map(|result| {
+                    result.as_ref().map_or(&[][..], |hit_list| {
+                        &hit_list.hsplist_array
+                            [..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
+                    })
+                })
         };
         // Without a subject of parsed Seq-ids no lookup throws.
         let run = if self.parsed.is_empty() && call.held_in.iter().all(|hit| hit.subject.is_none())
@@ -5217,7 +5225,7 @@ impl ListedTitles<'_> {
                 } else {
                     crate::report::db_subject::ReportKeys::Entries(
                         lists(query)
-                            .iter()
+                            .flatten()
                             .map(|hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize))
                             .collect(),
                     )
@@ -5225,13 +5233,19 @@ impl ListedTitles<'_> {
                 (read, subjects)
             }),
             |rank| self.parsed_subject(rank),
-            |query, list| {
-                lists(query)[list]
-                    .hsps
-                    .iter()
-                    .map(|hsp| hsp.num_ident)
-                    .max()
-                    .unwrap_or(0)
+            |query, mut entry| {
+                // The entry's result, then its place there (one result but for PHI-BLAST).
+                let mut results = lists(query);
+                loop {
+                    match results.next() {
+                        Some(result) if entry < result.len() => {
+                            break result[entry].hsps.iter().map(|hsp| hsp.num_ident).max();
+                        }
+                        Some(result) => entry -= result.len(),
+                        None => break None,
+                    }
+                }
+                .unwrap_or(0)
             },
             (call, &|holder| {
                 database.and_then(|database| shared::holder_lines(&database.db, holder))

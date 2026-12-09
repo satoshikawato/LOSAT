@@ -11,3 +11,11 @@
   `db.hlb.ps.o2.q12.c6`, `db.hlb.ps.o2.q12.tx`, `db.hlb.ps.phi.o2.q12.0`, `db.hlb.ps.phi.o2.q12.6`,
   `db.hlb.ps.phi.o2.q12.c6`, `db.hlb.ps.phi.o2.qe12.6`, `db.hlb.bp.o2.b1q21.6` and
   `db.hlb.bp.o2.b1q21.7`) (line DBID hlb).
+- psiblast `-phi_pattern` searches of the same shape (prefetch off, two or more query batches, a
+  subject whose record differs between the batches): a query with two or more pattern occurrences
+  now gets NCBI BLAST+'s record of that subject, with its identities, in the pairwise report
+  (outfmt 0 to 4) and the tables, which read the subjects by pattern occurrence, the first
+  occurrence first, as NCBI BLAST+ does; before, they could write the other record, with the
+  identities counted on its letters (frozen NCBI BLAST+ 2.17.0 rows `db.hlb.ps.phi.o2.qm12.c6`,
+  `db.hlb.ps.phi.o2.qm12.0`, `db.hlb.ps.phi.o2.q12m.6` and `db.hlb.ps.phi.o2.q12m.0`) (line
+  DBID hlb).

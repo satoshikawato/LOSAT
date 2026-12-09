@@ -986,6 +986,26 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     let search = SearchPath::new(&cwd, Some(dir.as_os_str()), None);
     let bytes = |path: PathBuf| path.into_os_string().into_encoded_bytes();
     let at = |root: &Path, name: &str| bytes(root.join(name));
+    // What the walk hands over: each path, with whether it read no regular file there.
+    let read = |db_use: DbUse, database: TaxonomyRead| {
+        let mut out = Vec::new();
+        read_paths(&search, db_use, database, |path, not_a_file| {
+            out.push((bytes(path.to_path_buf()), not_a_file));
+        });
+        out
+    };
+    let listed = |db_use: DbUse, database: TaxonomyRead| -> Vec<Vec<u8>> {
+        read(db_use, database)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect()
+    };
+    let not_a_file = |db_use: DbUse, database: TaxonomyRead| -> Vec<bool> {
+        read(db_use, database)
+            .into_iter()
+            .map(|(_, not_a_file)| not_a_file)
+            .collect()
+    };
     let search_use = DbUse::of_program("blastp");
     // The organism report reads the names; the plural names of a `-subject` search the index
     // alone, as LOSAT's opening of `-filtering_db` does (WQA DECISIONS 190).
@@ -1012,16 +1032,10 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     // No taxonomy file anywhere: a search of a database looks in every directory, whatever its
     // report; a `-subject` search only for a report that looks every taxid up.
     let nowhere = vec![at(&cwd, "taxdb.bti"), at(&dir, "taxdb.bti")];
-    assert_eq!(
-        read_paths(&search, search_use, TaxonomyRead::Names),
-        nowhere
-    );
-    assert_eq!(read_paths(&search, strategy, TaxonomyRead::Names), nowhere);
-    assert_eq!(
-        read_paths(&search, DbUse::TOOL, TaxonomyRead::Names),
-        nowhere
-    );
-    assert_eq!(read_paths(&search, tool_taxids, TaxonomyRead::Names), {
+    assert_eq!(listed(search_use, TaxonomyRead::Names), nowhere);
+    assert_eq!(listed(strategy, TaxonomyRead::Names), nowhere);
+    assert_eq!(listed(DbUse::TOOL, TaxonomyRead::Names), nowhere);
+    assert_eq!(listed(tool_taxids, TaxonomyRead::Names), {
         let mut with_tree = nowhere.clone();
         with_tree.extend([
             at(&cwd, "taxonomy4blast.sqlite3"),
@@ -1029,19 +1043,12 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
         ]);
         with_tree
     });
-    assert!(read_paths(&search, search_use, TaxonomyRead::None).is_empty());
-    assert_eq!(
-        read_paths(&search, every_taxid, TaxonomyRead::None),
-        nowhere
-    );
-    assert_eq!(
-        read_paths(&search, plural_names, TaxonomyRead::None),
-        nowhere
-    );
-    assert_eq!(
-        read_paths(&search, search_use, TaxonomyRead::Index),
-        nowhere
-    );
+    assert!(listed(search_use, TaxonomyRead::None).is_empty());
+    assert_eq!(listed(every_taxid, TaxonomyRead::None), nowhere);
+    assert_eq!(listed(plural_names, TaxonomyRead::None), nowhere);
+    assert_eq!(listed(search_use, TaxonomyRead::Index), nowhere);
+    // Each was read and passed: no regular file there.
+    assert_eq!(not_a_file(search_use, TaxonomyRead::Names), [true, true]);
 
     // The database in `dir` (`BLASTDB`): the working directory's name is looked at first (a
     // `-logfile taxdb.bti` would be found there), then `dir`'s, and its data file is opened.
@@ -1052,28 +1059,19 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
         at(&dir, "taxdb.bti"),
         at(&dir, "taxdb.btd"),
     ];
-    assert_eq!(read_paths(&search, search_use, TaxonomyRead::Names), in_dir);
-    assert_eq!(read_paths(&search, every_taxid, TaxonomyRead::None), in_dir);
-    assert_eq!(
-        read_paths(&search, every_taxid, TaxonomyRead::Index),
-        in_dir
-    );
+    assert_eq!(listed(search_use, TaxonomyRead::Names), in_dir);
+    assert_eq!(listed(every_taxid, TaxonomyRead::None), in_dir);
+    assert_eq!(listed(every_taxid, TaxonomyRead::Index), in_dir);
     let index_alone = vec![at(&cwd, "taxdb.bti"), at(&dir, "taxdb.bti")];
+    assert_eq!(listed(plural_names, TaxonomyRead::None), index_alone);
+    assert_eq!(listed(search_use, TaxonomyRead::Index), index_alone);
+    assert_eq!(listed(plural_names, TaxonomyRead::Index), index_alone);
+    assert_eq!(listed(plural_names, TaxonomyRead::Names), in_dir);
+    // The working directory's name was read and passed; `dir`'s was found, and the data file
+    // beside it was not read.
     assert_eq!(
-        read_paths(&search, plural_names, TaxonomyRead::None),
-        index_alone
-    );
-    assert_eq!(
-        read_paths(&search, search_use, TaxonomyRead::Index),
-        index_alone
-    );
-    assert_eq!(
-        read_paths(&search, plural_names, TaxonomyRead::Index),
-        index_alone
-    );
-    assert_eq!(
-        read_paths(&search, plural_names, TaxonomyRead::Names),
-        in_dir
+        not_a_file(search_use, TaxonomyRead::Names),
+        [true, false, false]
     );
 
     // A widened taxonomy filter looks for `taxonomy4blast.sqlite3` the same way; with
@@ -1084,16 +1082,13 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
         at(&cwd, "taxonomy4blast.sqlite3"),
         at(&dir, "taxonomy4blast.sqlite3"),
     ]);
-    assert_eq!(
-        read_paths(&search, filtered, TaxonomyRead::Names),
-        with_tree
-    );
-    assert_eq!(read_paths(&search, kept, TaxonomyRead::Names), in_dir);
-    assert_eq!(read_paths(&search, no_db, TaxonomyRead::Names), in_dir);
+    assert_eq!(listed(filtered, TaxonomyRead::Names), with_tree);
+    assert_eq!(listed(kept, TaxonomyRead::Names), in_dir);
+    assert_eq!(listed(no_db, TaxonomyRead::Names), in_dir);
     // The filter is made before the run reads the database and whatever its report (R-D35r1a
     // M2): the tree without the names.
     assert_eq!(
-        read_paths(&search, filtered, TaxonomyRead::None),
+        listed(filtered, TaxonomyRead::None),
         vec![
             at(&cwd, "taxonomy4blast.sqlite3"),
             at(&dir, "taxonomy4blast.sqlite3"),
@@ -1104,7 +1099,7 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     // in `dir` is not one that it reads.
     std::fs::write(cwd.join("taxdb.bti"), [0u8; 32]).unwrap();
     assert_eq!(
-        read_paths(&search, search_use, TaxonomyRead::Names),
+        listed(search_use, TaxonomyRead::Names),
         vec![at(&cwd, "taxdb.bti"), at(&cwd, "taxdb.btd")]
     );
 }

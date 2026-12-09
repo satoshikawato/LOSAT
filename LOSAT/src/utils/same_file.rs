@@ -170,9 +170,11 @@ impl LogTarget {
     /// - When neither path exists yet: both paths resolve dangling symlinks (up to 40 hops) and
     ///   canonicalize their existing parent directory (falling back to `lexical_absolute`), so
     ///   `-logfile missing.fa` matching a missing `-query missing.fa` (or via a symlink directory
-    ///   or dangling symlink) is also caught before `-logfile` creates the file. The last names
-    ///   come first: the resolved paths end in them, so where they differ as [`paths_equal`]
-    ///   compares them ([`last_names_differ`]), so do the paths, and no directory is resolved.
+    ///   or dangling symlink) is also caught before `-logfile` creates the file. The input's own
+    ///   entry is read first (`lstat`): no entry is its own chain, an entry that is not a link
+    ///   exists. The last names come next: the resolved paths end in them, so where they differ
+    ///   as [`paths_equal`] compares them ([`last_names_differ`]), so do the paths, and no
+    ///   directory is resolved.
     pub(crate) fn same_file(&self, input_path: &Path) -> bool {
         match self.state() {
             LogState::Exists(log_meta) => {
@@ -210,21 +212,55 @@ impl LogTarget {
             }
             LogState::Missing(None) => false,
             LogState::Missing(Some((chained, resolved))) => {
-                if std::fs::metadata(input_path).is_ok() {
-                    return false;
-                }
-                let Some(input) = missing_target_chain(input_path) else {
-                    return false;
+                // The input's own entry (`lstat`) first: it decides most inputs alone.
+                let linked;
+                let input = match std::fs::symlink_metadata(input_path) {
+                    // Nothing there, not even a link: `stat` fails too, and the chain of the
+                    // input is the input itself (`missing_target_chain` stops at once).
+                    Err(_) => input_path,
+                    // An entry that is not a link: `stat` reads that same entry, so the input
+                    // exists. Not on Windows, where a reparse point that is not a link
+                    // (`is_symlink`: a name surrogate) can fail to open through it (`metadata`):
+                    // the steps below answer there.
+                    Ok(entry) if !entry.file_type().is_symlink() && !cfg!(windows) => {
+                        return false;
+                    }
+                    Ok(_) => {
+                        if std::fs::metadata(input_path).is_ok() {
+                            return false;
+                        }
+                        let Some(chain) = missing_target_chain(input_path) else {
+                            return false;
+                        };
+                        linked = chain;
+                        linked.as_path()
+                    }
                 };
-                if last_names_differ(chained, &input) {
+                if last_names_differ(chained, input) {
                     return false;
                 }
                 let Some(log) = resolved.get_or_init(|| resolve_chain_parent(chained)) else {
                     return false;
                 };
-                resolve_chain_parent(&input).is_some_and(|input| paths_equal(log, &input))
+                resolve_chain_parent(input).is_some_and(|input| paths_equal(log, &input))
             }
         }
+    }
+
+    /// [`Self::same_file`] of `input_path`, which the caller has just read through symbolic links
+    /// and found to be no regular file there where `not_a_file` (`seqdb::alias::exists` false:
+    /// the walk of a search path, `seqdb::taxdb::read_paths`). Where this file is an existing
+    /// regular file, that reading answers `false`: one file is of one type, so the existing
+    /// branch of [`Self::same_file`] (the same device and inode, file identifier or canonical
+    /// path) answers `false` for an input that is missing or not a regular file, and the input is
+    /// not read again. Anything else is [`Self::same_file`]'s: a log that is a FIFO or a socket
+    /// is the same file as an input that is that FIFO or socket, a missing log can be created at
+    /// a missing input's path.
+    pub(crate) fn same_file_read(&self, input_path: &Path, not_a_file: bool) -> bool {
+        if not_a_file && matches!(self.state(), LogState::Exists(meta) if meta.is_file()) {
+            return false;
+        }
+        self.same_file(input_path)
     }
 }
 
@@ -340,11 +376,12 @@ fn last_names_differ(a: &Path, b: &Path) -> bool {
 
 /// Whether the last names of `a` and `b` differ as [`paths_equal_by`] compares them with
 /// `fold_case` ([`names_equal`]): the paths that [`resolve_chain_parent`] makes of `a` and `b`
-/// end in these names, so they differ too, whatever their folders resolve to. `false` where one
-/// has no last name (none of the chain's paths).
+/// end in these names, so they differ too, whatever their folders resolve to. `true` where one
+/// has no last name (`.`, `..`, the root; a missing input that is its own chain): opening it
+/// creates no file ([`missing_target_chain`] and [`resolve_chain_parent`] give `None`).
 fn last_names_differ_by(a: &Path, b: &Path, fold_case: bool) -> bool {
     let (Some(a), Some(b)) = (a.file_name(), b.file_name()) else {
-        return false;
+        return true;
     };
     !names_equal(a, b, fold_case)
 }

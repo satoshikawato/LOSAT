@@ -492,25 +492,37 @@ impl SearchPath {
         mut record: Option<&mut Vec<Vec<u8>>>,
         written: Option<&WrittenAlias<'_>>,
     ) -> Option<Vec<u8>> {
-        let mut record_path = |path: &Path| {
+        self.find_visiting(dbname, seqtype, written, |path, _| {
             if let Some(log) = record.as_deref_mut() {
                 push_unique(log, path_bytes(path).into_owned());
             }
+        })
+    }
+
+    /// The walk of [`Self::find`], with the alias file `written` there before it is written
+    /// ([`WrittenAlias`]): each candidate file path that it tests goes to `visit`, in its order,
+    /// with whether it is there (`found`: `written`, or a regular file, [`exists`]); the first
+    /// found ends the walk.
+    fn find_visiting(
+        &self,
+        dbname: &[u8],
+        seqtype: Option<SeqType>,
+        written: Option<&WrittenAlias<'_>>,
+        mut visit: impl FnMut(&Path, bool),
+    ) -> Option<Vec<u8>> {
+        let mut present = |path: &Path| {
+            let found = written.is_some_and(|file| file.is(path, self)) || exists(path);
+            visit(path, found);
+            found
         };
-        let present = |path: &Path| written.is_some_and(|file| file.is(path, self)) || exists(path);
         for road in split_search_dirs(&self.path) {
             let attempt = combine_path(&fix_delimiters(road), dbname);
             let base = path_of_bytes(&attempt);
             let found = match seqtype {
-                Some(seqtype) => DB_LOOKUP_EXTNS.iter().any(|ext| {
-                    let candidate = with_extension(&base, seqtype, ext);
-                    record_path(&candidate);
-                    present(&candidate)
-                }),
-                None => {
-                    record_path(&base);
-                    present(&base)
-                }
+                Some(seqtype) => DB_LOOKUP_EXTNS
+                    .iter()
+                    .any(|ext| present(&with_extension(&base, seqtype, ext))),
+                None => present(&base),
             };
             if found {
                 return Some(attempt);
@@ -531,12 +543,14 @@ impl SearchPath {
         self.find(filename, None)
     }
 
-    /// [`Self::resolve_file`] of `filename`, with every path that it checks in its order, the one
-    /// found last: `(checked, found)` (`taxdb::read_paths`).
-    pub(super) fn resolve_file_checking(&self, filename: &[u8]) -> (Vec<Vec<u8>>, Option<Vec<u8>>) {
-        let mut checked = Vec::new();
-        let found = self.find_recording(filename, None, Some(&mut checked), None);
-        (checked, found)
+    /// [`Self::resolve_file`] of `filename`, handing every path that it checks to `visit` in its
+    /// order, the one found last, with whether it is there (`found`; `taxdb::read_paths`).
+    pub(super) fn resolve_file_visiting(
+        &self,
+        filename: &[u8],
+        visit: impl FnMut(&Path, bool),
+    ) -> Option<Vec<u8>> {
+        self.find_visiting(filename, None, None, visit)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:464-470

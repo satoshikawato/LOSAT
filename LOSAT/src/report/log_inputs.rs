@@ -1532,12 +1532,24 @@ fn matches_any_input(
         }
     }
     let taxonomy_database = inputs.taxonomy_database();
-    if inputs.db_use.reads_taxonomy_files(taxonomy_database)
-        && crate::seqdb::taxdb::read_paths(&search_path, inputs.db_use, taxonomy_database)
-            .iter()
-            .any(|file| matches_bytes_path(candidates, file))
-    {
-        return true;
+    if inputs.db_use.reads_taxonomy_files(taxonomy_database) {
+        // Each file is compared where the walk of the search path checks it, with what that
+        // walk read there (`LogTarget::same_file_read`).
+        let mut matched = false;
+        crate::seqdb::taxdb::read_paths(
+            &search_path,
+            inputs.db_use,
+            taxonomy_database,
+            |file, not_a_file| {
+                matched = matched
+                    || candidates
+                        .iter()
+                        .any(|candidate| candidate.same_file_read(file, not_a_file));
+            },
+        );
+        if matched {
+            return true;
+        }
     }
     let seqtypes = db_seqtypes(program, inputs.dbtype);
     let databases = inputs

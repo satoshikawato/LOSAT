@@ -29,7 +29,7 @@ use crate::seqdb::DbSequence;
 /// - A query of the batch's scope ([`FoundBioseq`], `S` = [`FoundQuery`]): one per found query and
 ///   batch, shared by its pairs (`report::query_bioseq::FoundShown`), the query record as NCBI's
 ///   scope holds its Bioseq.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ShownBioseq<S = DbSequence> {
     /// The record that the writers write: the holder's viewed by its loaded line (the B-line)
     /// with the subject's Seq-align id ([`ParsedSubject::shown_by`]), or the query's

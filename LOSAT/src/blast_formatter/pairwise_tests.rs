@@ -626,6 +626,178 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
     assert!(subject.description(true).1.reads_past_end);
 }
 
+#[test]
+fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
+    use crate::seqid::model::{ObjectId, TextseqId};
+    let local = |s: &[u8]| ParsedSeqId::Local(ObjectId::Str(s.to_vec()));
+    let genbank = |version: Option<i32>| {
+        ParsedSeqId::Genbank(TextseqId {
+            name: None,
+            accession: Some(b"AB000011".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    fn mismatch(mask: &ParsedSeqId, rows: &[(&ParsedSeqId, &ParsedSeqId)]) -> bool {
+        let list = [MaskRange {
+            id: mask,
+            from: 200,
+            to: 280,
+            frame: 0,
+        }];
+        let mut check = MaskIdCheck::new(Some(&list), true);
+        for &(query, subject) in rows {
+            check.visit(rows[0].0, (query, subject), subject);
+        }
+        check.mismatch
+    }
+    let (q1, q2) = (local(b"q1"), local(b"q2"));
+    // Query 2's masks on query 1's block (a two-query search of which only query 2 is masked,
+    // line RG-KB item 12f): no row shows them, whichever subject row is query 2's.
+    assert!(!mismatch(&q2, &[(&q1, &q1), (&q1, &q2)]));
+    // The query's own masks, also through its own subject row (line RG-KB item 12d).
+    assert!(!mismatch(&q1, &[(&q1, &q1), (&q1, &q2)]));
+    // Still refused: query rows of other Seq-ids that the mask matches unevenly, and a mask that
+    // matches the query's id but not the same subject rows (a version on one id only).
+    assert!(mismatch(&q2, &[(&q1, &q1), (&q2, &q1)]));
+    let (bare, v1, v2) = (genbank(None), genbank(Some(1)), genbank(Some(2)));
+    assert!(mismatch(&v2, &[(&bare, &v1)]));
+    assert!(!mismatch(&v1, &[(&bare, &v1)]));
+}
+
+/// A protein Seq-align (one gap, in the subject's row) with the bit score `bits`.
+fn protein_align(bits: u32) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value real {{ {bits}, 10, 0 }} }}, \
+         {{ id str \"num_ident\", value int 30 }} }}, segs denseg {{ dim 2, numseg 3, \
+         ids {{ local str \"q1\", local str \"s1\" }}, starts {{ 0, 15, 5, -1, 7, 20 }}, \
+         lens {{ 5, 2, 3 }}, strands {{ plus, plus, plus, plus, plus, plus }} }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
+/// A BLASTX Seq-align (`segs std`) of one segment with the bit score `bits`: the query's nucleotides
+/// 0..=11 on the minus strand against the protein's 2..=5.
+fn blastx_minus_align(bits: u32) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value real {{ {bits}, 10, 0 }} }}, \
+         {{ id str \"num_ident\", value int 3 }} }}, segs std {{ {{ dim 2, loc {{ \
+         int {{ from 0, to 11, strand minus, id local str \"q1\" }}, \
+         int {{ from 2, to 5, id local str \"s1\" }} }} }} }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
+// The values that `validate_object_hits` hands to `check_query_record_rows` (`HspCore::sort_scores`)
+// are those of the row that `build_query_hits` makes of the same HSP (`HspScores::of`): of a
+// protein HSP, and of a BLASTX one on the query's minus strand (the translated coordinates), also
+// where the row is not translated (`PairwiseEdge::NullbSkipTranslate`).
+#[test]
+fn the_values_of_a_converted_hsp_are_its_rows() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let translated = Some(Translated::Blastx);
+    let cases: [(
+        fn(u32) -> crate::report::serial::asn_types::Value,
+        Option<Translated>,
+        bool,
+        usize,
+        usize,
+    ); 2] = [
+        (protein_align, None, false, 10, 40),
+        (blastx_minus_align, translated, true, 12, 20),
+    ];
+    for (make, translated, nucleotide, query_length, subject_length) in cases {
+        for bits in [100, 250] {
+            let value = make(bits);
+            let set = [V::new(named::SEQ_ALIGN, &value)];
+            let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+            let ds = aligns[0].dense_seg(false).unwrap();
+            let mut scratch = HspScratch::new();
+            let core = hsp_core(
+                &ds,
+                nucleotide,
+                translated,
+                [query_length, subject_length],
+                hsp_scores(&aligns[0], None).unwrap(),
+                &mut scratch,
+            )
+            .unwrap();
+            let handed = core.sort_scores();
+            let context = HitContext {
+                nucleotide,
+                // As object_rows: translated rows are protein rows.
+                rows_nucleotide: nucleotide && translated.is_none(),
+                matrix: ScoringMatrix::Blosum62,
+                query_length,
+                subject_length,
+                title: b"s1",
+                translated,
+                table: None,
+                read: None,
+            };
+            let mut row =
+                pairwise_hit(&aligns[0], &ds, 0, 0, &context, None, &mut scratch).unwrap();
+            assert_eq!(handed, crate::report::hit_sort::HspScores::of(&row));
+            assert_eq!(handed.bits, f64::from(bits));
+            row.edge = PairwiseEdge::NullbSkipTranslate;
+            assert_eq!(handed, crate::report::hit_sort::HspScores::of(&row));
+            if translated.is_none() {
+                assert_eq!((handed.length, handed.num_ident), (10, 30));
+            } else {
+                // The minus strand's query row, nucleotides 12 down to 1 (0-based 0..=11).
+                assert_eq!((handed.query_from, handed.query_to), (0, 11));
+            }
+        }
+    }
+}
+
+// An HSP that `handed` has no values of takes the next row of `rows`, in order, and one with
+// values never reads a row; with `all_rows` every HSP reads its own row.
+#[test]
+fn record_rule_scores_take_the_handed_values_and_the_rows_of_the_others_in_order() {
+    let row = |bits: f64| {
+        let mut row = translated_query_hit("ACDE", (1, 12), 1);
+        row.hit.bit_score = bits;
+        row
+    };
+    let handed = |bits: f64| Some(crate::report::hit_sort::HspScores::of(&row(bits)));
+    let bits = |values: Vec<crate::report::hit_sort::HspScores>| {
+        values.iter().map(|v| v.bits).collect::<Vec<_>>()
+    };
+    let rows = [row(2.0), row(4.0)];
+    let partial = [handed(1.0), None, handed(3.0), None];
+    assert_eq!(
+        bits(record_rule_scores(&partial, &rows, false, 4)),
+        vec![1.0, 2.0, 3.0, 4.0]
+    );
+    let all = [row(1.0), row(2.0), row(3.0)];
+    assert_eq!(
+        bits(record_rule_scores(
+            &[handed(9.0), None, None],
+            &all,
+            true,
+            3
+        )),
+        vec![1.0, 2.0, 3.0]
+    );
+    assert_eq!(
+        bits(record_rule_scores(&[], &all, false, 3)),
+        vec![1.0, 2.0, 3.0]
+    );
+}
+
 // No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40): NCBI
 // BLAST+ 2.17.0 writes a subject position of 2^31 or more of an archive as a negative `int`.
 /// The HSP of a translated archive's Std-seg (`pairwise_hit`: the pairwise report's, with the
@@ -684,6 +856,7 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                     title: b"",
                     translated: Some(translated),
                     table: None,
+                    read: None,
                 };
                 let letters = RowLetters {
                     query: RowSequence {

@@ -267,25 +267,61 @@ impl<'h> QueryGroup<'h> {
             subject_titles,
             |previous, s_idx| sections.joins(previous, s_idx),
             sort,
-            (tblastx, sections.seq_scores()),
+            (tblastx, sections.seq_scores(), sections.seq_align_ids()),
         )
     }
 
-    /// The group of `query_hits` grouped by `joins` (`new`) and sorted by `sort` (`sort`): the
-    /// one place where the writer's grouping and order of one query's subjects are built, for
-    /// the report itself (`for_sections`) and for what is decided before it is written (the
-    /// described subjects of BLASTP's refusals, `pairwise::blastp_report_group`), so that the
-    /// refusal model cannot drift from the report. `seq_scores`: the `seq_` scores of the HSPs
-    /// that `-sorthits 3` compares (`QuerySections::seq_scores`).
+    /// The group of `query_hits` grouped by `joins` (`new`), sorted by `sort` (`sort`) and its
+    /// hits read again after the sort (`join_sorted`, by the Seq-align ids `seq_align_ids` where
+    /// given, else by `joins`): the one place where the writer's grouping and order of one
+    /// query's subjects are built, for the report itself (`for_sections`) and for what is decided
+    /// before it is written (the described subjects of BLASTP's refusals,
+    /// `pairwise::blastp_report_group`), so that the refusal model cannot drift from the report.
+    /// `seq_scores`: the `seq_` scores of the HSPs that `-sorthits 3` compares
+    /// (`QuerySections::seq_scores`); `seq_align_ids`: those of `QuerySections::seq_align_ids`.
     pub(crate) fn sorted(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
         subject_titles: &[Arc<[u8]>],
         joins: impl Fn(u32, u32) -> bool,
         sort: super::hit_sort::ReportSort,
-        (tblastx, seq_scores): (bool, &[(u32, [f64; 2])]),
+        (tblastx, seq_scores, seq_align_ids): (
+            bool,
+            &[(u32, [f64; 2])],
+            &[(u32, crate::seqid::ParsedSeqId)],
+        ),
     ) -> Option<Self> {
-        let mut group = Self::new(query_hits, subject_titles, joins)?;
-        group.sort(sort, tblastx, seq_scores);
+        let mut group = Self::new(query_hits, subject_titles, &joins)?;
+        if group.sort(sort, tblastx, seq_scores) {
+            let Self {
+                subject_order,
+                subject_hits,
+                subject_hit_indices,
+                subject_titles,
+                ..
+            } = &mut group;
+            // The own subject of the last HSP of group `key` (`last`), or of its first.
+            let own = |key: u32, last: bool| {
+                let hits = &subject_hits[&key];
+                (if last { hits.last() } else { hits.first() }).map_or(key, |hit| hit.hit.s_idx)
+            };
+            let joined = join_sorted(
+                subject_order,
+                subject_hit_indices,
+                |(before, &previous), (key, &next)| {
+                    hit_continues(
+                        seq_align_ids,
+                        (own(before, true), previous),
+                        (own(key, false), next),
+                        &joins,
+                    )
+                },
+            );
+            for (key, into) in joined {
+                let hits = subject_hits.remove(&key).unwrap_or_default();
+                subject_hits.entry(into).or_default().extend(hits);
+                subject_titles.remove(&key);
+            }
+        }
         Some(group)
     }
 
@@ -293,18 +329,19 @@ impl<'h> QueryGroup<'h> {
     /// Puts the subjects and each subject's HSPs (with their indices) in the order of NCBI's
     /// `SortSeqalignForSortableFormat` (`hit_sort::sort_query_hits`): a hit of NCBI is one
     /// subject of the group (the HSPs of the subjects shown in its hit too, whose Seq-ids
-    /// `Match`). The description table and the alignments then read the sorted group, as NCBI's
-    /// `x_DisplayDeflines` and `PruneSeqalign` read the sorted Seq-align set. Nothing is done
-    /// (or allocated) when `sort` sorts nothing. Each HSP's values are its row's with the `seq_`
-    /// scores of `seq_scores` by its index (`PairwiseConfig::seq_scores`).
+    /// `Match`). NCBI's sort then flattens its hits into one Seq-align set, whose hits the
+    /// description table and the alignments read again (`join_sorted`, which `sorted` asks).
+    /// Nothing is done (or allocated) when `sort` sorts nothing; returns whether it sorted. Each
+    /// HSP's values are its row's with the `seq_` scores of `seq_scores` by its index
+    /// (`PairwiseConfig::seq_scores`).
     pub(crate) fn sort(
         &mut self,
         sort: super::hit_sort::ReportSort,
         tblastx: bool,
         seq_scores: &[(u32, [f64; 2])],
-    ) {
+    ) -> bool {
         if !sort.sorts() {
-            return;
+            return false;
         }
         let indices = &self.subject_hit_indices;
         let Some(sorted) = sort_group(
@@ -326,7 +363,7 @@ impl<'h> QueryGroup<'h> {
             sort,
             tblastx,
         ) else {
-            return;
+            return false;
         };
         for (s_idx, hsp_order) in self.subject_order.iter().zip(&sorted.hsps) {
             if let Some(hits) = self.subject_hits.get_mut(s_idx) {
@@ -341,6 +378,7 @@ impl<'h> QueryGroup<'h> {
             .iter()
             .map(|&hit| self.subject_order[hit])
             .collect();
+        true
     }
 
     /// The number of the hits of subject `s_idx` that are its own, not those of the subjects
@@ -393,16 +431,19 @@ impl<'h> QueryGroup<'h> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3097
     /// The order in which one query's pairwise report reads its HSPs, for the models made before
     /// the rows exist (`blast_formatter`'s Std-seg Seq-aligns that do not convert): the HSPs
-    /// `s_idxs` (each one's subject, in the order of the rows) with their values `scores`, grouped
-    /// as [`Self::new`] groups the rows (`joins`) and sorted as [`Self::sort`] sorts them (`sort`,
-    /// `tblastx`), as the groups in their order, each the indices of its HSPs (into `s_idxs`) in
-    /// their order, and the first HSP of which the sort read what does not read (its alignment
+    /// `s_idxs` (each one's subject, in the order of the rows: `blast_formatter`'s runs, which
+    /// are the writer's groups, `refuse_writer_groups`) with their values `scores`, grouped by
+    /// subject, sorted as [`Self::sort`] sorts them (`sort`, `tblastx`) and read again as hits
+    /// as [`Self::sorted`] does (`join_sorted`, `hit_continues` of the writer's Seq-align ids
+    /// `seq_align_ids`, `PairwiseConfig::seq_align_ids`, by HSP index into `s_idxs`), as
+    /// the hits in their order, each the indices of its HSPs (into `s_idxs`) in their order, and
+    /// the first HSP of which the sort read what does not read (its alignment
     /// length while it is unconverted, or the range of a row that does not read), with what it
     /// read (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
     pub(crate) fn sorted_reads(
         s_idxs: &[u32],
         scores: &[super::hit_sort::HspScores],
-        joins: impl Fn(u32, u32) -> bool,
+        seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
         sort: super::hit_sort::ReportSort,
         tblastx: bool,
     ) -> Option<(
@@ -411,24 +452,37 @@ impl<'h> QueryGroup<'h> {
     )> {
         let mut order: Vec<u32> = Vec::new();
         let mut grouped: HashMap<u32, Vec<usize>> = HashMap::new();
-        for (at, shown) in shown_subjects(s_idxs.iter().copied(), joins)
-            .into_iter()
-            .enumerate()
-        {
+        for (at, &s_idx) in s_idxs.iter().enumerate() {
             grouped
-                .entry(shown)
+                .entry(s_idx)
                 .or_insert_with(|| {
-                    order.push(shown);
+                    order.push(s_idx);
                     Vec::new()
                 })
                 .push(at);
         }
         let sorted = sort_group(&order, &grouped, |_, _, &at| scores[at], sort, tblastx)?;
         let hsp = |group: usize, k: usize| grouped[&order[group]][k];
-        let groups = sorted
+        let mut sorted_order: Vec<u32> = sorted.hits.iter().map(|&group| order[group]).collect();
+        let mut sorted_hsps: HashMap<u32, Vec<usize>> = sorted
             .hits
             .iter()
-            .map(|&group| sorted.hsps[group].iter().map(|&k| hsp(group, k)).collect())
+            .map(|&group| {
+                let hsps = sorted.hsps[group].iter().map(|&k| hsp(group, k)).collect();
+                (order[group], hsps)
+            })
+            .collect();
+        join_sorted(
+            &mut sorted_order,
+            &mut sorted_hsps,
+            |(_, &previous), (_, &next)| {
+                let ends = ((s_idxs[previous], previous), (s_idxs[next], next));
+                hit_continues(seq_align_ids, ends.0, ends.1, |_, _| false)
+            },
+        );
+        let groups = sorted_order
+            .iter()
+            .map(|group| sorted_hsps.remove(group).unwrap_or_default())
             .collect();
         Some((
             groups,
@@ -446,7 +500,10 @@ impl<'h> QueryGroup<'h> {
     /// [`Self::new`] groups the rows (`joins`), and the groups and each group's HSPs put in the
     /// order of `-sorthits` and `-sorthsps` (`reading.sort`, TBLASTX's `tblastx`) as
     /// [`Self::sort`] puts them, by the same `sort_query_hits` of the HSPs' values (`scores`, read
-    /// only where the sort sorts: the row's `HspScores::of`); of those hits, the description
+    /// only where the sort sorts: the row's `HspScores::of`), and read again as hits as
+    /// [`Self::sorted`] does (`join_sorted`, `hit_continues` of the writer's Seq-align ids
+    /// `seq_align_ids`, by the HSPs' places in `hits`, else of `joins`); of those hits, the
+    /// description
     /// lines show those of `described_subjects` (the counts of `reading.shown`; `found_before`:
     /// psiblast's previous round's set, its two-part table), the alignments the first ones
     /// (`aligned`): the writer's own answers on the same groups.
@@ -454,25 +511,26 @@ impl<'h> QueryGroup<'h> {
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
         joins: impl Fn(u32, u32) -> bool,
+        seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
         reading: super::pairwise::PairwiseReading,
         tblastx: bool,
         found_before: Option<&[bool]>,
     ) -> super::db_subject::PairwiseReads {
         let hits: Vec<(u32, T)> = hits.into_iter().collect();
-        let shown = shown_subjects(hits.iter().map(|&(s_idx, _)| s_idx), joins);
+        let shown = shown_subjects(hits.iter().map(|&(s_idx, _)| s_idx), &joins);
         let mut order: Vec<u32> = Vec::new();
         // Each group's HSPs, with their own subjects, and its subjects, each once.
-        let mut grouped: HashMap<u32, Vec<(u32, &T)>> = HashMap::new();
+        let mut grouped: HashMap<u32, Vec<(u32, HspIndex, &T)>> = HashMap::new();
         let mut members: HashMap<u32, Vec<usize>> = HashMap::new();
         let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
-        for ((s_idx, hit), shown) in hits.iter().zip(shown) {
+        for (at, ((s_idx, hit), shown)) in hits.iter().zip(shown).enumerate() {
             grouped
                 .entry(shown)
                 .or_insert_with(|| {
                     order.push(shown);
                     Vec::new()
                 })
-                .push((*s_idx, hit));
+                .push((*s_idx, at, hit));
             if seen.insert(*s_idx) {
                 members.entry(shown).or_default().push(*s_idx as usize);
             }
@@ -480,7 +538,7 @@ impl<'h> QueryGroup<'h> {
         if let Some(sorted) = sort_group(
             &order,
             &grouped,
-            |_, _, (_, hit)| scores(hit),
+            |_, _, (_, _, hit)| scores(hit),
             reading.sort,
             tblastx,
         ) {
@@ -490,10 +548,21 @@ impl<'h> QueryGroup<'h> {
                 }
             }
             order = sorted.hits.iter().map(|&group| order[group]).collect();
+            let joined = join_sorted(
+                &mut order,
+                &mut grouped,
+                |(_, &(before, previous, _)), (_, &(s_idx, next, _))| {
+                    hit_continues(seq_align_ids, (before, previous), (s_idx, next), &joins)
+                },
+            );
+            for (shown, into) in joined {
+                let moved = members.remove(&shown).unwrap_or_default();
+                members.entry(into).or_default().extend(moved);
+            }
         }
         let described = described_subjects(
             &order,
-            |shown| grouped[&shown].iter().map(|&(own, _)| own),
+            |shown| grouped[&shown].iter().map(|&(own, ..)| own),
             reading.shown.descriptions,
             found_before,
         );
@@ -534,8 +603,13 @@ pub(crate) fn writer_reads(
 ) -> super::db_subject::PairwiseReads {
     let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
     let titles: Vec<Arc<[u8]>> = Vec::new();
-    let Some(group) = QueryGroup::sorted(&query_hits, &titles, joins, reading.sort, (tblastx, &[]))
-    else {
+    let Some(group) = QueryGroup::sorted(
+        &query_hits,
+        &titles,
+        joins,
+        reading.sort,
+        (tblastx, &[], &[]),
+    ) else {
         return Default::default();
     };
     let position = |shown: &u32| group.subject_order.iter().position(|s| s == shown).unwrap();
@@ -672,6 +746,71 @@ pub(crate) fn shown_subjects(
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1768-1781
+// `HitListToHspList` flattens the sorted hits into one Seq-align set (`SortSeqalignForSortableFormat`,
+// align_format_util.cpp:3064-3099, which blast_format.cpp:1523-1530 asks before the table and the
+// alignments). Its readers form the hits again from the Seq-aligns next to each other:
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+// the description table makes one line of the Seq-aligns whose subject id `Match`es the one
+// before (its max score, total score and query cover of all of them), `PruneSeqalign` counts
+// them as one subject for `-num_alignments`.
+/// The hits of one query after a sort, as NCBI's readers of the sorted Seq-align set form them:
+/// of the groups `order` (in the sort's order, each with its HSPs `hsps`, in their order), each
+/// joins the hit of the group before it where `continues((before, last), (group, first))` holds
+/// of the last HSP of the group before and its own first HSP (`hit_continues`), so two hits of
+/// one subject id that the sort puts next to each other are one. The joined group's HSPs follow
+/// those of the hit's first group (NCBI keeps the sorted order), and its key leaves `order` and
+/// `hsps`. Returns each joined group with the group whose hit it joined, for the caller's other
+/// maps of the groups (none in most queries).
+pub(crate) fn join_sorted<V>(
+    order: &mut Vec<u32>,
+    hsps: &mut HashMap<u32, Vec<V>>,
+    continues: impl Fn((u32, &V), (u32, &V)) -> bool,
+) -> Vec<(u32, u32)> {
+    let mut joined: Vec<(u32, u32)> = Vec::new();
+    // The group whose hit the group before joined (its own where it joined none).
+    let mut hit: Option<u32> = None;
+    for pair in order.windows(2) {
+        let (before, group) = (pair[0], pair[1]);
+        let ends = hsps[&before].last().zip(hsps[&group].first());
+        if ends.is_some_and(|(last, first)| continues((before, last), (group, first))) {
+            joined.push((group, *hit.get_or_insert(before)));
+        } else {
+            hit = None;
+        }
+    }
+    if joined.is_empty() {
+        return joined;
+    }
+    for &(group, into) in &joined {
+        let moved = hsps.remove(&group).unwrap_or_default();
+        hsps.entry(into).or_default().extend(moved);
+    }
+    order.retain(|group| hsps.contains_key(group));
+    joined
+}
+
+/// Whether HSP `next` of subject `s_idx` continues the hit whose last HSP is `previous` of
+/// subject `before` where a sort puts them next to each other (`join_sorted`): their Seq-align
+/// ids `Match` (`pairwise::seq_align_ids_match`) where the report gives the ids of its HSPs
+/// (`QuerySections::seq_align_ids`: `blast_formatter`'s, whose subjects are its runs, two runs
+/// of one sequence under ids that do not `Match` two hits), else the subjects' `joins` (a
+/// search's, whose subjects of matching ids follow each other only as a hit of `joins` or
+/// refused before the sort, `common::database::refuse_joined_hits`).
+pub(crate) fn hit_continues(
+    seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
+    (before, previous): (u32, HspIndex),
+    (s_idx, next): (u32, HspIndex),
+    joins: impl Fn(u32, u32) -> bool,
+) -> bool {
+    if seq_align_ids.is_empty() {
+        joins(before, s_idx)
+    } else {
+        super::pairwise::seq_align_ids_match(seq_align_ids, previous, next)
+    }
+}
+
 /// `hit_sort::sort_query_hits` of a group's subjects `order`, each with its hits `hits` (in the
 /// order of the rows) and the values of a hit `scores` (of its subject and its place among the
 /// subject's hits): the subjects (indices of `order`) and
@@ -724,6 +863,13 @@ pub(crate) trait QuerySections: Sync {
     /// The `seq_evalue` and `seq_percent_identity` of the HSPs of an archive's Seq-aligns that
     /// carry them, which `-sorthits 3` compares (`PairwiseConfig::seq_scores`); none by default.
     fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &[]
+    }
+
+    /// The Seq-align ids of the query's HSPs (`PairwiseConfig::seq_align_ids`), by which the
+    /// hits are read again after a sort (`QueryGroup::sorted`, `hit_continues`); none by default
+    /// (the subjects' `joins` then decide).
+    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
         &[]
     }
 

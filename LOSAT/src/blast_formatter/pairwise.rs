@@ -401,13 +401,14 @@ impl PlannedQuery<'_> {
     }
 
     /// The Seq-align ids that the writer compares (`PairwiseConfig::seq_align_ids`) where a
-    /// run's id can `Match` one of an earlier run (`ids_shared`), else none: each stretch of
-    /// equal ids once, by the index of its first Seq-align, which is its HSP's index in the
-    /// query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
+    /// run's id can `Match` one of an earlier run (`ids_shared`) or the report sorts (`sorts`:
+    /// the writer reads its hits again by them, `x_pairwise_par::hit_continues`), else none:
+    /// each stretch of equal ids once, by the index of its first Seq-align, which is its HSP's
+    /// index in the query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
     /// (Most queries share no ids: their call leaves `out` empty, inlined.)
     #[inline(always)]
-    fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
-        if !self.ids_shared {
+    fn seq_align_ids(&self, sorts: bool, out: &mut Vec<(u32, ParsedSeqId)>) {
+        if !(self.ids_shared || sorts) {
             if !out.is_empty() {
                 out.clear();
             }
@@ -417,17 +418,7 @@ impl PlannedQuery<'_> {
     }
 
     fn shared_seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
-        out.clear();
-        for (at, align) in (0u32..).zip(&self.aligns) {
-            // Read in the plan (a Seq-align whose ids do not read ends the query before it).
-            let Ok(id) = align.seq_id(1) else {
-                out.clear();
-                return;
-            };
-            if out.last().is_none_or(|(_, last)| last != id) {
-                out.push((at, id.clone()));
-            }
-        }
+        seq_align_ids_of(&self.aligns, out);
     }
 
     /// Whether the report never converts the Seq-align `i` of the query (`placeholders`, else
@@ -514,6 +505,38 @@ impl<'a> JoinedBioseqs<'a> {
         }
         self.aligns
     }
+}
+
+/// The Seq-align ids of one query's Seq-aligns `aligns` (in order) as the writer compares them
+/// (`PairwiseConfig::seq_align_ids`, `PlannedQuery::seq_align_ids`): each stretch of equal ids
+/// once (`push_seq_align_id`), by the index of its first Seq-align; none where an id does not
+/// read (read in the plan: a Seq-align whose ids do not read ends the query before it).
+fn seq_align_ids_of(aligns: &[ReadAlign<'_>], out: &mut Vec<(u32, ParsedSeqId)>) {
+    out.clear();
+    for (at, align) in (0u32..).zip(aligns) {
+        let Ok(id) = align.seq_id(1) else {
+            out.clear();
+            return;
+        };
+        push_seq_align_id(out, at, id);
+    }
+}
+
+/// Notes the Seq-align id `id` of the Seq-align `at` in `out` (`seq_align_ids_of`) where it is not
+/// that of the Seq-align before.
+fn push_seq_align_id(out: &mut Vec<(u32, ParsedSeqId)>, at: u32, id: &ParsedSeqId) {
+    if out.last().is_none_or(|(_, last)| last != id) {
+        out.push((at, id.clone()));
+    }
+}
+
+/// `seq_align_ids_of` the Seq-aligns `aligns` of one query under a sort, for the models of what
+/// the writer's sorted hits read (`QueryGroup::sorted_reads`, which reads the hits again by
+/// them as the writer does, `x_pairwise_par::hit_continues`).
+fn sorted_seq_align_ids(aligns: &[ReadAlign<'_>]) -> Vec<(u32, ParsedSeqId)> {
+    let mut ids = Vec::new();
+    seq_align_ids_of(aligns, &mut ids);
+    ids
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
@@ -1700,7 +1723,7 @@ pub(super) fn print_object(
             .end
             .as_deref()
             .map(|(_, exception)| Box::new(exception.clone()));
-        pq.seq_align_ids(&mut config.seq_align_ids);
+        pq.seq_align_ids(config.sort.sorts(), &mut config.seq_align_ids);
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();
@@ -2036,7 +2059,7 @@ fn described_sources(
         crate::report::x_pairwise_par::QueryGroup::sorted_reads(
             &pq.align_s_idx,
             &scores,
-            |_, _| false,
+            &sorted_seq_align_ids(&pq.aligns),
             sort,
             tblastx,
         )
@@ -3262,10 +3285,13 @@ fn pairwise_reads(
         .iter()
         .map(|&at| shown[at as usize].parsed.clone())
         .collect();
+    let mut ids = Vec::new();
+    pq.seq_align_ids(reading.sort.sorts(), &mut ids);
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),
         |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
+        &ids,
         reading,
         false,
         None,
@@ -3796,7 +3822,7 @@ fn sorted_unread_refusal(
     let Some((groups, None)) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         &pq.align_s_idx,
         &scores,
-        |_, _| false,
+        &sorted_seq_align_ids(&pq.aligns),
         sort,
         tblastx,
     ) else {
@@ -5624,10 +5650,12 @@ fn sorted_first_global(
 ) -> Option<bool> {
     let values = sort_values(aligns, (failures, range_failures), unsupported, tblastx).ok()?;
     let scores: Vec<_> = values.iter().map(SortValues::scores).collect();
+    // The first Seq-align of the sort's first hit: hits read again after the sort
+    // (`hit_continues`) join only later ones, so no ids are needed.
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         s_idxs,
         &scores,
-        |_, _| false,
+        &[],
         sort,
         tblastx,
     )?;
@@ -5718,8 +5746,10 @@ fn sorted_read_hits<'a>(
     let mut scores = Vec::new();
     let mut previous: Option<&ParsedSeqId> = None;
     let mut hits = 0u32;
-    for align in set {
+    let mut ids: Vec<(u32, ParsedSeqId)> = Vec::new();
+    for (at, align) in (0u32..).zip(set) {
         let id = align.seq_id(1).ok()?;
+        push_seq_align_id(&mut ids, at, id);
         if align.variant() == "disc" || align.seq_id(0).is_err() {
             return None;
         }
@@ -5753,11 +5783,7 @@ fn sorted_read_hits<'a>(
         );
     }
     let (groups, _) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
-        &s_idxs,
-        &scores,
-        |_, _| false,
-        sort,
-        tblastx,
+        &s_idxs, &scores, &ids, sort, tblastx,
     )?;
     let mut read = vec![false; hits as usize];
     for group in groups.iter().take(shown) {
@@ -5814,11 +5840,12 @@ fn sorted_conversions(
             hsp.unread_table = align.table_values().is_err();
         }
     }
-    // The runs are the writer's hits (`refuse_writer_groups`): no run joins another.
+    // The runs are the writer's hits before the sort (`refuse_writer_groups`); after it, two
+    // runs of matching Seq-align ids next to each other are one (`hit_continues`).
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         s_idxs,
         &scores,
-        |_, _| false,
+        &sorted_seq_align_ids(aligns),
         sort,
         tblastx,
     )

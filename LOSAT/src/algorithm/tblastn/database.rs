@@ -1666,6 +1666,7 @@ fn pairwise_read_order<'l>(
         hits,
         |scores| *scores,
         joins,
+        &[],
         reading,
         false,
         None,

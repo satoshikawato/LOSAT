@@ -2280,6 +2280,7 @@ fn pairwise_read_order<'p>(
             }
             _ => false,
         },
+        &[],
         reading,
         false,
         None,

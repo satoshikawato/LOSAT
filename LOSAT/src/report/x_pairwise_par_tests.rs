@@ -684,6 +684,7 @@ fn the_model_of_the_reads_is_the_writers_group() {
                             rows.iter().map(|row| (row.hit.s_idx, row)),
                             |row| super::super::hit_sort::HspScores::of(row),
                             joins,
+                            &[],
                             reading,
                             tblastx,
                             found_before,
@@ -1067,4 +1068,97 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
             .unwrap();
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// After a sort the description table and `PruneSeqalign` read the hits again from the flat
+// Seq-align set: a group joins the hit before it where the last HSP of that one and its first
+// continue it, and chains of such groups are one hit.
+#[test]
+fn join_sorted_joins_each_group_that_continues_the_hit_before() {
+    let mut order = vec![1, 2, 3, 4, 5];
+    let mut hsps: HashMap<u32, Vec<usize>> = [
+        (1, vec![10]),
+        (2, vec![20, 21]),
+        (3, vec![30]),
+        (4, vec![40]),
+        (5, vec![50]),
+    ]
+    .into_iter()
+    .collect();
+    // 21 -> 30 and 30 -> 40 continue (the last HSP of the group before, the first of the next).
+    let joined = join_sorted(&mut order, &mut hsps, |(_, &last), (_, &first)| {
+        matches!((last, first), (21, 30) | (30, 40))
+    });
+    assert_eq!(joined, vec![(3, 2), (4, 2)]);
+    assert_eq!(order, vec![1, 2, 5]);
+    assert_eq!(hsps[&2], vec![20, 21, 30, 40]);
+    assert!(!hsps.contains_key(&3) && !hsps.contains_key(&4));
+    // The first HSP of a group (20) does not decide: none joins.
+    let mut order = vec![1, 2];
+    let mut hsps: HashMap<u32, Vec<usize>> =
+        [(1, vec![10]), (2, vec![20, 21])].into_iter().collect();
+    assert!(join_sorted(&mut order, &mut hsps, |(_, &last), _| last == 20).is_empty());
+    assert_eq!(order, vec![1, 2]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3064-3099
+// `blast_formatter`'s runs 0 and 2 of one subject id, which `-sorthits 1` (bit score) puts next
+// to each other, are one hit: its line and its count for `-num_alignments`; runs of ids that do
+// not `Match`, or a report without ids whose subjects do not join, stay two.
+#[test]
+fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
+    let id = |accession: &[u8]| {
+        crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(accession.to_vec()),
+            release: None,
+            version: None,
+        })
+    };
+    let rows: Vec<PairwiseHit> = [(0, 90.0), (1, 10.0), (2, 50.0)]
+        .iter()
+        .map(|&(s_idx, bits)| {
+            let mut row = hit(0, s_idx, 100);
+            row.hit.bit_score = bits;
+            row
+        })
+        .collect();
+    let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
+    let sort = super::super::hit_sort::ReportSort {
+        hits: Some(1),
+        hsps: None,
+    };
+    let group_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], joins: fn(u32, u32) -> bool| {
+        QueryGroup::sorted(&query_hits, &[], joins, sort, (false, &[], ids)).unwrap()
+    };
+    let same = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
+    let group = group_of(&same, |_, _| false);
+    assert_eq!(group.subject_order, vec![0, 1]);
+    assert_eq!(group.subject_hit_indices[&0], vec![0, 2]);
+    assert_eq!(group.own_hsps(0), 1);
+    assert_eq!(group.aligned(1), &[0]);
+    // The model of the reads reads the same hits.
+    let scores: Vec<_> = rows
+        .iter()
+        .map(super::super::hit_sort::HspScores::of)
+        .collect();
+    let (groups, _) = QueryGroup::sorted_reads(&[0, 1, 2], &scores, &same, sort, false).unwrap();
+    assert_eq!(groups, vec![vec![0, 2], vec![1]]);
+    // Ids that do not `Match`: two hits, even where the subjects would join.
+    let other = [(0, id(b"A")), (1, id(b"B")), (2, id(b"C"))];
+    let joins_0_2: fn(u32, u32) -> bool = |before, s_idx| (before, s_idx) == (0, 2);
+    assert_eq!(group_of(&other, joins_0_2).subject_order, vec![0, 2, 1]);
+    // No ids (a search): the subjects' `joins` decide.
+    assert_eq!(group_of(&[], |_, _| false).subject_order, vec![0, 2, 1]);
+    assert_eq!(group_of(&[], joins_0_2).subject_order, vec![0, 1]);
+    // Without a sort nothing is read again.
+    let unsorted = QueryGroup::sorted(
+        &query_hits,
+        &[],
+        joins_0_2,
+        Default::default(),
+        (false, &[], &same),
+    );
+    assert_eq!(unsorted.unwrap().subject_order, vec![0, 1, 2]);
 }

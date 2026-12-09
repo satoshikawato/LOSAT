@@ -730,6 +730,7 @@ fn pairwise_read_order(
                 s_idx as usize,
             )
         },
+        &[],
         reading,
         false,
         found_before,

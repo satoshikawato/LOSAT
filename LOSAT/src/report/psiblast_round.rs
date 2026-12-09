@@ -442,6 +442,10 @@ impl QuerySections for RoundSections<'_> {
         &self.config.seq_scores
     }
 
+    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
+        &self.config.seq_align_ids
+    }
+
     /// `BlastpSections::joins`.
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         crate::report::db_subject::rank_joins_in_hit(

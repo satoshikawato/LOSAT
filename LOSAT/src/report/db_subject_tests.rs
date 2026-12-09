@@ -3675,6 +3675,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
             |_, _| false,
+            &[],
             reading,
             false,
             None,

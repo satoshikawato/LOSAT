@@ -718,6 +718,7 @@ fn pairwise_read_order<'h>(
             }
             _ => false,
         },
+        &[],
         reading,
         true,
         None,

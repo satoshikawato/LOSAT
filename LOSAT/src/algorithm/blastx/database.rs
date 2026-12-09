@@ -699,6 +699,7 @@ fn pairwise_read_order(
         hits,
         |scores| *scores,
         joins,
+        &[],
         reading,
         false,
         None,

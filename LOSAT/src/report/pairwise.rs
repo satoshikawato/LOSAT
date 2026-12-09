@@ -85,10 +85,13 @@ pub struct PairwiseConfig {
     /// entry the id of the HSPs from its index to the next entry's, in increasing order
     /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
     /// `Match`es that of the alignment it showed last (`x_pairwise_par::QueryGroup::heading`'s
-    /// `continued`): `blast_formatter` gives them for a query where a run of its Seq-aligns has
-    /// an id that can `Match` one of an earlier run (a later, non-adjacent run of a subject of
-    /// an archive, each its own subject). Empty for its other queries and for every search,
-    /// where no subject continues another.
+    /// `continued`), and after a sort whether two runs that it puts next to each other are one
+    /// hit (`x_pairwise_par::hit_continues`): `blast_formatter` gives them for a query where a
+    /// run of its Seq-aligns has an id that can `Match` one of an earlier run (a later,
+    /// non-adjacent run of a subject of an archive, each its own subject), and for each query
+    /// under `-sorthits` or `-sorthsps` above 0 (where none is given, the subjects' `joins`
+    /// decide, which would join two runs of one sequence under ids that do not `Match`). Empty
+    /// for its other queries and for every search.
     pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
@@ -140,19 +143,28 @@ impl Default for PairwiseConfig {
     }
 }
 
+/// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) of `ids`
+/// (`PairwiseConfig::seq_align_ids`) `Match` (`CSeq_id::Match`, which `compare` finds the same):
+/// false where either has none.
+pub(crate) fn seq_align_ids_match(
+    ids: &[(u32, crate::seqid::ParsedSeqId)],
+    a: HspIndex,
+    b: HspIndex,
+) -> bool {
+    use crate::seqid::defline_set::{compare, Sic};
+    let id = |hsp: HspIndex| {
+        let after = ids.partition_point(|&(first, _)| first as usize <= hsp);
+        after.checked_sub(1).map(|at| &ids[at].1)
+    };
+    matches!((id(a), id(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+}
+
 impl PairwiseConfig {
     /// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) `Match`
     /// (`seq_align_ids`; `CSeq_id::Match`, which `compare` finds the same): false where either
     /// has none.
     pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
-        use crate::seqid::defline_set::{compare, Sic};
-        let id = |hsp: HspIndex| {
-            let after = self
-                .seq_align_ids
-                .partition_point(|&(first, _)| first as usize <= hsp);
-            after.checked_sub(1).map(|at| &self.seq_align_ids[at].1)
-        };
-        matches!((id(a), id(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+        seq_align_ids_match(&self.seq_align_ids, a, b)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
@@ -4759,7 +4771,7 @@ fn blastp_report_group<'h>(
         subject_titles,
         joins,
         sort,
-        (false, seq_scores),
+        (false, seq_scores, &[]),
     )
 }
 
@@ -4825,6 +4837,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
 
     fn seq_scores(&self) -> &[(u32, [f64; 2])] {
         &self.config.seq_scores
+    }
+
+    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
+        &self.config.seq_align_ids
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
@@ -6413,6 +6429,10 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         &self.config.seq_scores
     }
 
+    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
+        &self.config.seq_align_ids
+    }
+
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         crate::report::db_subject::rank_joins_in_hit(
             &self.report.parsed_subjects,
@@ -7208,6 +7228,10 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         &self.config.seq_scores
     }
 
+    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
+        &self.config.seq_align_ids
+    }
+
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         crate::report::db_subject::rank_joins_in_hit(
             &self.report.parsed_subjects,
@@ -7558,6 +7582,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
 
     fn seq_scores(&self) -> &[(u32, [f64; 2])] {
         &self.config.seq_scores
+    }
+
+    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
+        &self.config.seq_align_ids
     }
 
     // The subjects' hits; a copy of one record, or a `-subject` record whose Seq-align id
@@ -8244,6 +8272,10 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
 
     fn seq_scores(&self) -> &[(u32, [f64; 2])] {
         &self.config.seq_scores
+    }
+
+    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
+        &self.config.seq_align_ids
     }
 
     // A copy of one record of the database, or a `-subject` record whose Seq-align id matches,

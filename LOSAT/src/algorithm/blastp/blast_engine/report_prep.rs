@@ -266,8 +266,8 @@ impl<'a> BatchScopes<'a> {
     /// `query_bioseq::SeenRun::skipped`), the first added of several records that hold an id too
     /// (item b5-2 of line RG-KB), and how many searched queries from `first` the batch holds
     /// (`SpanSkipped::covers`). The skip is the one that
-    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm` or without a
-    /// range.
+    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm`, without a
+    /// range, or where the range skips no record of the run (`query_bioseq::span_skipped`).
     pub(super) fn skipped_records(
         self,
         first: Option<usize>,
@@ -284,28 +284,22 @@ impl<'a> BatchScopes<'a> {
             (None, Some(holding), Some(first)) => holding.searched.end - first,
             _ => 0,
         };
-        let (Some(records), Some(skipped)) =
-            (records.get(batch.clone()), skipped.get(batch.clone()))
-        else {
-            return crate::report::query_bioseq::SpanSkipped::default();
-        };
-        let mut after = 0;
-        let mut records_skipped = Vec::new();
-        for ((record, &skip), number) in records.iter().zip(skipped).zip(batch) {
-            if !skip {
-                after += 1;
-                continue;
-            }
-            records_skipped.push(crate::report::query_bioseq::SkippedRecord {
-                number,
-                after,
-                record: crate::report::query_bioseq::QueryRecordRef::of(record),
+        // `skipped` holds the flag of every record of the run (`batch_input`).
+        let batch_records = records
+            .get(batch.clone())
+            .zip(skipped.get(batch.clone()))
+            .map(|(records, batch_skipped)| {
+                batch
+                    .zip(batch_skipped)
+                    .zip(records)
+                    .map(|((number, &skip), record)| (number, skip, record))
             });
-        }
-        crate::report::query_bioseq::SpanSkipped {
-            records: records_skipped,
+        crate::report::query_bioseq::span_skipped(
+            Some(skipped),
+            batch_records,
             covers,
-        }
+            crate::report::query_bioseq::QueryRecordRef::of,
+        )
     }
 
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for

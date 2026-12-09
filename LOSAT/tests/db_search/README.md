@@ -3523,7 +3523,7 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
 
 ## `kb12c/qpp_sev*`, `qnn_sev*`: a query file that repeats a Seq-id (line RG-KB item b5-2, PR 2011, 2026-12-09)
 
-Rows `db.x73.bp.sev.*`, `db.x73.bp.sevd.*` (`../db_search_manifest/blastp.x73.tsv`, 28 rows) and `db.x73.bn.sev.f0`,
+Rows `db.x73.bp.sev.*`, `db.x73.bp.sevd.*` (`../db_search_manifest/blastp.x73.tsv`, 31 rows) and `db.x73.bn.sev.f0`,
 `db.x73.bn.sevd.f0` (`blastn.x73.tsv`), frozen from NCBI BLAST+ 2.17.0 with `-evalue 1e-10 -parse_deflines`. Each query
 file holds two records with one Seq-id, so NCBI's scope has two Bioseqs for the id of a database sequence that is found
 as a query; it keeps the record that was added first, and the `sev` reports write that record's title, length and
@@ -3558,7 +3558,7 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
 (`ScopeIndex::finds_added`) and refuses where no match is better than every other.
 
 - `qpp_wsev_v12.faa` and `v21` (`gb|KCW91004.1|` and `gb|KCW91004.2|`, in either order, against the unversioned
-  `gb|KCW91004|` of `kcp`): the `.2` record. `v12` has the formats of `sev`; `v21` and the cells below have `0`, `5`
+  `gb|KCW91004|` of `kcp`): the `.2` record. `v12` has the 19 formats of `sev` and `f6t`; `v21` and the cells below have `0`, `5`
   and `6 qseqid sseqid stitle slen sseq` (`f6t`).
 - `qpp_wsev_u1.faa` and `1u` (`gb|KCW91004|` and `gb|KCW91004.1|`, in either order): the `gb|KCW91004|` record, the
   id's own handle. `qpp_wsev_nm.faa` (`gb|KCW91006.1|KCNAMEF` then `gb|KCW91006.2|KCNAMEF` against `gb||KCNAMEF`): the

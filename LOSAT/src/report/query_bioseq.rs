@@ -1835,9 +1835,9 @@ pub(crate) struct SpanSkipped<'r> {
     /// The skipped records, in their order.
     pub records: Vec<SkippedRecord<'r>>,
     /// How many searched queries of the span, from its first, come before the end of the batch of
-    /// `records` (`usize::MAX` where the run skips no record): past them the span's scope may hold
-    /// skipped records that `records` does not give (in outfmt 5's scope of the run, a later
-    /// batch's), and `SpanHolders::first_added` takes no searched query there.
+    /// `records` (`usize::MAX` where the run skips no record, `span_skipped`): past them the
+    /// span's scope may hold skipped records that `records` does not give (in outfmt 5's scope of
+    /// the run, a later batch's), and `SpanHolders::found_holder` takes no searched query there.
     pub covers: usize,
 }
 
@@ -1859,6 +1859,45 @@ pub(crate) fn no_skipped<'r>(_: usize) -> SpanSkipped<'r> {
         records: Vec::new(),
         covers: usize::MAX,
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+/// `SeenRun::skipped` of a run under `-query_loc`, the one producer of BLASTP's and BLASTN's: the
+/// records that the range skips among `batch` (the input records of the batch of the span's first
+/// searched query, each with its number among the run's input records, whether the range skips
+/// it, and what `record` makes its record of; `None` where the caller does not hold that batch),
+/// of which `covers` searched queries of the span from its first come before the batch's end;
+/// `no_skipped` where the range skips none of the run's input records (`run_skipped`, the run's
+/// `seq_range::QueryInput::skipped`; `None` where the caller does not hold every record's flag):
+/// NCBI's reader skips a record only where the range starts past its end, so the span's scope then
+/// holds no skipped record, outfmt 5's scope of the run included, and no record that the holders
+/// do not hold comes before a searched query (review rv2_b59 LOW-A of line RG-KB item b5-2).
+pub(crate) fn span_skipped<'r, R>(
+    run_skipped: Option<&[bool]>,
+    batch: Option<impl Iterator<Item = (usize, bool, R)>>,
+    covers: usize,
+    record: impl Fn(R) -> QueryRecordRef<'r>,
+) -> SpanSkipped<'r> {
+    if run_skipped.is_some_and(|skipped| !skipped.contains(&true)) {
+        return no_skipped(0);
+    }
+    let Some(batch) = batch else {
+        return SpanSkipped::default();
+    };
+    let mut after = 0;
+    let mut records = Vec::new();
+    for (number, skip, found) in batch {
+        if !skip {
+            after += 1;
+            continue;
+        }
+        records.push(SkippedRecord {
+            number,
+            after,
+            record: record(found),
+        });
+    }
+    SpanSkipped { records, covers }
 }
 
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence

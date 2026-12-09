@@ -8994,6 +8994,7 @@ fn check_batch_found_queries(
     batch_records: &x_query_stream::BatchRecords<'_>,
     (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
     (start, input, ranged, xml): (usize, std::ops::Range<usize>, bool, bool),
+    run_skipped: Option<&[bool]>,
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     (batch_scope, scope_first, earlier): (
         &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
@@ -9098,36 +9099,25 @@ fn check_batch_found_queries(
     // searched queries before it: NCBI's reader adds them to the batch's scope in the input's
     // order before it throws for their range, which the batch's loop passes over, and a
     // description line's lookup by a display id finds them (line RG item X7-3 b-6b,
-    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone.
+    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone;
+    // none where the range skips no record of the run (`run_skipped`, `span_skipped`).
     let skipped = |first: usize| {
         if !ranged {
             return crate::report::query_bioseq::no_skipped(first);
         }
-        if first != start {
-            return crate::report::query_bioseq::SpanSkipped::default();
-        }
-        let mut after = 0;
-        let mut records_skipped = Vec::new();
-        for (((record, &skip), &length), number) in input_records
-            .iter()
-            .zip(batch_skipped)
-            .zip(batch_input_lengths)
-            .zip(input.clone())
-        {
-            if !skip {
-                after += 1;
-                continue;
-            }
-            records_skipped.push(crate::report::query_bioseq::SkippedRecord {
-                number,
-                after,
-                record: query_ref(record, length, found_letters),
-            });
-        }
-        crate::report::query_bioseq::SpanSkipped {
-            records: records_skipped,
-            covers: searched.len(),
-        }
+        let batch = (first == start).then(|| {
+            input
+                .clone()
+                .zip(batch_skipped)
+                .zip(input_records.iter().zip(batch_input_lengths))
+                .map(|((number, &skip), record)| (number, skip, record))
+        });
+        crate::report::query_bioseq::span_skipped(
+            run_skipped,
+            batch,
+            searched.len(),
+            |(record, &length)| query_ref(record, length, found_letters),
+        )
     };
     let run = crate::report::query_bioseq::SeenRun {
         shows: writers.shows_shown() && !ranged,
@@ -10141,6 +10131,9 @@ fn run_in_pool(
                 &batch_records,
                 (&batch_lengths, &batch_input_lengths, &batch_skipped),
                 (start, input_start..input_end, ranged, xml),
+                // The flag of every record of the run, held unless a live stream reads the
+                // records batch by batch (`x_query_stream::Mode::Live`).
+                (!queries.is_live()).then_some(query_input.skipped.as_slice()),
                 query_scopes.as_ref(),
                 // The scope of a batch read batch by batch numbers the batch's records from its
                 // first.

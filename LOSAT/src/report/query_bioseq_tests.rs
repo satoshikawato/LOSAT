@@ -397,6 +397,85 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
     );
 }
 
+/// Review rv2_b59 LOW-A of line RG-KB item b5-2: a run whose `-query_loc` range skips none of its
+/// input records has no skipped record in any span's scope (`span_skipped`, `no_skipped`), so a
+/// display id that a later batch's searched query holds names it in outfmt 5's scope of the run,
+/// as NCBI's scope finds it; where the range skips a record of the run, the bound of the batch whose
+/// skipped records the holders hold stays (`SpanSkipped::covers`), as do the records it gives.
+#[test]
+fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
+    let queries = [
+        (believed("lcl|kcd7"), &b"q batch one"[..], 120),
+        (believed("lcl|kcd8"), &b"q batch two"[..], 160),
+    ];
+    fn title(record: &(BelievedIds, &'static [u8], usize)) -> QueryRecordRef<'_> {
+        QueryRecordRef {
+            believed: Some(&record.0),
+            local_id: "",
+            title: record.1,
+            length: record.2,
+            letters: &[],
+        }
+    }
+    // The batch of the span's first searched query: the first input record, searched.
+    let skipped = |run_skipped: &'static [bool]| {
+        let queries = &queries;
+        move |first: usize| {
+            let batch = (first == 0).then(|| {
+                run_skipped[..1]
+                    .iter()
+                    .zip(queries)
+                    .enumerate()
+                    .map(|(number, (&skip, record))| (number, skip, record))
+            });
+            span_skipped(Some(run_skipped), batch, 1, title)
+        }
+    };
+    let none: &'static [bool] = &[false, false];
+    assert_eq!(skipped(none)(0).covers, usize::MAX);
+    assert_eq!(skipped(none)(1).covers, usize::MAX);
+    assert!(skipped(none)(0).records.is_empty());
+    // A record skipped in the second batch: the first batch's bound, none of its records skipped.
+    let later: &'static [bool] = &[false, true];
+    assert_eq!(skipped(later)(0).covers, 1);
+    assert!(skipped(later)(0).records.is_empty());
+    assert_eq!(skipped(later)(1).covers, 0);
+    // A record skipped in the first batch: given with the searched queries read before it.
+    let first_skipped = skipped(&[true, false])(0);
+    assert_eq!(first_skipped.covers, 1);
+    assert_eq!(
+        first_skipped
+            .records
+            .iter()
+            .map(|skipped| (skipped.number, skipped.after, skipped.record.length))
+            .collect::<Vec<_>>(),
+        [(0, 0, 120)]
+    );
+    // A caller that does not hold every record's flag: the bound stays.
+    let unknown = span_skipped(
+        None,
+        None::<std::iter::Empty<(usize, bool, usize)>>,
+        0,
+        |_| title(&queries[0]),
+    );
+    assert_eq!(unknown.covers, 0);
+    // The second batch's searched query holds the display id, in outfmt 5's scope of the run.
+    let disp = subject("gi|91008|lcl|kcd8");
+    let described = |run_skipped: &'static [bool]| {
+        let mut seen = FoundShown::default();
+        seen.note_described(
+            (1, 4),
+            (&disp, disp.reported_keys()),
+            (0..usize::MAX, 0..usize::MAX),
+            (records(&queries), &skipped(run_skipped)),
+            false,
+        )
+        .map(|()| seen.described_query(1, 4).map(FoundBioseq::length))
+    };
+    assert_eq!(described(none), Ok(Some(160)));
+    assert_eq!(described(later), Err(NotNoted::NoHolder));
+}
+
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
 /// whose record is the query record as NCBI's scope holds it (its ids and title, no Blast-def-line) and
 /// whose tabular view is that record's; per pair of a searched query and an ordinal, so the same

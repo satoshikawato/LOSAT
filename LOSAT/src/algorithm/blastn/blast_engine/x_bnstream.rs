@@ -19,9 +19,30 @@
 //! No item is searched before every thread has started its loop (`wait_for_every_loop`): a
 //! thread also runs its own broadcast job inside a wait for a nested job, so a loop started after
 //! the thread took a job of an item's nested stage would run above that unfinished job.
+//!
+//! EXPERIMENT (LOSAT_X_BNHANDANY, a switch of the strict set: on unless it is `0`): no thread is
+//! the owner. The thread that stores the result at the start of the window hands it over, and the
+//! results after it while they are there (`Window::hand_over_ready`; one thread at a time holds the
+//! hand-over, `handing`, and looks again after it lets go, so that a result stored meanwhile by a
+//! thread that found it held is not left behind). Every thread runs the loop of the helpers
+//! (`Window::participant`): a thread with no item to claim runs a pending job of the pool whatever
+//! `assist` says, else sleeps until the window moves (`Window::sleep`: the thread that hands an
+//! item over wakes it, and the sleep ends after 20 us, doubling up to 1 ms, without a wakeup), and
+//! a thread that finds no item left leaves the pass (a free worker of the pool). The items, the
+//! window, the order of the hand-over and the values handed over are those of the owner's loop;
+//! only the thread that calls `hand_over` changes, which was already whichever thread started its
+//! broadcast job first. With `=0` the owner hands over and waits for the next result by spinning
+//! and yielding (`Window::owner`), as before.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{fence, AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+/// No NCBI counterpart (scheduling only): whether LOSAT_X_BNHANDANY is on (a strict-set switch:
+/// on unless it is `0`).
+pub(super) fn x_bn_hand_any() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNHANDANY"))
+}
 
 /// No NCBI counterpart (scheduling only): what narrows a window while many bytes of results wait
 /// for the owner. Past `floor` items after the last one handed over, an item is claimed only
@@ -46,6 +67,14 @@ struct Window<'a, R> {
     slots: Vec<Mutex<Option<R>>>,
     ready: Vec<AtomicBool>,
     failed: AtomicBool,
+    /// LOSAT_X_BNHANDANY: a thread holds the hand-over (`hand_over_ready`).
+    handing: AtomicBool,
+    /// LOSAT_X_BNHANDANY: advances whenever a sleeping thread may find something new (an item
+    /// handed over, a hand-over that lowered the waiting bytes, a failed search).
+    wakes: AtomicUsize,
+    /// LOSAT_X_BNHANDANY: the threads in `sleep`, and their count.
+    sleepers: AtomicUsize,
+    parked: Mutex<Vec<std::thread::Thread>>,
 }
 
 /// No NCBI counterpart: what a claim found.
@@ -66,6 +95,24 @@ impl<R> Drop for Searching<'_, '_, R> {
     fn drop(&mut self) {
         if !self.done {
             self.window.failed.store(true, Ordering::Release);
+            self.window.wake();
+        }
+    }
+}
+
+// No NCBI counterpart (LOSAT_X_BNHANDANY): marks the window as failed if `hand_over` unwinds, so
+// that the threads of the pass leave; the hand-over stays held, so no thread calls `hand_over`
+// again.
+struct Handing<'a, 'b, R> {
+    window: &'a Window<'b, R>,
+    done: bool,
+}
+
+impl<R> Drop for Handing<'_, '_, R> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.window.failed.store(true, Ordering::SeqCst);
+            self.window.wake();
         }
     }
 }
@@ -93,6 +140,10 @@ impl<'a, R> Window<'a, R> {
             slots: (0..window).map(|_| Mutex::new(None)).collect(),
             ready: (0..window).map(|_| AtomicBool::new(false)).collect(),
             failed: AtomicBool::new(false),
+            handing: AtomicBool::new(false),
+            wakes: AtomicUsize::new(0),
+            sleepers: AtomicUsize::new(0),
+            parked: Mutex::new(Vec::new()),
         }
     }
 
@@ -136,6 +187,149 @@ impl<'a, R> Window<'a, R> {
         *self.slots[slot].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
         self.ready[slot].store(true, Ordering::Release);
         guard.done = true;
+    }
+
+    /// LOSAT_X_BNHANDANY: whether the item at the start of the window has its result stored.
+    fn head_is_ready(&self) -> bool {
+        let handed = self.handed.load(Ordering::SeqCst);
+        handed < self.n && self.ready[handed % self.window].load(Ordering::SeqCst)
+    }
+
+    /// LOSAT_X_BNHANDANY: called by a thread that has just stored a result. While the result at
+    /// the start of the window is there, it takes the hand-over (if another thread holds it, that
+    /// thread hands this result over) and hands over the results in item order while they are
+    /// there, as the owner did, and looks again after letting go.
+    ///
+    /// No result is left behind: a thread stores its result (`ready`), then a sequentially
+    /// consistent fence, then reads `handed` and `ready` and tries `handing` (a sequentially
+    /// consistent swap); the holder lets go of `handing` (a sequentially consistent store), then
+    /// reads `handed` and `ready` again. If the storing thread found `handing` held and the holder
+    /// read `ready` before the store, the holder's read would precede the fence, the fence the
+    /// failed swap, the swap the holder's letting go, and that the holder's read, in the single
+    /// order of sequentially consistent operations: a cycle. The same holds for a thread that read
+    /// `handed` before the holder moved it to the stored item.
+    fn hand_over_ready(&self, hand_over: &Mutex<&mut (dyn FnMut(usize, R) + Send)>) {
+        fence(Ordering::SeqCst);
+        while self.head_is_ready() {
+            if self
+                .handing
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            let mut guard = Handing {
+                window: self,
+                done: false,
+            };
+            {
+                let mut hand_over = hand_over.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    // Only the holder moves `handed`.
+                    let handed = self.handed.load(Ordering::SeqCst);
+                    if handed >= self.n {
+                        break;
+                    }
+                    let slot = handed % self.window;
+                    if !self.ready[slot].load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let result = self.slots[slot]
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                        .expect("search_in_order: a ready slot holds its result");
+                    self.ready[slot].store(false, Ordering::SeqCst);
+                    self.handed.store(handed + 1, Ordering::SeqCst);
+                    self.wake();
+                    (*hand_over)(handed, result);
+                    if self.bound.is_some() {
+                        // the hand-over may have lowered the waiting bytes
+                        self.wake();
+                    }
+                }
+            }
+            guard.done = true;
+            self.handing.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// LOSAT_X_BNHANDANY: wakes the threads in `sleep`.
+    fn wake(&self) {
+        self.wakes.fetch_add(1, Ordering::SeqCst);
+        if self.sleepers.load(Ordering::SeqCst) > 0 {
+            for thread in self.parked.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                thread.unpark();
+            }
+        }
+    }
+
+    /// LOSAT_X_BNHANDANY: sleeps up to `micros` unless `wake` was called after `wakes` read
+    /// `seen`. A `wake` that does not see this thread counted in `sleepers` advanced `wakes`
+    /// before the count, and so before this thread reads `wakes` again (sequentially consistent
+    /// operations), which then ends the sleep; one that sees it unparks it, and an unpark before
+    /// the park makes the park return at once.
+    fn sleep(&self, seen: usize, micros: u64) {
+        let me = std::thread::current();
+        self.parked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(me.clone());
+        self.sleepers.fetch_add(1, Ordering::SeqCst);
+        if self.wakes.load(Ordering::SeqCst) == seen && !self.failed.load(Ordering::SeqCst) {
+            nap(micros);
+        }
+        self.sleepers.fetch_sub(1, Ordering::SeqCst);
+        let mut parked = self.parked.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = parked.iter().position(|thread| thread.id() == me.id()) {
+            parked.swap_remove(at);
+        }
+    }
+
+    /// LOSAT_X_BNHANDANY: every thread of the pass. It searches the items it claims and hands the
+    /// results over when the one at the start of the window is there (`hand_over_ready`); with
+    /// no item to claim it runs a pending job of the pool, else sleeps until the window moves; it
+    /// leaves when no item is left, or when a search or a hand-over failed.
+    fn participant<S>(
+        &self,
+        init: &impl Fn() -> S,
+        search: &impl Fn(&mut S, usize) -> R,
+        hand_over: &Mutex<&mut (dyn FnMut(usize, R) + Send)>,
+    ) {
+        let mut state: Option<S> = None;
+        // spin a little, then sleep 20 us, doubling up to 1 ms, unless woken
+        let mut idle = 0u32;
+        let mut micros = 20u64;
+        loop {
+            if self.failed.load(Ordering::SeqCst) {
+                return;
+            }
+            let seen = self.wakes.load(Ordering::SeqCst);
+            match self.claim(self.handed.load(Ordering::SeqCst)) {
+                Claim::Item(i) => {
+                    idle = 0;
+                    micros = 20;
+                    let state = state.get_or_insert_with(init);
+                    self.search(i, state, search);
+                    self.hand_over_ready(hand_over);
+                }
+                Claim::Done => return,
+                Claim::Full => {
+                    if run_pending_job() {
+                        idle = 0;
+                        micros = 20;
+                        continue;
+                    }
+                    idle = idle.saturating_add(1);
+                    if idle < 128 {
+                        std::hint::spin_loop();
+                    } else {
+                        self.sleep(seen, micros);
+                        micros = (micros * 2).min(1000);
+                    }
+                }
+            }
+        }
     }
 
     /// Helper: searches the items it claims until none is left or the owner stops.
@@ -281,13 +475,27 @@ fn pause(micros: u64) {
     }
 }
 
+/// No NCBI counterpart (LOSAT_X_BNHANDANY): a sleep of `Window::sleep`, which `Thread::unpark`
+/// ends. A wasm thread yields instead (`pause`).
+fn nap(micros: u64) {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::park_timeout(std::time::Duration::from_micros(micros));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = micros;
+        std::thread::yield_now();
+    }
+}
+
 /// No NCBI counterpart (scheduling only): runs `search` for items `0..n` on every thread of
 /// the pool this thread runs in (each thread with its own state from `init`, made when it
-/// first claims an item), and `hand_over` for every item in item order on one of them (the
-/// owner). At most `window` items past the last one handed over are claimed; with `assist`, a
-/// thread that waits runs the pool's pending jobs first (module documentation). Call it from a
-/// thread of the search pool (`SearchPool::install`); outside a pool, or in a pool of one
-/// thread, the items are searched and handed over one at a time on this thread.
+/// first claims an item), and `hand_over` for every item in item order: with LOSAT_X_BNHANDANY,
+/// on the thread that stores the result at the start of the window (module documentation); with
+/// `=0`, on one thread (the owner). At most `window` items past the last one handed over are
+/// claimed. A thread that waits runs the pool's pending jobs first: with LOSAT_X_BNHANDANY
+/// always, with `=0` only with `assist` (module documentation). Call it from a thread of the
+/// search pool (`SearchPool::install`); outside a pool, or in a pool of one thread, the items are
+/// searched and handed over one at a time on this thread.
 ///
 /// The threads run their loops as one broadcast job each, not as jobs that a thread may steal:
 /// a thread that waits inside a search (a nested parallel stage) runs only stolen jobs that end
@@ -323,16 +531,50 @@ pub(super) fn search_in_order_bounded<S, R: Send>(
     if n == 0 {
         return;
     }
-    let shared = Window::new(n, window, assist, bound);
+    drive(
+        x_bn_hand_any(),
+        Window::new(n, window, assist, bound),
+        init,
+        search,
+        hand_over,
+    );
+}
+
+/// No NCBI counterpart (scheduling only): the pass of `search_in_order_bounded` over the items
+/// of `shared`, with LOSAT_X_BNHANDANY's value given (`hand_any`; the tests run both in one
+/// process).
+fn drive<S, R: Send>(
+    hand_any: bool,
+    shared: Window<'_, R>,
+    init: &(impl Fn() -> S + Sync),
+    search: &(impl Fn(&mut S, usize) -> R + Sync),
+    hand_over: &mut (dyn FnMut(usize, R) + Send),
+) {
+    let n = shared.n;
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if rayon::current_thread_index().is_some() && rayon::current_num_threads() > 1 {
         let shared = &shared;
+        let started = AtomicUsize::new(0);
+        if hand_any {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", true);
+            let hand_over = Mutex::new(hand_over);
+            rayon::broadcast(|ctx| {
+                wait_for_every_loop(&started, ctx.num_threads());
+                shared.participant(init, search, &hand_over);
+            });
+            // A result left behind would drop a subject's hits without a word.
+            assert_eq!(
+                shared.handed.load(Ordering::SeqCst),
+                n,
+                "search_in_order: every item is handed over"
+            );
+            return;
+        }
         // The first thread to start its job is the owner.
         let owner = Mutex::new(Some(hand_over));
-        let started = AtomicUsize::new(0);
         rayon::broadcast(|ctx| {
             let hand_over = owner.lock().unwrap_or_else(|e| e.into_inner()).take();
             wait_for_every_loop(&started, ctx.num_threads());
@@ -341,6 +583,15 @@ pub(super) fn search_in_order_bounded<S, R: Send>(
                 None => shared.helper(init, search),
             }
         });
+        return;
+    }
+    if hand_any {
+        shared.participant(init, search, &Mutex::new(hand_over));
+        assert_eq!(
+            shared.handed.load(Ordering::SeqCst),
+            n,
+            "search_in_order: every item is handed over"
+        );
         return;
     }
     shared.owner(init, search, hand_over);

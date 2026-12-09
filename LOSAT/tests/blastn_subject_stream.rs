@@ -11,9 +11,12 @@ use std::process::Command;
 mod temp_support;
 use temp_support::{worker_log_if_unset, TempFile};
 
+mod reach_support;
+
 /// One FASTA file of 300 subjects cut from the NZ_CP006932 genome (2,000 bases each, the
-/// first starting at 0, then every 2,100 bases, wrapping), and a query of three of them.
-fn inputs() -> (PathBuf, PathBuf) {
+/// first starting at 0, then every 2,100 bases, wrapping), and a query of three of them, in a
+/// directory of the test `label` (the tests run at once and each removes its directory).
+fn inputs(label: &str) -> (PathBuf, PathBuf) {
     let genome = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/NZ_CP006932.fasta"),
     )
@@ -27,7 +30,7 @@ fn inputs() -> (PathBuf, PathBuf) {
         let start = index * 2_100 % (letters.len() - 2_000);
         String::from_utf8(letters[start..start + 2_000].to_vec()).expect("ASCII")
     };
-    let dir = std::env::temp_dir().join(format!("losat-bnstream-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("losat-bnstream-{label}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("make the directory");
     let subjects = dir.join("subjects.fna");
     let query = dir.join("query.fna");
@@ -81,7 +84,7 @@ fn blastn(
 
 #[test]
 fn the_report_does_not_depend_on_when_subjects_reach_the_hit_lists() {
-    let (query, subjects) = inputs();
+    let (query, subjects) = inputs("when");
     // `-task blastn` is left out: on these subjects a debug build stops at the
     // `ungapped.q_start >= q_context_start` assertion of the ungapped stage at one thread on main as
     // well (a release build gives NCBI's bytes); the hit-list path under test is shared by all tasks.
@@ -97,6 +100,52 @@ fn the_report_does_not_depend_on_when_subjects_reach_the_hit_lists() {
                         "{task} {extra:?} {switches:?} threads {threads}"
                     );
                 }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(query.parent().expect("a directory"));
+}
+
+// `LOSAT_X_BNHANDANY` (no owner: the thread that finishes the subject next in OID order hands it
+// over, and a thread with no subject left leaves) changes no report: the default and `=0` at 1, 2
+// and 4 threads give one thread's report, with the 300 subjects and with two of them (subjects 7
+// and 150: one subject for each of two threads). Its own side runs at 2 threads and more; one
+// thread hands each subject over itself (its reference side).
+#[test]
+fn the_report_does_not_depend_on_which_thread_hands_subjects_over() {
+    let (query, subjects) = inputs("which");
+    let text = std::fs::read_to_string(&subjects).expect("read the subjects");
+    let two = subjects.with_file_name("two.fna");
+    let mut lines = text.lines();
+    let mut kept = String::new();
+    while let (Some(name), Some(letters)) = (lines.next(), lines.next()) {
+        if name == ">s7" || name == ">s150" {
+            kept.push_str(&format!("{name}\n{letters}\n"));
+        }
+    }
+    std::fs::write(&two, kept).expect("write two subjects");
+    for subjects in [&subjects, &two] {
+        for task in ["megablast", "dc-megablast"] {
+            let what = format!("{} {task}", subjects.display());
+            let (expected, _log) = blastn(&query, subjects, task, 1, &[], &[]);
+            assert!(!expected.is_empty(), "{what}: no hits");
+            for threads in [1, 2, 4] {
+                let off = [("LOSAT_X_BNHANDANY", "0")];
+                let (report, _log) = blastn(&query, subjects, task, threads, &[], &off);
+                assert_eq!(report, expected, "{what} =0 threads {threads}");
+                let reach = reach_support::Reach::new("bnhandany-subject");
+                let (report, _log) = blastn(&query, subjects, task, threads, &[], &[reach.var()]);
+                assert_eq!(report, expected, "{what} threads {threads}");
+                let sides = if threads == 1 {
+                    (false, true)
+                } else {
+                    (true, false)
+                };
+                assert_eq!(
+                    reach.sides("LOSAT_X_BNHANDANY"),
+                    sides,
+                    "{what} threads {threads}"
+                );
             }
         }
     }

@@ -313,7 +313,9 @@ impl SubjectPasses<'_> {
     /// `Blast_HitListUpdate` does, one HSP list at a time. One thread hands each subject over as
     /// soon as it is searched, so only the HSPs the hit lists keep stay in memory. Two or more
     /// threads search all subjects of the batch and then hand them over, or, with
-    /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones.
+    /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones
+    /// (with `LOSAT_X_BNHANDANY`, the thread that finishes the subject next in OID order hands it
+    /// over; no thread waits for the others' results).
     fn search_subjects<const UNGAPPED: bool>(
         &self,
         kept: Option<&[Vec<PrelimHit>]>,
@@ -346,6 +348,8 @@ impl SubjectPasses<'_> {
                     let threads = self.prelim_batch.parallel_pool.threads().max(1);
                     let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
                     self.prelim_batch.parallel_pool.install(|| {
+                        // `assist` false: the `LOSAT_X_BNHANDANY=0` loop's; with the switch every
+                        // thread that waits runs pending jobs, as on the `-db` path.
                         x_bnstream::search_in_order(
                             num_subjects,
                             window,
@@ -378,6 +382,14 @@ impl SubjectPasses<'_> {
         } else {
             if x_bnstream() {
                 crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", false);
+                // One thread hands each subject over itself: no owner, no other thread.
+                #[cfg(all(
+                    feature = "parallel",
+                    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                ))]
+                if x_bnstream::x_bn_hand_any() {
+                    crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
+                }
             }
             let mut state = new_state();
             for s_idx in 0..num_subjects {

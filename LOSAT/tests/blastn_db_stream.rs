@@ -396,3 +396,40 @@ fn a_database_of_volumes_reports_with_the_window_are_the_reports_with_rounds() {
     }
     let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }
+
+// `LOSAT_X_BNHANDANY` (no owner: the thread that stores the results of the block at the start of
+// the window hands them over, and a thread with no block left leaves) changes no report: the
+// default and `=0` at 1, 2 and 4 threads give one thread's report and the same standard error, on
+// a database of two sequences (one block for each thread at most) and on one of 928. Its own side
+// runs at 2 threads and more; at one thread no window runs (its reference side).
+#[test]
+fn reports_without_an_owner_are_the_reports_with_one() {
+    const HAND_ANY_OFF: (&str, &str) = ("LOSAT_X_BNHANDANY", "0");
+    // pieces 200 and 201: MG1655 1,000,001-1,001,000 and 1,005,001-1,006,000 (query `k12_1M`)
+    for (label, first, count) in [("handany-two", 200, 2), ("handany-many", 0, 10_000)] {
+        let db = database(label, first, count, &[]);
+        for task in ["megablast", "dc-megablast"] {
+            let one_thread = blastn(task, &db, 1, &[], "6");
+            assert!(!one_thread.stdout.is_empty(), "{label} {task}: no hits");
+            for threads in [1u32, 2, 4] {
+                let what = format!("{label} {task} threads {threads}");
+                let off = blastn(task, &db, threads, &[HAND_ANY_OFF], "6");
+                assert!(off.stdout == one_thread.stdout, "{what}: =0 differs");
+                let reach = reach_support::Reach::new("bnhandany");
+                let on = blastn(task, &db, threads, &[reach.var()], "6");
+                assert!(
+                    on.stdout == one_thread.stdout,
+                    "{what}: the default differs"
+                );
+                assert_eq!(on.stderr, off.stderr, "{what}: standard error differs");
+                let sides = if threads == 1 {
+                    (false, true)
+                } else {
+                    (true, false)
+                };
+                assert_eq!(reach.sides("LOSAT_X_BNHANDANY"), sides, "{what}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+}

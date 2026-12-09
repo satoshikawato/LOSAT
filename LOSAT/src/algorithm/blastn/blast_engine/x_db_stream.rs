@@ -8,6 +8,10 @@
 //! or the owner for the next block) runs the pool's pending jobs first (`search_in_order`'s
 //! `assist`): the chunks of a long sequence that a search hands out (a nested parallel stage) are
 //! searched by the waiting threads too, as the idle workers of the rounds' `par_iter` search them.
+//! With LOSAT_X_BNHANDANY (`x_bnstream.rs`, on unless it is `0`) no thread is the owner: the
+//! thread that stores the results of the block at the start of the window hands them over, and
+//! those of the blocks after it that are there, in the same order; a thread with no block left
+//! leaves instead of waiting for the others' results.
 //!
 //! EXPERIMENT (LOSAT_X_BNDBWIDE, a switch of the strict set: on unless it is `0`): the window is
 //! `X_BNDBWIDE_BLOCKS_PER_THREAD` x threads blocks, and it narrows to
@@ -39,7 +43,8 @@
 //!
 //! - every block is claimed once, in ordinal order, and searched once, with the blocks cut as
 //!   before (`block_bytes`), so every sequence is searched once;
-//! - the owner hands the blocks' results over in ordinal order, and a block's results in the
+//! - the blocks' results are handed over in ordinal order (by the owner, or with
+//!   LOSAT_X_BNHANDANY by the thread that holds the hand-over), and a block's results in the
 //!   order of its sequences (blast_engine.c:1553-1554), so the hit lists receive the one-thread
 //!   order's updates. No floating-point operation changes order;
 //! - the result of a sequence does not depend on what the thread's scratch searched before it
@@ -56,7 +61,7 @@
 //! The window's width and the bytes decide only when a block is claimed, so they change none of
 //! the above.
 //!
-//! Memory: at most the window's blocks of results wait for the owner, and each thread holds one
+//! Memory: at most the window's blocks of results wait to be handed over, and each thread holds one
 //! block and one scratch (the rounds make a scratch per `map_init` run, a few hundred per thread
 //! in the case above). The blocks are listed `X_SEGMENT_BLOCKS` at a time, one `BlockRange` (24
 //! bytes on 64-bit targets) each, at most 1.5 MiB however many blocks the database has (a damaged
@@ -231,8 +236,8 @@ where
 
 // No NCBI counterpart (scheduling only): the window (module documentation).
 /// The window over `blocks` of `database`: claimed by the threads of `pool` in order, and each
-/// block's results handed to `merge` in ordinal order by the owner; the first error in ordinal
-/// order is returned after the blocks before it are merged.
+/// block's results handed to `merge` in ordinal order (module documentation); the first error in
+/// ordinal order is returned after the blocks before it are merged.
 fn search_window<T, R, I, K, M>(
     database: &BlastnDatabase,
     pool: &SearchPool<'_>,

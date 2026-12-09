@@ -302,6 +302,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNDECODE",
     "LOSAT_X_BNEXTFIRST",
     "LOSAT_X_BNFEWSUBJ",
+    "LOSAT_X_BNHANDANY",
     "LOSAT_X_BNHITGROUP",
     "LOSAT_X_BNHLGROW",
     "LOSAT_X_BNMAPPED",

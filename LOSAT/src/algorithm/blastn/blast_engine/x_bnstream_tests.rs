@@ -1,4 +1,4 @@
-use super::{search_in_order, search_in_order_bounded, WaitingBound};
+use super::{drive, search_in_order, search_in_order_bounded, WaitingBound, Window};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn pool(threads: usize) -> rayon::ThreadPool {
@@ -394,4 +394,371 @@ fn probe_b17_many_passes_with_a_nested_first_item() {
         "B17 {passes} passes in {:.3} s (threads {threads} assist {assist})",
         start.elapsed().as_secs_f64()
     );
+}
+
+// LOSAT_X_BNHANDANY: one pass with the switch's value `hand_any` (the tests compare both in one
+// process), as `search_in_order_bounded` runs it.
+#[allow(clippy::too_many_arguments)]
+fn pass<S, R: Send>(
+    hand_any: bool,
+    n: usize,
+    window: usize,
+    assist: bool,
+    bound: Option<WaitingBound<'_>>,
+    init: &(impl Fn() -> S + Sync),
+    search: &(impl Fn(&mut S, usize) -> R + Sync),
+    hand_over: &mut (dyn FnMut(usize, R) + Send),
+) {
+    if n > 0 {
+        drive(
+            hand_any,
+            Window::new(n, window, assist, bound),
+            init,
+            search,
+            hand_over,
+        );
+    }
+}
+
+// A delay of item `i` in pass `seed`: none, a spin, or a sleep of up to 2 ms, so that results
+// arrive in an order that changes from pass to pass.
+fn delay(seed: u64, i: usize) {
+    let mut x = seed ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^= x >> 31;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 29;
+    match x % 16 {
+        0 => std::thread::sleep(std::time::Duration::from_micros(200 + x % 1800)),
+        1..=4 => {
+            let _ = work(i + (x % 64) as usize);
+        }
+        _ => {}
+    }
+}
+
+// The search of `-db`'s window (`x_db_stream::search_window`): an item fails (`Err`) when `fails`
+// says so, a search after the hand-over of the first error returns an empty result, and the
+// hand-over merges in item order up to the first error. Returns what was merged and the error.
+fn db_like_pass(
+    hand_any: bool,
+    threads: usize,
+    n: usize,
+    window: usize,
+    seed: u64,
+    fails: &(impl Fn(usize) -> bool + Sync),
+) -> (Vec<(usize, u64)>, Option<usize>) {
+    use std::sync::atomic::AtomicBool;
+    let stop = AtomicBool::new(false);
+    let mut merged = Vec::new();
+    let mut first_error = None;
+    pool(threads).install(|| {
+        pass(
+            hand_any,
+            n,
+            window,
+            true,
+            None,
+            &|| (),
+            &|_: &mut (), i| -> Result<Option<u64>, usize> {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                delay(seed, i);
+                if fails(i) {
+                    Err(i)
+                } else {
+                    Ok(Some(work(i)))
+                }
+            },
+            &mut |i, found| {
+                if first_error.is_some() {
+                    return;
+                }
+                match found {
+                    Ok(Some(value)) => merged.push((i, value)),
+                    Ok(None) => unreachable!("item {i} skipped before the first error"),
+                    Err(item) => {
+                        stop.store(true, Ordering::Relaxed);
+                        first_error = Some(item);
+                    }
+                }
+            },
+        );
+    });
+    (merged, first_error)
+}
+
+// The hand-over of the finishing thread gives the owner's items, values and order, under random
+// delays, for windows of one item to more than the items, at 1 to 8 threads, with and without the
+// pending jobs (`assist`, which the switch's path runs anyway).
+#[test]
+fn hand_any_hands_over_what_the_owner_hands_over_in_its_order() {
+    for (threads, n, window) in [
+        (1, 10, 4),
+        (2, 2, 128),
+        (2, 300, 1),
+        (3, 7, 100),
+        (4, 1, 8),
+        (4, 500, 2),
+        (4, 500, 16),
+        (8, 1000, 64),
+    ] {
+        for seed in 0..3u64 {
+            for assist in [false, true] {
+                let handed = |hand_any: bool| {
+                    pool(threads).install(|| {
+                        let mut handed: Vec<(usize, u64)> = Vec::new();
+                        pass(
+                            hand_any,
+                            n,
+                            window,
+                            assist,
+                            None,
+                            &|| (),
+                            &|_: &mut (), i| {
+                                delay(seed, i);
+                                work(i)
+                            },
+                            &mut |i, value| handed.push((i, value)),
+                        );
+                        handed
+                    })
+                };
+                let want: Vec<(usize, u64)> = (0..n).map(|i| (i, work(i))).collect();
+                let what = format!("threads {threads} n {n} window {window} seed {seed}");
+                assert_eq!(handed(false), want, "owner, {what}");
+                assert_eq!(handed(true), want, "hand any, {what}");
+            }
+        }
+    }
+}
+
+// Items that fail (the `-db` window's read errors) under random delays: the first error in item
+// order ends the merge after every item before it, with and without the switch.
+#[test]
+fn hand_any_returns_the_first_error_in_item_order_after_the_items_before_it() {
+    for threads in [2usize, 4, 8] {
+        for seed in 0..4u64 {
+            let fails = |i: usize| (i as u64 * 7 + seed) % 61 == 0 && i >= 5;
+            let first = (0..400).find(|&i| fails(i));
+            let want: Vec<(usize, u64)> = (0..first.unwrap_or(400)).map(|i| (i, work(i))).collect();
+            for hand_any in [false, true] {
+                let (merged, error) = db_like_pass(hand_any, threads, 400, 16, seed, &fails);
+                let what = format!("threads {threads} seed {seed} hand_any {hand_any}");
+                assert_eq!(error, first, "{what}");
+                assert_eq!(merged, want, "{what}");
+            }
+        }
+        // no error, and an error in the first item
+        for (fails, first) in [(400usize, None), (0, Some(0))] {
+            for hand_any in [false, true] {
+                let (merged, error) = db_like_pass(hand_any, threads, 400, 16, 9, &|i| i == fails);
+                assert_eq!(error, first, "threads {threads} hand_any {hand_any}");
+                assert_eq!(merged.len(), first.map_or(400, |_| 0));
+            }
+        }
+    }
+}
+
+// The switch's threads claim no item `window` or more past the last one handed over.
+#[test]
+fn hand_any_claims_stay_within_the_window() {
+    for (threads, window) in [(2usize, 1usize), (6, 12), (8, 3)] {
+        let handed = AtomicUsize::new(0);
+        let worst = AtomicUsize::new(0);
+        pool(threads).install(|| {
+            pass(
+                true,
+                2000,
+                window,
+                false,
+                None,
+                &|| (),
+                &|_: &mut (), i| {
+                    let ahead = i - handed.load(Ordering::SeqCst).min(i);
+                    worst.fetch_max(ahead, Ordering::SeqCst);
+                    delay(7, i);
+                    work(i)
+                },
+                &mut |i, _| handed.store(i + 1, Ordering::SeqCst),
+            );
+        });
+        // `handed` moves just before `hand_over` runs, as the owner's.
+        assert!(
+            worst.load(Ordering::SeqCst) <= window,
+            "threads {threads} window {window}: {}",
+            worst.load(Ordering::SeqCst)
+        );
+    }
+}
+
+// The bytes narrow the switch's window to its floor as they narrow the owner's
+// (`the_bytes_narrow_the_window_to_its_floor`), and the window opens again when a hand-over
+// lowers them.
+#[test]
+fn hand_any_bytes_narrow_the_window_to_its_floor() {
+    const N: usize = 64;
+    const WINDOW: usize = 32;
+    const FLOOR: usize = 8;
+    for (waiting, last_while_held) in [(1usize, FLOOR - 1), (0, WINDOW - 1)] {
+        let waiting_bytes = AtomicUsize::new(waiting);
+        let highest = AtomicUsize::new(0);
+        let mut handed = Vec::new();
+        pool(4).install(|| {
+            pass(
+                true,
+                N,
+                WINDOW,
+                false,
+                Some(WaitingBound {
+                    floor: FLOOR,
+                    waiting_bytes: &waiting_bytes,
+                    max_bytes: 0,
+                }),
+                &|| (),
+                &|_: &mut (), i| {
+                    highest.fetch_max(i, Ordering::SeqCst);
+                    if i == 0 {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(30);
+                        while highest.load(Ordering::SeqCst) < last_while_held
+                            && std::time::Instant::now() < deadline
+                        {
+                            std::thread::yield_now();
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        assert_eq!(highest.load(Ordering::SeqCst), last_while_held);
+                    }
+                    i
+                },
+                &mut |i, value| {
+                    assert_eq!(i, value);
+                    if i == 0 {
+                        // the first hand-over lowers the bytes: the window opens
+                        waiting_bytes.store(0, Ordering::SeqCst);
+                    }
+                    handed.push(i);
+                },
+            );
+        });
+        assert_eq!(handed, (0..N).collect::<Vec<_>>(), "waiting {waiting}");
+    }
+}
+
+// A search that panics, and a hand-over that panics, end the switch's pass (the panic reaches the
+// caller) without a thread left waiting.
+#[test]
+fn hand_any_a_failed_search_or_hand_over_stops_the_pass() {
+    for failing in [0usize, 3, 299] {
+        for in_hand_over in [false, true] {
+            let outcome = std::panic::catch_unwind(|| {
+                pool(4).install(|| {
+                    pass(
+                        true,
+                        300,
+                        16,
+                        false,
+                        None,
+                        &|| (),
+                        &|_: &mut (), i| {
+                            assert!(in_hand_over || i != failing, "item {i} fails");
+                            delay(1, i);
+                            work(i)
+                        },
+                        &mut |i, _| assert!(!in_hand_over || i != failing, "hand-over {i}"),
+                    );
+                })
+            });
+            assert!(
+                outcome.is_err(),
+                "item {failing} in hand-over {in_hand_over}"
+            );
+        }
+    }
+}
+
+// A parallel iterator inside every item (the pattern that hung LOSAT_X_BNSTREAM, #218), with
+// random delays, at 2 to 8 threads: the switch's pass ends and hands over every item in order.
+#[test]
+fn hand_any_a_nested_parallel_call_in_every_participant_does_not_hang() {
+    use rayon::prelude::*;
+    for threads in 2..=8usize {
+        let seed = threads as u64;
+        let nested = |i: usize| -> u64 {
+            delay(seed, i);
+            (0..32usize)
+                .into_par_iter()
+                .map(|x| work(i + x))
+                .reduce(|| 0, u64::wrapping_add)
+        };
+        let want: Vec<(usize, u64)> = (0..200).map(|i| (i, nested(i))).collect();
+        for window in [1usize, 4, 64] {
+            let handed = pool(threads).install(|| {
+                let mut handed: Vec<(usize, u64)> = Vec::new();
+                pass(
+                    true,
+                    200,
+                    window,
+                    false,
+                    None,
+                    &|| (),
+                    &|_: &mut (), i| nested(i),
+                    &mut |i, value| handed.push((i, value)),
+                );
+                handed
+            });
+            assert_eq!(handed, want, "threads {threads} window {window}");
+        }
+    }
+}
+
+// No owner waits for the slow first item: the thread that searched the other item finds none
+// left, leaves the pass and, a free worker of the pool, runs the chunks that the slow item's
+// search hands out (without `assist`; with `=0` the owner, when it is not the thread of item 0,
+// spins and runs none). The first chunk holds until another thread has run a chunk; the deadline
+// ends the wait so that the assertion fails instead of the test hanging.
+#[test]
+fn hand_any_a_thread_with_no_item_left_leaves_the_pass() {
+    use rayon::prelude::*;
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    for _ in 0..4 {
+        let runners: Mutex<HashSet<usize>> = Mutex::new(HashSet::new());
+        let search = |_: &mut (), i: usize| -> u64 {
+            if i == 0 {
+                (0..64usize)
+                    .into_par_iter()
+                    .map(|x| {
+                        runners
+                            .lock()
+                            .unwrap()
+                            .insert(rayon::current_thread_index().unwrap());
+                        if x == 0 {
+                            let deadline = Instant::now() + Duration::from_secs(30);
+                            while runners.lock().unwrap().len() < 2 && Instant::now() < deadline {
+                                std::thread::yield_now();
+                            }
+                        }
+                        work(x)
+                    })
+                    .reduce(|| 0, u64::wrapping_add)
+            } else {
+                work(i)
+            }
+        };
+        let handed = pool(2).install(|| {
+            let mut handed: Vec<usize> = Vec::new();
+            pass(true, 2, 128, false, None, &|| (), &search, &mut |i, _| {
+                handed.push(i)
+            });
+            handed
+        });
+        assert_eq!(handed, vec![0, 1]);
+        assert_eq!(
+            runners.lock().unwrap().len(),
+            2,
+            "the slow item's chunks ran on one thread"
+        );
+    }
 }

@@ -332,7 +332,8 @@ their variables mean
   `run_local` call with several outputs, the hit records or an observer, with more than one block, and blastp's search of all queries
   (the other reports, `-query_loc`) runs its preliminary stage in blocks of the same letters, closed on their words
   before the search (see its entry);
-  `BNSTREAM` only in blastn's `-subject` search at 2 or more threads;
+  `BNSTREAM` only in blastn's `-subject` search at 2 or more threads; `BNHANDANY` only where `BNSTREAM`
+  or `BNDBSTREAM` runs its in-order driver (2 or more threads);
   `TBXNEXT` only in TBLASTX's parallel subject loop (2 or more threads, several subjects; native
   builds and the threaded Wasm module); `TBXBOARD` in native builds with 2 or more threads (every batch: one
   subject, or several in `TBXNEXT`'s loop); `BPCLUT` acts on `blastp -task blastp-fast` only, and `BPLKPFLAT` only where the search's pool
@@ -377,6 +378,7 @@ export LOSAT_X_BNDCONE=1
 export LOSAT_X_BNDECODE=1
 export LOSAT_X_BNEXTFIRST=1
 export LOSAT_X_BNFEWSUBJ=1
+export LOSAT_X_BNHANDANY=1
 export LOSAT_X_BNHITGROUP=1
 export LOSAT_X_BNHLGROW=1
 export LOSAT_X_BNMAPPED=1
@@ -1757,6 +1759,29 @@ Rebuilding less:
   new shape's runs are within or above the old one's (blastn against MG1655 + EDL933 378-397 / 353-383,
   dc-megablast against EDL933 449-477 / 418-460). With EDL933, blastn and dc-megablast take 2.3-4.4 times NCBI's max
   RSS (164-286 MiB) in both shapes (outside this switch); megablast stays below NCBI's.
+- `LOSAT_X_BNHANDANY=1` (BLASTN, every task, `-subject` with `LOSAT_X_BNSTREAM` and `-db` with
+  `LOSAT_X_BNDBSTREAM`, two or more threads; CPU time; in the strict set from the pull request that
+  added it (perf/paud-d2-handany, 2026-12-09); `=0` keeps the owner) runs the in-order driver
+  (`blastn/blast_engine/x_bnstream.rs`) without an owner: the thread that stores the result at the
+  start of the window hands it over, and the results after it while they are there (one thread at a
+  time holds the hand-over and looks again after letting go); a thread with no item to claim runs a
+  pending job of the pool (also on the `-subject` path, whose `=0` loop runs none), else sleeps until
+  an item is handed over (woken by that thread; 20 us doubling to 1 ms without a wakeup); a thread
+  with no item left leaves the pass. With `=0` one thread (the owner) hands every result over and,
+  while the next one is not there, spins and then yields without end: on the workstation's 16 cores
+  (dev 08fa5dac79), pyani's `-word_size 7` row against a database of two sequences kept 2.0 cores
+  busy for 1,235 s, one searching and the owner waiting (1.56 cores of user time and 0.45 of system
+  time in all). The items, the window, the order of the hand-over, the values handed over, the
+  first error in ordinal order and the count of good initial extensions are the owner's; only the
+  thread that calls `hand_over` changes, and that was already whichever thread started its job
+  first (the hand-over closures hold no state of a thread: they add to hit lists and writers). It
+  gains nothing at one thread (no driver) and little where the threads are busy to the end (many
+  subjects or blocks of even size). `x_reach!` marks the driver at 2 or more threads (its side) and
+  the one-thread paths of both callers (the reference). Evidence: unit tests against the owner's
+  loop in one process (`x_bnstream_tests.rs`, `hand_any_*`: order and values under random delays,
+  the first error, the window and its bytes, panics, nested parallel calls, a thread with no item
+  left helping the slow item's chunks) and the reports of the default and `=0` at 1, 2 and 4
+  threads (`tests/blastn_db_stream.rs`, `tests/blastn_subject_stream.rs`).
 - `LOSAT_X_BNMAPPED=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (perf/bn-mapped-pool, evidence at the end of this entry): on unless it is `0`;
   acts only with 64-bit glibc (Linux) and on buffers of 1 MiB or more, except the block buffer of the preliminary

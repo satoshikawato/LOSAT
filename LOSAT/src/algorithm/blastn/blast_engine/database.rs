@@ -1548,6 +1548,10 @@ where
     ))]
     if x_db_stream::x_bn_db_stream() {
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", false);
+        // One thread hands each block over itself: no owner, no other thread.
+        if super::x_bnstream::x_bn_hand_any() {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
+        }
     }
     #[cfg(any(
         not(feature = "parallel"),

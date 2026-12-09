@@ -1,8 +1,9 @@
 - `losat blast_formatter`: the reports of a tblastn or blastx `-db` search whose database
   sequences carry the queries' own Seq-ids (`makeblastdb -parse_seqids`, `-parse_deflines`) now
   match NCBI BLAST+ 2.17.0 where they show the alignment of a database sequence whose Seq-id names
-  a query's record: the pairwise and query-anchored reports (`-outfmt 0` to `4`) of tblastn and the
-  query-anchored reports (`1` to `4`) of blastx, where LOSAT wrote other rows than NCBI BLAST+. As
+  a query's record: the pairwise and query-anchored reports (`-outfmt 0` to `4`), the tabular
+  report (`6`) and the XML and JSON reports (`5`, `15`) of tblastn and the query-anchored reports
+  (`1` to `4`) of blastx, where LOSAT wrote other rows and letters than NCBI BLAST+. As
   NCBI BLAST+ does, LOSAT reads such a subject from that query's record: tblastn translates the
   query's protein letters as nucleotides, shows `-` where a row runs past the end of the record
   (on the plus strand the letters past the end; on the minus strand the whole segment that reaches

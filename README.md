@@ -17,9 +17,9 @@
 
 ---
 
-**LOSAT** is a fast, drop-in Rust implementation of NCBI BLAST+ 2.17.0's 22 local search programs and database tools in one standalone executable—no BLAST+ installation or NCBI libraries needed. Run `losat --install-shims` to put it in place of `blastn` or `makeblastdb` so existing pipelines work unchanged. The same engine ships as a Rust library (`losat`), a Python package (`pylosat`), and a WebAssembly build for WASI and the browser.
+**LOSAT** is a fast, drop-in Rust implementation of the local search programs and database tools of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one standalone executable—no BLAST+ installation or NCBI libraries needed. Run `losat --install-shims` to put it in place of `blastn` or `makeblastdb` so existing pipelines work unchanged.
 
-On the v0.2.0 release test set, LOSAT writes NCBI BLAST+ 2.17.0's output at every `-num_threads`, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, which says `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`). Unlike NCBI BLAST+, it uses all requested threads for `-subject` FASTA searches and reads `.gz`, `.bz2`, and `.zst` FASTA directly. On large databases resident memory stays small: searching `core_nt` (319.4 GB) peaked at 407 MiB vs. NCBI BLAST+'s 257.4 GiB (`0.15% (1/647)`; LOSAT `095ff0c16`, an earlier development build; NCBI's figure includes memory-mapped database pages).
+On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17.0, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), and the same output at every `-num_threads`. Unlike NCBI BLAST+, it searches `-subject` FASTA on all requested threads, and its search programs—like `makeblastdb`—read `.gz`, `.bz2`, and `.zst` FASTA directly. On large databases resident memory stays small: searching `core_nt` (319.4 GB) peaked at 407 MiB vs. NCBI BLAST+'s 257.4 GiB (`0.15% (1/647)`; LOSAT `095ff0c16`, an earlier development build; NCBI's figure includes memory-mapped database pages).
 
 <p align="center">
   <picture>
@@ -28,7 +28,7 @@ On the v0.2.0 release test set, LOSAT writes NCBI BLAST+ 2.17.0's output at ever
   </picture>
 </p>
 
-*12 search modes and 3 single-threaded utilities (`makeblastdb`, `rpsbproc`) on a 64-core dual Xeon Gold 6338 workstation, LOSAT `93ca2f652` vs. NCBI BLAST+ 2.17.0 and `rpsbproc` 0.5.1. At 16 threads LOSAT ran 1.02× faster on `psiblast`, 1.7× to 18.3× faster on ten modes, and 629× faster on `tblastx` (4.72 s vs. 2,971 s), using 4.1% (1/24.6) to 77% (1/1.3) of BLAST+'s peak resident memory ([benchmarks/v0.2.0](benchmarks/v0.2.0/README.md)).*
+*12 search modes and 3 single-threaded utilities (`makeblastdb`, `rpsbproc`) on a 64-core dual Xeon Gold 6338 workstation, LOSAT `93ca2f652` vs. NCBI BLAST+ 2.17.0 and `rpsbproc` 0.5.1. At 16 threads LOSAT ran 1.02× faster on `psiblast`, 1.7× to 18.3× faster on ten modes, and 629× faster on `tblastx` (4.72 s vs. 2,971 s), using 4.1% (1/24.6) to 77% (1/1.3) of BLAST+'s peak resident memory (FASTA subjects: LOSAT `-subject`, NCBI BLAST+ `-db` on the same file; [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md)).*
 
 ---
 
@@ -45,7 +45,7 @@ cargo install --locked losat
 git clone https://github.com/satoshikawato/LOSAT.git && cd LOSAT/LOSAT && cargo build --release
 ```
 
-Pre-built archives for Linux (x86_64, aarch64), macOS (arm64, x86_64), Windows (x86_64), and WASI (`wasm32-wasip1`, `wasm32-wasip1-threads`)—plus the source crate, `SHA256SUMS`, CycloneDX SBOM (`LOSAT-0.2.0.cdx.json`), and GitHub attestations—are on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases). Native and serial WASI builds are **Supported** (matching NCBI BLAST+ 2.17.0 on the release test set), threaded WASI is **Supported** (CI-tested outside that comparison), and LOSAT Web is a **Preview**. Unsigned macOS/Windows steps and platform notes (including the macOS last-digit E-value note) are in [Installation](docs/manual/src/installation.md) and [Platforms](docs/manual/src/platforms.md).
+Pre-built archives for Linux, macOS, Windows, and WASI—with `SHA256SUMS`, an SBOM, and GitHub attestations—are on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases). Native builds and serial WASI are **Supported**, threaded WASI is **Supported** outside the NCBI comparison, and LOSAT Web is a **Preview** ([Platforms](docs/manual/src/platforms.md); unsigned-binary steps: [Installation](docs/manual/src/installation.md)).
 
 ---
 
@@ -58,7 +58,7 @@ Pre-built archives for Linux (x86_64, aarch64), macOS (arm64, x86_64), Windows (
 losat blastn -query reads.fna.gz -db 16s_db -evalue 1e-5 -outfmt 6 -num_threads 16
 ```
 
-Use `-subject genome.fna` instead of `-db` to search FASTA directly, or `-query -` for standard input. Every search program reads BLAST databases (versions 4 and 5 via `BLASTDB`), and all except `rpsblast` and `rpstblastn` accept `-subject`. For shim setup (`losat --install-shims`) and more commands, see [Quick start](docs/manual/src/quick-start.md) and [Coming from NCBI BLAST+](docs/manual/src/from-ncbi-blast.md).
+Use `-subject genome.fna` instead of `-db` to search FASTA directly, or `-query -` for standard input. Every search program reads BLAST databases (versions 4 and 5, found through `BLASTDB` as in NCBI BLAST+), and all except `rpsblast` and `rpstblastn` also accept `-subject`, as in NCBI. For shim setup (`losat --install-shims`) and more commands, see [Quick start](docs/manual/src/quick-start.md) and [Coming from NCBI BLAST+](docs/manual/src/from-ncbi-blast.md).
 
 ---
 
@@ -122,4 +122,4 @@ If you use LOSAT in published work, cite [CITATION.cff](CITATION.cff) alongside 
 
 ## License
 
-NCBI-authored BLAST+ code is in the US public domain; LOSAT's Rust translation, threading, WebAssembly builds, Python package, Web application, and tests are under the [MIT License](LICENSE). Third-party components keep their own notices in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+NCBI's BLAST+ code is in the US public domain; LOSAT's own work (its changes and additions, threading, WebAssembly builds, tests, Web application, and Python package) is under the [MIT License](LICENSE). Third-party components keep their own notices in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

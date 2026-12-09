@@ -3,9 +3,9 @@
 
 # Introduction
 
-LOSAT is a fast, standalone Rust implementation of NCBI BLAST+ 2.17.0 in one executable (`losat`), requiring no BLAST+ installation or C/C++ libraries. Prefix existing commands with `losat` (`losat blastn ...`), or run `losat --install-shims` so pipelines calling `blastn` or `makeblastdb` run unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)). Search results are identical at every `-num_threads`, `-subject` searches use all requested threads, and `.gz`, `.bz2`, and `.zst` FASTA files or `-query -` are read directly.
+LOSAT runs NCBI BLAST+ 2.17.0 locally in one standalone Rust executable (`losat`), with no BLAST+ installation or C/C++ libraries required. Prefix commands with `losat` (`losat blastn ...`), or run `losat --install-shims` so pipelines calling `blastn` or `makeblastdb` work unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)). Search results are identical at every `-num_threads`, `-subject` searches use all requested threads, and searches and `makeblastdb` read `.gz`, `.bz2`, and `.zst` FASTA directly.
 
-On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte apart from the version line (`BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), `LOSAT` error prefixes, and the intentional differences on [Differences from NCBI BLAST+](differences.md). `losat makeblastdb` writes databases interchangeable with NCBI's, and searches read NCBI prebuilt databases such as `swissprot` and CDD (`rpsbproc` also uses NCBI's CDD data files; [BLAST databases](databases.md)). Unsupported options stop with an error instead of being ignored ([What LOSAT refuses](refusals.md)).
+On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte apart from the version line (`BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), `LOSAT` error prefixes, and the intentional differences on [Differences from NCBI BLAST+](differences.md). `losat makeblastdb` writes databases that NCBI BLAST+ reads, and LOSAT reads NCBI's prebuilt databases such as `swissprot` and CDD ([BLAST databases](databases.md)). `rpsbproc` also reads NCBI's CDD data files.
 
 ## What v0.2.0 provides
 
@@ -16,13 +16,15 @@ On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte apart f
 | Archives (1) | [`blast_formatter`](programs/blast_formatter.md) |
 | Domain annotation (1) | [`rpsbproc`](programs/rpsbproc.md) |
 
-Every search program reads `-db` and `-query -`, and all except `rpsblast` and `rpstblastn` also take `-subject`; run `losat <program> -help` to list installed options.
+Every search program reads `-db` and `-query -`, and all except `rpsblast` and `rpstblastn` also accept `-subject`, as in NCBI BLAST+; run `losat <program> -help` to list installed options.
 
 ## Where to get it
 
-Install `losat` from [Bioconda](https://anaconda.org/bioconda/losat) (Linux, macOS), [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux, macOS, Windows, WASI), or [crates.io](https://crates.io/crates/losat) via `cargo install --locked losat` ([Installation](installation.md)). The same engine ships as the `losat` Rust crate, [`pylosat`](https://pypi.org/project/pylosat/) on PyPI, and the repository-built WebAssembly / [LOSAT Web](web.md) browser preview ([Using LOSAT as a library](library.md)).
+Install `losat` from [Bioconda](https://anaconda.org/bioconda/losat) (Linux, macOS), [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux, macOS, Windows, WASI), or [crates.io](https://crates.io/crates/losat) via `cargo install --locked losat` ([Installation](installation.md)). The same engine ships as the `losat` Rust crate, [`pylosat`](https://pypi.org/project/pylosat/) on PyPI, the `losat` npm package built from the repository, and the [LOSAT Web](web.md) browser preview ([Using LOSAT as a library](library.md)).
 
 ## What is not in v0.2.0
+
+Unsupported options stop with an error instead of being ignored ([What LOSAT refuses](refusals.md)):
 
 - **Omitted NCBI tools:** `blast_formatter_vdb`, `blast_vdb_cmd`, `blastn_vdb`, `tblastn_vdb`, `legacy_blast.pl`, `update_blastdb.pl`, `get_species_taxids.sh`.
 - **Options requiring NCBI servers:** `-remote`, `-entrez_query`, `blast_formatter -rid`, `windowmasker -mk_counts -infmt seqids`.
@@ -42,4 +44,4 @@ Open a [GitHub issue](https://github.com/satoshikawato/LOSAT/issues) for unexpec
 
 Cite LOSAT ([CITATION.cff](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/CITATION.cff); Kawato, S., <https://github.com/satoshikawato/LOSAT>) together with Altschul et al. (1990, *J. Mol. Biol.* 215(3):403–410; 1997, *Nucleic Acids Res.* 25(17):3389–3402) and Camacho et al. (2009, *BMC Bioinformatics* 10:421).
 
-NCBI-origin BLAST+ code is in the US public domain, LOSAT's own additions and tooling are under the [MIT License](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/LICENSE), and third-party notices live in [THIRD_PARTY_NOTICES](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/THIRD_PARTY_NOTICES).
+Code from NCBI BLAST+ is in the US public domain; LOSAT's own work (changes and additions, threading, WebAssembly builds, tests, Web application, and Python package) is under the [MIT License](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/LICENSE), and third-party notices live in [THIRD_PARTY_NOTICES](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/THIRD_PARTY_NOTICES).

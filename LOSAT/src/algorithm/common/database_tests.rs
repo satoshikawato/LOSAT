@@ -2190,7 +2190,10 @@ fn the_line_check_reads_each_header_once_without_a_list() {
     let bytes = std::fs::read(&header).unwrap();
     std::fs::File::create(&header).unwrap();
     for ordinal in 0..db.num_seqs() {
-        assert!(db.line_read(ordinal).is_err(), "ordinal {ordinal} still reads");
+        assert!(
+            db.line_read(ordinal).is_err(),
+            "ordinal {ordinal} still reads"
+        );
     }
     for ordinal in 0..db.num_seqs() {
         assert_eq!(

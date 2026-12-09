@@ -9256,7 +9256,8 @@ type ParsedSubjectRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubj
 /// `start`), for the run's reports. The scope's numbers are the run's input records, skipped ones
 /// too (review R-b of #1991, FINDING 3): the batch's `input` records from `input_start`, and the
 /// run's records before them where the search read them before it (`x_query_stream::Queries`),
-/// or where the loop took them out of a store, those that it kept (`earlier`, `kept_before`).
+/// or where the loop took them out of a store, those that it kept (`earlier`, `kept_before`: a
+/// record that it read as one without ids is not one of a find).
 /// Called only where a read met such a record (`IdScope::differs`); a refusal stops the run at the
 /// batch, as the read's refusal of such a record did (line RG-XT item X7-6).
 #[cold]
@@ -9271,7 +9272,7 @@ fn resolve_subject_finds<'r>(
         &std::cell::OnceCell<ParsedSubjectRecords>,
     ),
     (input, input_start, queries): (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
-    earlier: &'r [FastaRecord],
+    earlier: KeptBefore<'r>,
     output_formats: &[BlastnOutputFormat],
     program: &str,
 ) -> Result<crate::blastinput::query_batch::SubjectFinds> {
@@ -9279,7 +9280,10 @@ fn resolve_subject_finds<'r>(
         let record = match (item.checked_sub(input_start), queries) {
             (Some(at), _) => input.get(at)?,
             (None, x_query_stream::Queries::Records { input: run, .. }) => run.get(item)?,
-            (None, x_query_stream::Queries::Taken(_)) => earlier.get(item)?,
+            (None, x_query_stream::Queries::Taken(_)) => match earlier.get(item)? {
+                Before::Record(record) => record,
+                Before::Unrelated => return None,
+            },
             (None, _) => return None,
         };
         Some(crate::report::query_bioseq::QueryRecordRef::of(record))
@@ -9325,7 +9329,7 @@ fn check_batch_subject_finds(
     batch_hit_lists: &[Option<BlastnHitList>],
     output_formats: &[BlastnOutputFormat],
     hits_collected: bool,
-    (queries, earlier): (&x_query_stream::Queries<'_>, &[FastaRecord]),
+    (queries, earlier): (&x_query_stream::Queries<'_>, KeptBefore<'_>),
     batch_records: &x_query_stream::BatchRecords<'_>,
     batch_lengths: &[usize],
     (start, ranged): (usize, bool),
@@ -9354,9 +9358,10 @@ fn check_batch_subject_finds(
     // The scope's span of the batch, the run's (`QueryScopeSpan::Run`): the run's searched
     // queries up to the batch's where the run holds them, else the batch's (as
     // `check_batch_found_queries`). Where the loop takes the batches out of a store, those of
-    // the batches before are the records that it kept (`earlier`, every one of them: a run with
-    // a find, `SubjectFindRun::keeps`), their lengths the store's (their letters are dropped,
-    // but those of the queries found where a report reads them, `SubjectFindRun::kept_letters`).
+    // the batches before are the records that it kept (`earlier`: every one of them, or those
+    // that a run with a find keeps, the others read as records without ids,
+    // `TakenFindRecords`), their lengths the store's (their letters are dropped, but those of
+    // the queries found where a report reads them, `SubjectFindRun::kept_letters`).
     let span = scopes.span_of(start);
     let run_searched = match queries {
         x_query_stream::Queries::Records { searched: run, .. } if span.start < start => {
@@ -9364,8 +9369,9 @@ fn check_batch_subject_finds(
         }
         _ => None,
     };
-    let taken_before = match queries {
-        x_query_stream::Queries::Taken(store) if span.start < start && earlier.len() == start => {
+    let taken_before = match (queries, earlier) {
+        (x_query_stream::Queries::Taken(_), KeptBefore::Nothing) => None,
+        (x_query_stream::Queries::Taken(store), _) if span.start < start => {
             Some((earlier, store.lengths()))
         }
         _ => None,
@@ -9377,9 +9383,21 @@ fn check_batch_subject_finds(
             return Some(query_ref(record, record.seq().len(), found_letters));
         }
         if let Some((earlier, lengths)) = taken_before {
-            if let Some(record) = earlier.get(query) {
-                record.believed()?;
-                return Some(query_ref(record, *lengths.get(query)?, found_letters));
+            match earlier.get(query) {
+                Some(Before::Record(record)) => {
+                    record.believed()?;
+                    return Some(query_ref(record, *lengths.get(query)?, found_letters));
+                }
+                Some(Before::Unrelated) => {
+                    return Some(crate::report::query_bioseq::QueryRecordRef {
+                        believed: None,
+                        local_id: "",
+                        title: &[],
+                        length: *lengths.get(query)?,
+                        letters: &[],
+                    });
+                }
+                None => {}
             }
         }
         let q_idx = query.checked_sub(start)?;
@@ -9442,22 +9460,124 @@ fn check_batch_subject_finds(
 /// The `-subject` records of a run that NCBI's scope finds as a query with other contents (line
 /// RG-XT item X7-6), for `run_in_pool`: their reports' parsed records (`parsed`, made once where a
 /// read met one) and the finds of the batch being searched (`finds`; none else), with the
-/// positions in the batch of the queries found whose letters it keeps (`kept_letters`).
+/// positions in the batch of the queries found whose letters it keeps (`kept_letters`), and what
+/// the loop keeps of the batches that it takes out of a store for the later batches' finds
+/// (`taken`).
 #[derive(Default)]
 struct SubjectFindRun {
     parsed: std::cell::OnceCell<ParsedSubjectRecords>,
     finds: crate::blastinput::query_batch::SubjectFinds,
     kept_letters: Vec<usize>,
+    taken: TakenFindRecords,
 }
 
-/// The records of the batches before the batch from input record `start` where the loop kept
-/// every one of them (`kept`, whose searched records are the input records where the batches are
-/// taken out of a store: `x_query_drop::Rule` leaves out `-query_loc`); none else.
-fn kept_before(kept: &x_query_stream::Kept, start: usize) -> &[FastaRecord] {
-    if kept.searched.len() == start {
-        &kept.searched
+/// Of the batches that the loop takes out of a store (`x_query_stream::Queries::Taken`) in a run
+/// with `-subject` records that the scope finds as queries (`SubjectFindRun`), what a later
+/// batch's finds read once their batch is gone, where no writer after the batches keeps them all
+/// (`kept_before`): the records whose ids the scope finds a `-subject` record for
+/// (`IdScope::collision` not `None`: the queries found, which are the first batch's, and the
+/// query that the refusal of a find of several queries or of none numbered names,
+/// `SubjectFinds::resolve`), and the input records without Seq-ids, where the reading of the
+/// span holders of a later batch's check stops (`query_bioseq::FoundShown`). A lookup of a
+/// record's keys finds no other query (the scope's relation of a record and a `-subject` record
+/// is the one that the finds come from), so the others are read as records without ids
+/// (`Before::Unrelated`): the run keeps no other record, as a run without a find (review RR3-b
+/// of #1991, N1).
+#[derive(Default)]
+struct TakenFindRecords {
+    /// By input record, ascending.
+    related: Vec<(usize, FastaRecord)>,
+    /// The input records without Seq-ids (`FastaRecord::believed`), ascending.
+    unbelieved: Vec<usize>,
+    /// The input records of the batches noted: the next batch's first.
+    end: usize,
+}
+
+impl TakenFindRecords {
+    /// Notes the records of a batch taken (`records`, from input record `input_start`) as it
+    /// leaves the loop, by the run's scope `scope`.
+    fn note(
+        &mut self,
+        records: &[FastaRecord],
+        input_start: usize,
+        scope: &crate::seqid::id_scope::IdScope,
+    ) {
+        for (at, record) in records.iter().enumerate() {
+            let Some(believed) = record.believed() else {
+                self.unbelieved.push(input_start + at);
+                continue;
+            };
+            if !matches!(
+                scope.collision(&believed.ids, "query"),
+                crate::seqid::id_scope::Collision::None
+            ) {
+                self.related.push((input_start + at, record.clone()));
+            }
+        }
+        self.end = input_start + records.len();
+    }
+}
+
+/// The records of the batches before a batch that the loop kept for its `-subject` finds
+/// (`kept_before`).
+#[derive(Clone, Copy)]
+enum KeptBefore<'r> {
+    /// Every one of them, where a writer after the batches keeps them (`x_query_stream::Kept`,
+    /// whose searched records are the input records where the batches are taken out of a store:
+    /// `x_query_drop::Rule` leaves out `-query_loc`).
+    Every(&'r [FastaRecord]),
+    /// What a run with finds keeps of them (`TakenFindRecords`).
+    Related(&'r TakenFindRecords),
+    /// None (the run's first batch; a run that reads its records before the search reads them
+    /// there, `x_query_stream::Queries::Records`).
+    Nothing,
+}
+
+/// An input record of the batches before as `KeptBefore` gives it.
+#[derive(Clone, Copy)]
+enum Before<'r> {
+    Record(&'r FastaRecord),
+    /// A record whose ids the scope finds no `-subject` record for: read as one without ids.
+    Unrelated,
+}
+
+impl<'r> KeptBefore<'r> {
+    /// The input record `item` of the batches before: `None` past them and for a record without
+    /// Seq-ids.
+    fn get(self, item: usize) -> Option<Before<'r>> {
+        match self {
+            KeptBefore::Every(records) => records.get(item).map(Before::Record),
+            KeptBefore::Related(taken) => {
+                if item >= taken.end || taken.unbelieved.binary_search(&item).is_ok() {
+                    return None;
+                }
+                Some(
+                    match taken.related.binary_search_by_key(&item, |&(at, _)| at) {
+                        Ok(at) => Before::Record(&taken.related[at].1),
+                        Err(_) => Before::Unrelated,
+                    },
+                )
+            }
+            KeptBefore::Nothing => None,
+        }
+    }
+}
+
+/// The records of the batches before the batch from input record `start` that the loop kept: every
+/// one of them (`kept`), or what a run with finds keeps of them (`taken`); none else.
+fn kept_before<'r>(
+    kept: &'r x_query_stream::Kept,
+    taken: &'r TakenFindRecords,
+    start: usize,
+) -> KeptBefore<'r> {
+    if start == 0 {
+        KeptBefore::Nothing
+    } else if kept.searched.len() == start {
+        KeptBefore::Every(&kept.searched)
+    } else if taken.end == start {
+        KeptBefore::Related(taken)
     } else {
-        &[]
+        KeptBefore::Nothing
     }
 }
 
@@ -9466,7 +9586,7 @@ impl SubjectFindRun {
     /// in the scope (`resolve_subject_finds`), where the read of the `-subject` records `source`
     /// met a record that the scope finds as a query with other contents (`IdScope::differs`). A
     /// refusal stops the run where the read's refusal of such a record did. The records of the
-    /// batches before are `kept`'s where the loop kept every one of them (`keeps`).
+    /// batches before are those that the loop kept (`kept_before`: `kept`, or `taken`).
     #[inline]
     fn resolve<'r>(
         &mut self,
@@ -9492,7 +9612,7 @@ impl SubjectFindRun {
                 start,
                 (prepared.records, args.show_gis, &self.parsed),
                 batch,
-                kept_before(kept, input_start),
+                kept_before(kept, &self.taken, input_start),
                 output_formats,
                 args.app().name(),
             )?;
@@ -9521,11 +9641,27 @@ impl SubjectFindRun {
         &self.kept_letters
     }
 
-    /// Whether the loop keeps the records of every batch for a later batch's finds (`kept`): from
-    /// the first batch on where a read met a record found as a query (`parsed`, made at the first
-    /// batch's `resolve`), whose found query is the first batch's (`SubjectFinds::resolve`).
-    fn keeps(&self) -> bool {
-        self.parsed.get().is_some()
+    /// Notes what a later batch's finds read of the batch taken out of a store (`records`, from
+    /// input record `input_start`) as it leaves the loop, where no writer after the batches keeps
+    /// it (`TakenFindRecords`): from the first batch on where a read met a record found as a query
+    /// (`parsed`, made at the first batch's `resolve`); nothing else, and nothing where the run
+    /// reads its records before the search (`queries`, which a later batch reads there).
+    fn note_taken(
+        &mut self,
+        records: &[FastaRecord],
+        input_start: usize,
+        (queries, scope): (
+            &x_query_stream::Queries<'_>,
+            Option<&crate::seqid::id_scope::IdScope>,
+        ),
+    ) {
+        if let (Some(_), x_query_stream::Queries::Taken(_), Some(scope)) =
+            (self.parsed.get(), queries, scope)
+        {
+            let related = self.taken.related.len();
+            self.taken.note(records, input_start, scope);
+            x_query_drop::note_kept_for_finds(&self.taken.related[related..]);
+        }
     }
 
     /// Checks the reported pairs of the batch (its hit lists, records and searched lengths) and the
@@ -9553,7 +9689,7 @@ impl SubjectFindRun {
                     batch_hit_lists,
                     output_formats,
                     hits_collected,
-                    (queries, kept_before(kept, start)),
+                    (queries, kept_before(kept, &self.taken, start)),
                     batch_records,
                     batch_lengths,
                     (start, ranged),
@@ -10992,11 +11128,16 @@ fn run_in_pool(
             );
         }
         // EXPERIMENT (LOSAT_X_QSTREAM, LOSAT_X_BNQPACK): the batch's records are kept for a later
-        // writer (moved when the loop took them out of their store) or for a later batch's
-        // `-subject` finds of a first-batch query (`SubjectFindRun::keeps`), or dropped.
-        if keep || subject_finds.keeps() {
+        // writer (moved when the loop took them out of their store), or dropped, but what a later
+        // batch's `-subject` finds read of them (`SubjectFindRun::note_taken`).
+        if keep {
             queries.note_kept(kept.keep(batch_records, query_input.placements.ranged()));
         } else {
+            subject_finds.note_taken(
+                batch_records.input(),
+                input_start,
+                (&queries, args.id_scope.as_deref()),
+            );
             drop(batch_records);
         }
         queries.done(input_end);

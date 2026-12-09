@@ -4293,7 +4293,10 @@ Scheduling (each value computed by one thread with the original function; order 
   where the CPU has it (checked at run time) and 8 in a `u64` elsewhere; the letters are made 32 at a time with AVX2,
   else 4 from a table per packed byte. With `LOSAT_TIMING`
   `[TIMING] x_bn_q_pack: records= letters= bytes= unpack_s=` gives the records packed, their letters, the bytes held
-  for them and the time spent making their letters again. Evidence (workstation, outputs identical; peak `RssAnon` of
+  for them and the time spent making their letters again. `[TIMING] x_bn_q_find_kept: records= letters=` gives the
+  records that a run with `-subject` records found as queries (line RG-XT item X7-6) keeps of the batches taken out of
+  the store for a later batch's finds (those whose ids the scope relates to a `-subject` record), and their letters.
+  Evidence (workstation, outputs identical; peak `RssAnon` of
   a 10 ms sample, max RSS = max(%M, VmHWM)): megablast of 31,168 D. melanogaster cDNAs (89.3 Mb, 37 batches) against
   3 Mb, `-subject` at one thread (node 0 core 28 with its sibling idle, 8 pairs against dev 83b9673b, alternating
   order, load 9-11): `RssAnon` 215.3 -> 156.7 MiB, max RSS 221.9 -> 163.5, wall x0.997 (7 of 8 faster), `cycles:u`

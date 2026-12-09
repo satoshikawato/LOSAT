@@ -905,8 +905,9 @@ fn add_unpack_time(t0: Option<std::time::Instant>) {
 /// The query records of a batch as `search_query_batch` reads them: shared with other readers, or
 /// held by the caller alone (the loop's batch taken from a `Store`, whose letters were made when it
 /// was taken), whose letters the batch drops after its last reader of them, but those of the
-/// records at the positions `keep` (the queries that `-subject` records are found as, whose letters
-/// a report reads in a record's place: `SubjectFinds::queries`, line RG-XT item X7-6; none else).
+/// records at the positions `keep` (ascending, without repeats, `SubjectFindRun::kept_letters`: the
+/// queries that `-subject` records are found as, whose letters a report reads in a record's place,
+/// `SubjectFinds::queries`, line RG-XT item X7-6; none else).
 pub(super) enum BatchQueries<'r> {
     Shared(&'r [FastaRecord]),
     Held(&'r mut [FastaRecord], &'r [usize]),
@@ -939,7 +940,7 @@ impl BatchQueries<'_> {
         }
         let (mut dropped, mut letters) = (0, 0);
         for (at, record) in records.iter_mut().enumerate() {
-            if keep.contains(&at) {
+            if keep.binary_search(&at).is_ok() {
                 continue;
             }
             dropped += 1;
@@ -962,9 +963,30 @@ static PACKED: AtomicU64 = AtomicU64::new(0);
 static PACKED_LETTERS: AtomicU64 = AtomicU64::new(0);
 static PACKED_BYTES: AtomicU64 = AtomicU64::new(0);
 static UNPACK_NANOS: AtomicU64 = AtomicU64::new(0);
+// No NCBI counterpart: the records that a run with `-subject` finds keeps of the batches taken out
+// of a store for a later batch's finds, and the letters they hold (line RG-XT item X7-6).
+static KEPT_RECORDS: AtomicU64 = AtomicU64::new(0);
+static KEPT_LETTERS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts the records (by input record) that a run with `-subject` finds keeps of a batch taken out
+/// of a store for a later batch's finds (`run::TakenFindRecords`), for the `[TIMING]
+/// x_bn_q_find_kept` line.
+pub(super) fn note_kept_for_finds(records: &[(usize, FastaRecord)]) {
+    if records.is_empty() {
+        return;
+    }
+    let letters: usize = records
+        .iter()
+        .map(|(_, record)| record.sequence.len())
+        .sum();
+    KEPT_RECORDS.fetch_add(records.len() as u64, Ordering::Relaxed);
+    KEPT_LETTERS.fetch_add(letters as u64, Ordering::Relaxed);
+}
 
 /// No NCBI counterpart: with LOSAT_TIMING, the `[TIMING] x_bn_q_drop` line `main` prints at exit
-/// (when a batch dropped its letters).
+/// (when a batch dropped its letters), the `x_bn_q_pack` line (when the reader packed a record)
+/// and the `x_bn_q_find_kept` line (when a run with `-subject` finds kept a record of a batch taken
+/// out of a store).
 pub(super) fn print_summary() {
     let batches = BATCHES.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && batches > 0 {
@@ -981,6 +1003,13 @@ pub(super) fn print_summary() {
             PACKED_LETTERS.load(Ordering::Relaxed),
             PACKED_BYTES.load(Ordering::Relaxed),
             UNPACK_NANOS.load(Ordering::Relaxed) as f64 / 1e9
+        );
+    }
+    let kept = KEPT_RECORDS.load(Ordering::Relaxed);
+    if crate::utils::xtiming::on() && kept > 0 {
+        crate::report::ostream::diag_line!(
+            "[TIMING] x_bn_q_find_kept: records={kept} letters={}",
+            KEPT_LETTERS.load(Ordering::Relaxed)
         );
     }
 }

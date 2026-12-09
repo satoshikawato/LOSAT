@@ -63,6 +63,11 @@ with `-parse_deflines -seg yes`, NCBI 2.17.0 aborts on the query-anchored views 
 with `-parse_deflines`, its Bioseq holds the id of the handle of `1AB1` chain 321 (chain 65), so NCBI's scope finds the
 query for that sequence in `pdbonly` and `pdbtwo`.
 
+`q_gbpdb1ab1.faa` (line PS, PS-FQB) is the query `gb|AB999999.1|ABNAME|pdb|1AB1|A` of the same letters, and
+`q_gbpdb1ab1_n0.faa` that query followed by `q_norm0.faa`'s: read with `-parse_deflines`, the query holds the Seq-align id
+`pdb|1AB1|A` of `pdbdual`'s first record, so NCBI's scope finds the query for that sequence in the reports of PSIBLAST and
+DELTABLAST (rows `db.fqb.*`).
+
 `pdbn` (review 3 of item 12, F2) is the nucleotide database of `pdbonly`'s first two records back-translated (one codon
 per letter, BACK), with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb writes them (no rewrite), and
 `q_pdb1ab1.fna` the query `pdb|1AB1|A` of the duplicated record's letters back-translated: NCBI's scope finds the query
@@ -462,6 +467,11 @@ def main(ncbi_bin, names):
         f.write(">pdb|1ab6|A the letters of pdbnself's first record\n" + self_letters + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.faa"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + seq + "\n")
+    with open(os.path.join(HERE, "q_gbpdb1ab1.faa"), "w") as f:
+        f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
+    with open(os.path.join(HERE, "q_gbpdb1ab1_n0.faa"), "w") as f:
+        f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
+        f.write(">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.fna"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_pdbn_minus.faa"), "w") as f:

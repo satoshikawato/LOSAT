@@ -72,6 +72,8 @@ as `NULL` outside a skip (`docs/manual/src/refusals-edge-cases.md`).
 
 `ps15b7_lk_q2.asn.gz`: NCBI's PSSM of `LOSAT/tests/db_search/multidb/lk_q2.faa` against `lkH lkS lkT` there (`-num_iterations 1 -save_pssm_after_last_round -out_pssm`, official NCBI BLAST+ 2.17.0 Linux build), gzipped; the PSSM query of row `db.ps15b7.lk.q2.pssm.it1.16` (line PS, PS15b-7).
 
+`fqb_pdb1ab1.asn.gz` and `fqb_gbpdb1ab1.asn.gz`: NCBI's PSSMs of `LOSAT/tests/db_search/pdbchain/q_pdb1ab1.faa` and `q_gbpdb1ab1.faa` there against `pdbdual` (`-parse_deflines -num_iterations 2 -out_pssm`: the PSSM of round 1, official NCBI BLAST+ 2.17.0 Linux build), gzipped (`gzip -9n`); the PSSM queries of rows `db.fqb.ip.*` and `db.fqb.gp.*` (line PS, PS-FQB): their query keeps the Seq-id `pdb|1AB1|A` (and `gb|AB999999.1|`) that `pdbdual`'s first record holds as its Seq-align id.
+
 `d3c_r_<case>.asn.gz` (6 text files): the inputs of the rows `db.ptr.ps.o11.r_<case>*` (line RG item D3c-3c) in
 `tests/db_search_manifest/psiblast.ptr.tsv`: `../db_search/db.ps.asn.rnd.6.asn` with an element stated as `NULL` in a
 list of its query that NCBI's object manager does not read and that holds no type the XML archive writer of LOSAT

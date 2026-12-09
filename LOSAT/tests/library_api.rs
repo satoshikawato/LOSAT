@@ -1516,9 +1516,11 @@ const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 /// which does not see the queries of the calls before it: under `BATCH_SIZE=1` BLASTN's call of
 /// the second query refuses the record that the scope finds as that query (R-b's mb3,
 /// `qnn_batch_later.fna`), and the record found as the first batch's query (mb2,
-/// `qnn_batch_first.fna`), which that call cannot see (an over-refusal, which the command line's
-/// table also makes), after the first call's hits, with the command line's words. The variable is
-/// set in a child process (`LATER_BATCH_CHILD`), not in this one, whose other tests run at once.
+/// `qnn_batch_first.fna`), which that call cannot see (an over-refusal of `run_batches` alone: the
+/// command line keeps the first batch's found records for the later batches and writes that hit as
+/// NCBI does, fix round F3, review RR N2 and X7-6d), after the first call's hits, with the command
+/// line's words. The variable is set in a child process (`LATER_BATCH_CHILD`), not in this one,
+/// whose other tests run at once.
 #[test]
 fn run_batches_refuses_a_subject_found_as_a_query_of_a_later_batch() {
     if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
@@ -1584,7 +1586,8 @@ fn run_batches_later_batch_finds_child() {
         let refusal = batches[1].as_ref().map(|_| ()).unwrap_err().to_string();
         let words = format!("a query and a subject record have the Seq-id {id} under");
         assert!(refusal.contains(&words), "{query}: {refusal}");
-        // The command line under the same `BATCH_SIZE`: the first batch's rows, then the refusal.
+        // The command line under the same `BATCH_SIZE`: the first batch's rows, then the refusal of
+        // the later batch's find; NCBI's rows where the found query is the first batch's.
         let output = command(env!("CARGO_BIN_EXE_losat"))
             .arg("blastn")
             .arg("-query")
@@ -1595,8 +1598,15 @@ fn run_batches_later_batch_finds_child() {
             .args(["-outfmt", "6"])
             .output()
             .expect("run the command line");
-        assert!(!output.status.success(), "{query}");
         let stderr = String::from_utf8_lossy(&output.stderr);
+        if query == "qnn_batch_first.fna" {
+            assert!(output.status.success(), "{query}: {stderr}");
+            let ncbi = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/db_search/db.x76.blastn.batch_first.f6.out");
+            assert_eq!(output.stdout, std::fs::read(ncbi).unwrap(), "{query}");
+            continue;
+        }
+        assert!(!output.status.success(), "{query}");
         assert!(stderr.contains(&words), "{query}: {stderr}");
         let rows = output
             .stdout

@@ -3826,6 +3826,7 @@ fn check_found_queries(
             None => start..usize::MAX,
         },
         record: &record,
+        skipped: &crate::report::query_bioseq::no_skipped,
         protein: false,
         writers: Some(&writers),
         taxdb: database.taxdb_found(),

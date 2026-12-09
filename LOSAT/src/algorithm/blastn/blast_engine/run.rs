@@ -8699,6 +8699,9 @@ struct LoopBatch<'a> {
     end: usize,
     records: x_query_stream::BatchRecords<'a>,
     input_lengths: std::borrow::Cow<'a, [usize]>,
+    /// Whether the `-query_loc` range skips each of the batch's input records
+    /// (`QueryInput::skipped`): the reader's flags with `Mode::Live`, else `query_input`'s.
+    skipped: std::borrow::Cow<'a, [bool]>,
     searched_lengths: std::borrow::Cow<'a, [usize]>,
     offsets: std::borrow::Cow<'a, [usize]>,
     ordinals: std::borrow::Cow<'a, [usize]>,
@@ -8739,6 +8742,7 @@ fn next_loop_batch<'a>(
                 cut: live.cut,
             },
             input_lengths: std::borrow::Cow::Owned(live.input_lengths),
+            skipped: std::borrow::Cow::Owned(live.skipped),
             searched_lengths: std::borrow::Cow::Owned(live.searched_lengths),
             offsets: std::borrow::Cow::Owned(offsets),
             ordinals: std::borrow::Cow::Owned(live.ordinals),
@@ -8783,6 +8787,7 @@ fn next_loop_batch<'a>(
         input_lengths: std::borrow::Cow::Borrowed(
             &query_input.input_lengths[input_start..input_end],
         ),
+        skipped: std::borrow::Cow::Borrowed(&query_input.skipped[input_start..input_end]),
         searched_lengths: std::borrow::Cow::Borrowed(&lengths[start..end]),
         offsets: std::borrow::Cow::Borrowed(&query_offsets[start..end]),
         ordinals: if query_input.ordinals.len() >= end {
@@ -8841,7 +8846,9 @@ fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<a
 }
 
 /// The batch of the input records `input` (`batch`, from `queries`; its searched queries
-/// `searched`, the loop's) added to the run's scopes of
+/// `searched`, the loop's; `skipped`, whether the `-query_loc` range skips each of them: the
+/// batch's own slice of the skip flags, `LoopBatch::skipped`, the same set as
+/// `QueryInput::skipped` holds for that batch) added to the run's scopes of
 /// the queries under `-parse_deflines` (`QueryScopes::add_batch`; `scopes`): LOSAT's refusal of the
 /// batch (`query_batch::ScopeRefusal`), and by query of the batch those whose ids repeat an
 /// earlier record's in a batch that NCBI searches (`query_batch::RepeatQuery`, line RG-KB item
@@ -8857,7 +8864,7 @@ fn add_batch_to_scopes<'a>(
     queries: x_query_stream::Queries<'a>,
     batch: &mut x_query_stream::BatchRecords<'a>,
     kept: &mut x_query_stream::Kept,
-    query_input: &QueryInput,
+    (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
     request: bool,
 ) -> (
@@ -8868,11 +8875,7 @@ fn add_batch_to_scopes<'a>(
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    if let Err(refusal) = scopes.add_batch(
-        batch.input(),
-        &query_input.skipped[input.clone()],
-        searched.start,
-    ) {
+    if let Err(refusal) = scopes.add_batch(batch.input(), skipped, searched.start) {
         let kept_repeats = ScopeRefusal::of(&refusal)
             .and_then(ScopeRefusal::repeats)
             .filter(|_| request);
@@ -8985,8 +8988,8 @@ fn check_batch_found_queries(
     parsed: crate::algorithm::common::database::ParsedShown,
     queries: &x_query_stream::Queries<'_>,
     batch_records: &x_query_stream::BatchRecords<'_>,
-    (batch_lengths, batch_input_lengths): (&[usize], &[usize]),
-    (start, input_end, ranged, xml): (usize, usize, bool, bool),
+    (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
+    (start, input, ranged, xml): (usize, std::ops::Range<usize>, bool, bool),
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     (batch_scope, scope_first, earlier): (
         &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
@@ -9083,6 +9086,27 @@ fn check_batch_found_queries(
             ranges,
         )
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+    // The batch's input records that the `-query_loc` range skips (`QueryInput::skipped`, by
+    // record of the batch), numbered in the run's input: NCBI's reader adds them to the batch's
+    // scope before it throws for their range, which the batch's loop passes over, and a
+    // description line's lookup by a display id finds them (line RG item X7-3 b-6b,
+    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone.
+    let skipped = |first: usize| {
+        if first != start {
+            return Vec::new();
+        }
+        input_records
+            .iter()
+            .zip(batch_skipped)
+            .zip(batch_input_lengths)
+            .zip(input.clone())
+            .filter(|(((_, &skip), _), _)| skip)
+            .map(|(((record, _), &length), n)| (n, query_ref(record, length, found_letters)))
+            .collect()
+    };
     let run = crate::report::query_bioseq::SeenRun {
         shows: writers.shows_shown() && !ranged,
         // The batch's searched queries in the scope's span; the run's up to the batch's where
@@ -9093,6 +9117,7 @@ fn check_batch_found_queries(
             _ => start..usize::MAX,
         },
         record: &record,
+        skipped: &skipped,
         protein: false,
         writers: Some(&writers),
         taxdb: database.taxdb_found(),
@@ -9140,7 +9165,7 @@ fn check_batch_found_queries(
         query_scopes,
         &generated,
         later,
-        input_end,
+        input.end,
     )
     .with_records(&found_record, false);
     let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
@@ -9469,6 +9494,7 @@ fn run_in_pool(
             end,
             records: mut batch_records,
             input_lengths: batch_input_lengths,
+            skipped: batch_skipped,
             searched_lengths: batch_lengths,
             offsets: batch_offsets,
             ordinals: batch_ordinals,
@@ -9597,7 +9623,7 @@ fn run_in_pool(
             queries,
             &mut batch_records,
             &mut kept,
-            query_input,
+            (query_input, &batch_skipped),
             (input_start..input_end, start..end),
             args.strategy.is_some(),
         );
@@ -10091,8 +10117,8 @@ fn run_in_pool(
                 parsed_shown,
                 &queries,
                 &batch_records,
-                (&batch_lengths, &batch_input_lengths),
-                (start, input_end, ranged, xml),
+                (&batch_lengths, &batch_input_lengths, &batch_skipped),
+                (start, input_start..input_end, ranged, xml),
                 query_scopes.as_ref(),
                 // The scope of a batch read batch by batch numbers the batch's records from its
                 // first.

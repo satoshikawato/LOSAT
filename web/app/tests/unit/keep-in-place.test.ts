@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRenderer, defineComponent, h, nextTick } from 'vue';
 import { Store } from '../../src/application/store';
-import { keepInPlace, NOWHERE, preferPlace, readerPlace, topOf } from '../../src/ui/keep-in-place';
+import { keepInPlace, NOWHERE, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
 import { useStore } from '../../src/ui/useStore';
 
 // vi.mock and vi.hoisted run before the imports.
@@ -184,7 +184,7 @@ describe('keepInPlace', () => {
     win.lands = WEBKIT;
     const p = placeAt(300.03125);
     await keepInPlace(p.place, p.move(300.03125 + 1378.5));
-    // The device px 2378.5 went down to 2378: the whole px, drawing a canvas at the whole px nearest its top, 300.
+    // The device px 2378.5 went down to 2378: the whole px, which draws it at the device px nearest its top, 300.
     expect(scrolls()).toEqual([2378.5, 2379]);
     expect(Math.round(p.at())).toBe(300);
     win.devicePixelRatio = 1.25;
@@ -319,7 +319,7 @@ function element(box: () => { top: number; bottom: number; left?: number; right?
 function plot(top: { at: number }) {
   const focusable = { name: 'canvas' };
   const region = element(() => ({ top: top.at, bottom: top.at + 600 }), [focusable]);
-  const canvas = element(() => ({ top: top.at + 100, bottom: top.at + 500 }));
+  const canvas = Object.assign(element(() => ({ top: top.at + 100, bottom: top.at + 500 })), { localName: 'canvas' });
   stops.push(preferPlace({ region: () => region, anchor: () => canvas }));
   return { region, canvas, focusable };
 }
@@ -337,6 +337,51 @@ describe('the reader’s place', () => {
     expect(scrolls()).toEqual([1471]);
   });
 
+  // WebKit draws a canvas at the whole px nearest its top, at DPR 2 too, and scrolls by whole px; Chromium at a display
+  // scale scrolls by device px and draws it at the device px nearest its top, and Firefox scrolls to a fraction and draws
+  // the page as scrolled to the whole px below (dpflake/f2d-probe, 2026-12-09). The canvas at 299.53125 px, 471.75 px
+  // grown above it: the device px 1472 draws it at 299 in WebKit, the whole px 1471 at 300 (review of #2013, F2d).
+  for (const [browser, lands, asked, top] of [
+    ['WebKit', WEBKIT, [1471.5], 300.28125],
+    ['Chromium at a display scale of 200 %', (to: number) => Math.round(to * 2) / 2, [1471.5, 1472], 299.28125],
+    ['Firefox', FIREFOX, [1471.5, 1472], 299.28125],
+  ] as const) {
+    it(`draws the plot's canvas where it was at DPR 2, at the px of the steps the page scrolls by (${browser})`, async () => {
+      win.devicePixelRatio = 2;
+      win.lands = lands;
+      // The plot's top in the window, which a scroll moves.
+      const at = {
+        laid: 199.53125 + win.scrollY,
+        get at() {
+          return this.laid - win.scrollY;
+        },
+        set at(y: number) {
+          this.laid = y + win.scrollY;
+        },
+      };
+      const { canvas } = plot(at);
+      act('pointermove', { clientX: 300, clientY: 400 });
+      const before = canvas.getBoundingClientRect().top;
+      await keepInPlace(NOWHERE, () => (at.at += 471.75));
+      expect(scrolls()).toEqual(asked);
+      expect(canvas.getBoundingClientRect().top).toBe(top);
+      // Where it is drawn: WebKit at the whole px nearest its top; Chromium at the device px nearest it; Firefox at the
+      // device px nearest its place in the page, less the whole px below the scroll.
+      const drawnAt = (y: number) =>
+        browser === 'WebKit' ? Math.round(y) : browser === 'Firefox' ? drawn(y + win.scrollY) - Math.floor(win.scrollY) : drawn(y);
+      expect(drawnAt(canvas.getBoundingClientRect().top)).toBe(browser === 'Firefox' ? drawn(before + 1000) - 1000 : drawnAt(before));
+    });
+  }
+
+  it('goes to the device px for what is no canvas, which WebKit draws at the device px nearest its top at DPR 2', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    const p = placeAt(299.53125);
+    await keepInPlace(p.place, p.move(299.53125 + 471.75));
+    expect(scrolls()).toEqual([1472]);
+    expect(drawn(p.at())).toBe(drawn(299.53125));
+  });
+
   it('measures the canvas after the change wherever it went, off the screen too', async () => {
     const top = { at: 600 };
     plot(top);
@@ -349,11 +394,11 @@ describe('the reader’s place', () => {
     const top = { at: 200 };
     plot(top);
     act('pointermove', { clientX: 300, clientY: 100 });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     act('pointermove', { clientX: 300, clientY: 250 });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
     top.at = -700;
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 
   it('is not the plot that a change brought under a pointer left over something else', () => {
@@ -361,13 +406,13 @@ describe('the reader’s place', () => {
     const { region } = plot(top);
     const elsewhere = element(() => ({ top: 0, bottom: 100 }));
     act('pointermove', { clientX: 300, clientY: 250, target: elsewhere });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     act('pointermove', { clientX: 310, clientY: 250, target: region });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
     // What the pointer was over left the page: the plot's box decides.
     Object.assign(elsewhere, { isConnected: false });
     act('pointermove', { clientX: 320, clientY: 250, target: elsewhere });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
   });
 
   it('is not the plot that a scroll brought under a still pointer, until the pointer moves', () => {
@@ -379,13 +424,13 @@ describe('the reader’s place', () => {
     page.activeElement = { name: 'button' };
     act('keydown');
     page.activeElement = { name: 'label' };
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     // The scroll brought the plot under the still pointer, and the browser sent a move where the pointer was.
     act('pointermove', { clientX: 300, clientY: 400, target: region });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     // The reader moves the pointer over the plot.
     act('pointermove', { clientX: 300, clientY: 401, target: region });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
   });
 
   it('is not the plot that a scroll brought under a still pointer at the first move the page hears', () => {
@@ -396,10 +441,10 @@ describe('the reader’s place', () => {
     // but no movement either.
     page.activeElement = { name: 'label' };
     act('pointermove', { clientX: 300, clientY: 400, movementX: 0, movementY: 0, target: region });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     // The reader moves the pointer over the plot.
     act('pointermove', { clientX: 300, clientY: 401, movementX: 0, movementY: 1, target: region });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
   });
 
   it('is the plot that the wheel brought under the pointer, though the wheel was over something else before its scroll', () => {
@@ -407,11 +452,11 @@ describe('the reader’s place', () => {
     plot(top);
     const range = element(() => ({ top: 0, bottom: 800 }));
     act('pointermove', { clientX: 300, clientY: 400, movementX: 4, movementY: 2, target: range });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     // The wheel over a Range scrolls the page by 600 px: the plot comes under the still pointer.
     act('wheel', { clientX: 300, clientY: 400, target: range });
     top.at = 300;
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
   });
 
   it('goes with the focus once the focus moved from where the pointer left it (a jump to a Range)', () => {
@@ -419,10 +464,10 @@ describe('the reader’s place', () => {
     const { focusable } = plot(top);
     page.activeElement = focusable;
     act('pointerup', { clientX: 300, clientY: 400 });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
     // The jump focuses the Range's label, above the plot; the pointer is still over the plot.
     page.activeElement = { name: 'label' };
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 
   it('goes with the focus after a key, wherever the pointer is', () => {
@@ -431,10 +476,10 @@ describe('the reader’s place', () => {
     act('pointermove', { clientX: 300, clientY: 50 });
     page.activeElement = focusable;
     act('keydown');
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
     page.activeElement = { name: 'a field elsewhere' };
     act('keydown');
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 
   it('is not a canvas off the screen, nor one out of the page', () => {
@@ -443,12 +488,12 @@ describe('the reader’s place', () => {
     page.activeElement = focusable;
     act('keydown');
     top.at = 700; // the canvas starts at 800, the window's end
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     top.at = -500; // it ends at 0
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     top.at = 200;
     Object.assign(canvas, { isConnected: false });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 
   it('ends with the last place preferred: the page stops listening and forgets the last act', () => {
@@ -458,7 +503,7 @@ describe('the reader’s place', () => {
     expect([...listeners.keys()].sort()).toEqual(['keydown', 'pointerdown', 'pointermove', 'pointerup', 'wheel']);
     for (const stop of stops.splice(0)) stop();
     expect(listeners.size).toBe(0);
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 });
 

@@ -118,17 +118,17 @@ function readerAt(region: Element): boolean {
 }
 
 /**
- * The reader's place: the top of the first preferred anchor that is in the page and on the screen, at whose region the
- * reader is. It is measured again after the change wherever it went (a change may push it off the screen).
+ * What keeps the reader's place: the first preferred anchor that is in the page and on the screen, at whose region the
+ * reader is. Its top is measured again after the change wherever it went (a change may push it off the screen).
  */
-export function readerPlace(): Place | undefined {
+export function readerAnchor(): Element | undefined {
   for (const { place } of preferred) {
     const anchor = place.anchor();
     if (anchor?.isConnected !== true) continue;
     const region = place.region();
     if (region === undefined || !readerAt(region)) continue;
     const box = anchor.getBoundingClientRect();
-    if (box.top < window.innerHeight && box.bottom > 0) return () => topOf(anchor);
+    if (box.top < window.innerHeight && box.bottom > 0) return anchor;
   }
   return undefined;
 }
@@ -137,7 +137,7 @@ export function readerPlace(): Place | undefined {
 let keeping: Promise<void> | undefined;
 
 /**
- * Applies `change` and keeps the reader's place (readerPlace), else what `place` measures, where it was: once Vue has
+ * Applies `change` and keeps the reader's place (readerAnchor), else what `place` measures, where it was: once Vue has
  * updated the page, the page scrolls by as much as it moved, to where it is drawn where it was (scrollToDraw). Each
  * keeping measures it afresh; as it is drawn where it was, a fraction of a px left in the layout does not add up with the
  * next (the Dot Plot went down 0.5, then 0.75 px, as a subject chosen in it brought its heading and its alignment: WebKit,
@@ -153,7 +153,8 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     change();
     return keeping;
   }
-  const kept = readerPlace() ?? place;
+  const anchor = readerAnchor();
+  const kept: Place = anchor === undefined ? place : () => topOf(anchor);
   const before = kept();
   change();
   if (before === undefined) return Promise.resolve();
@@ -162,7 +163,7 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     keeping = undefined;
     const after = kept();
     if (after === undefined || pressHeld()) return;
-    scrollToDraw(window, document.scrollingElement ?? document.documentElement, after, before);
+    scrollToDraw(window, document.scrollingElement ?? document.documentElement, after, before, { canvas: anchor?.localName === 'canvas' });
   })();
   keeping = keep;
   return keep;

@@ -103,36 +103,56 @@ export function scrollUnit(view: Window | null): number {
   return Math.max(1, 1 / (view?.devicePixelRatio || 1));
 }
 
+/** How scrollToDraw scrolls: `scroll` takes the page to a scroll; `canvas`, what is kept is a canvas. */
+export interface DrawScroll {
+  readonly scroll?: (top: number) => void;
+  readonly canvas?: boolean;
+}
+
 /**
  * Scrolls `view`'s page (`page`: its scrolling element) so that what is at `from` in the window is drawn where what is at
  * `to` was drawn, as near as the page scrolls, never above the page's top; nothing scrolls where they are the same. A
- * browser lays a box out to a fraction of a px and draws it at the device px nearest its top (a canvas at the whole px
- * nearest it, in Chromium and WebKit), and scrolls by whole px or device px: of the scrolls next to the one that would take
- * it to `to`, the page goes to the one that draws it where it was drawn. So it does not move on the screen, and in the
- * layout it stays less than a step from `to`: no fraction adds up from one change to the next. The scroll nearest `to`
- * drew a canvas a px off (at 300.03 px, kept by 1378.5 px at DPR 1: WebKit took 3078.5 down to 3078, and Firefox went
- * there, each drawing it at 301; review of #2013, 2026-12-09). The page is asked for the device px first, where Chromium
- * lands at a display scale that is no whole number (a scroll to 1019 went to 1019.2 at 125 %); where it landed elsewhere
- * (WebKit and Chromium at DPR 2 scroll by whole px), for the whole px (scrollUnit). Where Firefox left the page at a
- * fraction of a px (a scroll of its own), its drawing there is not known from the page: the first scroll goes to the whole
- * px that draws it at the px nearest `to`. `scroll` takes the page to a scroll. Also keep-in-place.ts's scroll.
+ * browser lays a box out to a fraction of a px, scrolls by device px (Chromium at a display scale, Firefox to a fraction)
+ * or by whole px (WebKit; Chromium at 100 %), and draws a box at the device px nearest its top; a canvas at the px of the
+ * steps it scrolls by (WebKit at DPR 2 draws a canvas at the whole px nearest its top, and Chromium at a display scale at
+ * the device px). Of the scrolls next to the one that would take it to `to`, the page goes to the one that draws it where
+ * it was drawn. So it does not move on the screen, and in the layout it stays less than a step from `to`: no fraction
+ * adds up from one change to the next. The scroll nearest `to` drew a canvas a px off (at 300.03 px, kept by 1378.5 px at
+ * DPR 1: WebKit took 3078.5 down to 3078, and Firefox went there, each drawing it at 301; review of #2013, 2026-12-09).
+ * The page is asked for the device px first; where it landed elsewhere (WebKit at DPR 2 scrolls by whole px), for the
+ * whole px (scrollUnit). For a canvas the device px that draws it where it was is not always the whole px that does (a
+ * canvas at 299.53 px drawn at 300 and grown 471.75 px above: the device px 3551 drew it at 299 in WebKit at DPR 2, the
+ * whole px 3550 at 300); where they differ and the device px is a whole px too, the page is asked first for the device
+ * px next to it, which is no whole px, and goes to the device px where it landed there (Chromium, Firefox), else to the
+ * whole px (WebKit). Where Firefox left the page at a fraction of a px (a scroll of its own), its drawing there is not
+ * known from the page: it draws the page as scrolled to the whole px below (1700.25, 1700.5 and 1700.75 draw as 1700),
+ * which Chromium, scrolled to a device px, does not. Firefox at DPR 2 draws a box at the device px nearest its place in
+ * the page less that whole px, so a place whose device px is a half px is drawn half a px off at every scroll. Also
+ * keep-in-place.ts's scroll.
  */
-export function scrollToDraw(
-  view: Window,
-  page: Element,
-  from: number,
-  to: number,
-  scroll: (top: number) => void = (top) => view.scrollTo({ top, behavior: 'instant' }),
-): void {
+export function scrollToDraw(view: Window, page: Element, from: number, to: number, how: DrawScroll = {}): void {
   if (from === to) return;
+  const scroll = how.scroll ?? ((top: number) => view.scrollTo({ top, behavior: 'instant' }));
   const scrolled = page.scrollTop;
+  const device = 1 / (view.devicePixelRatio || 1);
   /** The scroll, a whole number of `step`s, that draws it as it was drawn: the device px or whole px nearest each top. */
   const drawing = (step: number): number => Math.max(0, (Math.round((scrolled + from) / step) - Math.round(to / step)) * step);
-  const device = drawing(1 / (view.devicePixelRatio || 1));
-  if (device !== scrolled) scroll(device);
-  if (Math.abs(page.scrollTop - device) <= 1 / 64) return;
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1 / 64;
+  /** Scrolls the page to `top` where it is not there. */
+  const go = (top: number): void => {
+    if (!near(page.scrollTop, top)) scroll(top);
+  };
+  const there = drawing(device);
   const whole = drawing(scrollUnit(view));
-  if (whole !== device && whole !== page.scrollTop) scroll(whole);
+  if (how.canvas === true && !near(there, whole)) {
+    // The device px next to `there` towards `whole`, where `there` is a whole px: its landing tells the page's steps.
+    const asked = near(there, Math.round(there)) ? there + Math.sign(whole - there) * device : there;
+    go(asked);
+    go(near(page.scrollTop, asked) ? there : whole);
+    return;
+  }
+  go(there);
+  if (!near(page.scrollTop, there)) go(whole);
 }
 
 /** A point in the window. */
@@ -324,7 +344,7 @@ export function holdWhilePressed(
     if (around === undefined) {
       // An element outside the held element is drawn where it was (scrollToDraw): its place in the window is `kept.place`
       // less the page's scroll, with the scrolls of the boxes around it, whole px, which change no px nearest it.
-      scrollToDraw(view, page, now - scrolled, kept.place - scrolled, scroll);
+      scrollToDraw(view, page, now - scrolled, kept.place - scrolled, { scroll, canvas: kept.element.localName === 'canvas' });
     } else {
       // Where the page would be scrolled for the element to be in its place with no space above what the held element shows.
       const want = scrolled + moved - room;

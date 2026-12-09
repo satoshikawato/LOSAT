@@ -96,23 +96,6 @@
 //!   `blastp/x_query_blocks.rs`): the one-latch appends pass runs them after its chunks (the indices
 //!   past the chunks), each once, also when the build then ends `TooLarge`. They read
 //!   nothing the build writes and the build reads nothing they write.
-//! - the two passes apart (item SC2d): the appends pass (`x_flat_appends_on`) hands the stripes pass
-//!   (`x_flat_stripes_on`) owned values (`XFlatAppends`: the header, the chunks, the shift, the
-//!   chunks' appends, each stripe's hits), which the stripes pass reads as it reads them when it
-//!   follows at once (`x_flat_parallel_on`); a build ahead of its block runs them apart, possibly on
-//!   other threads and later (`x_flat_ahead_appends_in_pool`, `x_flat_ahead_stripes_in_pool`), with
-//!   the same values. The words of the appends pass (`XWords`, a function of the header, the
-//!   threshold and the matrix) are made again for the later waves.
-//! - builds ahead (LOSAT_X_BPLKPAHEAD, `XFlatArgs::x_ahead`: the next query block's table, built by
-//!   pool tasks during the block before it, its two passes apart (item SC2d),
-//!   `blastp/blast_engine/x_lookup_ahead.rs`): the same build,
-//!   whose `starts`, `hits` and `pv` all come from the spare that the block search's thread made ready
-//!   (`XFlatSpare::x_make_room`), so that no vector of the table is allocated by a pool thread (a
-//!   pool thread's allocations stay in its own glibc arena). `starts` and `hits` are sized and written
-//!   as above (the room is there, so `x_reuse` takes the buffers); `pv` is cleared and filled with
-//!   zeros, the values of a fresh zeroed vector. Where one of the three lacks the room the build stops
-//!   after the appends pass and makes no table (`None`, the spare keeps the vectors); the block then
-//!   builds its table itself.
 //!
 //! With `LOSAT_X_BPSTRIPEFILL` (a strict-set switch: on unless `=0`) the one-latch stripes pass
 //! makes each stripe's part another way (`x_stripe_fill`, `XParallelCuts::stripe_fill`); the table
@@ -123,12 +106,11 @@
 //!
 //! Waves (item SC9i of line NP): the backbone's cells are cut by their last letter (the index's
 //! most significant digit, weight `A^(word_length - 1)`) into waves of `x_wave_letters` letters
-//! each (`x_wave`: about `X_WAVE_CELLS` cells; one wave for a build ahead of its block, whose
-//! passes run apart), and the build makes the appends to one wave's cells, sorts them by stripe
-//! (the wave's stripes, 2^shift cells each from its first cell) and runs the wave's stripes before
-//! it makes the next wave's appends, so that the packed appends held at once are one wave's instead
-//! of the table's (4 bytes per hit; for `-word_size 7` they were twice the table's hits, 182 MB of a
-//! 50-cDNA query batch at its end). The table is the same:
+//! each (`x_wave`: about `X_WAVE_CELLS` cells), and the build makes the appends to one wave's
+//! cells, sorts them by stripe (the wave's stripes, 2^shift cells each from its first cell) and
+//! runs the wave's stripes before it makes the next wave's appends, so that the packed appends held
+//! at once are one wave's instead of the table's (4 bytes per hit; for `-word_size 7` they were
+//! twice the table's hits, 182 MB of a 50-cDNA query batch at its end). The table is the same:
 //! - a wave's appends are the chunks' appends to its cells, in order (`XWords::for_each_word_in`
 //!   gives the cells of `for_each_word` whose last letter is in a range, each once, less the wave's
 //!   first cell; the offsets of a chunk in order). The first of more than one wave keeps what it
@@ -147,10 +129,11 @@
 //! - `TooLarge` when the appends of the waves so far pass the bound (`appended` across the waves):
 //!   the build's appends pass it exactly when the serial build's do.
 //! - with more than one wave the passes after the first (each wave's stripes and the next wave's
-//!   appends) run on one gang of the pool's threads per build (`XGang`): helpers spawned once take
-//!   each pass's items and wait between passes, so that a pass does not wake the pool's idle threads
-//!   again (scheduling only: each item is made once, by the same call). A build of one wave has one
-//!   pass after its first (its stripes), a one-latch pass of its own (`XPasses::latched`).
+//!   appends) run on one gang of the pool's threads per build (`XGang`): helpers take each pass's
+//!   items and wait between passes, each posting its seat again on its own thread's queue after a
+//!   pass, so that a pass does not wake the pool's idle threads again (scheduling only: each item is
+//!   made once, by the same call). A build of one wave has one pass after its first (its stripes), a
+//!   one-latch pass of its own (`XPasses::latched`).
 //! - the PV array is set by the stripes only with one wave (its stripes are whole PV words from cell
 //!   0); otherwise it is made from the starts as above.
 //!
@@ -400,7 +383,7 @@ pub(super) fn x_try_build_flat_in_pool(
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<XFlatBuild> {
     let threads = pool.threads();
-    let build = |passes, spare, segments, x_ahead, stripe_fill| {
+    let build = |passes, spare, segments, stripe_fill| {
         pool.install(|| {
             x_try_build_flat_parallel_with(
                 word_size,
@@ -419,24 +402,18 @@ pub(super) fn x_try_build_flat_in_pool(
                     passes,
                     spare,
                     lent: None,
-                    x_ahead,
                     stripe_fill,
                 },
             )
         })
     };
     if x_flat_args.mode == XLkpFlat::Off {
-        // LOSAT_X_BPLKPAHEAD: a build ahead of its block takes only the switch's passes.
-        if x_flat_args.x_ahead {
-            return None;
-        }
-        return build(XPasses::Rayon, None, None, false, false);
+        return build(XPasses::Rayon, None, None, false);
     }
     let built = build(
         XPasses::OneLatch(x_flat_args.extra),
         x_flat_args.spare,
         x_flat_args.segments,
-        x_flat_args.x_ahead,
         x_bpstripefill_on(),
     );
     if matches!(built, Some(XFlatBuild::Table(_))) {
@@ -448,7 +425,7 @@ pub(super) fn x_try_build_flat_in_pool(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
 // `x_try_build_flat_in_pool`)
 /// `x_try_build_flat_in_pool` with the words of the search matrix `matrix`, any but BLOSUM62 (items
-/// SC2b, SC2d-2): the same passes, spare vectors and build ahead (`x_flat_args`; another matrix's
+/// SC2b, SC2d-2): the same passes, spare vectors and kept segments (`x_flat_args`; another matrix's
 /// build has no extra tasks, its contexts' Karlin blocks are computed before it); `pool` has more
 /// than one thread.
 pub(super) fn x_try_build_flat_in_pool_of(
@@ -461,7 +438,7 @@ pub(super) fn x_try_build_flat_in_pool_of(
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<XFlatBuild> {
     let threads = pool.threads();
-    let build = |passes, spare, segments, x_ahead, stripe_fill| {
+    let build = |passes, spare, segments, stripe_fill| {
         pool.install(|| {
             x_try_build_flat_parallel_of(
                 matrix,
@@ -481,24 +458,18 @@ pub(super) fn x_try_build_flat_in_pool_of(
                     passes,
                     spare,
                     lent: None,
-                    x_ahead,
                     stripe_fill,
                 },
             )
         })
     };
     if x_flat_args.mode == XLkpFlat::Off {
-        // LOSAT_X_BPLKPAHEAD: a build ahead of its block takes only the switch's passes.
-        if x_flat_args.x_ahead {
-            return None;
-        }
-        return build(XPasses::Rayon, None, None, false, false);
+        return build(XPasses::Rayon, None, None, false);
     }
     let built = build(
         XPasses::OneLatch(x_flat_args.extra),
         x_flat_args.spare,
         x_flat_args.segments,
-        x_flat_args.x_ahead,
         x_bpstripefill_on(),
     );
     if matches!(built, Some(XFlatBuild::Table(_))) {
@@ -540,7 +511,6 @@ pub(super) fn x_try_build_flat_in_parts<H: XQueryOffset>(
         passes: XPasses::OneLatch(None),
         spare: None,
         lent,
-        x_ahead: false,
         stripe_fill: x_bpstripefill_on(),
     };
     if matrix == ScoringMatrix::Blosum62 {
@@ -548,109 +518,6 @@ pub(super) fn x_try_build_flat_in_parts<H: XQueryOffset>(
     } else {
         x_try_build_flat_parallel_of(matrix, word_size, scaled_threshold, query, locations, cuts)
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
-// `x_try_build_flat_in_pool`)
-/// Item SC2d (LOSAT_X_BPLKPAHEAD): the first part of `x_try_build_flat_in_pool` (of
-/// `x_try_build_flat_in_pool_of` for another search matrix `matrix`, item SC2d-2) for a build ahead
-/// of its block (`x_flat_args.x_ahead`, the switch's mode on): the one-latch appends pass with the
-/// extra tasks, on `pool`'s threads; the second part (`x_flat_ahead_stripes_in_pool`) runs once the
-/// block search's thread has made the table's vectors ready (module header). `None` where the build
-/// ends at the appends pass (`TooLarge`; `OutOfMemory`, item X-wasmcell of line RG-X; or a backbone
-/// past the stripes, whose serial builder a build ahead does not run: it would allocate the table on
-/// a pool thread) or the mode is `Off`: the block then builds its table itself, after its
-/// predecessor's table is freed (`blast_engine/x_lookup_ahead.rs`). `pool` has more than one thread.
-pub(super) fn x_flat_ahead_appends_in_pool(
-    matrix: ScoringMatrix,
-    word_size: usize,
-    scaled_threshold: i32,
-    query: &[u8],
-    locations: &[(i32, i32)],
-    pool: &SearchPool<'_>,
-    x_flat_args: XFlatArgs<'_>,
-) -> Option<XFlatAppends> {
-    if x_flat_args.mode == XLkpFlat::Off || !x_flat_args.x_ahead {
-        return None;
-    }
-    let cuts = XParallelCuts::<i32> {
-        max_appends: None,
-        threads: pool.threads(),
-        chunk_sizes: &[],
-        stripe_shift: None,
-        wave_cells: None,
-        appends_segment: X_APPENDS_SEGMENT,
-        piece_appends: X_PIECE_APPENDS,
-        segments: x_flat_args.segments,
-        passes: XPasses::OneLatch(x_flat_args.extra),
-        // The spare's vectors are the second part's.
-        spare: None,
-        lent: None,
-        x_ahead: true,
-        stripe_fill: x_bpstripefill_on(),
-    };
-    let stage = pool.install(|| {
-        if matrix == ScoringMatrix::Blosum62 {
-            x_flat_appends_on(
-                Blosum62Compressed,
-                word_size,
-                scaled_threshold,
-                query,
-                locations,
-                cuts,
-                || None,
-            )
-        } else {
-            x_flat_appends_on(
-                matrix,
-                word_size,
-                scaled_threshold,
-                query,
-                locations,
-                cuts,
-                || None,
-            )
-        }
-    });
-    match stage {
-        XFlatStage::Appends(appends) => Some(appends),
-        XFlatStage::Built(_) => None,
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
-// `x_try_build_flat_in_pool`)
-/// Item SC2d (LOSAT_X_BPLKPAHEAD): the second part of a build ahead of its block, after
-/// `x_flat_ahead_appends_in_pool` gave `appends` (of `matrix` and `query`): the stripes
-/// pass on `pool`'s threads, on the vectors that `spare` holds, all of them (without their room no
-/// table is made and the spare keeps them, `XFlatArgs::x_ahead`).
-pub(super) fn x_flat_ahead_stripes_in_pool(
-    matrix: ScoringMatrix,
-    appends: XFlatAppends,
-    query: &[u8],
-    pool: &SearchPool<'_>,
-    spare: &XFlatSpare,
-    segments: Option<&XSegmentPool>,
-) -> Option<XFlatBuild> {
-    let built = pool.install(|| {
-        if matrix == ScoringMatrix::Blosum62 {
-            x_flat_stripes_on(
-                Blosum62Compressed,
-                appends,
-                query,
-                Some(spare),
-                None,
-                true,
-                segments,
-            )
-        } else {
-            x_flat_stripes_on(matrix, appends, query, Some(spare), None, true, segments)
-        }
-    });
-    if matches!(built, Some(XFlatBuild::Table(_))) {
-        X_LKPFLAT_TABLES.fetch_add(1, Ordering::Relaxed);
-    }
-    built
 }
 
 // No NCBI counterpart: reads the LOSAT_X_BPSTRIPEFILL switch once; it does not change any value NCBI
@@ -698,26 +565,6 @@ impl XPasses<'_> {
     }
 }
 
-impl<H> XFlatSpare<H> {
-    // No NCBI counterpart: buffer reuse only (`XFlatSpare`).
-    /// The vectors kept (empty ones when none are); the spare then keeps none.
-    fn take(&self) -> (Vec<u32>, Vec<H>) {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    // No NCBI counterpart: which thread allocates the table's vectors (LOSAT_X_BPLKPAHEAD); it
-    // changes no value NCBI computes.
-    /// LOSAT_X_BPLKPAHEAD: whether the vectors kept have the room for `starts`, `hits` and `pv`
-    /// entries (`XFlatSpare::x_make_room`); if so, the PV array's vector is taken from the spare (the
-    /// others are taken with `take`).
-    fn x_room_for(&self, starts: usize, hits: usize, pv: usize) -> Option<Vec<u32>> {
-        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut kept_pv = self.1.lock().unwrap_or_else(PoisonError::into_inner);
-        (kept.0.capacity() >= starts && kept.1.capacity() >= hits && kept_pv.capacity() >= pv)
-            .then(|| std::mem::take(&mut *kept_pv))
-    }
-}
-
 // No NCBI counterpart: buffer reuse (LOSAT_X_BPLKPFLAT; module header: no entry is read before the
 // stripes write it). It changes no value NCBI computes.
 /// `len` entries in `spare`'s buffer when it has room for them (its values kept, new entries 0),
@@ -738,7 +585,7 @@ fn x_reuse<T: XZeroed + Default>(spare: Vec<T>, len: usize) -> Result<(Vec<T>, b
 /// The results of `item(scratch, i)` for i in 0..items, in order, made by up to `threads` tasks (at
 /// most one per item or extra task) in one `rayon::scope` of the current pool: the calling thread and
 /// the tasks it spawns each keep one `scratch` (`init`) and take the next index from one counter
-/// until none is left; the indices past the items run `extra(i - items)`, `extras` of them.
+/// until none is left; the first `extras` indices run `extra(i)`, the rest `item(i - extras)`.
 ///
 /// The calling thread then waits for the items the spawned tasks took (item SC9i of line NP), not in
 /// the scope's wait, which runs other jobs of the pool meanwhile: a job taken there (a subject of
@@ -797,11 +644,14 @@ fn x_one_latch_pass_into<S, R: Send + Sync>(
                 // Counts the item as ended also when it unwinds, so that the calling thread's wait
                 // ends and the scope passes the panic on.
                 let _ended = XItemEnded(ended);
-                if index < items {
+                // The extra tasks first (line RG-X 85): a short task taken last formed the pass's
+                // tail on one thread while the others waited at its end.
+                if index < extras {
+                    extra(index);
+                } else {
+                    let index = index - extras;
                     let stored = results[index].set(item(&mut scratch, index)).is_ok();
                     assert!(stored, "item {index} taken twice");
-                } else {
-                    extra(index - items);
                 }
             }
         };
@@ -897,7 +747,7 @@ const X_GANG_SPINS: u32 = 1 << 10;
 // No NCBI counterpart: scheduling only (item SC9i of line NP). Each item is made once, by the same
 // call, and its result stored at its index, as in `x_one_latch_pass`.
 /// The helpers of a build's passes after its first (`x_flat_stripes_on`: each wave's stripes and the
-/// next wave's appends): `threads - 1` tasks of the current pool spawned once, in one `rayon::scope`
+/// next wave's appends): `threads - 1` seats, tasks of the current pool in one `rayon::scope`
 /// (`x_with_gang`), that take the items of each pass the calling thread posts (`XGang::pass`) and
 /// between passes wait for the next one (a short spin, then `posted`) until the build closes the
 /// gang. A pass in a scope of its own (`x_one_latch_pass`) woke the pool's idle threads each time
@@ -911,6 +761,15 @@ const X_GANG_SPINS: u32 = 1 << 10;
 /// caller's stack, outlives every call of it. The waits cannot deadlock: an item runs no job of the
 /// pool and depends only on its inputs, and a helper waits for nothing but the caller's next pass or
 /// the end; a helper that starts after the end does nothing.
+///
+/// A helper serves one pass, then posts its seat again (a task of the scope, on its own thread's
+/// queue) for the passes after it, and ends (line RG item X 3a, hs 16 t and S.6). A thread can take a
+/// seat while it waits inside another job (a subject run of a search beside the build, in
+/// `rayon::scope`'s wait): after each pass it is back in that wait, which goes on with its job once
+/// the job can (rayon tests the job's latch before it takes a task of its own queue), so such a
+/// thread is held one pass at most, as by a one-latch pass; an idle thread takes its seat back at
+/// once, without a search of the other threads' queues, and so serves every pass after the one it
+/// joined, whether or not it came in time for the gang's first.
 pub(super) struct XGang {
     threads: usize,
     slot: Mutex<XGangSlot>,
@@ -989,8 +848,10 @@ impl XGang {
         }
     }
 
-    /// A helper: joins each pass posted until the gang is closed.
-    fn serve(&self) {
+    /// A helper's seat: serves the first pass posted after generation `served` (or the last pass,
+    /// while it is open), then, unless that pass was the last, posts the seat again for the passes
+    /// after it (`scope`) and ends.
+    fn serve<'s>(&'s self, scope: &rayon::Scope<'s>, served: usize) {
         {
             // After the end, or after the last pass has closed; a helper that comes while the last
             // pass is open joins it.
@@ -1001,45 +862,45 @@ impl XGang {
             self.alive.fetch_add(1, Ordering::AcqRel);
         }
         let _ended = XGangLeave(self, &self.alive);
-        let mut seen = 0usize;
-        loop {
+        let mut seen = served;
+        let (take, last) = loop {
             for _ in 0..X_GANG_SPINS {
                 if self.generation.load(Ordering::Acquire) != seen {
                     break;
                 }
                 std::hint::spin_loop();
             }
-            let take = {
-                let mut slot = self.lock();
-                while slot.generation == seen && !slot.closed {
-                    slot = self
-                        .posted
-                        .wait(slot)
-                        .unwrap_or_else(PoisonError::into_inner);
-                }
-                seen = slot.generation;
-                match slot.take {
-                    Some(take) => {
-                        self.inside.fetch_add(1, Ordering::AcqRel);
-                        (take, slot.closed)
-                    }
-                    // The pass closed before this helper came.
-                    None if slot.closed => return,
-                    None => continue,
-                }
-            };
-            let (take, last) = take;
-            {
-                // Leaves the pass also when an item unwinds, so that the caller's wait ends and the
-                // scope passes the panic on.
-                let _left = XGangLeave(self, &self.inside);
-                // SAFETY: the helper joined the pass while it was open (above, under the lock), and
-                // `XGang::pass` keeps the loop alive until `inside` is 0.
-                unsafe { (*take.0)() };
+            let mut slot = self.lock();
+            while slot.generation == seen && !slot.closed {
+                slot = self
+                    .posted
+                    .wait(slot)
+                    .unwrap_or_else(PoisonError::into_inner);
             }
-            if last {
-                return;
+            seen = slot.generation;
+            match slot.take {
+                Some(take) => {
+                    self.inside.fetch_add(1, Ordering::AcqRel);
+                    break (take, slot.closed);
+                }
+                // The pass closed before this helper came.
+                None if slot.closed => return,
+                None => {}
             }
+        };
+        {
+            // Leaves the pass also when an item unwinds, so that the caller's wait ends and the
+            // scope passes the panic on (no seat is posted again then).
+            let _left = XGangLeave(self, &self.inside);
+            // SAFETY: the helper joined the pass while it was open (above, under the lock), and
+            // `XGang::pass` keeps the loop alive until `inside` is 0.
+            unsafe { (*take.0)() };
+        }
+        if !last {
+            // On this thread's own queue: an idle thread pops it next, a thread inside another
+            // job's wait only once that job cannot go on yet. A seat that starts after the end
+            // does nothing, so the seats end with the gang.
+            scope.spawn(move |scope| self.serve(scope, seen));
         }
     }
 
@@ -1054,35 +915,59 @@ impl XGang {
         init: impl Fn() -> S + Sync,
         item: impl Fn(&mut S, usize) -> R + Sync,
     ) -> Vec<R> {
+        self.pass_with(items, last, None, init, item)
+    }
+
+    /// `pass` with the `extra` tasks (if any) taken first, each once, as in `x_one_latch_pass`: a
+    /// block's Pass 1 runs the contexts' Karlin blocks in its batch 0 pass (`x_items_in_parts`).
+    pub(super) fn pass_with<S, R: Send + Sync>(
+        &self,
+        items: usize,
+        last: bool,
+        extra: Option<&dyn XExtraTasks>,
+        init: impl Fn() -> S + Sync,
+        item: impl Fn(&mut S, usize) -> R + Sync,
+    ) -> Vec<R> {
         let results: Vec<OnceLock<R>> = (0..items).map(|_| OnceLock::new()).collect();
-        self.pass_into(&results, last, init, item);
+        self.pass_into(&results, last, extra, init, item);
         x_pass_results(results)
     }
 
-    /// `pass` with the result of item i stored in `results[i]` (one slot per item, the caller's
-    /// room: `x_try_pass_room` where the items are the query's chunks).
+    /// `pass_with` with the result of item i stored in `results[i]` (one slot per item, the
+    /// caller's room: `x_try_pass_room` where the items are the query's chunks).
     fn pass_into<S, R: Send + Sync>(
         &self,
         results: &[OnceLock<R>],
         last: bool,
+        extra: Option<&dyn XExtraTasks>,
         init: impl Fn() -> S + Sync,
         item: impl Fn(&mut S, usize) -> R + Sync,
     ) {
         let items = results.len();
-        if items > 0 {
+        let extras = extra.map_or(0, |extra| extra.count());
+        let total = items + extras;
+        if total > 0 {
             let next = AtomicUsize::new(0);
             let take_items = || {
-                if next.load(Ordering::Relaxed) >= items {
+                if next.load(Ordering::Relaxed) >= total {
                     return;
                 }
                 let mut scratch = init();
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= items {
+                    if index >= total {
                         break;
                     }
-                    let stored = results[index].set(item(&mut scratch, index)).is_ok();
-                    assert!(stored, "item {index} taken twice");
+                    // The extra tasks first, as in `x_one_latch_pass_into`.
+                    if index < extras {
+                        if let Some(extra) = extra {
+                            extra.run(index);
+                        }
+                    } else {
+                        let index = index - extras;
+                        let stored = results[index].set(item(&mut scratch, index)).is_ok();
+                        assert!(stored, "item {index} taken twice");
+                    }
                 }
             };
             let take: *const (dyn Fn() + Sync + '_) = &take_items;
@@ -1148,7 +1033,7 @@ pub(super) fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> 
     let gang = &gang;
     rayon::scope(move |scope| {
         for _ in 1..gang.threads {
-            scope.spawn(move |_| gang.serve());
+            scope.spawn(move |scope| gang.serve(scope, 0));
         }
         let _close = XGangClose(gang);
         body(gang)
@@ -1157,8 +1042,8 @@ pub(super) fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> 
 
 // No NCBI counterpart: scheduling only (line NP, SC9e).
 /// `items` on `threads` tasks of the current pool (the one-latch pass), each task with its own
-/// scratch from `init`, then the `extra` tasks (if any): the passes of the bucket fills in parts
-/// (`x_clut_direct.rs` `x_bx_buckets_with`, `x_buckets_with`). The results in item order.
+/// scratch from `init`, with the `extra` tasks (if any) taken first: the passes of the bucket fills
+/// in parts (`x_clut_direct.rs` `x_bx_buckets_with`, `x_buckets_with`). The results in item order.
 pub(super) fn x_items_in_parts<S, R: Send + Sync>(
     threads: usize,
     items: usize,
@@ -1209,10 +1094,6 @@ struct XParallelCuts<'a, H = i32> {
     /// LOSAT_X_BXCLUTPOOL: the vectors BLASTX's pool lent for `starts`, `hits` and `pv` (else fresh
     /// ones; not with `spare`).
     lent: Option<XFlatTableVectors<H>>,
-    /// LOSAT_X_BPLKPAHEAD: `starts`, `hits` and `pv` all come from `spare`, and without their room
-    /// the build makes no table (`None`); nothing of the table is allocated here
-    /// (`XFlatArgs::x_ahead`).
-    x_ahead: bool,
     /// LOSAT_X_BPSTRIPEFILL: with one-latch passes, the stripes made by `x_stripe_fill` (else by
     /// `x_stripe_build`).
     stripe_fill: bool,
@@ -1810,7 +1691,7 @@ fn x_try_build_flat_parallel_of<H: XQueryOffset>(
 // The body of both builders above, so that BLOSUM62's keeps its constant matrix (as `x_flat_of`);
 // `serial` is the serial builder of the same words.
 // The appends pass (`x_flat_appends_on`) and then the stripes pass (`x_flat_stripes_on`), one after
-// the other here; a build ahead of its block may run them apart (item SC2d, module header).
+// the other here (the module header).
 #[inline(always)]
 fn x_flat_parallel_on<S: CompressedScores, H: XQueryOffset>(
     scores: S,
@@ -1821,7 +1702,7 @@ fn x_flat_parallel_on<S: CompressedScores, H: XQueryOffset>(
     mut cuts: XParallelCuts<'_, H>,
     serial: impl FnOnce() -> Option<XFlatBuild<H>>,
 ) -> Option<XFlatBuild<H>> {
-    let (spare, x_ahead, segments) = (cuts.spare, cuts.x_ahead, cuts.segments);
+    let (spare, segments) = (cuts.spare, cuts.segments);
     let lent = cuts.lent.take();
     match x_flat_appends_on(
         scores,
@@ -1834,7 +1715,7 @@ fn x_flat_parallel_on<S: CompressedScores, H: XQueryOffset>(
     ) {
         XFlatStage::Built(built) => built,
         XFlatStage::Appends(appends) => {
-            x_flat_stripes_on(scores, appends, query, spare, lent, x_ahead, segments)
+            x_flat_stripes_on(scores, appends, query, spare, lent, segments)
         }
     }
 }
@@ -1849,19 +1730,15 @@ enum XFlatStage<H: XQueryOffset = i32> {
     /// stripes), `TooLarge`, `OutOfMemory`, or none (no score matrix for the alphabet).
     Built(Option<XFlatBuild<H>>),
     /// The appends, for the stripes pass.
-    Appends(XFlatAppends),
+    Appends(XAppendsStage),
 }
 
 // SAFETY: all-zero bytes are 0 for `usize` (`x_try_zeroed` of the stripes' hits, `x_wave_appends`).
 unsafe impl XZeroed for usize {}
 
-// No NCBI counterpart: the values the build's first pass hands to its second (module header, item
-// SC2d); it changes no value NCBI computes.
-/// The parallel build after its appends pass (`x_flat_appends_on`), all owned, so that the stripes
-/// pass (`x_flat_stripes_on`) can run later, on another thread: the table's header and cuts, the
-/// first wave's appends and each of its stripes' hits. The words (`XWords`) are not kept: the stripes
-/// pass needs them only for the later waves' appends, and makes them again there.
-pub(crate) struct XFlatAppends {
+// No NCBI counterpart: the values the build's first pass hands to its second; it changes no value
+// NCBI computes.
+struct XAppendsStage {
     header: XHeader,
     largest_pv_shift: usize,
     chunks: Vec<XChunk>,
@@ -1906,10 +1783,7 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     let backbone_size = header.backbone_size;
     let largest_pv_shift = x_largest_pv_shift(backbone_size);
     if largest_pv_shift > X_MAX_STRIPE_SHIFT {
-        // A backbone past 2^21 * 2^11 cells: the serial builder. It ignores `cuts.x_ahead` (the
-        // spare's vectors): a build ahead would allocate its table here, on the pool thread. This
-        // is unreachable for blastp-fast's compressed backbones (759,375 cells for word size 5,
-        // far below 2^32), and the table would have the same values.
+        // A backbone past 2^21 * 2^11 cells: the serial builder.
         return XFlatStage::Built(serial());
     }
     let Some(matrix) = scores.score_matrix(header.alphabet) else {
@@ -1940,7 +1814,7 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     // (module header).
     let stop = |end: XFlatStop| {
         if let Some(spare) = cuts.spare {
-            drop(spare.take());
+            drop(spare.take(cuts.segments.map(|pool| &pool.dead)));
         }
         XFlatStage::Built(Some(end.x_built()))
     };
@@ -1949,13 +1823,8 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     };
     // LOSAT_X_BPSTRIPEFILL (module header).
     let fill = cuts.stripe_fill && matches!(cuts.passes, XPasses::OneLatch(_));
-    // Item SC9i of line NP: the waves (module header); one for a build ahead of its block, whose two
-    // passes run apart.
-    let wave_letters = if cuts.x_ahead {
-        header.alphabet
-    } else {
-        x_wave_letters(&header, cuts.wave_cells.unwrap_or(X_WAVE_CELLS))
-    };
+    // Item SC9i of line NP: the waves (module header).
+    let wave_letters = x_wave_letters(&header, cuts.wave_cells.unwrap_or(X_WAVE_CELLS));
     let waves = header.alphabet.div_ceil(wave_letters);
     // The stripes of a wave of `wave_letters` letters (the backbone with one wave): as many per wave
     // as the one-wave build has (wider ones, a share per wave, left the threads waiting at each
@@ -1996,7 +1865,7 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
         Ok(made) => made,
         Err(end) => return stop(end),
     };
-    XFlatStage::Appends(XFlatAppends {
+    XFlatStage::Appends(XAppendsStage {
         header,
         largest_pv_shift,
         chunks,
@@ -2112,6 +1981,7 @@ fn x_wave_appends(
         XPasses::Gang(gang) => gang.pass_into(
             &chunk_list,
             false,
+            None,
             || XAppendsScratch::new(&registry, appends_segment, segments),
             chunk_appends,
         ),
@@ -2156,21 +2026,19 @@ fn x_wave_appends(
 }
 
 // The second pass of `x_flat_parallel_on` (module header): the stripes (count, layout and fill) of
-// the appends that `x_flat_appends_on` made, on `spare`'s vectors (with `x_ahead`, a build ahead of
-// its block: all of them, and no table without their room), then each later wave's appends and
+// the appends that `x_flat_appends_on` made, on `spare`'s vectors, then each later wave's appends and
 // stripes (item SC9i of line NP) and the PV array. The words of `scores` are those of the appends
 // pass (`XWords`, made again for the later waves).
 #[inline(always)]
 fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     scores: S,
-    appends: XFlatAppends,
+    appends: XAppendsStage,
     query: &[u8],
     spare: Option<&XFlatSpare<H>>,
     lent: Option<XFlatTableVectors<H>>,
-    x_ahead: bool,
     segments: Option<&XSegmentPool>,
 ) -> Option<XFlatBuild<H>> {
-    let XFlatAppends {
+    let XAppendsStage {
         header,
         largest_pv_shift,
         chunks,
@@ -2195,40 +2063,24 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     // below): with one wave (whose stripes are whole PV words from cell 0) the stripes set their PV
     // words; else the PV array is made from the starts below.
     let pv_in_stripes = largest_pv_shift == PV_ARRAY_BTS && waves == 1;
-    // LOSAT_X_BPLKPAHEAD: a build ahead of its block takes every vector of its table from the spare
-    // (its PV array's here) and allocates none; without their room it makes no table and leaves them
-    // in the spare (module header). The PV array has at most `(backbone_size >> PV_ARRAY_BTS) + 1`
-    // words at any PV shift. Such a build has one wave (`x_flat_appends_on`).
-    let mut x_ahead_pv = None;
-    if x_ahead {
-        assert_eq!(waves, 1, "a build ahead of its block has one wave");
-        let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
-        x_ahead_pv =
-            spare.and_then(|spare| spare.x_room_for(backbone_size + 1, first_total, pv_words));
-        x_ahead_pv.as_ref()?;
-    }
-    // LOSAT_X_BXCLUTPOOL: the vectors BLASTX's pool lent (buffer reuse only, as the spare's).
-    let (lent_kept, mut lent_pv) = match lent {
-        Some(lent) => (Some((lent.starts, lent.hits)), lent.pv),
-        None => (None, Vec::new()),
-    };
+    // LOSAT_X_BXCLUTPOOL / LOSAT_X_BPLKPFLAT: the vectors BLASTX's pool lent or an earlier table's.
+    let (spare_starts, spare_hits, mut spare_pv) = lent
+        .map(|lent| (lent.starts, lent.hits, lent.pv))
+        .or_else(|| spare.map(|spare| spare.take(segments.map(|pool| &pool.dead))))
+        .unwrap_or_default();
     // Item X-wasmcell of line RG-X: a vector the allocator refuses (the PV array, the starts, the
     // hits, a wave's) ends the build out of memory, one check per vector.
     let mut pv = if pv_in_stripes {
-        let buffer = x_ahead_pv
-            .take()
-            .unwrap_or_else(|| std::mem::take(&mut lent_pv));
-        match x_zeroed_on(buffer, (backbone_size >> PV_ARRAY_BTS) + 1) {
+        match x_zeroed_on(
+            std::mem::take(&mut spare_pv),
+            (backbone_size >> PV_ARRAY_BTS) + 1,
+        ) {
             Ok(pv) => pv,
             Err(_) => return Some(XFlatBuild::OutOfMemory),
         }
     } else {
         Vec::new()
     };
-    // LOSAT_X_BPLKPFLAT: an earlier table's vectors when the spare holds them (module header).
-    let (spare_starts, spare_hits) = lent_kept
-        .or_else(|| spare.map(XFlatSpare::take))
-        .unwrap_or_default();
     let Ok((mut starts, starts_reused)) = x_reuse(spare_starts, backbone_size + 1) else {
         return Some(XFlatBuild::OutOfMemory);
     };
@@ -2453,9 +2305,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
         pv_array_bts += ilog2(backbone_size / (8 * X_TARGET_PV_BYTES));
     }
     if !pv_in_stripes {
-        // LOSAT_X_BPLKPAHEAD: in the spare's buffer for a build ahead of its block (above).
-        let buffer = x_ahead_pv.take().unwrap_or(lent_pv);
-        pv = match x_zeroed_on(buffer, (backbone_size >> pv_array_bts) + 1) {
+        pv = match x_zeroed_on(spare_pv, (backbone_size >> pv_array_bts) + 1) {
             Ok(made) => made,
             Err(_) => return Some(XFlatBuild::OutOfMemory),
         };

@@ -2180,6 +2180,7 @@ fn run_queries(
             records: query_records,
             start: input_start,
             end: input_end,
+            skipped: &query_input.skipped,
             in_pssm: args.psi_search.as_deref(),
             // The queries of the batch's last report: the batch's trailing joined run
             // (`QueryBatches::dropped_run`; psiblast's batches are of one query); with rounds, the

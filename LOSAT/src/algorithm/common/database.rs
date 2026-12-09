@@ -5012,6 +5012,62 @@ where
     Ok(unshown)
 }
 
+/// The scope of the batch of a query for `refuse_display_ids_of_queries` (BLASTN, TBLASTN, TBLASTX
+/// and BLASTX; BLASTP's own is `ListedTitles::refuse_display_ids_of_queries`): the one scope of
+/// the run's reader (`scopes`: made where the reports show the queries' Seq-ids, with
+/// `-parse_deflines` or a TBLASTN `-in_pssm` query shown with its ids, `believed_queries`), whose
+/// queries are every record of a batch, those that a `-query_loc` range skips too (NCBI's scope
+/// holds them: a sequence whose display id is a skipped record's shows that record's title, as for
+/// a searched query's; BLASTN's description lines write it, `found_records`, and ask only for the
+/// other sequences, `pairwise_unshown_ranks`; BLASTX, TBLASTN and TBLASTX refuse it); else the
+/// generated local ids (`Query_N`) of the batch's records (`shown`). `scopes` is `None` exactly
+/// when no query record has Seq-ids of its own (`QueryScopes::of_search`), so the records of
+/// `shown` never have any: the callers of the four builders (BLASTN `report_write`, BLASTX
+/// `write_pairwise`, TBLASTN `stage_e_report`, TBLASTX `anchored`) read the run's queries, and
+/// `blast_formatter` (archives) writes its reports with its own writers (`blast_formatter::pairwise`),
+/// which none of them reaches (line RG item X7-3 b-6, review B6b L1).
+fn display_id_scope_of<'s>(
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
+    shown: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
+    query: usize,
+) -> crate::seqid::relation::QueryFinds<'s> {
+    match scopes {
+        Some(scopes) => scopes.of_query(query),
+        None => crate::seqid::relation::QueryFinds::Index(shown.of_query(query)),
+    }
+}
+
+/// `refuse_display_ids_of_queries` of BLASTN, BLASTX, TBLASTN and TBLASTX, the one place that
+/// pairs the scope of each query's batch (`display_id_scope_of`: the run's `scopes`, else the
+/// generated ids of `shown`) with the kind of its ids: generated (`Query_N`, only a local display
+/// id can be one) exactly where the run has no scopes. With `-parse_deflines` the run's scopes
+/// hold the queries' own Seq-ids, which any display id can be (rows `db.hr2.dl.*.qz.f0.reject`:
+/// `ref|XX_000009.1|`; line RG item X7-3 b-6b, CI fix f1). The reported subjects' records are
+/// the written ones (`parsed`), with no holders placed after them.
+pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
+    queries: std::ops::Range<usize>,
+    reported: impl FnMut(usize) -> Vec<u32>,
+    described: impl FnMut(usize) -> Result<Vec<u32>>,
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    oid_of: impl Fn(u32) -> crate::seqdb::Oid,
+    (scopes, shown): (
+        Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
+        &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
+    ),
+    program: &str,
+) -> Result<()> {
+    refuse_display_ids_of_queries(
+        queries,
+        reported,
+        described,
+        (parsed, &[]),
+        oid_of,
+        |query| display_id_scope_of(scopes, shown, query),
+        scopes.is_none(),
+        program,
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
 /// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's range
@@ -14161,7 +14217,12 @@ fn kept_bioseq(
     ScopeBioseq {
         blob: Some(other),
         bioseq: kept.map_or(LoadedFind::NotFound, |line| {
-            crate::seqid::relation::loaded_find(&set.deflines[line].ids, || set.ids(), id)
+            crate::seqid::relation::loaded_find(
+                &set.deflines[line].ids,
+                || set.ids(),
+                id,
+                crate::seqid::relation::NameBlockers::Unknown,
+            )
         }),
         throws: kept.is_none(),
     }

@@ -955,16 +955,23 @@ impl Document {
         // (`Obj1Queries`), else as the scope asks them here.
         let (scope, shown_by_result) = match obj1 {
             Some(Obj1Queries { ids, shown }) => (
-                ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, |at| ids[at]),
+                ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
+                    ids[at]
+                }),
                 shown,
             ),
             None => {
                 let mut asked = Vec::with_capacity(queries.len());
-                let scope = ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, |at| {
-                    let ids = queries[at].seq_ids();
-                    asked.push(ids);
-                    ids
-                });
+                let scope = ScopeBioseqs::with_query_ids(
+                    &queries,
+                    &subject_bioseqs,
+                    inputs.loaders,
+                    |at| {
+                        let ids = queries[at].seq_ids();
+                        asked.push(ids);
+                        ids
+                    },
+                );
                 (scope, shown_or_refused(shown_of(&asked))?)
             }
         };

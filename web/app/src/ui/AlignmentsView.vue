@@ -14,11 +14,12 @@ import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type Results
 import { flagGiven, windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
+import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
 import { placeParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
-import { pressHeld } from './press-hold';
 import LosatLoader from './LosatLoader.vue';
 import OptionName from './OptionName.vue';
+import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
@@ -59,43 +60,74 @@ const heading = computed(() => {
 // --- the window of Ranges ------------------------------------------------------------------------
 
 const win = ref({ start: 0, end: 0 });
+let inView = true;
+let winDirty = false;
+let observeDirty = false;
 const windowKey = computed(() => `${props.state.runId}:${props.state.qIdx}:${props.state.round ?? 0}:${props.state.sIdx}:${ranges.value.length}`);
+function syncWin(): void {
+  winDirty = false;
+  const at = selectedAt.value;
+  const inside = at >= win.value.start && at < win.value.end;
+  if (!inside) win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+}
 // Another subject (or other filters) centres the window on the selected Range; so does a selection
-// outside it. A selection inside it keeps the Ranges where they are.
+// outside it. A selection inside it keeps the Ranges where they are. When the Alignments section
+// is scrolled off-screen (e.g. while working in the Dot Plot below), moving the window on a
+// selection change waits until the section comes back into view or reveal() runs.
 watch(
   [windowKey, selectedAt],
   ([key, at], before) => {
+    if (before === undefined || key !== before[0]) {
+      winDirty = false;
+      win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+      return;
+    }
     const inside = at >= win.value.start && at < win.value.end;
-    if (before === undefined || key !== before[0] || !inside) win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+    if (inside) return;
+    if (!inView) {
+      winDirty = true;
+      return;
+    }
+    win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
   },
   { immediate: true },
 );
 const shown = computed(() => ranges.value.slice(win.value.start, win.value.end));
 
 /**
- * Applies a change of the blocks (Ranges added above, a section read) and keeps the first block
- * that starts on the screen where it was (else the one that the screen's top cuts): a block that
- * grows above it, or Ranges added above it, would push the Range being read down. The browsers'
- * own scroll anchoring is off for the blocks (styles.css), as WebKit has none. While a press keeps
- * the pressed control in its place (press-hold.ts: from the press until its click, while the pointer
- * is on it), that keeps the page instead: a scroll here would move the control from under the
- * pointer again, and its click would be lost (line WQA's D27, 2026-11-27).
+ * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
+ * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
+ * focus); else the Range being read (rangeAnchor), measured only then. Out of view, the Alignments
+ * keep only the reader's place: a block that grows above the plot moves it as much.
  */
-async function keepInPlace(change: () => void): Promise<void> {
+function keepRangesInPlace(change: () => void): Promise<void> {
+  if (!inView) return keepInPlace(NOWHERE, change);
+  let anchor: Place | undefined;
+  return keepInPlace(() => (anchor ??= rangeAnchor())(), change);
+}
+
+/**
+ * The Range being read: the first block that starts on the screen; else, where the Alignments end on
+ * the screen, their end, so that what follows them stays where it is; else the block that the
+ * screen's top cuts. A block that grows above it, or Ranges added above it, would push the Range
+ * being read down; a block that grew at the screen's top pushed what follows down by as much
+ * (2026-12-04).
+ */
+function rangeAnchor(): Place {
   const blocks = [...(root.value?.querySelectorAll<HTMLElement>('section.range-block') ?? [])];
-  const anchor =
-    blocks.find((block) => block.getBoundingClientRect().top >= 0 && block.getBoundingClientRect().top < window.innerHeight) ??
-    blocks.find((block) => block.getBoundingClientRect().bottom > 0);
-  const before = anchor?.getBoundingClientRect().top;
-  change();
-  await nextTick();
-  if (anchor === undefined || before === undefined || !anchor.isConnected || pressHeld()) return;
-  const moved = anchor.getBoundingClientRect().top - before;
-  if (Math.abs(moved) >= 1) window.scrollBy(0, moved);
+  const onScreen = (y: number) => y >= 0 && y < window.innerHeight;
+  const first = blocks.find((block) => onScreen(block.getBoundingClientRect().top));
+  if (first !== undefined) return () => topOf(first);
+  const end = root.value;
+  if (end !== undefined && onScreen(end.getBoundingClientRect().bottom)) {
+    return () => (end.isConnected ? end.getBoundingClientRect().bottom : undefined);
+  }
+  const cut = blocks.find((block) => block.getBoundingClientRect().top < 0 && block.getBoundingClientRect().bottom > 0);
+  return () => topOf(cut);
 }
 
 function showEarlier(): void {
-  void keepInPlace(() => (win.value = { start: Math.max(0, win.value.start - REACH), end: win.value.end }));
+  void keepRangesInPlace(() => (win.value = { start: Math.max(0, win.value.start - REACH), end: win.value.end }));
 }
 function showLater(): void {
   win.value = { start: win.value.start, end: Math.min(ranges.value.length, win.value.end + REACH) };
@@ -112,6 +144,8 @@ const sectionKey = (id: HspId) => `${id.qIdx}-${id.round}-${id.rank}`;
  * buttons); with `focus`, the keyboard's focus moves to its label too.
  */
 async function reveal(id: HspId, focus = false): Promise<void> {
+  if (winDirty) syncWin();
+  flushArrived();
   await nextTick();
   const label = root.value?.querySelector<HTMLElement>(`[data-testid="range-${key(id)}"] .range-label`);
   if (label === null || label === undefined) return;
@@ -147,17 +181,21 @@ const away = new Set<string>();
  */
 const arrived = new Map<string, string | null>();
 let arrival = 0;
-function arrive(k: string, text: string | null): void {
-  arrived.set(k, text);
-  if (arrival !== 0) return;
+function flushArrived(): void {
+  if (arrived.size === 0 || arrival !== 0) return;
   arrival = requestAnimationFrame(() => {
     arrival = 0;
     const batch = [...arrived];
     arrived.clear();
-    void keepInPlace(() => {
+    void keepRangesInPlace(() => {
       for (const [k, value] of batch) sections.set(k, value);
     });
   });
+}
+function arrive(k: string, text: string | null): void {
+  arrived.set(k, text);
+  if (!inView) return;
+  flushArrived();
 }
 
 watch(
@@ -195,15 +233,22 @@ function retry(range: RangeEntry): void {
 }
 
 let observer: IntersectionObserver | undefined;
+let viewObserver: IntersectionObserver | undefined;
 /** Observes the blocks whose section waits to be read, or could not be read (after each change of the blocks shown). */
 function observe(): void {
   if (observer === undefined || root.value === undefined) return;
   observer.disconnect();
+  if (!inView) {
+    observeDirty = true;
+    return;
+  }
+  observeDirty = false;
   for (const element of root.value.querySelectorAll<HTMLElement>('[data-lazy]')) observer.observe(element);
 }
 onMounted(() => {
   observer = new IntersectionObserver(
     (entries) => {
+      if (!inView) return;
       for (const item of entries) {
         const k = (item.target as HTMLElement).dataset['range'];
         const range = shown.value.find((r) => key(r.id) === k);
@@ -217,10 +262,30 @@ onMounted(() => {
     },
     { rootMargin: '300px 0px' },
   );
+  // Zero top margin so scrolling past Alignments down to Dot Plot stops observing off-screen
+  // Range blocks immediately, while 300px bottom margin pre-loads ranges approaching from below.
+  viewObserver = new IntersectionObserver(
+    (entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      if (visible === inView) return;
+      inView = visible;
+      if (!visible) {
+        observer?.disconnect();
+        observeDirty = true;
+        return;
+      }
+      if (winDirty) void keepRangesInPlace(syncWin);
+      flushArrived();
+      if (observeDirty) void nextTick(observe);
+    },
+    { rootMargin: '0px 0px 300px 0px' },
+  );
+  if (root.value !== undefined) viewObserver.observe(root.value);
   observe();
 });
 onUnmounted(() => {
   observer?.disconnect();
+  viewObserver?.disconnect();
   if (arrival !== 0) cancelAnimationFrame(arrival);
 });
 watch([shown, () => props.state.hsp, () => sections.size], () => void nextTick(observe), { flush: 'post' });
@@ -320,13 +385,13 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           <p v-if="detail.state === 'failed'" class="error" data-testid="detail-error">The HSP could not be read: {{ detail.error }}</p>
           <template v-if="range.inOutfmt0">
             <p v-if="detail.state === 'loading'" class="muted"><LosatLoader />Reading the alignment…</p>
-            <pre
+            <OutputText
               v-if="detail.section !== undefined"
-              v-scroll-focus="`Range ${range.n} in outfmt 0`"
-              class="output range-text"
+              :text="detail.section"
+              :label="`Range ${range.n} in outfmt 0`"
+              class="range-text"
               data-testid="detail-section"
-              >{{ detail.section }}</pre
-            >
+            />
           </template>
           <p v-else-if="outfmt0Error !== undefined" class="notice" data-testid="detail-not-in-outfmt0">
             No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is <PlaceWords :parts="outfmt0Error" />. The outfmt 6 row
@@ -360,14 +425,14 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
 
         <!-- Another HSP of the subject: its section, read when the block comes into view. -->
         <template v-else-if="range.inOutfmt0">
-          <pre
+          <OutputText
             v-if="sectionState(range) === 'ready'"
-            v-scroll-focus="`Range ${range.n} in outfmt 0`"
-            class="output range-text"
+            :text="sections.get(sectionKey(range.id)) ?? ''"
+            :label="`Range ${range.n} in outfmt 0`"
+            class="range-text"
             data-testid="range-section"
             data-state="ready"
-            >{{ sections.get(sectionKey(range.id)) }}</pre
-          >
+          />
           <p
             v-else-if="sectionState(range) === 'failed'"
             class="error"

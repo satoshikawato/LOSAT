@@ -2848,6 +2848,7 @@ pub(super) fn reported_subjects(
                 let taxdb = shown.pairwise && *taxdb_found.get_or_init(|| db.taxdb_found());
                 let shown = reads.shown(shown, ordinal);
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
+                let (load, seen_by_scope) = loads.load_seen(ordinal as usize, finds.every);
                 let shown_bioseq = holders.shown(
                     loads.merged(),
                     ordinal as usize,
@@ -2858,7 +2859,7 @@ pub(super) fn reported_subjects(
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load_seen(ordinal as usize, finds.every),
+                    || load,
                 );
                 shared::check_reported_parsed(
                     db,
@@ -2872,7 +2873,7 @@ pub(super) fn reported_subjects(
                         lookups,
                         loads.prefetched_batches(ordinal as usize),
                     ),
-                    written.seen_by_scope(finds.every),
+                    written.seen_by_scope(seen_by_scope),
                     database.program,
                 )?;
                 (

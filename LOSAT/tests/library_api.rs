@@ -3028,6 +3028,50 @@ fn psiblast_held_and_table_call_without_prefetch() {
     }
 }
 
+// Line PS, PS-DLTX-N3: a library call of psiblast with -parse_deflines whose query
+// `gb|AB999999.1|ABNAME|pdb|1AB1|A` also holds the Seq-align id of database sequence 1
+// (`pdb|1AB1|A`, whose Bioseq load in the database throws: the id's handle changes the chain)
+// writes outfmt 15 and 6. NCBI's run of outfmt 15 alone makes the JSON report's `Hit` of that
+// sequence at its epilog, after the formatter emptied the scope: the load there throws and the
+// `Hit` is the catch's (`{"id": "pdb|1AB1|A"}`, its length only); its run of outfmt 6 writes the
+// found query's row. One search cannot make both answers: the call is refused before any byte,
+// with the words of that load and of the mixed formats (it wrote the database record's names in
+// the JSON report before). The command line, one format a run, writes NCBI's bytes.
+#[test]
+fn a_psiblast_call_of_outfmt_15_and_6_refuses_a_found_query_whose_database_load_throws() {
+    const LETTERS: &str = "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM";
+    let fasta = format!(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n{LETTERS}\n");
+    let search = validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
+    let (records, none) = read_inputs(&search, fasta.as_bytes(), b"").unwrap();
+    assert!(none.is_empty());
+    let db = engine_tests("db_search/pdbchain/pdbdual");
+    let message = match run_collect(&search, Inputs::database(&records, &db), &["15", "6"]) {
+        Ok(outcome) => {
+            let json = String::from_utf8_lossy(&outcome.reports[0].bytes);
+            let names: Vec<&str> = json
+                .lines()
+                .filter(|line| line.contains("1AB1") || line.contains("\"title\""))
+                .collect();
+            panic!("the call was written; outfmt 15's names: {names:#?}");
+        }
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        message.starts_with(
+            "database sequence 1 has the Seq-align id pdb|1AB1|A, whose Bioseq load in the \
+             database throws ("
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops \
+             at different places after it or answers with different standard errors"
+        ),
+        "{message}"
+    );
+}
+
 #[test]
 fn a_database_record_is_the_database_ordinal_id_in_every_batch() {
     for case in DATABASE_CASES {

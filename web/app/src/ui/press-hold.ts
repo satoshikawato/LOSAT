@@ -115,7 +115,9 @@ export interface DrawScroll {
 
 /**
  * Scrolls `view`'s page (`page`: its scrolling element) so that what is at `from` in the window is drawn where what is at
- * `to` was drawn, as near as the page scrolls, never above the page's top; nothing scrolls where they are the same. A
+ * `to` was drawn, as near as the page scrolls, never above the page's top; nothing scrolls where they are the same. It
+ * returns whether the page is at the scroll it chose: not where the page's top or end stopped it short of it (what it
+ * keeps is then drawn elsewhere by what the page lacked, which keepInPlace does not take back at the next change). A
  * browser lays a box out to a fraction of a px, scrolls by device px (Chromium at a display scale, Firefox to a fraction)
  * or by whole px (WebKit; Chromium at 100 %), and draws a box at the device px nearest its top; a canvas at the px of the
  * steps it scrolls by (WebKit at DPR 2 draws a canvas at the whole px nearest its top, and Chromium at a display scale at
@@ -140,29 +142,41 @@ export interface DrawScroll {
  * the page less that whole px, so a place whose device px is a half px is drawn half a px off at every scroll. Also
  * keep-in-place.ts's scroll.
  */
-export function scrollToDraw(view: Window, page: Element, from: number, to: number, how: DrawScroll = {}): void {
-  if (from === to) return;
+export function scrollToDraw(view: Window, page: Element, from: number, to: number, how: DrawScroll = {}): boolean {
+  if (from === to) return true;
   const scroll = how.scroll ?? ((top: number) => view.scrollTo({ top, behavior: 'instant' }));
   const scrolled = page.scrollTop;
   const device = 1 / (view.devicePixelRatio || 1);
-  /** The scroll, a whole number of `step`s, that draws it as it was drawn: the device px or whole px nearest each top. */
-  const drawing = (step: number): number => Math.max(0, (Math.round((scrolled + from) / step) - Math.round(to / step)) * step);
+  /**
+   * The scroll, a whole number of `step`s, that draws it as it was drawn: the device px or whole px nearest each top;
+   * below 0 where that is above the page's top.
+   */
+  const drawing = (step: number): number => (Math.round((scrolled + from) / step) - Math.round(to / step)) * step;
   const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1 / 64;
   /** Scrolls the page to `top` where it is not there. */
   const go = (top: number): void => {
     if (!near(page.scrollTop, top)) scroll(top);
   };
-  const there = drawing(device);
-  const whole = drawing(scrollUnit(view));
+  /** Whether the page's end stopped it before `top`: it is short of it, and at its end (Firefox's to a fraction of a px). */
+  const ended = (top: number): boolean => page.scrollTop < top - 1 / 64 && page.scrollTop + page.clientHeight > page.scrollHeight - 1;
+  const wanted = drawing(device);
+  const wantedWhole = drawing(scrollUnit(view));
+  const there = Math.max(0, wanted);
+  const whole = Math.max(0, wantedWhole);
   if (how.canvas === true && !near(there, whole)) {
     // The device px next to `there` towards `whole`, where `there` is a whole px: its landing tells the page's steps.
     const asked = near(there, Math.round(there)) ? there + Math.sign(whole - there) * device : there;
     go(asked);
-    go(near(page.scrollTop, asked) ? there : whole);
-    return;
+    const landed = near(page.scrollTop, asked);
+    const stopped = !landed && ended(asked);
+    go(landed ? there : whole);
+    return !stopped && near(page.scrollTop, landed ? there : whole);
   }
   go(there);
-  if (near(page.scrollTop, there)) return;
+  // There, unless the page's top stopped it: the device px is above it, or for a canvas the whole px (it may be drawn at
+  // that px: at the top, where `there` and `whole` are the same, no landing tells which).
+  if (near(page.scrollTop, there)) return wanted >= 0 && (how.canvas !== true || wantedWhole >= 0);
+  const stopped = ended(there);
   /** The device px nearest a top in the window: where a box is drawn. */
   const row = (top: number): number => Math.round(top / device) * device;
   /** How far from where a box at `at` is drawn the scroll `top` draws it. */
@@ -174,6 +188,7 @@ export function scrollToDraw(view: Window, page: Element, from: number, to: numb
     if (nearer < -1 / 64 || (nearer <= 1 / 64 && off(top, was) < off(best, was) - 1 / 64)) best = top;
   }
   go(best);
+  return !stopped && near(page.scrollTop, best);
 }
 
 /** A point in the window. */

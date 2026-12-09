@@ -137,7 +137,7 @@ export function readerAnchor(): Element | undefined {
 let keeping: Promise<void> | undefined;
 /**
  * What the last keeping kept: the reader's anchor (nothing: the caller's place), where it kept it in the window (`aim`),
- * where it left it, and the page's scroll then.
+ * where it left it, and the page's scroll then; nothing where the page's top or end stopped it (scrollToDraw).
  */
 let last: { anchor: Element | undefined; aim: number; left: number; scroll: number } | undefined;
 
@@ -149,8 +149,10 @@ let last: { anchor: Element | undefined; aim: number; left: number; scroll: numb
  * keeping left in the layout does not add up with the next (the Dot Plot went down 0.5, then 0.75 px, as a subject chosen
  * in it brought its heading and its alignment: WebKit, dev run 48221752632, 2026-12-09), nor does a device px that no
  * scroll could keep (WebKit at DPR 2 draws a Range block half a px off at some changes: measured afresh, it went 9 px off
- * in 300 changes; review r2 of #2013, M3). Else it is measured afresh, and a place that the page could not keep (at its
- * top or end) stays where the page left it. `place` is measured only when there is no reader's place.
+ * in 300 changes; review r2 of #2013, M3). Else it is measured afresh, and so is it where that keeping did not take the
+ * page to the scroll it chose (the page's top or end stopped it short): a place that the page could not keep stays where
+ * the page left it, by less than a step too (aimed back at its old row, it went 1 px down at the next change: review r3 of #2013, L5).
+ * `place` is measured only when there is no reader's place.
  * Nothing to measure (`place` gives undefined), the page stays. A change made while another keeping waits for the same
  * update is kept by that one. While a press keeps the pressed control in its place (press-hold.ts: from the press until
  * its click, while the pointer is on it), that keeps the page instead: a scroll here would move the control from under
@@ -183,9 +185,9 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     const after = kept();
     if (after === undefined || pressHeld()) return;
     // Nothing moved (a change of nothing above it): the page stays where the last keeping left it.
-    if (after !== before) scrollToDraw(window, page, after, aim, { canvas: anchor?.localName === 'canvas', was: before });
+    const reached = after === before || scrollToDraw(window, page, after, aim, { canvas: anchor?.localName === 'canvas', was: before });
     const left = kept();
-    if (left !== undefined) last = { anchor, aim, left, scroll: page.scrollTop };
+    if (left !== undefined && reached) last = { anchor, aim, left, scroll: page.scrollTop };
   })();
   keeping = keep;
   return keep;

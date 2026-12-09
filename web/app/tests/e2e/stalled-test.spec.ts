@@ -21,11 +21,11 @@ test('a test that runs out of its time names its page that does not answer and i
       await page.setContent('<p>busy</p>');
       // The page's main thread works for 5 s, longer than the reads below: no call reaches the page meanwhile. Not for
       // ever: this test passes, and its worker's later tests must not share the CPU with a page that never stops.
-      // The context closes only once the page says on its console that its loop starts. Playwright sends the loop's
-      // call to the page only once the page has answered the trace's snapshot taken before that call, and the reads'
-      // call at once (the test runner stops the trace as the context closes): a page that answers the snapshot late
-      // gets the reads' call first. In WebKit on CI (Web run 48077223343, 2026-12-08) the page answered the reads' call
-      // in 8 ms, and its loop ran after.
+      // The context closes only once the page says on its console that its loop starts. Playwright holds the loop's
+      // call until the page answers the trace's snapshot taken before that call (it stops waiting after 3 s), but sends
+      // the reads' call at once (the test runner stops the trace as the context closes): a page that answers the
+      // snapshot late gets the reads' call first. In WebKit on CI (Web run 48077223343, 2026-12-08) the page answered
+      // the reads' call in 8 ms, and its loop ran after.
       const looping = page.waitForEvent('console', { predicate: (message) => message.text() === 'busy' });
       void page
         .evaluate(() => {

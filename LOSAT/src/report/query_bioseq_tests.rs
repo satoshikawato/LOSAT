@@ -1363,7 +1363,9 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         delta_rounds.generated_effect(&found, 1, (false, true, false), &aligned),
         None
     );
-    assert!(!delta_rounds.shows_shown());
+    // An own-id find writes the round, and the next PSSM reads the found query's letters
+    // (`WrittenFinds::pssm_reads_found`, `ListedTitles::pssm_holds`).
+    assert!(delta_rounds.shows_shown());
     // The PSSM reads the found query's letters over the HSPs only (`ps1.ptail.save`).
     assert_eq!(
         rounds.generated_effect(&found, 1, (false, true, false), &aligned),
@@ -1381,7 +1383,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         reported.generated_effect(&found, 1, (false, true, false), &differs),
         Some(XML_EFFECT)
     );
-    assert!(!rounds.shows_shown());
+    assert!(rounds.shows_shown());
     // KB-12's substitution of a `-parse_deflines` id: the tables of ids and the Seq-annots.
     assert!(writers(
         Program::Blastn,
@@ -1458,7 +1460,8 @@ fn the_pairwise_report_writes_blastp_finds() {
     );
     assert!(!structured.shows_shown());
     assert_eq!(blastp.finds_of(&FoundWriter::Annots), WrittenFinds::All);
-    // A round that makes a PSSM of the found letters refuses an own-id find at once.
+    // A round that makes a PSSM writes an own-id find as any call: the PSSM reads the found
+    // query's letters (NCBI's `CSeqVector` of the scope's Bioseq, `ListedTitles::pssm_holds`).
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         let rounds = writers(
             Program::Blastp,
@@ -1466,7 +1469,7 @@ fn the_pairwise_report_writes_blastp_finds() {
             WrittenFinds::All,
             search_reads,
         );
-        assert!(!rounds.shows_shown());
+        assert!(rounds.shows_shown());
     }
 }
 
@@ -1508,10 +1511,11 @@ fn a_blastp_anchored_report_writes_finds() {
         assert!(!narrower.shows_shown(), "{finds:?}");
         assert!(!narrower.describes_found(), "{finds:?}");
     }
-    // A round that makes a PSSM of the found letters refuses at once.
+    // A round that makes a PSSM of the found letters writes an own-id find (its PSSM reads them)
+    // and refuses a title that a display id names.
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         let rounds = anchored(Program::Blastp, WrittenFinds::All, search_reads);
-        assert!(!rounds.shows_shown());
+        assert!(rounds.shows_shown());
         assert!(!rounds.describes_found());
     }
     // The mixed-molecule programs' anchored formats keep the refusal (PR-D).
@@ -1529,8 +1533,8 @@ fn a_blastp_anchored_report_writes_finds() {
 
 // Line RG item X7-3 (review B1, F2): a psiblast or deltablast round that makes a PSSM of the
 // found letters (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) writes no title
-// that a display id names; the description line refuses it (`refuse_display_id_of_a_query`), as
-// its own-id finds.
+// that a display id names; the description line refuses it (`refuse_display_id_of_a_query`),
+// while its own-id finds are written (their PSSM reads the found query's letters).
 #[test]
 fn a_pssm_round_describes_no_found_query() {
     use crate::blastinput::app::Program;
@@ -1545,7 +1549,7 @@ fn a_pssm_round_describes_no_found_query() {
         let pssm = round(search_reads);
         assert_eq!(pssm.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
         assert!(!pssm.describes_found());
-        assert!(!pssm.shows_shown());
+        assert!(pssm.shows_shown());
     }
 }
 
@@ -2371,7 +2375,9 @@ fn the_check_of_a_generated_find() {
         check_with(&with_records, SearchReads::None, WrittenFinds::All, false),
         Ok(())
     );
-    // psiblast's next PSSM reads the letters: they differ, the refusal follows the round's report.
+    // psiblast's next PSSM reads the found query's letters where the find keeps its Bioseq
+    // (`WrittenFinds::pssm_reads_found`, `ListedTitles::pssm_holds`): no refusal, also where they
+    // differ from the sequence's.
     assert_eq!(
         check_with(
             &with_records,
@@ -2379,7 +2385,7 @@ fn the_check_of_a_generated_find() {
             WrittenFinds::All,
             false
         ),
-        Err(true)
+        Ok(())
     );
     assert_eq!(
         check_with(

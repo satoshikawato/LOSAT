@@ -4203,3 +4203,23 @@ d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
 6j_bn_tn_7mis	-archive in/6j_bn_tn.asn -outfmt '7 qseqid mismatch evalue'
 6j_bn_tn_nid	-archive in/6j_bn_tn.asn -outfmt '6 qseqid nident'
 6j_bn_tn_frs	-archive in/6j_bn_tn.asn -outfmt '6 qseqid sstart sframe'
+# Rows of item WKF-L3 (line RG-F3, agents WKFL3-1 to WKFL3-6 of ad-RG-F3-75/76, 2026-12-09): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rnu), each run twice with identical bytes (remaining-gaps-20261112/F/f3/tmp/wkfl3/tools/probe_l3.py). in/wkfl3_*.asn (tmp/wkfl3/tools/mk_l3*.py, mk_lx.py) hold a subject id pir|AB12| that matches several name-only query or -subject Bioseqs of other trees alike (gb||AB12, prf||AB12, emb||AB12, each with letters of its own, so the report shows which one NCBI took); db/d_l3 (makeblastdb -parse_seqids) is the database of in/wkfl3_D_*, P_* and M*. NCBI's archives (blastp -parse_deflines -outfmt 11): in/wkfl3_D_gp.asn and D_pg.asn (queries gb||AB12 and prf||AB12 in that order, then lq9, against db/d_l3), in/wkfl3_S_gp.asn and S_pg.asn (the same queries against a -subject pir|AB12|), in/wkfl3_P_pg.asn, P_pge.asn and P_epg.asn (with a packed gb|AB12.1| among the candidates); made from them: in/wkfl3_Lx_gp.asn (a query location pir|AB12| and the -subject Bioseqs gb||AB12 then prf||AB12: NCBI's search archive of that query with the second -subject Bioseq replaced), in/wkfl3_M1.asn (in/wkfl3_D_gp.asn, then the archive of lq9 alone) and in/wkfl3_M2.asn (the same two objects in the other order). NCBI walks the matching Seq-ids in the order its records of them were made (packed accessions first) and takes each one unless the one taken before is better; in the run's first archive object that order is that of the Bioseqs and their Seq-ids in the archive, which LOSAT follows (wkfl3_D_*, S_*, P_*, Lx_*, M1_0). In a later object the records come from memory freed by the object before, so the order follows memory addresses: LOSAT refuses such a tie by name (wkfl3_M2_c).
+wkfl3_D_gp_0	-archive in/wkfl3_D_gp.asn -outfmt 0 -out @OUT@/o.txt
+wkfl3_D_gp_c	-archive in/wkfl3_D_gp.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
+wkfl3_D_gp_15	-archive in/wkfl3_D_gp.asn -outfmt 15 -out @OUT@/o.txt
+wkfl3_D_gp_18	-archive in/wkfl3_D_gp.asn -outfmt 18 -out @OUT@/o.txt
+wkfl3_D_pg_0	-archive in/wkfl3_D_pg.asn -outfmt 0 -out @OUT@/o.txt
+wkfl3_D_pg_c	-archive in/wkfl3_D_pg.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
+wkfl3_S_gp_0	-archive in/wkfl3_S_gp.asn -outfmt 0 -out @OUT@/o.txt
+wkfl3_S_gp_c	-archive in/wkfl3_S_gp.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
+wkfl3_S_gp_5	-archive in/wkfl3_S_gp.asn -outfmt 5 -out @OUT@/o.txt
+wkfl3_S_gp_L6	BL2SEQ_LEGACY=1 -archive in/wkfl3_S_gp.asn -outfmt 6
+wkfl3_S_pg_c	-archive in/wkfl3_S_pg.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
+wkfl3_P_pg_0	-archive in/wkfl3_P_pg.asn -outfmt 0
+wkfl3_P_pg_c	-archive in/wkfl3_P_pg.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
+wkfl3_P_pge_c	-archive in/wkfl3_P_pge.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
+wkfl3_P_epg_c	-archive in/wkfl3_P_epg.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
+wkfl3_Lx_gp_0	-archive in/wkfl3_Lx_gp.asn -outfmt 0
+wkfl3_Lx_gp_c	-archive in/wkfl3_Lx_gp.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
+wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
+wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

@@ -1,0 +1,9 @@
+- `losat blast_formatter` now writes NCBI BLAST+ 2.17.0's bytes for archives whose alignments name an
+  accession alone (`pir|AB12|`) that several query or `-subject` sequences hold alike as a name only
+  (`gb||AB12`, `prf||AB12`, `emb||AB12`, also beside a `gb|AB12.1|`), in every output format; LOSAT
+  refused them before. NCBI takes the last of them in the order it made its records of their ids
+  (an accession with a version first), unless the one taken before is better; in the archive's
+  first object that is the order of the sequences and their ids in the archive, which LOSAT now
+  follows, also for queries given as locations whose lookups go to the `-subject` sequences. In a
+  later object of the archive NCBI's records come from memory that the object before freed, so its
+  choice follows memory addresses: LOSAT refuses such an archive with that case named.

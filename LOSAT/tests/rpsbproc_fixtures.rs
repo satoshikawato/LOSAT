@@ -21,6 +21,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod temp_support;
+use temp_support::SYSTEM_WIDE_REGISTRY;
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rpsbproc")
 }
@@ -153,12 +156,6 @@ fn set_up(dir: &Path, setup: &str) {
         set_up_part(dir, part);
     }
 }
-
-// NCBI reference (598d8ae6): c++/src/corelib/metareg.cpp:284-303 (cited at
-// `ncbi_environment::SYSTEM_WIDE_REGISTRY`): the registry file that NCBI's application reads in
-// the current directory is `.ncbirc`, and `ncbi.ini` on Windows (`eName_RcOrIni`). The fixtures were frozen on Linux
-// with `.ncbirc`; a Windows run gives the file the name its NCBI reads.
-const SYSTEM_WIDE_REGISTRY: &str = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
 
 /// One part of `set_up`.
 fn set_up_part(dir: &Path, setup: &str) {

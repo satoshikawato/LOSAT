@@ -6,12 +6,17 @@
 //! alias file and of a binary seqid list replaced by `<DATE>`, its size `*`), frozen from the oracle
 //! of row RG-D2a (2026-11-24; README.md of the directory). NCBI is not run here. A row whose
 //! output file cannot be made, which NCBI ends with exit status 0, ends with LOSAT's text of a
-//! failed write and exit status 6 (`failed_write_end`).
+//! failed write and exit status 6 (`failed_write_end`). On Windows the expected bytes are NCBI's as
+//! its code writes them there: the paths of its messages (`ncbi_windows_paths`), the titles it takes
+//! from a path given with `/` (`as_on_linux`) and the rows whose input it reads otherwise there
+//! (`READ_ON_WINDOWS_AS`).
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
 
 mod temp_support;
 
@@ -163,7 +168,7 @@ fn with_run(bytes: &[u8], dir: &Path) -> Vec<u8> {
 fn run(dir: &Path, words: &[String]) -> Run {
     let _ = fs::remove_dir_all(dir);
     copy_tree(&fixtures().join("in"), &dir.join("in"));
-    let dir = dir.canonicalize().unwrap();
+    let dir = canonical(dir);
     let before = listing(&dir);
     let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
         .arg("blastdb_aliastool")
@@ -177,6 +182,7 @@ fn run(dir: &Path, words: &[String]) -> Run {
         if before.get(path) == Some(bytes) {
             continue;
         }
+        let bytes = &as_on_linux(path, bytes, words);
         match masked(path, bytes) {
             Some(masked) => files.push_str(&format!("{path}\t*\t{:016x}\n", fnv1a64(&masked))),
             None => files.push_str(&format!(
@@ -195,6 +201,98 @@ fn run(dir: &Path, words: &[String]) -> Run {
         output.status.code().unwrap(),
         files,
     )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:50-59
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:409-412
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:586-591
+/// The bytes `bytes` of the file `path` that the row `words` made, as NCBI's Linux build, whose
+/// bytes are frozen, writes them. The title that NCBI's blastdb_aliastool takes from a path of the
+/// command line is the path after its last separator of the platform (`SeqDB_RemoveDirName`:
+/// `CFile::GetPathSeparator()`, `\` on Windows), so on Windows a path given with `/` keeps its
+/// directories in the title: an alias file's `TITLE in/p4 limited by ...` (`-db in/p4` without
+/// `-title`) and a binary seqid list's title `in/ids.txt` (`-seqid_file_in in/ids.txt` without
+/// `-seqid_title`, whose title length and file size fields count them). They are taken out again
+/// here. Off Windows, and for a file without that title, the bytes are as they are, so a title
+/// that is not NCBI's still differs.
+fn as_on_linux(path: &str, bytes: &[u8], words: &[String]) -> Vec<u8> {
+    let value = |option: &str| {
+        words
+            .windows(2)
+            .find(|pair| pair[0] == option)
+            .map(|pair| pair[1].as_str())
+    };
+    // The directories (up to the last `/`) of the path `option` names, when no title option
+    // `title` replaces the title taken from it.
+    let directories = |option: &str, title: &str| {
+        let path = value(option).filter(|_| cfg!(windows) && value(title).is_none())?;
+        path.rfind('/').map(|at| path[..=at].as_bytes())
+    };
+    if path.ends_with(".pal") || path.ends_with(".nal") {
+        if let Some(dir) = directories("-db", "-title") {
+            let line = [b"TITLE ".as_slice(), dir].concat();
+            let at = (0..bytes.len())
+                .find(|&at| (at == 0 || bytes[at - 1] == b'\n') && bytes[at..].starts_with(&line));
+            if let Some(at) = at {
+                return [&bytes[..at + b"TITLE ".len()], &bytes[at + line.len()..]].concat();
+            }
+        }
+    }
+    if path.ends_with(".bsl") && bytes.len() > 21 && bytes[0] == 0 {
+        if let Some(dir) = directories("-seqid_file_in", "-seqid_title") {
+            let length = u32::from_le_bytes(bytes[17..21].try_into().unwrap()) as usize;
+            let size = u64::from_le_bytes(bytes[1..9].try_into().unwrap());
+            if let (Some(title), Some(size)) = (
+                bytes.get(21..21 + length),
+                size.checked_sub(dir.len() as u64),
+            ) {
+                if let Some(rest) = title.strip_prefix(dir) {
+                    let length = u32::try_from(rest.len()).unwrap();
+                    return [
+                        &bytes[..1],
+                        &size.to_le_bytes(),
+                        &bytes[9..17],
+                        &length.to_le_bytes(),
+                        rest,
+                        &bytes[21 + title.len()..],
+                    ]
+                    .concat();
+                }
+            }
+        }
+    }
+    bytes.to_vec()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:167-169
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:580-585
+/// The rows whose input NCBI's build for Windows reads as other bytes than its Linux build, and the
+/// row of the bytes it reads there, whose NCBI run is the row's on Windows: `-gi_file_in` is an
+/// input file opened without `fBinary`, which the C runtime of Windows reads in text mode (`\r\n`
+/// as `\n`, the end at a Ctrl-Z), so G06's `in/gi_crlf.txt` is read there as G17's `in/gi_lf.txt`
+/// (`text_mode_pairs_name_the_bytes_windows_reads` checks each pair on every platform).
+const READ_ON_WINDOWS_AS: [(&str, &str); 1] = [("G06", "G17")];
+
+/// The row whose NCBI run the row `name` gives on this platform (`READ_ON_WINDOWS_AS`).
+fn ncbi_row(name: &str) -> &str {
+    READ_ON_WINDOWS_AS
+        .iter()
+        .find(|(row, _)| cfg!(windows) && *row == name)
+        .map_or(name, |(_, read_as)| read_as)
+}
+
+/// NCBI's run `ncbi` with the paths of its messages as NCBI's code writes them on the platform of
+/// the run (`ncbi_paths_on_windows` of the run's directory `<RUN>` on Windows).
+fn paths_on_platform(ncbi: Run) -> Run {
+    if !cfg!(windows) {
+        return ncbi;
+    }
+    let on_windows = |bytes: Vec<u8>| match String::from_utf8(bytes) {
+        Ok(text) => ncbi_paths_on_windows(&text, &["<RUN>"]).into_bytes(),
+        Err(error) => error.into_bytes(),
+    };
+    let (out, err, status, files) = ncbi;
+    (on_windows(out), on_windows(err), status, files)
 }
 
 /// NCBI's run of the row `name`, its standard error in LOSAT's words (`losat::wording`).
@@ -257,7 +355,7 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
     for (name, words) in cases() {
         let dir = scratch(&name);
         let got = run(&dir, &words);
-        let want = failed_write_end(&dir, &words, expected(&name));
+        let want = failed_write_end(&dir, &words, paths_on_platform(expected(ncbi_row(&name))));
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\
@@ -277,4 +375,35 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
         }
     }
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
+}
+
+/// Each pair of `READ_ON_WINDOWS_AS`: the second row is the first with its input file replaced by
+/// one of the bytes that the text mode of Windows reads from it (before the first Ctrl-Z, each
+/// `\r\n` as `\n`), and the bytes differ, so the pair is not a row that runs as on Linux.
+#[test]
+fn text_mode_pairs_name_the_bytes_windows_reads() {
+    let rows: BTreeMap<String, Vec<String>> = cases().into_iter().collect();
+    for (row, read_as) in READ_ON_WINDOWS_AS {
+        let (words, read_as_words) = (&rows[row], &rows[read_as]);
+        let at = words.iter().position(|word| word == "-gi_file_in").unwrap() + 1;
+        let mut replaced = words.clone();
+        replaced[at].clone_from(&read_as_words[at]);
+        assert_eq!(&replaced, read_as_words, "{row} and {read_as}");
+        let bytes = fs::read(fixtures().join(&words[at])).unwrap();
+        let mut text_mode = Vec::new();
+        for (i, &byte) in bytes.iter().enumerate() {
+            match byte {
+                0x1a => break,
+                b'\r' if bytes.get(i + 1) == Some(&b'\n') => {}
+                _ => text_mode.push(byte),
+            }
+        }
+        assert_ne!(text_mode, bytes, "{row}: {} reads the same on Windows", words[at]);
+        assert_eq!(
+            text_mode,
+            fs::read(fixtures().join(&read_as_words[at])).unwrap(),
+            "{read_as}: {}",
+            read_as_words[at]
+        );
+    }
 }

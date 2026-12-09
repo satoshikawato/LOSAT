@@ -140,16 +140,20 @@ fn the_statistics_read_oid_0_where_the_searches_open_their_database() {
             "{case}"
         );
     }
-    // The open refuses the read of OID 0's length: each program's database error.
-    let empty = "/e.nsq: unsupported database: the sequence file has no bytes";
-    let past = "/pp.pin: unsupported database: the index file ends inside its offset arrays (8 \
-                bytes wanted at offset 4092";
+    // The open refuses the read of OID 0's length: each program's database error, which names the
+    // volume's file in the database's folder with the separator of the platform.
+    let sep = std::path::MAIN_SEPARATOR;
+    let empty = format!("{sep}e.nsq: unsupported database: the sequence file has no bytes");
+    let past = format!(
+        "{sep}pp.pin: unsupported database: the index file ends inside its offset arrays (8 \
+         bytes wanted at offset 4092"
+    );
     for (program, query, db, reason) in [
-        ("blastn", "q.fna", "e0", empty),
-        ("tblastn", "q.faa", "e0", empty),
-        ("tblastx", "q.fna", "e0", empty),
-        ("blastp", "q.faa", "pp0", past),
-        ("blastx", "q.fna", "pp0", past),
+        ("blastn", "q.fna", "e0", &empty),
+        ("tblastn", "q.faa", "e0", &empty),
+        ("tblastx", "q.fna", "e0", &empty),
+        ("blastp", "q.faa", "pp0", &past),
+        ("blastx", "q.fna", "pp0", &past),
     ] {
         let output = losat(&dir, &[program, "-query", query, "-db", db, "-outfmt", "0"]);
         let stderr = String::from_utf8_lossy(&output.stderr);

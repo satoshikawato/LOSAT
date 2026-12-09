@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::library_examples::example_binary;
-use crate::ncbi_windows_paths::{alias_list_path_on_windows, canonical, ncbi_paths_on_windows};
+use crate::ncbi_windows_paths::{
+    alias_list_path_on_windows, canonical, ncbi_paths_on_windows, search_path_on_platform,
+};
 
 /// The fixtures of `program`.
 fn fixtures(program: &str) -> PathBuf {
@@ -37,7 +39,9 @@ struct Case {
 
 /// The variables of the first words of `words` of the form `NAME=value` (`NAME` in upper case,
 /// digits and `_`, not starting with a digit, such as `BLASTDB`, where the taxonomy database is,
-/// or `BL2SEQ_LEGACY`), taken out of `words`: the shell's assignments before the command.
+/// or `BL2SEQ_LEGACY`), taken out of `words`: the shell's assignments before the command. A
+/// search path (`BLASTDB`) of the Linux probe is written as NCBI's code on the platform of the
+/// run splits it (`search_path_on_platform`).
 pub(crate) fn take_variables(words: &mut Vec<String>) -> Vec<(String, String)> {
     let mut variables = Vec::new();
     while let Some((name, value)) = words.first().and_then(|word| word.split_once('=')) {
@@ -49,7 +53,12 @@ pub(crate) fn take_variables(words: &mut Vec<String>) -> Vec<(String, String)> {
         {
             break;
         }
-        variables.push((name.to_string(), value.to_string()));
+        let value = if name == "BLASTDB" {
+            search_path_on_platform(value)
+        } else {
+            value.to_string()
+        };
+        variables.push((name.to_string(), value));
         words.remove(0);
     }
     variables

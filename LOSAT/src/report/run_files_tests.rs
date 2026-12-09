@@ -2754,6 +2754,49 @@ fn shared_opening_debug_does_not_deadlock_while_locked() {
     assert!(locked.contains("name: \"<locked>\""), "{locked}");
 }
 
+/// The run's command line that a SAM `@PG` line writes (`OpenFiles::cmdline_args`): the command
+/// line's process's arguments (`of_command_line`), LOSAT Web's `losat <program> ` and each word,
+/// each followed by one space and as its bytes (`with_words`), none for a library call or a run
+/// without words (`new`, `disk`) (line WUX, WUX-3 E2).
+#[test]
+fn a_run_s_command_line_is_the_process_s_the_web_s_words_or_none() {
+    use std::ffi::OsString;
+    let receiver = RunFiles::receiver(Arc::new(Kept::default()));
+    assert_eq!(
+        OpenFiles::new(&RunFiles::Disk)
+            .of_command_line()
+            .cmdline_args(),
+        Some(crate::cli::command_line_bytes())
+    );
+    let words = ["-archive", "a b.asn", "-outfmt", "17 SQ", ""].map(OsString::from);
+    assert_eq!(
+        OpenFiles::new(&receiver)
+            .with_words("blast_formatter", &words)
+            .cmdline_args(),
+        Some(b"losat blast_formatter -archive a b.asn -outfmt 17 SQ  ".to_vec())
+    );
+    assert_eq!(
+        OpenFiles::new(&receiver)
+            .with_words("windowmasker", &[])
+            .cmdline_args(),
+        Some(b"losat windowmasker ".to_vec())
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = [OsString::from_vec(b"-out\xffx".to_vec())];
+        assert_eq!(
+            OpenFiles::new(&receiver)
+                .with_words("blast_formatter", &raw)
+                .cmdline_args(),
+            Some(b"losat blast_formatter -out\xffx ".to_vec())
+        );
+    }
+    assert_eq!(OpenFiles::new(&receiver).cmdline_args(), None);
+    assert_eq!(OpenFiles::new(&RunFiles::Disk).cmdline_args(), None);
+    assert_eq!(OpenFiles::disk().cmdline_args(), None);
+}
+
 // The -logfile check's question
 // (`can_create`) has `create`'s answer and makes and empties nothing (an existing file is opened
 // and closed). On `Disk`, on every platform: a new name, a missing folder, a file as a folder, a

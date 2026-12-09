@@ -4236,3 +4236,26 @@ wkf_mu_m1_0	-archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0
 # Rows from d65_bm2_11 on (line WQA-AR item D65, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build of 2.17.0 on ws), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs in/d65_bm2.xml and in/d65_bctrl2.xml: ncbi/bad_title_1_11_xml.out (NCBI's XML archive of in/bad1.asn) with the DefLine user field `>q1 query one` as `a&#xA;&#xA;b` and the first query's title `q1 query#one` as `q1 query&#x9;one` (in/d65_bctrl2.xml: `q1 queryXone`), made by web-qa-20261119/fix-d65/p/mk_b.py (probe P-D65). NCBI's ASN.1 text writer writes the UTF8String's two ends of line as they are and leaves them out of its line count: its 803.7 post of the TAB names line 23 of physical line 25; d65_bctrl2_11 has no post.
 d65_bm2_11	-archive in/d65_bm2.xml -outfmt 11
 d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
+# Rows of item 6j (agents 6J-2 and 6J-2b of ad-RG-F3-72, 2026-12-08; impl_6j.md): the tables (-outfmt 6, 7, 10) of the item 6h archives in/6h_{bn,bp,tn,tx,bnf,bnt,bpacc}.asn, whose rows include subjects that no Bioseq holds (a local or SRA Seq-id that neither the request nor the database holds). NCBI BLAST+ 2.17.0 ran twice on each row (by remaining-gaps-20261112/F/f3/tmp/6j2/tools/ncbi6j.py) with identical bytes except 6j_bp_tax. Such a row prints the values of an empty Bioseq handle: where a subject field is asked ('Unknown', 0, the Seq-ids of the rows before it), the row ends at the subject block; where none is, slen is 4294967295 and the alignment block reads the row (6j_bn_n, 6j_bp_n); reading its letters (qseq, sseq, btop, positive; nident, mismatch and pident outside blastn) throws NCBI's alignment exception at the subject's Bioseq handle (exit 255, the rows before it written). The accession fields (sacc, saccver; the default tables), the minus-strand frame of a translated subject and the staxid of a query's first row have no NCBI result (a null pointer with a stack trace of run addresses, or an uninitialised taxid): LOSAT writes NCBI's bytes up to that field and refuses by name.
+6j_bn_g	-archive in/6h_bn.asn -outfmt '6 qseqid sseqid sgi sallseqid sallgi sallacc slen sstrand qstart qend sstart send length pident nident mismatch gaps evalue bitscore qcovs qcovhsp'
+6j_bn_gseq	-archive in/6h_bn.asn -outfmt '6 qseqid sseqid qseq sseq nident positive'
+6j_bnt_g7	BLASTDB=../seqdb/taxdb/good -archive in/6h_bnt.asn -outfmt '7 qseqid sseqid staxid ssciname scomname sskingdom staxids sscinames stitle salltitles'
+6j_bnf_g10	-archive in/6h_bnf.asn -outfmt '10 qseqid sseqid sallseqid stitle sstrand qlen slen qstart send evalue'
+6j_bn_n	-archive in/6h_bn.asn -outfmt '6 qseqid slen qstart qend sstart send length nident mismatch pident gaps gapopen frames qframe sframe evalue bitscore score'
+6j_bp_n	-archive in/6h_bp.asn -outfmt '6 qseqid qlen slen qstart qend sstart send length gaps gapopen evalue bitscore score qcovs qcovhsp'
+6j_tx_sframe	-archive in/6h_tx.asn -outfmt '6 qseqid sframe'
+6j_tx_g	-archive in/6h_tx.asn -outfmt '6 qseqid sseqid qstart sframe frames'
+6j_bpacc_nseq	-archive in/6h_bpacc.asn -outfmt '6 qseqid sstart qseq sseq'
+6j_bpacc_nid	-archive in/6h_bpacc.asn -outfmt '6 qseqid nident'
+6j_bn_nseq	-archive in/6h_bn.asn -outfmt '6 qseqid nident qseq'
+6j_tn_btop	-archive in/6h_tn.asn -outfmt '6 qseqid btop'
+6j_bn_acc	-archive in/6h_bn.asn -outfmt '6 qseqid sseqid sacc'
+6j_bnf_10	-archive in/6h_bnf.asn -outfmt 10
+6j_tx_nframe	-archive in/6h_tx.asn -outfmt '6 qseqid qstart sframe'
+6j_bp_tax	-archive in/6h_bp.asn -outfmt '6 qseqid staxid'
+# Rows 6j_bn_tn_* (item 6j, agent 6J-3b of ad-RG-F3-74, 2026-12-09; review R-6J-1's M-1): in/6j_bn_tn.asn = in/6h_bn.asn then in/6h_tn.asn (a BLASTN archive, then a TBLASTN archive of the same database), whose TBLASTN rows (Std-segs) include subjects that no Bioseq holds. NCBI BLAST+ 2.17.0 ran twice on each row with identical bytes except the stack's run addresses of 6j_bn_tn_frs. The report's program (BLASTN, whose formatter fetches no letters) decides whether such a row's mismatch, pident and nident read the subject's letters (they do not: NCBI writes the rows); the row's form (a translated Std-seg) decides whether its minus-strand subject frame reads the empty Bioseq handle (6j_bn_tn_frs: a null pointer; LOSAT writes NCBI's bytes up to that field and refuses).
+6j_bn_tn_mis	-archive in/6j_bn_tn.asn -outfmt '6 qseqid mismatch'
+6j_bn_tn_pid	-archive in/6j_bn_tn.asn -outfmt '6 qseqid pident nident length'
+6j_bn_tn_7mis	-archive in/6j_bn_tn.asn -outfmt '7 qseqid mismatch evalue'
+6j_bn_tn_nid	-archive in/6j_bn_tn.asn -outfmt '6 qseqid nident'
+6j_bn_tn_frs	-archive in/6j_bn_tn.asn -outfmt '6 qseqid sstart sframe'

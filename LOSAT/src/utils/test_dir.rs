@@ -1,7 +1,8 @@
 //! The directory of the tests' temporary files, the number in their names, the guard that removes
 //! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
-//! (`d4_with_utf8_title`), and the name NCBI's database reader gives such a directory
-//! (`ncbi_dir`).
+//! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`),
+//! and a path of NCBI's text from Linux as NCBI's code writes it on the platform
+//! (`ncbi_platform_path`).
 //!
 //! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
@@ -145,4 +146,18 @@ pub(crate) fn ncbi_dir(dir: &std::path::Path) -> std::path::PathBuf {
     } else {
         dir.to_path_buf()
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:95-114
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:430-436
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
+// NCBI's code joins the parts of a path with the platform's separator (`DIR_SEPARATOR`, returned
+// by `CDirEntry::GetPathSeparator`; `AddTrailingPathSeparator`, `ConcatPath`, `NormalizePath`),
+// and its database reader writes every separator of a database's name as that separator
+// (`SeqDB_ConvertOSPath`): `\` on Windows, `/` elsewhere.
+/// `path`, a path of NCBI's text from Linux or the part of a path that NCBI's code joins, written
+/// with `/`, as NCBI's code writes it on this platform: every `/` is `\` on Windows; unchanged
+/// elsewhere. A part that NCBI's code writes as it was given (a name as typed) is not passed.
+pub(crate) fn ncbi_platform_path(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }

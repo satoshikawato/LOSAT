@@ -31,7 +31,11 @@ fn make_path_joins_an_absolute_name_as_any_other() {
 
 #[test]
 fn the_entries_of_a_directory_are_named_after_its_reset_path() {
-    assert_eq!(entries_base(b"/run/in//"), b"/run/in/");
+    // `AddTrailingPathSeparator` adds the platform's separator (`\` on Windows).
+    assert_eq!(
+        entries_base(b"/run/in//"),
+        [&b"/run/in"[..], &[RULES.separator()]].concat()
+    );
     assert_eq!(entries_base(b"/"), b"/");
     assert_eq!(entries_base(b""), [b'.', RULES.separator()]);
 }

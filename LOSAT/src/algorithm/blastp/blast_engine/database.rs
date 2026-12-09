@@ -2538,13 +2538,17 @@ impl ListedTitles<'_> {
     /// another batch reached first. Where the pairwise report writes a found query's title in a
     /// description line (`run.writers`, `FoundWriters::describes_found`), the check also notes the
     /// query that the scope finds by the subject's display id (`FoundShown::note_described`, line
-    /// RG item X7-3; `refuse_display_ids_of_queries` refuses what it does not note).
+    /// RG item X7-3; `refuse_display_ids_of_queries` refuses what it does not note). Where
+    /// `throws_unwritten`, a subject whose load by its Seq-align id throws
+    /// (`ParsedSubject::lookup_throws`) is checked with `run` that does not show own-id finds
+    /// (`resolve_seen_queries`: the PSSM reads of a call whose XML2 or JSON report NCBI makes
+    /// after it dropped the queries; item PS-FQB-O4 lifts it).
     pub(super) fn refuse_ids_of_queries(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
         searched: std::ops::Range<usize>,
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
-        run: &crate::report::query_bioseq::SeenRun<'_, '_>,
+        (run, throws_unwritten): (&crate::report::query_bioseq::SeenRun<'_, '_>, bool),
     ) -> Result<()> {
         if self.parsed.is_empty() {
             return Ok(());
@@ -2559,6 +2563,17 @@ impl ListedTitles<'_> {
                 let rank = hsp_list.oid as usize;
                 if let Some(subject) = &self.parsed[rank] {
                     let ordinal = self.listed.ordinals[rank];
+                    let unshown;
+                    let run = if throws_unwritten && subject.lookup_throws().is_some() {
+                        unshown = crate::report::query_bioseq::SeenRun {
+                            shows: false,
+                            known: run.known.clone(),
+                            ..*run
+                        };
+                        &unshown
+                    } else {
+                        run
+                    };
                     crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,

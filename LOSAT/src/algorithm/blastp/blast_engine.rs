@@ -11407,6 +11407,27 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
     args.delta.is_some() || args.domain_formatter.is_some()
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
+/// Whether the call writes an XML2 or JSON report (outfmt 13 to 16) that NCBI makes after it
+/// dropped the call's queries from its scope (`report_write::xml2_query_dropped`): the one rule
+/// of the call's refusals of what those reports cannot show (`refuse_dropped_hits`) and of its
+/// check of the finds (`resolve_seen_queries`).
+fn xml2_after_drop(
+    args: &ResolvedBlastpArgs,
+    requested_formats: &[BlastpReport],
+    (reports, ranges): (&BlastpReports<'_>, &BlastpRanges<'_>),
+    database: bool,
+) -> bool {
+    requested_formats
+        .iter()
+        .any(|format| matches!(format, BlastpReport::Xml2(_)))
+        && report_write::xml2_query_dropped(
+            args,
+            database,
+            report_write::xml2_call_queries(args, reports, ranges),
+        )
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:293-381
@@ -11489,6 +11510,19 @@ fn resolve_seen_queries(
         // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
         found: crate::report::query_bioseq::NOT_COMPARED,
     };
+    // A sequence that the scope finds as a query by its own Seq-align id and whose load by that
+    // id throws (`ParsedSubject::lookup_throws`), in a call that reads a PSSM (`psi_reads`) and
+    // writes an XML2 or JSON report made after NCBI dropped its queries: NCBI's report writes
+    // the sequence's `Hit` as its catch, which LOSAT's walk of the rounds' held reports does not
+    // write yet. The check keeps for it the refusal of such finds in a call that reads a PSSM
+    // (`SeenRun::shows` false); item PS-FQB-O4 lifts it.
+    let throws_unwritten = psi_reads
+        && xml2_after_drop(
+            args,
+            requested_formats,
+            (reports, batch_scopes.ranges),
+            true,
+        );
     // A call of the run's queries (not psiblast's rounds) reports its batches one by one: the
     // holders of a batch's reported sequence are the queries up to the batch's last, which
     // NCBI's scope holds at its prefetch (in outfmt 5, whose scope the formatter keeps, the
@@ -11509,11 +11543,21 @@ fn resolve_seen_queries(
                 record: &held,
                 ..run
             };
-            titles.refuse_ids_of_queries(hit_lists, batch.searched.clone(), scopes, &batch_run)?;
+            titles.refuse_ids_of_queries(
+                hit_lists,
+                batch.searched.clone(),
+                scopes,
+                (&batch_run, throws_unwritten),
+            )?;
             checked = checked.max(batch.searched.end);
         }
     }
-    titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)
+    titles.refuse_ids_of_queries(
+        hit_lists,
+        checked..hit_lists.len(),
+        scopes,
+        (&run, throws_unwritten),
+    )
 }
 
 /// A call of `query_records` against `subject_source`: its search and NCBI's reads of its
@@ -12679,19 +12723,16 @@ fn prefetch_call<'a>(
             outputs.formats.iter().map(|format| format.outfmt),
         ),
     };
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
-    // Whether the call's XML2 and JSON reports are made after NCBI dropped the call's queries
-    // from its scope (`report_write::xml2_query_dropped`).
     let xml2 = requested_formats
         .iter()
         .filter(|format| matches!(format, BlastpReport::Xml2(_)))
         .count();
-    let dropped = xml2 > 0
-        && report_write::xml2_query_dropped(
-            &args,
-            database.is_some(),
-            report_write::xml2_call_queries(&args, reports, ranges),
-        );
+    let dropped = xml2_after_drop(
+        &args,
+        &requested_formats,
+        (reports, ranges),
+        database.is_some(),
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:371-375
     // A `-show_domain_hits` domain section (`args.domain_formatter`) whose every report is such
     // an XML2 or JSON report shows no query of its batch for a domain database sequence: NCBI's

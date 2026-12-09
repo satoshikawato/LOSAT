@@ -1191,31 +1191,16 @@ enum SubjectHeading<'a> {
 
 impl SubjectHeading<'_> {
     /// How many headings NCBI starts for the subject (`QueryGroup::heading_rank`): none where its
-    /// load throws (`DatabaseHeading::Skipped`), one for each alignment where the heading cannot
-    /// be made (NCBI's line in place of each alignment), else one. With `-html` (`html`, the
-    /// subject's `s_idx` and `parsed` as its writer's) the heading is made as its writer makes it
-    /// for each alignment (`skipped_id`): its id links come first, and the registry can fail them
-    /// (`HtmlHeading::skips`); its rank does not decide that.
-    fn starts(
-        self,
-        protein: bool,
-        html: Option<HtmlHeading<'_>>,
-        parsed: ParsedSubjects<'_>,
-        s_idx: u32,
-    ) -> super::x_pairwise_par::HeadingStarts {
+    /// load throws (`DatabaseHeading::Skipped`), one for each alignment where the heading's title
+    /// cannot be made (NCBI's line in place of each alignment), else one.
+    fn starts(self, protein: bool) -> super::x_pairwise_par::HeadingStarts {
         use super::x_pairwise_par::HeadingStarts;
-        let throws = match (self, html) {
-            (SubjectHeading::Database(DatabaseHeading::Skipped(_)), _) => {
-                return HeadingStarts::Never
-            }
-            (_, Some(html)) => matches!(
-                self.skipped_id(protein, Some(html), parsed, s_idx),
-                Ok(Some(_))
-            ),
-            (SubjectHeading::Database(heading), None) => {
+        let throws = match self {
+            SubjectHeading::Database(DatabaseHeading::Skipped(_)) => return HeadingStarts::Never,
+            SubjectHeading::Database(heading) => {
                 matches!(heading.skipped_id(protein, None), Ok(Some(_)))
             }
-            (SubjectHeading::Record(title), None) => {
+            SubjectHeading::Record(title) => {
                 super::defline::generate_defline_throws(title, protein)
             }
         };
@@ -1223,6 +1208,31 @@ impl SubjectHeading<'_> {
             HeadingStarts::EachAlignment
         } else {
             HeadingStarts::Once
+        }
+    }
+
+    /// `starts` with `-html` (`html`, the subject's `s_idx` and `parsed` as its writer's): the
+    /// heading is made as its writer makes it for each alignment (`skipped_id`): its id links
+    /// come first, and the registry can fail them (`HtmlHeading::skips`); its rank does not
+    /// decide that.
+    fn html_starts(
+        self,
+        protein: bool,
+        html: HtmlHeading<'_>,
+        parsed: ParsedSubjects<'_>,
+        s_idx: u32,
+    ) -> super::x_pairwise_par::HeadingStarts {
+        use super::x_pairwise_par::HeadingStarts;
+        match self {
+            SubjectHeading::Database(DatabaseHeading::Skipped(_)) => HeadingStarts::Never,
+            _ if matches!(
+                self.skipped_id(protein, Some(html), parsed, s_idx),
+                Ok(Some(_))
+            ) =>
+            {
+                HeadingStarts::EachAlignment
+            }
+            _ => HeadingStarts::Once,
         }
     }
 
@@ -1380,9 +1390,9 @@ fn group_heading_plain(
 /// (`QueryGroup::heading_rank` with `heading_of`), made only then. A subject whose alignments
 /// follow a shown alignment of a matching Seq-align id has no heading (`QueryGroup::continues`,
 /// `write_continued_part`; `plain_of`: `group_heading_plain`). With `-html` the walk tells the
-/// headings that start as the writer makes them (`SubjectHeading::starts` with `html`), and
-/// where the registry fails every id link (`HtmlReport::links_throw`) no heading certainly
-/// starts once.
+/// headings that start as the writer makes them (`SubjectHeading::html_starts`), and where the
+/// registry fails every id link (`HtmlReport::links_throw`) no heading certainly starts once;
+/// without it the walk is `SubjectHeading::starts`'s alone.
 #[allow(clippy::too_many_arguments)]
 fn write_subject_part<'h, W: Write>(
     writer: &mut W,
@@ -1404,15 +1414,9 @@ fn write_subject_part<'h, W: Write>(
     // the run's own of a subject with parsed Seq-ids (`run_ids`, `PairwiseConfig::run_ids`: it
     // can be another of the sequence's ids than its parsed subject's), `gnl|BL_ORD_ID|n` of a
     // database sequence without parsed Seq-ids (its OID); with the headings the subject starts,
-    // made only where asked. With `-html` a heading that the walk does not know to start once
-    // (`plain_of`) is made as its writer makes it (`starts`, its links' posts set aside in
-    // `walk_posts`), as the registry can fail its id links.
-    let links_throw = html.is_some_and(super::html_ids::HtmlReport::links_throw);
-    let plain_of = |subject: u32| !links_throw && plain_of(subject);
-    let walk_posts = std::cell::RefCell::new(Vec::new());
-    let (plain_of, walk_posts) = (&plain_of, &walk_posts);
-    let id_of = |subject: u32| {
-        use super::x_pairwise_par::{AlignId, HeadingStarts};
+    // made only where asked (`walk_id`: the subject's heading and Seq-align id).
+    let walk_id = |subject: u32| {
+        use super::x_pairwise_par::AlignId;
         let heading = heading_of(subject);
         if let SubjectHeading::Database(DatabaseHeading::Skipped(_)) = heading {
             return None;
@@ -1423,44 +1427,73 @@ fn write_subject_part<'h, W: Write>(
             }
             _ => own_id(heading, records, oids, subject),
         };
-        let starts = move || match html {
-            None => heading.starts(protein, None, records, subject),
-            Some(_) if plain_of(subject) => HeadingStarts::Once,
-            Some(report) => {
-                let html = HtmlHeading {
-                    report,
-                    s_idx: subject,
-                    rank: 0,
-                    posts: walk_posts,
-                    align_id: run_ids.get(subject as usize).copied(),
-                };
-                heading.starts(protein, Some(html), records, subject)
-            }
-        };
-        Some((id, starts))
+        Some((heading, id))
+    };
+    let id_of = move |subject: u32| {
+        walk_id(subject).map(|(heading, id)| (id, move || heading.starts(protein)))
     };
     let (hits, indices) = (
         &group.subject_hits[&s_idx],
         &group.subject_hit_indices[&s_idx],
     );
-    if group.continues(s_idx, plain_of, id_of) {
-        let skip_id = || heading_of(s_idx).skip_id(records, oids, s_idx);
-        return write_continued_part(writer, probe, skip_id, hits, indices, part, write_hsp);
-    }
+    let skip_id = || heading_of(s_idx).skip_id(records, oids, s_idx);
+    // Decided once, on `html`: without `-html` the walk asks only whether the subject continues.
+    // With `-html` a heading that the walk does not know to start once (`plain_of`) is made as
+    // its writer makes it (`html_starts`, its links' posts set aside in `walk_posts`), as the
+    // registry can fail its id links, and the walk gives the heading's rank.
+    let ranked = match html {
+        None => {
+            if group.continues(s_idx, &plain_of, id_of) {
+                return write_continued_part(
+                    writer, probe, skip_id, hits, indices, part, write_hsp,
+                );
+            }
+            None
+        }
+        Some(report) => {
+            use super::x_pairwise_par::HeadingStarts;
+            let links_throw = report.links_throw();
+            let plain_of = |subject: u32| !links_throw && plain_of(subject);
+            let walk_posts = std::cell::RefCell::new(Vec::new());
+            let (plain_of, walk_posts) = (&plain_of, &walk_posts);
+            let id_of = |subject: u32| {
+                walk_id(subject).map(|(heading, id)| {
+                    let starts = move || {
+                        if plain_of(subject) {
+                            return HeadingStarts::Once;
+                        }
+                        let html = HtmlHeading {
+                            report,
+                            s_idx: subject,
+                            rank: 0,
+                            posts: walk_posts,
+                            align_id: run_ids.get(subject as usize).copied(),
+                        };
+                        heading.html_starts(protein, html, records, subject)
+                    };
+                    (id, starts)
+                })
+            };
+            if group.continues(s_idx, plain_of, id_of) {
+                return write_continued_part(
+                    writer, probe, skip_id, hits, indices, part, write_hsp,
+                );
+            }
+            let rank = group.heading_rank(s_idx, |subject| {
+                if group.continues(subject, plain_of, id_of) {
+                    HeadingStarts::Never
+                } else {
+                    id_of(subject).map_or(HeadingStarts::Never, |(_, starts)| starts())
+                }
+            });
+            Some((report, rank))
+        }
+    };
     let posts = std::cell::RefCell::new(Vec::new());
-    let html = html.map(|report| HtmlHeading {
+    let html = ranked.map(|(report, rank)| HtmlHeading {
         report,
         s_idx,
-        rank: group.heading_rank(s_idx, |subject| {
-            if group.continues(subject, plain_of, id_of) {
-                super::x_pairwise_par::HeadingStarts::Never
-            } else {
-                id_of(subject).map_or(
-                    super::x_pairwise_par::HeadingStarts::Never,
-                    |(_, starts)| starts(),
-                )
-            }
-        }),
+        rank,
         posts: &posts,
         align_id: run_ids.get(s_idx as usize).copied(),
     });

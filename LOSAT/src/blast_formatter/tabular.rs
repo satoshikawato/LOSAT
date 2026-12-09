@@ -694,7 +694,7 @@ fn replaced_ids<'i>(
     title: &[u8],
     parse_local: bool,
 ) -> Vec<ParsedSeqId> {
-    let word = &title[..title.iter().position(|&b| b == b' ').unwrap_or(title.len())];
+    let word = crate::report::defline::first_word(title);
     ids.into_iter()
         .map(|id| match id {
             ParsedSeqId::Local(local) => {

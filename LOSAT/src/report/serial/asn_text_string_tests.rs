@@ -34,7 +34,7 @@ impl Model {
         self.line_length += bytes.len();
     }
 
-    /// `PutEolAtWordEnd(78)` on a buffer that holds the whole document.
+    /// `PutEolAtWordEnd` with the limit 78, on a buffer that holds the whole document.
     fn put_eol_at_word_end(&mut self) {
         const LIMIT: usize = 78;
         let mut line_pos = self.line_length;

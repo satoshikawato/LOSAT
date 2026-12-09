@@ -5145,7 +5145,7 @@ impl ParsedSubject {
     /// descriptors are `descriptors` (a PSSM's query of `-in_pssm` that NCBI's scope finds for a
     /// database sequence): its titles are made from them (`SourceTaxname::Described`); a record
     /// without them keeps its own.
-    pub(crate) fn described_by(
+    pub(crate) fn with_descriptors(
         mut self,
         descriptors: Option<&crate::report::defline::Descriptors>,
     ) -> Self {

@@ -112,6 +112,10 @@ pub(crate) struct BlastpXml<'a> {
     /// Override for the query title in `Iteration_message` (`PsiSearch::warning_title`: e.g. empty
     /// for deltablast's CDD PSSM whose query Bioseq has no title).
     pub warning_title: Option<&'a [u8]>,
+    /// The descriptors of psiblast's PSSM query Bioseq of `-in_pssm` that make its title in the
+    /// XML family's reports (`PsiSearch::query_source`,
+    /// `report::query_bioseq::QuerySource::descriptors_of`); `None` for queries read from FASTA.
+    pub query_descriptors: Option<&'a crate::report::defline::Descriptors>,
     /// Under `-parse_deflines`, the run's scopes of the call's queries: how NCBI shows each
     /// query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
@@ -301,6 +305,7 @@ fn write_documents<W: StructuredXml>(
             true,
             &xml.messages,
             xml.warning_title,
+            xml.query_descriptors,
             has_hits,
             |q_idx| {
                 crate::blastinput::query_batch::names_unshown_in(

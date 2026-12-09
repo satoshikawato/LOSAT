@@ -91,7 +91,7 @@ impl FoundBioseq {
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
         let believed = record.believed?;
         let subject = ParsedSubject::of_record(believed, record.title)
-            .described_by(QuerySource::descriptors_of(record.source));
+            .with_descriptors(QuerySource::descriptors_of(record.source));
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
         if failed {
@@ -162,7 +162,7 @@ impl FoundBioseq {
         ShownBioseq {
             record: Arc::new(
                 ParsedSubject::of_record(&ids, record.title)
-                    .described_by(QuerySource::descriptors_of(record.source)),
+                    .with_descriptors(QuerySource::descriptors_of(record.source)),
             ),
             source,
         }

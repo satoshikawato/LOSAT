@@ -82,7 +82,7 @@ pub struct QuerySource {
     pub taxonomy: crate::report::tabular::TabularTaxonomy,
     /// The descriptors from which `GenerateDefline` makes the Bioseq's titles
     /// (`report::defline::BioseqFacts::descriptors`): the found record's in every report
-    /// (`ParsedSubject::described_by`) and the query's own in the XML and JSON reports; `None`
+    /// (`ParsedSubject::with_descriptors`) and the query's own in the XML and JSON reports; `None`
     /// where they hold titles alone, which make the titles of the record's title as a FASTA
     /// record's.
     pub descriptors: Option<crate::report::defline::Descriptors>,

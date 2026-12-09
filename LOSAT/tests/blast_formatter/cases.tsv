@@ -4237,3 +4237,46 @@ wkf_mu_m1_0	-archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0
 # Rows from d65_bm2_11 on (line WQA-AR item D65, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build of 2.17.0 on ws), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs in/d65_bm2.xml and in/d65_bctrl2.xml: ncbi/bad_title_1_11_xml.out (NCBI's XML archive of in/bad1.asn) with the DefLine user field `>q1 query one` as `a&#xA;&#xA;b` and the first query's title `q1 query#one` as `q1 query&#x9;one` (in/d65_bctrl2.xml: `q1 queryXone`), made by web-qa-20261119/fix-d65/p/mk_b.py (probe P-D65). NCBI's ASN.1 text writer writes the UTF8String's two ends of line as they are and leaves them out of its line count: its 803.7 post of the TAB names line 23 of physical line 25; d65_bctrl2_11 has no post.
 d65_bm2_11	-archive in/d65_bm2.xml -outfmt 11
 d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
+# Rows from subjid_sg_ntsrc_6 on (2026-12-09): a -subject Bioseq without a Blast-def-line set whose Seq-ids are lcl|Subject_1 beside a gi (subjid_sg_*), gnl|BL_ORD_ID|7 (subjid_so_*), gnl|TESTDB|x1 (subjid_sn_*) or gb|AB000001.1| (subjid_sb_*, and before it subjid_bs_*), or the local id s1 beside a gi or gb|AB000001.1| (subjid_lg_*, subjid_lb_*), or gnl|BL_ORD_ID|7 alone (subjid_ord); each with its title (_t), a BioSource of Homo sapiens (_src), no title (_nt) or no title and the BioSource (_ntsrc); subjidp_* the same on in/bp_subject.asn. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false (the subjid_*_6, _6p and _0 rows run twice, identical). Inputs: edits of in/bn.asn and in/bp_subject.asn (Subject_1's ids, title and BioSource; the Seq-align's subject id lcl|Subject_1, s1 in subjid_lg_*, gb|AB000001.1| in subjid_lb_*, gnl|BL_ORD_ID|7 in subjid_ord). The tabular sseqid puts the first word of the Bioseq's generated title in the place of a lcl|Subject_ or gnl|BL_ORD_ID id (s_ReplaceLocalId, then GetSeqIdList: `Homo` of the BioSource where the Bioseq has no title, the id kept where that title is empty); the outfmt 0 heading of such a Bioseq (x_PrintDefLine without def-lines) hides a best id holding lcl|Subject_ or gnl|BL_ORD_ID, keeps `gi|N|` with -show_gis and the -html anchor, and always writes the space before the title.
+subjid_sg_ntsrc_6	-archive in/subjid_sg_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sg_ntsrc_6p	-archive in/subjid_sg_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
+subjid_sg_ntsrc_0	-archive in/subjid_sg_ntsrc.asn -outfmt 0
+subjid_sg_t_0	-archive in/subjid_sg_t.asn -outfmt 0
+subjid_sg_src_0	-archive in/subjid_sg_src.asn -outfmt 0
+subjid_sg_nt_0	-archive in/subjid_sg_nt.asn -outfmt 0
+subjid_so_ntsrc_6	-archive in/subjid_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_so_ntsrc_6p	-archive in/subjid_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
+subjid_so_ntsrc_0	-archive in/subjid_so_ntsrc.asn -outfmt 0
+subjid_so_t_0	-archive in/subjid_so_t.asn -outfmt 0
+subjid_so_src_0	-archive in/subjid_so_src.asn -outfmt 0
+subjid_so_nt_0	-archive in/subjid_so_nt.asn -outfmt 0
+subjid_sn_ntsrc_6	-archive in/subjid_sn_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sn_ntsrc_6p	-archive in/subjid_sn_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
+subjid_sn_ntsrc_0	-archive in/subjid_sn_ntsrc.asn -outfmt 0
+subjid_sn_t_0	-archive in/subjid_sn_t.asn -outfmt 0
+subjid_sn_src_0	-archive in/subjid_sn_src.asn -outfmt 0
+subjid_sn_nt_0	-archive in/subjid_sn_nt.asn -outfmt 0
+subjid_sg_t_0g	-archive in/subjid_sg_t.asn -outfmt 0 -show_gis
+subjid_sg_t_0h	-archive in/subjid_sg_t.asn -outfmt 0 -html
+subjid_so_t_0g	-archive in/subjid_so_t.asn -outfmt 0 -show_gis
+subjid_so_t_0h	-archive in/subjid_so_t.asn -outfmt 0 -html
+subjid_sg_nt_0g	-archive in/subjid_sg_nt.asn -outfmt 0 -show_gis
+subjid_sg_nt_0h	-archive in/subjid_sg_nt.asn -outfmt 0 -html
+subjid_ord_0	-archive in/subjid_ord.asn -outfmt 0
+subjid_ord_0g	-archive in/subjid_ord.asn -outfmt 0 -show_gis
+subjid_sg_nt_6	-archive in/subjid_sg_nt.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sg_src_6	-archive in/subjid_sg_src.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sb_ntsrc_6	-archive in/subjid_sb_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sb_ntsrc_0	-archive in/subjid_sb_ntsrc.asn -outfmt 0
+subjid_lg_ntsrc_6	-archive in/subjid_lg_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_lg_ntsrc_0	-archive in/subjid_lg_ntsrc.asn -outfmt 0
+subjid_bs_ntsrc_6	-archive in/subjid_bs_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_bs_ntsrc_0	-archive in/subjid_bs_ntsrc.asn -outfmt 0
+subjid_lb_t_0	-archive in/subjid_lb_t.asn -outfmt 0
+subjidp_so_ntsrc_6	-archive in/subjidp_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjidp_so_ntsrc_6p	-archive in/subjidp_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
+subjidp_sb_ntsrc_6	-archive in/subjidp_sb_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_lg_t_0g	-archive in/subjid_lg_t.asn -outfmt 0 -show_gis
+subjid_lg_t_0h	-archive in/subjid_lg_t.asn -outfmt 0 -html
+subjid_ord_0h	-archive in/subjid_ord.asn -outfmt 0 -html
+subjid_ord_6	-archive in/subjid_ord.asn -outfmt '6 sseqid stitle salltitles sallseqid'

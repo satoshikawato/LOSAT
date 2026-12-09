@@ -1,0 +1,62 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: in/nA.fa).
+           1 sequences; 400 total letters
+
+
+
+Query= pq1 protein query one
+
+Length=66
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+gi|123456|  s1 subject one                                            137     1e-48
+
+
+>gi|123456| s1 subject one
+Length=400
+
+ Score = 137 bits (344),  Expect = 1e-48, Method: Compositional matrix adjust.
+ Identities = 66/66 (100%), Positives = 66/66 (100%), Gaps = 0/66 (0%)
+ Frame = +3
+
+Query  1    KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISRDLGWRWWSTTVVSRGAGTQ  60
+            KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISRDLGWRWWSTTVVSRGAGTQ
+Sbjct  96   KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISRDLGWRWWSTTVVSRGAGTQ  275
+
+Query  61   LALFTP  66
+            LALFTP
+Sbjct  276  LALFTP  293
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.136    0.457    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 6888
+
+
+  Database: User specified sequence set (Input: in/nA.fa).
+    Posted date:  Unknown
+  Number of letters in database: 400
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

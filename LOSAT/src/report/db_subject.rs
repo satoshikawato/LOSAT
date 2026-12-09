@@ -388,10 +388,7 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
         return;
     }
     // The ids of the piece that starts at the `at`th distinct handle.
-    let piece_ids = |at: usize| match distinct - at {
-        rest if rest > PASS_LAST_PIECE => PASS_PIECE,
-        rest => rest,
-    };
+    let piece_ids = |at: usize| pass_piece_ids(distinct - at);
     let (mut piece, mut piece_start, mut ordered) = (0u32, 0usize, true);
     let (mut id, mut next_piece) = (0usize, piece_ids(0));
     for at in 0..keyed.len() {
@@ -413,6 +410,64 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
         let order = if ordered { keyed[at].0 .1 } else { 0 };
         keyed[at].0 = (piece, order);
     }
+}
+
+/// The ids of the piece of a pass of more than [`PASS_ONE_PIECE_IDS`] distinct handles that starts
+/// where `rest` of them are left: [`PASS_PIECE`], or all of them where at most
+/// [`PASS_LAST_PIECE`] are left (the one owner of NCBI's rule: [`pass_places`], [`pass_pieces`]).
+fn pass_piece_ids(rest: usize) -> usize {
+    if rest > PASS_LAST_PIECE {
+        PASS_PIECE
+    } else {
+        rest
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3299, 3340-3368
+/// The piece of NCBI's prefetch pass ([`pass_places`]) of each of `ids`, every Seq-align subject
+/// id of a prefetch (repeats allowed): all 0 where they have at most [`PASS_ONE_PIECE_IDS`]
+/// distinct handles. Each piece's lookups in the request's data sources come before its loads,
+/// and a later piece's after them (line RG-F3 item WKF, probe X1L: a load of piece 1 registers
+/// an id that blocks a weak find of piece 2). `None` where LOSAT does not know the pieces, as in
+/// [`pass_places`]: an id without a handle that LOSAT knows, or a tie of the sort at a piece's
+/// end.
+pub(crate) fn pass_pieces(ids: &[&ParsedSeqId]) -> Option<Vec<u32>> {
+    let mut pieces = vec![0u32; ids.len()];
+    if ids.len() <= PASS_ONE_PIECE_IDS {
+        return Some(pieces);
+    }
+    let mut keyed = ids
+        .iter()
+        .enumerate()
+        .map(|(at, &id)| handle_key(id).map(|key| (key, at)))
+        .collect::<Option<Vec<_>>>()?;
+    let sortable = |a: usize, b: usize| {
+        crate::seqid::defline_set::compare_sortable(ids[a], ids[b])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    };
+    keyed.sort_unstable_by(|a, b| sortable(a.1, b.1).then(a.0.cmp(&b.0)));
+    let distinct = 1 + keyed
+        .windows(2)
+        .filter(|pair| pair[0].0 != pair[1].0)
+        .count();
+    if distinct <= PASS_ONE_PIECE_IDS {
+        return Some(pieces);
+    }
+    let (mut piece, mut id, mut next_piece) = (0u32, 0usize, pass_piece_ids(distinct));
+    for at in 0..keyed.len() {
+        if at > 0 && keyed[at].0 != keyed[at - 1].0 {
+            id += 1;
+            if id == next_piece {
+                next_piece += pass_piece_ids(distinct - id);
+                if sortable(keyed[at - 1].1, keyed[at].1) != std::cmp::Ordering::Less {
+                    return None;
+                }
+                piece += 1;
+            }
+        }
+        pieces[keyed[at].1] = piece;
+    }
+    Some(pieces)
 }
 
 /// The first Seq-align id (in `CSeq_id::CompareOrdered` order) of each handle info

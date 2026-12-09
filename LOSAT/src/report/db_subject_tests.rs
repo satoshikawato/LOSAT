@@ -9356,6 +9356,54 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
     assert!(!records_find_each_other(&[Some(&emb_y), None]));
 }
 
+// Line RG-F3 item WKF, probes X1L, X2L, X3L (NCBI BLAST+ 2.17.0, 2026-12-06): 202 distinct subject
+// ids, sorted, are looked up in pieces of 100 and 102; at most 200 are one piece.
+#[test]
+fn the_prefetch_pieces_follow_the_sorted_ids_of_more_than_200() {
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    // X1L's ids in the archive's order (the database's rows: AB12 first), with repeats.
+    let mut ids = vec![text_id("pir|AB12|"), text_id("pir|AA11|")];
+    ids.extend((2000..2200).map(|n| text_id(&format!("pir|AA{n}|"))));
+    ids.push(text_id("pir|AA2150|"));
+    let refs: Vec<&ParsedSeqId> = ids.iter().collect();
+    let pieces = pass_pieces(&refs).expect("every id has a handle that LOSAT knows");
+    // Sorted: AA11, AA2000..AA2098 | AA2099..AA2199, AB12.
+    assert_eq!(pieces[1], 0, "pir|AA11| sorts first");
+    assert_eq!(pieces[0], 1, "pir|AB12| sorts last");
+    assert_eq!(pieces[2 + 98], 0, "pir|AA2098| ends piece 1");
+    assert_eq!(pieces[2 + 99], 1, "pir|AA2099| starts piece 2");
+    assert_eq!(
+        pieces[202],
+        pieces[2 + 150],
+        "a repeat takes its handle's piece"
+    );
+    assert_eq!(pieces.iter().filter(|&&piece| piece == 0).count(), 100);
+    // At most 200 distinct handles: one piece, however many repeats.
+    let few: Vec<&ParsedSeqId> = refs[..200].iter().chain(&refs[150..180]).copied().collect();
+    assert!(pass_pieces(&few)
+        .expect("known")
+        .iter()
+        .all(|&piece| piece == 0));
+    // 251 distinct: 100, 100, 51.
+    let mut many: Vec<ParsedSeqId> = (1000..1251)
+        .map(|n| text_id(&format!("pir|AC{n}|")))
+        .collect();
+    many.reverse();
+    let refs: Vec<&ParsedSeqId> = many.iter().collect();
+    let pieces = pass_pieces(&refs).expect("known");
+    assert_eq!(pieces[250], 0, "pir|AC1000|");
+    assert_eq!(pieces[150], 1, "pir|AC1100|");
+    assert_eq!(pieces[50], 2, "pir|AC1200|");
+    assert_eq!(pieces[0], 2, "pir|AC1250|");
+}
+
 // Line DBID hlb step 2a (`RCA_O23` O2, O3): the record of a subject in each scope of a call's walk
 // (`CallScopes`), whose reports NCBI makes one query batch at a time, emptying the scope after
 // each (`ResetScopeHistory`). The per-subject answers stay the call's (merged) record.

@@ -1194,15 +1194,19 @@ impl<'d> AlnMap<'d> {
     /// sequence (`Sequences::letters`, its plus strand; where the sequence's vector has a size,
     /// `Sequences::size`, those that `GetSeqData` reads of it, `row_letters::seq_string_range`:
     /// none on a minus-strand row whose `seq_to` is at or past its end), reverse-complemented on a minus-strand row
-    /// (the `eStrand_Minus` sequence vector, `x_GetSeqVector`), translated on a row of width 3
+    /// (the `eStrand_Minus` sequence vector, `x_GetSeqVector`; a protein's reversed alone),
+    /// translated on a row of width 3
     /// with the row's genetic code (`Sequences::genetic_code`; `SetGenCode`, showalign.cpp:
     /// 2100-2101).
     ///
     /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
     /// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Genetic_code_table.cpp:554-557
-    /// (A row's positions lie in its sequence and a row of width 3 has whole codons: the
-    /// `TranslateNAToAA` throw is an internal error here.) A segment of length 0 (an HSP of length
+    /// A row of width 3 whose slice is not whole codons (one clipped at the end of a protein
+    /// Bioseq that NCBI's scope finds for a nucleotide row, `blast_formatter`'s archive) throws
+    /// `TranslateNAToAA` (`TranslateNaToAa`): outfmt 0 skips its HSP (`read_aln_rows`,
+    /// `PairwiseEdge::NullbSkipTranslate`) and `super::write_section` its group, as NCBI's `try`
+    /// does. A segment of length 0 (an HSP of length
     /// 0, `serial::seqalign::empty_row_segments`) reads `seq_from` to `seq_from - 1`, whose
     /// `GetSeqData` interval is empty (`seq_to + 1` is `seq_from` in the unsigned `TSeqPos`, also
     /// at position 0: the query row's 2^32 - 1, a subject row's `u64::MAX`, `AlignRow`): no
@@ -1242,7 +1246,16 @@ impl<'d> AlnMap<'d> {
             let Some(code) = sequences.genetic_code(row == 0) else {
                 return Err(io::Error::other(UnknownGeneticCode));
             };
-            code.translate(&nucleotides, !plus, out);
+            let reversed = !plus && sequences.is_protein(key);
+            if reversed {
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1150-1158
+                // A protein Bioseq read as nucleotides (one that NCBI's scope finds for a
+                // nucleotide row): its minus strand is reversed, not complemented, then
+                // translated codon by codon in order.
+                nucleotides.reverse();
+            }
+            // One call for both strands, so that `translate` stays inlined here.
+            code.translate(&nucleotides, !plus && !reversed, out);
         } else if let Some((from, to)) = read {
             let first = out.len();
             sequences.letters(key, from, to, out);

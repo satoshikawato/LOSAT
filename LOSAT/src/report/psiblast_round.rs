@@ -403,7 +403,7 @@ impl<'a> RoundSections<'a> {
             },
             self.config.line_length,
             &hsps,
-            &crate::report::query_anchored::OfQuery { sequences, q_idx },
+            &crate::report::query_anchored::OfQuery::new(sequences, q_idx),
             decoration,
         )
     }

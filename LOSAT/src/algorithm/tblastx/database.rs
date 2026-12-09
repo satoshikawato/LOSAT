@@ -1560,7 +1560,7 @@ pub(crate) fn reported_subjects(
                 let taxdb = shown.pairwise && database.taxdb_found();
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
                 let shown_bioseq = holders.shown(
-                    &loads,
+                    loads.merged(),
                     ordinal as usize,
                     (ordinal, subject),
                     (shown.holder_tables, finds),

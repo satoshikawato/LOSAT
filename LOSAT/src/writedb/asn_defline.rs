@@ -9652,13 +9652,13 @@ fn scan_descriptors_into<'a>(
     let mut sk_diff = false;
     let mut has_autodef = false;
 
-    // Whether the iterator still yields titles, and sources (`x_RemoveChoice`).
-    let (mut titles, mut sources) = (true, true);
+    // The iterator yields no source after the Bioseq's own group (`x_RemoveChoice`). It yields
+    // no title after a group that held one either, but the first title read clears `F_TITLE`, so
+    // a later one changes nothing.
     let groups = std::iter::once((bio_descr, ancestors))
         .chain(refs.iter().map(|r| (r.own, r.sets.as_slice())));
     for (group_idx, (own, sets)) in groups.enumerate() {
-        let mut title_seen = false;
-        sources &= group_idx == 0;
+        let sources = group_idx == 0;
         for (level_idx, level) in std::iter::once(own).chain(sets.iter().copied()).enumerate() {
             let on_bioseq = level_idx == 0;
             for desc in level {
@@ -9667,12 +9667,9 @@ fn scan_descriptors_into<'a>(
                     Value::Null => return Err(()),
                     _ => continue,
                 };
-                if (choice == member::seqdesc::SOURCE.index() && !sources)
-                    || (choice == member::seqdesc::TITLE.index() && !titles)
-                {
+                if choice == member::seqdesc::SOURCE.index() && !sources {
                     continue;
                 }
-                title_seen |= choice == member::seqdesc::TITLE.index();
                 if choice == member::seqdesc::MOLINFO.index() {
                     if needed & F_MOLINFO == 0 {
                         continue;
@@ -9861,7 +9858,6 @@ fn scan_descriptors_into<'a>(
                 }
             }
         }
-        titles &= !title_seen;
     }
 
     if let Some(kw_list) = keywords {

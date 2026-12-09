@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "kb12h_bxd_r2_p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "in/kb12h_bxd_r2_p.faa",
+  "number-of-letters": 106,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-09T13:14:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49516,
+  "bytes-to-cache": 228,
+  "files": [
+    "kb12h_bxd_r2_p.pdb",
+    "kb12h_bxd_r2_p.phr",
+    "kb12h_bxd_r2_p.pin",
+    "kb12h_bxd_r2_p.pog",
+    "kb12h_bxd_r2_p.pos",
+    "kb12h_bxd_r2_p.pot",
+    "kb12h_bxd_r2_p.psq",
+    "kb12h_bxd_r2_p.ptf",
+    "kb12h_bxd_r2_p.pto"
+  ]
+}

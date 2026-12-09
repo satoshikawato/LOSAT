@@ -1,0 +1,67 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12h_db6.fna
+           2 sequences; 1,450 total letters
+
+
+
+Query= split diagonal
+
+Length=550
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p6 split diagonal                                                     94.4    4e-27
+
+
+>p6 split diagonal
+Length=550
+
+ Score = 94.4 bits (233),  Expect = 4e-27, Method: Composition-based stats.
+ Identities = 0/30 (0%), Positives = 0/30 (0%), Gaps = 0/30 (0%)
+ Frame = +1
+
+Query  1   MYPWCNCMGWnhwcppchcnpwgchgwggp  30
+                                         
+Sbjct  1   XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  90
+
+
+ Score = 71.6 bits (174),  Expect = 4e-19, Method: Composition-based stats.
+ Identities = 0/39 (0%), Positives = 0/39 (0%), Gaps = 0/39 (0%)
+ Frame = +1
+
+Query  111  akaITRQTISLRITsllkeSISLALKVIQEVLVERKTKS  149
+                                                   
+Sbjct  331  XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  447
+
+
+
+Lambda      K        H
+   0.327    0.138    0.436 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 214140
+
+
+  Database: in/kb12h_db6.fna
+    Posted date:  Dec 5, 2026  12:07 PM
+  Number of letters in database: 1,450
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

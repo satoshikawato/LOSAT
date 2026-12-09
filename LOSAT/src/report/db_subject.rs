@@ -7175,9 +7175,9 @@ impl ParsedSubject {
                 .deflines
                 .iter()
                 .any(|defline| defline.title.as_deref().is_none_or(<[u8]>::is_empty));
-        !self.scope_finds_none
-            && !self.has_lineless_line()
-            && !(generated && self.heading_title_may_throw())
+        !(self.scope_finds_none
+            || self.has_lineless_line()
+            || (generated && self.heading_title_may_throw()))
     }
 
     /// The Seq-id text (`CSeq_id::GetSeqIdString` of the Seq-align id) that outfmt 0 writes in

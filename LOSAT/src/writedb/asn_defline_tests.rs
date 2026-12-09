@@ -4116,3 +4116,21 @@ fn annots_record_features_is_what_the_index_records() {
         );
     }
 }
+
+/// A `ref` Bioseq with letters whose reference name is a tie of the scope (`DynamicName`: the
+/// Bioseq's `prf` name against an accession, held by the blocker AB009101) reads the title of the
+/// Bioseq that the pick finds, as NCBI's `CSeqdesc_CI` does (`AB009100.1|nuc 119`). The tie keeps
+/// the reference chain out of the pre-pass, so each pass rebuilds the input from its own chain.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+#[test]
+fn a_reference_whose_name_is_a_tie_gives_its_title_through_the_pass_chain() {
+    let input =
+        include_str!("../../tests/fixtures/asn1/makeblastdb/in/ref_chain_tie_blocker_title.asn");
+    let titles = titles_of(input).unwrap();
+    assert_eq!(
+        titles.iter().filter(|t| t.as_str() == "nuc 119").count(),
+        2,
+        "{titles:?}"
+    );
+}

@@ -529,3 +529,20 @@ fn xml2_and_json_reports_held_for_later_iterations_give_ncbis_bytes() {
         assert_database_row("bp_subject", "", format, &format!("of{format}_bp_subject"));
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:236-246
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:174-185
+/// XML2 and JSON name each `-subject` Bioseq of an archive by the `BestRank` best of its ids
+/// (`xml2_subject_names`), the id of its Seq-loc, as NCBI's searches do: a gi before an
+/// accession (`gi|123` of `gi|123|gb|AAA00001.1|`, rows `xsub_bp_gA_*`), before a local id
+/// (`xsub_bp_gL_*`) and a general one (`xsub_tn_gG_*`); a GenBank accession before a RefSeq one
+/// (`xsub_bp_rA_*`); each Bioseq of a set alone (`xsub_bn_two_*`).
+#[test]
+fn xml2_and_json_name_subject_bioseqs_by_their_best_rank_id() {
+    for format in ["15", "16"] {
+        for archive in ["bp_gA", "bp_gL", "tn_gG", "bp_rA", "bn_two"] {
+            let row = format!("xsub_{archive}_{format}");
+            assert_database_row(&format!("xsub_{archive}"), "", format, &row);
+        }
+    }
+}

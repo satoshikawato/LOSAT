@@ -4203,3 +4203,18 @@ d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
 6j_bn_tn_7mis	-archive in/6j_bn_tn.asn -outfmt '7 qseqid mismatch evalue'
 6j_bn_tn_nid	-archive in/6j_bn_tn.asn -outfmt '6 qseqid nident'
 6j_bn_tn_frs	-archive in/6j_bn_tn.asn -outfmt '6 qseqid sstart sframe'
+# Rows of item XSUB (line RG-F3, agent XSUB-1 of ad-RG-F3-77, 2026-12-09): the subjects of the XML2 and JSON search target (-outfmt 13 to 16) of -subject archives whose definition lines carry two Seq-ids. NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each row run twice with identical bytes. The archives were written by NCBI BLAST+ 2.17.0's own searches with -parse_deflines -outfmt 11 (by remaining-gaps-20261112/F/f3/tmp/xsub/tools/mk_stage.py): in/xsub_bp_gA.asn (blastp, subject gi|123|gb|AAA00001.1|), in/xsub_bn_two.asn (blastn, subjects gi|123|gb|AAA00001.1| and ref|NM_000002.1|gb|AAB00002.1|), in/xsub_tn_gG.asn (tblastn, subject gi|123|gnl|mydb|abc1), in/xsub_bp_rA.asn (blastp, subject ref|NP_000001.1|gb|AAA00001.1|), in/xsub_bp_gL.asn (blastp, subject gi|123|lcl|loc1). NCBI names each subject by the id of its Seq-loc, the BestRank best of the Bioseq's ids (a gi before an accession, a GenBank accession before a RefSeq one), as its searches do.
+xsub_bp_gA_13	-archive in/xsub_bp_gA.asn -outfmt 13 -out @OUT@/o
+xsub_bp_gA_14	-archive in/xsub_bp_gA.asn -outfmt 14 -out @OUT@/o
+xsub_bp_gA_15	-archive in/xsub_bp_gA.asn -outfmt 15
+xsub_bp_gA_16	-archive in/xsub_bp_gA.asn -outfmt 16
+xsub_bn_two_13	-archive in/xsub_bn_two.asn -outfmt 13 -out @OUT@/o
+xsub_bn_two_14	-archive in/xsub_bn_two.asn -outfmt 14 -out @OUT@/o
+xsub_bn_two_15	-archive in/xsub_bn_two.asn -outfmt 15
+xsub_bn_two_16	-archive in/xsub_bn_two.asn -outfmt 16
+xsub_tn_gG_15	-archive in/xsub_tn_gG.asn -outfmt 15
+xsub_tn_gG_16	-archive in/xsub_tn_gG.asn -outfmt 16
+xsub_bp_rA_15	-archive in/xsub_bp_rA.asn -outfmt 15
+xsub_bp_rA_16	-archive in/xsub_bp_rA.asn -outfmt 16
+xsub_bp_gL_15	-archive in/xsub_bp_gL.asn -outfmt 15
+xsub_bp_gL_16	-archive in/xsub_bp_gL.asn -outfmt 16

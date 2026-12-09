@@ -19,7 +19,9 @@ pub use framing::{
     HeldArrival, HeldHitText, NoSideFiles, RunSideFiles, SideFiles, Xml2Carries, Xml2Carry,
     Xml2Document, Xml2Kind,
 };
-pub use records::{queries_dropped, reports_held, subject_names, Xml2Run, Xml2Target};
+pub use records::{
+    queries_dropped, reports_held, subject_name, subject_names, Xml2Run, Xml2Target,
+};
 pub(crate) use writer::is_string_element;
 pub use writer::Xml2Writer;
 

@@ -28,10 +28,21 @@ pub fn reports_held(subject_search: bool, iterative: bool) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:180-183
-// The Seq-id of a subject's Seq-loc is the `BestRank` best of its ids
-// (blast_fasta_input.cpp:462-463).
-/// The `subjects` strings of the records `records` (their ids under `-parse_deflines`): the bare id
-/// of each record's best id; `None` for records read without the option.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqvec.cpp:61-77
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:630-666
+/// The `subjects` string of a subject whose Seq-loc names `id`: `GetSeqIdString` of that one id,
+/// believing local ids, is its bare id. That id is the `BestRank` best of the subject's ids, in a
+/// search (the FASTA reader's, blast_fasta_input.cpp:462-463) and in blast_formatter (the
+/// archive's Bioseq, blast_formatter.cpp:241-245) alike: a gi before an accession, a GenBank
+/// accession before a RefSeq one.
+pub fn subject_name(id: &crate::seqid::ParsedSeqId) -> String {
+    let mut out = Vec::new();
+    crate::seqid::label::bare(id, &mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The `subjects` strings of the records `records` (their ids under `-parse_deflines`): the
+/// `subject_name` of each record's best id; `None` for records read without the option.
 pub fn subject_names<'a>(
     mut records: impl Iterator<
         Item = Option<&'a crate::blastinput::fasta_reader::believed::BelievedIds>,
@@ -39,11 +50,8 @@ pub fn subject_names<'a>(
 ) -> Option<std::sync::Arc<[String]>> {
     let first = records.next()?;
     let first = first?;
-    let name = |ids: &crate::blastinput::fasta_reader::believed::BelievedIds| {
-        let mut out = Vec::new();
-        crate::seqid::label::bare(&ids.best, &mut out);
-        String::from_utf8_lossy(&out).into_owned()
-    };
+    let name =
+        |ids: &crate::blastinput::fasta_reader::believed::BelievedIds| subject_name(&ids.best);
     let mut names = vec![name(first)];
     for ids in records {
         names.push(ids.map_or_else(String::new, name));

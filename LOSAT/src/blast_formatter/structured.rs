@@ -61,7 +61,7 @@ use crate::report::blast_xml::{
     REFERENCE_MEGABLAST, REFERENCE_PHI_BLAST,
 };
 use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
-use crate::report::blast_xml2::{Xml2Run, Xml2Target, Xml2Writer};
+use crate::report::blast_xml2::{subject_name, Xml2Run, Xml2Target, Xml2Writer};
 use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
@@ -524,14 +524,16 @@ fn xml_reference(program: EProgram, xml2: bool) -> &'static str {
     }
 }
 
-/// XML2 `Target::subjects` strings from object 1's `-subject` Bioseqs (`GetSeqIdString`, believing
-/// local ids).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:174-185
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:236-246
+/// XML2 `Target::subjects` strings from object 1's `-subject` Bioseqs: the `subject_name` of the
+/// id of each Bioseq's Seq-loc, the `BestRank` best of its ids (`s_ConvertSubjects2TSeqLocVector`;
+/// `check_subjects` refused a Bioseq without one).
 fn xml2_subject_names(subject: &Subject) -> Arc<[String]> {
     let names: Vec<String> = subject
         .bioseqs()
         .into_iter()
-        .map(|bioseq| seq_id_string(bioseq.ids()))
+        .map(|bioseq| bioseq.best_id().map_or_else(String::new, subject_name))
         .collect();
     Arc::from(names)
 }

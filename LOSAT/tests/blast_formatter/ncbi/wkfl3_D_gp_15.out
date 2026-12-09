@@ -1,0 +1,177 @@
+
+@OUT@/o.txt 5476
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "db/d_l3"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "AB12",
+          "query_title": "query gb name AB12",
+          "query_len": 105,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "prf||AB12",
+                  "accession": "AB12",
+                  "title": "query prf name AB12"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 204.527,
+                  "score": 519,
+                  "evalue": 3.34949e-75,
+                  "identity": 99,
+                  "positive": 100,
+                  "query_from": 1,
+                  "query_to": 105,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQR ISFV SHFSRQLEERLGLIEVQAPILSRV DGTQ NLSGAEKAVQVKVKALPDAQFEVV SLAK+KRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 1,
+            "db_len": 105,
+            "hsp_len": 11,
+            "eff_space": 8836,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "db/d_l3"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "prf||AB12",
+          "query_title": "query prf name AB12",
+          "query_len": 105,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "prf||AB12",
+                  "accession": "AB12",
+                  "title": "query prf name AB12"
+                }
+              ],
+              "len": 105,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 202.601,
+                  "score": 514,
+                  "evalue": 1.75756e-74,
+                  "identity": 105,
+                  "positive": 105,
+                  "query_from": 1,
+                  "query_to": 105,
+                  "hit_from": 1,
+                  "hit_to": 105,
+                  "align_len": 105,
+                  "gaps": 0,
+                  "qseq": "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "hseq": "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                  "midline": "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 1,
+            "db_len": 105,
+            "hsp_len": 11,
+            "eff_space": 8836,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "db/d_l3"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "lq9",
+          "query_title": "local query nine",
+          "query_len": 78,
+          "hits": [
+          ],
+          "stat": {
+            "db_num": 1,
+            "db_len": 105,
+            "hsp_len": 11,
+            "eff_space": 8836,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          },
+          "message": "No hits found"
+        }
+      }
+    }
+  }
+]
+}

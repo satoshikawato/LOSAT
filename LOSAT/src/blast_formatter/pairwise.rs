@@ -5098,7 +5098,8 @@ impl HspScratch {
                 aln.seq_stop(row) as usize + 1,
             )
         };
-        // Every column of the alignment, end gaps of either row included (`GetAlnStop() + 1`).
+        // Every column of the alignment, end gaps of either row included: one past the `AlnMap`'s
+        // last column (`GetAlignmentLength`).
         Ok((aln.aln_stop() as usize + 1, ends(0), ends(1)))
     }
 }
@@ -5395,9 +5396,9 @@ fn hsp_core<'s>(
     // The counts of the whole alignment, as a search's `Hit` holds them: those inside the query
     // row's aligned range (`align_lengths`, NCBI's `GetAlignLengths`) and the query row's end
     // gaps (a Smith-Waterman alignment of `-use_sw_tback`, a crafted one), whose columns are gap
-    // columns. The HSP header's denominators and the sorts read every column (`GetAlnStop() + 1`,
-    // `GetAlignmentLength`), its `Gaps` every gap column of a global alignment, and the query
-    // range's counts come back off them (`PairwiseHit::query_range_lengths`).
+    // columns. The HSP header's denominators and the sorts read every column (one past the
+    // `AlnMap`'s last, `GetAlignmentLength`), its `Gaps` every gap column of a global alignment,
+    // and the query range's counts come back off them (`PairwiseHit::query_range_lengths`).
     let end_gaps = crate::report::serial::seqalign::row_end_gaps(&scratch.ops, AlignRow::Query);
     let length = length as usize + end_gaps.columns();
     let gaps = gaps as usize + end_gaps.columns();

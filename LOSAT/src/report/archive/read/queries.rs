@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Seek, Write};
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
-use crate::report::defline::{bioseq_facts, generate_bioseq_defline, generate_defline_core};
+use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
 use crate::seqid::label::{bioseq_fasta, fasta};
@@ -31,9 +31,11 @@ use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
 use super::request::{self, Bioseq};
-use crate::report::defline::flags::DeflineInput;
 use crate::report::serial::asn_types::table::member;
-use crate::writedb::asn_defline::{asn_defline_input, BioseqShape};
+use crate::writedb::asn_defline::{
+    make_asn_bioseq_title, BioseqDescrs, BioseqShape, RefChainEnd, TitleFlags, TseFeatureIndex,
+};
+use crate::writedb::asn_source::query_entry_index;
 
 /// Why the queries are not written.
 #[derive(Debug)]
@@ -247,9 +249,12 @@ impl FastaOstream {
         let queries = entry_bioseqs(entry)?;
         let bioseqs: Vec<Bioseq<'_>> = queries.iter().map(|query| query.bioseq).collect();
         check_entry_ids(&bioseqs)?;
-        for query in &queries {
+        let index = query_entry_index(entry.value).map_err(|_| {
+            RenderError::Unsupported("a query entry that LOSAT's makeblastdb refuses".into())
+        })?;
+        for (at, query) in queries.iter().enumerate() {
             let sequence = self.write_title(query.bioseq, |ids, inst, length| {
-                query_title(query, ids, inst, length)
+                query_title(&queries, at, index.as_deref(), ids, inst, length)
             })?;
             text.extend(&self.line)?;
             sequence.write(text)?;
@@ -537,22 +542,28 @@ fn is_original_id_type(kind: &[u8]) -> bool {
 // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2975-2997
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
-/// `GenerateDefline` with `fFastaFormat` (`x_GetTitleFlags`) of a query Bioseq of `length`
-/// letters, its ids `ids` and its `inst`: the generator's own reading of the descriptors of the
-/// Bioseq and of its parents (`asn_defline_input`, makeblastdb's: the first title, used from
-/// a parent only for a PDB query; a parent's BioSource names the organism, molinfo, keywords,
-/// comments and the Unverified and Unreviewed user objects as on the Bioseq), without features
-/// (`entry_bioseqs` refuses annotations). Refused, as not modelled without features: a
-/// nucleotide query with an `AutodefOptions` user object (`CAutoDef` titles it), and the titles
-/// the generator makes for segmented and map Bioseqs without one (`x_SetTitleFromSegSeq`,
-/// `x_SetTitleFromMap`). The generator's reading past the end of a title of punctuation is
-/// approved exception 2 of PD-LOSAT-NCBI-DEFECTS (`report::defline`).
+/// `GenerateDefline` with `fFastaFormat` (`x_GetTitleFlags`) of query `at` of an entry's
+/// `queries` (`entry_bioseqs`), of `length` letters, its ids `ids` and its `inst`: makeblastdb's
+/// title of the Bioseq in its entry (`make_asn_bioseq_title`), with the TSE feature index that
+/// makeblastdb builds for the entry (`index`, `query_entry_index`: the gaps of a delta query's
+/// map for the HTGS and UNORDERED suffixes, the `ref` chain) and the descriptors of the Bioseq,
+/// of its parents and of the Bioseqs of its entry that its reference chain reaches
+/// (`TseFeatureIndex::ref_chain`), without features (`entry_bioseqs` refuses annotations).
+/// Refused, as not modelled without features: a nucleotide query with an `AutodefOptions` user
+/// object (`CAutoDef` titles it), and the titles the generator makes for segmented and map
+/// Bioseqs without one (`x_SetTitleFromSegSeq`, `x_SetTitleFromMap`); a reference chain that
+/// comes back to a Bioseq (NCBI's descriptor iterator never ends). The generator's reading past
+/// the end of a title of punctuation is approved exception 2 of PD-LOSAT-NCBI-DEFECTS
+/// (`report::defline`).
 fn query_title(
-    query: &QueryBioseq<'_>,
+    queries: &[QueryBioseq<'_>],
+    at: usize,
+    index: Option<&TseFeatureIndex>,
     ids: &[ParsedSeqId],
     inst: V<'_>,
     length: u32,
 ) -> Result<Vec<u8>, RenderError> {
+    let query = &queries[at];
     let molecule = inst.field(member::seq_inst::MOL).int();
     let repr = inst.field(member::seq_inst::REPR).int();
     let shape = BioseqShape::of_parts(
@@ -560,37 +571,69 @@ fn query_title(
         i32::try_from(repr).unwrap_or_default(),
         u64::from(length),
     );
+    let chain = match index.map(|index| index.ref_chain(at)) {
+        None => Vec::new(),
+        Some(Ok(chain)) => chain,
+        // NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:258-283
+        Some(Err(RefChainEnd::Cycle)) => {
+            return Err(RenderError::Unsupported(
+                "a query Bioseq whose chain of references comes back to a Bioseq".into(),
+            ))
+        }
+        Some(Err(RefChainEnd::Tie)) => {
+            return Err(RenderError::Unsupported(
+                "a query reference that two Bioseqs of its entry match alike".into(),
+            ))
+        }
+    };
+    let refs: Vec<BioseqDescrs<'_>> = chain
+        .into_iter()
+        .map(|next| BioseqDescrs {
+            own: descriptors(queries[next].bioseq.value().get(member::bioseq::DESCR)),
+            sets: queries[next].parents.clone(),
+        })
+        .collect();
     // The import does not write the accession guide's warnings (`posts`).
-    let mut posts = Vec::new();
-    let mut input = DeflineInput::default();
-    asn_defline_input(
+    let mut quiet = |_: &[u8]| {};
+    let made = make_asn_bioseq_title(
+        at,
         ids,
         descriptors(query.bioseq.value().get(member::bioseq::DESCR)),
         &query.parents,
         inst.value,
         shape,
-        true,
-        &mut posts,
-        &mut input,
+        &refs,
+        index,
+        TitleFlags {
+            leave_prefix_suffix: false,
+            fasta_format: true,
+        },
+        &mut quiet,
     )
-    .map_err(|()| RenderError::Unsupported("a query descriptor stated as NULL".into()))?;
-    input.fasta_format = true;
-    if input.has_autodef && input.is_na {
+    .map_err(|_| {
+        RenderError::Unsupported("a query title that LOSAT's makeblastdb does not make".into())
+    })?;
+    if made.has_autodef && shape.is_na {
         return Err(RenderError::Unsupported(
             "a nucleotide query with an AutodefOptions user object".into(),
         ));
     }
-    if input.main_title.is_empty() && matches!(repr, REPR_SEG | REPR_MAP) {
+    if !made.titled && matches!(repr, REPR_SEG | REPR_MAP) {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4022-4028
         return Err(RenderError::Unsupported(
             "a segmented or map query Bioseq without a title".into(),
         ));
     }
-    generate_defline_core(&input, None)
-        .map(|generated| generated.text)
+    if !made.alternatives.is_empty() {
+        return Err(RenderError::Unsupported(
+            "a query title that changes with the order of Seq-id handles in memory".into(),
+        ));
+    }
+    made.defline
+        .map(|(text, _)| text)
         // A title is a VisibleString (the reader keeps 0x20 to 0x7E), whose encoding
         // `NStr::HtmlDecode` always tells.
-        .map_err(|_| {
+        .map_err(|()| {
             RenderError::Unsupported("a query title whose encoding NCBI cannot tell".into())
         })
 }

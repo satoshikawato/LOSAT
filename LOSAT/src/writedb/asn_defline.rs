@@ -3512,6 +3512,44 @@ impl TseFeatureIndex {
         self.autodef.is_some()
     }
 
+    /// The Bioseqs whose descriptors `CSeqdesc_CI` reads after those of Bioseq `bio_idx` and of
+    /// its sets, in order: the Bioseq of the TSE that its reference finds (`ref_ids`), then the
+    /// one that this Bioseq's reference finds, and so on, up to a Bioseq without a reference or
+    /// whose reference finds no Bioseq of the TSE. `Err(RefChainEnd::Cycle)` where the chain
+    /// comes back to a Bioseq (NCBI's iterator never ends; `resolve_references` refuses it),
+    /// `Err(RefChainEnd::Tie)` where a reference's Seq-id is a tie of the scope.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+    pub(crate) fn ref_chain(&self, bio_idx: usize) -> Result<Vec<usize>, RefChainEnd> {
+        let mut chain = Vec::new();
+        let mut at = bio_idx;
+        while let Some(&r) = self.ref_ids.get(&at) {
+            if self.scope().tie(r).is_some() {
+                return Err(RefChainEnd::Tie);
+            }
+            let Some(next) = self.bio_of[r as usize] else {
+                break;
+            };
+            let next = next as usize;
+            if next == bio_idx || chain.contains(&next) {
+                return Err(RefChainEnd::Cycle);
+            }
+            chain.push(next);
+            at = next;
+        }
+        Ok(chain)
+    }
+
+    /// The Bioseqs of the TSE that the reference chain of some Bioseq reaches (`ref_chain`):
+    /// those whose descriptors a title of another Bioseq reads.
+    pub(crate) fn ref_targets(&self) -> std::collections::HashSet<usize> {
+        self.ref_ids
+            .keys()
+            .filter_map(|&bio_idx| self.ref_chain(bio_idx).ok())
+            .flatten()
+            .collect()
+    }
+
     pub(crate) fn enable_autodef(&mut self) {
         if self.autodef.is_none() {
             self.autodef = Some(Box::default());
@@ -9125,6 +9163,7 @@ pub(crate) fn generate_asn_bioseq_title(
     is_na: bool,
     repr: i32,
     length: u64,
+    refs: &[BioseqDescrs<'_>],
     index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
@@ -9135,7 +9174,16 @@ pub(crate) fn generate_asn_bioseq_title(
         length,
     };
     let made = make_asn_bioseq_title(
-        bio_idx, ids, bio_descr, ancestors, inst, shape, index, false, warn,
+        bio_idx,
+        ids,
+        bio_descr,
+        ancestors,
+        inst,
+        shape,
+        refs,
+        index,
+        TitleFlags::default(),
+        warn,
     )?;
     match made.defline {
         Ok((_, true)) => Err(WriteDbError::Unsupported(
@@ -9176,29 +9224,43 @@ pub(crate) fn generate_asn_bioseq_title(
 /// One title of a Bioseq as `generate_asn_bioseq_title` makes it, before its ends: the text and
 /// whether NCBI's `x_CleanAndCompress` reads past its end (`Err(())` where `NStr::HtmlDecode`
 /// threw), the other texts that NCBI may make (`AsnTitle::alternatives`), the code of their tie,
-/// and the posts that the title writes once it is made.
-pub(super) struct MadeAsnTitle {
-    pub(super) defline: Result<(Vec<u8>, bool), ()>,
-    pub(super) alternatives: Vec<Vec<u8>>,
-    pub(super) pick_order: Option<&'static str>,
-    pub(super) posts: Vec<Vec<u8>>,
+/// the posts that the title writes once it is made, and what the generator read of the
+/// descriptors: whether one is an `AutodefOptions` user object (`DeflineInput::has_autodef`) and
+/// whether a title descriptor gave the title (`DeflineInput::main_title`).
+pub(crate) struct MadeAsnTitle {
+    pub(crate) defline: Result<(Vec<u8>, bool), ()>,
+    pub(crate) alternatives: Vec<Vec<u8>>,
+    pub(crate) pick_order: Option<&'static str>,
+    pub(crate) posts: Vec<Vec<u8>>,
+    pub(crate) has_autodef: bool,
+    pub(crate) titled: bool,
+}
+
+/// The flags of `CDeflineGenerator::GenerateDefline` that LOSAT's titles of typed ASN.1 Bioseqs
+/// use: `fLeavePrefixSuffix` (the formatters' description table) and `fFastaFormat`
+/// (`CFastaOstream`, the queries of `-import_search_strategy`); none for makeblastdb.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TitleFlags {
+    pub(crate) leave_prefix_suffix: bool,
+    pub(crate) fasta_format: bool,
 }
 
 /// `CDeflineGenerator::GenerateDefline` of Bioseq `bio_idx` of a TSE (`generate_asn_bioseq_title`)
-/// with the flags 0 or `fLeavePrefixSuffix` (`leave_prefix_suffix`). The ends that NCBI's
+/// with the flags `flags`, its reference chain's descriptors `refs`. The ends that NCBI's
 /// generator itself reaches (a descriptor stated as NULL, an exception of its feature walks)
 /// write their posts with `warn` and are `Err`; so are LOSAT's refusals, which write none.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(super) fn make_asn_bioseq_title(
+pub(crate) fn make_asn_bioseq_title(
     bio_idx: usize,
     ids: &[ParsedSeqId],
     bio_descr: &[Value],
     ancestors: &[&[Value]],
     inst: &Value,
     shape: BioseqShape,
+    refs: &[BioseqDescrs<'_>],
     index: Option<&TseFeatureIndex>,
-    leave_prefix_suffix: bool,
+    flags: TitleFlags,
     warn: Warn<'_>,
 ) -> Result<MadeAsnTitle, WriteDbError> {
     // The posts are written once the title is; a refusal writes none.
@@ -9211,6 +9273,7 @@ pub(super) fn make_asn_bioseq_title(
         ancestors,
         inst,
         shape,
+        refs,
         may_have_autodef,
         &mut posts,
         &mut inp,
@@ -9226,7 +9289,20 @@ pub(super) fn make_asn_bioseq_title(
             return Err(super::asn_source::null_pointer(muted));
         }
     };
-    inp.leave_prefix_suffix = leave_prefix_suffix;
+    inp.leave_prefix_suffix = flags.leave_prefix_suffix;
+    inp.fasta_format = flags.fasta_format;
+    if inp.has_autodef
+        && inp.is_na
+        && !refs.is_empty()
+        && super::asn_autodef::find_autodef_options_user(bio_descr, ancestors).is_none()
+    {
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3990
+        return Err(WriteDbError::Unsupported(
+            "a title from an AutodefOptions user object that only a Bioseq's reference chain \
+             reaches is not supported by LOSAT's makeblastdb"
+                .to_string(),
+        ));
+    }
 
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
@@ -9314,7 +9390,26 @@ pub(super) fn make_asn_bioseq_title(
             .collect(),
         pick_order,
         posts,
+        has_autodef: inp.has_autodef,
+        titled: !inp.main_title.is_empty(),
     })
+}
+
+/// Where `TseFeatureIndex::ref_chain` ends without a chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefChainEnd {
+    /// The chain comes back to a Bioseq.
+    Cycle,
+    /// A reference's Seq-id is a tie of the scope (two Bioseqs of the TSE match it alike).
+    Tie,
+}
+
+/// The descriptors that `CSeqdesc_CI` reads of a Bioseq that a reference chain reaches
+/// (`TseFeatureIndex::ref_chain`): its own, then those of each of its sets, innermost first.
+#[derive(Clone, Debug)]
+pub(crate) struct BioseqDescrs<'a> {
+    pub(crate) own: &'a [Value],
+    pub(crate) sets: Vec<&'a [Value]>,
 }
 
 /// What `make_asn_bioseq_title` reads of a Bioseq's `inst`: its molecule (`is_aa`, `is_na`),
@@ -9344,7 +9439,8 @@ impl BioseqShape {
 /// What `CDeflineGenerator::x_SetFlags` reads of a Bioseq, written into the default input `inp`
 /// (in place: the input is large): its Seq-ids `ids` (each warning of the accession guide in
 /// `posts`), its descriptors `bio_descr` and those of its sets `ancestors`, innermost first
-/// (`CSeqdesc_CI`: the Bioseq's own descriptors, then each parent's), and its `inst`;
+/// (`CSeqdesc_CI`: the Bioseq's own descriptors, then each parent's), then those of the Bioseqs
+/// that its reference chain reaches (`refs`, `TseFeatureIndex::ref_chain`), and its `inst`;
 /// `Err(())` where a descriptor is stated as NULL. The one owner of this reading for every
 /// program that titles a typed ASN.1 Bioseq: makeblastdb's ASN.1 input, the Bioseqs of a
 /// request (`asn_source::lone_bioseq_titles`) and the queries of `-import_search_strategy`.
@@ -9356,6 +9452,7 @@ pub(crate) fn asn_defline_input<'a>(
     ancestors: &[&'a [Value]],
     inst: &'a Value,
     shape: BioseqShape,
+    refs: &[BioseqDescrs<'a>],
     may_have_autodef: bool,
     posts: &mut Vec<Vec<u8>>,
     inp: &mut DeflineInput<'a>,
@@ -9409,7 +9506,7 @@ pub(crate) fn asn_defline_input<'a>(
     // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
     // through its reference (its loop needs the comments, so it ends at the last): one stated as
     // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
-    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, inp)?;
+    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, refs, may_have_autodef, inp)?;
 
     if is_map {
         if let Some(enz) = extract_map_r_enzyme(inst) {
@@ -9442,20 +9539,25 @@ pub(super) fn lone_titles_without_index(
 ) -> Result<Option<crate::report::defline::BioseqTitles>, ()> {
     let mut posts = Vec::new();
     let mut inp = DeflineInput::default();
-    asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts, &mut inp)?;
+    // A Bioseq without a sequence map other than its letters has no reference chain.
+    asn_defline_input(ids, bio_descr, &[], inst, shape, &[], true, &mut posts, &mut inp)?;
     if index_answers(inp.has_autodef) {
         return Ok(None);
     }
     Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
 }
 
-/// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning
-/// `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`.
+/// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, then from those
+/// of the Bioseqs of its reference chain (`refs`), returning `Err(())` if any descriptor is
+/// `Value::Null`, otherwise `Ok(has_autodef)`. The iterator reads no source of a Bioseq of the
+/// chain, and no title after a Bioseq (with its sets) whose descriptors held one.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:840-1150,1264-1406
+/// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:258-283
 fn scan_descriptors_into<'a>(
     bio_descr: &'a [Value],
     ancestors: &[&'a [Value]],
+    refs: &[BioseqDescrs<'a>],
     may_have_autodef: bool,
     inp: &mut DeflineInput<'a>,
 ) -> Result<bool, ()> {
@@ -9476,10 +9578,14 @@ fn scan_descriptors_into<'a>(
     let mut sk_diff = false;
     let mut has_autodef = false;
 
-    for (level_idx, level) in std::iter::once(bio_descr)
-        .chain(ancestors.iter().copied())
-        .enumerate()
-    {
+    // Whether the iterator still yields titles, and sources (`x_RemoveChoice`).
+    let (mut titles, mut sources) = (true, true);
+    let groups = std::iter::once((bio_descr, ancestors))
+        .chain(refs.iter().map(|r| (r.own, r.sets.as_slice())));
+    for (group_idx, (own, sets)) in groups.enumerate() {
+        let mut title_seen = false;
+        sources &= group_idx == 0;
+    for (level_idx, level) in std::iter::once(own).chain(sets.iter().copied()).enumerate() {
         let on_bioseq = level_idx == 0;
         for desc in level {
             let (choice, inner) = match desc {
@@ -9487,6 +9593,12 @@ fn scan_descriptors_into<'a>(
                 Value::Null => return Err(()),
                 _ => continue,
             };
+            if (choice == member::seqdesc::SOURCE.index() && !sources)
+                || (choice == member::seqdesc::TITLE.index() && !titles)
+            {
+                continue;
+            }
+            title_seen |= choice == member::seqdesc::TITLE.index();
             if choice == member::seqdesc::MOLINFO.index() {
                 if needed & F_MOLINFO == 0 {
                     continue;
@@ -9673,6 +9785,8 @@ fn scan_descriptors_into<'a>(
                 }
             }
         }
+    }
+        titles &= !title_seen;
     }
 
     if let Some(kw_list) = keywords {

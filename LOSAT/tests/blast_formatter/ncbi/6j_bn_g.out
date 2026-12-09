@@ -1,0 +1,4 @@
+qn	dbj|AB000012.1|	0	dbj|AB000012.1|	0	AB000012	500	plus	1	300	101	400	300	98.000	294	6	0	5.35e-152	521	100	100
+qn	Unknown	0	dbj|AB000012.1|;gnl|SRA|srahit	0;0	AB000012;SRA:srahit	0	N/A	0	0	0	0	0	0.000	0	0	0	5.35e-152	521	100	100
+qn	Unknown	0	dbj|AB000012.1|;gnl|SRA|srahit;nowhere	0;0;0	AB000012;SRA:srahit;nowhere	0	N/A	0	0	0	0	0	0.000	0	0	0	5.35e-152	521	100	100
+qn	Unknown	0	dbj|AB000012.1|;gnl|SRA|srahit;nowhere;subjA	0;0;0;0	AB000012;SRA:srahit;nowhere;subjA	0	N/A	0	0	0	0	0	0.000	0	0	0	5.35e-152	521	100	100

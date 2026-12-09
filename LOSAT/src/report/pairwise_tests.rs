@@ -2622,14 +2622,14 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
         hits: Some(1),
         hsps: None,
     };
-    let group = |ids: &[(u32, crate::seqid::ParsedSeqId)]| {
-        blastp_report_group(sort, 0, (&rows, &[], ids), &titles, |_, _| false).expect("hits")
-    };
     let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
-    let joined = group(&ids);
+    let joined =
+        blastp_report_group(sort, 0, (&rows, &[], &ids), &titles, |_, _| false).expect("hits");
     assert_eq!(joined.aligned(3), [0, 1]);
     assert_eq!(joined.subject_hits[&0].len(), 2);
-    assert_eq!(group(&[]).aligned(3), [0, 2, 1]);
+    let apart =
+        blastp_report_group(sort, 0, (&rows, &[], &[]), &titles, |_, _| false).expect("hits");
+    assert_eq!(apart.aligned(3), [0, 2, 1]);
 }
 
 // Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the

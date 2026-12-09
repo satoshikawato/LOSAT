@@ -202,7 +202,9 @@ pub(super) fn print_object(
             let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
             let source = subjects.index_of(inputs, &scope, subject_id)?;
             // `@SQ` and the record read the subject's Bioseq.
-            inputs.loaders.note_subjects_read([&subjects.sources[source]]);
+            inputs
+                .loaders
+                .note_subjects_read([&subjects.sources[source]]);
             let slot = slots.slot_of(subject_id, source, &subjects, &scope, spec)?;
             records.push(ReadRecord {
                 slot,

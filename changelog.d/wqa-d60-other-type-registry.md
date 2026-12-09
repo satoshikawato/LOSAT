@@ -9,3 +9,5 @@
   first alignment is global), whether the pairwise reports show an alignment (none with `-num_alignments 0`) and
   SAM (`-outfmt 17`) writes one, and, for the `-outfmt 11` archive of a PSI-BLAST search, whether it is written
   from the PSSM that the results hold.
+  A subject read builds that class only for a sequence that the database holds: a hit whose subject the database
+  does not hold (a local or SRA id) or that is the query's own sequence builds none, as in NCBI BLAST+ 2.17.0.

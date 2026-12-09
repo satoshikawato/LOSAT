@@ -1079,7 +1079,9 @@ impl Document {
                     } else {
                         // The hit's report reads its subject's Bioseq.
                         let source = subjects.index_of(&inputs, &scope, sid)?;
-                        inputs.loaders.note_subjects_read([&subjects.sources[source]]);
+                        inputs
+                            .loaders
+                            .note_subjects_read([&subjects.sources[source]]);
                         Some(source)
                     };
                     let subject = if let Some(source) =

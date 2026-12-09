@@ -4050,7 +4050,9 @@ pub(super) fn print_object(
                 sink.lookup(&mut out)?;
             }
             if planned.looks_up_subject(&spec, fetches[usize::from(std_row)]) {
-                inputs.loaders.note_subjects_read([&subjects.sources[s_idx]]);
+                inputs
+                    .loaders
+                    .note_subjects_read([&subjects.sources[s_idx]]);
             }
             let hsp = if row.length_throws {
                 caught_hsp(&planned)

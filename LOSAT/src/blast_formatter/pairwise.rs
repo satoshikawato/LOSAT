@@ -1253,7 +1253,11 @@ pub(super) fn print_object(
     let mut letters = LetterCache::new(inputs.formats());
     let mut scratch = HspScratch::new();
     let codes = super::tabular::genetic_codes(options);
-    let table = (sort, translated == Some(Translated::Tblastx), num_descriptions);
+    let table = (
+        sort,
+        translated == Some(Translated::Tblastx),
+        num_descriptions,
+    );
     let (shown, load_texts, query_masks, plain_masks, rows, rows_nucleotide, other_rows) = loop {
         let validated = (|| -> Result<_> {
             let shown = shown_sources(

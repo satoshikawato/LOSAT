@@ -1119,7 +1119,8 @@ fn a_read_of_the_database_is_noted_for_a_database_sequence_alone() {
     use crate::seqid::accguide::parse_flags;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::parse::seq_id_from_text;
-    let id = seq_id_from_text(b"gb|X12345.1|", parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id");
+    let id =
+        seq_id_from_text(b"gb|X12345.1|", parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id");
     let held = SubjectSource::Database {
         oid: 0,
         ordinal: 0,

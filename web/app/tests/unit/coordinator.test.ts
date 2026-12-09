@@ -14,6 +14,7 @@ import {
 } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
+  RunCancelledError,
   runOutputFailedOf,
   UnavailableError,
   withRunFiles,
@@ -25,12 +26,24 @@ import {
   type RuntimeInfo,
   type StartInfo,
   type StartResult,
+  type ToolRunOptions,
+  type ToolRunResult,
   type ValidationResult,
 } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
-import { Coordinator, isToolRun, sessionArchiveOf, type RunView, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import {
+  Coordinator,
+  formatCommand,
+  isToolRun,
+  MadeFilesNotSavedError,
+  sessionArchiveOf,
+  type MadeOutput,
+  type RunView,
+  type SearchRequest,
+  type ToolRequest,
+} from '../../src/application/coordinator';
 import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
-import { archiveFileName, archiveMediaType } from '../../src/domain/output-format';
+import { archiveFileName, archiveMediaType, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
 import type { RunStatus } from '../../src/domain/run';
@@ -1555,5 +1568,194 @@ describe('the saved counts of a taxonomy ID, held by the runs that read them', (
     expect((await coordinator.enqueue({ ...request, parameters: [['-window_masker_db', 'mine.counts']], windowMasker: countsFile() })).ok).toBe(true);
     expect((await coordinator.enqueue(request)).ok).toBe(true);
     expect(await held()).toBe(0);
+  });
+});
+
+/**
+ * A ManualEngine that runs tools as the FakeEngine does (its descriptions; outputs `# FAKE ...` and `# losat <argv>`, the
+ * file `results` of `-out results`), and records each run's argv and the names of its directory. A run can be held until
+ * the test releases it (an abort rejects it, as the engine's Cancel does), or refused with words on standard error.
+ */
+class ToolEngine extends ManualEngine {
+  private readonly fake = new FakeEngine();
+  readonly toolRuns: Array<{ readonly argv: readonly string[]; readonly directory: readonly string[] }> = [];
+  hold = false;
+  refusal?: string;
+  private readonly held: Array<() => void> = [];
+
+  describeTool(tool: string) {
+    return this.fake.describeTool(tool);
+  }
+
+  async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+    this.toolRuns.push({ argv, directory: (options.directory ?? []).map((file) => file.name) });
+    if (this.hold) {
+      await new Promise<void>((resolve, reject) => {
+        this.held.push(resolve);
+        options.signal?.addEventListener('abort', () => reject(new RunCancelledError('tool')));
+      });
+    }
+    if (this.refusal !== undefined) {
+      await options.sinks?.onStderr?.(new TextEncoder().encode(this.refusal));
+      return { status: 1, stdout: new Blob(), stderr: new Blob(), files: [] };
+    }
+    return this.fake.runTool(argv, options);
+  }
+
+  release(): void {
+    for (const resolve of this.held.splice(0)) resolve();
+  }
+}
+
+/** A search of the ManualEngine run to its end. */
+async function completedSearch(engine: ManualEngine, coordinator: Coordinator, search: SearchRequest = request): Promise<string> {
+  const runId = (await coordinator.enqueue(search)).runId!;
+  await waitFor(coordinator, runId, 'running');
+  engine.finish(runId);
+  await waitFor(coordinator, runId, 'completed');
+  return runId;
+}
+
+// WUX-3 design §5.3-5.4 (W5): an -outfmt value of a completed search is a stored output where the run keeps it, else the
+// output that blast_formatter makes from the run's archive, through the queue of the runs and Tools' one tool path.
+describe('Coordinator.format: outputs made from the archive of a run', () => {
+  it('serves 0, 6, 7, the own -outfmt and 11 as stored, and makes the others with the command of the Command: line', async () => {
+    const engine = new FakeEngine();
+    const runTool = vi.spyOn(engine, 'runTool');
+    const { coordinator } = setup(engine);
+    // The browser's downloader saves a Blob as it is, with its type (infra/browser/platform.ts).
+    const saved: Array<{ fileName: string; text: string; type: string }> = [];
+    const blobs: Promise<void>[] = [];
+    (coordinator as unknown as { deps: { downloader: Downloader } }).deps.downloader.saveBlob = (fileName, blob) => {
+      blobs.push(blob.text().then((text) => void saved.push({ fileName, text, type: blob.type })));
+    };
+    const runId = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, runId, 'completed');
+    const own = (await coordinator.enqueue({ ...request, extra: ['-outfmt', '6 qseqid sseqid'] })).runId!;
+    await waitFor(coordinator, own, 'completed');
+    for (const [value, output] of [['0', 0], ['6', 6], [' 7 ', 7], ['11', ARCHIVE_STREAM]] as const) {
+      expect(await coordinator.format(runId, value), value).toEqual({ kind: 'stored', output });
+    }
+    expect(await coordinator.format(own, '6 qseqid sseqid')).toEqual({ kind: 'stored', output: CUSTOM_OUTPUT });
+    expect(runTool).not.toHaveBeenCalled();
+    const { snapshot } = viewOf(coordinator, runId)!;
+    const archive = archiveFileName(snapshot);
+    expect(formatCommand(snapshot, { kind: 'stored', output: 6 })).toEqual([['losat', ...snapshot.argv, '-outfmt', '6']]);
+    expect(formatCommand(snapshot, { kind: 'stored', output: ARCHIVE_STREAM })).toEqual([['losat', ...snapshot.argv, '-outfmt', '11']]);
+
+    const made = (await coordinator.format(runId, '5')) as MadeOutput;
+    expect(made.kind).toBe('made');
+    expect(runTool).toHaveBeenCalledTimes(1);
+    const formatter = ['blast_formatter', '-archive', archive, '-outfmt', '5'];
+    expect(runTool.mock.calls[0]![0]).toEqual(formatter);
+    expect(runTool.mock.calls[0]![1]!.directory!.map((file) => file.name)).toEqual([archive]);
+    expect(formatCommand(snapshot, made)).toEqual([
+      ['losat', ...snapshot.argv, '-outfmt', '11', '-out', archive],
+      ['losat', ...formatter],
+    ]);
+    const text = await coordinator.readFormat(runId, '5');
+    expect(text).toBe(`# ${FAKE_MARKER}\n# losat ${formatter.join(' ')}\n`);
+    expect(made.stdoutSize).toBe(new TextEncoder().encode(text).length);
+    await coordinator.exportFormat(runId, '5');
+    await Promise.all(blobs);
+    expect(saved).toEqual([{ fileName: formatFileName(snapshot, '5'), text, type: 'application/xml' }]);
+    // A stored value is saved as the run stored it; the archive under its name.
+    await coordinator.exportFormat(runId, '11');
+    await Promise.all(blobs);
+    expect(saved[1]).toMatchObject({ fileName: archive, type: archiveMediaType() });
+    expect(runTool).toHaveBeenCalledTimes(1);
+    // 13 and 14 are written as files (`-out results`), which no page saves as one file yet (decision (b)).
+    const files = (await coordinator.format(runId, '13')) as MadeOutput;
+    expect(runTool.mock.calls[1]![0]).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results']);
+    expect(files.files.map((file) => file.name)).toEqual(['results']);
+    await expect(coordinator.exportFormat(runId, '13')).rejects.toBeInstanceOf(MadeFilesNotSavedError);
+    expect(saved).toHaveLength(2);
+  });
+
+  it('joins the requests of one value, and makes it after the run in progress', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    const running = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, running, 'running');
+    const first = coordinator.format(runId, '5');
+    const second = coordinator.format(runId, '5');
+    await tick();
+    expect(engine.toolRuns).toHaveLength(0);
+    engine.finish(running);
+    const made = await first;
+    expect(await second).toBe(made);
+    expect(await coordinator.format(runId, '5')).toBe(made);
+    expect(engine.toolRuns).toHaveLength(1);
+  });
+
+  it('cancels a making that is queued or running; a later request makes the value again', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    const running = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, running, 'running');
+    const queued = coordinator.format(runId, '5');
+    coordinator.cancelFormat(runId, '5');
+    await expect(queued).rejects.toBeInstanceOf(RunCancelledError);
+    engine.finish(running);
+    await waitFor(coordinator, running, 'completed');
+    await tick();
+    expect(engine.toolRuns).toHaveLength(0);
+
+    engine.hold = true;
+    const active = coordinator.format(runId, '5');
+    while (engine.toolRuns.length === 0) await tick();
+    coordinator.cancelFormat(runId, '5');
+    await expect(active).rejects.toBeInstanceOf(RunCancelledError);
+    engine.hold = false;
+    expect((await coordinator.format(runId, '5')).kind).toBe('made');
+    expect(engine.toolRuns).toHaveLength(2);
+    // The queue goes on after the cancel: a search runs.
+    expect(statusOf(coordinator, await completedSearch(engine, coordinator))).toBe('completed');
+  });
+
+  it('refuses a value of a run whose archive is lost, and runs no tool', async () => {
+    const engine = new ToolEngine();
+    engine.archiveDiscard = 'diagnostics';
+    const { coordinator } = setup(engine);
+    const lost = await completedSearch(engine, coordinator);
+    await expect(coordinator.format(lost, '5')).rejects.toThrow('the archive of run 1 is not stored');
+    await expect(coordinator.format(lost, '11')).rejects.toThrow('the archive of run 1 is not stored');
+    await expect(coordinator.exportFormat(lost, '5')).rejects.toThrow('the archive of run 1 is not stored');
+    // What the run stored is served.
+    expect(await coordinator.format(lost, '6')).toEqual({ kind: 'stored', output: 6 });
+    expect(engine.toolRuns).toHaveLength(0);
+  });
+
+  it("answers blast_formatter's refusal in its words, and does not ask it again", async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    engine.refusal = 'BLAST options error: not formatted\n';
+    await expect(coordinator.format(runId, '5')).rejects.toThrow(/^BLAST options error: not formatted$/);
+    await expect(coordinator.format(runId, '5')).rejects.toThrow(/^BLAST options error: not formatted$/);
+    expect(engine.toolRuns).toHaveLength(1);
+  });
+
+  // #2007's case (its registration is the engine's, not on this branch): the files of a run's database stay with the
+  // completed run, and blast_formatter is given them beside the archive.
+  it("gives blast_formatter the completed run's directory beside its archive; a run that does not complete lets it go", async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const files = [
+      { name: 'taxdb.bti', file: new Blob(['bti']) },
+      { name: 'taxdb.btd', file: new Blob(['btd']) },
+    ];
+    const runId = await completedSearch(engine, coordinator, { ...request, files });
+    await coordinator.format(runId, '5');
+    expect(engine.toolRuns[0]!.directory).toEqual(['taxdb.bti', 'taxdb.btd', archiveFileName(viewOf(coordinator, runId)!.snapshot)]);
+    const held = (coordinator as unknown as { runDirectories: Map<string, unknown> }).runDirectories;
+    expect(held.has(runId)).toBe(true);
+    const failed = (await coordinator.enqueue({ ...request, files })).runId!;
+    await waitFor(coordinator, failed, 'running');
+    engine.fail(failed, 'boom');
+    await waitFor(coordinator, failed, 'failed');
+    expect(held.has(failed)).toBe(false);
   });
 });

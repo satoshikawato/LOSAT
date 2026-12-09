@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CUSTOM_OUTPUT, OUTPUT_FORMATS } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS } from 'losat/domain';
 import {
   archiveFileName,
   archiveMediaType,
   customOutfmt,
   FORMAT_NAMES,
+  formatFileName,
+  formatMediaType,
   formatNumber,
   isBinaryOutput,
   outfmtOf,
@@ -13,6 +15,7 @@ import {
   outputMediaType,
   ownRunOutput,
   runOutputs,
+  storedOutputOf,
 } from '../../src/domain/output-format';
 
 const argv = (...words: string[]) => ['blastn', '-query', 'q.fa', '-subject', 's.fa', ...words];
@@ -124,9 +127,40 @@ describe('outputFileName', () => {
     const custom = argv('-outfmt', value);
     expect(outputFileName({ ...run, argv: custom }, CUSTOM_OUTPUT)).toBe(`losat-run3-blastn-megablast-20251104T111640Z.${name}`);
     expect(outputMediaType(custom, CUSTOM_OUTPUT)).toBe(type);
+    // A format made from the run's archive (WUX-3 W5) has the name and type of the same format stored.
+    expect(formatFileName(run, value)).toBe(`losat-run3-blastn-megablast-20251104T111640Z.${name}`);
+    expect(formatMediaType(value)).toBe(type);
     expect(outputMediaType(custom, 0)).toBe('text/plain');
     expect(isBinaryOutput(custom, CUSTOM_OUTPUT)).toBe(['9', '13', '14'].includes(value));
     expect(isBinaryOutput(custom, 6)).toBe(false);
+  });
+});
+
+// WUX-3 design §5.3: which -outfmt values a run keeps (its own -outfmt, 0, 6 and 7 as every run writes them, 11 = its
+// archive), and which blast_formatter makes from the archive (undefined).
+describe('storedOutputOf', () => {
+  it('keeps 0, 6 and 7 without words, and 11 as the archive; every other value is made', () => {
+    for (const [value, stored] of [['0', 0], ['6', 6], ['7', 7], [' 6 ', 6], ['+07', 7], ['6\t', 6]] as const) {
+      expect(storedOutputOf(argv(), value), value).toBe(stored);
+    }
+    expect(storedOutputOf(argv(), '11')).toBe(ARCHIVE_STREAM);
+    expect(storedOutputOf(argv('-outfmt', '6'), ' 11 ')).toBe(ARCHIVE_STREAM);
+    for (const value of ['5', '6 qseqid', '7 std', '10', '13', 'x', '', ' ']) {
+      expect(storedOutputOf(argv(), value), value).toBeUndefined();
+    }
+  });
+
+  it("serves the argv's own -outfmt value as its own output, also its own 11", () => {
+    const own = argv('-outfmt', '6 qseqid sseqid');
+    for (const value of ['6 qseqid sseqid', ' 6 qseqid sseqid ']) expect(storedOutputOf(own, value), value).toBe(CUSTOM_OUTPUT);
+    expect(storedOutputOf(own, '6')).toBe(6);
+    expect(storedOutputOf(own, '6 qseqid')).toBeUndefined();
+    expect(storedOutputOf(own, '11')).toBe(ARCHIVE_STREAM);
+    expect(storedOutputOf(argv('-outfmt=5'), '5')).toBe(CUSTOM_OUTPUT);
+    expect(storedOutputOf(argv('-outfmt', '11'), '11')).toBe(CUSTOM_OUTPUT);
+    expect(storedOutputOf(argv('-outfmt', '+011'), '11')).toBe(CUSTOM_OUTPUT);
+    // A plain 6 of the argv is the 6 that every run writes.
+    expect(storedOutputOf(argv('-outfmt', '6'), '6')).toBe(6);
   });
 });
 

@@ -4,7 +4,13 @@ import type { ToolEngine } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
 import type { EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
 import { archiveFileName } from '../../src/domain/output-format';
-import { buildBlastFormatterArgv, changedBlastFormatterOptionsCount, isCountsOutputFile } from '../../src/domain/tool-argv';
+import {
+  buildBlastFormatterArgv,
+  changedBlastFormatterOptionsCount,
+  formatterValues,
+  isCountsOutputFile,
+  madeFormatterArgv,
+} from '../../src/domain/tool-argv';
 import {
   BLAST_FORMATTER_DEFAULT_OUTFMT,
   BLAST_FORMATTER_OUTFMT_CHOICES,
@@ -87,6 +93,41 @@ describe('blast_formatter domain helpers', () => {
     expect(toolLabel('blast_formatter')).toBe('Format Archive');
     expect(toolStageLabel('blast_formatter', 'format')).toBe('blast_formatter');
     expect(isCountsOutputFile('format', ['blast_formatter', '-out', 'x'], 'x', 'blast_formatter')).toBe(false);
+  });
+});
+
+// WUX-3 design §5.3: a format made from a run's archive takes the run's formatting options that blast_formatter takes.
+describe('made formats (formatterValues, madeFormatterArgv)', () => {
+  const argv = [
+    'blastp', '-query', 'q.faa', '-subject', 's.faa', '-evalue', '1e-5', '-line_length', '80', '-max_target_seqs=5', '-html',
+    '-parse_deflines', '-sorthits', '2', '-outfmt', '6 qseqid', '-num_descriptions', '3', '-show_gis', '-num_alignments', '4', '-sorthsps', '1',
+  ];
+  const archive = 'losat-run2-blastp-20251104T111640Z.outfmt11.asn';
+
+  it("takes the run's formatting options that blast_formatter takes, and drops the others", () => {
+    expect(formatterValues(argv, BF_DESC)).toEqual({
+      '-show_gis': true,
+      '-num_descriptions': '3',
+      '-num_alignments': '4',
+      '-line_length': '80',
+      '-html': true,
+      '-sorthits': '2',
+      '-sorthsps': '1',
+      '-max_target_seqs': '5',
+      '-parse_deflines': true,
+    });
+    expect(formatterValues(['blastp', '-query', 'q.faa', '-subject', 's.faa', '-evalue', '1e-5'], BF_DESC)).toEqual({});
+  });
+
+  it("writes blast_formatter's argv in its usage order, with -out results for 13 and 14", () => {
+    expect(madeFormatterArgv(argv, archive, '5', BF_DESC)).toEqual([
+      'blast_formatter', '-archive', archive, '-outfmt', '5', '-show_gis', '-num_descriptions', '3', '-num_alignments', '4',
+      '-line_length', '80', '-html', '-sorthits', '2', '-sorthsps', '1', '-max_target_seqs', '5', '-parse_deflines',
+    ]);
+    const plain = ['blastp', '-query', 'q.faa', '-subject', 's.faa'];
+    expect(madeFormatterArgv(plain, archive, '13', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results']);
+    expect(madeFormatterArgv(plain, archive, ' 14 ', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '14', '-out', 'results']);
+    expect(madeFormatterArgv(plain, archive, '10 qseqid sseqid', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '10 qseqid sseqid']);
   });
 });
 

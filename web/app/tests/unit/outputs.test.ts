@@ -41,6 +41,13 @@ class Outputs implements OutputPort {
     return new Promise((resolve, reject) => this.exports.push({ runId, format, resolve, reject }));
   }
 
+  /** The saves of -outfmt values (stored or made from the run's archive; WUX-3 design §5.3), by run and value. */
+  readonly formatExports: Array<{ readonly runId: string; readonly value: string; resolve(): void; reject(error: unknown): void }> = [];
+
+  exportFormat(runId: string, value: string): Promise<void> {
+    return new Promise((resolve, reject) => this.formatExports.push({ runId, value, resolve, reject }));
+  }
+
   /** The saves of a run's files (RunRecord.runFiles), by run and index. */
   readonly fileExports: Array<{ readonly runId: string; readonly index: number; resolve(): void; reject(error: unknown): void }> = [];
 
@@ -272,6 +279,29 @@ describe('OutputSaver', () => {
     outputs.fileExports[2]!.resolve();
     await settle();
     outputs.exports[1]!.reject(new Error('y'));
+    await settle();
+    expect(saver.problem.get()).toBe('');
+  });
+
+  // An -outfmt value, stored or made from the run's archive (WUX-3 W5), is saved as an output is.
+  it('saves an -outfmt value of a run, says why it is not saved, and the latest save wins', async () => {
+    const outputs = new Outputs();
+    const saver = new OutputSaver(outputs);
+    void saver.saveFormat(run(1), '5');
+    expect(outputs.formatExports[0]).toMatchObject({ runId: 'r1', value: '5' });
+    outputs.formatExports[0]!.reject(new Error('the archive of run 1 is not stored'));
+    await settle();
+    expect(saver.problem.get()).toBe('Not saved: the archive of run 1 is not stored');
+    void saver.saveFormat(run(1), '13');
+    void saver.save(run(1), 6);
+    outputs.exports[0]!.resolve();
+    await settle();
+    expect(saver.problem.get()).toBe('');
+    outputs.formatExports[1]!.reject(new Error('x'));
+    await settle();
+    expect(saver.problem.get()).toBe('');
+    void saver.saveFormat(run(1), '5');
+    outputs.formatExports[2]!.resolve();
     await settle();
     expect(saver.problem.get()).toBe('');
   });

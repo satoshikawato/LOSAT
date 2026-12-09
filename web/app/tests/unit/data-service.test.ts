@@ -529,6 +529,38 @@ describe('DataService runs and storage status', () => {
     });
   });
 
+  // WUX-3 W5: an output that blast_formatter made from a search run's archive is kept among the run's blocks, each making
+  // in a folder of its own, and goes with the run.
+  it("keeps a made output in a folder of its own among the search run's blocks, and deletes it with the run", async () => {
+    const { data, store } = service();
+    await expect(data.openToolRun('made-0', 'run-1')).rejects.toThrow('run run-1 has no stored results');
+    const writer = new RunOutputWriter(await data.openRun('run-1'));
+    writer.write(6, encoder.encode('row\n'));
+    await expect(data.openToolRun('made-0', 'run-1')).rejects.toThrow('run run-1 has no stored results');
+    writer.end();
+    await data.commitRun('run-1');
+    for (const [id, text] of [
+      ['made-1', '<xml/>'],
+      ['made-2', '{}'],
+    ] as const) {
+      await data.openToolRun(id, 'run-1');
+      expect(await data.toolOutput(id, { id: 1, op: 'stdout', bytes: encoder.encode(text) })).toMatchObject({ ok: true });
+      expect(await data.toolOutput(id, { id: 2, op: 'commit' })).toMatchObject({ ok: true });
+    }
+    expect(decoder.decode(await store.read('runs/token-1/made-token-2/stdout', 0, 6))).toBe('<xml/>');
+    expect(decoder.decode(await store.read('runs/token-1/made-token-3/stdout', 0, 2))).toBe('{}');
+    expect(decoder.decode(await data.readToolOutputRange('made-1', 'stdout', 0, 6))).toBe('<xml/>');
+    // A run of Tools keeps its blocks in a folder of its own, which the search run's deletion does not reach.
+    await data.openToolRun('tool-1');
+    await data.toolOutput('tool-1', { id: 1, op: 'stdout', bytes: encoder.encode('out') });
+    await data.toolOutput('tool-1', { id: 2, op: 'commit' });
+    expect(await store.size('tools/token-4/stdout')).toBe(3);
+    await data.deleteRun('run-1');
+    await expect(data.readToolOutputRange('made-1', 'stdout', 0, 6)).rejects.toThrow('tool run made-1 has no committed output');
+    await expect(store.size('runs/token-1/made-token-2/stdout')).rejects.toThrow('does not exist');
+    expect(decoder.decode(await data.readToolOutputRange('tool-1', 'stdout', 0, 3))).toBe('out');
+  });
+
   it('counts the HSP records as readHits reads them: blank lines and empty chunks are not records', async () => {
     const { data } = service();
     const port = await data.openRun('run-1');

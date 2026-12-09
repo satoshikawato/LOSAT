@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { toProgramDescription } from 'losat';
-import { CUSTOM_OUTPUT, type ProgramId } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type ProgramId } from 'losat/domain';
 import {
   buildArgv,
   commandWords,
+  madeCommandWords,
   optionNames,
   optionValue,
   refusedFields,
@@ -308,6 +309,37 @@ describe('toShellCommand', () => {
         .filter((part) => part.name)
         .map((part) => part.text),
     ).toEqual(['-query', '-db', '-taxids', '-outfmt']);
+  });
+});
+
+// WUX-3 design §5.4: the command of the run's archive (stream 13) is the run's with -outfmt 11, and a format made from it
+// is that command writing the archive under its name, then blast_formatter's.
+describe('madeCommandWords', () => {
+  const archive = 'losat-run2-blastp-20251104T111640Z.outfmt11.asn';
+  const formatter = ['blast_formatter', '-archive', archive, '-outfmt', '5'];
+
+  it("writes the archive with the run's argv and -outfmt 11 in place of its own, then runs blast_formatter on it", () => {
+    expect(commandWords(['blastp', '-query', 'q.faa', '-outfmt', '6 qseqid', '-subject', 's.faa'], ARCHIVE_STREAM)).toEqual([
+      'losat', 'blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt', '11',
+    ]);
+    const steps = madeCommandWords(['blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt=7'], archive, formatter);
+    expect(steps.map((step) => shellWords(step))).toEqual([
+      `losat blastp -query q.faa -subject s.faa -outfmt 11 -out ${archive}`,
+      `losat blast_formatter -archive ${archive} -outfmt 5`,
+    ]);
+    // An own -outfmt 11 is the archive's own command.
+    expect(madeCommandWords(['blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt=11'], archive, formatter)[0]).toEqual([
+      'losat', 'blastp', '-query', 'q.faa', '-subject', 's.faa', '-outfmt', '11', '-out', archive,
+    ]);
+  });
+
+  it("puts the run's BLASTDB= before both steps", () => {
+    const steps = madeCommandWords(['blastp', '-query', 'q.faa', '-db', 'protdb/tfp'], archive, formatter, { blastdb: 'my db' });
+    expect(steps.map((step) => shellWords(step))).toEqual([
+      `BLASTDB='my db' losat blastp -query q.faa -db protdb/tfp -outfmt 11 -out ${archive}`,
+      `BLASTDB='my db' losat blast_formatter -archive ${archive} -outfmt 5`,
+    ]);
+    expect(madeCommandWords(['blastp', '-query', 'q.faa', '-db', 'd'], archive, formatter, { blastdb: '' })[1]![0]).toBe('losat');
   });
 });
 

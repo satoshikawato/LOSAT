@@ -917,6 +917,11 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         finds(&bioseqs[..4], "gb|LOCUSV.2|"),
         Ok(Some(Finds::One(2)))
     );
+    // The copy of v3 is the Bioseq v3 again (`repeated_bioseq`): its own key finds v3 alone.
+    assert_eq!(
+        finds(&bioseqs[..4], "gb|LOCUSV.3|"),
+        Ok(Some(Finds::One(1)))
+    );
     // tpg v4 is another tree: the order of the handles decides.
     assert_eq!(finds(&bioseqs[..5], "gb|LOCUSV|"), Ok(Some(Finds::Several)));
     // GenBank v2 and EMBL v2 with other letters: neither is the better.

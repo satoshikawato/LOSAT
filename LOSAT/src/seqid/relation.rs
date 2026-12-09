@@ -584,7 +584,7 @@ fn found_in(held: impl IntoIterator<Item = Held>) -> Option<Finds> {
 }
 
 /// The own keys of an id (`defline_set::scope_keys`: at most one key, room for two), made once
-/// for each lookup and add of the id that a caller asks ([`ScopeIndex::finds_own`],
+/// for each lookup and add of the id that a caller asks ([`ScopeIndex::finds_itself`],
 /// [`ScopeIndex::finds_first_added_own`], [`ScopeIndex::add_keys`]).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct OwnKeys {
@@ -816,12 +816,8 @@ impl ScopeIndex {
     /// (`GetMatchingHandles` with `eAllowWeakMatch`: an accession without a version finds every
     /// version of it, one with a version only that version, `x_FindMatchByAcc`), or several.
     pub(crate) fn finds(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.finds_own(&OwnKeys::of(id), id)
-    }
-
-    /// `finds` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of `id`).
-    pub(crate) fn finds_own(&self, own: &OwnKeys, id: &ParsedSeqId) -> Option<Finds> {
-        self.finds_itself(own).or_else(|| self.found_weakly(id))
+        self.finds_itself(&OwnKeys::of(id))
+            .or_else(|| self.found_weakly(id))
     }
 
     /// What the own keys `own` of an id find ([`OwnKeys::of`]): the Bioseq or Bioseqs that hold

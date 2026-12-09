@@ -9,6 +9,7 @@ import {
   outfmtOption,
   outputFileName,
   outputMediaType,
+  ownRunOutput,
   runOutputs,
 } from '../../src/domain/output-format';
 
@@ -124,5 +125,22 @@ describe('outfmtOption', () => {
   it('reads the names of the inputs as values', () => {
     expect(outfmtOption(['blastn', '-query', '-outfmt=7 x.fa', '-subject', 's.fa'])).toBeUndefined();
     expect(customOutfmt(['blastn', '-query', 'q.fa', '-subject', '-outfmt=6 x.fa'])).toBeUndefined();
+  });
+});
+
+describe('ownRunOutput', () => {
+  it('returns the run own output format for Run details', () => {
+    expect(ownRunOutput(argv())).toBe(0);
+    expect(ownRunOutput(argv('-evalue', '1e-5'))).toBe(0);
+    expect(ownRunOutput(argv('-outfmt', '0'))).toBe(0);
+    expect(ownRunOutput(argv('-outfmt', '0 qseqid'))).toBe(0);
+    expect(ownRunOutput(argv('-outfmt', '6'))).toBe(6);
+    expect(ownRunOutput(argv('-outfmt=6'))).toBe(6);
+    expect(ownRunOutput(argv('-outfmt', ' 7 '))).toBe(7);
+    expect(ownRunOutput(argv('-outfmt', '+6'))).toBe(6);
+    expect(ownRunOutput(argv('-outfmt', '6 qseqid sseqid'))).toBe(CUSTOM_OUTPUT);
+    expect(ownRunOutput(argv('-outfmt', '5'))).toBe(CUSTOM_OUTPUT);
+    expect(ownRunOutput(argv('-outfmt=11'))).toBe(CUSTOM_OUTPUT);
+    expect(ownRunOutput(argv('-outfmt', 'abc'))).toBe(0);
   });
 });

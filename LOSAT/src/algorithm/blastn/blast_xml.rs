@@ -16,9 +16,10 @@
 use anyhow::{Context, Result};
 
 use super::hsp::BlastnHitList;
-use super::pairwise::xml_rows_into;
+use super::pairwise::{found_rows_into, xml_rows_into};
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,
@@ -245,8 +246,9 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
         let (Ok(text), Ok(shown)) = (&texts[q_idx], &texts[label]) else {
             anyhow::bail!("LOSAT internal error: a refused query text of BLAST XML was written");
         };
+        let shown_id = xml.queries[label].names().query_id();
         let query = XmlQuery {
-            id: shown.query_id(xml.queries[label].local_id.as_bytes()),
+            id: shown.query_id(&shown_id),
             title: &shown.title,
             len: xml.searched_lengths[label] as i32,
             stats: xml.stats[q_idx],
@@ -256,6 +258,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             ),
             masks: xml.masks.get(q_idx).map_or(&[], Vec::as_slice),
             joins_held: show.joins_held,
+            found: false,
         };
         let hit_list = hit_lists.get(q_idx).and_then(Option::as_ref);
         let start = buf.len();
@@ -285,8 +288,11 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             );
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let subject = subjects.get(s_idx, program)?.names()?;
-                let hit = XmlHit::of(subject, xml.subjects.length(s_idx));
+                let (subject, length) = subjects.hit(Some(q_idx), s_idx, program)?;
+                // The rows of a sequence whose Bioseq the scope finds as a query read that
+                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
+                let found = xml.subjects.found(q_idx, s_idx);
+                let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.
                 posts.hit(
@@ -324,13 +330,22 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             )
                             .into());
                         }
-                        xml_rows_into(
-                            hsp,
-                            xml.query_records,
-                            xml.letters,
-                            &mut query_row,
-                            &mut subject_row,
-                        )
+                        match found {
+                            Some(found) => found_rows_into(
+                                hsp,
+                                xml.query_records,
+                                found.letters(),
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                            None => xml_rows_into(
+                                hsp,
+                                xml.query_records,
+                                xml.letters,
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                        }
                         .context("BLASTN report rows of a final HSP")?;
                         let minus = hsp.query_frame < 0;
                         hsps.hsp(&XmlHsp {
@@ -339,8 +354,8 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             evalue: seqalign_evalue(hsp.e_value),
                             query_from: hsp.q_start as i32,
                             query_to: hsp.q_end as i32,
-                            hit_from: hsp.s_start as i32,
-                            hit_to: hsp.s_end as i32,
+                            hit_from: hsp.s_start as SubjectPos,
+                            hit_to: hsp.s_end as SubjectPos,
                             query_frame: 1,
                             hit_frame: if minus { -1 } else { 1 },
                             framed: [false, false],
@@ -481,11 +496,10 @@ impl crate::report::ostream::ReportWrite for StartFirst<'_> {
 
     fn resolve_object(
         &mut self,
-        pieces: &[crate::report::serial::out_buffer::BufferPiece],
-        object: &[u8],
+        object: &mut dyn crate::report::ostream::ObjectPieces,
     ) -> std::io::Result<()> {
         self.emit()?;
-        self.inner.resolve_object(pieces, object)
+        self.inner.resolve_object(object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {

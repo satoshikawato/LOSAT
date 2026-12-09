@@ -28,10 +28,10 @@ use super::prelim_subject::PrelimBatch;
 use super::x_greedy_prelim::{GreedyPrelim, XPrelimSubject};
 use super::{
     blastn_trace, context_query, extend_gapped_heuristic_with_scratch,
-    purge_prelim_hits_with_common_endpoints, score_compare_prelim_hits,
-    score_compare_ungapped_hits, sort_prelim_hits_by_score, x_bn_mapped, x_bn_mapped_reach,
-    x_qgroup_par, BlastIntervalTree, FastaRecord, GapAlignScratch, GreedyAlignScratch, IndexMethod,
-    PrelimHit, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO, X_SORT,
+    purge_prelim_hits_with_common_endpoints, score_compare_prelim_hits, sort_prelim_hits_by_score,
+    x_bn_sort_in_place, x_number_hits, x_qgroup_par, x_sort_chunk_hits, x_sort_ungapped_hits,
+    BlastIntervalTree, FastaRecord, GapAlignScratch, GreedyAlignScratch, IndexMethod, PrelimHit,
+    QueryContext, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO,
 };
 use std::sync::atomic::AtomicU64;
 
@@ -55,28 +55,16 @@ use std::sync::atomic::AtomicU64;
 /// search's step).
 pub(super) fn ungapped_hsp_list(
     ungapped_hits: &mut [UngappedHit],
+    query_contexts: &[QueryContext],
     chunk: &SubjectChunk,
     good_init_extends: &AtomicU64,
 ) -> Vec<PrelimHit> {
-    // The same sort as the gapped search's (`sort_ungapped_hits_for_gapped`, review 2 S5): with
-    // LOSAT_X_BNMAPPED (default ON) the scratch of the stable sort is a mapped buffer, not a plain
-    // `sort_by` scratch of up to 8 MB left in the thread's arena. The comparator and the stability
-    // are the same, so the order is `sort_by`'s. LOSAT_X_QGROUPPAR is not used for an ungapped
-    // search.
-    if x_bn_mapped() {
-        x_bn_mapped_reach(
-            ungapped_hits
-                .len()
-                .saturating_mul(std::mem::size_of::<UngappedHit>()),
-        );
-        crate::utils::x_mapped::x_sort_by_mapped(
-            ungapped_hits,
-            score_compare_ungapped_hits,
-            &X_SORT,
-        )
-    } else {
-        ungapped_hits.sort_by(score_compare_ungapped_hits)
-    }
+    // The same sort as the gapped search's (`sort_ungapped_hits_for_gapped`, review 2 S5;
+    // `x_sort_chunk_hits`: in place with LOSAT_X_BNSORTINPLACE, else stable with the scratch of
+    // LOSAT_X_BNMAPPED, a mapped buffer, not a plain `sort_by` scratch of up to 8 MB left in the
+    // thread's arena). The order is `sort_by`'s with the comparator. LOSAT_X_QGROUPPAR is not used
+    // for an ungapped search.
+    x_sort_chunk_hits(ungapped_hits);
     good_init_extends.fetch_add(
         ungapped_hits.len() as u64,
         std::sync::atomic::Ordering::Relaxed,
@@ -87,16 +75,17 @@ pub(super) fn ungapped_hsp_list(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4760-4767
             // NCBI's HSP of a hit that passes an end of its context (`UngappedHit::saved`) has
             // the hit's `Int4` offsets, outside the context.
+            let ctx = uh.context(query_contexts);
             PrelimHit {
                 context_idx: uh.context_idx,
-                query_idx: uh.query_idx,
-                query_frame: uh.query_frame,
-                query_context_offset: uh.query_context_offset,
-                prelim_qs: uh.qs,
-                prelim_qe: uh.qe,
-                prelim_ss: (uh.ss as usize).saturating_add(chunk.offset),
-                prelim_se: (uh.se as usize).saturating_add(chunk.offset),
-                prelim_score: uh.score,
+                query_idx: ctx.query_idx,
+                query_frame: ctx.frame,
+                query_context_offset: ctx.query_offset,
+                prelim_qs: uh.qs(query_contexts),
+                prelim_qe: uh.qe(query_contexts),
+                prelim_ss: (uh.ss() as usize).saturating_add(chunk.offset),
+                prelim_se: (uh.se() as usize).saturating_add(chunk.offset),
+                prelim_score: uh.score(),
                 seed_qs: uh.seed_q_off as i32,
                 seed_ss: (uh.seed_s_off as usize).saturating_add(chunk.offset),
                 prelim_evalue: 0.0,
@@ -118,6 +107,7 @@ pub(super) fn ungapped_hsp_list(
 /// counterpart for the query groups (scheduling only).
 pub(super) fn sort_ungapped_hits_for_gapped(
     ungapped_hits: &mut [UngappedHit],
+    query_contexts: &[QueryContext],
     x_qgroup_batch: bool,
     reuse_prelim_hits: bool,
     queries: &[FastaRecord],
@@ -141,30 +131,29 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     // the sort are those below, so each query's hits come in the relative order the batch's
     // sort gives them).
     let x_counts = (x_qgroup_batch && reuse_prelim_hits).then(|| {
-        x_qgroup_par::counts(ungapped_hits.iter().map(|hit| hit.query_idx), queries.len())
+        x_qgroup_par::counts(
+            ungapped_hits
+                .iter()
+                .map(|hit| hit.query_idx(query_contexts)),
+            queries.len(),
+        )
     });
     let x_order = x_counts
         .as_deref()
         .and_then(|counts| x_qgroup_par::plan(counts, x_qgroup_par::Stage::Prelim));
     match (&x_order, &x_counts) {
+        // EXPERIMENT (LOSAT_X_BNSORTINPLACE): the hits are numbered in the order the seed stage
+        // saved them before they are grouped, so each query's in-place sort
+        // (`gapped_hsp_list`) breaks ties as the stable sort of that order does.
         (Some(_), Some(counts)) => {
-            x_qgroup_par::group_in_place(ungapped_hits, |hit| hit.query_idx, counts)
+            if x_bn_sort_in_place() {
+                x_number_hits(ungapped_hits);
+            }
+            x_qgroup_par::group_in_place(ungapped_hits, |hit| hit.query_idx(query_contexts), counts)
         }
-        // EXPERIMENT (LOSAT_X_BNMAPPED): `x_mapped::x_sort_by_mapped` is a stable sort
-        // with the same comparator, so the order is that of `sort_by`.
-        _ if x_bn_mapped() => {
-            x_bn_mapped_reach(
-                ungapped_hits
-                    .len()
-                    .saturating_mul(std::mem::size_of::<UngappedHit>()),
-            );
-            crate::utils::x_mapped::x_sort_by_mapped(
-                ungapped_hits,
-                score_compare_ungapped_hits,
-                &X_SORT,
-            )
-        }
-        _ => ungapped_hits.sort_by(score_compare_ungapped_hits),
+        // EXPERIMENT (LOSAT_X_BNSORTINPLACE, LOSAT_X_BNMAPPED): the same order as `sort_by`'s
+        // with the comparator (`x_sort_chunk_hits`).
+        _ => x_sort_chunk_hits(ungapped_hits),
     }
 
     let total_ungapped = ungapped_hits.len();
@@ -272,11 +261,11 @@ pub(super) fn x_prelim_extend(
     if use_dp {
         let mut seed_qs = uh.seed_q_off as usize;
         let mut seed_ss = uh.seed_s_off as usize;
-        if uh.se as usize >= (uh.seed_s_off as usize).saturating_add(8) {
+        if uh.se() as usize >= (uh.seed_s_off as usize).saturating_add(8) {
             seed_qs = seed_qs.saturating_add(3);
             seed_ss = seed_ss.saturating_add(3);
         }
-        let x_drop_score_only = x_drop_gapped.min(uh.score);
+        let x_drop_score_only = x_drop_gapped.min(uh.score());
         let (p_qs, p_qe, p_ss, p_se, p_score, _, _, _, _, _) = extend_gapped_heuristic_with_scratch(
             q_seq_blastna,
             s_seq_packed,
@@ -307,11 +296,11 @@ pub(super) fn x_prelim_extend(
         // NCBI's `Int4` seed, outside the context for a hit that passes an end of it
         // (`UngappedHit::greedy_seed`); the alignment reads the concatenated query there
         // (`greedy_gapped_alignment_internal`).
-        let (seed_qs, seed_ss) = uh.greedy_seed();
+        let (seed_qs, seed_ss) = uh.greedy_seed(query_contexts);
         x_prelim_subject.score_only(
             chunk.offset,
             s_len,
-            (uh.ss as usize, uh.se as usize),
+            (uh.ss() as usize, uh.se() as usize),
             context_query(
                 encoded_query_concat_blastna,
                 &query_contexts[uh.context_idx as usize],
@@ -430,19 +419,20 @@ pub(super) fn gapped_score_list(
             if let Some(x_ahead) = x_ahead.as_ref() {
                 x_ahead.announce(idx, x_ungapped.len(), |x_index| {
                     let u = &x_ungapped[x_index];
+                    let u_ctx = u.context(query_contexts);
                     let h = TreeHsp {
-                        query_offset: u.qs,
-                        query_end: u.qe,
-                        subject_offset: u.ss as i32,
-                        subject_end: u.se as i32,
-                        score: u.score,
-                        query_frame: u.query_frame,
-                        query_length: query_contexts[u.context_idx as usize].len as i32,
-                        query_context_offset: u.query_context_offset,
+                        query_offset: u.qs(query_contexts),
+                        query_end: u.qe(query_contexts),
+                        subject_offset: u.ss() as i32,
+                        subject_end: u.se() as i32,
+                        score: u.score(),
+                        query_frame: u_ctx.frame,
+                        query_length: u_ctx.len as i32,
+                        query_context_offset: u_ctx.query_offset,
                         subject_frame_sign: 1,
                     };
                     interval_tree
-                        .containing_hsp(&h, u.query_context_offset, min_diag_separation)
+                        .containing_hsp(&h, u_ctx.query_offset, min_diag_separation)
                         .is_none()
                 });
             }
@@ -473,14 +463,14 @@ pub(super) fn gapped_score_list(
             // at the context's offset (`BlastIntervalTreeAddHSP`), inside the concatenated query.
             let subject_frame_sign = 1i32;
             let ungapped_tree_hsp = TreeHsp {
-                query_offset: uh.qs,
-                query_end: uh.qe,
-                subject_offset: uh.ss as i32,
-                subject_end: uh.se as i32,
-                score: uh.score,
-                query_frame: uh.query_frame,
+                query_offset: uh.qs(query_contexts),
+                query_end: uh.qe(query_contexts),
+                subject_offset: uh.ss() as i32,
+                subject_end: uh.se() as i32,
+                score: uh.score(),
+                query_frame: ctx.frame,
                 query_length: ctx.len as i32,
-                query_context_offset: uh.query_context_offset,
+                query_context_offset: ctx.query_offset,
                 subject_frame_sign,
             };
 
@@ -488,7 +478,7 @@ pub(super) fn gapped_score_list(
             // Check if UNGAPPED HSP is contained in existing GAPPED HSPs
             let containing_hsp = interval_tree.containing_hsp(
                 &ungapped_tree_hsp,
-                uh.query_context_offset,
+                ctx.query_offset,
                 min_diag_separation,
             );
             let is_contained = containing_hsp.is_some();
@@ -500,10 +490,10 @@ pub(super) fn gapped_score_list(
                     uh.context_idx,
                     s_idx,
                     s_id,
-                    uh.qs,
-                    uh.qe,
-                    (uh.ss as usize).saturating_add(chunk.offset),
-                    (uh.se as usize).saturating_add(chunk.offset),
+                    uh.qs(query_contexts),
+                    uh.qe(query_contexts),
+                    (uh.ss() as usize).saturating_add(chunk.offset),
+                    (uh.se() as usize).saturating_add(chunk.offset),
                     ctx.len,
                     ctx.frame,
                 )
@@ -515,11 +505,11 @@ pub(super) fn gapped_score_list(
                     s_id,
                     s_idx,
                     uh.context_idx,
-                    uh.qs,
-                    uh.qe,
-                    (uh.ss as usize).saturating_add(chunk.offset),
-                    (uh.se as usize).saturating_add(chunk.offset),
-                    uh.score,
+                    uh.qs(query_contexts),
+                    uh.qe(query_contexts),
+                    (uh.ss() as usize).saturating_add(chunk.offset),
+                    (uh.se() as usize).saturating_add(chunk.offset),
+                    uh.score(),
                     is_contained,
                     containing_hsp,
                     min_diag_separation
@@ -574,13 +564,13 @@ pub(super) fn gapped_score_list(
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4071-4076
                     let mut seed_qs = uh.seed_q_off as usize;
                     let mut seed_ss = uh.seed_s_off as usize;
-                    if uh.se as usize >= (uh.seed_s_off as usize).saturating_add(8) {
+                    if uh.se() as usize >= (uh.seed_s_off as usize).saturating_add(8) {
                         seed_qs = seed_qs.saturating_add(3);
                         seed_ss = seed_ss.saturating_add(3);
                     }
 
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2959-2963 (x_dropoff limited by ungapped score)
-                    let x_drop_score_only = x_drop_gapped.min(uh.score);
+                    let x_drop_score_only = x_drop_gapped.min(uh.score());
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2973-3003
                     if blastn_trace_enabled
                         && blastn_trace::should_trace_seed(
@@ -614,7 +604,7 @@ pub(super) fn gapped_score_list(
                             score_s_anchor,
                             score_s_anchor.saturating_add(chunk.offset),
                             x_drop_score_only,
-                            uh.score
+                            uh.score()
                         ),
                     );
                     }
@@ -654,12 +644,12 @@ pub(super) fn gapped_score_list(
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4012-4017
                     // (`UngappedHit::greedy_seed`: NCBI's `Int4` seed, outside the context for a
                     // hit that passes an end of it).
-                    let (seed_qs, seed_ss) = uh.greedy_seed();
+                    let (seed_qs, seed_ss) = uh.greedy_seed(query_contexts);
 
                     let prelim = match x_prelim_subject.score_only(
                         chunk.offset,
                         subject_len,
-                        (uh.ss as usize, uh.se as usize),
+                        (uh.ss() as usize, uh.se() as usize),
                         context_query(encoded_query_concat_blastna, ctx),
                         seed_qs,
                         seed_ss as usize,
@@ -721,7 +711,7 @@ pub(super) fn gapped_score_list(
                     prelim_se.saturating_add(chunk.offset),
                     prelim_score,
                     cutoff_score,
-                    if use_dp { x_drop_gapped.min(uh.score) } else { x_drop_gapped },
+                    if use_dp { x_drop_gapped.min(uh.score()) } else { x_drop_gapped },
                     prelim_score >= cutoff_score
                 ),
             );
@@ -738,14 +728,14 @@ pub(super) fn gapped_score_list(
                 subject_offset: prelim_ss as i32,
                 subject_end: prelim_se as i32,
                 score: prelim_score,
-                query_frame: uh.query_frame,
+                query_frame: ctx.frame,
                 query_length: ctx.len as i32,
-                query_context_offset: uh.query_context_offset,
+                query_context_offset: ctx.query_offset,
                 subject_frame_sign: 1,
             };
             interval_tree.add_hsp(
                 gapped_tree_hsp,
-                uh.query_context_offset,
+                ctx.query_offset,
                 IndexMethod::QueryAndSubject,
             );
 
@@ -753,9 +743,9 @@ pub(super) fn gapped_score_list(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4058-4077
             prelim_hits.push(PrelimHit {
                 context_idx: uh.context_idx,
-                query_idx: uh.query_idx,
-                query_frame: uh.query_frame,
-                query_context_offset: uh.query_context_offset,
+                query_idx: ctx.query_idx,
+                query_frame: ctx.frame,
+                query_context_offset: ctx.query_offset,
                 prelim_qs,
                 prelim_qe,
                 prelim_ss,
@@ -883,6 +873,7 @@ pub(super) fn gapped_hsp_list(
         }
         let x_tree_q_max = (query_concat_length + 1) as i32;
         let x_tree_s_max = (s_len + 1) as i32;
+        let x_in_place = x_bn_sort_in_place();
         let x_results = x_qgroup_par::run(
             parallel_pool,
             x_qgroup_par::Stage::Prelim,
@@ -899,7 +890,9 @@ pub(super) fn gapped_hsp_list(
                 let mut hits = x_slices[query as usize]
                     .lock()
                     .expect("each query's hits are taken by one task");
-                hits.sort_by(score_compare_ungapped_hits);
+                // EXPERIMENT (LOSAT_X_BNSORTINPLACE): in place on the keys and the places that
+                // `sort_ungapped_hits_for_gapped` numbered before the grouping, else `sort_by`.
+                x_sort_ungapped_hits(&mut hits, x_in_place, None);
                 tree.reset();
                 let mut out = Vec::new();
                 let dbg = gapped_score_list(

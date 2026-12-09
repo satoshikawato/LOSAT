@@ -291,6 +291,19 @@ pub(crate) enum Storage {
     Uint4,
     /// `TGi`, `TEntrezId`, `TIntId`, `Int8` (`ReadInt8`).
     Int8,
+    /// A Dense-seg's starts, `TSignedSeqPos` (`ReadInt4`) where NCBI reads them, except in a
+    /// subject row of a Seq-align of a BLAST archive's results (`read::wide_start`), where a
+    /// non-negative number reads to 2^63 - 1 (`Input::read_position`): LOSAT writes a
+    /// subject position of 2^31 or more as its true INTEGER and its blast_formatter reads it back
+    /// (Owner 2026-11-30 Q-LS-OUT=A; NCBI's reader throws its overflow exception, PD exception
+    /// 40). The generator's `WIDENED`.
+    Position,
+    /// The `TSeqPos` counterpart of `Position` (a Seq-interval's `from` and `to`, a Dense-diag's
+    /// starts: a subject position never wraps): `ReadUint4` where NCBI reads them, an unsigned
+    /// number to 2^63 - 1 (no `-`, `Input::read_position`) in a subject row of a
+    /// Seq-align of a BLAST archive's results (`read::wide_interval`, `read::wide_start`). The
+    /// generator's `WIDENED`.
+    UnsignedPosition,
 }
 
 /// The type `ty` of the table.
@@ -340,6 +353,73 @@ pub(crate) fn class_named(root: u16, name: &[u8]) -> Option<u16> {
         }
     }
     None
+}
+
+/// [`resolved`] as the table's index, at compile time.
+pub(crate) const fn resolved_index(mut ty: u16) -> u16 {
+    while (ty as usize) < table::TYPES.len() {
+        match table::TYPES[ty as usize].kind {
+            Kind::Alias(target) => ty = target,
+            _ => break,
+        }
+    }
+    ty
+}
+
+/// The class that NCBI's `GetTypeInfo` of the type `ty` builds (`read::Built::resolve`), at
+/// compile time where `ty` is known then: the class it is, the class that its aliases lead to,
+/// or that of the elements of an anonymous list; [`read::NO_TYPE`] for a type of another kind.
+pub(crate) const fn class_of(mut ty: u16) -> u16 {
+    while (ty as usize) < table::TYPES.len() {
+        let info = &table::TYPES[ty as usize];
+        match info.kind {
+            Kind::Alias(target) => ty = target,
+            Kind::List { element, .. } if info.name.1 == 0 => ty = element,
+            Kind::Sequence(_) | Kind::Choice(_) | Kind::List { .. } => return ty,
+            _ => break,
+        }
+    }
+    read::NO_TYPE
+}
+
+/// The class that reading or skipping a value of the type `ty` builds besides its own
+/// (`read::Built::value`): a named list's (NCBI's implicit class) element's; [`read::NO_TYPE`]
+/// for any other type.
+pub(crate) const fn element_class_of(ty: u16) -> u16 {
+    let ty = resolved_index(ty);
+    if (ty as usize) < table::TYPES.len() {
+        let info = &table::TYPES[ty as usize];
+        if let Kind::List { element, .. } = info.kind {
+            if info.name.1 != 0 {
+                return class_of(element);
+            }
+        }
+    }
+    read::NO_TYPE
+}
+
+/// The element type of the SEQUENCE OF or SET OF `ty` (its aliases followed);
+/// [`read::NO_TYPE`] for another type.
+pub(crate) const fn element_of(ty: u16) -> u16 {
+    let ty = resolved_index(ty);
+    if (ty as usize) < table::TYPES.len() {
+        if let Kind::List { element, .. } = table::TYPES[ty as usize].kind {
+            return element;
+        }
+    }
+    read::NO_TYPE
+}
+
+/// The number of members or variants of the SEQUENCE or CHOICE `ty` (its aliases followed); 0
+/// for another type.
+pub(crate) const fn member_count(ty: u16) -> usize {
+    let ty = resolved_index(ty);
+    if (ty as usize) < table::TYPES.len() {
+        if let Kind::Sequence(span) | Kind::Choice(span) = table::TYPES[ty as usize].kind {
+            return span.1 as usize;
+        }
+    }
+    0
 }
 
 /// The type `ty` with its aliases followed.
@@ -464,25 +544,45 @@ impl TextRun {
         }
     }
 
-    /// Calls `each` with the texts of the run, in order (one buffer, reused).
-    pub fn for_each(&self, each: &mut dyn FnMut(&[u8])) {
+    /// The number of texts made (`for_each`, `text`): `len`, but for a run whose numbers would pass
+    /// `i64::MAX`, which stops there.
+    pub fn texts(&self) -> u64 {
         match self {
-            TextRun::One(text) => each(text),
+            TextRun::One(_) => 1,
+            TextRun::Numbered { first, count, .. } => {
+                let end = first.saturating_add(*count);
+                u64::try_from(i128::from(end) - i128::from(*first)).unwrap_or(0)
+            }
+        }
+    }
+
+    /// The text at `index` (below `texts`), made in `buffer` when the run is numbered.
+    pub fn text<'t>(&'t self, index: u64, buffer: &'t mut Vec<u8>) -> &'t [u8] {
+        match self {
+            TextRun::One(text) => text,
             TextRun::Numbered {
                 prefix,
                 first,
-                count,
                 digits,
+                ..
             } => {
                 use std::io::Write;
-                let mut text = Vec::with_capacity(prefix.len() + (*digits).max(20));
-                for number in *first..first.saturating_add(*count) {
-                    text.clear();
-                    text.extend_from_slice(prefix);
-                    write!(text, "{number:0digits$}").expect("a write to a Vec");
-                    each(&text);
-                }
+                // Below `texts`: below `first + count`, which `texts` keeps in i64.
+                let number = i64::try_from(i128::from(*first) + i128::from(index))
+                    .expect("an index below the run's texts");
+                buffer.clear();
+                buffer.extend_from_slice(prefix);
+                write!(buffer, "{number:0digits$}").expect("a write to a Vec");
+                buffer
             }
+        }
+    }
+
+    /// Calls `each` with the texts of the run, in order (one buffer, reused).
+    pub fn for_each(&self, each: &mut dyn FnMut(&[u8])) {
+        let mut buffer = Vec::new();
+        for index in 0..self.texts() {
+            each(self.text(index, &mut buffer));
         }
     }
 }

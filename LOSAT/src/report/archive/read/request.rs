@@ -263,7 +263,7 @@ impl Request {
                 b"blastp" => Ok(false),
                 b"tblastn" | b"blastx" => Ok(true),
                 _ => Err(Stop::Abort(
-                    "NetworkProgram2BlastProgramType: the rpsblast service with another program",
+                    "the rpsblast service with a program other than blastp, tblastn and blastx",
                 )),
             };
         }
@@ -290,14 +290,6 @@ impl Queries {
         }
     }
 
-    /// The Bioseq-set of `bioseq-set` queries.
-    pub(crate) fn bioseq_set(&self) -> Option<V<'_>> {
-        match self {
-            Queries::BioseqSet(set) => Some(V::new(named::BIOSEQ_SET, set)),
-            _ => None,
-        }
-    }
-
     /// The PSSM of a `pssm` query.
     pub(crate) fn pssm(&self) -> Option<V<'_>> {
         match self {
@@ -315,9 +307,13 @@ impl Queries {
         locs.iter().map(|loc| V::new(named::SEQ_LOC, loc))
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-218
     /// The Bioseqs of the queries in the order of NCBI's iterator (`CTypeConstIterator<CBioseq>`
     /// over the Bioseq-set, or over the PSSM's query when it is a set): every Bioseq of the set's
     /// entries, depth first. None for a `seq-loc-list`; a PSSM without a query has none.
+    /// `blast_formatter` adds each of them to its scope alone (`AddBioseq`), a top-level entry
+    /// of its own: the descriptors of the sets around a query Bioseq, their titles too, are not
+    /// those of its handle, and a query's titles are the Bioseq's own.
     pub(crate) fn bioseqs(&self) -> Vec<Bioseq<'_>> {
         let mut out = Vec::new();
         match self {

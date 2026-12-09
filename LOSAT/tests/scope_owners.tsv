@@ -39,6 +39,7 @@ owner	BatchQueries	the batch's queries held for a lookup	-
 owner	ScopeIndex	both key indexes (seqid/relation.rs, report/db_subject.rs; design 2.1)	-
 owner	ScopeWalk	the database's scope cache and walk (design 2.1)	-
 owner	HitLoads	the walk's loads of one call (design 2.1)	-
+owner	ScopeLoads	HitLoads' answers in the scope of one report (line DBID-HLB hlb: NCBI's scope is emptied after each query batch, so the record of a subject is per batch scope; report/db_subject.rs)	feature/dbid-hlb
 owner	RunLoads	the walk's loads of one run	-
 owner	CallReads	the prefetched reads of one call	-
 owner	PrefetchQueries	the queries the prefetch asks whether they take a subject	-
@@ -61,8 +62,10 @@ not-a-site	ScopeIndex::extend	a builder of an owner's keys; std's name (about 40
 not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
 not-a-site	PrefetchQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the batch's failed-prefetch warning; asks nothing	feature/ps-ps15b5
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the queries' ids from its caller; the walk and query index constructors count as scope_walk and query_index_new)	#1958
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
@@ -78,10 +81,15 @@ not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of ot
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-
+typed	made	HitLoads::made (the held XML2 and JSON reports a call makes, line PS item PS15b-5); also the own made() of run_files.rs, tabular.rs and query_batch_tables.rs	feature/ps-ps15b5
 typed	repeat	QueryScopes::repeat and QueryScopesFrom::repeat (the earlier record of a repeated query id); std's str::repeat and slice::repeat	feature/rg-kb7d
 not-a-site	ScopeWalk::order	the walk's order (a getter); a common name of other types	-
 not-a-site	ScopeWalk::enter	the walk's batch (a setter); a common name of other types	-
 not-a-site	QueryIndex::finish	the end of a builder; a common name of other types (about 90 calls)	-
+not-a-site	HitLoads::merged	a builder of the call-wide view (ScopeLoads) of the walk's record; asks nothing (the lookups made through the view count where they are made)	feature/dbid-hlb
+not-a-site	HitLoads::in_report	a builder of the view (ScopeLoads) of one report's scope; asks nothing (the lookups made through the view count where they are made)	feature/dbid-hlb
+not-a-site	HitLoads::scope_reports	a getter: the range of the reports of one scope of the walk	feature/dbid-hlb
+not-a-site	scope_loads.scope	a getter of a ScopeLoads (the scope index of the view), not the query batch's QueryScope getter of that name (blastp/blast_engine/database.rs ListedTitles::check_parsed_reports)	feature/dbid-hlb
 not-a-site	taxdb.found	the taxonomy database's own `found` (whether it holds a database)	-
 not-a-site	run.found	the taxonomy run's own `found` (whether it holds a database)	-
 not-a-site	self.found	a non-owner type's own `found` (common/database.rs: the taxonomy run)	-
@@ -105,3 +113,5 @@ not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
 not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
 not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
 not-a-site	record.loaded_before	the load record's own `loaded_before` (db_subject.rs's LoadsBefore reads it)	-
+not-a-site	subjects.found	XmlSubjects::found (report/blast_xml/subjects.rs), the BLAST XML/XML2/JSON rows' read of the found query Bioseq that FoundFrom answers, counted where it reads FoundFrom (`found.queries.any`/`of`)	feature/rg-xt-x72c
+not-a-site	maker.found	ReportMaker::found (report/query_bioseq.rs), DroppedReport::hit's ask of the batch that makes a held XML2/JSON report, counted where it asks that batch's QueryFinds (`scope.found`)	feature/rg-xt-x72c

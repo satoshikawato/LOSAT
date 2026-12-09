@@ -51,9 +51,29 @@ Each line has its own taxid (`-taxid_map`: 100001 for `B`, 100002 for `A`). Its 
 `q_norm0.faa` is the query of the letters of `pdbnorm`'s first record (`1ab6`, which has no Bioseq): its alignment comes
 first, before that of `1AB8`, whose label NCBI's BLAST XML cannot write.
 
+`q_pdb1ab6.faa` (line DBID hlb, fix round 2 of slice 2b, N-r2-5) is the query `pdb|1ab6|A` of the letters of `pdbnorm`'s
+first record: read with `-parse_deflines`, it holds that record's Seq-align id, whose own lookup gives no Bioseq, so
+NCBI's scope finds the query for it, and the query-anchored views (outfmt 1 to 4) write that subject's rows as the
+query's Bioseq. `pdbnself` (the same round, P-B1) is `pdbnorm` (its definition lines, rewrites, keys and taxids) whose
+first record holds the letters of `../of1/selfseg3.fa`, and `q_pdb1ab6s.faa` the query `pdb|1ab6|A` of those letters:
+with `-parse_deflines -seg yes`, NCBI 2.17.0 aborts on the query-anchored views (exit 134), as it does for
+`../of1/selfseg3`, whose record is both a query and a subject (PD-LOSAT-NCBI-DEFECTS 1.23).
+
+`pdbnnorm` and `pdbnnself` (line DBID-HLB hlb-pb2, review rv2 P-B2 of PR #1992) are their BLASTN twins: nucleotide
+databases of `pdbnorm`'s records back-translated (its definition lines, rewrites and keys; no taxids), `pdbnnself`'s first
+record holding the letters of `../of1/bself81.fa`. `q_pdb1ab6.fna` is the query `pdb|1ab6|A` of `pdbnnorm`'s first
+record's letters, whose rows BLASTN's outfmt 1 to 4 write as the query's Bioseq under `-parse_deflines`; `q_pdb1ab6s.fna`
+the query `pdb|1ab6|A` of the letters of `../of1/bself81_q.fa`: with `-task blastn -parse_deflines`, NCBI 2.17.0 aborts on
+the query-anchored views (exit 134), as it does for `../of1/bself81`, whose record is both a query and a subject.
+
 `q_pdb1ab1.faa` is the query `pdb|1AB1|A` of the duplicated record's letters (decision KB-12-1 of line RG-KB item 12): read
 with `-parse_deflines`, its Bioseq holds the id of the handle of `1AB1` chain 321 (chain 65), so NCBI's scope finds the
 query for that sequence in `pdbonly` and `pdbtwo`.
+
+`q_pdbonly_two.faa` (line RG-KB item 12-exc, review L1) holds two queries: `qd4`, the letters of `pdbonly`'s `1AB4` record
+(chain 65, which loads), whose best hit is that record, then `pdq`, the duplicated record's letters, whose best hit is
+`1AB3` (chain 383, an empty Bioseq handle): with `-max_target_seqs 1` the first query's report is written in full before
+the second query's row stops.
 
 `pdbn` (review 3 of item 12, F2) is the nucleotide database of `pdbonly`'s first two records back-translated (one codon
 per letter, BACK), with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb writes them (no rewrite), and
@@ -178,6 +198,15 @@ NORMALIZED = [
     ("1ABB", "A", 65, {"year": 2000, "month": 13}, "A"),
 ]
 
+# The databases of NORMALIZED's records: `pdbnorm`, and `pdbnself`, whose first record holds SELFSEG3's letters;
+# their nucleotide twins (NUCL_NORM_DATABASES, line DBID hlb-pb2): `pdbnnorm`, `pdbnorm` back-translated, and
+# `pdbnnself`, whose first record holds BSELF81's letters.
+NUCL_NORM_DATABASES = ("pdbnnorm", "pdbnnself")
+NORM_DATABASES = ("pdbnorm", "pdbnself") + NUCL_NORM_DATABASES
+SELFSEG3 = os.path.join("tests", "db_search", "of1", "selfseg3.fa")
+BSELF81 = os.path.join("tests", "db_search", "of1", "bself81.fa")
+BSELF81_Q = os.path.join("tests", "db_search", "of1", "bself81_q.fa")
+
 # The taxid of each record of `pdbnorm` (`-taxid_map`), so that the organism report (outfmt 18) shows the loaded
 # ones and leaves out those without a Bioseq.
 TAXIDS = [9606, 10090, 9606, 10090, 9606, 10090]
@@ -227,6 +256,9 @@ DATABASES = {
     "pdbchain": True,
     "pdbonly": False,
     "pdbnorm": False,
+    "pdbnself": False,
+    "pdbnnorm": False,
+    "pdbnnself": False,
     "pdbtwo": False,
     "pdbn": False,
     "pdbnonly": False,
@@ -344,11 +376,12 @@ def alt_letters(n=220):
 
 def patch(base, db, nucl=False):
     """Rewrites the stored deflines of the version 4 database `base` (one record each of CHAINS, or
-    of NORMALIZED for `pdbnorm`, of TWO_LINES for `pdbtwo`, of CHAINS[:1] for `pdbnonly`, the second
+    of NORMALIZED for NORM_DATABASES, of TWO_LINES for `pdbtwo`, of CHAINS[:1] for `pdbnonly`, the second
     record of two for `pdbnthrow`, of DUAL for `pdbdual` and `pdbndual`, of DUALX for `pdbdualx` and
     `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
     `pdbntagdualx`) and the header offsets of its index file."""
-    rows = {"pdbnorm": NORMALIZED, "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
+    rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbnnorm": NORMALIZED, "pdbnnself": NORMALIZED,
+            "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
             "pdbnthrow": [None, None], "pdbdual": DUAL, "pdbndual": DUAL, "pdbdualx": DUALX,
             "pdbndualx": DUALX, "pdbtagdual": TAGDUAL, "pdbntagdual": TAGDUAL,
             "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX}.get(db, CHAINS)
@@ -365,7 +398,7 @@ def patch(base, db, nucl=False):
     offsets = list(struct.unpack(f">{count + 1}I", index[at:at + 4 * (count + 1)]))
     headers = open(f"{base}.{hdr_ext}", "rb").read()
     records = [headers[offsets[k]:offsets[k + 1]] for k in range(count)]
-    if db == "pdbnorm":
+    if db in NORM_DATABASES:
         records = [with_pdb(record, mol, chain, rel, chain_id)
                    for record, (mol, _, chain, rel, chain_id) in zip(records, rows)]
     elif db == "pdbtwo":
@@ -387,15 +420,15 @@ def patch(base, db, nucl=False):
 def patch_keys(base, db, nucl=False):
     """Rewrites the chain letter that ends the keys of the sequence index `base.psd`/`base.nsd`
     (`1ab1 a`, `1ab1|a`, `pdb|1ab1|a`; text lines `key\\x02oid\\n`) to the low byte of the stored
-    chain, for the records without a chain-id (`pdbnorm`'s with one keep the keys of their
-    chain-id, the FASTA letter)."""
+    chain, for the records without a chain-id (those of NORM_DATABASES with one keep the keys of their chain-id,
+    the FASTA letter)."""
     sd_ext = "nsd" if nucl else "psd"
     lines = open(f"{base}.{sd_ext}", "rb").read().split(b"\n")
     assert lines[-1] == b"", lines[-1]
     out = []
     for line in lines[:-1]:
         key, oid = line.rsplit(b"\x02", 1)
-        if db == "pdbnorm":
+        if db in NORM_DATABASES:
             _, letter, chain, _, chain_id = NORMALIZED[int(oid)]
             if chain_id is not None:
                 out.append(line)
@@ -442,12 +475,25 @@ def main(ncbi_bin, names):
     seq = letters(PDUP)
     with open(os.path.join(HERE, "q_norm0.faa"), "w") as f:
         f.write(">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n")
+    with open(os.path.join(HERE, "q_pdb1ab6.faa"), "w") as f:
+        f.write(">pdb|1ab6|A the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n")
+    self_letters = fasta_records(SELFSEG3)[0][1]
+    with open(os.path.join(HERE, "q_pdb1ab6s.faa"), "w") as f:
+        f.write(">pdb|1ab6|A the letters of pdbnself's first record\n" + self_letters + "\n")
+    with open(os.path.join(HERE, "q_pdb1ab6.fna"), "w") as f:
+        f.write(">pdb|1ab6|A the letters of pdbnnorm's first record\n" + back(record_letters(seq, 0)) + "\n")
+    bself_letters = fasta_records(BSELF81)[0][1]
+    with open(os.path.join(HERE, "q_pdb1ab6s.fna"), "w") as f:
+        f.write(">pdb|1ab6|A the letters before pdbnnself's first record\n" + fasta_records(BSELF81_Q)[0][1] + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.faa"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + seq + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.fna"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_pdbn_minus.faa"), "w") as f:
         f.write(">qminus minus frame of pdbnonly\n" + translate_no_stop(revcomp(back(record_letters(seq, 0)))) + "\n")
+    with open(os.path.join(HERE, "q_pdbonly_two.faa"), "w") as f:
+        f.write(">qd4 the letters of pdbonly's 1AB4 record\n" + record_letters(seq, 3) + "\n"
+                + ">pdq the duplicated record's letters\n" + seq + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1_tail.fna"), "w") as f:
         f.write(">pdb|1AB1|A short tail query\n" + back(seq)[360:660] + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1_straddle.fna"), "w") as f:
@@ -496,6 +542,18 @@ def main(ncbi_bin, names):
                             "-out", base], check=True, env=env, stdout=subprocess.DEVNULL)
             patch(base, db, nucl=nucl)
             continue
+        if db in NUCL_NORM_DATABASES:
+            with open(fasta, "w") as f:
+                for k, (mol, letter, *_) in enumerate(NORMALIZED):
+                    letters_k = bself_letters if db == "pdbnnself" and k == 0 else back(record_letters(seq, k))
+                    f.write(f">pdb|{mol.upper()}|{letter}\n" + letters_k + "\n")
+            base = os.path.join(HERE, db)
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "nucl", "-parse_seqids",
+                            "-blastdb_version", "4", "-title", db, "-out", base],
+                           check=True, env=env, stdout=subprocess.DEVNULL)
+            patch(base, db, nucl=True)
+            patch_keys(base, db, nucl=True)
+            continue
         if db == "pdbn":
             with open(fasta, "w") as f:
                 for k, (name, _, _) in enumerate(CHAINS[:2]):
@@ -530,19 +588,19 @@ def main(ncbi_bin, names):
             lines = [f"pdb|{mol}|B{'' if title is None else ' ' + title}\x01pdb|{mol}|A t1"
                      for mol, title in TWO_LINES]
         else:
-            ids = [(mol.upper(), letter) for mol, letter, *_ in NORMALIZED] if db == "pdbnorm" else \
+            ids = [(mol.upper(), letter) for mol, letter, *_ in NORMALIZED] if db in NORM_DATABASES else \
                 [(name, letter) for name, letter, _ in CHAINS]
             lines = [(f"gb|AB60000{k + 1}.1|" if DATABASES[db] else "") + f"pdb|{name}|{letter}"
                      for k, (name, letter) in enumerate(ids)]
         with open(fasta, "w") as f:
             for k, line in enumerate(lines):
-                f.write(f">{line}\n" + record_letters(seq, k) + "\n")
+                f.write(f">{line}\n" + (self_letters if db == "pdbnself" and k == 0 else record_letters(seq, k)) + "\n")
         base = os.path.join(HERE, db)
         taxids = []
-        if db in ("pdbnorm", "pdbtwo"):
+        if db in NORM_DATABASES + ("pdbtwo",):
             taxid_map = os.path.join(work, f"{db}.taxids")
             with open(taxid_map, "w") as f:
-                if db == "pdbnorm":
+                if db in NORM_DATABASES:
                     for (name, letter), taxid in zip(ids, TAXIDS):
                         f.write(f"pdb|{name}|{letter} {taxid}\n")
                 else:

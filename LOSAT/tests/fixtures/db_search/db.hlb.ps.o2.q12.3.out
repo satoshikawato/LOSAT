@@ -1,0 +1,125 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: xpP.fa; vpP
+           2 sequences; 440 total letters
+
+Results from round 1
+
+
+Query= qp1 protein query one
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001.1 xtitle holder with the letters of qp1                     630     0.0  
+NP_100001.1 xtitle holder with the letters of qp1                     135     7e-44
+
+
+
+Query_1      1    MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  60
+NP_100001.1  1    ............................................................  60
+
+Query_1      61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+NP_100001.1  61   ............................................................  120
+NP_100001.1  11   RI.FAQYVPPKIIRFTWHNHPSL.GWNGRQFYDIGENTGMFRLGFPKFIGWDQHNLNCLV  70
+
+Query_1      121  PDRR-YWMISFYNYGVITMRMRSLIWMPQIEETGDNSPIDYDCKNLAHYTMQEGAYNPMV  179
+NP_100001.1  121  ....-.......................................................  179
+NP_100001.1  71   AWTKLGGGPGYKIEPAAWKHLCKKQ                                     95
+
+Query_1      180  QYNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYG  239
+NP_100001.1  180  ............................................................  239
+NP_100001.1  31                                             PS.EGWNG.QFYDIGENT  48
+
+Query_1      240  WYFWKENRGSNWQQDATVIRYSGGMTEGEKIQNNSCLDQVPLNSYIRIEWFHTIMYTQKM  299
+NP_100001.1  240  ............................................................  299
+NP_100001.1  49   G                                                             49
+
+Query_1      300  G  300
+NP_100001.1  300  .  300
+
+
+Lambda      K        H        a         alpha
+   0.323    0.139    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 103522
+Results from round 1
+
+
+Query= qp2 protein query two
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001 vtitle 1 unversioned                                        139     7e-48
+NP_100001.1 xtitle holder with the letters of qp1                     82.4    5e-24
+
+
+
+Query_2      1    LSCSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQGEEVVMQQ  60
+NP_100001.1  201  ..F...............................G.....YFWK-.NR.SNWQQDATVIR  259
+
+Query_2      61   VDQKRCQKDNTMTNPCMEPRNGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAIESEHV  120
+NP_100001    61                       ........................D...............  100
+NP_100001.1  260  YSGGMTEGEKIQN.S.LD                                            277
+NP_100001.1  111                      .....S....                                120
+
+Query_2      121  LPKKKGPDESRMAQKMDDNPLYSVRFGKAI  150
+NP_100001    101  .E.........E.....R............  130
+
+
+Lambda      K        H        a         alpha
+   0.321    0.135    0.435    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 49392
+
+
+  Database: xpP.fa
+    Posted date:  Nov 24, 2026  4:51 AM
+  Number of letters in database: 300
+  Number of sequences in database:  1
+
+  Database: vpP
+    Posted date:  Nov 23, 2026  8:09 AM
+  Number of letters in database: 140
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

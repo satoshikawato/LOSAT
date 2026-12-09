@@ -71,7 +71,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         query_record_letters(
             crate::report::row_letters::QueryLetters::new(self.queries[q_idx].seq(), None),
             self.query_placements.offset(q_idx),
@@ -83,7 +83,7 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     /// The subject's letters, or those of the query Bioseq that the scope of the query finds for
     /// it (`AnchoredFinds::letters`, line RG item X7-3).
-    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         if self.found.letters(q_idx, s_idx, from, to, out) {
             return;
         }
@@ -101,7 +101,7 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     /// The length of the query Bioseq that the scope of the query finds for the subject
     /// (`AnchoredFinds::size`), whose rows can read past its end.
-    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
         self.found.size(q_idx, s_idx)
     }
 
@@ -276,7 +276,7 @@ pub(crate) fn refuse_pairwise_reports(
         run.queries,
         run.archive_spans.to_vec(),
     );
-    crate::algorithm::common::database::refuse_display_ids_of_queries(
+    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
         0..run.queries.len(),
         reported_ranks,
         |q_idx| {
@@ -293,10 +293,9 @@ pub(crate) fn refuse_pairwise_reports(
                 program,
             )
         },
-        (&reported.parsed, &[]),
+        &reported.parsed,
         oid_of,
-        |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
-        scopes.generated(),
+        (run.query_scopes, &scopes),
         program,
     )
 }

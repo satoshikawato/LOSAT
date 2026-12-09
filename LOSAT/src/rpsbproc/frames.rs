@@ -260,8 +260,9 @@ pub(crate) fn complement(seq: &[u8]) -> Vec<u8> {
 /// `TranslateAll` with genetic code 1: the translations of the three plus-strand frames (the
 /// sequence from its first, second and third base) and of the three minus-strand frames (its
 /// complement from its first, second and third base). `None` where NCBI erases the first byte
-/// of an empty string (a sequence of 1 or 2 bases, or a complement of fewer than 3): libstdc++
-/// then moves `SIZE_MAX` bytes (undefined, a crash).
+/// of an empty string (a sequence of 1 or 2 bases, or one whose complement has fewer than 3
+/// letters): libstdc++ then moves `SIZE_MAX` bytes (undefined, a crash). An empty sequence
+/// gives six empty translations: NCBI translates only a sequence of at least one base.
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:113-145
 // The genetic code is `TDocsum::m_iGenCode`, which the archive never sets (`basedata.cpp:431`,
 // which sets `m_iGenCode` to 1; the `gcode` argument of `ProcessBlastResults` is not used), so

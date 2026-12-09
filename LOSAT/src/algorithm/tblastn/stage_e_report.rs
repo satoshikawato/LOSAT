@@ -16,6 +16,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::{GapEditOp, Hit};
 use crate::config::ProteinScoringSpec;
 use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{
     format_bitscore_ncbi, format_evalue_ncbi_tabular, format_percent_identity_ncbi,
 };
@@ -795,7 +796,7 @@ pub(super) fn render(
                     batch_starts,
                 )
             });
-            crate::algorithm::common::database::refuse_display_ids_of_queries(
+            crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
                 0..query_records.len(),
                 reported_ranks,
                 |q_idx| {
@@ -819,10 +820,12 @@ pub(super) fn render(
                         program,
                     )
                 },
-                (parsed, &[]),
+                parsed,
                 oid_of,
-                |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
-                batches.generated(),
+                (
+                    ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
+                    &*batches,
+                ),
                 program,
             )?;
         }
@@ -943,13 +946,19 @@ pub(super) fn render(
         ranges,
         program_type: super::in_pssm::program_type(pssm.is_some()),
     };
+    // The formats mute the archive's handle in turn; their end, or an error that returns before
+    // it, drops the posts held for the archive that it did not reach (`SearchFormats`).
+    let search_formats =
+        archive.map(|render| crate::report::archive::ArchiveHandle::formats(render.handle));
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         // A format that failed alone writes nothing more; the next takes the warnings.
         if format.refusal.refused() {
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes and a run of the archive alone writes too, which the
+        // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = archive.map(|render| render.handle) {
             handle.set_muted(format_number(format.outfmt) != ARCHIVE_FORMAT);
         }
@@ -1174,8 +1183,8 @@ pub(super) fn render(
     }
     // The messages that `search` writes after the formats (the stop messages) are the archive's
     // again, whichever format came last (as in blastn and blastp).
-    if let Some(handle) = archive.map(|render| render.handle) {
-        handle.set_muted(false);
+    if let Some(formats) = search_formats {
+        formats.end();
     }
     Ok(())
 }
@@ -1450,7 +1459,7 @@ fn write_tabular(
                 let hsp = &linked.hsp;
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                 // Stage D's local subject coordinate conversion is 1-offset.
-                let subject_len = i32::try_from(subject_letters.length(oid))?;
+                let subject_len = SubjectPos::try_from(subject_letters.length(oid))?;
                 let (s_start, s_end) = subject_endpoints(hsp, subject_len);
                 // The coordinates in the searched letters, moved into the records
                 // (`record_coordinates`).
@@ -1527,19 +1536,20 @@ fn write_tabular(
     Ok(())
 }
 
-/// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-/// (`report::tabular::RowStop`, the default fields' rows) says of it: a database sequence and the
-/// load that throws (`report::tabular::failed_database_subject`), or a `-subject` record's title
+/// How the end of the run at a row of subject `s_idx` where NCBI has no result
+/// (`report::tabular::RowStop`, the default fields' rows) names it
+/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws
+/// (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
 fn stopped_subject(
     shown: &ShownSubjects<'_>,
     subject_records: &[FastaRecord],
     s_idx: usize,
-) -> String {
+) -> crate::report::tabular::StoppedSubject {
     match shown {
         ShownSubjects::Database { reported, oids, .. } => {
-            crate::report::tabular::failed_database_subject(
+            crate::report::tabular::StoppedSubject::database(
                 oids.oid(reported.ordinals[s_idx]),
                 reported.loads.thrown(s_idx),
                 reported.parsed.get(s_idx).and_then(Option::as_deref),
@@ -1547,7 +1557,7 @@ fn stopped_subject(
             )
         }
         ShownSubjects::Fasta { .. } => {
-            crate::report::tabular::failed_record_title(s_idx, subject_records[s_idx].shown_id())
+            crate::report::tabular::StoppedSubject::record(s_idx, subject_records[s_idx].shown_id())
         }
     }
 }
@@ -1565,10 +1575,10 @@ pub(super) fn record_coordinates(
     ranges: &ReportRanges<'_>,
     q_idx: usize,
     s_idx: usize,
-    (q_start, q_end, s_start, s_end): (i32, i32, i32, i32),
-) -> Result<(i32, i32, i32, i32)> {
+    (q_start, q_end, s_start, s_end): (i32, i32, SubjectPos, SubjectPos),
+) -> Result<(i32, i32, SubjectPos, SubjectPos)> {
     let q_shift = i32::try_from(ranges.queries.offset(q_idx))?;
-    let s_shift = i32::try_from(ranges.subjects.offset(s_idx))?;
+    let s_shift = SubjectPos::try_from(ranges.subjects.offset(s_idx))?;
     Ok((
         q_start + q_shift,
         q_end + q_shift,
@@ -1607,15 +1617,17 @@ fn tabular_subject_ids(
 /// of the minus strand, before the records' offsets (`record_coordinates`).
 pub(super) fn subject_endpoints(
     hsp: &super::search_gapped::GappedHsp,
-    subject_len: i32,
-) -> (i32, i32) {
-    let frame = i32::from(hsp.frame);
+    subject_len: SubjectPos,
+) -> (SubjectPos, SubjectPos) {
+    // The 64-bit sums of NCBI's int ones: the same values where those fit.
+    let frame = SubjectPos::from(hsp.frame);
+    let (start, end) = (SubjectPos::from(hsp.s_start), SubjectPos::from(hsp.s_end));
     if frame > 0 {
-        (3 * hsp.s_start + frame, 3 * hsp.s_end + frame - 1)
+        (3 * start + frame, 3 * end + frame - 1)
     } else {
         (
-            subject_len - 3 * hsp.s_start + frame + 1,
-            subject_len - 3 * hsp.s_end + frame + 2,
+            subject_len - 3 * start + frame + 1,
+            subject_len - 3 * end + frame + 2,
         )
     }
 }
@@ -1633,7 +1645,7 @@ pub(super) fn hsp_scores(
     subject_len: usize,
 ) -> Result<crate::report::hit_sort::HspScores> {
     let hsp = &linked.hsp;
-    let (s_start, s_end) = subject_endpoints(hsp, i32::try_from(subject_len)?);
+    let (s_start, s_end) = subject_endpoints(hsp, SubjectPos::try_from(subject_len)?);
     Ok(crate::report::hit_sort::HspScores::of_values(
         payload.bit_score,
         linked.evalue,
@@ -1737,7 +1749,8 @@ fn pairwise_hits(
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                 // translated coordinates use three nucleotide letters per
                 // residue and reverse strand endpoints run in descending order.
-                let (s_start, s_end) = subject_endpoints(hsp, i32::try_from(subject_seq.len())?);
+                let (s_start, s_end) =
+                    subject_endpoints(hsp, SubjectPos::try_from(subject_seq.len())?);
                 let query_letters = QueryLetters::new(query, query_bioseq);
                 // The rows are read from the searched letters; the report prints record
                 // coordinates (`record_coordinates`).
@@ -1813,15 +1826,15 @@ fn pairwise_hits(
                             row_masks.clear();
                         }
                         // The subject's row in its record's nucleotides (`record_coordinates`).
-                        let s_shift = ranges.subjects.offset(oid) as u32;
+                        let s_shift = ranges.subjects.offset(oid) as u64;
                         let sbjct_letters = sseq.as_bytes();
                         let subject_row = (pair && !sbjct_letters.is_empty()).then(|| {
                             crate::report::query_anchored::LocRow {
                                 letters: sbjct_letters,
                                 residue: move |column: usize| sbjct_letters[column] != b'-',
                                 seq_range: (
-                                    (s_start.min(s_end) - 1) as u32 + s_shift,
-                                    (s_start.max(s_end) - 1) as u32 + s_shift,
+                                    (s_start.min(s_end) - 1) as u64 + s_shift,
+                                    (s_start.max(s_end) - 1) as u64 + s_shift,
                                 ),
                                 plus: frame > 0,
                                 width: 3,
@@ -2302,8 +2315,8 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         return Ok(row);
     }
     let range = (
-        u32::try_from(q_start)? + q_shift,
-        u32::try_from(q_end)?.saturating_sub(1) + q_shift,
+        u64::try_from(q_start)? + u64::from(q_shift),
+        u64::try_from(q_end)?.saturating_sub(1) + u64::from(q_shift),
     );
     let letters = row.as_bytes();
     masks.set_row(

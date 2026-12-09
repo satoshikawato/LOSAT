@@ -1,0 +1,92 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: pdbnorm
+           6 sequences; 1,320 total letters
+
+Results from round 1
+
+
+Query= 1ab6_A the letters of pdbnorm's first record
+
+Length=220
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ab6_A the letters of pdbnorm's first record                          466     6e-174
+1AB8_È Unknown                                                        461     5e-172
+1AB9_A Chain A                                                        459     4e-171
+1ABA_A Chain A                                                        459     4e-171
+1ABB_A Chain A                                                        459     4e-171
+1AB7_A Unknown                                                        459     4e-171
+
+
+
+1ab6_A  1    MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWH  60
+1ab6_A  1    ............................................................  60
+1AB9_A  1    ..........A.............................W...................  60
+1ABA_A  1    ..........A.......................................W.........  60
+1ABB_A  1    ..........A.................................................  60
+
+1ab6_A  61   TLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYC  120
+1ab6_A  61   ............................................................  120
+1AB9_A  61   ............................................................  120
+1ABA_A  61   ............................................................  120
+1ABB_A  61   W...........................................................  120
+
+1ab6_A  121  HWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSM  180
+1ab6_A  121  ............................................................  180
+1AB9_A  121  ............................................................  180
+1ABA_A  121  ............................................................  180
+1ABB_A  121  ............................................................  180
+
+1ab6_A  181  CHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM  220
+1ab6_A  181  ........................................  220
+1AB9_A  181  ........................................  220
+1ABA_A  181  ........................................  220
+1ABB_A  181  ........................................  220
+
+
+Lambda      K        H        a         alpha
+   0.327    0.139    0.529    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 207576
+
+
+  Database: pdbnorm
+    Posted date:  Nov 24, 2026  5:35 AM
+  Number of letters in database: 1,320
+  Number of sequences in database:  6
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

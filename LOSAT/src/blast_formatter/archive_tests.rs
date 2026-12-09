@@ -6,7 +6,13 @@
 use std::ffi::OsString;
 
 use super::*;
+use crate::algorithm::common::database::prefetch_warning_of;
 use crate::ncbi_exception::ThrowSite;
+use crate::report::serial::asn_input::Names;
+use crate::report::serial::asn_types::read::read_document;
+use crate::report::serial::asn_types::table::named;
+use crate::report::serial::asn_types::Value;
+use crate::report::serial::seqalign::write_document;
 
 /// An exception of NCBI's of the class and code `kind` with the message `msg`.
 fn exception(kind: &'static str, msg: &str) -> NcbiException {
@@ -94,7 +100,7 @@ fn exceptions_end_the_run_as_catch_all_s_branches() {
         255
     );
     // What NCBI does not decide is refused.
-    let refused = stop_error(Stop::Undefined("front() of an empty list"));
+    let refused = stop_error(Stop::Undefined("the first element of an empty list"));
     assert!(refused.downcast_ref::<Refusal>().is_some());
     // An element stated as `NULL` in a list: NCBI's null-pointer report, with its stack's
     // addresses (`read::Stop::NullElement`).
@@ -111,6 +117,11 @@ fn run_archive(words: &[&str]) -> (i32, Vec<u8>, String) {
         "/tests/blast_formatter/in/bn.asn"
     ))
     .unwrap();
+    run_on(&archive, words)
+}
+
+/// The run of `losat blast_formatter` with `words` over `archive` on the standard input.
+fn run_on(archive: &[u8], words: &[&str]) -> (i32, Vec<u8>, String) {
     let mut line: Vec<OsString> = vec!["-archive".into(), "-".into()];
     line.extend(words.iter().map(OsString::from));
     let mut out = Vec::new();
@@ -388,6 +399,310 @@ fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks(
     assert_eq!((status, out, err), (1, run_bytes(&text, "8").1, invalid));
 }
 
+/// A Seq-align nested `depth` deep: a `disc` of one Seq-align at each level, a Dense-seg inside
+/// (a nest whose ASN.1 text grows with depth^2, as that of a deep archive), the
+/// outermost Seq-align with the members `outer` before its `segs`, the innermost with `inner`.
+fn deep_seq_align(depth: usize, outer: &str, inner: &str) -> Value {
+    let mut text = String::from("Seq-align ::= { type partial, ");
+    text.push_str(outer);
+    text.push_str("segs disc { ");
+    text.push_str(&"{ type partial, segs disc { ".repeat(depth - 1));
+    text.push_str("{ type partial, dim 2, ");
+    text.push_str(inner);
+    text.push_str(
+        "segs denseg { dim 2, numseg 1, \
+         ids { local id 1, local id 2 }, starts { 0, 0 }, lens { 10 } } }",
+    );
+    text.push_str(&" } }".repeat(depth));
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.expect("a Seq-align")
+}
+
+/// A writer that keeps what it is given and the largest single write.
+#[derive(Default)]
+struct Chunks {
+    bytes: Vec<u8>,
+    largest: usize,
+}
+
+impl Write for Chunks {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.largest = self.largest.max(data.len());
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The most lines that one step of the Seq-align's writer writes here: a step is one call of the
+/// encoder (at most one line), or the start of a member or an element (at most one line) and what
+/// its value starts with: at most a Seq-id whole (`SeqId::write`, `Value::SeqId`), whose JSON of a
+/// `local` id has 4 lines. A step's lines are so bounded by the Seq-id type, whatever the depth.
+const STEP_LINES: usize = 5;
+
+/// `write_spilled`'s encoding of `document` by `enc`, its final bytes handed on to `out` before
+/// a step of the Seq-align's writer once it holds `FLUSH_BYTES` (`Spill`): the encoder's error and
+/// that of `out`.
+fn spilled<E: Encoder>(
+    mut enc: E,
+    document: &ArchiveDocument<'_>,
+    out: &mut dyn Write,
+) -> (Option<SerialError>, Option<std::io::Error>) {
+    let mut spill = Spill::new(out);
+    write_seq_annot(&mut enc, document, &mut |enc: &mut E| spill.after_step(enc));
+    (enc.error(), spill.into_error())
+}
+
+/// The longest line of `bytes`.
+fn longest_line(bytes: &[u8]) -> usize {
+    bytes
+        .split(|&byte| byte == b'\n')
+        .map(<[u8]>::len)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The Seq-annot's `desc` of the deep Seq-aligns.
+const DEEP_DESC: AnnotDesc<'static> = AnnotDesc {
+    task: "blastn",
+    program: 1,
+    database: DatabaseDesc::None,
+};
+
+/// One Seq-align of a Seq-annot is handed on as it is written (`Spill` before a step of its writer
+/// once the encoder holds `FLUSH_BYTES`, `ArchiveDocument::write_aligns`), not held whole: a
+/// Seq-align nested 1,000 deep (some 12 MB of ASN.1 text, 24 MB of JSON) reaches the output in
+/// pieces of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines (the two that the
+/// ASN.1 text encoder keeps and one step's), the encoder holding as little, with the bytes of the
+/// document written whole. Before, the writer handed bytes on only before an element of a list, so
+/// the end of the nest (its closing lines after the innermost element, O(depth^2) bytes) went in one
+/// piece.
+#[test]
+fn a_deep_seq_align_is_handed_on_while_it_is_written() {
+    let value = deep_seq_align(1_000, "", "");
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &aligns,
+    };
+    for format in [
+        SerialFormat::AsnText,
+        SerialFormat::AsnBinary,
+        SerialFormat::Json,
+    ] {
+        let mut whole = Vec::new();
+        write_document(format, &document, &mut whole).expect("written");
+        let mut chunks = Chunks::default();
+        let mut buf = Vec::new();
+        let (error, out_error) = match format {
+            SerialFormat::AsnText => spilled(AsnTextEncoder::new(&mut buf), &document, &mut chunks),
+            SerialFormat::AsnBinary => {
+                spilled(AsnBinaryEncoder::new(&mut buf), &document, &mut chunks)
+            }
+            SerialFormat::Json => spilled(JsonEncoder::new(&mut buf), &document, &mut chunks),
+        };
+        assert_eq!(error, None, "{format:?}");
+        assert!(out_error.is_none(), "{format:?}");
+        let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&whole) + 1) + 64;
+        if format != SerialFormat::AsnBinary {
+            assert!(
+                whole.len() > 100 * bound,
+                "{format:?}: {} bytes",
+                whole.len()
+            );
+        }
+        assert!(chunks.largest <= bound, "{format:?}: {}", chunks.largest);
+        assert!(buf.len() <= bound, "{format:?}");
+        chunks.bytes.extend_from_slice(&buf);
+        assert!(
+            chunks.bytes == whole,
+            "{format:?}: the bytes handed on differ"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// Where a hand-on of a Seq-align nested 1,000 deep fails (a full disk), the rest of it is
+/// encoded with as little memory as where it is handed on (`Spill`, `Encoder::drop_final`): the
+/// encoder holds at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines. Before, it held
+/// every byte after the failed hand-on.
+#[test]
+fn a_failed_hand_on_drops_the_rest_of_a_deep_seq_align() {
+    use crate::report::ostream::FailedDevice;
+    let value = deep_seq_align(1_000, "", "");
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &aligns,
+    };
+    for format in [SerialFormat::AsnText, SerialFormat::Json] {
+        let mut whole = Vec::new();
+        write_document(format, &document, &mut whole).expect("written");
+        let mut device = FailedDevice::default();
+        let mut buf = Vec::new();
+        let (error, out_error) = match format {
+            SerialFormat::AsnText => spilled(AsnTextEncoder::new(&mut buf), &document, &mut device),
+            _ => spilled(JsonEncoder::new(&mut buf), &document, &mut device),
+        };
+        assert_eq!(error, None, "{format:?}");
+        assert!(out_error.is_some(), "{format:?}");
+        let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&whole) + 1) + 64;
+        assert!(
+            whole.len() > 100 * bound,
+            "{format:?}: {} bytes",
+            whole.len()
+        );
+        assert!(
+            buf.len() <= bound,
+            "{format:?}: held {} > {bound}",
+            buf.len()
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// The second encoding of a Seq-align nested 1,000 deep that decides NCBI's end where a device
+/// write failed (`document_pass`) gives NCBI's pieces of it and its bytes as one encoding that
+/// holds them all gives them, also where its innermost Seq-align holds a NaN (NCBI's JSON stream
+/// throws there), holding at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines before
+/// it hands them on. Before, that pass was the encoding that holds them all, its bytes given in
+/// one write.
+#[test]
+fn a_deep_seq_align_s_pass_gives_the_held_pieces_in_small_steps() {
+    use crate::report::serial::out_buffer::HeldPass;
+    use crate::report::serial::seqalign::{document_pass, held_document_pieces};
+    let plain = deep_seq_align(1_000, "", "");
+    let nan = deep_seq_align(1_000, "", "score { { value real NOT-A-NUMBER } }, ");
+    for (format, value) in [
+        (SerialFormat::AsnText, &plain),
+        (SerialFormat::AsnBinary, &plain),
+        (SerialFormat::Json, &plain),
+        (SerialFormat::Json, &nan),
+    ] {
+        let aligns = [V::new(named::SEQ_ALIGN, value)];
+        let document = ArchiveDocument {
+            desc: DEEP_DESC,
+            aligns: &aligns,
+        };
+        let (pieces, bytes) = held_document_pieces(format, &document);
+        let mut pass = HeldPass::default();
+        document_pass(format, &document, &mut pass).expect("passed");
+        assert!(pass.pieces == pieces, "{format:?}: the pieces differ");
+        assert!(pass.bytes == bytes, "{format:?}: the bytes differ");
+        if format != SerialFormat::AsnBinary {
+            let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&bytes) + 1) + 64;
+            assert!(
+                bytes.len() > 10 * bound,
+                "{format:?}: {} bytes",
+                bytes.len()
+            );
+            assert!(pass.most <= bound, "{format:?}: {}", pass.most);
+        }
+    }
+}
+
+/// Where the innermost Seq-align of a nest 1,000 deep holds a NaN, NCBI's JSON stream throws
+/// there; LOSAT finds that throw (`json_throw`) from an encoding handed on as it is written, in
+/// pieces of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines, the encoder holding
+/// as little: the same throw (its position, line and frames) as that of the plain encoding, which
+/// holds every byte before the value (megabytes here). Before, that encoding held them all.
+#[test]
+fn a_nan_deep_in_a_seq_align_is_thrown_at_from_bytes_handed_on() {
+    use crate::report::serial::seqalign::{json_throw_through, write_document_thrown};
+    let value = deep_seq_align(1_000, "", "score { { value real NOT-A-NUMBER } }, ");
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &aligns,
+    };
+    let mut plain = Vec::new();
+    let want = write_document_thrown(SerialFormat::Json, &document, &mut plain)
+        .expect("a throw, not another error")
+        .expect("a throw at the NaN");
+    assert_eq!(plain.len(), want.at);
+    let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&plain) + 1) + 64;
+    assert!(plain.len() > 20 * bound, "{} bytes", plain.len());
+    let mut chunks = Chunks::default();
+    let thrown = json_throw_through(&document, &mut chunks).expect("a throw at the NaN");
+    assert_eq!(thrown, want);
+    assert!(chunks.largest <= bound, "{}", chunks.largest);
+    // The bytes before the value were handed on but for those of the last pieces (the writer stops
+    // where it would next hand bytes on after the throw: those before that are handed on too).
+    assert!(
+        chunks.bytes.len() + bound >= want.at,
+        "{} of {} bytes handed on",
+        chunks.bytes.len(),
+        want.at
+    );
+    let before = chunks.bytes.len().min(want.at);
+    assert!(
+        chunks.bytes[..before] == plain[..before],
+        "the bytes handed on differ"
+    );
+}
+
+/// Where the outermost Seq-align of a nest 1,000 deep holds a NaN before its `segs`, NCBI's JSON
+/// stream throws there and writes nothing after the value; LOSAT's writer stops where it would
+/// next hand bytes on (`ValueWriter::write` at the encoder's error): the encoder of the document
+/// (`Traced`, as `write_spilled`'s) holds at most `FLUSH_BYTES` and 2 + `STEP_LINES` of the nest's
+/// longest lines, and `json_throw`'s encoding hands on as few bytes after the value, not the nest
+/// after it (megabytes). Before, both went on to the end of the document.
+#[test]
+fn a_nan_before_a_deep_nest_stops_the_writer() {
+    use crate::report::serial::seqalign::{json_throw_through, write_document_thrown};
+    let value = deep_seq_align(1_000, "score { { value real NOT-A-NUMBER } }, ", "");
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &aligns,
+    };
+    let mut plain = Vec::new();
+    let want = write_document_thrown(SerialFormat::Json, &document, &mut plain)
+        .expect("a throw, not another error")
+        .expect("a throw at the NaN");
+    assert_eq!(plain.len(), want.at);
+    let nest = deep_seq_align(1_000, "", "");
+    let nest_aligns = [V::new(named::SEQ_ALIGN, &nest)];
+    let mut whole = Vec::new();
+    let nest_document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &nest_aligns,
+    };
+    write_document(SerialFormat::Json, &nest_document, &mut whole).expect("written");
+    let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&whole) + 1) + 64;
+    assert!(whole.len() > 100 * bound, "{} bytes", whole.len());
+    let mut buf = Vec::new();
+    let mut chunks = Chunks::default();
+    let (error, out_error) = spilled(
+        Traced::new(JsonEncoder::new(&mut buf), 0),
+        &document,
+        &mut chunks,
+    );
+    assert!(
+        matches!(error, Some(SerialError::JsonDouble(_))),
+        "{error:?}"
+    );
+    assert!(out_error.is_none());
+    assert!(buf.len() <= bound, "{} bytes held", buf.len());
+    chunks.bytes.extend_from_slice(&buf);
+    assert!(
+        chunks.bytes.len() >= want.at && chunks.bytes[..want.at] == plain[..],
+        "the bytes before the value differ"
+    );
+    let mut passed = Chunks::default();
+    let thrown = json_throw_through(&document, &mut passed).expect("a throw at the NaN");
+    assert_eq!(thrown, want);
+    assert!(
+        passed.bytes.len() <= want.at + bound,
+        "{} bytes handed on after the value",
+        passed.bytes.len() - want.at
+    );
+}
+
 /// `ArchiveReader::next_request` (which discards `results` and `messages` without building their
 /// `Value` trees) agrees with `each_object` on every text, binary, XML, multi-object, truncated,
 /// and `NULL`-element archive.
@@ -475,4 +790,536 @@ fn next_request_matches_each_object_for_archive_databases() {
     }
     assert!(summarize_req(&null_results).is_empty());
     assert!(summarize_req(&null_messages).is_empty());
+}
+
+/// The fixture archive's text, whose one Seq-align (a Dense-seg of `Query_1` and `Subject_1`,
+/// query letters 0-119 over subject letters 100-219) is between `ALIGNS` and `AFTER_ALIGNS`.
+const BN: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/blast_formatter/in/bn.asn"
+));
+const ALIGNS: &str = "    alignments {\n";
+const AFTER_ALIGNS: &str = "\n    },\n    masks";
+
+/// The fixture's Seq-align, its Dense-seg moved to query letter `q` and subject letter `s` with
+/// `len` letters (`(0, 100, 120)`: as it is).
+fn dense_at(q: u32, s: u32, len: u32) -> String {
+    let start = BN.find(ALIGNS).unwrap() + ALIGNS.len();
+    let end = BN.find(AFTER_ALIGNS).unwrap();
+    BN[start..end]
+        .replace(
+            "starts {\n            0,\n            100\n",
+            &format!("starts {{\n            {q},\n            {s}\n"),
+        )
+        .replace(
+            "lens {\n            120\n",
+            &format!("lens {{\n            {len}\n"),
+        )
+}
+
+/// Discontinuous segments of the Seq-aligns `aligns` with the fixture Seq-align's scores, less
+/// `hsp_percent_coverage` where `coverage` is false.
+fn disc_of(aligns: &[String], coverage: bool) -> String {
+    let dense = dense_at(0, 100, 120);
+    let mut score = &dense[dense.find("score {").unwrap()..dense.find(",\n        segs").unwrap()];
+    let named = ",\n          {\n            id str \"hsp_percent_coverage\",";
+    if !coverage {
+        score = &score[..score.find(named).unwrap()];
+    }
+    let score = if coverage {
+        score.to_string()
+    } else {
+        format!("{score}\n        }}")
+    };
+    format!(
+        "{{ type partial, dim 2, {score}, segs disc {{ {} }} }}",
+        aligns.join(",\n")
+    )
+}
+
+/// The fixture archive with the Seq-aligns `aligns` in place of its one.
+fn bn_with(aligns: &[String]) -> Vec<u8> {
+    let start = BN.find(ALIGNS).unwrap() + ALIGNS.len();
+    let end = BN.find(AFTER_ALIGNS).unwrap();
+    format!("{}{}{}", &BN[..start], aligns.join(",\n"), &BN[end..]).into_bytes()
+}
+
+/// NCBI's error of a Seq-align's `GetDenseg()` on discontinuous segments
+/// (`CInvalidChoiceSelection`, which blast_formatter's loop gives as an invalid archive).
+fn invalid_archive_text() -> String {
+    format!(
+        "LOSAT query/options error: Invalid input format for BLAST Archive.\n{}\n",
+        crate::wording::USER_MANUAL_FOOTER
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-933
+// A row of discontinuous segments reads them as NCBI's `SetFields` does: the fields before the
+// counts' block print (the query's coverage from the segments' range of the query), and where
+// the block opens `GetDenseg()` throws, after the header and the rows before.
+#[test]
+fn a_tabular_row_of_discontinuous_segments_throws_where_the_counts_open() {
+    let dense = dense_at(0, 100, 120);
+    let disc = disc_of(std::slice::from_ref(&dense), true);
+    let plain = bn_with(std::slice::from_ref(&dense));
+    let one = bn_with(std::slice::from_ref(&disc));
+    // The standard fields open the counts' block: no row.
+    for outfmt in ["6", "10", "6 std qseq sseq"] {
+        assert_eq!(
+            run_on(&one, &["-outfmt", outfmt]),
+            (1, Vec::new(), invalid_archive_text()),
+            "outfmt {outfmt}"
+        );
+    }
+    // 7: the query's header, its count of Seq-aligns, then the error.
+    let (status, full, _) = run_on(&plain, &["-outfmt", "7"]);
+    assert_eq!(status, 0);
+    let found = b"# 1 hits found\n";
+    let head = &full[..full.windows(found.len()).position(|w| w == found).unwrap() + found.len()];
+    assert_eq!(
+        run_on(&one, &["-outfmt", "7"]),
+        (1, head.to_vec(), invalid_archive_text())
+    );
+    // The rows before it print.
+    let (_, row, _) = run_on(&plain, &["-outfmt", "6"]);
+    let two = bn_with(&[dense.clone(), disc.clone()]);
+    assert_eq!(
+        run_on(&two, &["-outfmt", "6"]),
+        (1, row, invalid_archive_text())
+    );
+    // Fields without the counts' block print the row as of a Dense-seg.
+    let fields = "6 qseqid sseqid evalue bitscore score qcovhsp";
+    assert_eq!(
+        run_on(&one, &["-outfmt", fields]),
+        run_on(&plain, &["-outfmt", fields])
+    );
+    // Without `hsp_percent_coverage`, `qcovhsp` is the span of the segments' query ranges
+    // combined: letters 0-29 and 60-89 of 120, 75 %.
+    let parts = [dense_at(0, 100, 30), dense_at(60, 160, 30)];
+    let split = bn_with(&[disc_of(&parts, false)]);
+    let (status, out, err) = run_on(&split, &["-outfmt", "6 qcovhsp"]);
+    assert_eq!(
+        (status, String::from_utf8(out).unwrap(), err),
+        (0, "75\n".to_string(), String::new())
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1145, 1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1490
+// Discontinuous segments that the description table reads end the report after the query's
+// `Query=` lines (`GetAlignmentLength`'s `GetDenseg()`), also under a sort when the table reads
+// every run; those that only the alignments' display reads are refused.
+#[test]
+fn a_pairwise_report_ends_where_its_table_reads_discontinuous_segments() {
+    let dense = dense_at(0, 100, 120);
+    let disc = disc_of(std::slice::from_ref(&dense), true);
+    let plain = bn_with(std::slice::from_ref(&dense));
+    for aligns in [vec![disc.clone()], vec![dense.clone(), disc.clone()]] {
+        let archive = bn_with(&aligns);
+        for outfmt in ["0", "3"] {
+            let (status, full, _) = run_on(&plain, &["-outfmt", outfmt]);
+            assert_eq!(status, 0);
+            let (status, out, err) = run_on(&archive, &["-outfmt", outfmt]);
+            assert_eq!(
+                (status, err),
+                (1, invalid_archive_text()),
+                "outfmt {outfmt}"
+            );
+            assert!(
+                out.ends_with(b"Length=120\n"),
+                "{}",
+                String::from_utf8_lossy(&out)
+            );
+            assert!(full.starts_with(&out) && full.len() > out.len());
+        }
+    }
+    let one = bn_with(std::slice::from_ref(&disc));
+    // A sort reads every Seq-align first and the table then reads every run: the same end.
+    let unsorted = run_on(&one, &["-outfmt", "0"]);
+    for words in [["-sorthits", "1"], ["-sorthsps", "1"], ["-sorthits", "3"]] {
+        assert_eq!(
+            run_on(&one, &[&words[..], &["-outfmt", "0"]].concat()),
+            unsorted,
+            "{words:?}"
+        );
+    }
+    // Only the alignments' display reads it (with a sort: the order would decide).
+    for words in [
+        &["-num_descriptions", "0"][..],
+        &["-num_descriptions", "0", "-sorthits", "1"][..],
+    ] {
+        let (status, out, err) = run_on(&one, &[words, &["-outfmt", "0"]].concat());
+        assert_eq!((status, out.as_slice()), (1, &b""[..]), "{words:?}");
+        assert!(err.contains("a discontinuous Seq-align"), "{err}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181, 558-566
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+// Discontinuous segments that NCBI's description table does not read are refused, as only its
+// alignment display reads them: the table does not run under blastn's matrix-only scoring
+// (reward and penalty 0) nor where the query's first Seq-align is of `type global`, and it takes
+// a run's values from the scores of the run's first Seq-align where they give a `seq_hspnum`
+// other than 0. A `seq_hspnum` of a real value throws (NCBI's invalid archive), and a later run
+// that the table reads still ends the report (fixture rows of tests/blast_formatter: NCBI writes
+// the reports of the refused archives, rc 0).
+#[test]
+fn discontinuous_segments_that_the_description_table_does_not_read_are_refused() {
+    let dense = dense_at(0, 100, 120);
+    let disc = disc_of(std::slice::from_ref(&dense), true);
+    let text = |aligns: &[String]| String::from_utf8(bn_with(aligns)).unwrap();
+    let matrix_only = |mut archive: String| {
+        let at = archive.find("name \"EffectiveSearchSpace\",").unwrap();
+        let end = at + archive[at..].find("        }").unwrap() + "        }".len();
+        archive.insert_str(
+            end,
+            ",\n        {\n          name \"MatchReward\",\n          value integer 0\n        },\n\
+             \x20       {\n          name \"MismatchPenalty\",\n          value integer 0\n        }",
+        );
+        archive.into_bytes()
+    };
+    let hsp_num = |value: &str| {
+        disc.replacen(
+            "score {",
+            &format!("score {{ {{ id str \"seq_hspnum\", value {value} }},"),
+            1,
+        )
+    };
+    let refused = |archive: &[u8], words: &[&str]| {
+        let (status, out, err) = run_on(archive, words);
+        assert_eq!((status, out.as_slice()), (1, &b""[..]), "{words:?}: {err}");
+        err
+    };
+    let display = "a discontinuous Seq-align that NCBI BLAST+'s description table does not read";
+    // The Dense-seg's reports are written.
+    for archive in [
+        matrix_only(text(std::slice::from_ref(&dense))),
+        text(&[dense.replacen("type partial", "type global", 1)]).into_bytes(),
+    ] {
+        assert_eq!(run_on(&archive, &["-outfmt", "0"]).0, 0);
+    }
+    for archive in [
+        matrix_only(text(std::slice::from_ref(&disc))),
+        text(&[disc.replacen("type partial", "type global", 1)]).into_bytes(),
+        text(&[hsp_num("int 1")]).into_bytes(),
+        text(&[hsp_num("int 1"), dense.clone()]).into_bytes(),
+    ] {
+        for words in [&["-outfmt", "0"][..], &["-outfmt", "1"][..]] {
+            assert!(refused(&archive, words).contains(display));
+        }
+    }
+    for archive in [
+        matrix_only(text(std::slice::from_ref(&disc))),
+        text(&[disc.replacen("type partial", "type global", 1)]).into_bytes(),
+    ] {
+        assert!(refused(&archive, &["-sorthits", "1"]).contains(display));
+    }
+    // A sort may put a Seq-align whose scores give the table its values first.
+    let sorted = refused(text(&[hsp_num("int 1")]).as_bytes(), &["-sorthits", "1"]);
+    assert!(
+        sorted.contains("from which the table takes its values"),
+        "{sorted}"
+    );
+    // `seq_hspnum` 0 reads the segments; a real value throws.
+    let ends = run_on(
+        text(std::slice::from_ref(&disc)).as_bytes(),
+        &["-outfmt", "0"],
+    );
+    assert_eq!(
+        (ends.0, ends.2.as_str()),
+        (1, invalid_archive_text().as_str())
+    );
+    for value in ["int 0", "real { 1, 10, 0 }"] {
+        assert_eq!(
+            run_on(text(&[hsp_num(value)]).as_bytes(), &["-outfmt", "0"]),
+            ends,
+            "{value}"
+        );
+    }
+    // The table reads the second subject's segments after the first's scores: NCBI's error, after
+    // the database was opened (`PrintFormattedOutput` opens it before any query is formatted; an
+    // archive whose database cannot be opened is refused first). The fixture names its database
+    // relative to tests/blast_formatter, where the fixture rows run (`fixture_archive`).
+    let second = fixture_archive("disc_hspnum_s2");
+    let (status, out, err) = run_on(second.as_bytes(), &["-outfmt", "0"]);
+    assert_eq!((status, err), (1, invalid_archive_text()));
+    assert!(
+        out.ends_with(b"Length=120\n"),
+        "{}",
+        String::from_utf8_lossy(&out)
+    );
+}
+
+/// The archive `tests/blast_formatter/in/<name>.asn`, whose database is named relative to
+/// tests/blast_formatter, where the fixture rows run: the lib tests run in the crate's directory,
+/// so the name is made absolute (an ASN.1 string doubles a quote).
+fn fixture_archive(name: &str) -> String {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
+    let archive = std::fs::read_to_string(format!("{dir}/in/{name}.asn")).unwrap();
+    let named = "subject database \"in/db/s3\",";
+    assert_eq!(archive.matches(named).count(), 1, "{name}");
+    let database = format!("{dir}/in/db/s3").replace('"', "\"\"");
+    archive.replacen(named, &format!("subject database \"{database}\","), 1)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1097-1124
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4310
+// The description table reads its runs of subjects in the sort's order, each run's values before
+// the next: a Disc-seg's end is NCBI's where every order ends there, and refused where the order
+// decides (fixture rows of tests/blast_formatter). in/disc_hspnum_apart.asn holds a subject's
+// Seq-align with a seq_hspnum score of 1, another subject's, then the first subject's Disc-seg:
+// with no sort of the hits (none, -sorthsps) the Disc-seg is a run of its own, which the table
+// reads (NCBI's invalid archive); -sorthits puts a subject's hits next to each other, where the
+// seq_hspnum may come first (NCBI then writes the report): refused. A gi: score that NCBI cannot
+// convert, in a run before the Disc-seg's (in/disc_gi_before.asn) or in its run
+// (in/disc_gi_in_run.asn), throws in every order: refused by name.
+#[test]
+fn the_description_table_reads_the_runs_before_a_discontinuous_seq_align_in_the_sort_s_order() {
+    let mut sorts = vec![Vec::new()];
+    for option in ["-sorthits", "-sorthsps"] {
+        for value in ["1", "2", "3", "4"] {
+            sorts.push(vec![option, value]);
+        }
+    }
+    let order = "the sort's order decides which of them NCBI BLAST+ reads first";
+    let gi = "a gi: score whose name NCBI BLAST+ cannot convert to a GI";
+    for name in ["disc_hspnum_apart", "disc_gi_before", "disc_gi_in_run"] {
+        let archive = fixture_archive(name);
+        for words in &sorts {
+            let (status, out, err) = run_on(archive.as_bytes(), words);
+            let hits_sorted = words.first() == Some(&"-sorthits");
+            if name == "disc_hspnum_apart" && !hits_sorted {
+                assert_eq!(
+                    (status, err),
+                    (1, invalid_archive_text()),
+                    "{name} {words:?}"
+                );
+                continue;
+            }
+            assert_eq!(
+                (status, out.as_slice()),
+                (1, &b""[..]),
+                "{name} {words:?}: {err}"
+            );
+            let text = if name == "disc_hspnum_apart" {
+                order
+            } else {
+                gi
+            };
+            assert!(err.contains(text), "{name} {words:?}: {err}");
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4215-4240
+// The description table reads a run's values when it has read the Seq-ids of the next run's first
+// Seq-align, so before a Seq-align whose Seq-ids do not read, in a query with a Disc-seg or without
+// (fixture rows of tests/blast_formatter; each archive ends in a Seq-align with one Seq-id): a
+// `gi:` score that NCBI cannot convert in the first run is refused by name
+// (in/disc_gi_then_bad.asn, in/gi_then_bad.asn), a real `score` throws NCBI's invalid archive
+// after the prefetch's warning on the last Seq-align (in/disc_real_then_bad.asn). A sort reads
+// every Seq-align's Seq-ids first, so NCBI's error is the missing Seq-id's.
+#[test]
+fn the_description_table_reads_a_run_before_a_seq_align_whose_seq_ids_do_not_read() {
+    let gi = "a gi: score whose name NCBI BLAST+ cannot convert to a GI";
+    for name in ["disc_gi_then_bad", "gi_then_bad"] {
+        let archive = fixture_archive(name);
+        let (status, out, err) = run_on(archive.as_bytes(), &[]);
+        assert_eq!((status, out.as_slice()), (1, &b""[..]), "{name}: {err}");
+        assert!(err.contains(gi), "{name}: {err}");
+        let (status, _, err) = run_on(archive.as_bytes(), &["-sorthits", "1"]);
+        assert_eq!(status, 255, "{name} sorted: {err}");
+        assert!(
+            err.contains("can not get seq-id for the row requested"),
+            "{name} sorted: {err}"
+        );
+    }
+    let archive = fixture_archive("disc_real_then_bad");
+    let (status, _, err) = run_on(archive.as_bytes(), &[]);
+    let warning = String::from_utf8(prefetch_warning_of(None)).unwrap();
+    assert_eq!((status, err), (1, warning + &invalid_archive_text()));
+}
+
+/// The archive `tests/blast_formatter/in/<name>.asn`, one that holds its subjects.
+fn archive_of(name: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/tests/blast_formatter/in/{name}.asn",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+/// Words of the refusal of a Seq-align whose `seq_` scores do not read where NCBI reads them
+/// under a sort (`pairwise::sorted_table_scores_refusal`).
+const SORTED_SCORES_REFUSAL: &str =
+    "with -sorthits or -sorthsps above 0 whose seq_ scores do not read";
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1574
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1581-1583
+// `-sorthits 3` reads the `seq_` scores of the first Seq-align of each two hits it compares, then
+// measures their HSPs, which converts them (line WQA D43, review r7b's L1). in/d43_t231_ev.asn is
+// in/t_full_dim_len_231.asn (the Seq-aligns of its tblastx object's Query_1 are Std-segs that do
+// not convert, one per subject) with an integer `seq_evalue` first in Subject_2's, the first hit,
+// which the first comparison reads: refused (NCBI's invalid archive, exit status 1). Without it
+// that comparison's conversion ends the run with NCBI's error (exit status 255, row
+// pw0_srt_231_sh3).
+#[test]
+fn the_percent_identity_sort_reads_seq_scores_before_the_conversions_it_compares() {
+    let (status, _, err) = run_on(&archive_of("t_full_dim_len_231"), &["-sorthits", "3"]);
+    assert_eq!(status, 255, "{err}");
+    let (status, _, err) = run_on(&archive_of("d43_t231_ev"), &["-sorthits", "3"]);
+    assert_eq!(status, 1, "{err}");
+    assert!(err.contains(SORTED_SCORES_REFUSAL), "{err}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+// Under a sort the description table reads the `seq_` scores of the first Seq-align after the
+// sort of each hit that it shows, and of no other (line WQA D43, review r7b's L2).
+// in/d43_ev1st_s1.asn and in/d43_ev1st_s3.asn are in/d43n_hspnum_only.asn with an integer
+// `seq_evalue` first in the first Seq-align of Subject_1 or of Subject_3, which -sorthits 1 keeps
+// first in its hit and puts first or third (by bit score); in/d43_ev2nd_s1.asn has it in
+// Subject_1's second Seq-align. Refused where the table shows that Seq-align's hit (NCBI's
+// invalid archive); elsewhere NCBI reads none of them: the report of the archive without it.
+#[test]
+fn the_sorted_table_refuses_seq_scores_that_do_not_read_of_the_hits_it_shows() {
+    let plain = archive_of("d43n_hspnum_only");
+    let refused = |name: &str, words: &[&str]| {
+        let (status, out, err) = run_on(&archive_of(name), words);
+        assert_eq!(
+            (status, out.as_slice()),
+            (1, &b""[..]),
+            "{name} {words:?}: {err}"
+        );
+        assert!(
+            err.contains(SORTED_SCORES_REFUSAL),
+            "{name} {words:?}: {err}"
+        );
+    };
+    let written = |name: &str, words: &[&str]| {
+        let run = run_on(&archive_of(name), words);
+        assert_eq!(run.0, 0, "{name} {words:?}: {}", run.2);
+        assert_eq!(run, run_on(&plain, words), "{name} {words:?}");
+    };
+    refused("d43_ev1st_s1", &["-sorthits", "1"]);
+    refused(
+        "d43_ev1st_s3",
+        &["-sorthits", "1", "-num_descriptions", "3"],
+    );
+    written(
+        "d43_ev1st_s3",
+        &["-sorthits", "1", "-num_descriptions", "2"],
+    );
+    written("d43_ev2nd_s1", &["-sorthits", "1"]);
+}
+
+/// A Seq-align for `PruneSeqalign`: its subject id, `None` for a `disc` one.
+#[derive(Clone, Copy)]
+struct PrunedId<'a>(Option<&'a ParsedSeqId>);
+
+impl<'a> Pruned<'a> for PrunedId<'a> {
+    fn disc(self) -> bool {
+        self.0.is_none()
+    }
+
+    fn subject_id(self) -> Result<&'a ParsedSeqId, Stop> {
+        Ok(self.0.expect("not disc"))
+    }
+}
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): `prune_seqalign_len` keeps the first
+// Seq-aligns that `PruneSeqalign` keeps (the Vec of `prune_seqalign` before it, written out here)
+// and hands each kept Seq-align's subject id with whether it starts a new subject: for two
+// Seq-aligns in a row that are not `disc`, that their ids do not match (`compare`), which the
+// XML, XML2 and JSON reports reuse where a hit holds the Seq-align before alone.
+#[test]
+fn the_pruning_keeps_the_first_seq_aligns_and_hands_their_subject_ids() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let old = |set: &[PrunedId<'_>], number: u32| -> usize {
+        let mut kept = 0;
+        let mut previous: Option<&ParsedSeqId> = None;
+        let mut count: u32 = 0;
+        for &align in set {
+            match align.0 {
+                None => count = count.wrapping_add(1),
+                Some(subject) => {
+                    if previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes) {
+                        count = count.wrapping_add(1);
+                    }
+                    if count > number {
+                        break;
+                    }
+                    previous = Some(subject);
+                }
+            }
+            kept += 1;
+        }
+        kept
+    };
+    // Equal bytes, an id that matches another's bytes (`AB000011` and `AB000011.1`), other ids,
+    // and `disc` Seq-aligns among them.
+    let ids = [
+        id("lcl|a"),
+        id("lcl|a"),
+        id("gb|AB000011|"),
+        id("gb|AB000011.1|"),
+        id("lcl|b"),
+        id("lcl|a"),
+    ];
+    let sets: Vec<Vec<PrunedId<'_>>> = vec![
+        ids.iter().map(|each| PrunedId(Some(each))).collect(),
+        vec![
+            PrunedId(Some(&ids[0])),
+            PrunedId(None),
+            PrunedId(Some(&ids[1])),
+            PrunedId(Some(&ids[2])),
+            PrunedId(None),
+            PrunedId(None),
+            PrunedId(Some(&ids[3])),
+            PrunedId(Some(&ids[4])),
+        ],
+        vec![PrunedId(None), PrunedId(Some(&ids[5]))],
+        Vec::new(),
+    ];
+    for (n, set) in sets.iter().enumerate() {
+        for number in [0, 1, 2, 3, 4, 100, u32::MAX] {
+            let mut handed = Vec::new();
+            let kept = prune_seqalign_len(set, number, |id, new_subject| {
+                handed.push((id, new_subject));
+            })
+            .unwrap();
+            assert_eq!(kept, old(set, number), "set {n}, number {number}");
+            assert_eq!(
+                prune_seqalign(set, number).unwrap().len(),
+                kept,
+                "set {n}, number {number}"
+            );
+            assert_eq!(handed.len(), kept);
+            for (at, &(id, new_subject)) in handed.iter().enumerate() {
+                assert_eq!(
+                    id.map(|id| id as *const _),
+                    set[at].0.map(|id| id as *const _)
+                );
+                match (at.checked_sub(1).map(|before| set[before].0), id) {
+                    (Some(Some(before)), Some(id)) => {
+                        assert_eq!(
+                            new_subject,
+                            compare(id, before) != Sic::Yes,
+                            "set {n} at {at}"
+                        )
+                    }
+                    (None, _) | (_, None) => assert!(new_subject, "set {n} at {at}"),
+                    (Some(None), Some(_)) => {}
+                }
+            }
+        }
+    }
 }

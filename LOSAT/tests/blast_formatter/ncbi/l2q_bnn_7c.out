@@ -1,0 +1,16 @@
+# BLASTP 2.17.0+
+# Query: AB000011 ps251_290 residues 251-290 of YP_009220601.1 TK-TMK
+# Database: User specified sequence set (Input: )
+# Fields: query id, query gi, query acc., query acc.ver, query length, subject id, subject length, q. start, q. end, s. start, s. end, query seq, subject seq, evalue, bit score, score, alignment length, % identity, identical, mismatches, positives, gap opens, gaps, % positives, query/sbjct frames, query frame, sbjct frame, BTOP, subject strand, % query coverage per subject, % query coverage per hsp, % query coverage per uniq subject
+# 2 hits found
+gb|AB000011|	0	AB000011	AB000011	40	gb|AB000013.1|	120	1	40	1	40	DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV	GATTATCTGGCGAAAAAAATTGAACTGGATGCGCATGCGG	1.62e-17	53.9	128	40	7.500	3	37	4	0	0	10.00	1/1	1	1	DGYALT1KAKTICETLGDGDCHG2HALALAFASAATNTRGWAEAVCCTSGKGIAKTQGLCLGDCDAGTIGHCVGVG	plus	100	100	N/A
+gb|AB000011.1|	0	AB000011	AB000011.1	120	gb|AB000013.1|	120	1	40	1	40	GATTATCTGACCAAAAAAATTGAACTGGATGATCATGCGG	GATTATCTGGCGAAAAAAATTGAACTGGATGCGCATGCGG	1.00e-29	50.0	120	40	90.000	36	4	36	0	0	90.00	1/1	1	1	9AG1CG19ACTG7	plus	100	100	N/A
+# BLASTP 2.17.0+
+# Query: AB000011.1 nt251_290 residues 251-290 of YP_009220601.1 TK-TMK
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: AB000013.1 nt3 back-translation of subject two
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# BLAST processed 3 queries

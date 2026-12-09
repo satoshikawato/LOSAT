@@ -1,6 +1,7 @@
 //! Unit tests for blast_formatter's structured reports (outfmt 5, 13, 14, 15, 16).
 
 use super::*;
+use crate::report::query_anchored::{Denseg, SeqKey};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:653-671
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:637-654
@@ -141,8 +142,8 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     let positions = |ds: &PairDenseg| {
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
-            &ds.starts,
-            &ds.lens,
+            ds.stored_starts(),
+            ds.lens(),
             ds.strands,
             ds.widths,
             ds.first_minus,
@@ -153,25 +154,23 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     };
     // Mixed-strand Dense-seg (`strands_mp.asn`): seg 0 has (0, 100, len 60), seg 1 has
     // (60, 160, len 60), first-segment strands are (minus, minus).
-    let ds = PairDenseg {
-        starts: vec![0, 100, 60, 160],
-        lens: vec![60, 60],
-        strands: [Strand::Minus, Strand::Minus],
-        widths: [1, 1],
-        translated: false,
-        first_minus: true,
-    };
+    let mut ds = PairDenseg::new(
+        &[0, 100, 60, 160],
+        [60, 60],
+        [Strand::Minus, Strand::Minus],
+        [1, 1],
+    );
+    ds.first_minus = true;
     assert_eq!(positions(&ds), [(61, 60), (161, 160)]);
 
     // Standard minus-strand blastn alignment: starts decrease on minus query, increase on plus subject.
-    let normal_minus = PairDenseg {
-        starts: vec![60, 100, 0, 160],
-        lens: vec![60, 60],
-        strands: [Strand::Minus, Strand::Plus],
-        widths: [1, 1],
-        translated: false,
-        first_minus: true,
-    };
+    let mut normal_minus = PairDenseg::new(
+        &[60, 100, 0, 160],
+        [60, 60],
+        [Strand::Minus, Strand::Plus],
+        [1, 1],
+    );
+    normal_minus.first_minus = true;
     assert_eq!(positions(&normal_minus), [(1, 120), (101, 220)]);
 }
 
@@ -184,22 +183,171 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     let q3 =
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
     let added = vec![(q2.clone(), 2), (q3.clone(), 1)];
-    let scope = QueryScope::new(None, &added);
+    let scope = QueryScope::new(None, &[], &added);
     assert!(scope.conflicted(Some(&q2)));
     assert!(!scope.conflicted(Some(&q3)));
     assert!(!scope.conflicted(None));
+    // A Seq-id whose sequence object 1's query locations found keeps that handle
+    // (`Document::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
+    let located = vec![q2.clone()];
+    let kept = QueryScope::new(None, &located, &added);
+    assert!(!kept.conflicted(Some(&q2)));
+}
+
+/// A query's summary keeps the results' query id only where it is another id than its best id:
+/// an id equal to the best id in every field (a location's id, a separate object) keeps no copy
+/// and reads as that id; an id that differs in any field (here only the version) is kept.
+#[test]
+fn stale_query_keeps_the_results_id_only_where_it_differs_from_the_best_id() {
+    use crate::seqid::model::TextseqId;
+    let gb = |version| {
+        ParsedSeqId::Genbank(TextseqId {
+            accession: Some(b"AB000011".to_vec()),
+            version,
+            ..TextseqId::default()
+        })
+    };
+    let identity = |seq_id| (Vec::new(), Vec::new(), Vec::new(), seq_id);
+    let best = gb(Some(1));
+    let equal = gb(Some(1));
+    let other = gb(None);
+    for result in [&best, &equal] {
+        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result));
+        assert!(query.result_id.is_none());
+        assert_eq!(query.result_id(), Some(&equal));
+    }
+    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other));
+    assert_eq!(query.result_id.as_deref(), Some(&other));
+    assert_eq!(query.result_id(), Some(&other));
+    let query = StaleQuery::new(identity(None), 1, Some(&other));
+    assert_eq!(query.result_id(), Some(&other));
+    let query = StaleQuery::new(identity(Some(&best)), 1, None);
+    assert_eq!(query.result_id(), Some(&best));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:209-259
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:197-247
+/// An archive's HSP whose subject row starts past 2^31 or 2^32 (`build_xml_hsp`, outfmt 5 and
+/// 13-16): `Hsp_hit-from` / `Hsp_hit-to` are its true 1-based positions, the minus subject's
+/// swapped (line RG-D2 item ls, Owner 2026-11-30 Q-LS-OUT=A), and the subject's letters are those
+/// of its positions (the minus strand's for a reversed Dense-seg, whose query row is plus); the
+/// query's row, ending past 2^31, keeps NCBI's `TSeqPos` in an `int` (`Hsp_query-to` wraps
+/// negative).
+#[test]
+fn hit_positions_past_int4_are_their_values() {
+    use crate::report::serial::seqalign::Strand;
+    use crate::report::tabular_seqalign::{RowLetters, RowSequence, RowSource};
+    const QUERY: &[u8] = b"ACGTTGCAACGT";
+    const SUBJECT: &[u8] = b"ACGTAGCAACGT";
+    let q0: u64 = (1 << 31) - 6;
+    let codes = GeneticCodes::new(1, 0);
+    let scores = HspScores {
+        score: 20,
+        bit_score: 24.5,
+        evalue: 1e-3,
+        alignment_identities: 11,
+    };
+    for s0 in [1u64 << 31, (1 << 32) - 12, (1 << 32) + 5, (1 << 33) + 5] {
+        for first_minus in [false, true] {
+            let strands = if first_minus {
+                [Strand::Minus, Strand::Plus]
+            } else {
+                [Strand::Plus, Strand::Plus]
+            };
+            let mut ds =
+                PairDenseg::new(&[q0 as SubjectPos, s0 as SubjectPos], [12], strands, [1, 1]);
+            ds.first_minus = first_minus;
+            let denseg = Denseg::pair(
+                [SeqKey::Query, SeqKey::Subject(0)],
+                ds.stored_starts(),
+                ds.lens(),
+                ds.strands,
+                ds.widths,
+                ds.first_minus,
+            );
+            let mut bufs = MapBuffers::default();
+            let aln = AlnMap::new_in(&denseg, &mut bufs).expect("a two-row Dense-seg");
+            let letters = RowLetters {
+                query: RowSequence {
+                    letters: RowSource::Held(QUERY, q0),
+                    size: q0 + 12,
+                    protein: false,
+                },
+                subject: RowSequence {
+                    letters: RowSource::Held(SUBJECT, s0),
+                    size: s0 + 12,
+                    protein: false,
+                },
+                codes: codes.display_for_widths(ds.widths),
+            };
+            let mut data = HitData::default();
+            let rows = [0, 1].map(|row| {
+                let start = data.rows.len();
+                aln.aln_letters_into(row, &letters, &mut data.rows)
+                    .expect("the row's letters");
+                start..data.rows.len()
+            });
+            let hsp = build_xml_hsp(&ds, &aln, None, scores, true, rows, Some(&mut data.ops))
+                .expect("an HSP");
+            let (first, last) = ((s0 + 1) as SubjectPos, (s0 + 12) as SubjectPos);
+            let expected = if first_minus {
+                (last, first, -1)
+            } else {
+                (first, last, 1)
+            };
+            assert_eq!((hsp.hit_from, hsp.hit_to, hsp.hit_frame), expected, "{s0}");
+            // The query's 1-based stop 2^31 + 6 is NCBI's `int` of it.
+            assert_eq!(
+                (hsp.query_from, hsp.query_to, hsp.query_first),
+                (2_147_483_643, -2_147_483_642, 2_147_483_642),
+                "{s0}"
+            );
+            assert_eq!((hsp.query_frame, data.ops.len()), (1, 1), "{s0}");
+            let xml = hsp.as_xml_hsp(&data);
+            assert_eq!(xml.qrow, QUERY, "{s0}");
+            // SUBJECT's reverse complement on the minus strand.
+            let srow: &[u8] = if first_minus {
+                b"ACGTTGCTACGT"
+            } else {
+                SUBJECT
+            };
+            assert_eq!(xml.srow, srow, "{s0}");
+        }
+    }
+}
+
+// A made HSP (`OwnedHsp`, one per HSP of a query's `HitData`) keeps dev's 120 bytes with its
+// 64-bit subject range: its frames, -3 to 3, take a byte each (120 bytes at dev 3ad3acff8f, whose
+// HSP holds its rows and edit operations as ranges of its `HitData`; 112 at dev 12dceeba79).
+#[test]
+fn an_owned_hsp_keeps_dev_size_with_its_wide_range() {
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(std::mem::size_of::<OwnedHsp>(), 120);
+    }
+    let mut hsp = OwnedHsp::unaligned(HspScores {
+        score: 1,
+        bit_score: 2.0,
+        evalue: 0.5,
+        alignment_identities: 4,
+    });
+    (hsp.hit_from, hsp.hit_to) = ((1 << 33) + 1, (1 << 32) + 15);
+    (hsp.query_frame, hsp.hit_frame) = (-3, 3);
+    let data = HitData::default();
+    let xml = hsp.as_xml_hsp(&data);
+    assert_eq!((xml.hit_from, xml.hit_to), ((1 << 33) + 1, (1 << 32) + 15));
+    assert_eq!((xml.query_frame, xml.hit_frame), (-3, 3));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-268
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
 /// A translated HSP's frames come from each nucleotide row's strand, positions and the length
-/// the HSP read (a minus-strand frame from the length, in NCBI's `int`); only a nucleotide row's
-/// frame is set; a query row of codons walks its residues from its lower position on the plus
-/// strand and from its higher one on the minus strand.
+/// the HSP read (a minus-strand frame from the length: the query's NCBI `int`, a subject's true
+/// length); only a nucleotide row's frame is set; a query row of codons walks its residues from
+/// its lower position on the plus strand and from its higher one on the minus strand.
 #[test]
 fn translated_hsp_frames_follow_strand_length_and_query_width() {
     use crate::report::serial::seqalign::Strand;
-    let hsp = |query: (i32, i32), hit: (i32, i32)| {
+    let hsp = |query: (i32, i32), hit: (SubjectPos, SubjectPos)| {
         let mut hsp = OwnedHsp::unaligned(HspScores {
             score: 50,
             bit_score: 23.5,
@@ -223,20 +371,161 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     assert_eq!(frames(&bx), (-1, 0, [true, false]));
     assert_eq!(walk(&bx), (30, -3));
     // The length the HSP read decides a minus-strand frame: 101 letters, or 4294967295 letters
-    // declared (NCBI's `int` -1) where no map gives the length.
+    // declared where no map gives the length, the query's NCBI `int` -1.
     let mut bx = hsp((5, 31), (2, 10));
     bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [101, 40]);
     assert_eq!(frames(&bx).0, -2);
     let mut bx = hsp((5, 31), (2, 10));
-    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [-1, 40]);
+    bx.set_translated(
+        [true, false],
+        [Strand::Minus, Strand::Plus],
+        3,
+        [u32::MAX.into(), 40],
+    );
     assert_eq!(frames(&bx).0, 1);
     // TBLASTN: the subject's frame only; a protein query row walks one residue at a time.
     let mut tn = hsp((3, 12), (20, 49));
     tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, 60]);
     assert_eq!(frames(&tn), (0, -3, [false, true]));
     assert_eq!(walk(&tn), (0, 1));
+    // A subject row past 2^31 has the frame of its true positions (line RG-D2 item ls): the
+    // start 2^32 + 1 is in frame 2 (a 32-bit wrap would give frame 1).
+    let mut tn = hsp((3, 12), ((1 << 32) + 1, (1 << 32) + 30));
+    tn.set_translated([false, true], [Strand::Plus, Strand::Plus], 1, [12, 60]);
+    assert_eq!(frames(&tn), (0, 2, [false, true]));
+    // A minus-strand subject of 2^31 + 10 letters counts its frame from that true length, as the
+    // searches' frames do (line RG-D2 item ls): -2; NCBI's `int` of the length, -2^31 + 10, would
+    // give -1. Its `Hit` still writes NCBI's `int` of the length (`hit_len`).
+    let long: SubjectPos = (1 << 31) + 10;
+    let mut tn = hsp((3, 12), (long - 29, long - 1));
+    tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, long]);
+    assert_eq!(frames(&tn), (0, -2, [false, true]));
+    assert_eq!(
+        i32::from(frames(&tn).1),
+        translation_frame(false, long - 29, long - 1, long)
+    );
+    assert_eq!(hit_len(long), -2_147_483_638);
     // TBLASTX: both frames.
     let mut tx = hsp((7, 33), (20, 46));
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);
     assert_eq!(frames(&tx), (1, -3, [true, true]));
+}
+
+// A made XML2/JSON hit (`HeldHit`, one per subject group of a query's report) keeps dev's size,
+// 456 bytes at dev 3ad3acff8f (440 at dev 12dceeba79, before dev's `HeldHit` held its HSPs as a
+// range of its query's `HitData` and its names in a `Cow`; 456 at dev 5330d822d7, before dev's
+// `NcbiException` held its extra text in one pointer, `Extra`): its `slen` (`SubjectPos`) takes
+// the padding after dev's `i32` (the other fields are 8-byte multiples, 448 bytes; dev's `i32`
+// after them rounds to 456, as the `SubjectPos` here does, measured by `size_of` 2026-12-07,
+// dev's of a copy of its fields). The subjects' lengths of an object keep dev's 4 bytes per
+// subject (`SubjectLengths`, core/subject_pos_tests.rs).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_held_hit_keeps_dev_size() {
+    assert_eq!(std::mem::size_of::<HeldHit>(), 456);
+}
+
+/// `bytes` with every `from` replaced by `to`.
+fn swapped(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(from.len()).position(|window| window == from) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend_from_slice(to);
+        rest = &rest[at + from.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+/// `losat blast_formatter -archive - -outfmt <format>` over the fixture archive `in/<archive>.asn`
+/// on the standard input, against the frozen NCBI BLAST+ 2.17.0 row `row` of
+/// tests/blast_formatter/cases.tsv: its exit status, standard output and standard error. The rows
+/// run in tests/blast_formatter, so the archive's database `db` (and every byte that names it) is
+/// made absolute here (an archive of a `-subject` search names none: `db` is empty).
+fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/");
+    let absolute = format!("{dir}{db}");
+    let swap = |bytes: Vec<u8>| {
+        if db.is_empty() {
+            bytes
+        } else {
+            swapped(&bytes, db.as_bytes(), absolute.as_bytes())
+        }
+    };
+    let read = |path: String| std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let input = swap(read(format!("{dir}in/{archive}.asn")));
+    let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", format]
+        .iter()
+        .map(std::ffi::OsString::from)
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
+    // NCBI's bytes in LOSAT's words, as the fixture rows compare them (tests/masker_fixtures.rs
+    // `expected_row`).
+    let want_out = swap(
+        crate::wording::losat_output_bytes(&read(format!("{dir}ncbi/{row}.out"))).into_owned(),
+    );
+    let want_err =
+        swap(crate::wording::losat_bytes(&read(format!("{dir}ncbi/{row}.err"))).into_owned());
+    let want_status: i32 = String::from_utf8(read(format!("{dir}ncbi/{row}.rc")))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let first_difference = out
+        .iter()
+        .zip(&want_out)
+        .position(|(a, b)| a != b)
+        .unwrap_or(out.len().min(want_out.len()));
+    assert!(
+        status == want_status && out == want_out && err == want_err,
+        "{row}: exit status {status} (NCBI {want_status}); standard output {} bytes (NCBI {}), \
+         first difference at {first_difference}; standard error:\n{}\nNCBI's:\n{}",
+        out.len(),
+        want_out.len(),
+        String::from_utf8_lossy(&err),
+        String::from_utf8_lossy(&want_err),
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:750-760, 877-890
+/// XML2 and JSON make a database search's whole report (every `Hit`, loading its subject) before
+/// they write any of it (`HspMaker::fill_hits`, then `write_held`), as NCBI fills its report
+/// object before it serializes it: the lines of the first load of a subject at the report's
+/// start (rows `aff_g4n_15`, `aff_g4n_16`), and a report whose making throws (`Unable to find
+/// genetic code number 0`, caught by NCBI's report function) writes nothing of it while the run
+/// goes on (rows `of15_mix_bx_tn`, `of16_mix_bx_tn`).
+#[test]
+fn xml2_and_json_reports_made_before_they_are_written_give_ncbis_bytes_and_posts() {
+    for format in ["15", "16"] {
+        assert_database_row(
+            "aff_g4n",
+            "../db_search/idlist/g4_sqffn",
+            format,
+            &format!("aff_g4n_{format}"),
+        );
+        assert_database_row(
+            "mix_bx_tn",
+            "../db_search/paja",
+            format,
+            &format!("of{format}_mix_bx_tn"),
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+/// XML2 and JSON hold the report of a `-subject` or iterative search until NCBI makes it
+/// (`flush_held_iters`; each held iteration owns its query's names, as the query's object is gone
+/// by then), while any other report is written at once on names borrowed from the object's query
+/// (`write_held`; the database rows of
+/// `xml2_and_json_reports_made_before_they_are_written_give_ncbis_bytes_and_posts`): a held
+/// report gives NCBI's bytes too (rows `of15_ps`, `of16_ps`: psiblast iterations of one query;
+/// `of15_bp_subject`, `of16_bp_subject`: a `-subject` search).
+#[test]
+fn xml2_and_json_reports_held_for_later_iterations_give_ncbis_bytes() {
+    for format in ["15", "16"] {
+        assert_database_row("ps", "../db_search/paja", format, &format!("of{format}_ps"));
+        assert_database_row("bp_subject", "", format, &format!("of{format}_bp_subject"));
+    }
 }

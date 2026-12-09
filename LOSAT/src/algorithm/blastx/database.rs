@@ -654,7 +654,7 @@ fn shown_records(
     for (&oid, subject) in parsed {
         let ordinal = u32::try_from(oid)?;
         let Some(bioseq) = holders.shown(
-            loads,
+            loads.merged(),
             oid,
             (ordinal, subject),
             (holder_tables, Default::default()),
@@ -1719,7 +1719,7 @@ impl ReportedSubjects {
             &self.ordinals,
             &ranks,
             &self.parsed,
-            database.program,
+            (database.program, true),
         )
         .map_err(super::blast_xml::XmlRefusal::of_taxonomy)?;
         Ok(())

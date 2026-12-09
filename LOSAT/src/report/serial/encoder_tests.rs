@@ -291,3 +291,566 @@ fn streaming_traced_drops_handed_pieces_and_preserves_write_boundaries() {
         "json",
     );
 }
+
+/// The ends of line that the ASN.1 text encoder and the XML object stream count as they write
+/// are those of the bytes they hold after every call: those that NCBI's line count counts
+/// (`Encoder::eols`: indented ends of line, the ends of line that a VisibleString's wrap inserts
+/// at a word end and at the line length, an OCTET STRING's wraps, the XML document's last) and
+/// the others (`raw_eols`: a UTF8String's own ends of line, which ASN.1 text writes as they are
+/// and XML as `&#xa;`, a delay buffer's, and the separator that ASN.1 text writes after the
+/// document). The JSON and binary streams, whose positions are not lines, count none.
+#[test]
+fn each_encoder_counts_the_ends_of_line_it_writes() {
+    use crate::report::serial::asn_ber::AsnBinaryEncoder;
+    use crate::report::serial::json::JsonEncoder;
+    use crate::utils::byte_search::count_byte;
+
+    fn counts<E: Encoder>(enc: &E, raw: u64, name: &str, step: &str) {
+        assert_eq!(enc.raw_eols(), raw, "{name}: {step}: raw");
+        assert_eq!(
+            enc.eols().map(|eols| eols + enc.raw_eols()),
+            Some(count_byte(enc.held(), b'\n') as u64),
+            "{name}: {step}"
+        );
+    }
+
+    // `utf8_raw`: the ends of line that the stream writes as they are for the UTF8String's 3;
+    // `end_raw`: those of `end_document` that NCBI's line count does not count.
+    fn write_doc<E: Encoder>(enc: &mut E, delayed: &[u8], utf8_raw: u64, end_raw: u64, name: &str) {
+        let words: Vec<u8> = b"word ".iter().copied().cycle().take(400).collect();
+        let unbroken = vec![b'x'; 300];
+        let octets: Vec<u8> = (0..=255).collect();
+        let mut raw = 0;
+        enc.begin_document("Doc");
+        counts(enc, raw, name, "begin_document");
+        enc.begin_sequence("Doc");
+        counts(enc, raw, name, "begin_sequence");
+        enc.member("words", 0);
+        enc.visible_str(&words);
+        enc.end_member();
+        counts(enc, raw, name, "a string wrapped at its word ends");
+        enc.member("unbroken", 1);
+        enc.visible_str(&unbroken);
+        enc.end_member();
+        counts(enc, raw, name, "a string wrapped at the line length");
+        enc.member("utf8", 2);
+        enc.utf8_str(b"one\ntwo\n\nthree");
+        enc.end_member();
+        raw += utf8_raw;
+        counts(enc, raw, name, "a string with ends of line");
+        enc.member("octets", 3);
+        enc.octets(&octets);
+        enc.end_member();
+        counts(enc, raw, name, "octets");
+        enc.member("delayed", 4);
+        enc.delayed(delayed);
+        enc.end_member();
+        raw += count_byte(delayed, b'\n') as u64;
+        counts(enc, raw, name, "a delay buffer");
+        enc.member("list", 5);
+        enc.begin_list(false);
+        for i in 0..3 {
+            enc.element();
+            enc.int(i);
+        }
+        enc.end_list();
+        enc.end_member();
+        counts(enc, raw, name, "a list");
+        enc.end_sequence();
+        counts(enc, raw, name, "end_sequence");
+        enc.end_document();
+        raw += end_raw;
+        counts(enc, raw, name, "end_document");
+    }
+
+    let mut text = Vec::new();
+    write_doc(
+        &mut AsnTextEncoder::new(&mut text),
+        b"{\n    1,\n    2\n  }",
+        3,
+        1,
+        "asn_text",
+    );
+    assert!(text.windows(8).any(|w| w == b"one\ntwo\n"));
+    // About 18 ends of line of the structure, the UTF8String and the delay buffer; the wraps of
+    // the 400- and 300-byte strings and the 512 hex digits add more than 10.
+    assert!(count_byte(&text, b'\n') > 28, "asn_text: the values wrap");
+
+    let mut xml = Vec::new();
+    write_doc(
+        &mut XmlEncoder::archive(&mut xml),
+        b"\n    <x>1</x>\n    <x>2</x>\n  ",
+        0,
+        0,
+        "xml",
+    );
+    assert!(xml.windows(11).any(|w| w == b"one&#xa;two"));
+
+    let mut json = Vec::new();
+    let mut enc = JsonEncoder::new(&mut json);
+    enc.begin_document("Doc");
+    enc.end_document();
+    assert_eq!(enc.eols(), None, "json");
+    let mut binary = Vec::new();
+    let mut enc = AsnBinaryEncoder::new(&mut binary);
+    enc.begin_document("Doc");
+    enc.end_document();
+    assert_eq!(enc.eols(), None, "asn_binary");
+}
+
+/// A replaced byte's line (the encoder's count, `Encoder::eols`) is the same whether the bytes
+/// before it were handed on or are still held, and is 1 + the ends of line before its `#` in the
+/// output that NCBI's line count counts, in ASN.1 text (where a string's wraps count and its own
+/// ends of line, 2 in each `note`, do not) and in the XML object stream (which writes those as
+/// `&#xa;`). Each `flush_to` of a debug build also checks the encoder's counts against the ends
+/// of line that it hands on.
+#[test]
+fn replaced_bytes_keep_their_lines_across_hand_ons() {
+    use crate::utils::byte_search::count_byte;
+
+    fn write_posts<E: Encoder>(enc: &mut E, mut after: impl FnMut(&mut E)) {
+        enc.begin_document("Doc");
+        enc.begin_sequence("Doc");
+        enc.member("items", 0);
+        enc.begin_list(false);
+        for i in 0..300 {
+            enc.element();
+            enc.begin_sequence("Item");
+            enc.member("text", 0);
+            enc.visible_str(format!("item {i:03} {}", "word ".repeat(i % 40)).as_bytes());
+            enc.end_member();
+            enc.member("note", 1);
+            enc.utf8_str(format!("line one\nline {i}\n").as_bytes());
+            enc.end_member();
+            if i % 37 == 5 {
+                enc.member("bad", 2);
+                enc.visible_str(b"ab\x01cd");
+                enc.end_member();
+            }
+            enc.end_sequence();
+            after(enc);
+        }
+        enc.end_list();
+        enc.end_member();
+        enc.end_sequence();
+        enc.end_document();
+    }
+
+    // `note_raw`: the ends of line of each `note` that the stream writes as they are.
+    fn check<'a, E: Encoder>(
+        make: impl Fn(&'a mut Vec<u8>) -> Traced<E>,
+        b1: &'a mut Vec<u8>,
+        b2: &'a mut Vec<u8>,
+        note_raw: u64,
+        name: &str,
+    ) {
+        let mut whole = make(b1);
+        write_posts(&mut whole, |_| {});
+        let want = whole.take_replaced_chars();
+        let mut whole_bytes = Vec::new();
+        whole.flush_to(&mut whole_bytes, true).unwrap();
+
+        let mut streamed = make(b2);
+        let mut bytes = Vec::new();
+        let mut flushes = 0;
+        write_posts(&mut streamed, |enc| {
+            if enc.buffered() >= 4096 {
+                enc.flush_to(&mut bytes, false).unwrap();
+                flushes += 1;
+            }
+        });
+        let got = streamed.take_replaced_chars();
+        streamed.flush_to(&mut bytes, true).unwrap();
+
+        assert!(flushes >= 4, "{name}: expected several hand-ons");
+        assert_eq!(bytes, whole_bytes, "{name}: bytes differ");
+        assert_eq!(got.len(), 8, "{name}: posts");
+        assert_eq!(got, want, "{name}: posts differ");
+        // The `#` of item `i` follows the `note`s of items 0..=i.
+        let items = (0..300u64).filter(|i| i % 37 == 5);
+        let lines: Vec<StreamPosition> = whole_bytes
+            .windows(5)
+            .enumerate()
+            .filter(|&(_, five)| five == b"ab#cd")
+            .zip(items)
+            .map(|((at, _), i)| {
+                let eols = count_byte(&whole_bytes[..at], b'\n') as u64;
+                StreamPosition::Line(1 + eols - note_raw * (i + 1))
+            })
+            .collect();
+        let posted: Vec<StreamPosition> = got.iter().map(|post| post.position).collect();
+        assert_eq!(posted, lines, "{name}: lines of the `#`s");
+    }
+
+    let (mut t1, mut t2) = (Vec::new(), Vec::new());
+    check(
+        |b| Traced::new(AsnTextEncoder::new(b), 0),
+        &mut t1,
+        &mut t2,
+        2,
+        "asn_text",
+    );
+    let (mut x1, mut x2) = (Vec::new(), Vec::new());
+    check(
+        |b| Traced::xml(XmlEncoder::archive(b), 0),
+        &mut x1,
+        &mut x2,
+        0,
+        "xml",
+    );
+}
+
+/// `drop_front` moves the start of the bytes held past those dropped and removes the bytes
+/// dropped only once they are more than those held after them, in one move.
+#[test]
+fn drop_front_removes_the_bytes_dropped_once_they_outnumber_those_held() {
+    use super::drop_front;
+
+    let mut out = b"pre|0123456789".to_vec();
+    let (origin, mut start) = (4, 4);
+    drop_front(&mut out, origin, &mut start, 3);
+    assert_eq!(
+        (start, &out[start..]),
+        (7, &b"3456789"[..]),
+        "3 dropped, 7 held: kept"
+    );
+    drop_front(&mut out, origin, &mut start, 2);
+    assert_eq!(
+        (start, &out[start..]),
+        (9, &b"56789"[..]),
+        "5 dropped, 5 held: kept"
+    );
+    assert_eq!(out.len(), 14);
+    drop_front(&mut out, origin, &mut start, 1);
+    assert_eq!(
+        (start, &out[..]),
+        (4, &b"pre|6789"[..]),
+        "6 dropped, 4 held: removed"
+    );
+    drop_front(&mut out, origin, &mut start, 4);
+    assert_eq!((start, &out[..]), (4, &b"pre|"[..]), "all dropped: removed");
+}
+
+/// Each encoder drops the bytes handed on by an offset (`drop_front`; the binary encoder removes
+/// them, `Encoder::drop_held`), by `drop_held` and by its own partial `flush_to` (after a drop that
+/// kept the bytes dropped and after one that removed them): after drops of every size, those that
+/// leave more bytes held than dropped and those that leave fewer, it holds what a removal from the
+/// front of its buffer leaves (`held`, `held_count`, `buffered`), its document ends as the one
+/// written with no drop, and the buffer keeps what preceded the document where the encoder holds
+/// none of it (ASN.1 text, XML), or nothing (the binary and JSON streams hold and hand it on with
+/// the document). A drop after every element of a `Traced` gives the bytes and the posts, with
+/// their lines or offsets, of one hand-on at the end. Each with bytes before the document and with
+/// none.
+#[test]
+fn encoders_drop_the_bytes_handed_on() {
+    use crate::report::serial::asn_ber::AsnBinaryEncoder;
+    use crate::report::serial::json::JsonEncoder;
+
+    const BEFORE: &[u8] = b"bytes before the document\n";
+
+    fn write_doc<E: Encoder>(enc: &mut E, mut after: impl FnMut(&mut E, usize)) {
+        enc.begin_document("Doc");
+        enc.begin_sequence("Doc");
+        enc.member("items", 0);
+        enc.begin_list(false);
+        for i in 0..120 {
+            enc.element();
+            enc.begin_sequence("Item");
+            enc.member("text", 0);
+            enc.visible_str(format!("item {i:03} {}", "word ".repeat(i % 50)).as_bytes());
+            enc.end_member();
+            if i % 23 == 7 {
+                enc.member("bad", 1);
+                enc.visible_str(b"ab\x01cd");
+                enc.end_member();
+            }
+            enc.end_sequence();
+            after(enc, i);
+        }
+        enc.end_list();
+        enc.end_member();
+        enc.end_sequence();
+        enc.end_document();
+    }
+
+    /// Drops of 1 to 3 bytes (fewer than held: kept), then all but 1 to 3 (removed), and after
+    /// every third element (one of each) the encoder's own partial `flush_to` in place of a drop.
+    fn drops<'a, E: Encoder>(
+        make: impl Fn(&'a mut Vec<u8>) -> E,
+        b1: &'a mut Vec<u8>,
+        b2: &'a mut Vec<u8>,
+        name: &str,
+    ) {
+        let mut whole_bytes = Vec::new();
+        {
+            let mut whole = make(b1);
+            write_doc(&mut whole, |_, _| {});
+            whole.flush_to(&mut whole_bytes, true).unwrap();
+        }
+        let mut bytes = Vec::new();
+        {
+            let mut enc = make(b2);
+            write_doc(&mut enc, |enc, i| {
+                let held = enc.held().to_vec();
+                let at = bytes.len();
+                if i % 3 == 2 {
+                    enc.flush_to(&mut bytes, false).unwrap();
+                } else {
+                    let count = if i % 2 == 0 {
+                        (1 + i % 3).min(held.len())
+                    } else {
+                        held.len().saturating_sub(1 + i % 3)
+                    };
+                    bytes.extend_from_slice(&held[..count]);
+                    enc.drop_held(count);
+                }
+                let count = bytes.len() - at;
+                assert_eq!(&bytes[at..], &held[..count], "{name}: element {i}");
+                assert_eq!(enc.held(), &held[count..], "{name}: element {i}");
+                assert_eq!(enc.buffered(), held.len() - count, "{name}: element {i}");
+                assert_eq!(enc.held_count(), held.len() - count, "{name}: element {i}");
+            });
+            enc.flush_to(&mut bytes, true).unwrap();
+        }
+        assert_eq!(bytes, whole_bytes, "{name}: bytes differ");
+    }
+
+    fn traced<'a, E: Encoder>(
+        make: impl Fn(&'a mut Vec<u8>) -> Traced<E>,
+        b1: &'a mut Vec<u8>,
+        b2: &'a mut Vec<u8>,
+        name: &str,
+        posts: usize,
+    ) {
+        let mut whole_bytes = Vec::new();
+        let want = {
+            let mut whole = make(b1);
+            write_doc(&mut whole, |_, _| {});
+            let want = whole.take_replaced_chars();
+            whole.flush_to(&mut whole_bytes, true).unwrap();
+            want
+        };
+        let mut bytes = Vec::new();
+        let got = {
+            let mut streamed = make(b2);
+            write_doc(&mut streamed, |enc, _| {
+                enc.flush_to(&mut bytes, false).unwrap()
+            });
+            let got = streamed.take_replaced_chars();
+            streamed.flush_to(&mut bytes, true).unwrap();
+            got
+        };
+        assert_eq!(bytes, whole_bytes, "{name}: bytes differ");
+        assert_eq!(got.len(), posts, "{name}: posts");
+        assert_eq!(got, want, "{name}: posts differ");
+    }
+
+    for before in [BEFORE, b""] {
+        // The buffers after the document: what preceded it, where the encoder held none of it.
+        let after = |a: &[u8], b: &[u8], kept: bool, name: &str| {
+            assert_eq!(a, b, "{name}: the buffers after the document differ");
+            assert_eq!(
+                b,
+                if kept { before } else { b"" },
+                "{name}: the buffer after"
+            );
+        };
+        let bufs = || (before.to_vec(), before.to_vec());
+        let (mut a, mut b) = bufs();
+        drops(AsnTextEncoder::new, &mut a, &mut b, "asn_text");
+        after(&a, &b, true, "asn_text");
+        let (mut a, mut b) = bufs();
+        drops(AsnBinaryEncoder::new, &mut a, &mut b, "asn_binary");
+        after(&a, &b, false, "asn_binary");
+        let (mut a, mut b) = bufs();
+        drops(JsonEncoder::new, &mut a, &mut b, "json");
+        after(&a, &b, false, "json");
+        let (mut a, mut b) = bufs();
+        drops(XmlEncoder::archive, &mut a, &mut b, "xml");
+        after(&a, &b, true, "xml");
+
+        let base = before.len();
+        let (mut a, mut b) = bufs();
+        traced(
+            |b| Traced::new(AsnTextEncoder::new(b), base),
+            &mut a,
+            &mut b,
+            "asn_text",
+            5,
+        );
+        after(&a, &b, true, "traced asn_text");
+        let (mut a, mut b) = bufs();
+        traced(
+            |b| Traced::new(AsnBinaryEncoder::new(b), base),
+            &mut a,
+            &mut b,
+            "asn_binary",
+            5,
+        );
+        after(&a, &b, false, "traced asn_binary");
+        let (mut a, mut b) = bufs();
+        traced(
+            |b| Traced::new(JsonEncoder::new(b), base),
+            &mut a,
+            &mut b,
+            "json",
+            0,
+        );
+        after(&a, &b, false, "traced json");
+        let (mut a, mut b) = bufs();
+        traced(
+            |b| Traced::xml(XmlEncoder::archive(b), base),
+            &mut a,
+            &mut b,
+            "xml",
+            5,
+        );
+        after(&a, &b, true, "traced xml");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:315-319, :366-379
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1139, :1164-1182
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:668-673
+/// NCBI's line count (`COStreamBuffer::m_Line`) counts the ends of line that its stream writes
+/// (`PutEol`, `PutEolAtWordEnd`), not those of a delay buffer's bytes (`Write`) or a UTF8String's
+/// own (`PutChar`): a byte replaced after a delay buffer of `k` lines and a UTF8String with `m`
+/// ends of line is posted at the line of the document without them, and so is a throw at a NULL
+/// element after it (`Encoder::position`), whether the bytes before were handed on or are held.
+/// ASN.1 text writes the UTF8String's ends of line as they are, the XML object stream as `&#xa;`.
+#[test]
+fn a_posts_line_leaves_out_the_ends_of_line_of_delay_buffers_and_strings() {
+    use crate::utils::byte_search::count_byte;
+
+    // The line of the `#`, the line of the throw at a NULL element (`throw`) or else the bytes.
+    type Lines = (StreamPosition, Option<StreamPosition>, Vec<u8>);
+    fn lines<E: Encoder>(
+        mut enc: Traced<E>,
+        delayed: &[u8],
+        utf8: &[u8],
+        named: Option<&'static str>,
+        hand_on: bool,
+        throw: bool,
+    ) -> Lines {
+        let mut bytes = Vec::new();
+        enc.begin_document("Doc");
+        enc.begin_sequence("Doc");
+        // More than NCBI's buffer holds, so that a hand-on hands bytes on.
+        enc.member("fill", 0);
+        enc.visible_str("word ".repeat(2000).as_bytes());
+        enc.end_member();
+        enc.member("names", 1);
+        enc.delayed(delayed);
+        enc.end_member();
+        enc.member("note", 2);
+        enc.utf8_str(utf8);
+        enc.end_member();
+        if hand_on {
+            enc.flush_to(&mut bytes, false).unwrap();
+            assert!(!bytes.is_empty(), "bytes handed on");
+        }
+        enc.member("bad", 3);
+        enc.visible_str(b"ab\x01cd");
+        enc.end_member();
+        let posts = enc.take_replaced_chars();
+        assert_eq!(posts.len(), 1);
+        enc.member("list", 4);
+        if let Some(named) = named {
+            enc.begin_named(named);
+        }
+        enc.begin_list(false);
+        if throw {
+            enc.null_element("");
+            let thrown = match *enc.take_thrown().expect("the stream throws at the element") {
+                super::Thrown::NullElement(null) => null.position,
+                thrown => panic!("not a NULL element: {thrown:?}"),
+            };
+            return (posts[0].position, Some(thrown), bytes);
+        }
+        enc.end_list();
+        if named.is_some() {
+            enc.end_named();
+        }
+        enc.end_member();
+        enc.end_sequence();
+        enc.end_document();
+        enc.flush_to(&mut bytes, true).unwrap();
+        (posts[0].position, None, bytes)
+    }
+
+    // `run(delayed, utf8, hand_on, throw)`: `lines` of a new encoder.
+    fn check(
+        run: impl Fn(&[u8], &[u8], bool, bool) -> Lines,
+        delayed: impl Fn(usize) -> Vec<u8>,
+        name: &str,
+    ) {
+        // Without such ends of line, the line of the `#` in the output.
+        let (bad, _, bytes) = run(&delayed(0), b"one", false, false);
+        let at = bytes.windows(5).position(|five| five == b"ab#cd").unwrap();
+        let line = 1 + count_byte(&bytes[..at], b'\n') as u64;
+        assert_eq!(bad, StreamPosition::Line(line), "{name}");
+        let (_, thrown, _) = run(&delayed(0), b"one", false, true);
+        for k in [0, 1, 3] {
+            for m in [0, 1, 2] {
+                let utf8 = [&b"one"[..], &b"\n".repeat(m)].concat();
+                for hand_on in [false, true] {
+                    let case = format!("{name}: k {k}, m {m}, hand-on {hand_on}");
+                    let got = run(&delayed(k), &utf8, hand_on, true);
+                    assert_eq!((got.0, got.1), (bad, thrown), "{case}");
+                }
+            }
+        }
+    }
+
+    check(
+        |delayed, utf8, hand_on, throw| {
+            let mut buf = Vec::new();
+            let enc = Traced::new(AsnTextEncoder::new(&mut buf), 0);
+            lines(enc, delayed, utf8, Some("Seq-descr"), hand_on, throw)
+        },
+        |k| format!("{{{} 1 }}", "\n    ".repeat(k)).into_bytes(),
+        "asn_text",
+    );
+    check(
+        |delayed, utf8, hand_on, throw| {
+            let mut buf = Vec::new();
+            let enc = Traced::xml(XmlEncoder::archive(&mut buf), 0);
+            lines(enc, delayed, utf8, None, hand_on, throw)
+        },
+        |k| format!("{}<x>1</x>", "\n    ".repeat(k)).into_bytes(),
+        "xml",
+    );
+}
+
+/// The pieces that NCBI's buffer writes inside a byte block carry the ends of line before it that
+/// its line count leaves out (`BufferPiece::raw_eols`, the encoder's `raw_eols`), for the line of
+/// a write fault there (`ostream::write_fault_post`); the other pieces carry none.
+#[test]
+fn byte_block_pieces_carry_the_ends_of_line_that_the_line_count_leaves_out() {
+    for k in [0usize, 1, 3] {
+        let mut buf = Vec::new();
+        let mut enc = Traced::new(AsnTextEncoder::new(&mut buf), 0);
+        enc.begin_document("Doc");
+        enc.begin_sequence("Doc");
+        enc.member("names", 0);
+        enc.delayed(format!("{{{} 1 }}", "\n    ".repeat(k)).as_bytes());
+        enc.end_member();
+        enc.member("note", 1);
+        enc.utf8_str(b"one\ntwo");
+        enc.end_member();
+        enc.member("data", 2);
+        enc.octets(&[0x5a; 20_000]);
+        enc.end_member();
+        enc.end_sequence();
+        enc.end_document();
+        let (block, other): (Vec<_>, Vec<_>) = enc
+            .pieces()
+            .iter()
+            .partition(|piece| piece.byte_block_trace.is_some());
+        assert!(!block.is_empty(), "k {k}: pieces inside the byte block");
+        for piece in block {
+            assert_eq!(piece.raw_eols, k as u64 + 1, "k {k}: {piece:?}");
+        }
+        assert!(other.iter().all(|piece| piece.raw_eols == 0), "k {k}");
+    }
+}

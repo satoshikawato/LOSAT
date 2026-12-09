@@ -3004,8 +3004,7 @@ fn psiblast_held_and_table_call_without_prefetch() {
 // `Hit` is the catch's (`{"id": "pdb|1AB1|A"}`, its length only); its run of outfmt 6 writes the
 // found query's row. One search cannot make both answers: the call is refused before any byte,
 // with the words of that load and of the mixed formats (it wrote the database record's names in
-// the JSON report before). For this query and database, the command line of one round and one
-// format a run writes NCBI's bytes.
+// the JSON report before). The command line, one format a run, writes NCBI's bytes.
 #[test]
 fn a_psiblast_call_of_outfmt_15_and_6_refuses_a_found_query_whose_database_load_throws() {
     const LETTERS: &str = "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM";

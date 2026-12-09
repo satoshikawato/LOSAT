@@ -136,10 +136,12 @@ export class CountsLoader {
   private readonly taxidRead = new Map<number, number>();
   /**
    * The line that a download shows (its progress, or its failure), until it ends. `held`: a read-back is still to come
-   * after a stop (the download sent its request, or it waits for a stopped download), so a stop keeps the line and the
-   * end of the download takes it away.
+   * after a stop (the download sent its request, or it waits for a stopped download that has one to come), so a stop
+   * keeps the line and the end of the download takes it away.
    */
   private shown: { readonly op: AbortController; readonly load: NonNullable<CountsState['load']>; readonly held: boolean } | undefined;
+  /** The downloads that showed a held line: once stopped, they still have a read-back to come. */
+  private readonly heldOps = new WeakSet<AbortController>();
 
   constructor(private readonly deps: CountsDeps) {
     deps.changes?.subscribe((taxid) => this.onRemoteChange(taxid));
@@ -204,12 +206,13 @@ export class CountsLoader {
     this.cancel();
     const controller = new AbortController();
     this.running = controller;
-    // A download of the ID that was stopped (Cancel, another ID) still lets go of it: start after it.
-    const before = active?.kind === 'download' ? active.done : undefined;
-    if (before !== undefined) this.show(taxid, controller, { state: 'reading' }, true);
+    // A download of the ID that was stopped (Cancel, another ID) still lets go of it: start after it. The wait is held
+    // only when that download has a read-back to come; one stopped before its request reads nothing back.
+    const before = active?.kind === 'download' ? active : undefined;
+    if (before !== undefined) this.show(taxid, controller, { state: 'reading' }, this.heldOps.has(before.op));
     const done: Promise<void> = (async () => {
       try {
-        if (before !== undefined) await before.catch(() => undefined);
+        if (before !== undefined) await before.done.catch(() => undefined);
         if (controller.signal.aborted) {
           this.releaseWriting(taxid, controller);
           return;
@@ -225,7 +228,7 @@ export class CountsLoader {
 
   /**
    * Stops the running download; what was saved stays. A download that sent its request (or waits for a
-   * stopped one) keeps its progress, without Cancel, until it has read back what it saved (`ended`), so
+   * stopped one that did) keeps its progress, without Cancel, until it has read back what it saved (`ended`), so
    * that the line goes from the progress to the saved part and Continue in one change, and never shows
    * the line of before ("Downloads …") for a moment. Any other line (the look-up before the request, a
    * failure, a line no download shows any more) goes at once.
@@ -536,6 +539,7 @@ export class CountsLoader {
     if (op.signal.aborted) return;
     const load = { taxid, progress };
     this.shown = { op, load, held };
+    if (held) this.heldOps.add(op);
     this.update({ load });
   }
 

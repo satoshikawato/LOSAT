@@ -1100,6 +1100,37 @@ describe('CountsLoader', () => {
     expect(loader.state.get().saved[HUMAN]).toBeNull();
   });
 
+  it('takes the line away at once on Cancel of a Download that waits for one stopped before its request', async () => {
+    const { loader, store, downloader } = setup();
+    loader.refresh(HUMAN);
+    await loader.idle();
+    const readGate = makeGate();
+    const readCounts = store.readCounts.bind(store);
+    store.readCounts = async (taxid) => {
+      await readGate.enter();
+      return readCounts(taxid);
+    };
+    const read = readGate.arm();
+    try {
+      loader.download(HUMAN);
+      await read.started;
+      loader.cancel();
+      expect(loader.state.get().load).toBeUndefined();
+      // The stopped download still waits for the storage; a Download meanwhile waits for it with its Cancel.
+      loader.download(HUMAN);
+      expect(loader.state.get().load).toEqual({ taxid: HUMAN, progress: { state: 'reading' } });
+      // The stopped download sent no request, so nothing is to be read back: this Cancel too takes the line away at once.
+      loader.cancel();
+      expect(loader.state.get().load).toBeUndefined();
+    } finally {
+      read.release();
+    }
+    await loader.idle();
+    expect(loader.state.get().load).toBeUndefined();
+    expect(downloader.requests).toEqual([]);
+    expect(loader.state.get().saved[HUMAN]).toBeNull();
+  });
+
   it('marks the progress that Cancel keeps as stopped, so that the line shows no Cancel that would do nothing', async () => {
     const { loader, startAndStop, expectNoLoad } = setupStoppedDownload();
     const release = await startAndStop();

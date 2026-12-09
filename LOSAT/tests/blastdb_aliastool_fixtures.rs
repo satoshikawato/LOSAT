@@ -19,6 +19,8 @@ use std::process::{Command, Stdio};
 use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
 
 mod temp_support;
+mod windows_text_mode_support;
+use windows_text_mode_support::windows_text_mode;
 
 /// `tests/fixtures/blastdb_aliastool`.
 fn fixtures() -> PathBuf {
@@ -378,8 +380,9 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
 }
 
 /// Each pair of `READ_ON_WINDOWS_AS`: the second row is the first with its input file replaced by
-/// one of the bytes that the text mode of Windows reads from it (before the first Ctrl-Z, each
-/// `\r\n` as `\n`), and the bytes differ, so the pair is not a row that runs as on Linux.
+/// one of the bytes that the text mode of Windows reads from it (`windows_text_mode`: before the
+/// first Ctrl-Z, each `\r\n` as `\n`), and the bytes differ, so the pair is not a row that runs
+/// as on Linux.
 #[test]
 fn text_mode_pairs_name_the_bytes_windows_reads() {
     let rows: BTreeMap<String, Vec<String>> = cases().into_iter().collect();
@@ -390,15 +393,12 @@ fn text_mode_pairs_name_the_bytes_windows_reads() {
         replaced[at].clone_from(&read_as_words[at]);
         assert_eq!(&replaced, read_as_words, "{row} and {read_as}");
         let bytes = fs::read(fixtures().join(&words[at])).unwrap();
-        let mut text_mode = Vec::new();
-        for (i, &byte) in bytes.iter().enumerate() {
-            match byte {
-                0x1a => break,
-                b'\r' if bytes.get(i + 1) == Some(&b'\n') => {}
-                _ => text_mode.push(byte),
-            }
-        }
-        assert_ne!(text_mode, bytes, "{row}: {} reads the same on Windows", words[at]);
+        let text_mode = windows_text_mode(&bytes);
+        assert_ne!(
+            text_mode, bytes,
+            "{row}: {} reads the same on Windows",
+            words[at]
+        );
         assert_eq!(
             text_mode,
             fs::read(fixtures().join(&read_as_words[at])).unwrap(),

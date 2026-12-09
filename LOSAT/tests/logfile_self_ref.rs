@@ -180,7 +180,15 @@ fn search_programs_refuse_self_referencing_logfile() {
 
         let out_rc = run_in(
             &dir,
-            &[prog, "-query", q, "-subject", s, "-logfile", SYSTEM_WIDE_REGISTRY],
+            &[
+                prog,
+                "-query",
+                q,
+                "-subject",
+                s,
+                "-logfile",
+                SYSTEM_WIDE_REGISTRY,
+            ],
             &[],
         );
         assert_refused_and_unchanged(

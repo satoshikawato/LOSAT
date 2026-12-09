@@ -182,7 +182,11 @@ fn with_the_data_loaders_off_the_line_is_read_as_ncbi_reads_it() {
     let rc_dir = dir.join("rc");
     std::fs::create_dir_all(&rc_dir).unwrap();
     // The registry file NCBI (and LOSAT) reads in the current directory.
-    std::fs::write(rc_dir.join(SYSTEM_WIDE_REGISTRY), "[BLAST]\nDATA_LOADERS = none\n").unwrap();
+    std::fs::write(
+        rc_dir.join(SYSTEM_WIDE_REGISTRY),
+        "[BLAST]\nDATA_LOADERS = none\n",
+    )
+    .unwrap();
     let off: [(&Path, &[(&str, &str)]); 2] = [
         (&dir, &[("NCBI_CONFIG__BLAST__DATA_LOADERS", "")]),
         (&rc_dir, &[]),

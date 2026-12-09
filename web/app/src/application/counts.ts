@@ -43,8 +43,11 @@ export type SaveCountsResult =
 export interface CountsState {
   /** The saved copy of each taxonomy ID that was looked up (partial or complete); null when there is none. */
   readonly saved: Readonly<Record<string, CountsCopy | null>>;
-  /** The download in progress, or the one that failed. */
-  readonly load?: { readonly taxid: number; readonly progress: CountsLoad };
+  /**
+   * The download in progress, or the one that failed. `stopped`: Cancel (or another ID, or Delete) stopped it while
+   * it still writes what came; its progress stays, without Cancel, until it has read that part back.
+   */
+  readonly load?: { readonly taxid: number; readonly progress: CountsLoad; readonly stopped?: true };
   /** Browser-made counts saves currently being written by this tab, keyed by taxonomy ID. */
   readonly saving: Readonly<Record<string, { readonly run: number }>>;
   /** The taxonomy IDs whose file this tab holds and the browser does not keep (no OPFS or no Web Locks). */
@@ -131,8 +134,12 @@ export class CountsLoader {
   private listRead = 0;
   /** The number of the latest read or state update per taxonomy ID: an earlier read that ends later is dropped. */
   private readonly taxidRead = new Map<number, number>();
-  /** The line that a download shows (its progress, or its failure), until it ends: after a stop, its end takes it away. */
-  private shown: { readonly op: AbortController; readonly load: NonNullable<CountsState['load']> } | undefined;
+  /**
+   * The line that a download shows (its progress, or its failure), until it ends. `held`: a read-back is still to come
+   * after a stop (the download sent its request, or it waits for a stopped download), so a stop keeps the line and the
+   * end of the download takes it away.
+   */
+  private shown: { readonly op: AbortController; readonly load: NonNullable<CountsState['load']>; readonly held: boolean } | undefined;
 
   constructor(private readonly deps: CountsDeps) {
     deps.changes?.subscribe((taxid) => this.onRemoteChange(taxid));
@@ -199,7 +206,7 @@ export class CountsLoader {
     this.running = controller;
     // A download of the ID that was stopped (Cancel, another ID) still lets go of it: start after it.
     const before = active?.kind === 'download' ? active.done : undefined;
-    if (before !== undefined) this.show(taxid, controller, { state: 'reading' });
+    if (before !== undefined) this.show(taxid, controller, { state: 'reading' }, true);
     const done: Promise<void> = (async () => {
       try {
         if (before !== undefined) await before.catch(() => undefined);
@@ -217,16 +224,26 @@ export class CountsLoader {
   }
 
   /**
-   * Stops the running download; what was saved stays. Its progress stays until the download has
-   * read back what it saved (`ended`), so that the line goes from the progress to the saved part and
-   * Continue in one change, and never shows the line of before ("Downloads …") for a moment. A
-   * failure, or a line no download shows any more, goes at once.
+   * Stops the running download; what was saved stays. A download that sent its request (or waits for a
+   * stopped one) keeps its progress, without Cancel, until it has read back what it saved (`ended`), so
+   * that the line goes from the progress to the saved part and Continue in one change, and never shows
+   * the line of before ("Downloads …") for a moment. Any other line (the look-up before the request, a
+   * failure, a line no download shows any more) goes at once.
    */
   cancel(): void {
     this.running?.abort();
     this.running = undefined;
     const load = this.state.get().load;
-    if (load !== undefined && load !== this.shown?.load) this.update({ load: undefined });
+    if (load === undefined) return;
+    const shown = this.shown;
+    if (shown === undefined || !shown.held || load !== shown.load) {
+      this.update({ load: undefined });
+      return;
+    }
+    if (load.stopped) return;
+    const stopped = { ...load, stopped: true as const };
+    this.shown = { ...shown, load: stopped };
+    this.update({ load: stopped });
   }
 
   /** Removes the saved copy of a taxonomy ID, here and in the other tabs. */
@@ -457,7 +474,8 @@ export class CountsLoader {
     try {
       const { signal } = controller;
       const url = countsUrl(taxid);
-      const progress = (next: CountsLoad) => this.show(taxid, controller, next);
+      // Only the request has a read-back to come after a stop: the look-up before it and a failure go at once on Cancel.
+      const progress = (next: CountsLoad) => this.show(taxid, controller, next, next.state === 'downloading');
       // A download that ended without the whole file: what it saved is read back before the failure is
       // shown, so that the line goes from the progress to the failure with the saved part and Continue
       // in one change, and never shows the failure beside the line of before ("Downloads …"). A stop
@@ -513,11 +531,11 @@ export class CountsLoader {
     }
   }
 
-  /** Shows the progress or the failure of a download, unless it was stopped. */
-  private show(taxid: number, op: AbortController, progress: CountsLoad): void {
+  /** Shows the progress or the failure of a download, unless it was stopped; `held` as in `shown`. */
+  private show(taxid: number, op: AbortController, progress: CountsLoad, held: boolean): void {
     if (op.signal.aborted) return;
     const load = { taxid, progress };
-    this.shown = { op, load };
+    this.shown = { op, load, held };
     this.update({ load });
   }
 

@@ -1669,6 +1669,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     expect(runTool.mock.calls[1]![0]).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results']);
     expect(files.files.map((file) => file.name)).toEqual(['results']);
     await expect(coordinator.exportFormat(runId, '13')).rejects.toBeInstanceOf(MadeFilesNotSavedError);
+    await expect(coordinator.exportFormat(runId, '13')).rejects.toThrow('the files of outfmt 13 (1) are not saved as one file yet');
     expect(saved).toHaveLength(2);
   });
 

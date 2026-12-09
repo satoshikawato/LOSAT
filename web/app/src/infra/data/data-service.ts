@@ -971,7 +971,6 @@ function toolRunPrefix(token: string): string {
   return `tools/${token}`;
 }
 
-
 function sessionFilePrefix(token: string): string {
   return `tool-inputs/${token}`;
 }

@@ -288,7 +288,7 @@ export class MadeFilesNotSavedError extends Error {
     readonly value: string,
     readonly files: number,
   ) {
-    super(`outfmt ${value} is written as ${files} files, which are not saved as one file yet`);
+    super(`the files of outfmt ${value} (${files}) are not saved as one file yet`);
     this.name = 'MadeFilesNotSavedError';
   }
 }
@@ -954,7 +954,8 @@ export class Coordinator {
     const archive = archiveOf(view);
     if (archive === undefined) return Promise.reject(new Error(`run ${view.snapshot.number} keeps no archive`));
     if ('lost' in archive) return Promise.reject(new Error(`the archive of run ${view.snapshot.number} is not stored`));
-    if (stored !== undefined) return Promise.resolve({ kind: 'stored', output: archive.output });
+    // 11 is the archive; a value that the run stores but did not keep is made, as the others are.
+    if (stored === ARCHIVE_STREAM) return Promise.resolve({ kind: 'stored', output: archive.output });
     const key = madeKey(runId, value);
     let job = this.made.get(key);
     if (job === undefined) {

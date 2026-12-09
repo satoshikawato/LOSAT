@@ -10334,3 +10334,137 @@ fn copies_join_their_rows_in_each_scope() {
     assert_eq!(loads.anchored_row_in(1, 7), Some(Some(6)));
     assert_eq!(loads.scopes_of(5).collect::<Vec<_>>(), [0, 1]);
 }
+
+/// The batch test that the walks made before line PAUD SIS-1 (the oracle of `batch_end`): whether
+/// the reports `one` and `other` (`other` after `one`) of `reports` are of one query batch, the
+/// reports between rescanned at each ask.
+fn same_batch_oracle(reports: &[(ReportRead, ReportKeys)], one: usize, other: usize) -> bool {
+    let batch = reports[one].0.batch;
+    reports[one + 1..=other]
+        .iter()
+        .all(|(read, _)| read.batch.is_none() || read.batch == batch)
+}
+
+/// Reports with the batches `batches`, each read one by one where `one_by_one` says so.
+fn batch_reports(batches: &[Option<usize>], one_by_one: &[bool]) -> Vec<(ReportRead, ReportKeys)> {
+    batches
+        .iter()
+        .zip(one_by_one)
+        .map(|(&batch, &one_by_one)| {
+            (
+                ReportRead {
+                    one_by_one,
+                    batch,
+                    prefetch_fails: false,
+                },
+                ReportKeys::Entries(Vec::new()),
+            )
+        })
+        .collect()
+}
+
+/// Where the walks of `HitLoads::after_in` and `HitLoads::unordered` prefetch (the report, and
+/// the reports of its prefetch set), the run ended from report `ended` on: with the old rescan
+/// (`same_batch_oracle`, `take_while`) and with `batch_end`.
+fn prefetch_points(
+    reports: &[(ReportRead, ReportKeys)],
+    ended: usize,
+) -> (Vec<(usize, Vec<usize>)>, Vec<(usize, Vec<usize>)>) {
+    let mut old = Vec::new();
+    let mut prefetched: Option<usize> = None;
+    for report in 0..reports.len() {
+        if reports[report].0.one_by_one || report >= ended {
+            continue;
+        }
+        if prefetched.is_none_or(|first| !same_batch_oracle(reports, first, report)) {
+            prefetched = Some(report);
+            let set = (report..reports.len())
+                .take_while(|&at| at == report || same_batch_oracle(reports, report, at))
+                .collect();
+            old.push((report, set));
+        }
+    }
+    let mut new = Vec::new();
+    let mut prefetched: Option<(usize, usize)> = None;
+    for report in 0..reports.len() {
+        if reports[report].0.one_by_one || report >= ended {
+            continue;
+        }
+        if prefetched.is_none_or(|(_, end)| report >= end) {
+            let end = batch_end(reports, report);
+            prefetched = Some((report, end));
+            new.push((report, (report..end).collect()));
+        }
+    }
+    (old, new)
+}
+
+// Line PAUD SIS-1: `batch_end` gives, in one pass, what the walks' rescan of the reports between
+// a batch's first report and each later one gave: a later report is of the batch exactly where
+// it comes before the end (a report that names no batch is of the batch before; where the first
+// names none, only reports that name none follow it; a batch that comes back later is another
+// run of reports), and the walks prefetch at the same reports with the same sets, also where
+// reports read one by one (whose test the walks skip) or the run's end come between.
+#[test]
+fn batch_end_gives_what_the_rescan_of_the_reports_between_gave() {
+    let check = |batches: &[Option<usize>], one_by_one: &[bool]| {
+        let reports = batch_reports(batches, one_by_one);
+        for first in 0..reports.len() {
+            let end = batch_end(&reports, first);
+            assert!(first < end && end <= reports.len(), "{batches:?} {first}");
+            for at in first + 1..reports.len() {
+                assert_eq!(
+                    at < end,
+                    same_batch_oracle(&reports, first, at),
+                    "{batches:?} {first} {at}"
+                );
+            }
+            let old: Vec<usize> = (first..reports.len())
+                .take_while(|&at| at == first || same_batch_oracle(&reports, first, at))
+                .collect();
+            assert_eq!(old, (first..end).collect::<Vec<_>>(), "{batches:?} {first}");
+        }
+        for ended in 0..=reports.len() {
+            let (old, new) = prefetch_points(&reports, ended);
+            assert_eq!(old, new, "{batches:?} {one_by_one:?} {ended}");
+        }
+    };
+    let edges: [&[Option<usize>]; 9] = [
+        &[],
+        &[None],
+        &[Some(0)],
+        &[None, None, None],
+        &[None, Some(0), None, Some(0)],
+        &[Some(0), None, None, Some(1), None, Some(0), Some(0)],
+        &[Some(2), Some(2), Some(1), Some(1), Some(2), None],
+        &[Some(0), Some(1), Some(0), Some(1)],
+        &[Some(3), None, Some(3), None, Some(4), None, None, Some(3)],
+    ];
+    for batches in edges {
+        check(batches, &vec![false; batches.len()]);
+        // Every other report read one by one, from the first or the second.
+        for phase in 0..2 {
+            let one_by_one: Vec<bool> = (0..batches.len()).map(|at| at % 2 == phase).collect();
+            check(batches, &one_by_one);
+        }
+    }
+    // Random runs: xorshift64, a fixed seed.
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..2000 {
+        let len = (next() % 20) as usize;
+        let batches: Vec<Option<usize>> = (0..len)
+            .map(|_| match next() % 6 {
+                0 | 1 => None,
+                n => Some((n - 2) as usize),
+            })
+            .collect();
+        let one_by_one: Vec<bool> = (0..len).map(|_| next() % 4 == 0).collect();
+        check(&batches, &one_by_one);
+    }
+}

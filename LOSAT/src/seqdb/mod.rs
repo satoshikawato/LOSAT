@@ -4532,8 +4532,12 @@ impl SeqDb {
         })
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): [`Self::read_nucleotide_search_block`] into the worker's
-    /// buffer `kept`.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841,2350-2363
+    /// [`Self::read_nucleotide_search_block`] into the worker's buffer `kept`
+    /// (`File::x_read_range_into`): the same reads, checks and errors, the bytes in `kept` where
+    /// it holds them. Read by the check of TBLASTN's and TBLASTX's `-db`
+    /// (`common::database::x_check_nucleotide_stores`, which takes the bytes back with
+    /// `SequenceBlock::x_into_reader`) and by BLASTN's blocks with `LOSAT_X_BNMAPPED` (EXPERIMENT).
     pub fn x_read_nucleotide_search_block_into(
         &self,
         range: BlockRange,

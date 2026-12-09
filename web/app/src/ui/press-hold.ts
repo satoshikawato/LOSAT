@@ -49,12 +49,12 @@
 // control takes it wherever it is), nor between presses, nor for what the click does, nor against a scroll during the
 // press (a scroll does not change where the element is in the page), nor for an element fixed to the window or to a
 // box that scrolls (position fixed or sticky), which the page's scroll does not move, nor for one that the press may
-// resize (a text box's corner). A scroll of the page's own (AlignmentsView keeping the Range being read in place) waits
+// resize (a text box's corner). A scroll of the page's own (keep-in-place.ts keeping what is read in place) waits
 // while a press keeps a control that is in the page (`pressHeld`), and only then. A press on something that is no control (the
 // space between things, a heading's text, a list's scroll bar; a drag that selects text) keeps its element in its place too, and
 // the page's other scrolls go on: when a section comes in above, the element's place moves, the keeping scrolls back by as much
-// first (its observer looks as the document changes), and AlignmentsView's keeping then finds the Range at its place and has
-// nothing to do; when the element does not move (the section comes in below it), AlignmentsView keeps the Range as without a press.
+// first (its observer looks as the document changes), and keep-in-place.ts's keeping then finds what it keeps at its place and has
+// nothing to do; when the element does not move (the section comes in below it), keep-in-place.ts keeps it as without a press.
 
 /**
  * The padding and border of an element with `style` across its height (`height`) or across its width: what its box has

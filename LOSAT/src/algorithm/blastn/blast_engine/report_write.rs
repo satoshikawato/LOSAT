@@ -110,29 +110,46 @@ pub(super) fn refuse_anchored_reports(
                         },
                     )
                 });
-                crate::algorithm::common::database::refuse_display_ids_of_queries(
+                // The pairwise report and the query-anchored formats (whose description tables
+                // are the pairwise report's) write the found query's record or title
+                // (`found_records`), checked here as a shown title; a sequence whose record is a
+                // holder's (`ReportedFinds::holds_other`, line DBID hr2dl D-6, as every program's)
+                // stays refused.
+                let unshown = |q_idx: usize, ranks: Vec<u32>| {
+                    crate::algorithm::common::database::pairwise_unshown_ranks(
+                        ranks,
+                        |rank| finds.holds_other(rank as usize),
+                        |rank| found.record(q_idx, rank).map(Arc::as_ref),
+                        (false, reader.taxdb_found()),
+                        |rank| oids.oid(ordinals[rank as usize]),
+                        report.app.name(),
+                    )
+                };
+                crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
                     0..hit_lists.len(),
-                    reported_ranks,
+                    // The scope is asked of the subjects that the description lines may refuse
+                    // (line RG item X7-3 b-6b P4): those that the pairwise report and the
+                    // anchored formats write with a found query's record are shown, so a query
+                    // whose other subjects' display ids the scope does not find makes no
+                    // description table (`described`, which renders the query's rows; the report
+                    // renders them again where it writes them). The table's subjects are some of
+                    // these (its cut), so the refusals are the same; where a found record fails
+                    // its check as a shown title, every subject is asked, and the table's order
+                    // gives the refusal, as before.
+                    |q_idx| {
+                        if found.is_empty() {
+                            return reported_ranks(q_idx);
+                        }
+                        unshown(q_idx, reported_ranks(q_idx))
+                            .unwrap_or_else(|_| reported_ranks(q_idx))
+                    },
                     |q_idx| {
                         let ranks = described(*view, q_idx)?;
-                        // The pairwise report and the query-anchored formats (whose description
-                        // tables are the pairwise report's) write the found query's record or
-                        // title (`found_records`), checked here as a shown title; a sequence
-                        // whose record is a holder's (`ReportedFinds::holds_other`, line DBID
-                        // hr2dl D-6, as every program's) stays refused.
-                        crate::algorithm::common::database::pairwise_unshown_ranks(
-                            ranks,
-                            |rank| finds.holds_other(rank as usize),
-                            |rank| found.record(q_idx, rank).map(Arc::as_ref),
-                            (false, reader.taxdb_found()),
-                            |rank| oids.oid(ordinals[rank as usize]),
-                            report.app.name(),
-                        )
+                        unshown(q_idx, ranks)
                     },
-                    (report.database_parsed, &[]),
+                    report.database_parsed,
                     |rank| oids.oid(ordinals[rank as usize]),
-                    |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
-                    batches.generated(),
+                    (report.query_scopes, &*batches),
                     report.app.name(),
                 )?;
             }
@@ -150,7 +167,9 @@ pub(super) fn refuse_anchored_reports(
     // for a reported sequence (line RG item X7-3, `pairwise::Rows::found_at`, which the rows of
     // outfmt 0 to 4 read: that sequence's rows in the query's section are the query's,
     // `anchored::AnchoredSequences`); asked only where the scope finds some reported sequence
-    // (`found`, the records of those sequences).
+    // (`found`, the records of those sequences). The model reads `found` in those sequences'
+    // places as the section's writer does (`blastn_section_hsps`): a sequence whose own record
+    // finds no Bioseq but whose Bioseq the scope finds as the query is in the section.
     let own_found = report
         .database_ordinals
         .and(rows)
@@ -193,7 +212,7 @@ pub(super) fn refuse_anchored_reports(
                     crate::report::pairwise::blastn_section_hsps(
                         report.num_alignments,
                         group,
-                        (report.database_parsed, None),
+                        (report.database_parsed, found, None),
                         is_query,
                         |_| crate::report::query_anchored::SeqKey::Query,
                     )
@@ -559,6 +578,10 @@ pub(super) fn write_structured_xml(
                 parsed: report.database_parsed,
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: report.database_loads,
+                found: crate::report::blast_xml::FoundHits {
+                    query_bioseqs: report.database_seen,
+                    protein: false,
+                },
             }
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {

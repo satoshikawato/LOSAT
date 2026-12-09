@@ -19,13 +19,12 @@ function makeHarness() {
   const store = new MemoryBlockStore();
   let token = 0;
   const data = new DataService({
-    store,
+    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     checker: new FakeInputChecker(),
     inflater: new NodeInflater(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
   const engine = new FakeEngine();
   const seenRequests: EngineRunRequest[] = [];

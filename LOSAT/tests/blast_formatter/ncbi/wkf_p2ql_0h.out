@@ -1,0 +1,121 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 105 total letters
+
+
+
+<b>Query=</b> prf||AB12 query prf name AB12
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=prottop&blast_rank=1&RID=" >prf|AB12| </a>subject prf AB12                                            <a href=#AB12>209</a>     3e-77
+
+
+><a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=protalign&blast_rank=1&RID=0" >prf|AB12|</a><a name=AB12></a> subject prf AB12
+Length=105
+
+ Score = 209 bits (532),  Expect = 3e-77, Method: Compositional matrix adjust.
+ Identities = 99/105 (94%), Positives = 105/105 (100%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAK+RQISFVKSHFSRQLEERLGLI+VQAPILSRVGDGTQDNLSGAEKAV+VKVK
+Sbjct  1    MKTAYIAKERQISFVKSHFSRQLEERLGLIDVQAPILSRVGDGTQDNLSGAEKAVKVKVK  60
+
+Query  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEV+HSLAKWKRQ+LGQHDFSAGEGLY+HMKALRPDEDR
+Sbjct  61   ALPDAQFEVIHSLAKWKRQSLGQHDFSAGEGLYSHMKALRPDEDR  105
+
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 8836
+
+
+<b>Query=</b> prf|ABXY| query two prf ABXY
+
+Length=78
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 8836
+
+
+<b>Query=</b> local query nine
+
+Length=78
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.317    0.131    0.369 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 8836
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 105
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

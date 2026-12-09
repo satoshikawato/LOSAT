@@ -37,7 +37,8 @@ import {
   type Written,
 } from './support/makeblastdb-native';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { checked, described, openSearch, paste, pickRun, result, waitStatus } from './support/search';
+import { checked, described, openSearch, openToolTab, paste, pickRun, result, waitStatus } from './support/search';
+import { fullPageScreenshot } from './support/screenshot';
 import { test } from './support/test';
 
 test.setTimeout(300_000);
@@ -62,7 +63,7 @@ function trackNet(page: Page): string[] {
 
 async function openMakeblastdb(page: Page): Promise<void> {
   await openSearch(page);
-  await page.getByTestId('tab-makeblastdb').click();
+  await openToolTab(page, 'makeblastdb');
   await expect(page.getByTestId('mk-panel')).toBeVisible();
   await described(page, 'mk-panel', 'ready');
 }
@@ -82,7 +83,7 @@ async function shots(page: Page, name: string): Promise<void> {
     await page.emulateMedia({ colorScheme: scheme });
     for (const viewport of [DESKTOP, MOBILE]) {
       await page.setViewportSize(viewport);
-      await page.screenshot({ path: join(SCREENSHOT_DIR, `${project}-${name}-${viewport.width}-${scheme}.png`), fullPage: true });
+      await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, `${project}-${name}-${viewport.width}-${scheme}.png`) });
     }
   }
   await page.emulateMedia({ colorScheme: 'light' });
@@ -265,7 +266,7 @@ test('makeblastdb run: the files it made, Download all, Use as Database (-db), U
   await expect(page.getByTestId('param-filtering_db-selected')).toContainText('run1/db/mydb');
 
   // A protein database: Use as Database (-db) chooses blastp, and there is no Repeats database button.
-  await page.getByTestId('tab-makeblastdb').click();
+  await openToolTab(page, 'makeblastdb');
   await page.getByTestId('mk-fasta-input').fill('>p1\nMKVLAAGIVGLLLAGCSSHE\n');
   await page.getByTestId('mk-param-dbtype-prot').check();
   await page.getByTestId('mk-param-out').fill('pdb');
@@ -281,7 +282,7 @@ test('makeblastdb run: the files it made, Download all, Use as Database (-db), U
 test("WindowMasker's mask data goes to makeblastdb's -mask_data (Use as -mask_data in makeblastdb)", async ({ page }) => {
   test.skip(BUILD_HAS_ENGINE, "the fake engine masks without counts; the real engine's hand-over is the test \"real engine: WindowMasker's mask data …\"");
   await openSearch(page);
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await page.getByTestId('wm-stage-mask').check();
   await page.getByTestId('wm-ustat-file').setInputFiles({ name: 'counts.obinary', mimeType: 'application/octet-stream', buffer: Buffer.from('counts') });
   await page.getByTestId('wm-fasta-input').fill('>a\nACGTACGTACGT\n');
@@ -293,16 +294,17 @@ test("WindowMasker's mask data goes to makeblastdb's -mask_data (Use as -mask_da
   await page.getByTestId('tool-use-as-mask-data').click();
 
   await expect(page.getByTestId('mk-panel')).toBeVisible();
+  await expect(page.getByTestId('tab-makeblastdb')).toBeFocused();
   await expect(page.getByTestId('mk-parameter-form')).toBeVisible();
   await expect(page.getByTestId('mk-param-mask_data')).toHaveValue('windowmasker-run1.asnb');
   await expect(page.getByTestId('mk-run-files')).toContainText('windowmasker-run1.asnb');
   await expect(page.getByTestId('mk-options-changed')).toHaveText('(1 changed)');
 
   // A later run's mask data under the name of an earlier run's takes its place (WW4b2 R1 finding 4).
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await page.getByTestId('wm-out').fill('wm.asnb');
   for (const run of [2, 3]) {
-    await page.getByTestId('tab-windowmasker').click();
+    await openToolTab(page, 'windowmasker');
     await checked(page, 'wm-panel');
     await page.getByTestId('wm-run-losat').click();
     await waitStatus(page, run, 'completed');
@@ -322,7 +324,7 @@ test("WindowMasker's mask data goes to makeblastdb's -mask_data (Use as -mask_da
   await checked(page, 'mk-panel');
   await page.getByTestId('mk-run-losat-bottom').click();
   await waitStatus(page, 4, 'completed');
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await page.getByTestId('wm-run-losat').click();
   await waitStatus(page, 5, 'completed');
   await page.getByTestId('tool-use-as-mask-data').click();
@@ -395,7 +397,7 @@ test('real engine: the databases of the tab are the native command line\'s, and 
   // 2. A protein database with -mask_data (seg) from opened files; blastp -db_soft_mask 21 on it.
   const protein = readFileSync(join(LOSAT, 'tests/seqdb/mask_prot.faa'));
   const seg = readFileSync(join(LOSAT, 'tests/seqdb/mask_seg.asnb'));
-  await page.getByTestId('tab-makeblastdb').click();
+  await openToolTab(page, 'makeblastdb');
   await page.getByTestId('mk-fasta-clear').click();
   await page.getByTestId('mk-input-files').setInputFiles({ name: 'prot.faa', mimeType: 'text/plain', buffer: protein });
   await page.getByTestId('mk-param-dbtype-prot').check();
@@ -523,7 +525,7 @@ test('real engine: a database with GI masks (-gi_mask) is searched with them aft
     { out: 'dbs/mydb', db: 'dbs/mydb' },
     { out: '../db', db: 'db' },
   ]) {
-    await page.getByTestId('tab-makeblastdb').click();
+    await openToolTab(page, 'makeblastdb');
     await page.getByTestId('mk-param-out').fill(out);
     await expect(page.getByTestId('mk-command')).toHaveText(`losat makeblastdb ${GI_MASK_MAKEBLASTDB.join(' ')} -out ${out}`);
     run += 1;
@@ -576,7 +578,7 @@ test("real engine: WindowMasker's mask data handed to makeblastdb's -mask_data m
 
   // WindowMasker's Mask with -outfmt maskinfo_asn1_bin (to its standard output), then "Use as -mask_data in makeblastdb".
   await openSearch(page);
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await page.getByTestId('wm-stage-mask').check();
   await page.getByTestId('wm-ustat-file').setInputFiles({ name: 'dm2L_u9.binary', mimeType: 'application/octet-stream', buffer: counts });
   await page.getByTestId('wm-fasta-files').setInputFiles({ name: 'multi.fa', mimeType: 'application/octet-stream', buffer: fasta });
@@ -588,6 +590,7 @@ test("real engine: WindowMasker's mask data handed to makeblastdb's -mask_data m
   await page.getByTestId('wm-run-losat').click();
   await waitStatus(page, 1, 'completed');
   await page.getByTestId('tool-use-as-mask-data').click();
+  await expect(page.getByTestId('tab-makeblastdb')).toBeFocused();
   await expect(page.getByTestId('mk-param-mask_data')).toHaveValue('windowmasker-run1.asnb');
 
   // makeblastdb on the same FASTA with that mask data.

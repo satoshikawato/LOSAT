@@ -45,9 +45,12 @@ const note = computed(() => (state.value.note?.taxid === props.taxid ? state.val
 /** A download that stopped after some bytes was saved. */
 const partial = computed(() => (copy.value !== undefined && !copy.value.complete && copy.value.savedBytes > 0 ? copy.value : undefined));
 const saved = computed(() => (copy.value?.complete === true ? copy.value : undefined));
-/** The inline link action after the sentence, if any; drives `<wbr>` and the button choice together. */
+/**
+ * The inline link action after the sentence, if any; drives `<wbr>` and the button choice together. A download that was
+ * stopped keeps its progress until it has read back what it saved, without Cancel: there is nothing left to cancel.
+ */
 const linkAction = computed<'cancel' | 'delete' | undefined>(() => {
-  if (downloading.value) return 'cancel';
+  if (downloading.value) return state.value.load?.stopped === true ? undefined : 'cancel';
   if (!busy.value && (saved.value || partial.value)) return 'delete';
   return undefined;
 });

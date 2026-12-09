@@ -82,7 +82,7 @@ pub(super) fn query_record_masks(
 
 /// Appends the letters `from..=to` (positions in `record`'s whole record) of `record`, whose
 /// searched letters start at its interval's start, upper case, as far as the record has them.
-fn record_letters(record: &FastaRecord, from: u32, to: u32, out: &mut Vec<u8>) {
+fn record_letters(record: &FastaRecord, from: u64, to: u64, out: &mut Vec<u8>) {
     let shift = record.placement().offset;
     for position in from as usize - shift..=to as usize - shift {
         let Some(&letter) = record.sequence.get(position) else {
@@ -100,14 +100,14 @@ impl ReportSequences for AnchoredSequences<'_> {
         self.found.is_query(q_idx, s_idx)
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         record_letters(&self.queries[q_idx], from, to, out);
     }
 
     /// The subject's residues, or the letters of the query Bioseq that the scope of the query finds
     /// for it (`AnchoredFinds::letters`), a nucleotide sequence that the protein row's positions
     /// read untranslated.
-    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         if !self.found.letters(q_idx, s_idx, from, to, out) {
             record_letters(&self.subjects[s_idx as usize], from, to, out);
         }
@@ -116,7 +116,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// The length of the query Bioseq that the scope of the query finds for the subject
     /// (`AnchoredFinds::size`), whose rows can read past its end; a subject's own residues hold
     /// every row.
-    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u32> {
+    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
         self.found.size(q_idx, s_idx)
     }
 

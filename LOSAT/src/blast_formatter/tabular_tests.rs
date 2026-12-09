@@ -418,7 +418,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
     );
 
     // `QueryLookups::database`: `Ok(None)` falls back to the unresolved query; `Err` refuses.
-    let scope = ScopeBioseqs::new(&entries, &[]);
+    let scope = ScopeBioseqs::new(&entries, &[], &LoaderRun::default());
     let mut ok_lookups = QueryLookups::new();
     let mut ok_subjects = Subjects::default();
     assert_eq!(
@@ -594,7 +594,7 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[]);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
     // The repeats of the first (2 and 4) find it, as it finds itself.
     assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
@@ -662,7 +662,7 @@ fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[]);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     for (q, query) in queries.iter().enumerate() {
         let [query_id, result_id] = query.seq_ids();
         assert_eq!(
@@ -861,7 +861,7 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     let id = |text: &str| {
         seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
     };
-    let scope = ScopeBioseqs::new(&[], &[]);
+    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default());
     let found = |loads: &[&[&str]], asked: &str| {
         let mut lookups = QueryLookups::new();
         for (at, texts) in loads.iter().enumerate() {
@@ -1485,7 +1485,7 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects);
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
     let sources: Vec<SubjectSource> = (0..4).map(SubjectSource::Bioseq).collect();
     let records_of = |read: TitlesRead<'_>| {
         BioseqRecords::of(
@@ -1548,7 +1548,7 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects);
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
     let sources: Vec<SubjectSource> = (0..6).map(SubjectSource::Bioseq).collect();
     // Whether each Bioseq has titles, and whether it is refused, by subject index.
     let read = |titles_read: TitlesRead<'_>| {
@@ -1593,4 +1593,90 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
         read(TitlesRead::Every),
         (vec![true, true, false, true, false, true], refused_ones)
     );
+}
+
+/// The handles that a later object starts with (`LoaderRun::earlier_unpacked`): the unpacked
+/// accessions of the ids that the earlier objects' loads and found lookups registered, not the
+/// current object's, and none of a lookup that NCBI's report does not make (`unregistered`;
+/// review R-WKF-1 H1 and H2, archives MG0 and MU).
+#[test]
+fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let text = |accession: &[u8], name: Option<&[u8]>| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        name: name.map(<[u8]>::to_vec),
+        ..Default::default()
+    };
+    let namex = ParsedSeqId::Genbank(text(b"AB34", Some(b"NAMEX")));
+    let namey = ParsedSeqId::Genbank(text(b"ABXY", Some(b"NAMEY")));
+    let looked = ParsedSeqId::Pir(text(b"CD99", Some(b"CDNAME")));
+    let packed = ParsedSeqId::Genbank(text(b"AB000011", None));
+    let tree = |id: &ParsedSeqId| crate::seqid::mask_handle::unpacked_accession(id).unwrap().0;
+    let database: LoaderDatabase = (b"db".to_vec(), true);
+    let run = LoaderRun::default();
+    run.note_load_in(&database, 3, [&namex, &packed]);
+    // A lookup that NCBI's report does not make registers nothing; a made one does.
+    run.unregistered(|| run.resolve_in(&database, &namey, Some(4), format))
+        .unwrap();
+    assert!(!run.state.borrow().unread);
+    run.resolve_in(&database, &looked, Some(5), format).unwrap();
+    assert!(run.earlier_unpacked(u32::MAX).is_empty());
+    run.next_object();
+    let mut earlier = run.earlier_unpacked(u32::MAX);
+    earlier.sort();
+    let mut expected = vec![
+        (tree(&namex), b"AB34".to_vec().into_boxed_slice()),
+        (tree(&looked), b"CD99".to_vec().into_boxed_slice()),
+    ];
+    expected.sort();
+    assert_eq!(earlier, expected);
+    // Of the trees asked alone (`UnpackedAccessions::in_trees`).
+    assert_eq!(
+        run.earlier_unpacked(1 << tree(&looked)),
+        [(tree(&looked), b"CD99".to_vec().into_boxed_slice())]
+    );
+    // Object 2 notes a load: object 3 starts with it too; object 2 itself does not.
+    run.note_load_in(&database, 4, [&namey]);
+    assert_eq!(run.earlier_unpacked(u32::MAX).len(), 2);
+    run.next_object();
+    assert_eq!(run.earlier_unpacked(u32::MAX).len(), 3);
+}
+
+/// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its
+/// display id can ask the handles: a parsed database sequence one of whose definition lines' ids
+/// asks them (`display_asks`, `relation::asks_name_blockers`); for the others a lookup sees the
+/// same at any moment (line RG-F3 item WKF's cost round: no per-subject moment in archive M1).
+#[test]
+fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let source = |lines: &[&[&str]]| SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(std::sync::Arc::new(
+            crate::report::db_subject::ParsedSubject::new(DeflineSet {
+                deflines: lines
+                    .iter()
+                    .map(|ids| BlastDefline {
+                        ids: ids.iter().map(|text| id(text)).collect(),
+                        ..BlastDefline::default()
+                    })
+                    .collect(),
+                utf8: false,
+            })
+            .unwrap(),
+        )),
+    };
+    assert!(display_asks(&source(&[&["pir|AB12|"]])));
+    assert!(display_asks(&source(&[&["gb|X12345.1|"], &["prf|AB12|"]])));
+    assert!(!display_asks(&source(&[&["sp|P10001.1|N1_HUMAN"]])));
+    assert!(!display_asks(&source(&[
+        &["pir||S12345"],
+        &["pir|AB12.1|"]
+    ])));
+    assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }

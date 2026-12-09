@@ -37,8 +37,8 @@ use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::defline_set::{cmp_nocase, compare, object_id_number, Sic};
 use crate::seqid::label;
 use crate::seqid::mask_handle::{
-    handle_tree, mask_handle_key, pdb_normalized, textseq_pack_prefix, textseq_packs, GiimTree,
-    TreeHandle,
+    handle_tree, mask_handle_key, pdb_normalized, textseq_pack_prefix, unpacked_accession,
+    GiimTree, TreeHandle, UnpackedAccessions,
 };
 use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 
@@ -1709,22 +1709,20 @@ impl<'a> FieldIndex<'a> {
     }
 }
 
-/// The trees and upper-case accessions, sorted, of the text handles that are not packed which NCBI's
-/// object manager holds while it makes the entry's titles: of the Bioseqs, and of the locations
-/// and products of the features `feature_text_ids`.
+/// The unpacked accessions of the text handles which NCBI's object manager holds while it makes
+/// the entry's titles (`UnpackedAccessions`): of the Bioseqs, and of the locations and products of
+/// the features `feature_text_ids`.
 fn held_accessions(
     bioseq_ids: &[&[ParsedSeqId]],
     feature_text_ids: &[(u8, Box<[u8]>)],
-) -> Vec<(u8, Box<[u8]>)> {
-    let mut held: Vec<(u8, Box<[u8]>)> = bioseq_ids
-        .iter()
-        .flat_map(|ids| ids.iter())
-        .filter_map(unpacked_accession)
-        .chain(feature_text_ids.iter().cloned())
-        .collect();
-    held.sort_unstable();
-    held.dedup();
-    held
+) -> UnpackedAccessions {
+    UnpackedAccessions::of(
+        bioseq_ids
+            .iter()
+            .flat_map(|ids| ids.iter())
+            .filter_map(unpacked_accession)
+            .chain(feature_text_ids.iter().cloned()),
+    )
 }
 
 fn text_accession(text: &TextseqId) -> Option<&[u8]> {
@@ -2508,7 +2506,7 @@ impl TseFeatureIndex {
         let mut unresolved_key = Vec::with_capacity(n);
         let mut ties = Vec::new();
         let mut dynamic = Vec::new();
-        let mut blockers: Option<Vec<(u8, Box<[u8]>)>> = None;
+        let mut blockers: Option<UnpackedAccessions> = None;
         self.map_text_ids.sort_unstable_by(|a, b| {
             (a.tree, &a.accession, a.bio).cmp(&(b.tree, &b.accession, b.bio))
         });
@@ -2816,8 +2814,9 @@ impl TseFeatureIndex {
 
     /// Keeps of the name matches `name_cands` of a packed `pir` or `prf` accession with the
     /// prefix `prefix` those that NCBI's `FindMatch` takes: in a tree where no handle has an
-    /// accession that is not packed and starts with `prefix` in any letter case (the first such
-    /// accession at or after `prefix` sends the search to the accessions). `held` are the
+    /// accession that is not packed and starts with `prefix` in any letter case
+    /// (`UnpackedAccessions::blocks`: the first such accession at or after `prefix` sends the
+    /// search to the accessions). `held` are the
     /// accessions of the handles the entry holds from the start (`held_accessions`). Moves out
     /// and gives the name matches that stay unsure, all of them where Seq-ids LOSAT does not read
     /// may hold such an accession (`unindexed_ids`), and, by tree, those of the trees where
@@ -2826,20 +2825,15 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200,1438-1490
     fn accession_name_match(
         &self,
-        held: &[(u8, Box<[u8]>)],
+        held: &UnpackedAccessions,
         prefix: &[u8],
         name_cands: &mut Vec<Candidate>,
     ) -> (Vec<Candidate>, Vec<NameTree>) {
         let prefix = prefix.to_ascii_uppercase();
-        let held_in = |tree: u8| {
-            let at = held.partition_point(|(t, a)| (*t, &a[..]) < (tree, &prefix[..]));
-            held.get(at)
-                .is_some_and(|(t, a)| *t == tree && a.starts_with(&prefix))
-        };
         let mut open_trees: Vec<u8> = name_cands.iter().map(|c| c.tree).collect();
         open_trees.sort_unstable();
         open_trees.dedup();
-        open_trees.retain(|&tree| !held_in(tree));
+        open_trees.retain(|&tree| !held.blocks(tree, &prefix));
         name_cands.retain(|c| open_trees.contains(&c.tree));
         if self.unindexed_ids {
             return (std::mem::take(name_cands), Vec::new());
@@ -6696,22 +6690,6 @@ pub(super) fn for_each_packed_point(points: &Value, mut f: impl FnMut(i64)) -> u
         _ => {}
     }
     count
-}
-
-/// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an
-/// accession, which NCBI's text tree keeps by its accession (`m_ByAcc`).
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200
-fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
-    let text = id.textseq()?;
-    if textseq_packs(text) {
-        return None;
-    }
-    let accession = text.accession.as_deref()?;
-    Some((
-        handle_tree(id),
-        accession.to_ascii_uppercase().into_boxed_slice(),
-    ))
 }
 
 /// What `extract_nested` finds of a `mix` or `equiv` besides its pieces and Seq-ids.

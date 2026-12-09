@@ -61,7 +61,7 @@ use crate::report::pairwise::{
     write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, Ancillary, BlastnIntro,
     BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport,
     BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
-    PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
+    PairwiseView, ReportRows, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{
@@ -3177,6 +3177,9 @@ fn validate_object_hits<'r>(
         // The `seq_` scores of `q_hits` that `-sorthits 3` compares (`build_query_hits`), so that
         // the sections modelled here are sorted as the writer's (`PairwiseConfig::seq_scores`).
         let mut q_seq = Vec::new();
+        // The Seq-align ids by which the writer reads the hits of `q_hits` again after a sort
+        // (`PairwiseConfig::seq_align_ids`), so that the sections modelled here join as its.
+        let mut q_ids = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
@@ -3229,13 +3232,14 @@ fn validate_object_hits<'r>(
                 &[],
                 (&mut q_hits, &mut q_seq),
             )?;
+            pq.seq_align_ids(report_sort.sorts(), &mut q_ids);
             refuse_anchored_aborts(
                 view,
                 report_sort,
                 num_alignments,
                 q,
                 (&pq.self_runs, &pq.hsp_queries),
-                (&q_hits, &q_seq),
+                (&q_hits, &q_seq, &q_ids),
                 &q_subject_titles,
                 &q_run_parsed,
                 (translated, db.is_some()),
@@ -3250,7 +3254,7 @@ fn validate_object_hits<'r>(
                 report_sort,
                 num_alignments,
                 q,
-                (&q_hits, &q_seq),
+                (&q_hits, &q_seq, &q_ids),
                 &q_subject_titles,
                 &q_run_parsed,
                 (nucleotide, rows_nucleotide),
@@ -3416,12 +3420,14 @@ fn check_query_record_rows<'r>(
                 .map(|&at| shown[at as usize].parsed.clone())
                 .collect();
             let is_query = |s_idx: u32| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false);
+            let mut ids = Vec::new();
+            pq.seq_align_ids(report_sort.sorts(), &mut ids);
             let stop = blastx_section_stop(
                 view,
                 report_sort,
                 num_alignments,
                 q,
-                (&hits, &pq.seq_scores),
+                (&hits, &pq.seq_scores, &ids),
                 &titles,
                 &parsed,
                 is_query,
@@ -4548,7 +4554,7 @@ fn refuse_anchored_aborts(
     num_alignments: usize,
     q: usize,
     (self_runs, hsp_queries): (&[bool], &[SeqKey]),
-    hits: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    hits: ReportRows<'_>,
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<ParsedSubject>>],
     (rows, db_subjects): (Option<Translated>, bool),

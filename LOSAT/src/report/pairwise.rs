@@ -4390,7 +4390,7 @@ pub(crate) fn blastp_section_aborts(
         sort,
         num_alignments,
         q_idx,
-        (rows, &[]),
+        (rows, &[], &[]),
         subject_titles,
         parsed,
         &is_query,
@@ -4417,7 +4417,7 @@ pub(crate) fn blastx_section_stop(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: ReportRows<'_>,
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
@@ -4471,7 +4471,7 @@ pub(crate) fn tblastx_section_aborts(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: ReportRows<'_>,
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
@@ -4510,7 +4510,7 @@ pub(crate) fn blastp_section_frees(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: ReportRows<'_>,
     subject_titles: &[Arc<[u8]>],
     (parsed, found): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -4570,7 +4570,7 @@ pub(crate) fn section_aborts(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: ReportRows<'_>,
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
@@ -4597,7 +4597,7 @@ fn section_merge_stop(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: ReportRows<'_>,
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
@@ -4640,7 +4640,7 @@ pub(crate) fn refuse_other_row_section(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: ReportRows<'_>,
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (nucleotide, rows_nucleotide): (bool, bool),
@@ -4680,7 +4680,7 @@ pub(crate) fn archive_section_aborts(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: ReportRows<'_>,
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (nucleotide, rows_nucleotide): (bool, bool),
@@ -4748,16 +4748,26 @@ fn archive_section_hsps(
     hsps
 }
 
+/// The rows of the call's hits that a model of a report reads (`blastp_report_group`), in the
+/// final order, with what an archive's writer sorts and reads them by (none of either for a
+/// search's): the `seq_` scores that `-sorthits 3` compares (`PairwiseConfig::seq_scores`) and the
+/// Seq-align ids by which the hits are read again after a sort (`PairwiseConfig::seq_align_ids`).
+pub(crate) type ReportRows<'r> = (
+    &'r [PairwiseHit],
+    &'r [(u32, [f64; 2])],
+    &'r [(u32, crate::seqid::ParsedSeqId)],
+);
+
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
-/// calls; BLASTP's and BLASTN's), `rows` the rows
-/// of the call's hits in the final order, with the `seq_` scores of an archive's that
-/// `-sorthits 3` compares (`PairwiseConfig::seq_scores`, as the writer's; none for a search's):
-/// its subjects grouped by `joins` (copies of a database record, `QuerySections::joins`) and
-/// sorted by `sort` (`PairwiseConfig::sort`). `None` for a query without hits.
+/// calls; BLASTP's and BLASTN's), `rows` the rows of the call's hits (`ReportRows`, as the
+/// writer's): its subjects grouped by `joins` (copies of a database record,
+/// `QuerySections::joins`), sorted by `sort` (`PairwiseConfig::sort`) and read again as hits
+/// after the sort by the Seq-align ids where given, else by `joins`. `None` for a query without
+/// hits.
 fn blastp_report_group<'h>(
     sort: super::hit_sort::ReportSort,
     q_idx: usize,
-    (rows, seq_scores): (&'h [PairwiseHit], &[(u32, [f64; 2])]),
+    (rows, seq_scores, seq_align_ids): ReportRows<'h>,
     subject_titles: &[Arc<[u8]>],
     joins: impl Fn(u32, u32) -> bool,
 ) -> Option<super::x_pairwise_par::QueryGroup<'h>> {
@@ -4771,7 +4781,7 @@ fn blastp_report_group<'h>(
         subject_titles,
         joins,
         sort,
-        (false, seq_scores, &[]),
+        (false, seq_scores, seq_align_ids),
     )
 }
 
@@ -4793,7 +4803,7 @@ pub(crate) fn blastp_described_subjects(
     rows: &[PairwiseHit],
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
-    blastp_report_group(sort, q_idx, (rows, &[]), &[], joins).map_or_else(Vec::new, |group| {
+    blastp_report_group(sort, q_idx, (rows, &[], &[]), &[], joins).map_or_else(Vec::new, |group| {
         group.described_subjects(num_descriptions, found_before)
     })
 }

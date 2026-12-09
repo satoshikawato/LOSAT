@@ -2520,7 +2520,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
         blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, &[], &[]),
             &titles,
             section_joins(parsed),
         )
@@ -2537,7 +2537,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             sort,
             num_alignments,
             0,
-            (&rows, &[]),
+            (&rows, &[], &[]),
             &titles,
             (parsed, FoundRecords::default()),
         )
@@ -2577,7 +2577,7 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
         hsps: None,
     };
     let order = |seq: &[(u32, [f64; 2])]| {
-        blastp_report_group(sort, 0, (&rows, seq), &titles, |_, _| false)
+        blastp_report_group(sort, 0, (&rows, seq, &[]), &titles, |_, _| false)
             .expect("hits")
             .aligned(3)
             .to_vec()
@@ -2585,6 +2585,51 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
     let seq = [(0, [-1.0, 10.0]), (1, [-1.0, 50.0]), (2, [-1.0, 90.0])];
     assert_eq!(order(&seq), [2, 1, 0]);
     assert_eq!(order(&[]), [0, 1, 2]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+// Line WQA D63-sh1: the group that the query-anchored refusals model reads its hits again after
+// the sort by the Seq-align ids that the writer's does (`ReportRows`): blast_formatter's runs 0
+// and 2 of one subject id, which `-sorthits 1` puts next to each other, are one aligned subject
+// with both HSPs; without the ids (a search's rows) the subjects' `joins` decide.
+#[test]
+fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
+    let hit = |s_idx: u32, bit_score: f64| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start: 1,
+            q_end: 30,
+            s_start: 1,
+            s_end: 30,
+            length: 30,
+            raw_score: 100,
+            bit_score,
+            e_value: 0.01,
+            ..make_hit()
+        })
+    };
+    let id = |accession: &[u8]| {
+        crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(accession.to_vec()),
+            release: None,
+            version: None,
+        })
+    };
+    let rows = [hit(0, 90.0), hit(1, 10.0), hit(2, 50.0)];
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(1),
+        hsps: None,
+    };
+    let group = |ids: &[(u32, crate::seqid::ParsedSeqId)]| {
+        blastp_report_group(sort, 0, (&rows, &[], ids), &titles, |_, _| false).expect("hits")
+    };
+    let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
+    let joined = group(&ids);
+    assert_eq!(joined.aligned(3), [0, 1]);
+    assert_eq!(joined.subject_hits[&0].len(), 2);
+    assert_eq!(group(&[]).aligned(3), [0, 2, 1]);
 }
 
 // Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
@@ -2652,8 +2697,16 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
     };
     let sort = crate::report::hit_sort::ReportSort::default();
     let frees = |found: FoundRecords<'_>| {
-        blastp_section_frees(view, sort, 2, 0, (&rows, &[]), &titles, (&parsed, found))
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            2,
+            0,
+            (&rows, &[], &[]),
+            &titles,
+            (&parsed, found),
+        )
+        .expect("a merge")
     };
     let found = [((0, 1), query)];
     assert!(frees(FoundRecords::new(&found)));

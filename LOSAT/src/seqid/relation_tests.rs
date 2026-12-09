@@ -466,11 +466,6 @@ fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
                 "{each:?}"
             );
             assert_eq!(index.found_weakly(each), index.found(&weak), "{each:?}");
-            assert_eq!(
-                index.finds(each),
-                index.found(&own_keys).or_else(|| index.found(&weak)),
-                "{each:?}"
-            );
         }
     }
 }

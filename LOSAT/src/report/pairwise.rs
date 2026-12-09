@@ -1149,17 +1149,20 @@ fn later_part_posts<W: Write>(
     place_heading_posts(html, made, writer, place)
 }
 
-/// HTML heading lines of a `-subject` record without parsed Seq-ids, or the Seq-id text of NCBI's
-/// `alignment skipped` line when the heading's title or HTML link throws.
+/// HTML heading lines of a `-subject` record without parsed Seq-ids or of a record shown by its
+/// title (`titled_record`, whose own id the heading's link and anchor take), or the Seq-id text of
+/// NCBI's `alignment skipped` line when the heading's title or HTML link throws.
 fn record_html_lines(
     heading: &Result<super::defline::Defline, super::defline::UnknownEncoding>,
     html: HtmlHeading<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
 ) -> io::Result<Result<Vec<u8>, Vec<u8>>> {
+    let shown =
+        titled_record(parsed, s_idx).map(crate::report::db_subject::ParsedSubject::alignment_id);
     let mut lines = Vec::new();
-    if let Err(error) = html.unparsed_start(&mut lines) {
-        return HtmlHeading::skips(error, || html.unparsed_skipped_id()).map(Err);
+    if let Err(error) = html.unparsed_start(shown, &mut lines) {
+        return HtmlHeading::skips(error, || html.unparsed_skipped_id(shown)).map(Err);
     }
     Ok(match heading {
         Ok(heading) => {
@@ -1774,8 +1777,8 @@ impl<'a> DatabaseHeading<'a> {
             DatabaseHeading::Title(title, source) => (title, source),
         };
         let mut lines = Vec::new();
-        if let Err(error) = html.unparsed_start(&mut lines) {
-            return HtmlHeading::skips(error, || html.unparsed_skipped_id()).map(Err);
+        if let Err(error) = html.unparsed_start(None, &mut lines) {
+            return HtmlHeading::skips(error, || html.unparsed_skipped_id(None)).map(Err);
         }
         Ok(match stored_heading_title(title, source, protein) {
             Ok(title) => {

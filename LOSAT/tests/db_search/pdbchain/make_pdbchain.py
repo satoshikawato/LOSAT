@@ -186,9 +186,14 @@ NORMALIZED = [
     ("1ABB", "A", 65, {"year": 2000, "month": 13}, "A"),
 ]
 
-# The databases of NORMALIZED's records: `pdbnorm`, and `pdbnself`, whose first record holds SELFSEG3's letters.
-NORM_DATABASES = ("pdbnorm", "pdbnself")
+# The databases of NORMALIZED's records: `pdbnorm`, and `pdbnself`, whose first record holds SELFSEG3's letters;
+# their nucleotide twins (NUCL_NORM_DATABASES, line DBID hlb-pb2): `pdbnnorm`, `pdbnorm` back-translated, and
+# `pdbnnself`, whose first record holds BSELF81's letters.
+NUCL_NORM_DATABASES = ("pdbnnorm", "pdbnnself")
+NORM_DATABASES = ("pdbnorm", "pdbnself") + NUCL_NORM_DATABASES
 SELFSEG3 = os.path.join("tests", "db_search", "of1", "selfseg3.fa")
+BSELF81 = os.path.join("tests", "db_search", "of1", "bself81.fa")
+BSELF81_Q = os.path.join("tests", "db_search", "of1", "bself81_q.fa")
 
 # The taxid of each record of `pdbnorm` (`-taxid_map`), so that the organism report (outfmt 18) shows the loaded
 # ones and leaves out those without a Bioseq.
@@ -240,6 +245,8 @@ DATABASES = {
     "pdbonly": False,
     "pdbnorm": False,
     "pdbnself": False,
+    "pdbnnorm": False,
+    "pdbnnself": False,
     "pdbtwo": False,
     "pdbn": False,
     "pdbnonly": False,
@@ -357,11 +364,12 @@ def alt_letters(n=220):
 
 def patch(base, db, nucl=False):
     """Rewrites the stored deflines of the version 4 database `base` (one record each of CHAINS, or
-    of NORMALIZED for `pdbnorm` and `pdbnself`, of TWO_LINES for `pdbtwo`, of CHAINS[:1] for `pdbnonly`, the second
+    of NORMALIZED for NORM_DATABASES, of TWO_LINES for `pdbtwo`, of CHAINS[:1] for `pdbnonly`, the second
     record of two for `pdbnthrow`, of DUAL for `pdbdual` and `pdbndual`, of DUALX for `pdbdualx` and
     `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
     `pdbntagdualx`) and the header offsets of its index file."""
-    rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
+    rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbnnorm": NORMALIZED, "pdbnnself": NORMALIZED,
+            "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
             "pdbnthrow": [None, None], "pdbdual": DUAL, "pdbndual": DUAL, "pdbdualx": DUALX,
             "pdbndualx": DUALX, "pdbtagdual": TAGDUAL, "pdbntagdual": TAGDUAL,
             "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX}.get(db, CHAINS)
@@ -400,8 +408,8 @@ def patch(base, db, nucl=False):
 def patch_keys(base, db, nucl=False):
     """Rewrites the chain letter that ends the keys of the sequence index `base.psd`/`base.nsd`
     (`1ab1 a`, `1ab1|a`, `pdb|1ab1|a`; text lines `key\\x02oid\\n`) to the low byte of the stored
-    chain, for the records without a chain-id (`pdbnorm`'s and `pdbnself`'s with one keep the keys of their
-    chain-id, the FASTA letter)."""
+    chain, for the records without a chain-id (those of NORM_DATABASES with one keep the keys of their chain-id,
+    the FASTA letter)."""
     sd_ext = "nsd" if nucl else "psd"
     lines = open(f"{base}.{sd_ext}", "rb").read().split(b"\n")
     assert lines[-1] == b"", lines[-1]
@@ -460,6 +468,11 @@ def main(ncbi_bin, names):
     self_letters = fasta_records(SELFSEG3)[0][1]
     with open(os.path.join(HERE, "q_pdb1ab6s.faa"), "w") as f:
         f.write(">pdb|1ab6|A the letters of pdbnself's first record\n" + self_letters + "\n")
+    with open(os.path.join(HERE, "q_pdb1ab6.fna"), "w") as f:
+        f.write(">pdb|1ab6|A the letters of pdbnnorm's first record\n" + back(record_letters(seq, 0)) + "\n")
+    bself_letters = fasta_records(BSELF81)[0][1]
+    with open(os.path.join(HERE, "q_pdb1ab6s.fna"), "w") as f:
+        f.write(">pdb|1ab6|A the letters before pdbnnself's first record\n" + fasta_records(BSELF81_Q)[0][1] + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.faa"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + seq + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.fna"), "w") as f:
@@ -513,6 +526,18 @@ def main(ncbi_bin, names):
                             "nucl" if nucl else "prot", "-parse_seqids", "-blastdb_version", "4", "-title", db,
                             "-out", base], check=True, env=env, stdout=subprocess.DEVNULL)
             patch(base, db, nucl=nucl)
+            continue
+        if db in NUCL_NORM_DATABASES:
+            with open(fasta, "w") as f:
+                for k, (mol, letter, *_) in enumerate(NORMALIZED):
+                    letters_k = bself_letters if db == "pdbnnself" and k == 0 else back(record_letters(seq, k))
+                    f.write(f">pdb|{mol.upper()}|{letter}\n" + letters_k + "\n")
+            base = os.path.join(HERE, db)
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "nucl", "-parse_seqids",
+                            "-blastdb_version", "4", "-title", db, "-out", base],
+                           check=True, env=env, stdout=subprocess.DEVNULL)
+            patch(base, db, nucl=True)
+            patch_keys(base, db, nucl=True)
             continue
         if db == "pdbn":
             with open(fasta, "w") as f:

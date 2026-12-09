@@ -3879,7 +3879,8 @@ fn section_hsps(
 /// the records that the report of the section's query reads in their subjects' places in
 /// `parsed` (`FoundRecords::parsed_of`: a found query's, or the holder's whose record that
 /// query's batch writes, line DBID hlb), which the writer and the models asked before the
-/// reports read alike (`blastp_section_aborts`, `blastp_section_frees`); `loads`: the loads of
+/// reports read alike (`blastp_section_aborts`, `blastp_section_frees`, and BLASTN's
+/// `section_aborts` of `blastn_section_hsps`); `loads`: the loads of
 /// the writer's call (`HitLoads::anchored_row_in` in the scope of the section's query).
 #[allow(clippy::too_many_arguments)]
 fn section_hsps_of(
@@ -4048,23 +4049,28 @@ fn blastp_row_segments(
     super::query_anchored::HspStrands::default()
 }
 
-/// `section_hsps` of a BLASTN section (`seqalign::nucleotide_row_segments`).
+/// `section_hsps` of a BLASTN section (`seqalign::nucleotide_row_segments`), `parsed` the
+/// subjects' records, the records that the report of the section's query writes in their places
+/// (`FoundRecords`: a found query's, `report_write::found_records`; the writer
+/// `BlastnSections::alignments` and the model asked before the reports,
+/// `report_write::refuse_anchored_reports`, read the one list) and the loads of the writer's call,
+/// as `section_hsps_of` takes them.
 pub(crate) fn blastn_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        FoundRecords<'_>,
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
 ) -> super::query_anchored::Hsps {
-    let (parsed, loads) = parsed;
     section_hsps_of(
         super::query_anchored::Hsps::default(),
         num_alignments,
         group,
-        (parsed, FoundRecords::default(), loads),
+        parsed,
         is_query,
         query_of,
         blastn_row_segments,
@@ -4622,7 +4628,13 @@ fn archive_section_hsps(
     other_rows: &[(super::query_anchored::SeqKey, bool)],
 ) -> super::query_anchored::Hsps {
     let mut hsps = if nucleotide {
-        blastn_section_hsps(num_alignments, group, (parsed, None), is_query, query_of)
+        blastn_section_hsps(
+            num_alignments,
+            group,
+            (parsed, FoundRecords::default(), None),
+            is_query,
+            query_of,
+        )
     } else {
         blastp_section_hsps(
             num_alignments,
@@ -6518,7 +6530,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
-    /// The query-anchored section of the query's aligned subjects (`blastn_section_hsps`).
+    /// The query-anchored section of the query's aligned subjects (`blastn_section_hsps`), with
+    /// the found queries' records in their subjects' places (`found`), as the model asked before
+    /// the reports reads them.
     fn alignments<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -6529,7 +6543,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             blastn_section_hsps(
                 self.report.num_alignments,
                 group,
-                (&self.report.parsed_subjects, Some(self.loads)),
+                (&self.report.parsed_subjects, self.found, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 |hsp| sequences.hsp_query(q_idx, hsp),
             )

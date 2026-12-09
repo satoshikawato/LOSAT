@@ -9,7 +9,6 @@ only with their listed output, and the run fails on any other mismatch, on an
 execution or thread-evidence failure, and on a stale allow-list entry.
 """
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -65,9 +64,7 @@ def main():
             # The frozen LOSAT hashes (v0.1.1) are of outputs in NCBI's words: LOSAT's version line
             # (AGENTS.md rule 8) is read back to NCBI's for the comparison, and an output that still
             # writes NCBI's words matches nothing.
-            data = output.read_bytes()
-            found = losat_wording.names_ncbi(data)
-            observed = f'ncbi-words:{found.decode()}' if found else hashlib.sha256(losat_wording.ncbi_hash_form(data)).hexdigest()
+            observed = losat_wording.ncbi_words_sha256(output.read_bytes())
             result['ncbi_words_sha256'] = observed
         result['raw_equal'] = executed and observed == expected
         result['allowlist'] = allowlist.classify(program, case_id, expected, observed, executed)

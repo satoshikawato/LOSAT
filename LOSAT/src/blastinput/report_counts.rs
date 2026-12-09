@@ -317,6 +317,42 @@ impl ReportCounts {
     }
 }
 
+/// The formatting handler's warnings of a run (`ExtractAlgorithmOptions`' posts): `shown`, those
+/// of the run's first format, which the command line's single `-outfmt` writes to the
+/// diagnostics, and `saved`, those of `-outfmt 11` alone, which the archive of a run of several
+/// formats saves in their place. No NCBI counterpart for `saved`: NCBI writes one format a run.
+/// It is none where the archive is the first format or not in the run: the archive saves what
+/// the diagnostics stream writes (`report::archive::DiagTee`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2947-2989
+#[derive(Debug, Clone)]
+pub struct HandlerLines {
+    /// The lines of the run's first format, written to the diagnostics.
+    pub shown: Vec<u8>,
+    /// The lines of `-outfmt 11` alone, saved by the run's archive in place of `shown`.
+    pub saved: Option<Vec<u8>>,
+}
+
+impl HandlerLines {
+    /// Writes `shown` to `diagnostics`: with `saved` and the run's archive `archive`, without
+    /// saving it (`ArchiveHandle::write_unsaved`), and `saved` is saved where the diagnostics
+    /// stream would save it now (`ArchiveHandle::feed`).
+    pub fn write(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> std::io::Result<()> {
+        match (archive, &self.saved) {
+            (Some(handle), Some(saved)) => {
+                handle.write_unsaved(diagnostics, &self.shown)?;
+                handle.feed(saved);
+                Ok(())
+            }
+            _ => diagnostics.write_all(&self.shown),
+        }
+    }
+}
+
 /// The numbers of a run that writes the output formats `outfmts` (one for the command
 /// line), and the warnings of the formatting handler, which belong to the first format.
 ///
@@ -333,7 +369,7 @@ pub fn run_report_counts(
     max_target_seqs: Option<usize>,
     num_descriptions: Option<usize>,
     num_alignments: Option<usize>,
-) -> anyhow::Result<(ReportCounts, Vec<u8>)> {
+) -> anyhow::Result<(ReportCounts, HandlerLines)> {
     run_report_counts_with(
         program,
         outfmts,
@@ -354,23 +390,55 @@ pub fn run_report_counts_with(
     num_descriptions: Option<usize>,
     num_alignments: Option<usize>,
     formatting: &FormattingArgs,
-) -> anyhow::Result<(ReportCounts, Vec<u8>)> {
-    let formats: Vec<ReportCounts> = outfmts
-        .iter()
-        .map(|&outfmt| {
-            report_counts_from(
-                formatting.hitlist_start_count(),
-                outfmt,
-                max_target_seqs,
-                num_descriptions,
-                num_alignments,
-            )
-        })
-        .collect();
+) -> anyhow::Result<(ReportCounts, HandlerLines)> {
+    report_counts_in_run(
+        program,
+        outfmts,
+        outfmts,
+        max_target_seqs,
+        num_descriptions,
+        num_alignments,
+        formatting,
+    )
+}
+
+/// `run_report_counts_with` of the formats `outfmts` of a run that writes the formats `run`
+/// (blastp resolves each format alone, `BlastpArgs::check_options_for_formats`): the counts of
+/// `outfmts`, the lines of `outfmts[0]`, and the lines of `-outfmt 11` alone where `run` has the
+/// archive after another first format (`HandlerLines::saved`).
+pub fn report_counts_in_run(
+    program: &str,
+    outfmts: &[i32],
+    run: &[i32],
+    max_target_seqs: Option<usize>,
+    num_descriptions: Option<usize>,
+    num_alignments: Option<usize>,
+    formatting: &FormattingArgs,
+) -> anyhow::Result<(ReportCounts, HandlerLines)> {
+    let counts_of = |outfmt: i32| {
+        report_counts_from(
+            formatting.hitlist_start_count(),
+            outfmt,
+            max_target_seqs,
+            num_descriptions,
+            num_alignments,
+        )
+    };
+    let lines_of = |counts: &ReportCounts, outfmt: i32| {
+        counts.warnings_with(program, outfmt, num_descriptions.is_some(), formatting)
+    };
+    let formats: Vec<ReportCounts> = outfmts.iter().map(|&outfmt| counts_of(outfmt)).collect();
     let counts = common_report_counts(outfmts, &formats)?;
-    let warnings =
-        formats[0].warnings_with(program, outfmts[0], num_descriptions.is_some(), formatting);
-    Ok((counts, warnings))
+    let archive = output_format::ARCHIVE_FORMAT;
+    let saved = (outfmts[0] != archive && run.contains(&archive))
+        .then(|| lines_of(&counts_of(archive), archive));
+    Ok((
+        counts,
+        HandlerLines {
+            shown: lines_of(&formats[0], outfmts[0]),
+            saved,
+        },
+    ))
 }
 
 /// The counts that the formats `outfmts` (with the counts `formats`, one each) share: see

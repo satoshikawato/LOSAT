@@ -1621,7 +1621,7 @@ fn check_resolutions(
         args.database_name().as_deref(),
         &outfmts,
     )?;
-    let (_, warnings) = crate::blastinput::report_counts::run_report_counts_with(
+    let (_, lines) = crate::blastinput::report_counts::run_report_counts_with(
         args.app_name(),
         &outfmts,
         super::args::max_target_seqs_count(args.max_target_seqs),
@@ -1629,7 +1629,7 @@ fn check_resolutions(
         args.num_alignments,
         &args.formatting,
     )?;
-    diagnostics.write_all(&warnings)?;
+    lines.write(&mut *diagnostics, None)?;
     // An imported strategy's warnings for the options it replaces
     // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
     if let Some(import) = &args.import {

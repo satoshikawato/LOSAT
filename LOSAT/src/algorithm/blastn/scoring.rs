@@ -4,7 +4,7 @@
 use super::args::BlastnArgs;
 use super::coordination::determine_scoring_params;
 use super::pairwise::query_ungapped_karlin_blastna;
-use crate::blastinput::report_counts::{run_report_counts_with, ReportCounts};
+use crate::blastinput::report_counts::{run_report_counts_with, HandlerLines, ReportCounts};
 use crate::cli::NativeError;
 use crate::config::NuclScoringSpec;
 use crate::stats::{ungapped_beta, KarlinParams, NuclValues};
@@ -249,11 +249,12 @@ pub(crate) fn karlin_error(
 
 /// The hit list size and the counts of the pairwise report of a run that writes the output
 /// formats `outfmts` (`-max_target_seqs`, `-num_descriptions`, `-num_alignments` of `args`),
-/// with the formatting handler's warnings: the one derivation of `process_options`.
+/// with the formatting handler's warnings (the first format's, and the archive's alone where it
+/// comes later, `HandlerLines`): the one derivation of `process_options`.
 pub(crate) fn report_counts_of(
     args: &BlastnArgs,
     outfmts: &[i32],
-) -> anyhow::Result<(ReportCounts, Vec<u8>)> {
+) -> anyhow::Result<(ReportCounts, HandlerLines)> {
     run_report_counts_with(
         args.app().ncbi_name(),
         outfmts,

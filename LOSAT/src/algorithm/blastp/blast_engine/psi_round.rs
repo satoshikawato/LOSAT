@@ -329,6 +329,9 @@ fn phi_second_set_options(
             &mut *outputs.diagnostics,
             args.archive.as_ref(),
         ))?;
+    rounds
+        .handler
+        .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     outputs.diagnostics.write_all(&rounds.posts)?;
     match &rounds.later {
         Ok(_) => Ok(()),

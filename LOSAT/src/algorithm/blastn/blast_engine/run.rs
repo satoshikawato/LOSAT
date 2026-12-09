@@ -7351,10 +7351,11 @@ fn process_options(args: &mut BlastnArgs, outputs: &mut ReportOutputs<'_>) -> Re
         &outfmts,
     )?;
     // The hit list size and the counts of the pairwise report, with the formatting
-    // handler's warnings (`ExtractAlgorithmOptions`), once for the run.
-    let (counts, warnings) = crate::algorithm::blastn::scoring::report_counts_of(args, &outfmts)?;
+    // handler's warnings (`ExtractAlgorithmOptions`), once for the run: those of the first
+    // format, and the archive saves those of the archive alone (`HandlerLines`).
+    let (counts, lines) = crate::algorithm::blastn::scoring::report_counts_of(args, &outfmts)?;
     args.report_counts = counts;
-    outputs.diagnostics.write_all(&warnings)?;
+    lines.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     // An imported strategy's warnings for the options it replaces
     // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
     if let Some(import) = &args.import {

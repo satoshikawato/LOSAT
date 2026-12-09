@@ -591,7 +591,7 @@ impl TblastnArgs {
             db_name.as_deref(),
             outfmts.unwrap_or(&own_outfmt),
         )?;
-        let (counts, warnings) = crate::blastinput::report_counts::run_report_counts_with(
+        let (counts, lines) = crate::blastinput::report_counts::run_report_counts_with(
             "tblastn",
             outfmts.unwrap_or(&own_outfmt),
             self.max_target_seqs,
@@ -599,7 +599,7 @@ impl TblastnArgs {
             self.num_alignments,
             &self.formatting,
         )?;
-        diagnostics.write_all(&warnings)?;
+        lines.write(&mut *diagnostics, None)?;
         // An imported strategy's warnings for the options it replaces
         // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
         if let Some(import) = &self.import {

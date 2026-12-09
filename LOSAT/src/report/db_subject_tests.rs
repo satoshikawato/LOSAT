@@ -1989,6 +1989,106 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
     assert_eq!(loads.written.get(&0), Some(&None));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-418
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:459-510
+// Line PS, PS-DLTX-S2: each `Hit` of an XML2 or JSON report loads its own Seq-align id in its own
+// `catch`, the held report's too. Where only the build of a subject's Bioseq throws (its length
+// read after the `catch`), the `Hit` writes NCBI's caught form and the next `Hit` loads (another
+// such subject is caught again: probe `qxb.dualx.15`, Hit 3 written as `{"id": "pdb|1AB1|A"}`); a
+// lookup's throw fails the report and no later `Hit` loads (`AfterThrow::ends_report`). One rule
+// where the call makes the report (`make_held`) and where it hands it on (`hand_held_on`).
+#[test]
+fn a_held_hit_whose_bioseq_build_throws_leaves_the_later_hits_to_load() {
+    let dual = |mol: &str, ordinal: u32| {
+        sequence(
+            vec![pdb_id(mol, Some(321), None), pdb_id(mol, Some(65), None)],
+            ordinal,
+        )
+    };
+    let plain = |accession: &str, ordinal: u32| sequence(vec![gb(accession, 1)], ordinal);
+    let failed = sequence(vec![gb("AAA00002", 1)], 1).found_instead(Some(FoundInstead::Failed(
+        LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO),
+    )));
+    // Outfmt 15 (`FormatThrow::of`): a lookup's throw ends the report, the Bioseq's build's alone
+    // writes the `Hit`.
+    let run = RunThrow {
+        bioseq_after: AfterThrow::WritesHit,
+        ..RunThrow::every_row(AfterThrow::EndsReport)
+    };
+    let caught = vec![dual("1AB1", 0), plain("AAA00001", 1), dual("1AB2", 2)];
+    let failing = vec![dual("1AB1", 0), failed, plain("AAA00003", 2)];
+    assert!(caught[0].bioseq_load_throws() && caught[2].bioseq_load_throws());
+    assert!(!failing[1].bioseq_load_throws() && failing[1].lookup_throws().is_some());
+    let held = CallReads {
+        held: true,
+        epilog: true,
+        ..CallReads::default()
+    };
+    // The query's report, read one by one, is made at the epilog.
+    let made = |parsed: &[ParsedSubject]| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(run),
+            vec![(
+                ReportRead {
+                    one_by_one: true,
+                    batch: Some(0),
+                    prefetch_fails: false,
+                },
+                ReportKeys::Entries(vec![Some(0), Some(1), Some(2)]),
+            )],
+            |key: usize| parsed.get(key),
+            |_: usize, _: usize| 0,
+            (&held, NO_HOLDER_LINES),
+        )
+    };
+    let loads = made(&caught);
+    assert_eq!(
+        loads.made(),
+        &[HeldMade {
+            at: 1,
+            hits: vec![HeldKey::Key(0), HeldKey::Key(1), HeldKey::Key(2)],
+            answers: vec![HitLoad::Throws, HitLoad::Loaded, HitLoad::Throws],
+            thrown: None,
+            exception: None,
+            made_first: false,
+        }]
+    );
+    assert!(loads.thrown(0).is_some() && loads.thrown(2).is_some());
+    assert_eq!(loads.load(2), HitLoad::Throws);
+    assert!(!loads.run_ended() && loads.held_failure().is_none());
+    let loads = made(&failing);
+    assert_eq!(loads.made()[0].thrown, Some(1));
+    assert_eq!(loads.made()[0].exception, failing[1].lookup_throws());
+    assert_eq!(
+        loads.made()[0].answers,
+        vec![HitLoad::Throws, HitLoad::Throws]
+    );
+    assert_eq!(loads.load(2), HitLoad::Unread);
+    // Handed on: the same loads in the later call's walk.
+    let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    let none = rustc_hash::FxHashSet::default();
+    let handed = |parsed: &[ParsedSubject]| {
+        let mut loads = HitLoads::default();
+        let mut pending: Vec<_> = (0..3).map(|key| (HeldKey::Key(key), vec![key])).collect();
+        let mut passed = rustc_hash::FxHashSet::default();
+        loads.hand_held_on(
+            &mut pending,
+            (Some(run), &CallReads::default()),
+            &walk,
+            &|key: usize| parsed.get(key),
+            (&none, &mut passed),
+        );
+        (loads, passed)
+    };
+    let (loads, passed) = handed(&caught);
+    assert!(loads.throws.contains_key(&0) && loads.throws.contains_key(&2));
+    assert!(passed.is_empty());
+    let (loads, passed) = handed(&failing);
+    assert!(loads.throws.contains_key(&0) && loads.throws.contains_key(&1));
+    assert!(!loads.throws.contains_key(&2) && passed.contains(&2));
+}
+
 // Line PS, PS15b-5 (fix 3): psiblast's first round of `-num_iterations 2` hands its held report on
 // to the second round (`HitLoads::hand_held_on`) and makes its bytes as the `Hit`'s load would give
 // them then: where neither the scope's cache nor the loader's registrant gives anything for T's

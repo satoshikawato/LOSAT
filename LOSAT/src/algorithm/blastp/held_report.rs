@@ -664,7 +664,9 @@ pub(crate) fn kept_hit_text(
 /// `BlastpXml::query_other_coding` and `BlastpXml::program_type`), after `made_hit` took the `Hit`
 /// (the texts of its lookups, `StructuredXml::hold_hits`; with the names of its made form, where it
 /// writes one, [`HeldRecords::form`]). A `Hit` whose lookup throws fails the
-/// report there (`XmlHit::lookup_throws`, `HeldMade::thrown`): no `Hit` after it is made.
+/// report there (`XmlHit::lookup_throws`, `HeldMade::thrown`): no `Hit` after it is made; one that
+/// NCBI's `catch` writes (the Bioseq's build alone throws: its answer `HitLoad::Throws`, the
+/// caught form of its record) does not, and the next `Hit` is made from its own answer.
 pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     (document, run): (&mut W, &XmlRun<'_>),
     (records, searches): (&R, &[R::Search]),
@@ -696,13 +698,14 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
             );
         }
     }
-    // A report that fails where NCBI makes it (a `Hit`'s load throws there, `HeldMade::thrown`, in
-    // the walk of either database) writes no `Hit`: NCBI leaves it out with the exception's post
-    // (the document fails the report at the `Hit` that throws, `XmlHit::lookup_throws`, or after
-    // it is made, `HeldMade::failure`). No `Hit` of it asks for the record of its answer: each
-    // writes the one that its call wrote, but a `Hit` whose Seq-align id the scope there finds as
-    // a query, which loads nothing, writes that query's record (the `MadeRecord` at its key, or
-    // the find of the scope of its call's query, `SubjectNameCache::held`).
+    // A report that fails where NCBI makes it (a `Hit`'s load throws there and fails it,
+    // `HeldMade::thrown`, in the walk of either database) writes no `Hit`: NCBI leaves it out with
+    // the exception's post (the document fails the report at the `Hit` that throws,
+    // `XmlHit::lookup_throws`, or after it is made, `HeldMade::failure`). No `Hit` of it asks for
+    // the record of its answer: each writes the one that its call wrote, but a `Hit` whose
+    // Seq-align id the scope there finds as a query, which loads nothing, writes that query's
+    // record (the `MadeRecord` at its key, or the find of the scope of its call's query,
+    // `SubjectNameCache::held`).
     let fails = made.iter().any(|(_, made)| made.thrown.is_some());
     // The place of the next `Hit` of each walk among its `Hit`s.
     let mut places = vec![0usize; made.len()];

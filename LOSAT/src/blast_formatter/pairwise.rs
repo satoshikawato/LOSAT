@@ -4665,9 +4665,10 @@ fn described_by_query(
             Arc::make_mut(subject).set_described_as(Arc::new(record), !query.nucleotide);
             Ok(())
         }
-        Some(Finds::Several) => Err(refused(
-            "a display id that names several query Bioseqs of the request",
-        )),
+        Some(Finds::Several) => Err(refused(&format!(
+            "a display id that names several query Bioseqs of the request, {}",
+            crate::seqid::relation::PICKED_BY_ADDRESS
+        ))),
     }
 }
 

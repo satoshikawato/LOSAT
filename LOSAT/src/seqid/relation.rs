@@ -34,8 +34,9 @@ use super::defline_set::{
     scope_keys_with, upper_part, Sic, KEY_PART,
 };
 use super::mask_handle::{
-    handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key, with_object_handle_key,
-    with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
+    handle_tree, mask_handle_key, mask_handle_order, mask_handle_packed, mask_info_key,
+    textseq_pack_prefix, with_handle_key, with_object_handle_key, with_textseq_handle_key,
+    ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -1077,11 +1078,11 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// (`x_FindBestTSE`, the first added: `exact`); where none does, of the handles that the id
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id
 /// `weak_match_holds`, for a local or general tag its other form, `other_form`) the
-/// one that is better than every other (`IsBetter`: in one tree, `handle_tree`, a version above
-/// the other's or the only version), and its first added Bioseq. Where no handle is better than
-/// every other (two text ids of one version), NCBI takes the last of them in its set of handles,
-/// whose order follows the addresses of their records: `Several`. Made once for a scope, by the
-/// first lookup that needs it, so that an archive whose ids its keys tell apart makes none.
+/// one that NCBI's walk of them picks ([`weak_pick`]: each one in the order of its set of handles
+/// unless the one taken before is better), and its first added Bioseq; `Several` where that order,
+/// which follows the addresses of the handles' records, is not known ([`HandleRanks`]). Made once
+/// for a scope, by the first lookup that needs it, so that an archive whose ids its keys tell
+/// apart makes none.
 #[derive(Debug, Default)]
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle key (`hash_handle_bytes` of its `mask_handle_key`).
@@ -1091,20 +1092,6 @@ pub(crate) struct AddedHandles {
     collided: Vec<(u64, usize)>,
     /// The Bioseqs with a text id of each accession or name (`class_keys`), in the order added.
     classes: FxHashMap<u64, Vec<usize>>,
-}
-
-/// A handle that an id matches weakly ([`AddedHandles::finds`]).
-struct WeakHandle<'i> {
-    /// The handle's key (`hash_handle_bytes`).
-    key: u64,
-    /// The id of the first Bioseq with the handle that showed it.
-    id: &'i ParsedSeqId,
-    /// Its tree (`handle_tree`).
-    tree: u8,
-    /// Its version.
-    version: Option<i32>,
-    /// Its first Bioseq.
-    item: usize,
 }
 
 impl AddedHandles {
@@ -1177,11 +1164,15 @@ impl AddedHandles {
 
     /// The Bioseq that NCBI's scope finds for the id `id`, where the keys find several (`None`
     /// where it finds none) of a lookup whose handles' unpacked accessions are `blockers`
-    /// (`weak_match_holds_with`); `ids_of` gives the ids of a Bioseq.
+    /// (`weak_match_holds_with`) and whose handles' records were made in the order `ranks`;
+    /// `ids_of` gives the ids of a Bioseq. A lookup that does not know the unpacked accessions
+    /// (`NameBlockers::Unknown`, which leaves out the matches it is not sure of) finds `Several`
+    /// where it is left with none.
     pub(crate) fn finds<'i, I>(
         &self,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
+        ranks: &HandleRanks,
         ids_of: impl Fn(usize) -> I,
     ) -> Option<Finds>
     where
@@ -1201,52 +1192,228 @@ impl AddedHandles {
             .collect();
         items.sort_unstable();
         items.dedup();
-        // Each handle that `id` matches weakly, once (a key confirmed by the handle's bytes).
-        let mut handles: Vec<WeakHandle<'i>> = Vec::new();
+        // Each handle that `id` matches weakly, once (a key confirmed by the handle's bytes, with
+        // the id that showed it).
+        let mut seen: Vec<(u64, &'i ParsedSeqId)> = Vec::new();
+        let mut handles: Vec<WeakHandle> = Vec::new();
         for item in items {
             for held in ids_of(item) {
                 if !weak_match_holds_with(id, held, blockers) {
                     continue;
                 }
-                let Some((key, seen)) = with_handle_key(held, |handle| {
+                let Some(key) = with_handle_key(held, |handle| {
                     let key = hash_handle_bytes(handle);
-                    let seen = handles
+                    let new = !seen
                         .iter()
-                        .any(|other| other.key == key && has_handle(other.id, handle));
-                    (key, seen)
-                }) else {
+                        .any(|&(other, by)| other == key && has_handle(by, handle));
+                    new.then_some(key)
+                })
+                .flatten() else {
                     continue;
                 };
-                if !seen {
-                    handles.push(WeakHandle {
-                        key,
-                        id: held,
-                        tree: handle_tree(held),
-                        version: held.textseq().and_then(|text| text.version),
-                        item,
-                    });
-                }
+                seen.push((key, held));
+                handles.push(WeakHandle::of(held, ranks.rank(held), item));
             }
         }
-        let better = |a: &WeakHandle<'_>, b: &WeakHandle<'_>| {
-            a.tree == b.tree
-                && a.version
-                    .is_some_and(|version| b.version.is_none_or(|other| version > other))
-        };
-        Some(
-            handles
-                .iter()
-                .enumerate()
-                .find(|&(at, a)| {
-                    handles
-                        .iter()
-                        .enumerate()
-                        .all(|(other, b)| other == at || better(a, b))
-                })
-                .map_or(Finds::Several, |(_, best)| Finds::One(best.item)),
-        )
+        match weak_pick(&mut handles) {
+            None if matches!(blockers, NameBlockers::Unknown) => Some(Finds::Several),
+            found => found,
+        }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_handle.cpp:176-179
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1564-1572
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:201-208
+/// A handle that an id matches weakly, held by the data source that NCBI's scope asks
+/// ([`weak_pick`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WeakHandle {
+    /// Its tree (`handle_tree`).
+    pub(crate) tree: u8,
+    /// Its version.
+    pub(crate) version: Option<i32>,
+    /// Its place in the set's order among handles of another `m_Packed` (`mask_handle_order` of
+    /// `mask_handle_packed`).
+    pub(crate) order: u64,
+    /// The rank of its record's creation among the run's ([`HandleRanks`]), which orders handles
+    /// of one `m_Packed`; `None` where it is not known.
+    pub(crate) rank: Option<u64>,
+    /// What the data source gives for it (its first Bioseq, a loaded sequence).
+    pub(crate) item: usize,
+}
+
+impl WeakHandle {
+    /// The handle of the id `id`, of the rank `rank`, for the item `item`.
+    pub(crate) fn of(id: &ParsedSeqId, rank: Option<u64>, item: usize) -> Self {
+        Self {
+            tree: handle_tree(id),
+            version: id.textseq().and_then(|text| text.version),
+            order: mask_handle_order(mask_handle_packed(id)),
+            rank,
+            item,
+        }
+    }
+
+    /// `IsBetter`: in one tree, a version where `other` has none or a lower one.
+    fn is_better(&self, other: &Self) -> bool {
+        self.tree == other.tree
+            && self
+                .version
+                .is_some_and(|version| other.version.is_none_or(|lower| version > lower))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1468
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// What NCBI's scope finds among the handles `handles` that an id matches weakly, each held by
+/// the data source asked (`x_GetSeqMatch`, line RG-F3 item WKF-L3): it walks its set of them in
+/// the set's order and takes each one unless the one it took before is better
+/// ([`WeakHandle::is_better`]), and gives the item of the last one taken. The set's order is
+/// `CSeq_id_Handle::operator<`: the handles that pack first, by `m_Packed` (`order`), then those
+/// of one `m_Packed` by the addresses of their records, which follow the records' creation in the
+/// run's first archive object (`rank`, [`HandleRanks`]). Where two handles of one `m_Packed` are
+/// of no known or of one rank, each order of them may be NCBI's, and the walk may end with each
+/// handle that one of those orders ends with ([`group_picks`]). `None` for no handle;
+/// `Finds::One` where every walk gives one item, else `Finds::Several`. The handles come back
+/// sorted.
+pub(crate) fn weak_pick(handles: &mut [WeakHandle]) -> Option<Finds> {
+    handles.sort_unstable_by_key(|handle| (handle.order, handle.rank));
+    // The handles at which a walk may stand (`None`: before the first).
+    let mut picks: Vec<Option<usize>> = vec![None];
+    let mut next = Vec::new();
+    let mut start = 0;
+    while start < handles.len() {
+        let order = handles[start].order;
+        let end = start
+            + handles[start..]
+                .iter()
+                .take_while(|handle| handle.order == order)
+                .count();
+        let ranked = handles[start..end]
+            .windows(2)
+            .all(|pair| pair[0].rank.is_some() && pair[0].rank != pair[1].rank)
+            && handles[end - 1].rank.is_some();
+        if ranked {
+            for at in start..end {
+                group_picks(handles, at..at + 1, &picks, &mut next);
+                std::mem::swap(&mut picks, &mut next);
+            }
+        } else {
+            group_picks(handles, start..end, &picks, &mut next);
+            std::mem::swap(&mut picks, &mut next);
+        }
+        start = end;
+    }
+    let mut items = picks.into_iter().flatten().map(|at| handles[at].item);
+    let first = items.next()?;
+    Some(if items.all(|item| item == first) {
+        Finds::One(first)
+    } else {
+        Finds::Several
+    })
+}
+
+/// The handles at which NCBI's walk ([`weak_pick`]) may stand after the handles `group` (a range
+/// of `handles`, walked in an order not known; one handle for a known order), from each of those
+/// at which it may stand before them (`picks`), into `out`. From the handle `before` (`None`:
+/// none), a walk may end with the handle `h` of the group in some order where another handle of
+/// the group is of another tree than `h` (`h` last, that one before it: it is taken, or kept out
+/// by one of its own tree), or where neither another handle of the group nor `before` is better
+/// than `h` (`h` last); and it stays at `before` where `before` is better than each handle of the
+/// group. As `IsBetter` holds within a tree only, and a handle taken after `before` there is of
+/// its version or a later one, no other order ends otherwise.
+fn group_picks(
+    handles: &[WeakHandle],
+    group: std::ops::Range<usize>,
+    picks: &[Option<usize>],
+    out: &mut Vec<Option<usize>>,
+) {
+    out.clear();
+    let members = &handles[group.clone()];
+    // Per handle of the group: whether another one is of another tree, whether another one is
+    // better.
+    let free: Vec<(bool, bool)> = members
+        .iter()
+        .enumerate()
+        .map(|(at, handle)| {
+            let others = members
+                .iter()
+                .enumerate()
+                .filter(move |&(other, _)| other != at)
+                .map(|(_, other)| other);
+            (
+                others.clone().any(|other| other.tree != handle.tree),
+                others.clone().any(|other| other.is_better(handle)),
+            )
+        })
+        .collect();
+    let mut taken = vec![false; handles.len() + 1];
+    let mut push = |pick: Option<usize>, out: &mut Vec<Option<usize>>| {
+        let slot = pick.unwrap_or(handles.len());
+        if !taken[slot] {
+            taken[slot] = true;
+            out.push(pick);
+        }
+    };
+    for &pick in picks {
+        let before = pick.map(|at| &handles[at]);
+        for (offset, (handle, &(other_tree, beaten))) in members.iter().zip(&free).enumerate() {
+            if other_tree || !(beaten || before.is_some_and(|before| before.is_better(handle))) {
+                push(Some(group.start + offset), out);
+            }
+        }
+        if before.is_some_and(|before| members.iter().all(|handle| before.is_better(handle))) {
+            push(pick, out);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
+/// The creation ranks of the records (`CSeq_id_Info`) of the text Seq-id handles of a run, which
+/// order the handles of one `m_Packed` in NCBI's set of matching handles ([`weak_pick`]): each
+/// record is made by the first Seq-id of its info (`mask_info_key`: a packed accession's record is
+/// its family's), and those made in the run's first archive object lie in memory in the order
+/// made (rule 2 of line RG-F3 item WKF-L3). A record that the run makes at a moment not known (a
+/// query location's id, a later archive object's) has none; so has every record of an empty one.
+#[derive(Debug, Default)]
+pub(crate) struct HandleRanks {
+    /// The rank of each info key, `None` where not known.
+    ranks: FxHashMap<Box<[u8]>, Option<u64>>,
+}
+
+impl HandleRanks {
+    /// Records the record of the text id `id` (no other) where it is the first of its info: of the
+    /// next rank where the moment it is made is known (`sure`), else of none.
+    pub(crate) fn add(&mut self, id: &ParsedSeqId, sure: bool) {
+        if id.textseq().is_none() {
+            return;
+        }
+        let Ok(Some(key)) = mask_info_key(id) else {
+            return;
+        };
+        let rank = self.ranks.len() as u64;
+        self.ranks
+            .entry(key.into_boxed_slice())
+            .or_insert(sure.then_some(rank));
+    }
+
+    /// The rank of the record of the id `id`, `None` where not known.
+    pub(crate) fn rank(&self, id: &ParsedSeqId) -> Option<u64> {
+        let key = mask_info_key(id).ok()??;
+        *self.ranks.get(key.as_slice())?
+    }
+}
+
+/// LOSAT's words for a lookup that [`weak_pick`] finds several for, after the words that name the
+/// id and the Bioseqs or sequences it names (rule 3 of line RG-F3 item WKF-L3): the one clause of
+/// each such refusal of `blast_formatter`.
+pub(crate) const PICKED_BY_ADDRESS: &str = "whose Seq-ids that id matches alike, where NCBI \
+     BLAST+ 2.17.0 picks one by the memory addresses of its records of those Seq-ids, which \
+     LOSAT follows only for the Seq-ids of the query and -subject Bioseqs of the archive's first \
+     object";
 
 /// Whether the keys of NCBI's scope find a Bioseq that has the id `held` for the id `id` (the
 /// lookup of [`ScopeIndex::finds`] in a data source of that one Bioseq), before the exact rule of

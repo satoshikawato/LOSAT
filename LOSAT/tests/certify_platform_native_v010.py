@@ -27,6 +27,7 @@ from typing import Iterable, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from frozen_allowlist import Allowlist  # noqa: E402
+import losat_wording  # noqa: E402  (LOSAT's words read back to NCBI's, AGENTS.md rule 8)
 
 
 EXPECTED_COUNTS = {"blastn": 14, "blastp": 9, "tblastx": 20}
@@ -2187,6 +2188,16 @@ def allowed_known_mismatch_lines(
 # Gate A manifest hash, or, for a case in frozen_mismatch_allowlist.json, only its
 # recorded actual output. A listed case that matches its frozen hash again is
 # a stale entry and fails.
+def gate_a_observed_sha256(output: Path) -> str:
+    """What Gate A compares with a step's `expected_losat_sha256`. The canonical hashes
+    (platform_native_v011_canonical.tsv) are of LOSAT v0.1.x outputs, which wrote NCBI's version
+    line; LOSAT writes its own name and version since 2026-11-21 (AGENTS.md rule 8), so its output
+    is read back in NCBI's words first, and an output that still writes NCBI's words matches
+    nothing (`losat_wording.ncbi_words_sha256`, as set G's check_wasm_threading_regressions.py
+    does). The frozen hashes are never rewritten; `output_sha256` stays the raw file's hash."""
+    return losat_wording.ncbi_words_sha256(output.read_bytes())
+
+
 def gate_a_verification(
     kind: str,
     program: str,
@@ -2544,12 +2555,13 @@ def verify_native_raw_fingerprint(
     }
 
 
-def line_endings_only(left: Path, right: Path) -> bool:
-    left_bytes = left.read_bytes()
-    right_bytes = right.read_bytes()
-    return left_bytes != right_bytes and canonical_newlines(
-        left_bytes
-    ) == canonical_newlines(right_bytes)
+def line_endings_only(ncbi_output: Path, losat_output: Path) -> bool:
+    # LOSAT's output against LOSAT's text of NCBI's (AGENTS.md rule 8, `losat_wording`).
+    ncbi_bytes = losat_wording.losat_output_bytes(ncbi_output.read_bytes())
+    losat_bytes = losat_output.read_bytes()
+    return ncbi_bytes != losat_bytes and canonical_newlines(
+        ncbi_bytes
+    ) == canonical_newlines(losat_bytes)
 
 
 # NCBI references (598d8ae6):
@@ -2981,7 +2993,7 @@ def import_resume(
                     step.program,
                     step.case_id,
                     step.expected_losat_sha256,
-                    str(record["output_sha256"]),
+                    gate_a_observed_sha256(prior_output),
                     allowlist,
                 )
             except CertificationFailure as error:
@@ -3105,7 +3117,7 @@ def _execute_step(
             step.program,
             step.case_id,
             step.expected_losat_sha256,
-            output_hash,
+            gate_a_observed_sha256(final_output),
             allowlist,
         )
     else:
@@ -3199,12 +3211,17 @@ def finalize_evidence(
                     f"Gate A allowlist coverage changed: {step.step_id}"
                 )
         if step.kind == "matrix":
+            # The hash Gate A compared (`gate_a_observed_sha256`): the canonical hash itself when
+            # exact, the listed actual hash when allowed.
+            gate_a = record["verification"]
             matrix_rows.append(
                 {
                     "program": step.program,
                     "case_id": step.case_id,
                     "expected_sha256": step.expected_losat_sha256,
-                    "observed_sha256": record["output_sha256"],
+                    "observed_sha256": gate_a.get(
+                        "allowed_actual_sha256", gate_a["canonical_sha256"]
+                    ),
                     "status": GATE_A_ALLOWED if allowed else "EXACT_BYTES",
                 }
             )
@@ -3848,7 +3865,7 @@ def aggregate_platform_evidence(
                         str(expected_step["program"]),
                         str(expected_step["case_id"]),
                         str(expected_step["expected_losat_sha256"]),
-                        str(completion.get("output_sha256")),
+                        gate_a_observed_sha256(output_path),
                         allowlist,
                     )
                 except CertificationFailure as error:

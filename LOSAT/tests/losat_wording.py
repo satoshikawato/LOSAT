@@ -16,6 +16,7 @@ writes LOSAT's bytes of NCBI's output file to standard output (`map-message` for
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -884,6 +885,16 @@ def names_ncbi(output: bytes) -> bytes | None:
             if at >= 0 and not (needle == NCBI_VERSION and part[max(0, at - 11) : at] == b"ncbi-blast-"):
                 return needle
     return None
+
+
+def ncbi_words_sha256(output: bytes) -> str:
+    """What a harness that holds only a hash frozen from LOSAT's output in NCBI's words (v0.1.x, before
+    LOSAT wrote its own version line) compares with that hash: the SHA-256 of `ncbi_hash_form(output)`, or
+    `ncbi-words:<words>` (which matches no hash) when the output still writes NCBI's words (`names_ncbi`)."""
+    found = names_ncbi(output)
+    if found is not None:
+        return "ncbi-words:" + found.decode("ascii", "replace")
+    return hashlib.sha256(ncbi_hash_form(output)).hexdigest()
 
 
 def unescape_sample(field: str) -> str:

@@ -921,6 +921,7 @@ export async function runOutputEngine(): Promise<{ backend: string; results: Cas
         writer,
         usage: async () => (await data.storageInfo()).sessionBytes,
         exhaust: () => quota(0),
+        limit: async (bytes) => quota(((await navigator.storage.estimate()).usage ?? 0) + bytes),
         restore: () => quota(null),
       }),
       { onResult: (result) => console.log(resultLine('run output, Engine worker', result)), unavailable: pageUnavailable() },

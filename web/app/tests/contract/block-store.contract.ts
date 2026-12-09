@@ -236,9 +236,11 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
     },
   },
   {
-    // WUX-3 design §5.2 (r3 M-r3-2, r4 M-r4-1): the data layer drops a run's archive when the storage is full and stores
-    // the failed chunk of another output in the space that the archive held, in the same call.
-    name: "storage full: a failed append leaves the block as it was and open, and another block's clear() gives the space back at once",
+    // WUX-3 design §5.2 (r3 M-r3-2, r4 M-r4-1; line WUX's W3-C1, 2026-12-09): the data layer drops a run's archive when
+    // the storage is full (`clear(); void discard();`) and stores the failed chunk of another output in the space that
+    // the archive held, in the same call. In Chromium a `clear()` alone gives OPFS's space back to no other block; the
+    // access handle's close in `discard` does, before its first await.
+    name: "storage full: a failed append leaves the block as it was and open, and another block's discard() gives the space back before it returns",
     needs: 'quota',
     async run(env) {
       const { store } = env;
@@ -270,15 +272,17 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
         same(store.usage(), usage, 'usage after the failed append');
         room.clear();
         same(store.usage(), usage - held, "usage after the other block's clear");
-        // The same append, with no await between: the space came back when clear() returned.
+        const discarded = room.discard();
+        // The same append, with no await between: the space came back when discard() returned.
         writer.append(tail);
         same(store.usage(), usage - held + tail.length, 'usage after the append that failed before');
+        await discarded;
       } finally {
         await env.restore();
       }
       same(await writer.seal(), head.length + tail.length, 'sealed length');
       sameBytes(await store.read('full/b', 0, head.length + tail.length), concatBytes([head, tail]), 'the bytes before the failure and of the append');
-      same(await room.seal(), 0, 'the cleared block');
+      throws(() => room.append(pattern(1, 12)), /not open/, 'an append to the discarded block');
     },
   },
   {

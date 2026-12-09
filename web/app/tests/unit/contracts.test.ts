@@ -62,6 +62,7 @@ describe('Run output contract: DataService with the memory store, in one thread'
         writer: async (output) => localWriter(output),
         usage: async () => store.usage(),
         exhaust: async () => store.setCapacity(store.usage()),
+        limit: async (bytes) => store.setCapacity(store.usage() + bytes),
         restore: async () => store.setCapacity(Number.POSITIVE_INFINITY),
       });
     });

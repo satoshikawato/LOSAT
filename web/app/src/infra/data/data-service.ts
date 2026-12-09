@@ -873,19 +873,20 @@ export class DataService implements DataGateway {
 
   /**
    * Takes the run's archive out of the run, the one place that does (WUX-3 design §5.2): records why (a later `failed`
-   * replaces `storage-full`), and, while the archive is one of the run's blocks, empties it, which gives its space back
-   * before this returns (BlockWriter `clear`), takes it out of the blocks that `commit` and `keepFailedRun` seal and of
-   * the run's lengths, and discards it. A second call only records why.
+   * replaces `storage-full`), and, while the archive is one of the run's blocks, empties it, takes it out of the blocks
+   * that `commit` and `keepFailedRun` seal and of the run's lengths, and discards it, which gives its space back before
+   * this returns (BlockWriter `discard`; line WUX's W3-C1, 2026-12-09). A second call only records why.
    */
   private dropArchive(run: StagedRun, loss: ArchiveLoss): void {
     run.archiveLost = loss;
     const archive = run.writers.get(ARCHIVE_STREAM);
     if (archive === undefined) return;
     try {
+      // The closed file is then empty, whenever the browser removes it.
       archive.clear();
     } catch {
-      // The store could not truncate the archive back after its own failed append (OPFS): its space comes back when
-      // the discard below settles.
+      // The store could not truncate the archive back after its own failed append (OPFS): the discard below still
+      // gives its space back.
     }
     run.writers.delete(ARCHIVE_STREAM);
     delete run.lengths[ARCHIVE_STREAM];

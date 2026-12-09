@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
-import { CUSTOM_OUTPUT, type FastaReader, type IndexedRecord } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { DataService, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
@@ -591,6 +591,162 @@ describe('DataService runs and storage status', () => {
     writer.end();
     await expect(data.commitRun('run-1')).rejects.toMatchObject({ name: 'StorageFullError', message: MEMORY_FULL_MESSAGE });
   });
+});
+
+// WUX-3 design §5.2 and §7 (r3 M-r3-2, r4 M-r4-1, r5 M-r5-1, r6 M-r6-1; line WUX's W3-C1, 2026-12-09): where the
+// storage runs out, the run's archive (stream 13) goes first, and the run keeps the outputs that dev keeps; with no
+// archive bytes to give back, the run fails as on dev.
+describe("DataService storage full: the run's archive goes first", () => {
+  const CAPACITY = 100;
+  const ARCHIVED = [...OUTPUT_FORMATS, ARCHIVE_STREAM];
+  const fill = (length: number, seed: number) => Uint8Array.from({ length }, (_, index) => (seed * 31 + index) & 255);
+  const row = encoder.encode('row\n');
+
+  /**
+   * A memory store that gives space back in the order that OPFS does in Chromium (line WUX's W3 notes, e2e-diag-4.log):
+   * a block's `clear()` keeps its space from the other blocks until the block closes (`discard`, before it returns, or
+   * `seal`).
+   */
+  function opfsOrderStore(): MemoryBlockStore {
+    const store = new MemoryBlockStore({ capacityBytes: CAPACITY });
+    const create = store.create.bind(store);
+    let held = 0;
+    store.create = async (path) => {
+      const writer = await create(path);
+      let kept = 0;
+      const close = () => {
+        held -= kept;
+        kept = 0;
+        store.setCapacity(CAPACITY - held);
+      };
+      return {
+        ...writer,
+        clear: () => {
+          const before = store.usage();
+          writer.clear();
+          kept += before - store.usage();
+          held += before - store.usage();
+          store.setCapacity(CAPACITY - held);
+        },
+        seal: () => {
+          const sealing = writer.seal();
+          close();
+          return sealing;
+        },
+        discard: () => {
+          const discarding = writer.discard();
+          close();
+          return discarding;
+        },
+      };
+    };
+    return store;
+  }
+
+  const stores = [
+    ['a memory store', () => new MemoryBlockStore({ capacityBytes: CAPACITY })],
+    ["a store whose clear() gives other blocks no space (OPFS's order)", opfsOrderStore],
+  ] as const;
+
+  /** The chunks that the engine sends up to the archive's drop and one chunk after it; all fit without the archive. */
+  type Chunk = readonly [stream: 0 | typeof ARCHIVE_STREAM, bytes: Uint8Array];
+  const drops: ReadonlyArray<readonly [name: string, chunks: readonly Chunk[]]> = [
+    ['the archive, then outfmt 0 beyond the storage, stored in the space that the archive held', [
+      [ARCHIVE_STREAM, fill(60, 1)],
+      [0, fill(30, 2)],
+      [0, fill(30, 3)],
+    ]],
+    ['outfmt 0, then the archive beyond the storage, then outfmt 0 that fits only in the space that the archive held', [
+      [0, fill(40, 4)],
+      [ARCHIVE_STREAM, fill(50, 5)],
+      [ARCHIVE_STREAM, fill(20, 6)],
+      [0, fill(50, 7)],
+    ]],
+    ['an archive whose first chunk does not fit, then outfmt 0', [
+      [0, fill(40, 8)],
+      [ARCHIVE_STREAM, fill(70, 9)],
+      [0, fill(50, 10)],
+    ]],
+  ];
+
+  async function dropped(store: MemoryBlockStore, chunks: readonly Chunk[]) {
+    const { data } = service({ store });
+    const writer = new RunOutputWriter(await data.openRun('run-1', ARCHIVED));
+    for (const [stream, bytes] of chunks) writer.write(stream, bytes);
+    // A later chunk of the archive is stored nowhere and fails nothing.
+    writer.write(ARCHIVE_STREAM, fill(10, 11));
+    writer.write(6, row);
+    const out0 = Buffer.concat(chunks.filter(([stream]) => stream === 0).map(([, bytes]) => bytes));
+    return { data, writer, out0: new Uint8Array(out0) };
+  }
+
+  for (const [storeName, makeStore] of stores) {
+    describe(storeName, () => {
+      for (const [dropName, chunks] of drops) {
+        it(`${dropName}: the run commits without its archive, with the outputs that dev stores`, async () => {
+          const store = makeStore();
+          const { data, writer, out0 } = await dropped(store, chunks);
+          writer.end();
+          const result = await data.commitRun('run-1');
+          expect(result.byteLengths).toEqual({ 0: out0.length, 6: 4, 7: 0 });
+          expect(result.failed).toEqual([]);
+          expect(result.archiveLost).toEqual({ reason: 'storage-full' });
+          expect(await data.readOutput('run-1', 0)).toEqual(out0);
+          expect(await data.readOutput('run-1', 6)).toEqual(row);
+          await expect(data.readOutput('run-1', ARCHIVE_STREAM)).rejects.toThrow('run run-1 does not write output 13');
+          expect(store.usage()).toBe(out0.length + 4);
+        });
+
+        it(`${dropName}: the engine's later discard of the archive says where its error is, and fails nothing`, async () => {
+          const store = makeStore();
+          const { data, writer, out0 } = await dropped(store, chunks);
+          writer.discard(ARCHIVE_STREAM, 'diagnostics');
+          writer.end();
+          const result = await data.commitRun('run-1');
+          expect(result.byteLengths).toEqual({ 0: out0.length, 6: 4, 7: 0 });
+          expect(result.failed).toEqual([]);
+          expect(result.archiveLost).toEqual({ reason: 'failed', error: 'diagnostics' });
+          expect(await data.readOutput('run-1', 0)).toEqual(out0);
+        });
+
+        it(`${dropName}: a run that the engine fails after the drop keeps the outputs that dev keeps`, async () => {
+          const store = makeStore();
+          const { data, writer, out0 } = await dropped(store, chunks);
+          writer.discard(7, 'run');
+          writer.discard(ARCHIVE_STREAM, 'run');
+          writer.fail();
+          const kept = await data.keepFailedRun('run-1');
+          expect(kept?.result?.byteLengths).toEqual({ 0: out0.length, 6: 4, 7: 0 });
+          expect(kept?.result?.failed).toEqual([{ output: 7, error: 'run' }]);
+          expect(kept?.result?.archiveLost).toEqual({ reason: 'failed', error: 'run' });
+          expect(await data.readOutput('run-1', 0)).toEqual(out0);
+          expect(await data.readOutput('run-1', 6)).toEqual(row);
+          await expect(data.readOutput('run-1', ARCHIVE_STREAM)).rejects.toThrow('run run-1 does not write output 13');
+        });
+      }
+
+      it('an archive without bytes gives nothing back: the run fails as on dev', async () => {
+        const store = makeStore();
+        const { data } = service({ store });
+        const writer = new RunOutputWriter(await data.openRun('run-1', ARCHIVED));
+        writer.write(0, fill(60, 12));
+        writer.write(0, fill(50, 13));
+        writer.write(ARCHIVE_STREAM, fill(10, 14));
+        writer.end();
+        await expect(data.commitRun('run-1')).rejects.toThrow('Not enough temporary storage');
+        expect(store.usage()).toBe(0);
+      });
+
+      it('after the drop, a chunk beyond the storage fails the run as on dev', async () => {
+        const store = makeStore();
+        const { data, writer } = await dropped(store, drops[0]![1]);
+        writer.write(0, fill(50, 15));
+        writer.end();
+        await expect(data.commitRun('run-1')).rejects.toThrow('Not enough temporary storage');
+        expect(store.usage()).toBe(0);
+      });
+    });
+  }
 });
 
 // WA2-SC-05: the browser removed the stored results of every run under a tab hidden for about half an hour, and

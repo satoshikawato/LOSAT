@@ -46,6 +46,12 @@ function logResult(label: string, result: CaseResult): void {
   console.log(resultLine(label, result));
 }
 
+/** A quota of about `bytes` more than the origin uses now (its estimate may lag: RunOutputEnv `limit`). */
+async function limit(bytes: number): Promise<void> {
+  const { usage = 0 } = await navigator.storage.estimate();
+  await window.setStorageQuota!(usage + bytes);
+}
+
 async function restore(): Promise<void> {
   await window.setStorageQuota!(null);
 }
@@ -144,6 +150,7 @@ async function runOutput(): Promise<{ backend: StorageBackend; results: CaseResu
         writer: (output: RunOutputSink) => engine.writer(output),
         usage: async () => (await data.storageInfo()).sessionBytes,
         exhaust,
+        limit,
         restore,
       }),
       { onResult: (result) => logResult('run output', result), unavailable: pageUnavailable() },

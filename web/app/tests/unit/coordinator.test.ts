@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
-import { CUSTOM_OUTPUT, OUTPUT_FORMATS, type MessagePlace, type OutputFormat, type RegistryFile, type RunFile, type ShownIds } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type MessagePlace, type OutputFormat, type RegistryFile, type RunFile, type ShownIds } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
   runOutputFailedOf,
@@ -1003,6 +1003,31 @@ describe('Coordinator', () => {
     await waitFor(coordinator, runId, 'failed');
     expect(viewOf(coordinator, runId)!.record).toMatchObject({ error: expect.stringContaining('No sequence input was provided'), diagnostics: `Warning: ${FAKE_MARKER}\n` });
     expect(runOutputFailedOf(new Error('x'))).toBe(false);
+  });
+
+  // WUX-3 design §5.2, §7 (r8 L-r8-1): the FakeEngine writes the run's archive where `archiveOutput` puts it (stream 13,
+  // or the argv's own -outfmt 11) with what its -outfmt 11 writes, and its failed run discards stream 13 as the adapter
+  // does; a failed run of an own -outfmt 11 keeps that output, its archive.
+  it("gives the FakeEngine's run its archive where archiveOutput puts it, and discards it in a failed run", async () => {
+    const { coordinator, data } = setup();
+    const runId = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, runId, 'completed');
+    const archive = new TextDecoder().decode(await data.readOutput(runId, ARCHIVE_STREAM));
+    expect(archive).toContain(`# ${FAKE_MARKER}\n# -outfmt 11\n`);
+    expect(viewOf(coordinator, runId)!.result!.archiveLost).toBeUndefined();
+    const own = (await coordinator.enqueue({ ...request, extra: ['-outfmt', '11'] })).runId!;
+    await waitFor(coordinator, own, 'completed');
+    expect(await coordinator.readOutput(own, CUSTOM_OUTPUT)).toBe(archive);
+    await expect(data.readOutput(own, ARCHIVE_STREAM)).rejects.toThrow(`run ${own} does not write output 13`);
+
+    const failed = (await coordinator.enqueue({ ...request, subject: { text: '' } })).runId!;
+    await waitFor(coordinator, failed, 'failed');
+    expect(viewOf(coordinator, failed)!.result!.archiveLost).toEqual({ reason: 'failed', error: 'run' });
+    await expect(data.readOutput(failed, ARCHIVE_STREAM)).rejects.toThrow(`run ${failed} does not write output 13`);
+    const ownFailed = (await coordinator.enqueue({ ...request, subject: { text: '' }, extra: ['-outfmt', '11'] })).runId!;
+    await waitFor(coordinator, ownFailed, 'failed');
+    expect(viewOf(coordinator, ownFailed)!.result!.archiveLost).toBeUndefined();
+    expect(await coordinator.readOutput(ownFailed, CUSTOM_OUTPUT)).toBe(`# ${FAKE_MARKER}\n`);
   });
 
   it('exports a completed output byte for byte under a name with the task and the time of the run (WA-RS-05)', async () => {

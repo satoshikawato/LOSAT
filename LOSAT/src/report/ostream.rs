@@ -4180,8 +4180,9 @@ fn object_stream_error(program: &str, position: usize, detail: &str) -> String {
 /// with an empty stack; one inside a
 /// constructed `ByteBlock` (an OCTET STRING, such as the hex of a sequence's letters:
 /// `BufferPiece::byte_block_trace`) by `~ByteBlock`, while the ASN.1 text stream still lives, at
-/// its line (one more than the line breaks of `document` before the buffer's end) with the
-/// stack's trace (NCBI BLAST+ 2.17.0, `psiblast -out_pssm` of a 2,351-letter query in a folder
+/// its line (one more than the line breaks of `document` before the buffer's end that NCBI's
+/// line count counts: not those of a delay buffer's or a string's bytes, `BufferPiece::raw_eols`)
+/// with the stack's trace (NCBI BLAST+ 2.17.0, `psiblast -out_pssm` of a 2,351-letter query in a folder
 /// that does not exist: `error at line 65:
 /// PssmWithParameters.pssm.query.seq.inst.seq-data.ncbistdaa: write fault`). The one form of the
 /// post for the PSSM files (`write_object_file`), the side files (`SideFileWriter::part`) and the
@@ -4192,7 +4193,7 @@ fn write_fault_post(program: &str, document: &[u8], end: usize, piece: &BufferPi
         return object_stream_error(program, position, "write fault").into_bytes();
     };
     let before = &document[..position.min(document.len())];
-    let line = 1 + before.iter().filter(|&&byte| byte == b'\n').count();
+    let line = 1 + before.iter().filter(|&&byte| byte == b'\n').count() as u64 - piece.raw_eols;
     let tag = post_tag(program);
     format!("Error: (802.5) {tag}CObjectOStream: error at line {line}: {trace}: write fault\n")
         .into_bytes()

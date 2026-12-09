@@ -38,6 +38,7 @@ import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
 import type {
+  ArchiveLoss,
   CleanupState,
   DataGateway,
   KeptRun,
@@ -117,11 +118,14 @@ export const STORED_CHECK_READS = 16;
 interface StagedRun {
   readonly state: 'staged';
   readonly token: string;
-  readonly writers: ReadonlyMap<OutputStream, BlockWriter>;
+  /** The open blocks of the run; `dropArchive` takes the archive's out, so that `commit` and `keepFailedRun` never seal it. */
+  readonly writers: Map<OutputStream, BlockWriter>;
   readonly receiver: RunOutputReceiver;
   readonly lengths: Lengths;
   /** The outputs that the engine said failed, with where their errors are (its discards, `clear`): `ResultSetRef.failed`. */
   readonly failed: Map<RunOutput, OutputPlace>;
+  /** Why the run's archive is no longer stored (`dropArchive`): `ResultSetRef.archiveLost`. */
+  archiveLost: ArchiveLoss | undefined;
   /** HSP records so far: the lines of stream 1 that are not blank, as `readHits` reads them. */
   hitLines: number;
   /** The current line of stream 1 has a character other than white space. */
@@ -338,7 +342,7 @@ export class DataService implements DataGateway {
 
   // --- runs -----------------------------------------------------------------------------
 
-  async openRun(runId: string, outputs: readonly RunOutput[] = OUTPUT_FORMATS): Promise<RunOutputSink> {
+  async openRun(runId: string, outputs: readonly StoredOutput[] = OUTPUT_FORMATS): Promise<RunOutputSink> {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     const writers = new Map<OutputStream, BlockWriter>();
@@ -360,6 +364,7 @@ export class DataService implements DataGateway {
       ),
       lengths,
       failed: new Map(),
+      archiveLost: undefined,
       hitLines: 0,
       hitLineOpen: false,
       failure: undefined,
@@ -416,7 +421,7 @@ export class DataService implements DataGateway {
     const custom = run.lengths[CUSTOM_OUTPUT];
     const byteLengths = { 0: run.lengths[0]!, 6: run.lengths[6]!, 7: run.lengths[7]!, ...(custom === undefined ? {} : { [CUSTOM_OUTPUT]: custom }) };
     const failed = [...run.failed].sort(([a], [b]) => a - b).map(([output, error]) => ({ output, error }));
-    return { runId, byteLengths, hitCount, failed };
+    return { runId, byteLengths, hitCount, failed, ...(run.archiveLost === undefined ? {} : { archiveLost: run.archiveLost }) };
   }
 
   async discardRun(runId: string): Promise<void> {
@@ -472,7 +477,7 @@ export class DataService implements DataGateway {
     return false;
   }
 
-  async readOutput(runId: string, output: RunOutput): Promise<Uint8Array> {
+  async readOutput(runId: string, output: StoredOutput): Promise<Uint8Array> {
     return this.readStream(runId, output);
   }
 
@@ -791,14 +796,33 @@ export class DataService implements DataGateway {
 
   // --- helpers --------------------------------------------------------------------------
 
-  /** Stores one chunk of a staged run. After a failure, the run keeps nothing. */
+  /**
+   * Stores one chunk of a staged run. After a failure, the run keeps nothing. Where the storage is full, the run's
+   * archive goes first (`dropArchive`): a chunk of the archive is then not stored and the run goes on without it; a
+   * chunk of another stream is stored again, once, in the space that the archive held; with no archive bytes to give
+   * back, the run fails as before the archive was stored (WUX-3 design §5.2).
+   */
   private append(run: StagedRun, stream: OutputStream, bytes: Uint8Array): void {
     if (run.failure !== undefined || bytes.length === 0) return;
+    // The archive is lost (`dropArchive`): its later chunks are stored nowhere and fail nothing.
+    if (stream === ARCHIVE_STREAM && run.archiveLost !== undefined) return;
     try {
       const writer = run.writers.get(stream);
       // The engine writes the outputs of the run's argv (`openRun`); another output is not this run's.
       if (writer === undefined) throw new Error(`The engine wrote output stream ${stream}, which this run does not write`);
-      writer.append(bytes);
+      try {
+        writer.append(bytes);
+      } catch (error) {
+        // A failed append leaves its block as it was, and open (BlockWriter): the chunk can be stored again.
+        if (!isStorageFull(error) || !run.writers.has(ARCHIVE_STREAM)) throw error;
+        if (stream === ARCHIVE_STREAM) {
+          this.dropArchive(run, { reason: 'storage-full' });
+          return;
+        }
+        if (run.lengths[ARCHIVE_STREAM] === 0) throw error;
+        this.dropArchive(run, { reason: 'storage-full' });
+        writer.append(bytes);
+      }
     } catch (error) {
       run.failure = toRunFailure(error);
       // Give the space back at once; the commit reports the failure.
@@ -825,9 +849,15 @@ export class DataService implements DataGateway {
    */
   private clear(run: StagedRun, stream: StoredOutput, error: OutputPlace): void {
     if (run.failure !== undefined) return;
+    // The engine discarded the run's archive (stream 13): the run goes on without it, and says where its error is
+    // (`ResultSetRef.archiveLost`, not `failed`, which names the outputs of `runOutputs`).
+    if (stream === ARCHIVE_STREAM && (run.writers.has(ARCHIVE_STREAM) || run.archiveLost !== undefined)) {
+      this.dropArchive(run, { reason: 'failed', error });
+      return;
+    }
     try {
       const writer = run.writers.get(stream);
-      // `openRun` opens no archive (stream 13), which is not one of the outputs of `failed` either (`ResultSetRef.failed`).
+      // An archive that the run did not open is not this run's.
       if (writer === undefined || stream === ARCHIVE_STREAM) {
         throw new Error(`The engine discarded output stream ${stream}, which this run does not write`);
       }
@@ -839,6 +869,27 @@ export class DataService implements DataGateway {
     }
     run.lengths[stream] = 0;
     run.failed.set(stream, error);
+  }
+
+  /**
+   * Takes the run's archive out of the run, the one place that does (WUX-3 design §5.2): records why (a later `failed`
+   * replaces `storage-full`), and, while the archive is one of the run's blocks, empties it, which gives its space back
+   * before this returns (BlockWriter `clear`), takes it out of the blocks that `commit` and `keepFailedRun` seal and of
+   * the run's lengths, and discards it. A second call only records why.
+   */
+  private dropArchive(run: StagedRun, loss: ArchiveLoss): void {
+    run.archiveLost = loss;
+    const archive = run.writers.get(ARCHIVE_STREAM);
+    if (archive === undefined) return;
+    try {
+      archive.clear();
+    } catch {
+      // The store could not truncate the archive back after its own failed append (OPFS): its space comes back when
+      // the discard below settles.
+    }
+    run.writers.delete(ARCHIVE_STREAM);
+    delete run.lengths[ARCHIVE_STREAM];
+    void archive.discard().catch(() => undefined);
   }
 
   private async readStream(runId: string, stream: OutputStream): Promise<Uint8Array> {

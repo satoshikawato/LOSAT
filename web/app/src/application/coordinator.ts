@@ -42,7 +42,7 @@ import {
 } from 'losat/ports';
 import { buildArgv, optionValue, runTask } from '../domain/argv';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
-import { inputFileName, outputFileName, outputMediaType, outputNumber, printedFileName, printedFileType, runFileName, runOutputs } from '../domain/output-format';
+import { archiveOutput, inputFileName, outputFileName, outputMediaType, outputNumber, printedFileName, printedFileType, runFileName, runOutputs } from '../domain/output-format';
 import {
   isTerminal,
   isToolSnapshot,
@@ -1046,7 +1046,9 @@ export class Coordinator {
     stopped.catch(() => undefined);
     try {
       this.update(runId, { status: 'preparing', record: { startedAt } });
-      const output = await stageOutputs(this.deps.data.openRun(runId, runOutputs(snapshot.argv)), stopped, () => this.deps.data.discardRun(runId));
+      // The run's outputs and its archive (an own -outfmt 11 is both: the data layer opens it once).
+      const outputs = [...runOutputs(snapshot.argv), archiveOutput(snapshot.argv)];
+      const output = await stageOutputs(this.deps.data.openRun(runId, outputs), stopped, () => this.deps.data.discardRun(runId));
       staged = true;
       // A stop that came with the sink found no search to end: the engine has not started it, and does not.
       if (stop !== undefined) throw stop;

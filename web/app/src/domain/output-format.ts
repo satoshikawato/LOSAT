@@ -1,4 +1,4 @@
-import { CUSTOM_OUTPUT, OUTPUT_FORMATS, type PrintedKind, type RunFileOption, type RunOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type PrintedKind, type RunFileOption, type RunOutput } from 'losat/domain';
 // The compatibility outputs that LOSAT Web stores and exports byte for byte: the formats that every
 // run writes, and the output of the argv's own -outfmt: any other format that the CLI writes, and
 // 6 or 7 with fields (WA2-OP-03 and W11, Owner 2026-11-05; docs/web/abi_v2.md §5, §7).
@@ -143,6 +143,16 @@ export function outputMediaType(argv: readonly string[], output: RunOutput): str
 /** The outputs that a run of `argv` writes, in the order of the Outputs and "Download All". */
 export function runOutputs(argv: readonly string[]): readonly RunOutput[] {
   return customOutfmt(argv) === undefined ? OUTPUT_FORMATS : [...OUTPUT_FORMATS, CUSTOM_OUTPUT];
+}
+
+/**
+ * Where a run of `argv` keeps its archive, the BLAST archive (outfmt 11) from which the other formats are made: its own
+ * output where the argv asks for -outfmt 11 (the engine writes it once), else the archive that every search writes
+ * beside its outputs (stream 13, docs/web/abi_v2.md §5). The one rule of where the archive is: the data layer opens it
+ * (`openRun`) and the fake engine writes it by it.
+ */
+export function archiveOutput(argv: readonly string[]): typeof CUSTOM_OUTPUT | typeof ARCHIVE_STREAM {
+  return outputNumber(argv, CUSTOM_OUTPUT) === 11 ? CUSTOM_OUTPUT : ARCHIVE_STREAM;
 }
 
 /**

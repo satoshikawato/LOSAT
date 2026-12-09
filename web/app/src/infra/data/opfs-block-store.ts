@@ -147,8 +147,36 @@ export class OpfsBlockStore implements BlockStore {
       this.used += length - block.length;
       block.length = length;
     };
+    // BlockWriter's contract: a quota error or a short write leaves the block as it was before the call, and open (the
+    // file truncated back); only where the truncate fails too is the block 'full', as after a failed writeAt.
+    const append = (bytes: Uint8Array) => {
+      const h = openHandle();
+      if (bytes.length === 0) return;
+      const start = block.length;
+      const undo = (written: number, full: StorageFullError): StorageFullError => {
+        try {
+          h.truncate(start);
+        } catch {
+          // The file keeps what was written (as far as this store can tell): the block can only be discarded.
+          this.used += written;
+          block.length = start + written;
+          block.state = 'full';
+        }
+        return full;
+      };
+      let written: number;
+      try {
+        written = h.write(bytes as BufferSource, { at: start });
+      } catch (error) {
+        if (!isStorageFull(error)) throw error;
+        throw undo(0, asStorageFull(error));
+      }
+      if (written !== bytes.length) throw undo(written, new StorageFullError());
+      this.used += written;
+      block.length = start + written;
+    };
     return {
-      append: (bytes) => writeAt(block.length, bytes),
+      append,
       writeAt,
       truncate,
       clear: () => truncate(0),

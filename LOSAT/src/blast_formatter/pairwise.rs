@@ -366,12 +366,12 @@ struct PlannedQuery<'a> {
     /// by `build_query_hits`): `-num_descriptions` where the table runs, else 0.
     table_rows: usize,
     /// Under `-sorthits` or `-sorthsps` above 0, whether the description table runs (the
-    /// Seq-align that the sort puts first is not `type global`, `sorted_first_global`): any
+    /// Seq-align that the sort puts first is not `type global`, `front_global`): any
     /// Seq-align may come first in its subject's after the sort, so each is read with the table's
     /// scores (`build_query_hits`, `validate_object_hits`; one whose `seq_` scores do not read is
     /// the sort's, `TableSink::unread`).
     sorted_table: bool,
-    /// Whether the query's first Seq-align (after the sort, `sorted_first_global`) is `type
+    /// Whether the query's first Seq-align (after the sort, `front_global`) is `type
     /// global` (`PairwiseConfig::global`).
     global: bool,
     /// Under `-sorthits 3`, which compares the hits by the `seq_evalue` and `seq_percent_identity`
@@ -961,14 +961,8 @@ pub(super) fn print_object(
         // Whether the description table runs: not under matrix-only scoring, nor where the first
         // of the query's Seq-aligns after the sort of `-sorthits` or `-sorthsps` is `type global`
         // (`s_IsGlobalSeqAlign`). Without a sort, the first Seq-align read below decides; with a
-        // sort, the one that the sort puts first (`sorted_first_global`, after the query's
-        // Seq-aligns). For a Disc-seg's end alone, where any of them is `type global` the table
-        // is taken not to run (only NCBI's alignment display, or a comparison of the sort, reads
-        // the segments).
+        // sort, the one that the sort puts first (`front_global`, after the query's Seq-aligns).
         let mut table_runs = !matrix_only;
-        // Whether that first Seq-align is `type global` (`PairwiseConfig::global`): the query's
-        // HSP headers are NCBI's for a global alignment.
-        let mut global = false;
         let mut aligns = Vec::with_capacity(set.len());
         let mut align_s_idx = Vec::with_capacity(set.len());
         let mut runs: Vec<u32> = Vec::new();
@@ -1077,8 +1071,7 @@ pub(super) fn print_object(
         );
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if aligns.is_empty() && !sort.sorts() {
-                global = align.is_global();
-                table_runs &= !global;
+                table_runs &= !align.is_global();
                 table_steps = table_runs;
             }
             let read_by_table = sort.sorts() || runs_before.saturating_sub(1) < num_descriptions;
@@ -1231,6 +1224,16 @@ pub(super) fn print_object(
             row_ids.entry(row).or_insert(query_id);
             rows.push(row);
         }
+        // Whether the first Seq-align after the sort is `type global` (`front_global`; `None`
+        // where the sort does not reach its end: the report then ends at the sort, before any
+        // table or alignment).
+        let front = front_global(
+            (&aligns, &align_s_idx),
+            (&sorted_failures, &range_failures),
+            &sorted_unsupported,
+            sort,
+            tblastx,
+        );
         // With `end`, the table processes every run before the alignment display reads one
         // (`validate_object_hits` reads none past `end`).
         if table_steps && (check_table_eager || end.is_some()) {
@@ -1239,16 +1242,8 @@ pub(super) fn print_object(
             // Only under a sort (unsorted, the loop refuses one where the table does not run).
             catch_up_tables!(0);
             // The table runs unless the sort puts a `type global` Seq-align first; where the sort
-            // stops at a read (a Disc-seg's columns, `sorted_first_global`), so does the report.
-            if table_runs
-                && sorted_first_global(
-                    (&aligns, &align_s_idx),
-                    (&sorted_failures, &range_failures),
-                    &sorted_unsupported,
-                    sort,
-                    tblastx,
-                ) != Some(true)
-            {
+            // stops at a read (a Disc-seg's columns, `front_global`), so does the report.
+            if table_runs && front != Some(true) {
                 subjects.sources.truncate(sources_before);
                 stopped = Some((
                     q,
@@ -1266,25 +1261,10 @@ pub(super) fn print_object(
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
-        // Under a sort the Seq-align that the sort puts first decides whether the query is
-        // global and the table runs (`sorted_first_global`). Where the sort does not reach its
-        // end, the report ends at the sort, before any table or alignment.
-        let sorted_first = sort
-            .sorts()
-            .then(|| {
-                sorted_first_global(
-                    (&aligns, &align_s_idx),
-                    (&sorted_failures, &range_failures),
-                    &sorted_unsupported,
-                    sort,
-                    tblastx,
-                )
-            })
-            .flatten();
-        if sort.sorts() {
-            global = sorted_first == Some(true);
-        }
-        let sorted_table = table_runs && num_descriptions > 0 && sorted_first == Some(false);
+        // Under a sort the table runs unless the Seq-align that the sort puts first is `type
+        // global` (`front`); where the sort does not reach its end, the report ends at the sort.
+        let sorted_table =
+            sort.sorts() && table_runs && num_descriptions > 0 && front == Some(false);
         // Under a sort the scores of the Seq-aligns are read later where nothing else asks the
         // sort's reads here (`PlannedQuery::sort_unchecked`).
         let sort_checked = sorted_unread_table
@@ -1361,7 +1341,7 @@ pub(super) fn print_object(
             sort_unchecked: sort.sorts() && !sort_checked,
             table_rows: if table_steps { num_descriptions } else { 0 },
             sorted_table,
-            global,
+            global: front == Some(true),
             seq_scores: seq_table,
             sort_failures: (sorted_table
                 && !(sorted_failures.is_empty()
@@ -5645,20 +5625,25 @@ fn sort_values(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:559-566
-/// Under `-sorthits` or `-sorthsps`, whether the Seq-align that the sort puts first among one
-/// query's (`aligns`, with their runs `s_idxs`; the others as `sorted_conversions` takes them) is
-/// `type global`: `s_IsGlobalSeqAlign` of the sorted set, the front of which decides whether the
-/// description table runs. `None` where the sort does not reach its end (a value that a
-/// comparator reads does not read, or a Seq-align's scores or conversion do not read): NCBI's
-/// report then ends at the sort, before the table. A Disc-seg reads as a Std-seg that does not
-/// convert: its ranges and scores read, its columns throw (`GetAlignmentLength`'s `GetDenseg`).
-fn sorted_first_global(
+/// Whether the first of one query's Seq-aligns (`aligns`, after the split of ungapped ones, with
+/// their runs `s_idxs`; the others as `sorted_conversions` takes them), after the sort of
+/// `-sorthits` or `-sorthsps` where there is one, is `type global`: `s_IsGlobalSeqAlign` of the
+/// (sorted) set, the front of which decides whether the description table runs and whether the
+/// HSP headers are a global alignment's (`PairwiseConfig::global`). `None` where the sort does
+/// not reach its end (a value that a comparator reads does not read, or a Seq-align's scores or
+/// conversion do not read): NCBI's report then ends at the sort, before the table. A Disc-seg
+/// reads as a Std-seg that does not convert: its ranges and scores read, its columns throw
+/// (`GetAlignmentLength`'s `GetDenseg`).
+fn front_global(
     (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
     (failures, range_failures): (&[(usize, Stop)], &[(usize, [Option<Stop>; 2])]),
     unsupported: &[(usize, &'static str)],
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
 ) -> Option<bool> {
+    if !sort.sorts() {
+        return Some(aligns.first().is_some_and(ReadAlign::is_global));
+    }
     if !aligns.iter().any(ReadAlign::is_global) {
         return Some(false);
     }

@@ -1,0 +1,87 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12h_db9.fna
+           2 sequences; 2,200 total letters
+
+
+
+Query= prot 300 minus
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p2 prot 350                                                           629     0.0  
+z2 other minus                                                        629     0.0  
+
+
+
+pq  1    THTHTIFIHCSPRSLXLHRTMDSPISCYNRLASQIFITIADSQSANESSFLVGTHCILHS  60
+p2  400  ------------------------------------------------------------  341
+z2  1000 ...............*............................................  821
+
+pq  61   FGPLIRGADNETADDVVDVKAFIDDPSLKPKGNNLEVAVRVYTGDDCLNYENQTEDIISS  120
+p2  340  ------------------------------------------------------------  281
+z2  820  ............................................................  641
+
+pq  121  EKKKLEKAAYENKRRAATSIECDTLNSPYPKDNILLNGKGQASTRSIVMSIAGHTTLNDR  180
+p2  280  ------------------------------------------------------------  221
+z2  640  ............................................................  461
+
+pq  181  WSANNNFEKSDDMQFYTRGEGEKRTPAIIARIDTLFRSNREKEMCADAIRLDMESGAFYW  240
+p2  220  ------------------------------------------------------------  161
+z2  460  ............................................................  281
+
+pq  241  VVMPKIPATKDELTCLAMTIDWGQFGNTFCKSGRHFMVQLPKFTTANSYSGLENILSKLK  300
+p2  160  ------------------------------------------------------------  101
+z2  280  ............................................................  101
+
+
+Lambda      K        H
+   0.318    0.132    0.392 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 178089
+
+
+Query= prot 350
+
+Length=350
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.318    0.132    0.392 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 178089
+
+
+  Database: in/kb12h_db9.fna
+    Posted date:  Dec 5, 2026  2:26 PM
+  Number of letters in database: 2,200
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

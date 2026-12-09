@@ -130,7 +130,7 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     // taken in the order the seed stage saved them and sorted by the task (the comparator and
     // the sort are those below, so each query's hits come in the relative order the batch's
     // sort gives them).
-    let x_counts = (x_qgroup_batch && reuse_prelim_hits).then(|| {
+    let x_counts = x_qgroup_batch.then(|| {
         x_qgroup_par::counts(
             ungapped_hits
                 .iter()

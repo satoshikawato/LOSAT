@@ -273,8 +273,6 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
     let x_qgroup_batch = !UNGAPPED
         && x_qgroup_par::on()
         && !use_parallel
-        && parallel_pool.enabled()
-        && num_threads > 1
         && !verbose
         && !debug_mode
         && !blastn_debug

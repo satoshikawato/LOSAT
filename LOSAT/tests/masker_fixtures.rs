@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 167] = [
+const REFUSED_ROWS: [RefusedRow; 168] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1138,6 +1138,16 @@ const REFUSED_ROWS: [RefusedRow; 167] = [
     RefusedRow {
         program: "blast_formatter",
         name: "6j_tx_nframe",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "when reading the minus-strand subject frame in its row",
+    },
+    // The same frame of a TBLASTN row (a Std-seg) of a BLASTN archive's file (in/6j_bn_tn.asn):
+    // the row's form, not the report's program, reads the subject's empty Bioseq handle.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6j_bn_tn_frs",
         kind: "FailedLookup",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",

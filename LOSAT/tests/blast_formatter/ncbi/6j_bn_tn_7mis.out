@@ -1,0 +1,24 @@
+# BLASTN 2.17.0+
+# Query: qn test nucleotide query
+# Database: in/db/6h_n
+# Fields: query id, mismatches, evalue
+# 4 hits found
+qn	6	5.35e-152
+qn	6	5.35e-152
+qn	6	5.35e-152
+qn	6	5.35e-152
+# BLAST processed 1 queries
+# BLASTN 2.17.0+
+# Query: qp test protein query
+# Database: in/db/6h_n
+# Fields: query id, mismatches, evalue
+# 8 hits found
+qp	5	2.46e-73
+qp	6	8.58e-73
+qp	5	1.85e-72
+qp	11	0.91
+qp	16	7.0
+qp	6	1.10e-71
+qp	16	0.43
+qp	14	3.4
+# BLAST processed 1 queries

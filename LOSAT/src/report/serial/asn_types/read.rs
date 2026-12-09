@@ -22,10 +22,11 @@
 //!   `CRef<>` (`REF`), each element of a list of `CRef<>`s, and every such member in a skip:
 //!   `NULL` leaves it unset, `@n` is NCBI's error (no object is collected), `:Type value` naming
 //!   the declared type is the value, in a frame of its own; a value of another class is read as
-//!   NCBI reads it where the program keeps NCBI's registry of classes (rpsbproc, `Built`), else it
-//!   is NCBI's `CSerialException` where the program reports any with its own message (psiblast
-//!   and tblastn), and refused where what NCBI does with it depends on the types its process has
-//!   met before (`TypedReader::other_type`); an element of a list stated as `NULL` is held as the
+//!   NCBI reads it where the program keeps NCBI's registry of classes (`Built`: rpsbproc,
+//!   makeblastdb's entries and definition lines, the search strategy of
+//!   `-import_search_strategy`, the PSSM of `-in_pssm`, blast_formatter's archive), and refused
+//!   in the other readers, where what NCBI does with it depends on the types its process has met
+//!   before (`TypedReader::other_type`); an element of a list stated as `NULL` is held as the
 //!   empty reference NCBI's list holds (`Value::Null`);
 //! - INTEGER by the C++ storage of its member (`ReadInt4`, `ReadUint4`, `ReadInt8`, `ReadInt2`);
 //!   ENUMERATED by name (text) or by a number that has a name, INTEGER with named values by name or
@@ -148,24 +149,6 @@ impl<T: PostSink + ?Sized> PostSink for &mut T {
 impl<P: PostSink + ?Sized> ReplacedSink for P {
     fn replaced(&mut self, replaced: ReplacedChar) {
         self.post(Post::BadChar(replaced));
-    }
-}
-
-/// The posts of a reader ([`TypedReader`]): given to `sink` as they are made, but for those of a
-/// value of another class than the declared one (`TypedReader::other_type`, while `other` is
-/// set), which LOSAT refuses when it posts: such a post is noted (`other` becomes `Some(true)`),
-/// not given.
-struct Posts<P> {
-    sink: P,
-    other: Option<bool>,
-}
-
-impl<P: PostSink> PostSink for Posts<P> {
-    fn post(&mut self, post: Post) {
-        match &mut self.other {
-            Some(posted) => *posted = true,
-            None => self.sink.post(post),
-        }
     }
 }
 
@@ -379,7 +362,11 @@ pub(super) fn read_ber_value(bytes: &[u8], ty: u16) -> Read<Value> {
 /// reader kept of it in `encoding` (`Value::Delayed`), as NCBI's `CDelayBuffer::Update` reads
 /// them before a stream of another format writes the member (`write`): a new stream of that
 /// format over the bytes (its line or byte count starts at them), under a class frame of `class`
-/// and a member frame of `member` (`UpdateDelayedBuffer`), with what it posts.
+/// and a member frame of `member` (`UpdateDelayedBuffer`), with what it posts. It reads without
+/// the program's registry of classes ([`NoClasses`]): a value of another type in the bytes
+/// (`:Name`), which the first read skipped where the registry found its class, is refused here,
+/// where NCBI reads it with its registry and fails with `incompatible member type` (both end the
+/// run; LOSAT's text is its refusal).
 pub(super) fn read_delayed(
     encoding: Encoding,
     bytes: &[u8],
@@ -400,13 +387,13 @@ pub(super) fn read_delayed(
 
 /// [`read_delayed`] of the stream `inp`.
 fn update<I: Input>(inp: I, class: u16, member: &'static Member) -> Read<Value> {
-    let mut reader: TypedReader<I> = TypedReader::new(inp, Names::DELAYED, Vec::new());
+    let mut reader: TypedReader<I> = TypedReader::new(inp, Names::DELAYED, Vec::new(), NoClasses);
     // The read that kept the bytes met their UTF8String tags (and posted for the first).
     reader.utf8_once = Utf8TagOnce::POSTED;
     reader.start_object();
     let value = reader.delayed_member(class, member);
     reader.inp.drain_posts(&mut reader.posts);
-    (value.map_err(ReadError::from), reader.posts.sink)
+    (value.map_err(ReadError::from), reader.posts)
 }
 
 /// Objects one after another from one input (`ObjectStream::read_object`), each read by a new
@@ -425,15 +412,23 @@ pub(crate) struct ObjectStream<I: Input, P: PostSink = Vec<Post>, C: Classes = N
 impl<S: AsnSource> ObjectStream<TextInput<S>> {
     /// Objects in ASN.1 text from `src`, which LOSAT's messages call by `names`.
     pub(crate) fn text(src: S, names: Names) -> Self {
-        ObjectStream::text_posting(src, names, Vec::new())
+        ObjectStream::text_posting(src, names, Vec::new(), NoClasses)
+    }
+}
+
+impl<S: AsnSource, C: Classes> ObjectStream<TextInput<S>, Vec<Post>, C> {
+    /// [`text`](ObjectStream::text) in a program that keeps NCBI's registry of classes in
+    /// `classes` (`Built`).
+    pub(crate) fn text_with(src: S, names: Names, classes: C) -> Self {
+        ObjectStream::text_posting(src, names, Vec::new(), classes)
     }
 }
 
 impl<S: AsnSource, P: PostSink, C: Classes> ObjectStream<TextInput<S>, P, C> {
-    /// [`text`](ObjectStream::text) with the posts given to `posts` as they are made.
-    pub(crate) fn text_posting(src: S, names: Names, posts: P) -> Self {
+    /// [`text_with`](ObjectStream::text_with) with the posts given to `posts` as they are made.
+    pub(crate) fn text_posting(src: S, names: Names, posts: P, classes: C) -> Self {
         ObjectStream {
-            reader: TypedReader::new(TextInput::new(src, names), names, posts),
+            reader: TypedReader::new(TextInput::new(src, names), names, posts, classes),
             failed: false,
         }
     }
@@ -509,8 +504,8 @@ impl<S: AsnSource, P: PostSink, C: Classes> ObjectStream<TextInput<S>, P, C> {
 
     /// `:name` where a value of the type `declared` belongs, met by a hand grammar that has taken
     /// the name (`asn_text_reader::OtherPointer`): read on by the typed reader below `root` and
-    /// the pointer's steps (`TypedReader::other_type`), which ends with NCBI's error or LOSAT's
-    /// refusal.
+    /// the pointer's steps (`TypedReader::registered_other`), which ends with NCBI's error, or
+    /// LOSAT's refusal where the reader keeps no registry (`TypedReader::other_type`).
     #[cold]
     #[inline(never)]
     pub(crate) fn other_type(&mut self, root: u16, other: OtherPointer) -> ReadError {
@@ -523,7 +518,7 @@ impl<S: AsnSource, P: PostSink, C: Classes> ObjectStream<TextInput<S>, P, C> {
             if C::KEPT {
                 return r.registered_other(&name, false).map(drop);
             }
-            Err::<(), _>(r.other_type(&name, super::type_info(declared).name(), false))
+            Err::<(), _>(r.other_type(&name, super::type_info(declared).name()))
         });
         read.expect_err("a value of another type fails")
     }
@@ -532,8 +527,16 @@ impl<S: AsnSource, P: PostSink, C: Classes> ObjectStream<TextInput<S>, P, C> {
 impl<S: AsnSource> ObjectStream<BerReader<S>> {
     /// Objects in ASN.1 binary from `src`, which LOSAT's messages call by `names`.
     pub(crate) fn binary(src: S, names: Names) -> Self {
+        ObjectStream::binary_with(src, names, NoClasses)
+    }
+}
+
+impl<S: AsnSource, C: Classes> ObjectStream<BerReader<S>, Vec<Post>, C> {
+    /// [`binary`](ObjectStream::binary) in a program that keeps NCBI's registry of classes in
+    /// `classes` (`Built`).
+    pub(crate) fn binary_with(src: S, names: Names, classes: C) -> Self {
         ObjectStream {
-            reader: TypedReader::new(BerReader::new(src, names), names, Vec::new()),
+            reader: TypedReader::new(BerReader::new(src, names), names, Vec::new(), classes),
             failed: false,
         }
     }
@@ -545,17 +548,18 @@ impl<S: AsnSource> ObjectStream<BerReader<S>> {
     }
 }
 
-impl<S: AsnSource> ObjectStream<XmlInput<S>> {
-    /// Objects in NCBI's XML of the `style` from `src`, which LOSAT's messages call by `names`.
-    pub(crate) fn xml(src: S, style: XmlStyle, names: Names) -> Self {
+impl<S: AsnSource, C: Classes> ObjectStream<XmlInput<S>, Vec<Post>, C> {
+    /// Objects in NCBI's XML of the `style` from `src`, which LOSAT's messages call by `names`,
+    /// with the program's registry of classes in `classes` (`Built`).
+    pub(crate) fn xml_with(src: S, style: XmlStyle, names: Names, classes: C) -> Self {
         ObjectStream {
-            reader: TypedReader::new(XmlInput::new(src, style, names), names, Vec::new()),
+            reader: TypedReader::new(XmlInput::new(src, style, names), names, Vec::new(), classes),
             failed: false,
         }
     }
 }
 
-impl<I: Input> ObjectStream<I> {
+impl<I: Input, C: Classes> ObjectStream<I, Vec<Post>, C> {
     /// The next object, as the root type `root`, with the messages posted while it was read.
     pub(crate) fn read_object(&mut self, root: u16) -> Read<Value> {
         let reader = &mut self.reader;
@@ -565,7 +569,7 @@ impl<I: Input> ObjectStream<I> {
         self.failed |= value.is_err();
         (
             value.map_err(ReadError::from),
-            std::mem::take(&mut reader.posts.sink),
+            std::mem::take(&mut reader.posts),
         )
     }
 
@@ -574,14 +578,14 @@ impl<I: Input> ObjectStream<I> {
     pub(crate) fn read_typed<T>(
         &mut self,
         root: u16,
-        read: impl FnOnce(&mut TypedReader<I>) -> R<T>,
+        read: impl FnOnce(&mut TypedReader<I, Vec<Post>, C>) -> R<T>,
     ) -> Read<T> {
         let reader = &mut self.reader;
         reader.start_object();
         let value = reader.document(root, read).map_err(ReadError::from);
         reader.inp.drain_posts(&mut reader.posts);
         self.failed |= value.is_err();
-        (value, std::mem::take(&mut reader.posts.sink))
+        (value, std::mem::take(&mut reader.posts))
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:588-597
@@ -681,7 +685,7 @@ impl<I: Input, P: PostSink, C: Classes> ObjectStream<I, P, C> {
 
     /// Where the posts go.
     pub(crate) fn posts(&mut self) -> &mut P {
-        &mut self.reader.posts.sink
+        &mut self.reader.posts
     }
 
     /// The primitives of the stream, where the posts go and NCBI's registry of classes that the
@@ -689,7 +693,19 @@ impl<I: Input, P: PostSink, C: Classes> ObjectStream<I, P, C> {
     /// asks for types as the reader does.
     pub(crate) fn hand_parts(&mut self) -> (&mut I, &mut P, &mut C) {
         let reader = &mut self.reader;
-        (&mut reader.inp, &mut reader.posts.sink, &mut reader.built)
+        (&mut reader.inp, &mut reader.posts, &mut reader.built)
+    }
+
+    /// NCBI's registry of classes that the reader keeps (`Built`), which the program's other
+    /// streams go on with (one registry per process).
+    pub(crate) fn into_classes(self) -> C {
+        self.reader.built
+    }
+
+    /// NCBI's registry of classes that the reader keeps, for the program's other readers while
+    /// the stream is open.
+    pub(crate) fn classes_mut(&mut self) -> &mut C {
+        &mut self.reader.built
     }
 
     /// The primitives of the stream (where it stands: `Input::position`, the bytes it holds).
@@ -709,8 +725,8 @@ impl<I: Input, P: PostSink, C: Classes> ObjectStream<I, P, C> {
 pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = NoClasses> {
     pub(super) inp: I,
     frames: Vec<Frame>,
-    /// Where the posts go when they are made (`Posts`).
-    posts: Posts<P>,
+    /// Where the posts go when they are made (`PostSink`).
+    posts: P,
     /// Whether the values read are kept: not in a value that a hand grammar does not use
     /// (`ObjectStream::read_value`), except those that a hook reads (`hooks::reads_its_value`),
     /// which are read whole. A value that is not kept is still read as NCBI reads it: its posts,
@@ -739,8 +755,9 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
     utf8_once: Utf8TagOnce,
     /// What LOSAT's messages call the document, the reader and NCBI's part that allocates.
     names: Names,
-    /// The root type of the document being read (`document`), which scopes [`super::class_named`]
-    /// to the classes that NCBI's reader builds for that root (`NO_TYPE` outside a document read).
+    /// The root type of the document being read (`document`; `NO_TYPE` outside a document read):
+    /// a subject row reads a position past NCBI's storage only below a BLAST archive's root
+    /// (`hold_dim`, `count_place`, `position_past`, `read_integer`).
     root: u16,
     /// The levels of the nest that `typed::nest` reads, outermost first: NCBI's recursion of
     /// `ReadChoiceSimple` and `ReadContainer` as a list on the heap (`NestLevel`).
@@ -762,10 +779,16 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
 /// Whether a program's reader keeps NCBI's registry of classes ([`Built`]) or none
 /// ([`NoClasses`]), as a type of the reader, so that a reader that keeps none does no work for it
 /// per value read. A program keeps it where what NCBI does with a value of another type than the
-/// declared one (`:OtherType`) depends on the classes its process has built (rpsbproc, which
-/// reads it as NCBI does: `TypedReader::registered_other`); a reader that keeps none refuses such
-/// a value where NCBI's result depends on them (`TypedReader::other_type`).
-pub(crate) trait Classes: Default {
+/// declared one (`:OtherType`) depends on the classes its process has built, and reads such a
+/// value as NCBI does (`TypedReader::registered_other`): rpsbproc, makeblastdb's entries and
+/// definition lines, the search strategy of `-import_search_strategy`, the PSSM of `-in_pssm`
+/// and blast_formatter's archive. A reader that keeps none (makeprofiledb's, a delayed member
+/// read again) refuses such a value (`TypedReader::other_type`), as does the reader of the mask
+/// data of makeblastdb's `-mask_data` ([`NotingClasses`]), which notes the classes of what it
+/// reads in the run's registry all the same. A program's streams read with one registry, as
+/// NCBI's registry is its process's (`&mut Built` is the registry of a stream that the program
+/// goes on with).
+pub(crate) trait Classes {
     /// Whether the registry is kept.
     const KEPT: bool;
     /// [`Built::resolve`].
@@ -792,6 +815,54 @@ impl Classes for NoClasses {
     fn missing(&mut self, _: &Member) {}
     fn class_named(&self, _: &[u8]) -> Option<u16> {
         None
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1292-1294
+/// The registry of the reader of makeblastdb's `-mask_data` files: the classes of the values it
+/// reads are noted in the run's registry (the `Built` it holds, which the program lends it for
+/// each read), which the entries read after the mask data look in, as NCBI's mask reader builds
+/// them in its process's registry before the entries are read; a value of another type than the
+/// declared one in the mask data itself is refused as by a reader that keeps none (`KEPT`
+/// false).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NotingClasses(pub(crate) Built);
+
+impl Classes for NotingClasses {
+    const KEPT: bool = false;
+    #[inline(always)]
+    fn resolve(&mut self, ty: u16) {
+        self.0.resolve(ty);
+    }
+    #[inline(always)]
+    fn value(&mut self, ty: u16) {
+        self.0.value(ty);
+    }
+    #[inline(always)]
+    fn missing(&mut self, member: &Member) {
+        self.0.missing(member);
+    }
+    fn class_named(&self, _: &[u8]) -> Option<u16> {
+        None
+    }
+}
+
+impl<C: Classes + ?Sized> Classes for &mut C {
+    const KEPT: bool = C::KEPT;
+    #[inline(always)]
+    fn resolve(&mut self, ty: u16) {
+        (**self).resolve(ty);
+    }
+    #[inline(always)]
+    fn value(&mut self, ty: u16) {
+        (**self).value(ty);
+    }
+    #[inline(always)]
+    fn missing(&mut self, member: &Member) {
+        (**self).missing(member);
+    }
+    fn class_named(&self, name: &[u8]) -> Option<u16> {
+        (**self).class_named(name)
     }
 }
 
@@ -825,8 +896,13 @@ impl Classes for Built {
 /// the root of each object. A `CRef<>`'s type information is built on the type it points to
 /// (`CRefTypeInfo::GetTypeInfo`), so the member, variant or list element that holds a pointer has
 /// built the pointer's type before `ReadPointer` is given it (`GetPointedType`), and reading the
-/// pointer builds nothing more. rpsbproc, the program that keeps it (`Classes`), builds no class
-/// before it reads its input: its registry starts empty.
+/// pointer builds nothing more. A program that keeps it (`Classes`) starts it with the classes
+/// its process has built before it reads its input ([`starting`](Self::starting), the program's
+/// `Names::start`): none for rpsbproc, and, measured with NCBI 2.17.0, none for makeblastdb, the
+/// search strategy import and blast_formatter, the genetic code singleton's for the PSSM of
+/// `-in_pssm`; between two objects, the classes that the program builds at once are noted there
+/// ([`note_set`](Self::note_set), [`ClassSet`]: makeblastdb's after each entry and each sequence
+/// it adds, blast_formatter's after each archive it formats).
 ///
 /// The hand grammar (`asn_text_reader::Reader`, `rpsbproc::archive`) knows the type of each value
 /// it reads where it reads it, so a value notes its own class as its read starts
@@ -898,6 +974,17 @@ fn set(words: &mut [u64; BUILT_WORDS], class: u16) {
 }
 
 impl Built {
+    /// The registry of a process that has built the classes of the types `start` (`Names::start`)
+    /// before it reads its input: each noted as NCBI's reader notes it (`resolve`), so that the
+    /// classes noted by a hand grammar and those noted where NCBI's reader asks start equal.
+    pub(crate) fn starting(start: &[u16]) -> Self {
+        let mut built = Built::default();
+        for &ty in start {
+            built.resolve(ty);
+        }
+        built
+    }
+
     fn has(&self, ty: u16) -> bool {
         let ty = usize::from(ty);
         self.classes
@@ -1017,6 +1104,299 @@ impl Built {
             self.classes, self.shadow,
             "the classes noted at the values are those that NCBI's reader asks for"
         );
+    }
+
+    /// The classes of `set` built at once by the program between two objects, at one of its build
+    /// points ([`ClassSet`]): noted as NCBI's reader would note each (`resolve`), so that the
+    /// classes noted by a hand grammar and those noted where NCBI's reader asks stay equal.
+    pub(crate) fn note_set(&mut self, set: &ClassSet) {
+        for (word, built) in self.classes.iter_mut().zip(set.0) {
+            *word |= built;
+        }
+        #[cfg(debug_assertions)]
+        for (word, built) in self.shadow.iter_mut().zip(set.0) {
+            *word |= built;
+        }
+    }
+}
+
+/// Classes of the table that a program builds at once between the objects it reads (a build point
+/// of the program, [`Built::note_set`]), not where a reader asks for them: the classes that NCBI's
+/// walk of the types under a root builds ([`walk`](Self::walk)) and those whose type information a
+/// part of the program asks for ([`of`](Self::of)). The sets of NCBI 2.17.0's registry, logged at
+/// each `class not found`, are `tests/fixtures/asn1/built_sets.tsv` (`built_sets_tests.rs` checks
+/// each set against them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClassSet([u64; BUILT_WORDS]);
+
+impl ClassSet {
+    /// No class (a build point that builds nothing: blast_formatter's error archive).
+    pub(crate) const EMPTY: ClassSet = ClassSet([0; BUILT_WORDS]);
+
+    /// The classes of the types under a Seq-entry: makeblastdb's walk of each entry it reads
+    /// (`CSeqEntrySource`, `writedb::asn_source`), the 176 named classes of the table that the walk
+    /// reaches, `Seq-entry` among them.
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:465-497
+    pub(crate) const SEQ_ENTRY_WALK: ClassSet = ClassSet::walk(named::SEQ_ENTRY);
+
+    /// The classes of the definition lines of a sequence that makeblastdb adds
+    /// (`ExtractBioseqDeflines` in `x_EditAndAddBioseq`, `writedb::build_db`), and that
+    /// blast_formatter builds where the hits of an object come from a database.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:469-505
+    pub(crate) const DEFLINES: ClassSet =
+        ClassSet::of(&[named::BLAST_DEF_LINE_SET, named::BLAST_DEF_LINE]);
+
+    /// The classes of the XML of `-outfmt 5` (`BlastOutput` and the classes it is written with),
+    /// built by blast_formatter once it has formatted an object of that format, its hits'
+    /// classes aside ([`BLAST_OUTPUT_HITS`](Self::BLAST_OUTPUT_HITS)).
+    pub(crate) const BLAST_OUTPUT: ClassSet = ClassSet::of(&[
+        named::BLASTOUTPUT,
+        named::PARAMETERS,
+        named::ITERATION,
+        named::STATISTICS,
+    ]);
+
+    /// The classes of the hits of the XML of `-outfmt 5`, which its formatter makes for each
+    /// subject's Seq-aligns: built once blast_formatter has formatted an object whose results
+    /// hold a Seq-align in that format, none for an object without (NCBI 2.17.0's registry after
+    /// such an archive, `built_sets.tsv`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:460-470
+    pub(crate) const BLAST_OUTPUT_HITS: ClassSet = ClassSet::of(&[named::HIT, named::HSP]);
+
+    /// The classes that blast_formatter has built once it has formatted a search object, whatever
+    /// its queries, format and subjects: the genetic code singleton's classes (`Names::PSSM`'s
+    /// start), which every `CBlastOptions` makes. Measured with NCBI 2.17.0 after archives whose
+    /// queries are a Bioseq-set, a PSSM and a Seq-loc-list, at every format.
+    pub(crate) const OPTIONS: ClassSet = ClassSet::of(Names::PSSM.start);
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:199-220
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2096-2111
+    /// The classes that blast_formatter builds where the queries of the object it formats are a
+    /// Bioseq-set (`CTypeConstIterator<CBioseq>` over its Seq-entry): the walk of a Seq-entry
+    /// ([`SEQ_ENTRY_WALK`](Self::SEQ_ENTRY_WALK)), measured with NCBI 2.17.0 after a blastp
+    /// archive with hits and one without, a blastn archive and a bl2seq archive (`built_sets.tsv`,
+    /// whose 18 classes of the walk that the measure left out the reading of the archive had built
+    /// before). A PSSM's queries (`x_BuildQueryFromPssm`) and a Seq-loc-list's walk nothing.
+    pub(crate) const BIOSEQ_SET_QUERIES: ClassSet = ClassSet::SEQ_ENTRY_WALK;
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1850-1851
+    /// The classes that the pairwise report (`-outfmt` 0 to 4) builds for each alignment it shows
+    /// (`CTypeConstIterator<CDense_seg>` over a Seq-align, [`search`](Self::search)).
+    pub(crate) const PAIRWISE: ClassSet = ClassSet::search(named::SEQ_ALIGN, named::DENSE_SEG);
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2054-2058
+    /// The classes that the query-anchored reports (`-outfmt` 1 to 4) build for their alignments:
+    /// `CTypeConstIterator<CSeq_align>` over each Seq-align-set they show, which enters each
+    /// Seq-align, and the pairwise report's ([`PAIRWISE`](Self::PAIRWISE)) for each of them.
+    pub(crate) const QUERY_ANCHORED: ClassSet =
+        ClassSet::search(named::SEQ_ALIGN_SET, named::SEQ_ALIGN)
+            .union(ClassSet::search(named::SEQ_ALIGN, named::SEQ_ALIGN))
+            .union(ClassSet::PAIRWISE);
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:665-707
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-375
+    /// The classes that the Seq-annot of `-outfmt` 8, 9 and 12 is written with
+    /// (`x_WrapAlignmentInSeqAnnot`: the Seq-annot, its descriptors, and the User-objects of the
+    /// search's description), measured with NCBI 2.17.0; written only for a query
+    /// with alignments.
+    pub(crate) const SEQ_ANNOT: ClassSet = ClassSet::of(&[
+        named::SEQ_ANNOT,
+        named::ANNOT_DESCR,
+        named::ANNOTDESC,
+        named::USER_OBJECT,
+        named::USER_FIELD,
+    ]);
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-82
+    /// The class that the SAM report (`-outfmt 17`, `CBlast_SAM_Formatter` of the shared SAM
+    /// formatter) builds for the alignments it writes, measured with NCBI 2.17.0.
+    pub(crate) const SAM: ClassSet = ClassSet::of(&[named::USER_OBJECT]);
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:432-445
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1067-1130
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:563-572
+    /// The classes that the archive (`-outfmt 11`) of an object whose queries are a PSSM builds
+    /// where it is written from the queries (`WriteArchive` of their query factory, whose
+    /// `GetBioseqSet` makes the Bioseq-set of the queries), with or without hits, measured with
+    /// NCBI 2.17.0; none where it is written from the PSSM of the results (`WriteArchive` of a
+    /// PSSM, where the task is psiblast: `archive::Formatted::classes`).
+    pub(crate) const PSSM_ARCHIVE: ClassSet =
+        ClassSet::of(&[named::BIOSEQ_SET, named::DATE, named::DBTAG]);
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:201-209
+    /// The class that blast_formatter builds where the queries of the object are a Seq-loc-list,
+    /// whose sequences its scope fetches from the database: their data, at every format, with or
+    /// without hits, measured with NCBI 2.17.0; their definition lines'
+    /// ([`DEFLINES`](Self::DEFLINES)) where the report loads the queries: at every format but
+    /// the Seq-annots, and SAM only with hits (`archive::Formatted::loads_queries`).
+    pub(crate) const LOCATED_QUERIES: ClassSet = ClassSet::of(&[named::SEQ_DATA]);
+
+    /// The classes that NCBI's `GetTypeInfo` of each type of `types` builds ([`Built::resolve`]).
+    pub(crate) const fn of(types: &[u16]) -> ClassSet {
+        let mut set = ClassSet::EMPTY;
+        let mut at = 0;
+        while at < types.len() {
+            set = set.with(super::class_of(types[at]));
+            at += 1;
+        }
+        set
+    }
+
+    /// The set and the class `class` ([`NO_TYPE`] adds none).
+    const fn with(mut self, class: u16) -> ClassSet {
+        let class = class as usize;
+        if class < TYPE_COUNT {
+            self.0[class / 64] |= 1 << (class % 64);
+        }
+        self
+    }
+
+    /// The classes of the set and of `other`.
+    pub(crate) const fn union(mut self, other: ClassSet) -> ClassSet {
+        let mut word = 0;
+        while word < BUILT_WORDS {
+            self.0[word] |= other.0[word];
+            word += 1;
+        }
+        self
+    }
+
+    /// Whether the set holds the class `class`.
+    #[cfg(test)]
+    pub(crate) fn contains(&self, class: u16) -> bool {
+        let class = usize::from(class);
+        class < TYPE_COUNT && self.0[class / 64] & (1 << (class % 64)) != 0
+    }
+
+    // NCBI reference (598d8ae6): c++/include/serial/iterator.hpp:540-544
+    // NCBI reference (598d8ae6): c++/include/serial/impl/typeinfo.inl:53-58
+    // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:306-372
+    // NCBI reference (598d8ae6): c++/src/serial/continfo.cpp:201-205
+    // NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:129-133
+    /// The classes that NCBI builds when a `CTypeConstIterator` of the type `target` enters a value
+    /// of the class `root` (`CanEnter`, `MayContainType`): `CalcMayContainType` builds the type of
+    /// each member and variant of a class in order (`GetTypeInfo`) and asks it whether it is
+    /// `target` or may contain it (`IsOrMayContainType`: a list asks its element, a pointer or an
+    /// alias the type it leads to, a class its own members in turn), until the first that answers
+    /// yes, which ends the loop of the class and of each class that asks it, up to `root`. A class
+    /// asked again gives the answer it kept (`m_ContainedTypes`); one being asked answers
+    /// `recursion`, which is not yes, and a class whose loop ends with a `recursion` keeps no
+    /// answer (it is asked again where another member leads to it), `root` aside, which keeps no.
+    /// Unlike [`walk`](Self::walk), the members after a yes are not built.
+    pub(crate) const fn search(root: u16, target: u16) -> ClassSet {
+        // The answers kept: none, being asked, no (a yes ends the search).
+        const NONE: u8 = 0;
+        const ASKING: u8 = 1;
+        const NO: u8 = 2;
+        let mut set = ClassSet::EMPTY.with(super::class_of(root));
+        let mut kept = [NONE; TYPE_COUNT];
+        // The classes being asked, `root` first: each with its next member and whether a member
+        // answered `recursion`.
+        let mut asking = [(0u16, 0usize, false); TYPE_COUNT];
+        asking[0] = (root, 0, false);
+        kept[root as usize] = ASKING;
+        let mut depth = 1;
+        while depth > 0 {
+            let (class, at, recursion) = asking[depth - 1];
+            if at == item_count(class) {
+                depth -= 1;
+                kept[class as usize] = if recursion && depth > 0 { NONE } else { NO };
+                if depth > 0 {
+                    asking[depth - 1].2 |= recursion;
+                }
+                continue;
+            }
+            asking[depth - 1].1 = at + 1;
+            // The class that the member's type is or leads to (an alias's target, an anonymous
+            // list's element; `NO_TYPE` for another type).
+            let ty = super::class_of(item(class, at));
+            set = set.with(ty);
+            if ty == target {
+                return set;
+            }
+            if ty != NO_TYPE {
+                match kept[ty as usize] {
+                    NONE => {
+                        kept[ty as usize] = ASKING;
+                        asking[depth] = (ty, 0, false);
+                        depth += 1;
+                    }
+                    ASKING => asking[depth - 1].2 = true,
+                    _ => {}
+                }
+            }
+        }
+        set
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:355-372
+    /// The classes that NCBI builds when a `CTypeIterator` asks whether a value of the type `root`
+    /// may contain the type it looks for (`MayContainType`): `CalcMayContainType` asks for the type
+    /// of each member and variant, and each of those types is asked in turn, as are the element
+    /// of a list and the target of an alias, so that every type reachable from `root` is built:
+    /// the class of each (`asn_types::class_of`), `root`'s own among them. Each type is walked
+    /// once, in a stack of the table's size. NCBI's loop stops at the first member that may
+    /// contain the type looked for ([`search`](Self::search)); every type under a Seq-entry is
+    /// built where a Bioseq-set's queries are walked, as measured
+    /// ([`BIOSEQ_SET_QUERIES`](Self::BIOSEQ_SET_QUERIES)), the walk's one use in blast_formatter.
+    const fn walk(root: u16) -> ClassSet {
+        let mut set = ClassSet::EMPTY;
+        let mut seen = [false; TYPE_COUNT];
+        let mut stack = [0u16; TYPE_COUNT];
+        let mut depth = 0;
+        push(&mut stack, &mut depth, &mut seen, root);
+        while depth > 0 {
+            depth -= 1;
+            let ty = stack[depth];
+            set = set.with(super::class_of(ty));
+            match super::table::TYPES[ty as usize].kind {
+                Kind::Alias(target) => push(&mut stack, &mut depth, &mut seen, target),
+                Kind::List { element, .. } => push(&mut stack, &mut depth, &mut seen, element),
+                Kind::Sequence(span) | Kind::Choice(span) => {
+                    let mut at = span.0 as usize;
+                    while at < span.0 as usize + span.1 as usize {
+                        let member = super::table::MEMBERS[at].ty;
+                        push(&mut stack, &mut depth, &mut seen, member);
+                        at += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        set
+    }
+}
+
+/// The members and variants of the class `class` that [`ClassSet::search`] asks: a named list's
+/// one member is its list of elements.
+const fn item_count(class: u16) -> usize {
+    match super::table::TYPES[class as usize].kind {
+        Kind::Sequence(span) | Kind::Choice(span) => span.1 as usize,
+        Kind::List { .. } => 1,
+        _ => 0,
+    }
+}
+
+/// The type of the member `at` of the class `class` ([`item_count`]).
+const fn item(class: u16, at: usize) -> u16 {
+    match super::table::TYPES[class as usize].kind {
+        Kind::Sequence(span) | Kind::Choice(span) => super::table::MEMBERS[span.0 as usize + at].ty,
+        Kind::List { element, .. } => element,
+        _ => NO_TYPE,
+    }
+}
+
+/// The type `ty` put on the stack of [`ClassSet::walk`] (`depth` deep) unless it was seen before.
+const fn push(
+    stack: &mut [u16; TYPE_COUNT],
+    depth: &mut usize,
+    seen: &mut [bool; TYPE_COUNT],
+    ty: u16,
+) {
+    if !seen[ty as usize] {
+        seen[ty as usize] = true;
+        stack[*depth] = ty;
+        *depth += 1;
     }
 }
 
@@ -1383,14 +1763,11 @@ pub(super) fn set_flag_error(fail: Fail, member: &Member) -> Fail {
 }
 
 impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
-    fn new(inp: I, names: Names, posts: P) -> Self {
+    fn new(inp: I, names: Names, posts: P, built: C) -> Self {
         TypedReader {
             inp,
             frames: Vec::new(),
-            posts: Posts {
-                sink: posts,
-                other: None,
-            },
+            posts,
             keep: true,
             unkept: Vec::new(),
             outer: None,
@@ -1405,7 +1782,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
             held_members: Vec::new(),
             held_elements: Vec::new(),
             recent_ids: [None, None],
-            built: C::default(),
+            built,
         }
     }
 
@@ -1709,8 +2086,8 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     /// `declared`: `NULL` is none; `@n` is NCBI's error (makeblastdb's and psiblast's streams
     /// collect no object); `:Type` naming `declared` is the value in a named frame of that type,
     /// pushed here (`end_pointer` leaves it); a value of another type is read as NCBI reads it
-    /// where the program keeps NCBI's registry (`registered_other`), else it is NCBI's error where
-    /// what its process has read before does not show, and refused elsewhere (`other_type`).
+    /// where the program keeps NCBI's registry (`registered_other`), and refused elsewhere
+    /// (`other_type`).
     #[inline(always)]
     pub(super) fn begin_pointer(&mut self, declared: u16, skip: bool) -> R<Pointee> {
         match self.inp.read_pointer_type()? {
@@ -1743,7 +2120,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
                     if C::KEPT {
                         return self.registered_other(&name, skip);
                     }
-                    return Err(self.other_type(&name, declared_name, skip));
+                    return Err(self.other_type(&name, declared_name));
                 }
                 self.push(FrameKind::Named, declared, skip);
                 if let Some(top) = self.frames.last_mut() {
@@ -1751,61 +2128,6 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
                 }
                 Ok(Pointee::Other)
             }
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1173-1219
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1341-1361
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:435-445
-    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:127,192
-    /// `:name`, a value of the class `name`, where a `declared` belongs. NCBI's `MapType` finds
-    /// the class when its process has built its type information, and throws "class not found"
-    /// otherwise; found, the value is read as that class, and the read throws "incompatible member
-    /// type" after it, or its first error inside it. Each is a `CSerialException`, which
-    /// psiblast's and tblastn's PSSM reader report with a message of their own
-    /// (`Names::own_serial_message`; NCBI 2.17.0 rc 1 for `:Object-id`, `:Pssm`, `:No-such-type`
-    /// where params belongs and `:Bioseq` where the query belongs, text and binary, probe
-    /// D3c-3b): there the value is read as the class of that name reachable from the current
-    /// read's root (`class_named`), if any, and the read ends with the error. A class that the
-    /// root does not reach is one that the PSSM's read never builds, and nothing before the read
-    /// builds it (psiblast and tblastn read `-in_pssm` during `SetOptions` before opening any
-    /// database): "class not found" (NCBI 2.17.0 with a number that is not one inside
-    /// `:Blast4-cutoff`, `:Blast4-request`, `:Seq-submit`, `:Hit`, `:Blast-db-mask-info`,
-    /// `:Blast-mask-list`, `:Blast-def-line-set`, `:Blast-def-line`; probe D3c-3b probe9 and PR
-    /// #1633/#1640 R2 probes). What NCBI does only when it knows the class (a message posted while
-    /// the value is read, an error of another kind inside it: `:Object-id id x` is its exception
-    /// report, exit status 255, in probe9), a value of another class inside it, a skip
-    /// (`SkipPointer` skips a class it knows and stops at another) and the other streams
-    /// (makeblastdb and search-strategy import print the exception's own text, so
-    /// `own_serial_message` is false there) are LOSAT's refusal. A program that keeps NCBI's
-    /// registry (`Classes`) reads it as NCBI does instead (`registered_other`).
-    #[cold]
-    #[inline(never)]
-    fn other_type(&mut self, name: &[u8], declared: &str, skip: bool) -> Fail {
-        if skip || !self.names.own_serial_message || self.posts.other.is_some() {
-            return self.other_type_refusal(name, declared);
-        }
-        let root = self.outer.as_ref().map_or(self.root, |(root, _)| *root);
-        let Some(class) = super::class_named(root, name) else {
-            return Fail::serial(NcbiException::new(
-                CLASS_NOT_FOUND,
-                format!("class not found: {}", String::from_utf8_lossy(name)),
-            ));
-        };
-        self.posts.other = Some(false);
-        let read = self.read_other(class, false);
-        let posted = self.posts.other.take() == Some(true);
-        match read {
-            // NCBI's posts there depend on its registry: the refusal is LOSAT's alone (the posts
-            // were not given, `Posts`).
-            _ if posted => self.other_type_refusal(name, declared),
-            Ok(()) => throw_error(
-                READ_POINTER_INCOMPATIBLE,
-                self.inp.position(),
-                "incompatible member type",
-            ),
-            Err(fail @ Fail::Serial(_)) => fail,
-            Err(_) => self.other_type_refusal(name, declared),
         }
     }
 
@@ -1838,7 +2160,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         ))
     }
 
-    /// The value of the class `class` after `:name` (`other_type`, `registered_other`): read
+    /// The value of the class `class` after `:name` (`registered_other`): read
     /// (skipped in a skip) in a named frame of the class, as `ReadPointer` (`SkipPointer`) reads
     /// it, to `ReadOtherPointerEnd`.
     fn read_other(&mut self, class: u16, skip: bool) -> R<()> {
@@ -1850,10 +2172,13 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         self.end_pointer(value).map(drop)
     }
 
-    /// The refusal of `:name` (a value of the type `name`) where a `declared` belongs.
+    /// `:name`, a value of the type `name`, where a `declared` belongs, in a reader that keeps no
+    /// registry of classes (`NoClasses`): NCBI's `MapType` finds the class only when its process
+    /// has built its type information (`registered_other`), which this reader does not know, so
+    /// it is LOSAT's refusal.
     #[cold]
     #[inline(never)]
-    fn other_type_refusal(&self, name: &[u8], declared: &str) -> Fail {
+    fn other_type(&self, name: &[u8], declared: &str) -> Fail {
         let name = String::from_utf8_lossy(name);
         Fail::unsupported(format!(
             "':{name}', a value of the type {name} where a {declared} belongs ({}): whether \

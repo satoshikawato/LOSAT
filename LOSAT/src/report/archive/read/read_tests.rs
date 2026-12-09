@@ -14,6 +14,7 @@ use super::{seq_align_id, seq_loc_id, Archive, ArchiveReader, Message, Search, S
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_text_reader::real_of_parts;
+use crate::report::serial::asn_types::read::{Built, NoClasses};
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, text_stream, Encoding};
 use crate::report::serial::asn_types::table::{member, named};
@@ -32,11 +33,16 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+/// NCBI's registry of classes of blast_formatter before it reads the archive.
+fn archive_classes() -> Built {
+    Built::starting(Names::BLAST_ARCHIVE.start)
+}
+
 /// The archive objects of a text until `EndOfData`, and the reader's error that ended them.
 fn archives(text: &[u8]) -> (Vec<Archive>, Option<ReadError>) {
     let guessed = guess_encoding(text);
     assert_eq!(guessed.encoding.as_ref().ok(), Some(&Encoding::Text));
-    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
+    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE, archive_classes()));
     let mut out = Vec::new();
     while let Some((archive, posts)) = reader.next_archive() {
         assert!(posts.is_empty(), "{posts:?}");
@@ -143,8 +149,10 @@ const EDITED: [&str; 37] = [
 /// second object (the line of its post), the review's requests with both taxid lists (written
 /// by hand, a list on one line), two FilterString setters longer than a line, written on one
 /// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
-/// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real; D43).
-const BROKEN: [&str; 10] = [
+/// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
+/// database archives each followed by one whose message points to `:Blast-def-line` (the prefetch
+/// rows: read before any run has built that class, the second object is refused).
+const BROKEN: [&str; 13] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -155,6 +163,9 @@ const BROKEN: [&str; 10] = [
     "blast_formatter/in/fs_bn_Dlate.asn",
     "blast_formatter/in/d43_seq_evalue_int.asn",
     "blast_formatter/in/d43_seq_hspnum_real.asn",
+    "blast_formatter/in/db_def_line.asn",
+    "blast_formatter/in/db_matrix_def_line.asn",
+    "blast_formatter/in/bn_tn_def_line.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes
@@ -372,11 +383,17 @@ enum End {
 fn outcome(bytes: &[u8]) -> Result<(usize, End), Encoding> {
     let guessed = guess_encoding(bytes);
     let mut reader = match guessed.encoding {
-        Ok(Encoding::Text) => ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE)),
-        Ok(Encoding::Binary) => ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE)),
-        Ok(Encoding::Xml) => {
-            ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE))
+        Ok(Encoding::Text) => {
+            ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE, archive_classes()))
         }
+        Ok(Encoding::Binary) => {
+            ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE, archive_classes()))
+        }
+        Ok(Encoding::Xml) => ArchiveReader::xml(guessed.into_xml(
+            XmlStyle::Asn,
+            Names::BLAST_ARCHIVE,
+            archive_classes(),
+        )),
         Ok(other) => return Err(other),
         Err(stop) => panic!("{stop:?}"),
     };
@@ -522,7 +539,7 @@ fn the_objects_of_a_stream_end_as_ncbis_did() {
     }
 }
 
-/// Binary and XML archives read back through `ObjectStream::binary` and `ObjectStream::xml`
+/// Binary and XML archives read back through `ObjectStream::binary` and `ObjectStream::xml_with`
 /// produce the exact ASN.1 text of their text twins (single object and multi-object batches).
 #[test]
 fn binary_and_xml_archives_match_their_text_twins() {
@@ -546,9 +563,11 @@ fn binary_and_xml_archives_match_their_text_twins() {
     let read_to_text = |bytes: &[u8]| -> Vec<u8> {
         let guessed = guess_encoding(bytes);
         match guessed.encoding {
-            Ok(Encoding::Binary) => drain_to_text(&mut guessed.into_binary(Names::BLAST_ARCHIVE)),
+            Ok(Encoding::Binary) => {
+                drain_to_text(&mut guessed.into_binary(Names::BLAST_ARCHIVE, NoClasses))
+            }
             Ok(Encoding::Xml) => {
-                drain_to_text(&mut guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE))
+                drain_to_text(&mut guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE, NoClasses))
             }
             other => panic!("expected binary or XML, got {other:?}"),
         }
@@ -1730,11 +1749,17 @@ fn a_dense_seg_starts_list_is_held_as_int4s_until_a_wide_subject_start() {
 fn request_error(bytes: &[u8]) -> Option<ReadError> {
     let guessed = guess_encoding(bytes);
     let mut reader = match guessed.encoding {
-        Ok(Encoding::Text) => ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE)),
-        Ok(Encoding::Binary) => ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE)),
-        Ok(Encoding::Xml) => {
-            ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE))
+        Ok(Encoding::Text) => {
+            ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE, archive_classes()))
         }
+        Ok(Encoding::Binary) => {
+            ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE, archive_classes()))
+        }
+        Ok(Encoding::Xml) => ArchiveReader::xml(guessed.into_xml(
+            XmlStyle::Asn,
+            Names::BLAST_ARCHIVE,
+            archive_classes(),
+        )),
         other => panic!("{other:?}"),
     };
     while let Some(read) = reader.next_request() {
@@ -2572,7 +2597,11 @@ fn an_xml_dense_seg_start_is_read_as_its_text_is() {
         let edited = xml.replacen(&starts(0, 50), &starts(query, subject), 1);
         let guessed = guess_encoding(edited.as_bytes());
         assert_eq!(guessed.encoding.as_ref().ok(), Some(&Encoding::Xml));
-        let mut reader = ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE));
+        let mut reader = ArchiveReader::xml(guessed.into_xml(
+            XmlStyle::Asn,
+            Names::BLAST_ARCHIVE,
+            archive_classes(),
+        ));
         let (archive, posts) = reader.next_archive().expect("an object");
         assert!(posts.is_empty(), "{posts:?}");
         archive
@@ -2640,7 +2669,11 @@ fn an_xml_std_seg_interval_is_read_as_its_text_is() {
     let read = |edited: &str| {
         let guessed = guess_encoding(edited.as_bytes());
         assert_eq!(guessed.encoding.as_ref().ok(), Some(&Encoding::Xml));
-        let mut reader = ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE));
+        let mut reader = ArchiveReader::xml(guessed.into_xml(
+            XmlStyle::Asn,
+            Names::BLAST_ARCHIVE,
+            archive_classes(),
+        ));
         let (archive, posts) = reader.next_archive().expect("an object");
         assert!(posts.is_empty(), "{posts:?}");
         archive

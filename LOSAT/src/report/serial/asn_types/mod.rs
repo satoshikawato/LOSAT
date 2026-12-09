@@ -34,6 +34,8 @@ pub(crate) mod write;
 pub(crate) mod table;
 
 #[cfg(test)]
+mod built_sets_tests;
+#[cfg(test)]
 mod read_ber_tests;
 #[cfg(test)]
 mod read_pointer_tests;
@@ -309,50 +311,6 @@ pub(crate) enum Storage {
 /// The type `ty` of the table.
 pub(crate) fn type_info(ty: u16) -> &'static TypeInfo {
     &table::TYPES[usize::from(ty)]
-}
-
-/// The class of the table named `name` that the root type `root` reaches: a SEQUENCE, a CHOICE or
-/// a named SEQUENCE OF or SET OF (NCBI's implicit class), the types that NCBI's registry of
-/// classes holds by their names (`CClassTypeInfoBase::GetClassInfoByName`; an ENUMERATED or an
-/// alias is no class there) once its reader reads an object of `root`.
-// NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-252
-pub(crate) fn class_named(root: u16, name: &[u8]) -> Option<u16> {
-    if usize::from(root) >= table::TYPES.len() {
-        return None;
-    }
-    let mut seen = [false; table::TYPES.len()];
-    let mut todo = vec![root];
-    while let Some(ty) = todo.pop() {
-        let slot = usize::from(ty);
-        if seen[slot] {
-            continue;
-        }
-        seen[slot] = true;
-        let info = &table::TYPES[slot];
-        if !info.name().is_empty()
-            && info.name().as_bytes() == name
-            && matches!(
-                info.kind,
-                Kind::Sequence(_) | Kind::Choice(_) | Kind::List { .. }
-            )
-        {
-            return Some(ty);
-        }
-        match info.kind {
-            Kind::Sequence(span) | Kind::Choice(span) => {
-                todo.extend(span.members().iter().map(|member| member.ty));
-            }
-            Kind::List { element, .. } | Kind::Alias(element) => todo.push(element),
-            Kind::Integer(_)
-            | Kind::Enumerated { .. }
-            | Kind::Boolean
-            | Kind::Null
-            | Kind::Real
-            | Kind::String(_)
-            | Kind::Octets => {}
-        }
-    }
-    None
 }
 
 /// [`resolved`] as the table's index, at compile time.

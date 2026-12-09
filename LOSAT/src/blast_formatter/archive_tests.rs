@@ -727,7 +727,7 @@ fn next_request_matches_each_object_for_archive_databases() {
         let _ = each_object(&mut cursor, &mut |read, _| {
             let Some(search) = read.map_err(read_error)?.search.map_err(stop_error)? else {
                 out.push(None);
-                return Ok(());
+                return Ok(ClassSet::EMPTY);
             };
             let db_is_protein = search.request.db_is_protein();
             let db = match search.request.subject {
@@ -740,7 +740,7 @@ fn next_request_matches_each_object_for_archive_databases() {
                 db,
                 db_is_protein,
             )));
-            Ok(())
+            Ok(ClassSet::EMPTY)
         });
         out
     };
@@ -1321,5 +1321,552 @@ fn the_pruning_keeps_the_first_seq_aligns_and_hands_their_subject_ids() {
                 }
             }
         }
+    }
+}
+
+// What the process builds while it formats an archive is in NCBI's registry when the next archive
+// is read. `:Seq-code-table` (a class of the genetic code singleton, which no part of an archive
+// holds) in archive 2 is read as that class after a search object formatted, and is not found after
+// an error archive, which builds nothing; `:BlastOutput` is read as its class after an archive
+// formatted as `-outfmt 5` only. Either way the run ends with the loop's message alone (NCBI
+// 2.17.0: `{ }` as the value gives the same two lines whether the class is found or not); what
+// tells them apart is the read of a found class's value: a bad byte in its first string is posted
+// before the type check fails, and nothing is posted for a class that is not found (NCBI 2.17.0
+// blast_formatter, the same nine archives: the posts below, byte for byte, in the five found cases
+// and none in the four others).
+#[test]
+fn the_classes_built_by_formatting_an_archive_are_in_the_registry_of_the_next() {
+    let error_archive =
+        "Blast4-archive ::= { request { body get-request-info { request-id \"Error\" } }, results { } }\n";
+    // Each class's value with `é` (0xC3 0xA9) in its first VisibleString, and that string's
+    // place in the value as NCBI's post traces it.
+    let value_of = |name: &str| match name {
+        "Seq-code-table" => (
+            "{ code iupacna, num 1, one-letter TRUE, table { { symbol \"é\", name \"x\" } } }",
+            "table.E.symbol",
+        ),
+        "BlastOutput" => ("{ program \"é\" }", "program"),
+        "Seq-entry" => ("seq { id { local str \"é\" } }", "seq.id.E.local.str"),
+        "Blast-def-line" => ("{ title \"é\" }", "title"),
+        _ => unreachable!("{name}"),
+    };
+    let invalid = format!(
+        "LOSAT query/options error: Invalid input format for BLAST Archive.\n{}\n",
+        crate::wording::USER_MANUAL_FOOTER
+    );
+    for (first, name, outfmt, found) in [
+        (BN, "Seq-code-table", "0", true),
+        (BN, "Seq-code-table", "5", true),
+        (BN, "Seq-entry", "6", true),
+        (error_archive, "Seq-code-table", "0", false),
+        (error_archive, "Seq-code-table", "5", false),
+        (error_archive, "Seq-entry", "0", false),
+        (BN, "BlastOutput", "5", true),
+        (BN, "BlastOutput", "0", false),
+        (BN, "Blast-def-line", "0", false),
+    ] {
+        let (value, at) = value_of(name);
+        let (archive, line) = after_archive_with_message(first, name, value);
+        let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", outfmt]);
+        let posts = if found {
+            bad_char_posts(at, line)
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            (status, err),
+            (1, posts + &invalid),
+            "{name} after -outfmt {outfmt}"
+        );
+    }
+}
+
+/// NCBI's posts of the `é` (0xC3 0xA9) of a message's first VisibleString, at the place `at` of
+/// the value as NCBI's post traces it, on line `line` of the archive file.
+fn bad_char_posts(at: &str, line: usize) -> String {
+    [0xC3_u8, 0xA9]
+        .iter()
+        .map(|byte| {
+            format!(
+                "Error: (803.7) Blast4-archive.messages.E.{at}\n\
+                 Bad char [0x{byte:X}] in string at line {line}\né\n"
+            )
+        })
+        .collect()
+}
+
+/// An Error archive whose message is the value `value` of the class `name`, after the archive
+/// `first` and a blank line, and the line of the archive file that it starts on (the line after
+/// the blank one).
+fn after_archive_with_message(first: &str, name: &str, value: &str) -> (String, usize) {
+    let second = format!(
+        "Blast4-archive ::= {{ request {{ body get-request-info {{ request-id \"Error\" }} }}, \
+         results {{ }}, messages {{ :{name} {value} }} }}\n"
+    );
+    (
+        [first, "\n", &second].concat(),
+        first.matches('\n').count() + 2,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:713-723
+// The formats whose reports load no subject (the Seq-annots 8, 9 and 12 and the archive 11, which
+// `s_IsPrefetchFormat` leaves out) read no definition line of the database: after a database
+// archive with hits formatted in one of them, a definition line of the next archive is not found,
+// where after -outfmt 0 or 6 it is (NCBI 2.17.0 blast_formatter after the same archives formatted
+// in -outfmt 0, 6, 11 and 12; 8 and 9 by the same rule).
+#[test]
+fn the_formats_that_load_no_subject_build_no_definition_line_class() {
+    let first = fixture_archive("db");
+    let (archive, line) = after_archive_with_message(&first, "Blast-def-line", "{ title \"é\" }");
+    for (outfmt, found) in [
+        ("0", true),
+        ("6", true),
+        ("8", false),
+        ("9", false),
+        ("11", false),
+        ("12", false),
+    ] {
+        let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", outfmt]);
+        let posts = if found {
+            bad_char_posts("title", line)
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            (status, err),
+            (1, posts + &invalid_archive_text()),
+            "-outfmt {outfmt}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:460-470
+// The XML of -outfmt 5 makes its hits' classes (Hit, Hsp) only for an object whose results hold a
+// Seq-align: after an archive without one, a Hit or an Hsp of the next archive is not found, where
+// BlastOutput is (NCBI 2.17.0 blast_formatter after the same archives, with these values).
+#[test]
+fn the_xml_builds_its_hit_classes_only_after_an_archive_with_hits() {
+    let hsp = "{ num 1, bit-score { 1, 10, 0 }, score { 1, 10, 0 }, evalue { 1, 10, 0 }, \
+               query-from 1, query-to 1, hit-from 1, hit-to 1, qseq \"é\" }";
+    let without = String::from_utf8(bn_with(&[])).unwrap();
+    for (first, hits) in [(BN, true), (without.as_str(), false)] {
+        for (name, value, at, found) in [
+            ("Hit", "{ num 1, id \"é\" }", "id", hits),
+            ("Hsp", hsp, "qseq", hits),
+            ("BlastOutput", "{ program \"é\" }", "program", true),
+        ] {
+            let (archive, line) = after_archive_with_message(first, name, value);
+            let (status, _, err) = run_on(archive.as_bytes(), &["-outfmt", "5"]);
+            let posts = if found {
+                bad_char_posts(at, line)
+            } else {
+                String::new()
+            };
+            assert_eq!(
+                (status, err),
+                (1, posts + &invalid_archive_text()),
+                "{name} after an archive with hits: {hits}"
+            );
+        }
+    }
+}
+
+/// What blast_formatter formatted, as [`Formatted::classes`] reads it: an object whose queries are
+/// of the kind `queries`, in the format `outfmt`, whose results hold a Seq-align or not
+/// (`has_alignments`), with hits from a database whose subjects the report read, the pairwise
+/// reports' default counts, and an archive of the format 11 written from the object's queries.
+fn formatted(queries: QueryKind, outfmt: i32, has_alignments: bool) -> Formatted {
+    Formatted {
+        queries,
+        outfmt,
+        has_alignments,
+        shown: ReportCounts::default().shown(),
+        database: true,
+        report_read: true,
+        results_pssm: false,
+    }
+}
+
+/// Whether `form` ends with `suffix`, which is then cut from it.
+fn cut_suffix(form: &mut &str, suffix: &str) -> bool {
+    match form.strip_suffix(suffix) {
+        Some(rest) => {
+            *form = rest;
+            true
+        }
+        None => false,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:199-220
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1551
+// What blast_formatter builds once it has formatted an archive whose queries are a PSSM or a
+// Seq-loc-list (no walk of a Seq-entry), or a Bioseq-set of blastn's, measured with NCBI 2.17.0:
+// each point `after_archive_<A>_outfmt<n>` of `tests/fixtures/asn1/built_sets.tsv` holds the
+// classes found after the archive `<A>` formatted in the format `<n>` (with `_no_alignments`, at
+// `-num_alignments 0`; with `_no_descriptions`, at `-num_descriptions 0`; with `_prefetch_0`, at
+// `PRE_FETCH_SEQS_LIMIT=0`, else unset), and `read_archive_<A>` what the reading of the archive
+// built before. Every measured class is in `Formatted::classes`, and every class of it that the
+// measure left out is one the reading built. The archives searched a database: where the variable
+// is unset, the prefetch of the tables and of the pairwise reports reads their subjects; where it
+// is 0, a pairwise report reads one where its description table runs over a hit (not under
+// blastn's matrix-only scoring nor where the first Seq-align is `type global`) or it shows an
+// alignment (`pairwise::print_object`).
+#[test]
+fn the_classes_built_after_the_measured_archives_are_those_measured() {
+    use crate::report::serial::asn_types::{table::TYPES, type_info};
+    use std::collections::{BTreeMap, BTreeSet};
+    let fixture = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/asn1/built_sets.tsv"
+    ))
+    .unwrap();
+    let mut sets: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for line in fixture.lines().skip(1) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if let ["blast_formatter", point, class] = fields[..] {
+            sets.entry(point).or_default().insert(class);
+        }
+    }
+    let names = |set: ClassSet| -> BTreeSet<&'static str> {
+        (0..TYPES.len() as u16)
+            .filter(|&ty| set.contains(ty))
+            .map(|ty| type_info(ty).name())
+            .filter(|name| !name.is_empty())
+            .collect()
+    };
+    // Each archive: the kind of its queries, whether its results hold a Seq-align, whether its
+    // archive of the format 11 is written from the PSSM of its results, and whether the
+    // description table of the pairwise reports runs.
+    let archives: BTreeMap<&str, (QueryKind, bool, bool, bool)> = BTreeMap::from([
+        // psiblast -in_pssm against a protein database, with hits and without.
+        ("P1", (QueryKind::Pssm, true, false, true)),
+        ("P2", (QueryKind::Pssm, false, false, true)),
+        // The same two archives with the queries' PSSM added to their results, as the results
+        // of a search done by the service carry it (a local search's archive does not).
+        ("PB", (QueryKind::Pssm, true, true, true)),
+        ("P2B", (QueryKind::Pssm, false, true, true)),
+        // The archive with hits made a tblastn search of a nucleotide database.
+        ("TPh", (QueryKind::Pssm, true, false, true)),
+        // blastp of a query given as a location in the database, with hits and without, and
+        // blastn's with hits and without.
+        ("L", (QueryKind::SeqLocList, true, false, true)),
+        ("L0", (QueryKind::SeqLocList, false, false, true)),
+        ("Ln", (QueryKind::SeqLocList, true, false, true)),
+        ("Ln0", (QueryKind::SeqLocList, false, false, true)),
+        // `L` as a psiblast search, with a PSSM added to its results (whose query has its
+        // sequence data, or none) and without one.
+        ("LP", (QueryKind::SeqLocList, true, true, true)),
+        ("LPv", (QueryKind::SeqLocList, true, true, true)),
+        ("LPs", (QueryKind::SeqLocList, true, false, true)),
+        // blastn of a Bioseq-set against a database under matrix-only scoring, and with every
+        // Seq-align `type global`: no description table.
+        ("DM", (QueryKind::BioseqSet, true, false, false)),
+        ("DGA", (QueryKind::BioseqSet, true, false, false)),
+    ]);
+    let mut cells: BTreeMap<&str, usize> = BTreeMap::new();
+    for (point, measured) in &sets {
+        let Some((archive, mut form)) = point
+            .strip_prefix("after_archive_")
+            .and_then(|rest| rest.split_once("_outfmt"))
+        else {
+            continue;
+        };
+        let Some(&(queries, has_alignments, results_pssm, table_runs)) = archives.get(archive)
+        else {
+            panic!("{point}: the archive {archive} is not listed");
+        };
+        let prefetch_0 = cut_suffix(&mut form, "_prefetch_0");
+        let no_descriptions = cut_suffix(&mut form, "_no_descriptions");
+        let no_alignments = cut_suffix(&mut form, "_no_alignments");
+        let outfmt: i32 = form.parse().unwrap_or_else(|_| panic!("{point}"));
+        // Without the prefetch a table's rows read their subjects by their fields; the points
+        // without it are those of the pairwise reports, which read none of their own then.
+        assert!(!prefetch_0 || (0..=4).contains(&outfmt), "{point}");
+        let mut object = Formatted {
+            results_pssm,
+            ..formatted(queries, outfmt, has_alignments)
+        };
+        if no_descriptions {
+            object.shown.descriptions = 0;
+        }
+        if no_alignments {
+            object.shown.alignments = 0;
+        }
+        // Without the prefetch, a pairwise report reads a subject where its description table
+        // runs over a hit or it shows an alignment.
+        let Shown {
+            descriptions,
+            alignments,
+        } = object.shown;
+        object.report_read = !prefetch_0 || (table_runs && descriptions > 0) || alignments > 0;
+        let read = &sets[format!("read_archive_{archive}").as_str()];
+        let built = names(object.classes());
+        let missing: Vec<_> = measured.difference(&built).collect();
+        let unread: Vec<_> = built
+            .difference(measured)
+            .filter(|class| !read.contains(*class))
+            .collect();
+        assert!(
+            missing.is_empty() && unread.is_empty(),
+            "{point}: not built {missing:?}, built but not measured {unread:?}"
+        );
+        *cells.entry(archive).or_default() += 1;
+    }
+    for archive in archives.keys() {
+        assert!(cells.contains_key(archive), "{archive}: no measured point");
+    }
+}
+
+// The walk of a Seq-entry is built only for queries of a Bioseq-set: after an archive of a PSSM
+// or of a Seq-loc-list, `:Seq-feat`, `:Delta-ext`, `:Seq-annot` and `:Seq-entry` of the next
+// archive are not found at `-outfmt` 0 and 6 (NCBI 2.17.0 after a psiblast archive and a
+// Seq-loc-list one formatted in these formats), where they are after a Bioseq-set's.
+#[test]
+fn only_the_queries_of_a_bioseq_set_build_the_walk_of_a_seq_entry() {
+    for outfmt in [0, 6] {
+        for (queries, walked) in [
+            (QueryKind::BioseqSet, true),
+            (QueryKind::Pssm, false),
+            (QueryKind::SeqLocList, false),
+        ] {
+            let built = formatted(queries, outfmt, true).classes();
+            for class in [
+                named::SEQ_FEAT,
+                named::DELTA_EXT,
+                named::SEQ_ANNOT,
+                named::SEQ_ENTRY,
+            ] {
+                assert_eq!(
+                    built.contains(class),
+                    walked,
+                    "{queries:?} -outfmt {outfmt} class {class}"
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:201-209
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-753
+// The queries of a Seq-loc-list are fetched from the database, which builds their data whatever
+// the format and the hits, and their definition lines' classes where the report loads the
+// queries: not the Seq-annots 8, 9 and 12, and SAM only where the results hold a Seq-align, which
+// it writes (NCBI 2.17.0 after Seq-loc-list archives: `Blast-def-line` found after -outfmt 11
+// with hits and after 0, 6 and 11 without, not found after 12 with hits nor after 17 without).
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:431-445
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1121-1130
+// Here no hit comes from a database, so only the queries' loads count. The archive of -outfmt 11
+// written from the PSSM of the results (psiblast) calls no `GetBioseqSet` and loads no query
+// (NCBI 2.17.0 after a psiblast Seq-loc-list archive with a PSSM in its results, its query with
+// sequence data or without: `Blast-def-line` not found after -outfmt 11, `Seq-data` found; both
+// found without the PSSM). Before SAM's condition, -outfmt 17 without a Seq-align built them;
+// before the PSSM's, -outfmt 11 built them whatever the results held.
+#[test]
+fn the_queries_of_a_seq_loc_list_build_their_definition_lines_where_the_report_loads_them() {
+    for outfmt in 0..=18 {
+        for has_alignments in [false, true] {
+            for results_pssm in [false, true] {
+                let built = Formatted {
+                    database: false,
+                    results_pssm,
+                    ..formatted(QueryKind::SeqLocList, outfmt, has_alignments)
+                }
+                .classes();
+                assert!(built.contains(named::SEQ_DATA), "-outfmt {outfmt}");
+                assert_eq!(
+                    built.contains(named::BLAST_DEF_LINE),
+                    !matches!(outfmt, 8 | 9 | 12)
+                        && (outfmt != 17 || has_alignments)
+                        && (outfmt != 11 || !results_pssm),
+                    "-outfmt {outfmt}, alignments {has_alignments}, results pssm {results_pssm}"
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1551
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1916-1918
+// The pairwise reports 0 to 4 build the classes of their alignments only where they show one:
+// with -num_alignments 0 the set they display is cut to none, on which the display returns
+// before it enters a Seq-align (NCBI 2.17.0 after a psiblast archive and a Seq-loc-list one with
+// hits: `Dense-diag`, `Date-std` and `Giimport-id` not found after -outfmt 0, 1 and 3 with
+// -num_alignments 0, found after 0 and 1 without it). Before, -num_alignments 0 built them.
+#[test]
+fn the_pairwise_reports_build_no_alignment_class_where_they_show_no_alignment() {
+    for outfmt in 0..=4 {
+        for alignments in [0, 1, 250] {
+            let mut object = formatted(QueryKind::Pssm, outfmt, true);
+            object.shown.alignments = alignments;
+            let built = object.classes();
+            for class in [named::DENSE_DIAG, named::DATE_STD, named::GIIMPORT_ID] {
+                assert_eq!(
+                    built.contains(class),
+                    alignments > 0,
+                    "-outfmt {outfmt} -num_alignments {alignments} class {class}"
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1551
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1084-1091
+// The pairwise reports 0 to 4 build the classes of a subject's definition lines where the report
+// itself read a subject of the database (`report_read`: its prefetch, or a description table that
+// runs over a hit, or an alignment shown), whatever the counts: a description table that does not
+// run loads none (NCBI 2.17.0 after a blastn database archive under matrix-only scoring, and after
+// one whose Seq-aligns are each `type global`, with `PRE_FETCH_SEQS_LIMIT=0 -num_alignments 0`:
+// `Blast-def-line` not found, though `-num_descriptions` is 500; found with the variable unset or
+// with an alignment shown). Before, `-num_descriptions` above 0 built them.
+#[test]
+fn the_pairwise_reports_build_definition_lines_where_the_report_read_a_subject() {
+    for outfmt in 0..=4 {
+        for report_read in [false, true] {
+            for (descriptions, alignments) in [(0, 0), (0, 1), (1, 0), (500, 250)] {
+                let mut object = Formatted {
+                    report_read,
+                    ..formatted(QueryKind::BioseqSet, outfmt, true)
+                };
+                object.shown = Shown {
+                    descriptions,
+                    alignments,
+                };
+                assert_eq!(
+                    object.classes().contains(named::BLAST_DEF_LINE),
+                    report_read,
+                    "-outfmt {outfmt}, report read {report_read}, counts {descriptions} {alignments}"
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:432-445
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:563-572
+// The archive of the format 11 of an object whose queries are a PSSM builds the Bioseq-set of
+// its queries (`GetBioseqSet` of its query factory), unless the task is psiblast and the results
+// hold a PSSM, which the archive is then written from (NCBI 2.17.0: `Bioseq-set` and `Date` not
+// found after -outfmt 11 of psiblast archives whose results hold the PSSM, with hits and
+// without; found after the same archives without it, and after a tblastn one). No other
+// format builds it, nor a definition line of a PSSM's queries. Before, -outfmt 11 built it
+// whatever the results held.
+#[test]
+fn the_archive_of_a_pssm_builds_its_queries_bioseq_set_unless_written_from_the_results_pssm() {
+    for outfmt in 0..=18 {
+        for has_alignments in [false, true] {
+            for results_pssm in [false, true] {
+                let built = Formatted {
+                    database: false,
+                    results_pssm,
+                    ..formatted(QueryKind::Pssm, outfmt, has_alignments)
+                }
+                .classes();
+                assert_eq!(
+                    built.contains(named::BIOSEQ_SET),
+                    outfmt == 11 && !results_pssm,
+                    "-outfmt {outfmt}, alignments {has_alignments}, results pssm {results_pssm}"
+                );
+                assert!(!built.contains(named::BLAST_DEF_LINE), "-outfmt {outfmt}");
+            }
+        }
+    }
+}
+
+/// The index just after the `}` that closes the first `{` of `text` at or after `from` (the
+/// strings of the ASN.1 text skipped).
+fn block_end(text: &str, from: usize) -> usize {
+    let open = from + text[from..].find('{').expect("a block");
+    let mut depth = 0;
+    let mut quoted = false;
+    for (at, byte) in text.bytes().enumerate().skip(open) {
+        match byte {
+            b'"' => quoted = !quoted,
+            b'{' if !quoted => depth += 1,
+            b'}' if !quoted => {
+                depth -= 1;
+                if depth == 0 {
+                    return at + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("no end of the block at {from}");
+}
+
+/// The second object of `tests/blast_formatter/in/ps.asn`: the second round of a psiblast search,
+/// whose queries are the PSSM of the first, with hits from the protein database
+/// `tests/db_search/paja` (named absolute here: the lib tests run in the crate's directory).
+fn psiblast_pssm_object() -> String {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let file = std::fs::read_to_string(format!("{dir}/tests/blast_formatter/in/ps.asn")).unwrap();
+    let (start, _) = file.match_indices("Blast4-archive ::=").nth(1).unwrap();
+    let object = &file[start..];
+    let named = "subject database \"../db_search/paja\",";
+    assert_eq!(object.matches(named).count(), 1);
+    let database = format!("{dir}/tests/db_search/paja").replace('"', "\"\"");
+    object.replacen(named, &format!("subject database \"{database}\","), 1)
+}
+
+/// `object` (one search object, whose queries are a PSSM) with that PSSM in its results too
+/// (`pssm` after `search-stats`), as the results of a PSI-BLAST search of NCBI's servers carry it
+/// (`CRemoteBlast::GetPSSM`).
+fn with_results_pssm(object: &str) -> String {
+    let at = object.find("queries pssm ").unwrap() + "queries pssm ".len();
+    let pssm = &object[at..block_end(object, at)];
+    let end = block_end(object, object.find("\n  results {").unwrap());
+    let results = object[..end - 1].trim_end();
+    assert!(
+        results.ends_with('}'),
+        "the results end with their search-stats"
+    );
+    format!("{results},\n    pssm {pssm}\n  {}", &object[end - 1..])
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1551
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:432-445
+// The classes that a psiblast object whose queries are a PSSM builds follow the run's options and
+// the object's results, as NCBI 2.17.0 builds them after such an archive: `Dense-diag` of the
+// next archive is found after -outfmt 0 and not with -num_alignments 0; `Blast-def-line` is
+// found after -outfmt 0 with -num_descriptions 0 -num_alignments 0, whose prefetch reads the
+// subjects; `Bioseq-set` is found after -outfmt 11, and not where the results hold the PSSM
+// that the archive is then written from. Before, `Dense-diag` and `Bioseq-set` were found in
+// every case.
+#[test]
+fn the_classes_after_a_pssm_s_object_follow_the_options_and_the_results() {
+    let object = psiblast_pssm_object();
+    let with_pssm = with_results_pssm(&object);
+    let dense_diag = ("Dense-diag", "{ dim 2, ids { local str \"é\" } }");
+    let def_line = ("Blast-def-line", "{ title \"é\" }");
+    let bioseq_set = ("Bioseq-set", "{ release \"é\", seq-set { } }");
+    for (first, (name, value), words, found) in [
+        (&object, dense_diag, &["-outfmt", "0"][..], true),
+        (&object, dense_diag, &["-num_alignments", "0"][..], false),
+        (
+            &object,
+            def_line,
+            &["-num_descriptions", "0", "-num_alignments", "0"][..],
+            true,
+        ),
+        (&object, bioseq_set, &["-outfmt", "11"][..], true),
+        (&with_pssm, bioseq_set, &["-outfmt", "11"][..], false),
+    ] {
+        let (archive, _) = after_archive_with_message(first, name, value);
+        let (status, _, err) = run_on(archive.as_bytes(), words);
+        assert_eq!(
+            (
+                status,
+                err.contains("Error: (803.7) Blast4-archive.messages.E."),
+                err.ends_with(&invalid_archive_text())
+            ),
+            (1, found, true),
+            "{name} after {words:?}, results pssm {}:\n{err}",
+            std::ptr::eq(first, &with_pssm)
+        );
     }
 }

@@ -1445,10 +1445,7 @@ pub(super) fn print_object(
         },
         ancillary,
     );
-    let round_number = match inputs.iteration {
-        Ok(Some(number)) => number,
-        _ => 0,
-    };
+    let round_number = inputs.iteration.ok().flatten().unwrap_or(0);
 
     // `PrintProlog`; the prefetch (its variable read, its warning and the texts of its loads);
     // each query's `PrintOneResultSet` (psiblast's round number read at the first: a
@@ -1469,6 +1466,7 @@ pub(super) fn print_object(
     // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
     // database whose constructor did not (`tabular`'s rule); its warning follows its loads.
     if prefetched {
+        inputs.loaders.note_subjects_read();
         let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
         cell.keep(result).map_err(|error| cell.error_of(error))?;
     }
@@ -1484,6 +1482,7 @@ pub(super) fn print_object(
         Some((q, _, _)) => *q,
         None => planned.len(),
     };
+    note_shown_subjects_read(&planned[..write_end], counts.num_alignments, inputs.loaders);
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
     // per-query scratch buffers so peak heap stays bounded by a single query's hits.
     if write_end == 0 && stopped.is_none() {
@@ -1714,6 +1713,26 @@ pub(super) fn print_object(
         (preamble, html),
         error,
     ))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1551
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1577-1588
+/// Notes the subject reads of the queries that the report writes (`written`): a query's
+/// description table, where it runs (`table_rows`, `sorted_table`: not under matrix-only scoring
+/// nor where its first Seq-align is `type global`), loads the subject of each line it shows, its
+/// alignment display that of each of its first `num_alignments` hits (`-num_alignments`): either
+/// reads a subject's Bioseq from the database (`LoaderRun::subjects_read`).
+fn note_shown_subjects_read(
+    written: &[PlannedQuery<'_>],
+    num_alignments: usize,
+    loaders: &super::tabular::LoaderRun,
+) {
+    if written
+        .iter()
+        .any(|pq| pq.hits > 0 && (pq.table_rows > 0 || pq.sorted_table || num_alignments > 0))
+    {
+        loaders.note_subjects_read();
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

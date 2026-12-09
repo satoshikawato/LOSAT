@@ -1760,6 +1760,9 @@ impl LoaderState {
 #[derive(Default)]
 pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
+    /// Whether the current object's tabular or pairwise report read a subject's Bioseq from its
+    /// database itself ([`Self::subjects_read`]).
+    subjects_read: std::cell::Cell<bool>,
 }
 
 impl LoaderRun {
@@ -1768,6 +1771,26 @@ impl LoaderRun {
     /// handle's).
     pub(super) fn next_object(&self) {
         self.state.borrow_mut().flush_pending();
+        self.subjects_read.set(false);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-752
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
+    /// Whether the tabular or the pairwise report of the current object read a subject's Bioseq
+    /// from its database itself (`note_subjects_read`): its prefetch loaded the subjects
+    /// (`print_object`, `pairwise::print_object`), a table's row read its subject's Bioseq
+    /// (`TabularSpec::subject_fetch`; `slen` reads the length alone), or a pairwise report's
+    /// description table or alignment display showed a hit
+    /// (`pairwise::note_shown_subjects_read`), which builds the classes of the subject's
+    /// definition lines (`archive::Formatted::reads_subjects`).
+    pub(super) fn subjects_read(&self) -> bool {
+        self.subjects_read.get()
+    }
+
+    /// The current object's report read a subject's Bioseq from its database
+    /// ([`Self::subjects_read`]).
+    pub(super) fn note_subjects_read(&self) {
+        self.subjects_read.set(true);
     }
 
     /// `f`, whose lookups are of a hit that NCBI's report does not look up
@@ -3931,7 +3954,9 @@ pub(super) fn print_object(
     // frame).
     let mut looked_up = prefetched;
     let lookups = [false, true].map(|std_seg| spec.subject_lookup_rows(row_program, std_seg));
+    let fetches = [false, true].map(|std_seg| spec.subject_fetch_rows(row_program, std_seg));
     if prefetched {
+        inputs.loaders.note_subjects_read();
         sink.lookup(&mut Vec::new())?;
     }
     sink.post(&load_texts);
@@ -4010,6 +4035,9 @@ pub(super) fn print_object(
             if !looked_up && planned.looks_up_subject(&spec, lookup) {
                 looked_up = true;
                 sink.lookup(&mut out)?;
+            }
+            if planned.looks_up_subject(&spec, fetches[usize::from(std_row)]) {
+                inputs.loaders.note_subjects_read();
             }
             let hsp = if row.length_throws {
                 caught_hsp(&planned)

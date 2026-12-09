@@ -30,7 +30,9 @@ use super::{MaskInfo, MaskInterval, MaskList, MaskLoc, MaskPart, NullElement};
 use crate::report::serial::asn_ber_reader::BerReader;
 use crate::report::serial::asn_input::{Input, Names, TextInput, R};
 use crate::report::serial::asn_text_reader::StreamSource;
-use crate::report::serial::asn_types::read::{ObjectStream, Post, ReadError, TypedReader};
+use crate::report::serial::asn_types::read::{
+    Built, Classes, NotingClasses, ObjectStream, Post, ReadError, TypedReader,
+};
 #[cfg(test)]
 use crate::report::serial::asn_types::seq_id::read_seq_id;
 use crate::report::serial::asn_types::seq_id::{mandatory, read_seq_id_into};
@@ -158,8 +160,8 @@ struct Build;
 
 impl Build {
     /// A `Seq-interval` (of the type `ty`), its Seq-id in `id`.
-    fn seq_interval<I: Input>(
-        r: &mut TypedReader<I>,
+    fn seq_interval<I: Input, C: Classes>(
+        r: &mut TypedReader<I, Vec<Post>, C>,
         ty: u16,
         id: &mut Option<ParsedSeqId>,
     ) -> R<MaskInterval> {
@@ -189,8 +191,8 @@ impl Build {
     }
 
     /// A `Seq-point` (also the members `a` and `b` of a `Seq-bond`), its Seq-id in `id`.
-    fn seq_point<I: Input>(
-        r: &mut TypedReader<I>,
+    fn seq_point<I: Input, C: Classes>(
+        r: &mut TypedReader<I, Vec<Post>, C>,
         ty: u16,
         id: &mut Option<ParsedSeqId>,
     ) -> R<MaskInterval> {
@@ -222,8 +224,8 @@ impl Build {
     }
 
     /// A `Packed-seqpnt`: its points, its Seq-id in `seq_id`.
-    fn packed_seqpnt<I: Input>(
-        r: &mut TypedReader<I>,
+    fn packed_seqpnt<I: Input, C: Classes>(
+        r: &mut TypedReader<I, Vec<Post>, C>,
         ty: u16,
         parts: &mut Vec<MaskPart>,
         seq_id: &mut Option<ParsedSeqId>,
@@ -270,8 +272,8 @@ impl Build {
     /// Seq-loc around it at its end (`IdWalk::nested`). An element of `packed-int`, `mix` or
     /// `equiv` stated as `NULL` (an empty `CRef<>`) is where the walk dereferences it, if it gets
     /// that far (through the element's reference, for its range or for its own `CheckId`).
-    fn seq_loc_parts<I: Input>(
-        r: &mut TypedReader<I>,
+    fn seq_loc_parts<I: Input, C: Classes>(
+        r: &mut TypedReader<I, Vec<Post>, C>,
         parts: &mut Vec<MaskPart>,
         walk: &mut IdWalk,
         inner: &mut Vec<InnerWalk>,
@@ -330,8 +332,8 @@ impl Build {
     /// `equiv` (`seq_loc_parts`): its ranges appended to `parts`, its Seq-ids walked in `walk`
     /// (each read into the slot `seq_id`).
     #[inline(always)]
-    fn seq_loc_value<I: Input>(
-        r: &mut TypedReader<I>,
+    fn seq_loc_value<I: Input, C: Classes>(
+        r: &mut TypedReader<I, Vec<Post>, C>,
         index: usize,
         ty: u16,
         parts: &mut Vec<MaskPart>,
@@ -410,8 +412,8 @@ impl Build {
     /// One `Seq-loc` of `masks`: the ranges `CSeq_loc_CI` visits and `CSeq_loc::GetId()`, or the
     /// element stated as `NULL` that `GetId` dereferences (`inner`: the walks of a nest, kept
     /// from one mask to the next).
-    fn seq_loc<I: Input>(
-        r: &mut TypedReader<I>,
+    fn seq_loc<I: Input, C: Classes>(
+        r: &mut TypedReader<I, Vec<Post>, C>,
         inner: &mut Vec<InnerWalk>,
     ) -> R<Result<MaskLoc, NullElement>> {
         let mut parts = Vec::new();
@@ -428,7 +430,10 @@ impl Build {
     /// A `Blast-mask-list` (of the type `ty`). Its masks are kept up to the first one whose
     /// `GetId` dereferences an element stated as `NULL` (the mask itself, or one inside it), which
     /// is `MaskList::null_element`; the rest is read and dropped.
-    fn mask_list<I: Input>(r: &mut TypedReader<I>, ty: u16) -> R<MaskList> {
+    fn mask_list<I: Input, C: Classes>(
+        r: &mut TypedReader<I, Vec<Post>, C>,
+        ty: u16,
+    ) -> R<MaskList> {
         let mut masks = Vec::new();
         let mut null_element_at = None;
         let mut more = None;
@@ -463,7 +468,7 @@ impl Build {
     }
 
     /// A `Blast-db-mask-info`.
-    fn info<I: Input>(r: &mut TypedReader<I>) -> R<MaskInfo> {
+    fn info<I: Input, C: Classes>(r: &mut TypedReader<I, Vec<Post>, C>) -> R<MaskInfo> {
         let mut algo_id = 0;
         let mut algo_program = 0;
         let mut algo_options = Vec::new();
@@ -486,13 +491,16 @@ impl Build {
     }
 
     /// A `Blast-mask-list` read as the root (the continuation).
-    fn list<I: Input>(r: &mut TypedReader<I>) -> R<MaskList> {
+    fn list<I: Input, C: Classes>(r: &mut TypedReader<I, Vec<Post>, C>) -> R<MaskList> {
         Self::mask_list(r, named::BLAST_MASK_LIST)
     }
 }
 
 /// The element stated as `NULL` that the reader `r` just read, of the list `list`.
-fn null_element<I: Input>(r: &TypedReader<I>, list: &'static str) -> NullElement {
+fn null_element<I: Input, C: Classes>(
+    r: &TypedReader<I, Vec<Post>, C>,
+    list: &'static str,
+) -> NullElement {
     NullElement {
         list,
         position: r.position().to_string(),
@@ -587,14 +595,18 @@ fn unknown_encoding(name: &Path) -> MaskFileError {
 /// The bytes of a mask file, read in blocks as its objects are read.
 type FileSource = StreamSource<Box<dyn Read>>;
 
+/// The typed reader of the objects of a mask file (`Source`).
+type MaskReader<I> = TypedReader<I, Vec<Post>, NotingClasses>;
+
 /// Where the objects of a mask file come from: one stream for all objects of the file (only the
 /// bytes of the object being read are kept), each object read by a new state of NCBI's stream
-/// (`ObjectStream`).
+/// (`ObjectStream`), which notes the classes of what it reads in the registry it holds
+/// ([`NotingClasses`]: the run's for a read of [`MaskFileReader::noting`]).
 enum Source {
     /// ASN.1 text.
-    Text(Box<ObjectStream<TextInput<FileSource>>>),
+    Text(Box<ObjectStream<TextInput<FileSource>, Vec<Post>, NotingClasses>>),
     /// ASN.1 binary.
-    Binary(Box<ObjectStream<BerReader<FileSource>>>),
+    Binary(Box<ObjectStream<BerReader<FileSource>, Vec<Post>, NotingClasses>>),
 }
 
 /// A mask file read from the disk.
@@ -669,11 +681,11 @@ impl MaskFileReader {
         let src = StreamSource::new(input, &sample);
         let source = match format {
             MaskFileFormat::TextAsn => {
-                let stream = ObjectStream::text(src, Names::MASK);
+                let stream = ObjectStream::text_with(src, Names::MASK, NotingClasses::default());
                 Source::Text(Box::new(stream))
             }
             MaskFileFormat::BinaryAsn => {
-                let stream = ObjectStream::binary(src, Names::MASK);
+                let stream = ObjectStream::binary_with(src, Names::MASK, NotingClasses::default());
                 Source::Binary(Box::new(stream))
             }
         };
@@ -707,8 +719,8 @@ impl MaskFileReader {
     fn run<T>(
         &mut self,
         root: u16,
-        text: impl FnOnce(&mut TypedReader<TextInput<FileSource>>) -> R<T>,
-        binary: impl FnOnce(&mut TypedReader<BerReader<FileSource>>) -> R<T>,
+        text: impl FnOnce(&mut MaskReader<TextInput<FileSource>>) -> R<T>,
+        binary: impl FnOnce(&mut MaskReader<BerReader<FileSource>>) -> R<T>,
     ) -> Result<T, ReadError> {
         let (result, mut posts) = match &mut self.source {
             Source::Text(stream) => stream.read_typed(root, text),
@@ -716,6 +728,26 @@ impl MaskFileReader {
         };
         self.posts.append(&mut posts);
         result
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1292-1294
+    /// `read` of the reader (`next_info`, `next_list`) with the run's registry of classes `built`
+    /// as the stream's: the classes of the values read are noted in it, as NCBI's mask reader
+    /// builds them in its process's registry before makeblastdb reads the entries.
+    pub(crate) fn noting<T>(&mut self, built: &mut Built, read: impl FnOnce(&mut Self) -> T) -> T {
+        self.swap_classes(built);
+        let read = read(self);
+        self.swap_classes(built);
+        read
+    }
+
+    /// Swaps the stream's registry of classes with `built`.
+    fn swap_classes(&mut self, built: &mut Built) {
+        let classes = match &mut self.source {
+            Source::Text(stream) => stream.classes_mut(),
+            Source::Binary(stream) => stream.classes_mut(),
+        };
+        std::mem::swap(&mut classes.0, built);
     }
 
     /// The messages that NCBI's reader posted while it read the objects returned so far (and the

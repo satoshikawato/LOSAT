@@ -7,7 +7,11 @@ fn read_all_bioseqs(
     skip_unver: bool,
 ) -> Result<Vec<AsnBioseq>, WriteDbError> {
     let mut cursor = std::io::Cursor::new(input);
-    let mut stream = AsnStream::new(&mut cursor, format);
+    let mut stream = AsnStream::new(
+        &mut cursor,
+        format,
+        crate::report::serial::asn_types::read::Built::starting(Names::BIOSEQ.start),
+    );
     let mut utf8_once = Utf8TagOnce::default();
     let mut warn = |_: &[u8]| {};
     let mut out = Vec::new();

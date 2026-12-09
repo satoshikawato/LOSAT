@@ -870,21 +870,28 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
 }
 
 /// A protein Seq-align of one Dense-seg of 10 columns against the subject `subject`, with
-/// `num_ident` identities and, where given, the `seq_percent_identity` `seq`.
+/// `num_ident` identities and, where given, the `seq_percent_identity` `seq`; its `bit_score` is
+/// 100 (`real`), or with `int_bits` the `int` 162, a value of the other kind that does not read
+/// (`ReadAlign::scores` stops).
 fn identity_align(
     subject: &str,
     num_ident: u32,
-    seq: Option<u32>,
+    (seq, int_bits): (Option<u32>, bool),
 ) -> crate::report::serial::asn_types::Value {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
     let seq = seq.map_or(String::new(), |seq| {
         format!(", {{ id str \"seq_percent_identity\", value real {{ {seq}, 10, 0 }} }}")
     });
+    let bits = if int_bits {
+        "int 162"
+    } else {
+        "real { 100, 10, 0 }"
+    };
     let text = format!(
         "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
          {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
-         {{ id str \"bit_score\", value real {{ 100, 10, 0 }} }}, \
+         {{ id str \"bit_score\", value {bits} }}, \
          {{ id str \"num_ident\", value int {num_ident} }}{seq} }}, segs denseg {{ dim 2, \
          numseg 1, ids {{ local str \"q1\", local str \"{subject}\" }}, starts {{ 0, 0 }}, \
          lens {{ 10 }}, strands {{ plus, plus }} }} }}"
@@ -910,8 +917,8 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
         ([None, None], vec![true, false]),
     ] {
         let values = [
-            identity_align("s1", 9, seq[0]),
-            identity_align("s2", 5, seq[1]),
+            identity_align("s1", 9, (seq[0], false)),
+            identity_align("s2", 5, (seq[1], false)),
         ];
         let set: Vec<_> = values
             .iter()
@@ -922,6 +929,49 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
             sorted_read_hits(aligns.into_iter(), sort, false, 1),
             Some(read),
             "seq_percent_identity {seq:?}"
+        );
+    }
+}
+
+// Without the prefetch, a hit that NCBI's report never reads is not looked up, whatever its
+// Seq-aligns hold (review r9m H1): s2's scores do not read, but under `-sorthsps 1` the sort
+// compares none of its one HSP's values and the report reads s1 alone (`shown` 1). Where the sort
+// compares them (`-sorthits 1`, by bit score), NCBI's report ends at the sort: every hit is taken
+// as read (`None`), as the plan decides that stop.
+#[test]
+fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
+    use crate::report::hit_sort::ReportSort;
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let values = [
+        identity_align("s1", 9, (None, false)),
+        identity_align("s2", 5, (None, true)),
+    ];
+    let set: Vec<_> = values
+        .iter()
+        .map(|value| V::new(named::SEQ_ALIGN, value))
+        .collect();
+    let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+    assert!(aligns[1].scores().is_err());
+    for (sort, read) in [
+        (
+            ReportSort {
+                hits: None,
+                hsps: Some(1),
+            },
+            Some(vec![true, false]),
+        ),
+        (
+            ReportSort {
+                hits: Some(1),
+                hsps: None,
+            },
+            None,
+        ),
+    ] {
+        assert_eq!(
+            sorted_read_hits(aligns.iter().copied(), sort, false, 1),
+            read,
+            "{sort:?}"
         );
     }
 }

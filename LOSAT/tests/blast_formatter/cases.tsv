@@ -4240,6 +4240,16 @@ wkf_mg2_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mg2.asn -outfmt 6
 wkf_mu_m1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0
 wkf_mu_m1sh1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_mu.asn -max_target_seqs 1 -sorthits 1 -outfmt 0
 wkf_mu_m1_0	-archive in/wkf_mu.asn -max_target_seqs 1 -outfmt 0
+# Rows from wkf_r9_b2_nd1na1_sp1 on (line WQA item D63, review r9m H1, H2 and L1 of ad-WQA-63, 2026-12-09): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -cn, BLAST_USAGE_REPORT=false), each run twice with identical bytes. Inputs are in/wkf_mtl.asn with one edit each: in/wkf_r9_b2.asn = the bit_score of hit 2 (gb|ABXY|NAMEY) as `value int 162`, whose scores do not read; in/wkf_r9_s2.asn = hit 2 as a Std-seg of two segments, the second of query id lq9x, which does not convert to a Dense-seg; in/wkf_r9_pi.asn = seq_percent_identity 50 on pir|CD99| and 99 on gb|ABXY|NAMEY. Under a sort without the prefetch the report reads only its first max(-num_descriptions, -num_alignments) hits in the sorted order: hit 2, never read (its one HSP is never compared by -sorthsps 1 nor read by the table), neither loads nor blocks the name-only find of pir|AB12| in query gb||AB12 (wkf_r9_b2_*, wkf_r9_s2_*); -sorthits 3 puts gb|ABXY|NAMEY first by its seq_percent_identity, so it blocks that find (wkf_r9_pi_*). The rows ending in _pf (with the prefetch) and _ns (without a sort) are controls.
+wkf_r9_b2_nd1na1_sp1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r9_b2.asn -num_descriptions 1 -num_alignments 1 -sorthsps 1 -outfmt 0
+wkf_r9_b2_m1_sp1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r9_b2.asn -max_target_seqs 1 -sorthsps 1 -outfmt 0
+wkf_r9_b2_nd1na1_sp1_pf	-archive in/wkf_r9_b2.asn -num_descriptions 1 -num_alignments 1 -sorthsps 1 -outfmt 0
+wkf_r9_s2_nd1na1_sp1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r9_s2.asn -num_descriptions 1 -num_alignments 1 -sorthsps 1 -outfmt 0
+wkf_r9_s2_nd1na1_sh1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r9_s2.asn -num_descriptions 1 -num_alignments 1 -sorthits 1 -outfmt 0
+wkf_r9_s2_nd1na1_ns	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r9_s2.asn -num_descriptions 1 -num_alignments 1 -outfmt 0
+wkf_r9_pi_nd1na1_sh3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r9_pi.asn -num_descriptions 1 -num_alignments 1 -sorthits 3 -outfmt 0
+wkf_r9_pi_m1_sh3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r9_pi.asn -max_target_seqs 1 -sorthits 3 -outfmt 0
+wkf_r9_pi_nd1na1_sh3_pf	-archive in/wkf_r9_pi.asn -num_descriptions 1 -num_alignments 1 -sorthits 3 -outfmt 0
 # Rows from d65_bm2_11 on (line WQA-AR item D65, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build of 2.17.0 on ws), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs in/d65_bm2.xml and in/d65_bctrl2.xml: ncbi/bad_title_1_11_xml.out (NCBI's XML archive of in/bad1.asn) with the DefLine user field `>q1 query one` as `a&#xA;&#xA;b` and the first query's title `q1 query#one` as `q1 query&#x9;one` (in/d65_bctrl2.xml: `q1 queryXone`), made by web-qa-20261119/fix-d65/p/mk_b.py (probe P-D65). NCBI's ASN.1 text writer writes the UTF8String's two ends of line as they are and leaves them out of its line count: its 803.7 post of the TAB names line 23 of physical line 25; d65_bctrl2_11 has no post.
 d65_bm2_11	-archive in/d65_bm2.xml -outfmt 11
 d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11

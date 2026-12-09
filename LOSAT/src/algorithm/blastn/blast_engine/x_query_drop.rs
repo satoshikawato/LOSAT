@@ -32,9 +32,10 @@
 //! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
 //! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
 //! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
-//! or `-subject` records read under `-parse_deflines` (`Rule::found_queries`), whose SEQ of a
-//! subject that NCBI finds as a query is that query's letters, line RG item X7-2b and line RG-XT
-//! item X7-6) and no caller takes the hits' records
+//! (`Rule::found_queries`), whose SEQ of a sequence that NCBI finds as a query is that query's
+//! letters, line RG item X7-2b; with `-subject` records read under `-parse_deflines`, which NCBI
+//! finds as a query too, the batch keeps the letters of the queries found alone, line RG-XT item
+//! X7-6, `BatchQueries::Held`) and no caller takes the hits' records
 //! (their query rows), without `-query_loc` (its input records keep their letters), and for the
 //! records read before the search only (not a streamed search, and not `run_local`, whose caller
 //! holds its records).
@@ -139,9 +140,11 @@ pub(super) struct Rule<'a> {
     /// RG item X7-2b: SAM's SEQ of the found query). A sequence with such an id in a volume whose
     /// first header has none finds no letters kept, and LOSAT refuses it there
     /// (`report::query_bioseq::compare_found`).
-    /// Or the run reads `-subject` records under `-parse_deflines`: NCBI's scope finds such a
-    /// record as a query of its id (line RG-XT item X7-6, `query_batch::SubjectFinds`), resolved
-    /// after the reading, so the option decides.
+    /// Not for `-subject` records read under `-parse_deflines`, which NCBI's scope finds as a query
+    /// of their id too (line RG-XT item X7-6, `query_batch::SubjectFinds`): their finds are
+    /// resolved before each batch's search, so the batch keeps the letters of the queries found
+    /// alone (`BatchQueries::Held`) and a run without a find drops them all (review RR of #1991,
+    /// N2).
     pub found_queries: bool,
 }
 
@@ -901,17 +904,19 @@ fn add_unpack_time(t0: Option<std::time::Instant>) {
 
 /// The query records of a batch as `search_query_batch` reads them: shared with other readers, or
 /// held by the caller alone (the loop's batch taken from a `Store`, whose letters were made when it
-/// was taken), whose letters the batch drops after its last reader of them.
+/// was taken), whose letters the batch drops after its last reader of them, but those of the
+/// records at the positions `keep` (the queries that `-subject` records are found as, whose letters
+/// a report reads in a record's place: `SubjectFinds::queries`, line RG-XT item X7-6; none else).
 pub(super) enum BatchQueries<'r> {
     Shared(&'r [FastaRecord]),
-    Held(&'r mut [FastaRecord]),
+    Held(&'r mut [FastaRecord], &'r [usize]),
 }
 
 impl BatchQueries<'_> {
     pub(super) fn records(&self) -> &[FastaRecord] {
         match self {
             BatchQueries::Shared(records) => records,
-            BatchQueries::Held(records) => records,
+            BatchQueries::Held(records, _) => records,
         }
     }
 
@@ -919,26 +924,30 @@ impl BatchQueries<'_> {
     pub(super) fn letters(&self) -> Letters<'_> {
         match self {
             BatchQueries::Shared(records) => Letters { records },
-            BatchQueries::Held(records) => Letters { records },
+            BatchQueries::Held(records, _) => Letters { records },
         }
     }
 
     /// The batch has encoded its letters and searched its query chunks: the letters of records the
     /// caller holds alone are dropped (with the switch).
     pub(super) fn after_encoding(&mut self) {
-        let BatchQueries::Held(records) = self else {
+        let BatchQueries::Held(records, keep) = self else {
             return;
         };
         if !on() {
             return;
         }
-        let mut letters = 0;
-        for record in records.iter_mut() {
+        let (mut dropped, mut letters) = (0, 0);
+        for (at, record) in records.iter_mut().enumerate() {
+            if keep.contains(&at) {
+                continue;
+            }
+            dropped += 1;
             letters += record.sequence.len() as u64;
             record.sequence = Vec::new();
         }
         BATCHES.fetch_add(1, Ordering::Relaxed);
-        RECORDS.fetch_add(records.len() as u64, Ordering::Relaxed);
+        RECORDS.fetch_add(dropped, Ordering::Relaxed);
         LETTERS.fetch_add(letters, Ordering::Relaxed);
     }
 }

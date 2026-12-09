@@ -1072,12 +1072,12 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
 // After a sort the description table and `PruneSeqalign` read the hits again from the flat
-// Seq-align set: a group joins the hit before it where the last HSP of that one and its first
-// continue it, and chains of such groups are one hit.
+// Seq-align set, each Seq-align against the one before: a group joins the hit before it where
+// its first HSP continues that one's last, chains of such groups are one hit, and an HSP inside a
+// group that does not continue the one before it starts a new hit.
 #[test]
-fn join_sorted_joins_each_group_that_continues_the_hit_before() {
-    let mut order = vec![1, 2, 3, 4, 5];
-    let mut hsps: HashMap<u32, Vec<usize>> = [
+fn read_sorted_hits_joins_and_splits_by_each_hsp_against_the_one_before() {
+    let hsps: HashMap<u32, Vec<usize>> = [
         (1, vec![10]),
         (2, vec![20, 21]),
         (3, vec![30]),
@@ -1086,20 +1086,33 @@ fn join_sorted_joins_each_group_that_continues_the_hit_before() {
     ]
     .into_iter()
     .collect();
-    // 21 -> 30 and 30 -> 40 continue (the last HSP of the group before, the first of the next).
-    let joined = join_sorted(&mut order, &mut hsps, |(_, &last), (_, &first)| {
-        matches!((last, first), (21, 30) | (30, 40))
-    });
-    assert_eq!(joined, vec![(3, 2), (4, 2)]);
-    assert_eq!(order, vec![1, 2, 5]);
-    assert_eq!(hsps[&2], vec![20, 21, 30, 40]);
-    assert!(!hsps.contains_key(&3) && !hsps.contains_key(&4));
-    // The first HSP of a group (20) does not decide: none joins.
-    let mut order = vec![1, 2];
-    let mut hsps: HashMap<u32, Vec<usize>> =
-        [(1, vec![10]), (2, vec![20, 21])].into_iter().collect();
-    assert!(join_sorted(&mut order, &mut hsps, |(_, &last), _| last == 20).is_empty());
-    assert_eq!(order, vec![1, 2]);
+    let read = |order: &[u32], continues: &dyn Fn(usize, usize) -> bool| {
+        read_sorted_hits(
+            order,
+            |group| hsps[&group].len(),
+            |(before, b), (group, k)| continues(hsps[&before][b], hsps[&group][k]),
+        )
+    };
+    // Inside a group every HSP continues; 21 -> 30 and 30 -> 40 too: groups 2, 3, 4 are one hit.
+    let joined = |last: usize, first: usize| {
+        matches!((last, first), (20, 21) | (21, 30) | (30, 40))
+    };
+    assert_eq!(
+        read(&[1, 2, 3, 4, 5], &joined),
+        Some(vec![
+            vec![(1, 0..1)],
+            vec![(2, 0..2), (3, 0..1), (4, 0..1)],
+            vec![(5, 0..1)],
+        ])
+    );
+    // 21 does not continue 20: group 2 is two hits, the second joined by group 3.
+    let split = |last: usize, first: usize| matches!((last, first), (21, 30));
+    assert_eq!(
+        read(&[1, 2, 3], &split),
+        Some(vec![vec![(1, 0..1)], vec![(2, 0..1)], vec![(2, 1..2), (3, 0..1)]])
+    );
+    // Each hit one whole group: the groups stand (`None`).
+    assert_eq!(read(&[1, 2, 3], &|last, first| last / 10 == first / 10), None);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3064-3099

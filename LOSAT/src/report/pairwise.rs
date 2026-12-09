@@ -8,6 +8,7 @@ use super::html_ids::HtmlHeading;
 use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
 use super::serial::asn_text::format_i64;
 use super::serial::seqalign::{AlignRow, RowRangeError};
+use HitKey;
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
@@ -638,8 +639,8 @@ fn seen_row_range(
 /// the subjects `oids` (their hits in `grouped`), in their order (`seen_row_range`).
 fn read_row_range<'a>(
     remaps: bool,
-    mut oids: impl Iterator<Item = &'a u32>,
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    mut oids: impl Iterator<Item = &'a HitKey>,
+    grouped: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
     row: AlignRow,
 ) -> Option<RowRangeError> {
     oids.find_map(|oid| {
@@ -758,12 +759,12 @@ pub(crate) fn unported_anchored_free(app: &str) -> String {
 fn sort_stop(
     sort: super::hit_sort::ReportSort,
     remaps: bool,
-    order: &[u32],
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    order: &[HitKey],
+    grouped: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
 ) -> Option<EmptyRowsStop> {
     // Whether the subject holds an HSP with empty rows that the mapper rewrote: its Dense-seg
     // throws.
-    let mapped_empty = |oid: &u32| {
+    let mapped_empty = |oid: &HitKey| {
         let hits = &grouped[oid];
         hits.iter().any(|hit| hit.rows_empty()) && mapper_rewrites(remaps, hits)
     };
@@ -1342,8 +1343,8 @@ impl SubjectHeading<'_> {
     }
 }
 
-/// The heading of subject `s_idx` of `group` in a report whose subjects' parsed Seq-ids are
-/// `parsed` (by subject index): the definition lines of one with them (`DatabaseHeading::loaded`
+/// The heading of hit `key` of `group` (its subject's) in a report whose subjects' parsed
+/// Seq-ids are `parsed` (by subject index): the definition lines of one with them (`DatabaseHeading::loaded`
 /// with `gapped`, `Skipped` where its load throws: `thrown`, `QuerySections::thrown`), else a
 /// database sequence's stored title (`database`, the sources `sources`) or a `-subject` record's
 /// title.
@@ -1354,14 +1355,14 @@ fn group_heading<'g>(
     database: bool,
     gapped: bool,
     thrown: bool,
-    s_idx: u32,
+    key: HitKey,
 ) -> SubjectHeading<'g> {
-    let title = &group.subject_titles[&s_idx];
+    let (title, s_idx) = (&group.subject_titles[&key], group.subject(key));
     match parsed_subject(parsed, s_idx) {
         Some(subject) => SubjectHeading::Database(DatabaseHeading::loaded(
             subject,
             gapped,
-            group.own_hsps(s_idx),
+            group.own_hsps(key),
             thrown,
         )),
         None if database => {
@@ -1371,8 +1372,8 @@ fn group_heading<'g>(
     }
 }
 
-/// The alignments of the HSPs `part` of subject `s_idx` of `group` (its heading with the first):
-/// the subject's heading is `heading_of(s_idx)` (a database heading or a `-subject` record's,
+/// The alignments of the HSPs `part` of hit `key` of `group` (its heading with the first): the
+/// heading of the hit's subject is `heading_of(key)` (a database heading or a `-subject` record's,
 /// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
 /// `-subject` records' parsed Seq-ids), each HSP by `write_hsp`. With `-html` (`config.html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
@@ -1385,20 +1386,20 @@ fn write_subject_part<'h, W: Write>(
     writer: &mut W,
     probe: Option<&mut FormatProbe<'_>>,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    s_idx: u32,
+    key: HitKey,
     part: std::ops::Range<usize>,
     protein: bool,
     config: &PairwiseConfig,
     records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
-    heading_of: impl Fn(u32) -> SubjectHeading<'h>,
+    heading_of: impl Fn(HitKey) -> SubjectHeading<'h>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
     // Made only where asked (`-html`, or ids that the display compares).
-    let heading = |s_idx| {
+    let heading = |key| {
         group.heading(
-            s_idx,
+            key,
             |a, b| config.seq_align_ids_match(a, b),
             |subject| {
                 let html_throws = config
@@ -1409,12 +1410,13 @@ fn write_subject_part<'h, W: Write>(
             },
         )
     };
-    let (hits, indices) = (
-        &group.subject_hits[&s_idx],
-        &group.subject_hit_indices[&s_idx],
+    let (hits, indices, s_idx) = (
+        &group.subject_hits[&key],
+        &group.subject_hit_indices[&key],
+        group.subject(key),
     );
-    if !config.seq_align_ids.is_empty() && heading(s_idx).continued {
-        let skip_id = heading_of(s_idx).skip_id(records, oids, s_idx);
+    if !config.seq_align_ids.is_empty() && heading(key).continued {
+        let skip_id = heading_of(key).skip_id(records, oids, s_idx);
         return write_continued_subject_part(
             writer, probe, &skip_id, hits, indices, part, write_hsp,
         );
@@ -1423,10 +1425,10 @@ fn write_subject_part<'h, W: Write>(
     let html = config.html.as_ref().map(|report| HtmlHeading {
         report,
         s_idx,
-        rank: heading(s_idx).rank,
+        rank: heading(key).rank,
         posts: &posts,
     });
-    match heading_of(s_idx) {
+    match heading_of(key) {
         SubjectHeading::Database(heading) => write_database_subject_alignments_part(
             writer, probe, heading, protein, records, oids, s_idx, hits, indices, part, html,
             place, write_hsp,
@@ -1487,12 +1489,13 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     subject_sources: &[super::defline::SourceTaxname],
     loads: &crate::report::db_subject::HitLoads,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    s_idx: u32,
+    key: HitKey,
     part: std::ops::Range<usize>,
     row_masks: HtmlRowMasks<'_>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     decoration: &D,
 ) -> io::Result<()> {
+    let s_idx = group.subject(key);
     if let Some(id) = config.unreadable_query_id(parsed_subjects, s_idx) {
         return write_database_subject_alignments_part(
             writer,
@@ -1502,8 +1505,8 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
             parsed_subjects,
             None,
             s_idx,
-            &group.subject_hits[&s_idx],
-            &group.subject_hit_indices[&s_idx],
+            &group.subject_hits[&key],
+            &group.subject_hit_indices[&key],
             part,
             None,
             place,
@@ -1514,13 +1517,14 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         writer,
         probe,
         group,
-        s_idx,
+        key,
         part,
         true,
         config,
         parsed_subjects,
         None,
-        |subject| {
+        |key| {
+            let subject = group.subject(key);
             group_heading(
                 group,
                 parsed_subjects,
@@ -1528,7 +1532,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
                 database,
                 true,
                 thrown_load(loads, parsed_subjects, subject).is_some(),
-                subject,
+                key,
             )
         },
         place,
@@ -2976,9 +2980,9 @@ fn ncbi_k_bits_for(ctoolkit_compatible: bool) -> &'static str {
 #[allow(clippy::too_many_arguments)]
 fn write_subject_summary_table_with_sum_n<W: Write>(
     writer: &mut W,
-    subject_order: &[u32],
+    subject_order: (&[HitKey], &dyn Fn(HitKey) -> u32),
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
     // The rows taken from their first Seq-align's scores (`GivenRows`).
     given: GivenRows<'_>,
     subject_labels: &[DescriptionLabel],
@@ -3006,8 +3010,8 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
         given,
         show_sum_n,
         columns,
-        |s_idx| {
-            subject_labels.get(s_idx as usize).map_or_else(
+        |key| {
+            subject_labels.get(subject_order.1(key) as usize).map_or_else(
                 || DescriptionLabel::title_only(b"unknown".to_vec()),
                 DescriptionLabel::clone,
             )
@@ -4013,7 +4017,8 @@ fn section_hsps_of(
         found.parsed_of(parsed, group_query(group))
     };
     let loads = loads.map(|loads| (loads, group_query(group)));
-    for &s_idx in aligned {
+    for &key in aligned {
+        let s_idx = group.subject(key);
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
         if finds_no_bioseq(&shown, s_idx) {
             continue;
@@ -4030,9 +4035,9 @@ fn section_hsps_of(
             "a subject whose row LOSAT does not name is refused before the report"
         );
         let row = anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx);
-        for (hit, &hsp) in group.subject_hits[&s_idx]
+        for (hit, &hsp) in group.subject_hits[&key]
             .iter()
-            .zip(&group.subject_hit_indices[&s_idx])
+            .zip(&group.subject_hit_indices[&key])
         {
             let strands = segments_of(hit, &mut segments);
             // A query row that is a subject's Bioseq has that subject's row (as a subject does).
@@ -4081,7 +4086,7 @@ fn section_hsps_of(
 /// row (also one whose row LOSAT does not name, which the programs refuse before any report).
 fn anchored_section_row(
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    aligned: &[u32],
+    aligned: &[HitKey],
     s_idx: u32,
     loads: Option<(&crate::report::db_subject::HitLoads, usize)>,
 ) -> Option<u32> {
@@ -4093,10 +4098,10 @@ fn anchored_section_row(
             .and_then(|row| u32::try_from(row).ok())
     };
     let row = row_of(s_idx)?;
-    if aligned.contains(&row) {
+    if aligned.iter().any(|&key| group.subject(key) == row) {
         return Some(row);
     }
-    let shows = |shown: &u32, of: &dyn Fn(u32) -> bool| {
+    let shows = |shown: &HitKey, of: &dyn Fn(u32) -> bool| {
         group.subject_hits[shown]
             .iter()
             .any(|hit| of(hit.hit.s_idx))
@@ -4109,7 +4114,7 @@ fn anchored_section_row(
                 .iter()
                 .find(|shown| shows(shown, &|subject| row_of(subject) == Some(row)))
         })
-        .copied()
+        .map(|&key| group.subject(key))
 }
 
 /// `section_hsps` of a BLASTP section (`seqalign::protein_row_segments`: no strands).
@@ -4297,8 +4302,8 @@ fn tblastx_row_segments(
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2913-2921
 fn described_row_range(
     remaps: bool,
-    descriptions: &[u32],
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    descriptions: &[HitKey],
+    grouped: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
 ) -> Option<RowRangeError> {
     descriptions.iter().find_map(|oid| {
         let hits = &grouped[oid];
@@ -4929,17 +4934,20 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         // record read (by subject index), as TBLASTN's.
         write_description_table(
             writer,
-            group.described(report.num_descriptions),
+            (
+                group.described(report.num_descriptions),
+                &|key| group.subject(key),
+            ),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
             false,
             self.config.sort_columns(query.query_length),
-            |s_idx| {
-                let title = group
-                    .subject_titles
-                    .get(&s_idx)
-                    .map_or(&[][..], Vec::as_slice);
+            |key| {
+                let (title, s_idx) = (
+                    group.subject_titles.get(&key).map_or(&[][..], Vec::as_slice),
+                    group.subject(key),
+                );
                 database_description_label(
                     title,
                     stored_source(self.subject_sources, s_idx),
@@ -5211,16 +5219,18 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
 // `seq_hspnum` other than 0) shows the values of its `seq_` scores instead, -1 where it has none
 // (bits `-1.0`, E-value `0.0`), and its `sum_n` (1 for -1). With `-sorthits` a cover or an
 // identity of those values wider than its column is refused (`SortColumnValues::given`).
+// The rows are of the hits `described` (`HitKey`), each with its HSPs `subject_hits` and the
+// subject `subject_of(hit)` whose line it shows (two rows of one subject where a sort split it).
 #[allow(clippy::too_many_arguments)]
 fn write_description_table<W: Write>(
     writer: &mut W,
-    described: &[u32],
+    (described, subject_of): (&[HitKey], &dyn Fn(HitKey) -> u32),
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
     given: GivenRows<'_>,
     show_sum_n: bool,
     columns: Option<SortColumns>,
-    mut label_of: impl FnMut(u32) -> DescriptionLabel,
+    mut label_of: impl FnMut(HitKey) -> DescriptionLabel,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     // `-html`: the rows' links (`HtmlRows`); `None`: the plain table.
     html: Option<HtmlRows<'_>>,
@@ -5259,7 +5269,7 @@ fn write_description_table<W: Write>(
     // row (`GivenRows::of_subject`) keeps only its subject: each pass reads its values from its
     // scores (`row_values`), so that a row stays this size.
     type Row<'h> = (
-        u32,
+        HitKey,
         Option<&'h PairwiseHit>,
         f64,
         i32,
@@ -5371,9 +5381,11 @@ fn write_description_table<W: Write>(
     writeln!(writer)?;
     writeln!(writer)?;
     // Where the `-html` rows end the run (`HtmlRows::end`).
-    let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
+    let end = html.and_then(|html| {
+        html.end(&rows.iter().map(|row| subject_of(row.0)).collect::<Vec<_>>())
+    });
     for (index, row) in rows.iter().enumerate() {
-        let s_idx = row.0;
+        let s_idx = subject_of(row.0);
         let ((bits, evalue), total, sum_n, values) = row_values(row);
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
         // Each line loads its subject (`x_GetDeflineInfo` of `x_DisplayDeflineTableBody`) after
@@ -5383,7 +5395,7 @@ fn write_description_table<W: Write>(
         let bits = format_bitscore_ncbi(bits);
         write_description_row_start(
             writer,
-            &label_of(s_idx),
+            &label_of(row.0),
             (s_idx, index + 1),
             &bits,
             max_score,
@@ -5484,7 +5496,7 @@ pub(crate) fn is_sort_column_refusal(error: &anyhow::Error) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) struct GivenRows<'a> {
     values: &'a [(u32, super::serial::seqalign_read::TableValues)],
-    first: Option<&'a std::collections::HashMap<u32, Vec<HspIndex>>>,
+    first: Option<&'a std::collections::HashMap<HitKey, Vec<HspIndex>>>,
 }
 
 impl<'a> GivenRows<'a> {
@@ -5498,7 +5510,7 @@ impl<'a> GivenRows<'a> {
 
     pub(crate) fn of(
         values: &'a [(u32, super::serial::seqalign_read::TableValues)],
-        first: &'a std::collections::HashMap<u32, Vec<HspIndex>>,
+        first: &'a std::collections::HashMap<HitKey, Vec<HspIndex>>,
     ) -> Self {
         Self {
             values,
@@ -5506,14 +5518,14 @@ impl<'a> GivenRows<'a> {
         }
     }
 
-    /// The values of subject `s_idx`'s row where its first HSP gives them (read in each pass of
-    /// the table, `write_description_table`: none without values).
+    /// The values of hit `key`'s row where its first HSP gives them (read in each pass of the
+    /// table, `write_description_table`: none without values).
     #[inline]
-    fn of_subject(&self, s_idx: u32) -> Option<&'a super::serial::seqalign_read::TableValues> {
+    fn of_subject(&self, key: HitKey) -> Option<&'a super::serial::seqalign_read::TableValues> {
         if self.values.is_empty() {
             return None;
         }
-        let index = u32::try_from(*self.first?.get(&s_idx)?.first()?).ok()?;
+        let index = u32::try_from(*self.first?.get(&key)?.first()?).ok()?;
         let at = self
             .values
             .binary_search_by_key(&index, |(index, _)| *index)
@@ -6049,12 +6061,12 @@ pub fn database_description_label(
 // title of its record (`write_description_table`).
 fn write_blastn_description_table<W: Write>(
     writer: &mut W,
-    described: &[u32],
+    described: (&[HitKey], &dyn Fn(HitKey) -> u32),
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
     // The rows taken from their first Seq-align's scores (`GivenRows`).
     given: GivenRows<'_>,
-    subject_titles: &std::collections::HashMap<u32, Vec<u8>>,
+    subject_titles: &std::collections::HashMap<HitKey, Vec<u8>>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     sources: &[super::defline::SourceTaxname],
     show_sum_n: bool,
@@ -6079,14 +6091,17 @@ fn write_blastn_description_table<W: Write>(
         given,
         show_sum_n,
         columns,
-        |s_idx| {
+        |key| {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498
             // The description keeps the prefixes (`fLeavePrefixSuffix`, `defline.rs`).
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
             // A subject whose load throws where the report reads it (`loads`,
             // `HitLoads::describes_thrown`, `thrown_description`) takes the `catch` of that line
             // too: its description is the Seq-align id and `Unknown`.
-            let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
+            let (title, s_idx) = (
+                subject_titles.get(&key).map_or(&[][..], Vec::as_slice),
+                described.1(key),
+            );
             database_description_label(
                 title,
                 stored_source(sources, s_idx),
@@ -6547,7 +6562,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         let parsed = self.found.parsed_of(&report.parsed_subjects, q_idx);
         write_blastn_description_table(
             writer,
-            described,
+            (described, &|key| group.subject(key)),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
@@ -7282,7 +7297,10 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // The titles of the subjects of the records read (by subject index), as BLASTN's.
         write_blastn_description_table(
             writer,
-            group.described(report.num_descriptions),
+            (
+                group.described(report.num_descriptions),
+                &|key| group.subject(key),
+            ),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
@@ -7682,7 +7700,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             });
         write_blastn_description_table(
             writer,
-            descriptions,
+            (descriptions, &|key| group.subject(key)),
             order.len() <= self.report.num_descriptions,
             grouped,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
@@ -8335,7 +8353,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             described_row_range(self.remaps(), descriptions, grouped).map(EmptyRowsStop::RowRange);
         write_subject_summary_table_with_sum_n(
             writer,
-            descriptions,
+            (descriptions, &|key| group.subject(key)),
             order.len() <= self.options.num_descriptions,
             grouped,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),

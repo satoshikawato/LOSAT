@@ -118,18 +118,39 @@ pub(crate) enum HeadingStarts {
     Never,
 }
 
-/// One query's hits by subject, as the serial writers group them: the subjects in the order of
-/// their first hit, each subject's hits and their indices in the report's hit list, and the
-/// subjects' title bytes (by subject index). The hits of a subject that the report shows in the
-/// hit of the subject before it (`QuerySections::joins`) are that subject's.
+/// One hit of a query's report (`QueryGroup`): its subject's index (`QueryGroup::subject`), or,
+/// for the second and later hits of one subject, a key past every subject's. NCBI's readers of a
+/// sorted Seq-align set start a hit where a Seq-align's id does not `Match` the one before it
+/// (`read_sorted_hits`), so one subject's HSPs can make two hits after `-sorthsps`. A key is no
+/// subject index: the writer asks `QueryGroup::subject` for the subject of a hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct HitKey(u32);
+
+impl HitKey {
+    /// The key of the one hit of subject `s_idx` (every hit of a query that no sort reads again
+    /// into more hits than subjects).
+    pub(crate) fn of_subject(s_idx: u32) -> Self {
+        HitKey(s_idx)
+    }
+}
+
+/// One query's hits, as the serial writers group them: the hits (`HitKey`) in the order of their
+/// first HSP, each hit's HSPs and their indices in the report's hit list, and the hits' title
+/// bytes (their subjects'). The hits of a subject that the report shows in the hit of the subject
+/// before it (`QuerySections::joins`) are that subject's hit's. Without a sort that reads them
+/// again (`sorted`), each hit is one subject's and its key the subject's index.
 pub(crate) struct QueryGroup<'h> {
-    pub(crate) subject_order: Vec<u32>,
-    pub(crate) subject_hits: HashMap<u32, Vec<&'h PairwiseHit>>,
-    pub(crate) subject_hit_indices: HashMap<u32, Vec<HspIndex>>,
-    pub(crate) subject_titles: HashMap<u32, Vec<u8>>,
-    /// The rank of each subject's alignment heading and whether it has none (`heading`), made at
+    pub(crate) subject_order: Vec<HitKey>,
+    pub(crate) subject_hits: HashMap<HitKey, Vec<&'h PairwiseHit>>,
+    pub(crate) subject_hit_indices: HashMap<HitKey, Vec<HspIndex>>,
+    pub(crate) subject_titles: HashMap<HitKey, Vec<u8>>,
+    /// The subjects of the hits whose keys are past every subject's (from `first_split`, in
+    /// order); empty without them.
+    split_subjects: Vec<u32>,
+    first_split: u32,
+    /// The rank of each hit's alignment heading and whether it has none (`heading`), made at
     /// the first call of the query.
-    headings: std::sync::OnceLock<HashMap<u32, HeadingPlace>>,
+    headings: std::sync::OnceLock<HashMap<HitKey, HeadingPlace>>,
 }
 
 /// One subject's alignment heading in NCBI's display of one query (`QueryGroup::heading`).
@@ -154,11 +175,12 @@ impl<'h> QueryGroup<'h> {
         if query_hits.is_empty() {
             return None;
         }
-        let mut subject_hits: HashMap<u32, Vec<&PairwiseHit>> = HashMap::new();
-        let mut subject_hit_indices: HashMap<u32, Vec<HspIndex>> = HashMap::new();
-        let mut subject_order: Vec<u32> = Vec::new();
+        let mut subject_hits: HashMap<HitKey, Vec<&PairwiseHit>> = HashMap::new();
+        let mut subject_hit_indices: HashMap<HitKey, Vec<HspIndex>> = HashMap::new();
+        let mut subject_order: Vec<HitKey> = Vec::new();
         let shown = shown_subjects(query_hits.iter().map(|(_, hit)| hit.hit.s_idx), joins);
         for (&(hsp_index, hit), shown) in query_hits.iter().zip(shown) {
+            let shown = HitKey(shown);
             if !subject_hits.contains_key(&shown) {
                 subject_order.push(shown);
             }
@@ -168,13 +190,13 @@ impl<'h> QueryGroup<'h> {
                 .or_default()
                 .push(hsp_index);
         }
-        let subject_titles: HashMap<u32, Vec<u8>> = subject_order
+        let subject_titles: HashMap<HitKey, Vec<u8>> = subject_order
             .iter()
-            .map(|&s_idx| {
+            .map(|&key| {
                 let title = subject_titles
-                    .get(s_idx as usize)
+                    .get(key.0 as usize)
                     .map_or(&b""[..], |title| title.as_ref());
-                (s_idx, title.to_vec())
+                (key, title.to_vec())
             })
             .collect();
         Some(QueryGroup {
@@ -182,13 +204,62 @@ impl<'h> QueryGroup<'h> {
             subject_hits,
             subject_hit_indices,
             subject_titles,
+            split_subjects: Vec::new(),
+            first_split: u32::MAX,
             headings: std::sync::OnceLock::new(),
         })
     }
 
+    /// The subject of hit `key`: the subject whose heading and description line it shows.
+    pub(crate) fn subject(&self, key: HitKey) -> u32 {
+        match key.0.checked_sub(self.first_split) {
+            Some(at) => self.split_subjects[at as usize],
+            None => key.0,
+        }
+    }
+
+    /// The group's hits as `read_sorted_hits` read them again after the sort (`read`, each of
+    /// parts of the sorted hits): a hit that starts with the first HSP of a hit before keeps its
+    /// key, subject and title; one that starts inside it (a hit that the sort split) is a hit of
+    /// the same subject under a new key (`subject`).
+    fn regroup(&mut self, read: &[SortedHit<HitKey>]) {
+        fn hsps_of<T: Copy>(parts: &SortedHit<HitKey>, of: &HashMap<HitKey, Vec<T>>) -> Vec<T> {
+            parts
+                .iter()
+                .flat_map(|(group, range)| of[group][range.clone()].iter().copied())
+                .collect()
+        }
+        let first_split = self.subject_order.iter().map(|key| key.0).max().unwrap_or(0) + 1;
+        let (mut order, mut split_subjects) = (Vec::with_capacity(read.len()), Vec::new());
+        let (mut hits, mut indices, mut titles) =
+            (HashMap::new(), HashMap::new(), HashMap::new());
+        for parts in read {
+            let Some((first, from)) = parts.first() else {
+                continue;
+            };
+            let key = if from.start == 0 {
+                *first
+            } else {
+                split_subjects.push(self.subject(*first));
+                HitKey(first_split + split_subjects.len() as u32 - 1)
+            };
+            hits.insert(key, hsps_of(parts, &self.subject_hits));
+            indices.insert(key, hsps_of(parts, &self.subject_hit_indices));
+            titles.insert(key, self.subject_titles[first].clone());
+            order.push(key);
+        }
+        self.subject_order = order;
+        self.subject_hits = hits;
+        self.subject_hit_indices = indices;
+        self.subject_titles = titles;
+        self.split_subjects = split_subjects;
+        self.first_split = first_split;
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1941-1984, 2307
-    /// Subject `s_idx`'s alignment heading in NCBI's display. `rank`: NCBI's `m_cur_align`, the
-    /// `blast_rank` of its `-html` links, from 1 for each query: `x_PrintDefLine` counts each
+    /// Hit `key`'s alignment heading in NCBI's display (its subject's, `subject`). `rank`:
+    /// NCBI's `m_cur_align`, the `blast_rank` of its `-html` links, from 1 for each query:
+    /// `x_PrintDefLine` counts each
     /// heading it starts (`starts`): once for a subject, once for each alignment of a subject
     /// whose heading throws (its title cannot be made, or with `-html` the registry's read; NCBI
     /// tries again at each alignment, as `write_hsps_or_skips` notes), and never for a subject
@@ -211,20 +282,20 @@ impl<'h> QueryGroup<'h> {
     /// (`-html` headings, and the subjects of a query whose ids may `Match`).
     pub(crate) fn heading(
         &self,
-        s_idx: u32,
+        key: HitKey,
         same_ids: impl Fn(HspIndex, HspIndex) -> bool,
-        starts: impl Fn(u32) -> HeadingStarts,
+        starts: impl Fn(HitKey) -> HeadingStarts,
     ) -> HeadingPlace {
         let headings = self.headings.get_or_init(|| {
             let (mut started, mut shown_last) = (0, None);
             self.subject_order
                 .iter()
-                .map(|&subject| {
+                .map(|&hit| {
                     let rank = started + 1;
-                    let starts = starts(subject);
-                    let mut shown = self.subject_hits[&subject]
+                    let starts = starts(hit);
+                    let mut shown = self.subject_hits[&hit]
                         .iter()
-                        .zip(&self.subject_hit_indices[&subject])
+                        .zip(&self.subject_hit_indices[&hit])
                         .filter(|(hit, _)| !hit.skips_pairwise_hsp())
                         .map(|(_, &index)| index);
                     let first = shown.next();
@@ -245,11 +316,11 @@ impl<'h> QueryGroup<'h> {
                     if continued || starts == HeadingStarts::Once {
                         shown_last = last.or(shown_last);
                     }
-                    (subject, HeadingPlace { rank, continued })
+                    (hit, HeadingPlace { rank, continued })
                 })
                 .collect()
         });
-        headings[&s_idx]
+        headings[&key]
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
@@ -272,8 +343,9 @@ impl<'h> QueryGroup<'h> {
     }
 
     /// The group of `query_hits` grouped by `joins` (`new`), sorted by `sort` (`sort`) and its
-    /// hits read again after the sort (`join_sorted`, by the Seq-align ids `seq_align_ids` where
-    /// given, else by `joins`): the one place where the writer's grouping and order of one
+    /// hits read again after the sort (`read_sorted_hits`, `regroup`, by the Seq-align ids
+    /// `seq_align_ids` where given, else by `joins`): the one place where the writer's grouping
+    /// and order of one
     /// query's subjects are built, for the report itself (`for_sections`) and for what is decided
     /// before it is written (the described subjects of BLASTP's refusals,
     /// `pairwise::blastp_report_group`), so that the refusal model cannot drift from the report.
@@ -292,34 +364,18 @@ impl<'h> QueryGroup<'h> {
     ) -> Option<Self> {
         let mut group = Self::new(query_hits, subject_titles, &joins)?;
         if group.sort(sort, tblastx, seq_scores) {
-            let Self {
-                subject_order,
-                subject_hits,
-                subject_hit_indices,
-                subject_titles,
-                ..
-            } = &mut group;
-            // The own subject of the last HSP of group `key` (`last`), or of its first.
-            let own = |key: u32, last: bool| {
-                let hits = &subject_hits[&key];
-                (if last { hits.last() } else { hits.first() }).map_or(key, |hit| hit.hit.s_idx)
-            };
-            let joined = join_sorted(
-                subject_order,
-                subject_hit_indices,
-                |(before, &previous), (key, &next)| {
-                    hit_continues(
-                        seq_align_ids,
-                        (own(before, true), previous),
-                        (own(key, false), next),
-                        &joins,
-                    )
+            let (hits, indices) = (&group.subject_hits, &group.subject_hit_indices);
+            // HSP `k` of hit `key`: its own subject and its index in the query's hits.
+            let hsp = |key: HitKey, k: usize| (hits[&key][k].hit.s_idx, indices[&key][k]);
+            if let Some(read) = read_sorted_hits(
+                &group.subject_order,
+                |key| hits[&key].len(),
+                |(before, b), (key, k)| {
+                    let same_group = before == key;
+                    hit_continues(seq_align_ids, same_group, hsp(before, b), hsp(key, k), &joins)
                 },
-            );
-            for (key, into) in joined {
-                let hits = subject_hits.remove(&key).unwrap_or_default();
-                subject_hits.entry(into).or_default().extend(hits);
-                subject_titles.remove(&key);
+            ) {
+                group.regroup(&read);
             }
         }
         Some(group)
@@ -330,7 +386,7 @@ impl<'h> QueryGroup<'h> {
     /// `SortSeqalignForSortableFormat` (`hit_sort::sort_query_hits`): a hit of NCBI is one
     /// subject of the group (the HSPs of the subjects shown in its hit too, whose Seq-ids
     /// `Match`). NCBI's sort then flattens its hits into one Seq-align set, whose hits the
-    /// description table and the alignments read again (`join_sorted`, which `sorted` asks).
+    /// description table and the alignments read again (`read_sorted_hits`, which `sorted` asks).
     /// Nothing is done (or allocated) when `sort` sorts nothing; returns whether it sorted. Each
     /// HSP's values are its row's with the `seq_` scores of `seq_scores` by its index
     /// (`PairwiseConfig::seq_scores`).
@@ -347,7 +403,7 @@ impl<'h> QueryGroup<'h> {
         let Some(sorted) = sort_group(
             &self.subject_order,
             &self.subject_hits,
-            |s_idx, k, hit| {
+            |key, k, hit| {
                 let scores = super::hit_sort::HspScores::of(hit);
                 // No `seq_` scores (all but `-sorthits 3` of an archive that carries them): no
                 // lookup per HSP.
@@ -355,7 +411,7 @@ impl<'h> QueryGroup<'h> {
                     return scores;
                 }
                 let seq = indices
-                    .get(&s_idx)
+                    .get(&key)
                     .and_then(|indices| indices.get(k))
                     .and_then(|&index| super::hit_sort::given_seq_scores(seq_scores, index));
                 scores.with_seq_scores(seq)
@@ -365,11 +421,11 @@ impl<'h> QueryGroup<'h> {
         ) else {
             return false;
         };
-        for (s_idx, hsp_order) in self.subject_order.iter().zip(&sorted.hsps) {
-            if let Some(hits) = self.subject_hits.get_mut(s_idx) {
+        for (key, hsp_order) in self.subject_order.iter().zip(&sorted.hsps) {
+            if let Some(hits) = self.subject_hits.get_mut(key) {
                 *hits = hsp_order.iter().map(|&k| hits[k]).collect();
             }
-            if let Some(indices) = self.subject_hit_indices.get_mut(s_idx) {
+            if let Some(indices) = self.subject_hit_indices.get_mut(key) {
                 *indices = hsp_order.iter().map(|&k| indices[k]).collect();
             }
         }
@@ -381,23 +437,24 @@ impl<'h> QueryGroup<'h> {
         true
     }
 
-    /// The number of the hits of subject `s_idx` that are its own, not those of the subjects
+    /// The number of the HSPs of hit `key` that are its subject's own, not those of the subjects
     /// shown in its hit.
-    pub(crate) fn own_hsps(&self, s_idx: u32) -> usize {
-        self.subject_hits[&s_idx]
+    pub(crate) fn own_hsps(&self, key: HitKey) -> usize {
+        let s_idx = self.subject(key);
+        self.subject_hits[&key]
             .iter()
             .filter(|hit| hit.hit.s_idx == s_idx)
             .count()
     }
 
-    /// The subjects of the description table (the first `num_descriptions`; psiblast's two-part
+    /// The hits of the description table (the first `num_descriptions`; psiblast's two-part
     /// table after the first round shows those of `described_subjects`).
-    pub(crate) fn described(&self, num_descriptions: usize) -> &[u32] {
+    pub(crate) fn described(&self, num_descriptions: usize) -> &[HitKey] {
         first(&self.subject_order, num_descriptions)
     }
 
-    /// Each HSP of the group in the group's order, with the subject whose hit shows it.
-    pub(crate) fn hsps(&self) -> impl Iterator<Item = (u32, &'h PairwiseHit)> + '_ {
+    /// Each HSP of the group in the group's order, with the hit that shows it.
+    pub(crate) fn hsps(&self) -> impl Iterator<Item = (HitKey, &'h PairwiseHit)> + '_ {
         self.subject_order.iter().flat_map(move |&shown| {
             self.subject_hits[&shown]
                 .iter()
@@ -405,13 +462,13 @@ impl<'h> QueryGroup<'h> {
         })
     }
 
-    /// The subjects whose description lines the group's report shows, in the order of the lines
-    /// (`described_subjects` of the group's subjects and their HSPs' own subjects).
+    /// The hits whose description lines the group's report shows, in the order of the lines
+    /// (`described_subjects` of the group's hits and their HSPs' own subjects).
     pub(crate) fn described_subjects(
         &self,
         num_descriptions: usize,
         found_before: Option<&[bool]>,
-    ) -> Vec<u32> {
+    ) -> Vec<HitKey> {
         described_subjects(
             &self.subject_order,
             |shown| self.subject_hits[&shown].iter().map(|hit| hit.hit.s_idx),
@@ -420,11 +477,11 @@ impl<'h> QueryGroup<'h> {
         )
     }
 
-    /// The subjects with alignments (the first `num_alignments`).
+    /// The hits with alignments (the first `num_alignments`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
     /// (PruneSeqalign keeps the alignments of the first `m_NumAlignments` subjects).
-    pub(crate) fn aligned(&self, num_alignments: usize) -> &[u32] {
+    pub(crate) fn aligned(&self, num_alignments: usize) -> &[HitKey] {
         first(&self.subject_order, num_alignments)
     }
 
@@ -434,7 +491,7 @@ impl<'h> QueryGroup<'h> {
     /// `s_idxs` (each one's subject, in the order of the rows: `blast_formatter`'s runs, which
     /// are the writer's groups, `refuse_writer_groups`) with their values `scores`, grouped by
     /// subject, sorted as [`Self::sort`] sorts them (`sort`, `tblastx`) and read again as hits
-    /// as [`Self::sorted`] does (`join_sorted`, `hit_continues` of the writer's Seq-align ids
+    /// as [`Self::sorted`] does (`read_sorted_hits`, `hit_continues` of the writer's Seq-align ids
     /// `seq_align_ids`, `PairwiseConfig::seq_align_ids`, by HSP index into `s_idxs`), as
     /// the hits in their order, each the indices of its HSPs (into `s_idxs`) in their order, and
     /// the first HSP of which the sort read what does not read (its alignment
@@ -463,7 +520,7 @@ impl<'h> QueryGroup<'h> {
         }
         let sorted = sort_group(&order, &grouped, |_, _, &at| scores[at], sort, tblastx)?;
         let hsp = |group: usize, k: usize| grouped[&order[group]][k];
-        let mut sorted_order: Vec<u32> = sorted.hits.iter().map(|&group| order[group]).collect();
+        let sorted_order: Vec<u32> = sorted.hits.iter().map(|&group| order[group]).collect();
         let mut sorted_hsps: HashMap<u32, Vec<usize>> = sorted
             .hits
             .iter()
@@ -472,22 +529,34 @@ impl<'h> QueryGroup<'h> {
                 (order[group], hsps)
             })
             .collect();
-        join_sorted(
-            &mut sorted_order,
-            &mut sorted_hsps,
-            |(_, &previous), (_, &next)| {
+        let read = read_sorted_hits(
+            &sorted_order,
+            |group| sorted_hsps[&group].len(),
+            |(before, b), (group, k)| {
+                let (previous, next) = (sorted_hsps[&before][b], sorted_hsps[&group][k]);
                 let ends = ((s_idxs[previous], previous), (s_idxs[next], next));
                 // No subjects' `joins` (the searches' fallback): only `blast_formatter`'s models
                 // ask, whose planned queries all give their ids under a sort (a Seq-align whose
                 // id does not read ends the query before its plan); `sorted_first_global`, which
                 // gives none, reads only the first HSP, which no hit read again moves.
-                hit_continues(seq_align_ids, ends.0, ends.1, |_, _| false)
+                hit_continues(seq_align_ids, before == group, ends.0, ends.1, |_, _| false)
             },
         );
-        let groups = sorted_order
-            .iter()
-            .map(|group| sorted_hsps.remove(group).unwrap_or_default())
-            .collect();
+        let groups = match read {
+            Some(read) => read
+                .iter()
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .flat_map(|(group, range)| sorted_hsps[group][range.clone()].iter().copied())
+                        .collect()
+                })
+                .collect(),
+            None => sorted_order
+                .iter()
+                .map(|group| sorted_hsps.remove(group).unwrap_or_default())
+                .collect(),
+        };
         Some((
             groups,
             sorted
@@ -505,7 +574,7 @@ impl<'h> QueryGroup<'h> {
     /// order of `-sorthits` and `-sorthsps` (`reading.sort`, TBLASTX's `tblastx`) as
     /// [`Self::sort`] puts them, by the same `sort_query_hits` of the HSPs' values (`scores`, read
     /// only where the sort sorts: the row's `HspScores::of`), and read again as hits as
-    /// [`Self::sorted`] does (`join_sorted`, `hit_continues` of the writer's Seq-align ids
+    /// [`Self::sorted`] does (`read_sorted_hits`, `hit_continues` of the writer's Seq-align ids
     /// `seq_align_ids`, by the HSPs' places in `hits`, else of `joins`); of those hits, the
     /// description
     /// lines show those of `described_subjects` (the counts of `reading.shown`; `found_before`:
@@ -553,16 +622,33 @@ impl<'h> QueryGroup<'h> {
                 }
             }
             order = sorted.hits.iter().map(|&group| order[group]).collect();
-            let joined = join_sorted(
-                &mut order,
-                &mut grouped,
-                |(_, &(before, previous)), (_, &(s_idx, next))| {
-                    hit_continues(seq_align_ids, (before, previous), (s_idx, next), &joins)
+            let read = read_sorted_hits(
+                &order,
+                |shown| grouped[&shown].len(),
+                |(before, b), (shown, k)| {
+                    let (previous, next) = (grouped[&before][b], grouped[&shown][k]);
+                    hit_continues(seq_align_ids, before == shown, previous, next, &joins)
                 },
             );
-            for (shown, into) in joined {
-                let moved = members.remove(&shown).unwrap_or_default();
-                members.entry(into).or_default().extend(moved);
+            if let Some(read) = read {
+                // The hits by their places in the order, each with its HSPs and the subjects of
+                // its parts that it shows (a hit that the sort split shows its subject again).
+                let (mut read_hsps, mut shows) = (HashMap::new(), HashMap::new());
+                for (hit, parts) in (0u32..).zip(&read) {
+                    let part = |(shown, range): &(u32, std::ops::Range<usize>)| {
+                        let hsps = &grouped[shown][range.clone()];
+                        let whole = hsps.len() == grouped[shown].len();
+                        let shown_in = move |&own: &usize| {
+                            whole || hsps.iter().any(|&(s_idx, _)| s_idx as usize == own)
+                        };
+                        let shows = members.get(shown).into_iter().flatten().copied();
+                        (hsps, shows.filter(shown_in))
+                    };
+                    read_hsps.insert(hit, parts.iter().flat_map(|p| part(p).0).copied().collect());
+                    shows.insert(hit, parts.iter().flat_map(|p| part(p).1).collect());
+                }
+                order = (0u32..).take(read.len()).collect();
+                (grouped, members) = (read_hsps, shows);
             }
         }
         let described = described_subjects(
@@ -644,8 +730,8 @@ pub(crate) fn writer_reads(
     }
 }
 
-/// The first `count` subjects of `order` (`-num_descriptions`, `-num_alignments`).
-fn first(order: &[u32], count: usize) -> &[u32] {
+/// The first `count` hits of `order` (`-num_descriptions`, `-num_alignments`).
+fn first<K>(order: &[K], count: usize) -> &[K] {
     &order[..order.len().min(count)]
 }
 
@@ -664,12 +750,12 @@ fn first(order: &[u32], count: usize) -> &[u32] {
 /// part are its HSPs of one shown subject that follow each other in it, each line the subject and
 /// those HSPs. Returns the part of the subjects found before, then the new part: the table shows
 /// them in that order (`psiblast_round`).
-pub(crate) fn two_part_lines<T>(
-    hsps: impl IntoIterator<Item = (u32, T)>,
+pub(crate) fn two_part_lines<K: PartialEq, T>(
+    hsps: impl IntoIterator<Item = (K, T)>,
     num_descriptions: usize,
     found_before: impl Fn(&T) -> bool,
-) -> [Vec<(u32, Vec<T>)>; 2] {
-    let mut parts: [Vec<(u32, Vec<T>)>; 2] = [Vec::new(), Vec::new()];
+) -> [Vec<(K, Vec<T>)>; 2] {
+    let mut parts: [Vec<(K, Vec<T>)>; 2] = [Vec::new(), Vec::new()];
     for (shown, hsp) in hsps.into_iter().take(num_descriptions.max(1)) {
         let part = &mut parts[usize::from(!found_before(&hsp))];
         match part.last_mut() {
@@ -692,12 +778,12 @@ pub(crate) fn two_part_lines<T>(
 /// subjects a report's description lines show: for its writer (`psiblast_round`), for the
 /// refusals decided before it (`pairwise::blastp_described_subjects`) and for the models of its
 /// loads (`QueryGroup::read_order`).
-pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
-    order: &[u32],
-    hsps: impl Fn(u32) -> I,
+pub(crate) fn described_subjects<K: Copy + PartialEq, I: IntoIterator<Item = u32>>(
+    order: &[K],
+    hsps: impl Fn(K) -> I,
     num_descriptions: usize,
     found_before: Option<&[bool]>,
-) -> Vec<u32> {
+) -> Vec<K> {
     let Some(found_before) = found_before else {
         return first(order, num_descriptions).to_vec();
     };
@@ -708,7 +794,7 @@ pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
         num_descriptions,
         |&own| found_before.get(own as usize).copied().unwrap_or(false),
     );
-    let mut described: Vec<u32> = Vec::new();
+    let mut described: Vec<K> = Vec::new();
     for (shown, _) in parts.iter().flatten() {
         if !described.contains(shown) {
             described.push(*shown);
@@ -751,6 +837,10 @@ pub(crate) fn shown_subjects(
         .collect()
 }
 
+/// One hit read again after a sort (`read_sorted_hits`): the parts of the sorted groups that it
+/// shows, each a group's key and a range of that group's HSPs in their sorted order.
+pub(crate) type SortedHit<K> = Vec<(K, std::ops::Range<usize>)>;
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1768-1781
 // `HitListToHspList` flattens the sorted hits into one Seq-align set (`SortSeqalignForSortableFormat`,
 // align_format_util.cpp:3064-3099, which blast_format.cpp:1523-1530 asks before the table and the
@@ -758,59 +848,66 @@ pub(crate) fn shown_subjects(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
 // the description table makes one line of the Seq-aligns whose subject id `Match`es the one
-// before (its max score, total score and query cover of all of them), `PruneSeqalign` counts
-// them as one subject for `-num_alignments`.
+// before (its max score, total score and query cover of all of them) and starts a new line at one
+// whose id does not, inside a hit of the sort too; `PruneSeqalign` counts them as one subject for
+// `-num_alignments` the same way.
 /// The hits of one query after a sort, as NCBI's readers of the sorted Seq-align set form them:
-/// of the groups `order` (in the sort's order, each with its HSPs `hsps`, in their order), each
-/// joins the hit of the group before it where `continues((before, last), (group, first))` holds
-/// of the last HSP of the group before and its own first HSP (`hit_continues`), so two hits of
-/// one subject id that the sort puts next to each other are one. The joined group's HSPs follow
-/// those of the hit's first group (NCBI keeps the sorted order), and its key leaves `order` and
-/// `hsps`. Returns each joined group with the group whose hit it joined, for the caller's other
-/// maps of the groups (none in most queries).
-pub(crate) fn join_sorted<V>(
-    order: &mut Vec<u32>,
-    hsps: &mut HashMap<u32, Vec<V>>,
-    continues: impl Fn((u32, &V), (u32, &V)) -> bool,
-) -> Vec<(u32, u32)> {
-    let mut joined: Vec<(u32, u32)> = Vec::new();
-    // The group whose hit the group before joined (its own where it joined none).
-    let mut hit: Option<u32> = None;
-    for pair in order.windows(2) {
-        let (before, group) = (pair[0], pair[1]);
-        let ends = hsps[&before].last().zip(hsps[&group].first());
-        if ends.is_some_and(|(last, first)| continues((before, last), (group, first))) {
-            joined.push((group, *hit.get_or_insert(before)));
-        } else {
-            hit = None;
+/// the HSPs of the groups `order` (in the sort's order, each with `len(group)` HSPs, in their
+/// order), read as one list, each start a new hit unless `continues((before, b), (group, k))`
+/// holds of the HSP before it (HSP `b` of group `before`) and itself (HSP `k` of `group`), inside
+/// a group too (`hit_continues`): two hits of one subject id that the sort puts next to each
+/// other are one, and a group whose HSPs the sort puts so that one's id does not `Match` the one
+/// before it is two hits (`-sorthsps`), each compared with the one before as NCBI compares each
+/// Seq-align. The joined and the split parts keep the sorted order. Returns the hits, or `None`
+/// where each is one whole group (most queries: the groups stand as they are).
+pub(crate) fn read_sorted_hits<K: Copy>(
+    order: &[K],
+    len: impl Fn(K) -> usize,
+    continues: impl Fn((K, usize), (K, usize)) -> bool,
+) -> Option<Vec<SortedHit<K>>> {
+    let mut hits: Vec<SortedHit<K>> = Vec::new();
+    let mut previous: Option<(K, usize)> = None;
+    let mut regrouped = false;
+    for &group in order {
+        let (len, mut start) = (len(group), 0);
+        for k in 0..len {
+            let continued = previous.is_some_and(|before| continues(before, (group, k)));
+            previous = Some((group, k));
+            // A group's first HSP that continues the hit before, or a later one that does not.
+            regrouped |= continued == (k == 0);
+            if !continued {
+                if let Some(hit) = hits.last_mut().filter(|_| k > start) {
+                    hit.push((group, start..k));
+                }
+                hits.push(Vec::new());
+                start = k;
+            }
+        }
+        if let Some(hit) = hits.last_mut().filter(|_| len > start) {
+            hit.push((group, start..len));
         }
     }
-    if joined.is_empty() {
-        return joined;
-    }
-    for &(group, into) in &joined {
-        let moved = hsps.remove(&group).unwrap_or_default();
-        hsps.entry(into).or_default().extend(moved);
-    }
-    order.retain(|group| hsps.contains_key(group));
-    joined
+    regrouped.then_some(hits)
 }
 
 /// Whether HSP `next` of subject `s_idx` continues the hit whose last HSP is `previous` of
-/// subject `before` where a sort puts them next to each other (`join_sorted`): their Seq-align
-/// ids `Match` (`pairwise::seq_align_ids_match`) where the report gives the ids of its HSPs
-/// (`QuerySections::seq_align_ids`: `blast_formatter`'s, whose subjects are its runs, two runs
-/// of one sequence under ids that do not `Match` two hits), else the subjects' `joins` (a
-/// search's, whose subjects of matching ids follow each other only as a hit of `joins` or
-/// refused before the sort, `common::database::refuse_joined_hits`).
+/// subject `before` where a sort puts them next to each other (`read_sorted_hits`): their
+/// Seq-align ids `Match` (`pairwise::seq_align_ids_match`) where the report gives the ids of its
+/// HSPs (`QuerySections::seq_align_ids`: `blast_formatter`'s, whose subjects are its runs, two
+/// runs of one sequence under ids that do not `Match` two hits, and one run whose ids `Match`
+/// only in a chain, `X.1`, `X`, `X.2`, two where the sort puts `X.2` after `X.1`), else HSPs of
+/// one group (`same_group`) or the subjects' `joins` (a search's, whose subjects of matching ids
+/// follow each other only as a hit of `joins` or refused before the sort,
+/// `common::database::refuse_joined_hits`).
 pub(crate) fn hit_continues(
     seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
+    same_group: bool,
     (before, previous): (u32, HspIndex),
     (s_idx, next): (u32, HspIndex),
     joins: impl Fn(u32, u32) -> bool,
 ) -> bool {
     if seq_align_ids.is_empty() {
-        joins(before, s_idx)
+        same_group || joins(before, s_idx)
     } else {
         super::pairwise::seq_align_ids_match(seq_align_ids, previous, next)
     }
@@ -821,10 +918,10 @@ pub(crate) fn hit_continues(
 /// subject's hits): the subjects (indices of `order`) and
 /// each one's hits in the order of `-sorthits` and `-sorthsps`, or `None` (nothing read) where
 /// `sort` sorts nothing. [`QueryGroup::sort`] and [`QueryGroup::read_order`] sort by it.
-fn sort_group<T>(
-    order: &[u32],
-    hits: &HashMap<u32, Vec<T>>,
-    scores: impl Fn(u32, usize, &T) -> super::hit_sort::HspScores,
+fn sort_group<K: Copy + Eq + std::hash::Hash, T>(
+    order: &[K],
+    hits: &HashMap<K, Vec<T>>,
+    scores: impl Fn(K, usize, &T) -> super::hit_sort::HspScores,
     sort: super::hit_sort::ReportSort,
     tblastx: bool,
 ) -> Option<super::hit_sort::SortedHits> {
@@ -891,16 +988,16 @@ pub(crate) trait QuerySections: Sync {
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()>;
 
-    /// The alignments of the HSPs `part` of subject `s_idx` of the query (`group`), the
-    /// subject's heading with its first HSP: the parts of `0..` its HSPs in order write the
-    /// subject's alignments; `place` at the `-html` reads of NCBI's formatter registries that the
+    /// The alignments of the HSPs `part` of hit `key` of the query (`group`), the heading of the
+    /// hit's subject (`QueryGroup::subject`) with its first HSP: the parts of `0..` its HSPs in
+    /// order write the hit's alignments; `place` at the `-html` reads of NCBI's formatter registries that the
     /// heading's links make (`ReportPlace::Html`, before the heading's bytes).
     fn subject<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &QueryGroup<'_>,
-        s_idx: u32,
+        key: HitKey,
         part: std::ops::Range<usize>,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()>;
@@ -961,7 +1058,7 @@ pub(crate) trait QuerySections: Sync {
         &self,
         _writer: &mut W,
         _group: &QueryGroup<'_>,
-        _s_idx: u32,
+        _key: HitKey,
     ) -> io::Result<()> {
         Ok(())
     }
@@ -1064,7 +1161,7 @@ pub(crate) fn alignment_end<'s, S: QuerySections>(
     aligned_end(
         sections.view().after_throw(sections.html_links().is_some()),
         group.aligned(sections.num_alignments()),
-        |s_idx| sections.thrown(s_idx),
+        |key| sections.thrown(group.subject(key)),
     )
 }
 
@@ -1073,15 +1170,15 @@ pub(crate) fn alignment_end<'s, S: QuerySections>(
 /// exception of a subject whose load throws, and whether its Seq-align id is local): the position
 /// among the aligned subjects and the exception, which the writers return there (`end_here`)
 /// after the loads before it, as NCBI's application ends with it (`CATCH_ALL`).
-pub(super) fn aligned_end<'t>(
+pub(super) fn aligned_end<'t, K: Copy>(
     after: crate::report::db_subject::AfterThrow,
-    aligned: &[u32],
-    thrown: impl Fn(u32) -> Option<(&'t crate::ncbi_exception::NcbiException, bool)>,
+    aligned: &[K],
+    thrown: impl Fn(K) -> Option<(&'t crate::ncbi_exception::NcbiException, bool)>,
 ) -> Option<(usize, &'t crate::ncbi_exception::NcbiException)> {
     let end = after.alignment_end(
         aligned.iter().copied(),
-        |s_idx| thrown(s_idx).is_some(),
-        |s_idx| thrown(s_idx).is_some_and(|(_, local)| local),
+        |hit| thrown(hit).is_some(),
+        |hit| thrown(hit).is_some_and(|(_, local)| local),
     )?;
     Some((end, thrown(aligned[end])?.0))
 }
@@ -1101,13 +1198,13 @@ pub(super) fn end_here(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
 /// Where the alignment display throws the conversion of the query's HSPs that NCBI cannot
-/// convert (`QuerySections::unconverted`) at aligned subject `s_idx` of `group`: the position of
+/// convert (`QuerySections::unconverted`) at aligned hit `key` of `group`: the position of
 /// its first HSP marked `PairwiseEdge::unconverted` (the HSPs before it convert and are shown
 /// whole) and the exception. The writers return it there (`unconverted_end`), where NCBI makes
 /// that HSP's Dense-seg, after the load of its subject (the first alignment's, by `GetDbType`)
 /// and before its alignment.
-fn unconverted_at(group: &QueryGroup<'_>, s_idx: u32) -> Option<usize> {
-    group.subject_hits[&s_idx]
+fn unconverted_at(group: &QueryGroup<'_>, key: HitKey) -> Option<usize> {
+    group.subject_hits[&key]
         .iter()
         .position(|hit| hit.edge.as_unconverted().is_some())
 }
@@ -1126,7 +1223,7 @@ fn unconverted_end<W: ReportWrite>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1921-1934
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4577-4613
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4188-4212
-/// The start of the alignment of aligned subject `s_idx` at position `position` of the query's
+/// The start of the alignment of aligned hit `key` at position `position` of the query's
 /// alignments (`group`), at its `place`s, before its heading: the end of the run where `end`
 /// (`alignment_end`) is at that position, then its load (`ReportPlace::Load`). Before the first
 /// alignment, with `-html`, `x_InitAlignParams` reads `./.ncbirc` after `GetDbType` loads the
@@ -1141,10 +1238,11 @@ pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
     group: &QueryGroup<'_>,
     end: Option<(usize, &crate::ncbi_exception::NcbiException)>,
     position: usize,
-    s_idx: u32,
+    key: HitKey,
     writer: &mut W,
     place: ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
+    let s_idx = group.subject(key);
     if position > 0 || sections.html_links().is_none() {
         end_here(end, position)?;
         return place.load(s_idx, writer);
@@ -1183,17 +1281,17 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
     }
     let unconverted_err = sections.unconverted();
     let mut last: [Vec<u8>; 2] = Default::default();
-    for &s_idx in group.aligned(sections.num_alignments()) {
-        let Some(texts) = sections.alignment_id_texts(s_idx) else {
+    for &key in group.aligned(sections.num_alignments()) {
+        let Some(texts) = sections.alignment_id_texts(group.subject(key)) else {
             continue;
         };
         let [id, versioned] = &last;
         if !id.is_empty() && !versioned.is_empty() && *id == texts[0] && *versioned != texts[1] {
             continue;
         }
-        sections.subject_densegs(writer, group, s_idx)?;
+        sections.subject_densegs(writer, group, key)?;
         if let Some(exception) = unconverted_err {
-            if unconverted_at(group, s_idx).is_some() {
+            if unconverted_at(group, key).is_some() {
                 return unconverted_end(writer, exception);
             }
         }
@@ -1318,19 +1416,19 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                 let aligned = group.aligned(sections.num_alignments());
                 let end = alignment_end(sections, group);
                 if !aligned.is_empty() {
-                    for (position, &s_idx) in aligned.iter().enumerate() {
+                    for (position, &key) in aligned.iter().enumerate() {
                         alignment_start(
                             sections,
                             group,
                             end,
                             position,
-                            s_idx,
+                            key,
                             &mut *writer,
                             &mut place,
                         )?;
-                        sections.subject_densegs(writer, group, s_idx)?;
+                        sections.subject_densegs(writer, group, key)?;
                         if let Some(exception) = unconverted_err {
-                            if unconverted_at(group, s_idx).is_some() {
+                            if unconverted_at(group, key).is_some() {
                                 return unconverted_end(writer, exception);
                             }
                         }
@@ -1342,14 +1440,14 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                 // `GetDbType`'s load of the first alignment's subject may end the run before any
                 // alignment (`alignment_end`).
                 let end = alignment_end(sections, group);
-                for (position, &s_idx) in
+                for (position, &key) in
                     group.aligned(sections.num_alignments()).iter().enumerate()
                 {
                     if let Some(exception) = unconverted_err {
                         // NCBI converts each HSP's Seq-align as it reaches it: an HSP that does
                         // not convert ends the run before its subject's load, or, for the first
                         // alignment's subject, which `GetDbType` has loaded, after it.
-                        let unconverted = unconverted_at(group, s_idx);
+                        let unconverted = unconverted_at(group, key);
                         if unconverted == Some(0) && position > 0 {
                             return unconverted_end(writer, exception);
                         }
@@ -1358,19 +1456,19 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                             group,
                             end,
                             position,
-                            s_idx,
+                            key,
                             &mut *writer,
                             &mut place,
                         )?;
                         display.enter(writer)?;
-                        let hsps = group.subject_hits[&s_idx].len();
+                        let hsps = group.subject_hits[&key].len();
                         let shown = unconverted.unwrap_or(hsps);
                         if shown > 0 {
                             sections.subject(
                                 writer,
                                 probe.as_deref_mut(),
                                 group,
-                                s_idx,
+                                key,
                                 0..shown,
                                 &mut place,
                             )?;
@@ -1385,17 +1483,17 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                         group,
                         end,
                         position,
-                        s_idx,
+                        key,
                         &mut *writer,
                         &mut place,
                     )?;
                     display.enter(writer)?;
-                    let hsps = group.subject_hits[&s_idx].len();
+                    let hsps = group.subject_hits[&key].len();
                     sections.subject(
                         writer,
                         probe.as_deref_mut(),
                         group,
-                        s_idx,
+                        key,
                         0..hsps,
                         &mut place,
                     )?;
@@ -1552,7 +1650,7 @@ fn pieces<S: QuerySections>(
                     part: Part::Section,
                     estimate: aligned
                         .iter()
-                        .flat_map(|s_idx| &group.subject_hits[s_idx])
+                        .flat_map(|key| &group.subject_hits[key])
                         .fold(0usize, |bytes, hit| {
                             bytes.saturating_add(estimate(hit, line_length))
                         }),
@@ -1566,8 +1664,8 @@ fn pieces<S: QuerySections>(
             continue;
         }
         let (mut start, mut bytes, mut end) = ((0, 0), 0usize, (0, 0));
-        for (position, s_idx) in aligned.iter().enumerate() {
-            for (hsp, hit) in group.subject_hits[s_idx].iter().enumerate() {
+        for (position, key) in aligned.iter().enumerate() {
+            for (hsp, hit) in group.subject_hits[key].iter().enumerate() {
                 bytes = bytes.saturating_add(estimate(hit, line_length));
                 end = (position, hsp + 1);
                 if bytes >= piece_bytes {
@@ -1624,12 +1722,12 @@ fn format_piece<S: QuerySections>(
             let group = group.expect("a query with alignment pieces has hits");
             let aligned = group.aligned(sections.num_alignments());
             let end = alignment_end(sections, group);
-            for (position, &s_idx) in aligned.iter().enumerate().take(last + 1).skip(first) {
+            for (position, &key) in aligned.iter().enumerate().take(last + 1).skip(first) {
                 let from = if position == first { first_hsp } else { 0 };
                 let to = if position == last {
                     end_hsp
                 } else {
-                    group.subject_hits[&s_idx].len()
+                    group.subject_hits[&key].len()
                 };
                 if from < to {
                     if from == 0 {
@@ -1638,12 +1736,12 @@ fn format_piece<S: QuerySections>(
                             group,
                             end,
                             position,
-                            s_idx,
+                            key,
                             &mut buffer,
                             &mut mark,
                         )?;
                     }
-                    sections.subject(&mut buffer, None, group, s_idx, from..to, &mut mark)?;
+                    sections.subject(&mut buffer, None, group, key, from..to, &mut mark)?;
                 }
             }
             Ok(())
@@ -1651,17 +1749,17 @@ fn format_piece<S: QuerySections>(
         Part::Section => {
             let group = group.expect("a query with a section has hits");
             let end = alignment_end(sections, group);
-            for (position, &s_idx) in group.aligned(sections.num_alignments()).iter().enumerate() {
+            for (position, &key) in group.aligned(sections.num_alignments()).iter().enumerate() {
                 alignment_start(
                     sections,
                     group,
                     end,
                     position,
-                    s_idx,
+                    key,
                     &mut buffer,
                     &mut mark,
                 )?;
-                sections.subject_densegs(&mut buffer, group, s_idx)?;
+                sections.subject_densegs(&mut buffer, group, key)?;
             }
             sections.alignments(&mut buffer, piece.query, group)
         }

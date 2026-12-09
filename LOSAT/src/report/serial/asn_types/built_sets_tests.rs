@@ -82,7 +82,7 @@ fn set_of(names: &[&'static str]) -> BTreeSet<&'static str> {
     names.iter().copied().collect()
 }
 
-// The points of the archives of a PSSM and of a Seq-loc-list (`read_archive_<A>` and
+// The points of the archives named by a letter (`read_archive_<A>` and
 // `after_archive_<A>_outfmt<n>`) are checked where blast_formatter notes them
 // (`blast_formatter::archive`'s tests).
 #[test]

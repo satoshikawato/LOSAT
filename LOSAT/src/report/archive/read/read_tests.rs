@@ -150,9 +150,9 @@ const EDITED: [&str; 37] = [
 /// by hand, a list on one line), two FilterString setters longer than a line, written on one
 /// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
 /// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
-/// a database archive followed by one whose message points to `:Blast-def-line` (the prefetch
+/// database archives each followed by one whose message points to `:Blast-def-line` (the prefetch
 /// rows: read before any run has built that class, the second object is refused).
-const BROKEN: [&str; 11] = [
+const BROKEN: [&str; 12] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -164,6 +164,7 @@ const BROKEN: [&str; 11] = [
     "blast_formatter/in/d43_seq_evalue_int.asn",
     "blast_formatter/in/d43_seq_hspnum_real.asn",
     "blast_formatter/in/db_def_line.asn",
+    "blast_formatter/in/db_matrix_def_line.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes

@@ -1778,9 +1778,10 @@ impl LoaderRun {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
     /// Whether the tabular or the pairwise report of the current object read a subject's Bioseq
     /// from its database itself (`note_subjects_read`): its prefetch loaded the subjects
-    /// (`print_object`, `pairwise::print_object`), or a table's row read its subject's Bioseq
-    /// (`TabularSpec::subject_fetch`; `slen` reads the length alone), which builds the classes of
-    /// the subject's definition lines (`archive::Formatted::reads_subjects`).
+    /// (`print_object`, `pairwise::print_object`), a table's row read its subject's Bioseq
+    /// (`TabularSpec::subject_fetch`; `slen` reads the length alone), or a pairwise report's
+    /// description table or alignment display showed a hit (`pairwise::print_object`), which
+    /// builds the classes of the subject's definition lines (`archive::Formatted::reads_subjects`).
     pub(super) fn subjects_read(&self) -> bool {
         self.subjects_read.get()
     }

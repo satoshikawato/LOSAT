@@ -1485,6 +1485,18 @@ pub(super) fn print_object(
         Some((q, _, _)) => *q,
         None => planned.len(),
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1551
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1577-1588
+    // A query's description table, where it runs (`table_rows`, `sorted_table`: not under
+    // matrix-only scoring nor where its first Seq-align is `type global`), loads the subject of
+    // each line it shows, its alignment display that of each of its first `-num_alignments` hits:
+    // either reads a subject's Bioseq from the database (`LoaderRun::subjects_read`).
+    if planned[..write_end].iter().any(|pq| {
+        pq.hits > 0
+            && (pq.table_rows > 0 || pq.sorted_table || formatting.counts.num_alignments > 0)
+    }) {
+        inputs.loaders.note_subjects_read();
+    }
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
     // per-query scratch buffers so peak heap stays bounded by a single query's hits.
     if write_end == 0 && stopped.is_none() {

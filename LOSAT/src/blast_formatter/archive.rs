@@ -188,8 +188,8 @@ struct Formatted {
     /// Whether the object's hits are subjects of a database.
     database: bool,
     /// Whether the tabular or the pairwise report read a subject's Bioseq from the database
-    /// itself: its prefetch loaded the subjects, or a table's row read one
-    /// (`tabular::LoaderRun::subjects_read`).
+    /// itself: its prefetch loaded the subjects, a table's row read one, or a pairwise report's
+    /// description table or alignment display showed one (`tabular::LoaderRun::subjects_read`).
     report_read: bool,
     /// Whether the archive of the format 11 is written from the PSSM of the results
     /// (`archive_out::results_pssm`), not from the object's queries.
@@ -264,16 +264,20 @@ impl Formatted {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-753
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:767
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1479
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:431-445
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1121-1130
     /// Whether the format's report loads the Bioseqs of the queries through the object's scope:
     /// not the Seq-annots 8, 9 and 12 (`x_PrintStructuredReport` writes the Seq-aligns alone),
     /// SAM only where the results hold a Seq-align (it writes, and so loads, nothing without
-    /// one), every other format (the tables, the pairwise reports, the XML and organism reports,
-    /// and the archive's `GetBioseqSet`).
+    /// one), the archive 11 unless it is written from the PSSM of the results (the archive of
+    /// the queries calls `GetBioseqSet`, the one of the results' PSSM no query's), every other
+    /// format (the tables, the pairwise reports, the XML and organism reports).
     fn loads_queries(&self) -> bool {
-        use output_format::{ASN_BINARY, ASN_TEXT, JSON_SEQALIGN, SAM};
+        use output_format::{ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN, SAM};
         match self.outfmt {
             ASN_TEXT | ASN_BINARY | JSON_SEQALIGN => false,
             SAM => self.has_alignments,
+            ARCHIVE_FORMAT => !self.results_pssm,
             _ => true,
         }
     }
@@ -284,11 +288,12 @@ impl Formatted {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1084-1091
     /// Whether the formatting read a subject's Bioseq from the database, whose definition lines
     /// it then built (only where the results hold a Seq-align): none in the Seq-annots and the
-    /// archive (`PrefetchFormat::reports_load_no_subject`); in the tables 6, 7 and 10, where their
-    /// prefetch ran or a row read one (`6 qseqid evalue` without the prefetch reads none); in the
-    /// pairwise reports 0 to 4, where their prefetch ran or they show a description line or an
-    /// alignment, each of which loads its subject (`-num_descriptions 0 -num_alignments 0`
-    /// without the prefetch reads none); in the other reports, each subject they show.
+    /// archive (`PrefetchFormat::reports_load_no_subject`); in the tables 6, 7 and 10 and the
+    /// pairwise reports 0 to 4, where the report itself read one (`report_read`: their prefetch
+    /// ran, a table's row read one, or a pairwise report's description table or alignment
+    /// display showed one; without the prefetch, `6 qseqid evalue` reads none, nor a pairwise
+    /// report that shows no description line and no alignment); in the other reports, each
+    /// subject they show.
     fn reads_subjects(&self) -> bool {
         use output_format::{
             COMMA_SEPARATED_VALUES, FLAT_QUERY_ANCHORED_NO_IDENTITIES, PAIRWISE, TABULAR,
@@ -298,10 +303,10 @@ impl Formatted {
             && self.has_alignments
             && match self.outfmt {
                 outfmt if PrefetchFormat::of(outfmt, false).reports_load_no_subject() => false,
-                TABULAR | TABULAR_WITH_COMMENTS | COMMA_SEPARATED_VALUES => self.report_read,
-                PAIRWISE..=FLAT_QUERY_ANCHORED_NO_IDENTITIES => {
-                    self.report_read || self.shown.descriptions > 0 || self.shown.alignments > 0
-                }
+                TABULAR
+                | TABULAR_WITH_COMMENTS
+                | COMMA_SEPARATED_VALUES
+                | PAIRWISE..=FLAT_QUERY_ANCHORED_NO_IDENTITIES => self.report_read,
                 _ => true,
             }
     }
@@ -907,7 +912,7 @@ impl<'r, 'o> Run<'r, 'o> {
     /// One object as `LoadFromArchive` reads it (its messages, then the request: `CImportStrategy`
     /// and, for the first search object, `GetSearchOptions`) and `PrintFormattedOutput` formats
     /// it. When a structured document (5, 13-16) is already open, every later object — including
-    /// Error objects (D3) — is formatted inside that document. Gives the classes that the process
+    /// Error objects — is formatted inside that document. Gives the classes that the process
     /// has built once the object is formatted (`Formatted::classes`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1727-1739
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:453-490

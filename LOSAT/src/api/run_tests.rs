@@ -957,7 +957,14 @@ fn each_archive_keeps_the_handlers_lines(
 #[test]
 fn an_archive_after_other_formats_saves_the_handlers_lines_of_the_archive_alone() {
     let mut failed = Vec::new();
-    for program in [Program::Blastn, Program::Blastp, Program::Psiblast] {
+    for program in [
+        Program::Blastn,
+        Program::Blastp,
+        Program::Psiblast,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+    ] {
         for (options, warning) in HANDLER_WARNINGS {
             let (search, queries, subjects) = queries_that_post_with(program, options);
             let inputs = Inputs::new(&queries, &subjects);
@@ -974,7 +981,7 @@ fn an_archive_after_other_formats_saves_the_handlers_lines_of_the_archive_alone(
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-// Formats of two searches: blastp's `-num_alignments 3` gives format 0 a hit list of its own
+// Formats of two searches: `-num_alignments 3` gives format 0 a hit list of its own
 // (`search_groups`: `[[6, 7, 11], [0]]`), and psiblast's format 18 keeps the search's lists with
 // the archive. The first search's first format writes the lines that the archive alone writes.
 #[test]
@@ -986,15 +993,22 @@ fn an_archive_in_a_search_of_its_own_keeps_the_handlers_lines() {
             .chain(&["-num_alignments", "3"])
             .copied()
             .collect();
-        let (search, queries, subjects) = queries_that_post_with(Program::Blastp, &two_lists);
-        each_archive_keeps_the_handlers_lines(
-            &search,
-            Inputs::new(&queries, &subjects),
-            warning,
-            &[&["0", "6", "7", "11"]],
-            &format!("blastp {two_lists:?}"),
-            &mut failed,
-        );
+        for program in [
+            Program::Blastp,
+            Program::Blastx,
+            Program::Tblastn,
+            Program::Tblastx,
+        ] {
+            let (search, queries, subjects) = queries_that_post_with(program, &two_lists);
+            each_archive_keeps_the_handlers_lines(
+                &search,
+                Inputs::new(&queries, &subjects),
+                warning,
+                &[&["0", "6", "7", "11"]],
+                &format!("{program:?} {two_lists:?}"),
+                &mut failed,
+            );
+        }
         let (search, queries, subjects) = queries_that_post_with(Program::Psiblast, options);
         each_archive_keeps_the_handlers_lines(
             &search,

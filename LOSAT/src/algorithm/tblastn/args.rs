@@ -576,7 +576,9 @@ impl TblastnArgs {
         formatting_handler_check(&choice, crate::blastinput::app::Program::Tblastn)?;
         // The hit list size and the counts of the pairwise report
         // (`blastinput::report_counts`), with the handler's warnings. The formats of a
-        // `run_local` call are those of `outfmts`; the command line has the one `-outfmt`.
+        // `run_local` call are those of `outfmts`; the command line has the one `-outfmt`. The
+        // diagnostics get the first format's lines, the archive saves those of the archive alone
+        // (`HandlerLines`).
         let own_outfmt = [choice.number];
         let db_name = self.database_name();
         let request_kind = if psi {
@@ -599,7 +601,7 @@ impl TblastnArgs {
             self.num_alignments,
             &self.formatting,
         )?;
-        lines.write(&mut *diagnostics, None)?;
+        lines.write(&mut *diagnostics, self.archive.as_ref())?;
         // An imported strategy's warnings for the options it replaces
         // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
         if let Some(import) = &self.import {

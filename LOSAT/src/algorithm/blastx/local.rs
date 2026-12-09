@@ -148,7 +148,7 @@ fn search_records(
     check_filtering(args)?;
     let query_range = parse_query_range(args)?;
     let (choices, mut resolved) =
-        check_resolutions(args, &choices, resolutions, &mut **diagnostics)?;
+        check_resolutions(args, &choices, resolutions, &mut **diagnostics, archive)?;
     for options in &mut resolved {
         options.query_range = query_range;
     }
@@ -1280,8 +1280,13 @@ fn search_database(
     outputs.open_out()?;
     check_filtering(args)?;
     let query_range = parse_query_range(args)?;
-    let (choices, mut resolved) =
-        check_resolutions(args, &choices, resolutions, &mut *outputs.diagnostics)?;
+    let (choices, mut resolved) = check_resolutions(
+        args,
+        &choices,
+        resolutions,
+        &mut *outputs.diagnostics,
+        archive,
+    )?;
     // The database opens after the options are processed and before the query is read, as NCBI's
     // `InitializeSubject`.
     let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
@@ -1498,7 +1503,7 @@ pub fn check_options(args: &BlastxArgs, outfmts: &[&str]) -> Result<()> {
     parse_subject_range(args)?;
     check_filtering(args)?;
     parse_query_range(args)?;
-    check_resolutions(args, &choices, resolutions, &mut io::sink()).map(|_| ())
+    check_resolutions(args, &choices, resolutions, &mut io::sink(), None).map(|_| ())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2540-2545
@@ -1599,12 +1604,14 @@ fn read_format_options(args: &BlastxArgs, outfmts: &[&[u8]]) -> Result<ReadOptio
 /// command line's `native::run_inner`), the hit list size (its warnings and those of an ignored
 /// -num_descriptions, the first format's, to `diagnostics`; formats that need different hit lists
 /// are refused, `run_report_counts`), then NCBI's errors of each format's options. The formats'
-/// choices and their options.
+/// choices and their options. `archive`: the run's archive (outfmt 11), which saves the handler's
+/// lines of the archive alone where another format comes first (`HandlerLines::write`).
 fn check_resolutions(
     args: &BlastxArgs,
     early: &[app::EarlyFormat],
     resolutions: Vec<Result<ResolvedOptions>>,
     diagnostics: &mut dyn Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
 ) -> Result<(Vec<app::FormatChoice>, Vec<ResolvedOptions>)> {
     let mut choices = Vec::with_capacity(early.len());
     let outfmt_bytes = crate::utils::os_bytes::os_str_bytes(&args.outfmt);
@@ -1629,7 +1636,7 @@ fn check_resolutions(
         args.num_alignments,
         &args.formatting,
     )?;
-    lines.write(&mut *diagnostics, None)?;
+    lines.write(&mut *diagnostics, archive)?;
     // An imported strategy's warnings for the options it replaces
     // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
     if let Some(import) = &args.import {

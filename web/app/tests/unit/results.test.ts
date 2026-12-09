@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
 import type { AppState, RunView, ToolRunView } from '../../src/application/coordinator';
-import { archiveOf, keptOutputs, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import { archiveOf, keptOutputOf, keptOutputs, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { headingTitle } from '../../src/domain/outfmt0';
@@ -35,7 +35,7 @@ import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
 
@@ -580,6 +580,34 @@ describe('archiveOf', () => {
       record: { runtimePath: 'serial', exitStatus: 0 },
     };
     expect(archiveOf(tool)).toBeUndefined();
+  });
+
+  // WUX-3 design §5.4: the one rule of what is served as the run wrote it (`Coordinator.format`, the Outputs, Download All).
+  it('keptOutputOf: 0, 6 and 7 without words and the own value are served as stored; 11 and the rest are not', () => {
+    expect(['0', '6', '7', ' 6 '].map((value) => keptOutputOf(view(), value))).toEqual([0, 6, 7, 6]);
+    expect(['6 qseqid', '5', '11', '10', '0 qseqid'].map((value) => keptOutputOf(view(), value))).toEqual([undefined, undefined, undefined, undefined, 0]);
+    const own = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '6 qseqid sseqid'];
+    expect(keptOutputOf(view({ argv: own }), '6 qseqid sseqid')).toBe(CUSTOM_OUTPUT);
+    expect(keptOutputOf(view({ argv: own }), '6')).toBe(6);
+    // The own -outfmt 11 is the archive: it is served through `archiveOf`, not as a kept output.
+    expect(keptOutputOf(view({ argv: own11 }), '11')).toBe(CUSTOM_OUTPUT);
+    // An output that a failed run did not keep is not served.
+    const failed = view({ status: 'failed', failed: [{ output: 6, error: 'run' }] });
+    expect(keptOutputOf(failed, '6')).toBeUndefined();
+    expect(keptOutputOf(failed, '0')).toBe(0);
+    expect(keptOutputOf(view({ result: false }), '0')).toBeUndefined();
+  });
+
+  // WUX-3 design §5.2: why the formats made from a lost archive cannot be had, with where the engine's error is.
+  it('archiveLostParts: the storage was full, or the archive was not written and where its error is', () => {
+    const run = view();
+    const text = (loss: ArchiveLoss) => archiveLostParts(loss, run).map((part) => part.text).join('');
+    expect(text({ reason: 'storage-full' })).toBe(
+      'The archive of this run was not stored (storage full); run the search again to make other formats.',
+    );
+    expect(text({ reason: 'failed', error: 'diagnostics' })).toBe(
+      'The archive of this run was not written (its error is under Warnings in Run details), so other formats cannot be made.',
+    );
   });
 });
 

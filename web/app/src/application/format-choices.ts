@@ -40,3 +40,14 @@ export function formatChoices(run: RunView): readonly FormatChoice[] {
   const first = custom === undefined ? numbers.filter((choice) => choice.own) : [keptChoice(run, CUSTOM_OUTPUT)];
   return [...first, ...numbers.filter((choice) => !choice.own)];
 }
+
+/**
+ * The formats of a run in "Download All" (WUX-3 design §5.4; `formatChoices`), as dev listed its formats: by number, the
+ * run's own value where it is a number alone (`-outfmt 5`), and the own value with words (`6 qseqid`, `17 SQ`) last.
+ */
+export function downloadFormats(run: RunView): readonly FormatChoice[] {
+  const plain = (choice: FormatChoice) => /^\+?\d+$/.test(choice.value);
+  const choices = formatChoices(run);
+  const numbers = choices.filter(plain).sort((a, b) => Number(a.value) - Number(b.value));
+  return [...numbers, ...choices.filter((choice) => !plain(choice))];
+}

@@ -15,6 +15,7 @@ import {
   BLAST_FORMATTER_DEFAULT_OUTFMT,
   BLAST_FORMATTER_OUTFMT_CHOICES,
   blastFormatterOptionParameters,
+  outfmtSpecifiers,
   toolLabel,
   toolStageLabel,
 } from '../../src/domain/tools';
@@ -85,6 +86,26 @@ describe('blast_formatter domain helpers', () => {
       '20',
     ]);
     expect(BLAST_FORMATTER_DEFAULT_OUTFMT).toBe('0');
+  });
+
+  // WUX-3 design §5.4: the Outputs' "Columns" and SAM tags are blast_formatter's own (its -outfmt help), until W1 gives
+  // describe.json's table of fields.
+  it("reads the columns, the default columns and SAM's tags from blast_formatter's -outfmt help", () => {
+    const { columns, std, tags } = outfmtSpecifiers(BF_DESC);
+    expect(columns[0]).toEqual({ name: 'qseqid', help: 'Query Seq-id' });
+    expect(columns.map((column) => column.name)).toEqual(expect.arrayContaining(['sallseqid', 'evalue', 'bitscore', 'staxids', 'qcovus']));
+    expect(columns.at(-1)!.name).toBe('qcovus');
+    expect(new Set(columns.map((column) => column.name)).size).toBe(columns.length);
+    // A line indented further continues the meaning before it.
+    expect(columns.find((column) => column.name === 'staxids')!.help).toBe("unique Subject Taxonomy ID(s), separated by a ';' (in numerical order)");
+    expect(columns.find((column) => column.name === 'sscinames')!.help).toBe("unique Subject Scientific Name(s), separated by a ';'");
+    expect(std).toEqual(['qaccver', 'saccver', 'pident', 'length', 'mismatch', 'gapopen', 'qstart', 'qend', 'sstart', 'send', 'evalue', 'bitscore']);
+    expect(std.every((name) => columns.some((column) => column.name === name))).toBe(true);
+    expect(tags).toEqual([
+      { name: 'SQ', help: 'Include Sequence Data' },
+      { name: 'SR', help: 'Subject as Reference Seq' },
+    ]);
+    expect(outfmtSpecifiers(undefined)).toEqual({ columns: [], std: [], tags: [] });
   });
 
   it('counts changed formatting options and identifies labels', () => {

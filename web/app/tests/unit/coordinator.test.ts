@@ -36,6 +36,7 @@ import {
   formatCommand,
   isToolRun,
   MadeFilesNotSavedError,
+  madeFormat,
   sessionArchiveOf,
   type MadeOutput,
   type RunView,
@@ -1758,5 +1759,92 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     engine.fail(failed, 'boom');
     await waitFor(coordinator, failed, 'failed');
     expect(held.has(failed)).toBe(false);
+  });
+});
+
+// WUX-3 design §5.4 (W6): the Outputs and "Download All" show the outputs being made (`AppState.formats`), what is known of
+// a value without making it (`formatted`), and the command of a value before it is made (`madeFormat`, the one builder).
+describe('Coordinator: the outputs being made, and what is known of a value', () => {
+  it('shows an output being made in AppState.formats: queued, then making with its start, then gone', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    expect(coordinator.state.get().formats ?? []).toEqual([]);
+    const running = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, running, 'running');
+    const made = coordinator.format(runId, '5');
+    const other = coordinator.format(runId, '6 qseqid');
+    expect(coordinator.state.get().formats).toEqual([
+      { runId, runNumber: 1, value: '5' },
+      { runId, runNumber: 1, value: '6 qseqid' },
+    ]);
+    // A queued one that is cancelled goes at once.
+    coordinator.cancelFormat(runId, '6 qseqid');
+    await expect(other).rejects.toBeInstanceOf(RunCancelledError);
+    expect(coordinator.state.get().formats).toEqual([{ runId, runNumber: 1, value: '5' }]);
+    engine.hold = true;
+    engine.finish(running);
+    while (engine.toolRuns.length === 0) await tick();
+    const making = coordinator.state.get().formats!;
+    expect(making).toHaveLength(1);
+    expect(making[0]).toMatchObject({ runId, runNumber: 1, value: '5', startedAt: expect.any(Number) });
+    engine.hold = false;
+    engine.release();
+    await made;
+    expect(coordinator.state.get().formats).toEqual([]);
+  });
+
+  it('formatted: stored and 11 at once, nothing before a value is made, then the output made or the refusal', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    expect(coordinator.formatted(runId, '6')).toEqual({ kind: 'stored', output: 6 });
+    expect(coordinator.formatted(runId, '11')).toEqual({ kind: 'stored', output: ARCHIVE_STREAM });
+    expect(coordinator.formatted(runId, '5')).toBeUndefined();
+    const made = await coordinator.format(runId, '5');
+    expect(coordinator.formatted(runId, '5')).toBe(made);
+    engine.refusal = 'BLAST options error: not formatted\n';
+    await expect(coordinator.format(runId, '10 nosuch')).rejects.toThrow('not formatted');
+    const refused = coordinator.formatted(runId, '10 nosuch');
+    expect(refused?.kind).toBe('refused');
+    expect((refused as { error: Error }).error.message).toBe('BLAST options error: not formatted');
+    // A cancelled making leaves nothing known: a later request makes it again.
+    engine.refusal = undefined;
+    engine.hold = true;
+    const cancelled = coordinator.format(runId, '7 qseqid');
+    while (engine.toolRuns.length < 3) await tick();
+    expect(coordinator.formatted(runId, '7 qseqid')).toBeUndefined();
+    coordinator.cancelFormat(runId, '7 qseqid');
+    await expect(cancelled).rejects.toBeInstanceOf(RunCancelledError);
+    expect(coordinator.formatted(runId, '7 qseqid')).toBeUndefined();
+    expect(engine.toolRuns).toHaveLength(3);
+  });
+
+  it('formatted: a value of a lost archive is refused at once, its stored outputs served, and no tool runs', async () => {
+    const engine = new ToolEngine();
+    engine.archiveDiscard = 'diagnostics';
+    const { coordinator } = setup(engine);
+    const lost = await completedSearch(engine, coordinator);
+    for (const value of ['5', '11']) {
+      const known = coordinator.formatted(lost, value);
+      expect(known?.kind, value).toBe('refused');
+      expect((known as { error: Error }).error.message).toBe('the archive of run 1 is not stored');
+    }
+    expect(coordinator.formatted(lost, '0')).toEqual({ kind: 'stored', output: 0 });
+    expect(coordinator.formatted('nosuchrun', '0')).toMatchObject({ kind: 'refused' });
+    expect(engine.toolRuns).toHaveLength(0);
+  });
+
+  it('madeFormat gives the argv that the make runs and the command of the output made, before it is made', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator, { ...request, extra: ['-max_target_seqs', '3', '-outfmt', '6 qseqid'] });
+    const { snapshot } = viewOf(coordinator, runId)!;
+    const before = madeFormat(snapshot, '10 delim=; qseqid evalue', await coordinator.formatterDescription());
+    const made = (await coordinator.format(runId, '10 delim=; qseqid evalue')) as MadeOutput;
+    expect(engine.toolRuns[0]!.argv).toEqual(before.argv);
+    expect(before.argv).toEqual(['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '10 delim=; qseqid evalue', '-max_target_seqs', '3']);
+    expect(made.command).toEqual(before.command);
+    expect(formatCommand(snapshot, made)).toEqual(before.command);
   });
 });

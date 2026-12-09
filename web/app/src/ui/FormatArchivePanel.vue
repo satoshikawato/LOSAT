@@ -129,7 +129,9 @@ watch(
 const ARCHIVE_SOURCES: readonly { readonly id: ArchiveSourceKind; readonly label: string }[] = [
   { id: 'file', label: 'Archive file' },
   { id: 'paste', label: 'Paste archive' },
-  { id: 'session', label: 'Session outfmt 11' },
+  // Every completed search of the session keeps its archive (WUX-3 design §5.6, `sessionArchiveOf`), not only one that asked
+  // for -outfmt 11: the source is a search of the session, and its count is the searches whose archive is stored.
+  { id: 'session', label: 'Session search' },
 ];
 
 function pickArchive(file: File | undefined): void {
@@ -244,16 +246,19 @@ function onSessionChange(event: Event): void {
       <div v-else class="param-row">
         <label class="param-label" for="bf-session-select">Search run</label>
         <div class="param-control">
-          <select
-            id="bf-session-select"
-            :value="state.sessionArchive?.runId ?? ''"
-            data-testid="bf-session-select"
-            @change="onSessionChange"
-          >
-            <option v-for="entry in sessionArchives" :key="entry.runId" :value="entry.runId">
-              Run {{ entry.runNumber }} · {{ entry.program }} ({{ entry.name }})
-            </option>
-          </select>
+          <!-- The archive's name is long (`losat-run3-blastn-megablast-<time>.outfmt11.asn`): the select is clipped to the row. -->
+          <span class="select-clip">
+            <select
+              id="bf-session-select"
+              :value="state.sessionArchive?.runId ?? ''"
+              data-testid="bf-session-select"
+              @change="onSessionChange"
+            >
+              <option v-for="entry in sessionArchives" :key="entry.runId" :value="entry.runId">
+                Run {{ entry.runNumber }} · {{ entry.program }} ({{ entry.name }})
+              </option>
+            </select>
+          </span>
         </div>
       </div>
 

@@ -85,7 +85,7 @@ import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
 // results.ts imports `isToolRun` from here: the cycle is crossed only by functions called after both modules have loaded.
-import { archiveOf, keptOutputOf, keptOutputs } from './results';
+import { archiveOf, keptOutputOf } from './results';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';

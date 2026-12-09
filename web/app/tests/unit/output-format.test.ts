@@ -7,13 +7,20 @@ import {
   FORMAT_NAMES,
   formatFileName,
   formatMediaType,
+  formatLabel,
   formatNumber,
+  FORMATTER_FORMATS,
+  isBinaryFormat,
   isBinaryOutput,
+  outfmtChoices,
   outfmtOf,
   outfmtOption,
+  outfmtValue,
+  outfmtWords,
   outputFileName,
   outputMediaType,
   ownRunOutput,
+  programFormats,
   runOutputs,
   storedOutputOf,
 } from '../../src/domain/output-format';
@@ -192,5 +199,60 @@ describe('ownRunOutput', () => {
     expect(ownRunOutput(argv('-outfmt', '5'))).toBe(CUSTOM_OUTPUT);
     expect(ownRunOutput(argv('-outfmt=11'))).toBe(CUSTOM_OUTPUT);
     expect(ownRunOutput(argv('-outfmt', 'abc'))).toBe(0);
+  });
+});
+
+// WUX-3 design §5.4: the formats that the Outputs and "Download All" offer, by BLAST+'s names, and the words of a value that
+// the Outputs choose (columns, delimiter, SAM's tags).
+describe('the formats made from a run', () => {
+  it("are blast_formatter's -outfmt list without 13 and 14 (made only after W1), SAM for BLASTN alone", () => {
+    expect(FORMATTER_FORMATS).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20]);
+    expect(programFormats('blastn')).toContain(17);
+    for (const program of ['blastp', 'blastx', 'tblastn', 'tblastx', 'psiblast']) {
+      expect(programFormats(program), program).toEqual(FORMATTER_FORMATS.filter((number) => number !== 17));
+    }
+  });
+
+  it("are named by BLAST+'s name of the format and the value without NCBI's white space", () => {
+    expect(formatLabel('0')).toBe('Pairwise (outfmt 0)');
+    expect(formatLabel('11')).toBe('BLAST archive (ASN.1) (outfmt 11)');
+    expect(formatLabel(' 6 qseqid sseqid ')).toBe('Tabular (outfmt 6 qseqid sseqid)');
+    expect(formatLabel('17 SQ')).toBe('Sequence Alignment/Map (SAM) (outfmt 17 SQ)');
+  });
+
+  it('are binary for 9 (and the ZIP of 13 and 14), stored or made', () => {
+    expect(['9', '9 qseqid', '13', '14'].map(isBinaryFormat)).toEqual([true, true, true, true]);
+    expect(['0', '5', '6 qseqid', '11', '17'].map(isBinaryFormat)).toEqual([false, false, false, false, false]);
+  });
+});
+
+describe('outfmtWords and outfmtValue', () => {
+  it('choose columns for 6, 7, 10 and 20, a delimiter for 6, 7 and 10, tags for 17, nothing for the others', () => {
+    expect(outfmtChoices(6)).toEqual({ columns: true, delimiter: true, tags: false });
+    expect(outfmtChoices(10)).toEqual({ columns: true, delimiter: true, tags: false });
+    expect(outfmtChoices(20)).toEqual({ columns: true, delimiter: false, tags: false });
+    expect(outfmtChoices(17)).toEqual({ columns: false, delimiter: false, tags: true });
+    expect(outfmtChoices(5)).toEqual({ columns: false, delimiter: false, tags: false });
+  });
+
+  it('split a value into its number, its delim= token, its columns or SAM tags', () => {
+    expect(outfmtWords('6')).toEqual({ number: 6, delimiter: '', columns: [], tags: [] });
+    expect(outfmtWords(' 6  qseqid\tsseqid ')).toEqual({ number: 6, delimiter: '', columns: ['qseqid', 'sseqid'], tags: [] });
+    expect(outfmtWords('10 delim=@ qacc sacc score')).toEqual({ number: 10, delimiter: '@', columns: ['qacc', 'sacc', 'score'], tags: [] });
+    expect(outfmtWords('17 SQ SR')).toEqual({ number: 17, delimiter: '', columns: [], tags: ['SQ', 'SR'] });
+    expect(outfmtWords('qseqid')).toBeUndefined();
+  });
+
+  it.each(['0', '6', '7 qseqid sseqid', '10 delim=@ qacc sacc score', '6 delim=; std', '20 qseqid evalue', '17 SQ SR', '17', '5'])(
+    'give back %j',
+    (value) => {
+      expect(outfmtValue(outfmtWords(value)!)).toBe(value);
+    },
+  );
+
+  it('make the value of words chosen: the number, then delim= and the columns, or the tags', () => {
+    expect(outfmtValue({ number: 6, delimiter: ',', columns: ['qseqid', 'evalue'], tags: [] })).toBe('6 delim=, qseqid evalue');
+    expect(outfmtValue({ number: 7, delimiter: '', columns: [], tags: [] })).toBe('7');
+    expect(outfmtValue({ number: 17, delimiter: '', columns: [], tags: ['SR'] })).toBe('17 SR');
   });
 });

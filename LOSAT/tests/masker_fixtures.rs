@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 176] = [
+const REFUSED_ROWS: [RefusedRow; 179] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1321,6 +1321,33 @@ const REFUSED_ROWS: [RefusedRow; 176] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits",
+    },
+    // The rows of #1987 (D63) whose one subject Bioseq is in two hits under `-sorthits 1` (and
+    // `-sorthsps 1`): NCBI writes them (exit status 0, its bytes stay in `ncbi/`), LOSAT refuses
+    // them since #1936's `refuse_bioseq_in_hits`; D63-sh1 lifts it with NCBI's join (WQA DECISIONS 204).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pw0_l2_s3split_sh1_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pw0_l4_reg_s3split_sh1_nd0_html",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pw0_r4_hsp_sh1_hs1_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
     },
     // Two hits of a query whose subject no sequence holds (the local id `nowhere`, apart in the
     // archive), which `-sorthits 1` puts next to each other: NCBI joins them in one hit after the

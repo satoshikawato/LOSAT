@@ -3672,7 +3672,8 @@ impl SortFailures {
 /// One query's inputs to its sort under `-sorthits` or `-sorthsps` (`sorted_order`,
 /// `sorted_first_global`, `sorted_hits_join`, `sorted_conversions`): its Seq-aligns `aligns` with
 /// their runs `s_idxs`, the reads of the sort that fail (`failed`), the sort and whether the
-/// program is TBLASTX (`tblastx`). Made once per query, after its plan's loop.
+/// program is TBLASTX (`tblastx`). Made once per query after its plan's loop, and of a planned
+/// query by its deferred check (`check_deferred`) and of a query's hits by `sorted_read_hits`.
 #[derive(Clone, Copy)]
 struct SortInputs<'a, 'r> {
     aligns: &'a [ReadAlign<'r>],

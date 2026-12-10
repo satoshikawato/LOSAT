@@ -24,6 +24,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
 use crate::closed_pipe::closed_pipe;
+use crate::lmdb_pages::lmdb_pages_check;
 
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
@@ -386,7 +387,8 @@ struct Row {
     /// NCBI's standard output (the log) after its first lines up to `New DB title:  `
     /// (`LOG_HEAD`), its time and seconds masked; empty where NCBI wrote nothing.
     log: &'static str,
-    /// The files NCBI left (name, size, FNV-1a 64): LMDB's by name and size (hash 0), and a file
+    /// The files NCBI left (name, size, FNV-1a 64): LMDB's by name and size (hash 0; on a host of
+    /// other LMDB pages than Linux's, whole pages of the host's size, `lmdb_pages`), and a file
     /// that holds a date or the run's directory (`.nin`, `.njs`, `.naa`) by name only (0, 0).
     files: &'static [(&'static str, u64, u64)],
 }
@@ -619,6 +621,12 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
         }
         for ((name, path), &(_, size, hash)) in made.iter().zip(row.files) {
             let bytes = std::fs::read(path).unwrap();
+            if let Some(check) = lmdb_pages_check(name, size, &bytes) {
+                if let Err(difference) = check {
+                    failures.push(format!("{label}: {difference}"));
+                }
+                continue;
+            }
             let got = match (size, hash) {
                 (0, 0) => (0, 0),
                 (_, 0) => (bytes.len() as u64, 0),

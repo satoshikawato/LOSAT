@@ -2364,6 +2364,17 @@ pub(crate) enum OpenedFile {
     Full,
 }
 
+impl OpenedFile {
+    /// NCBI's file buffer of the file (`NcbiStdio::of_file`); a `Receiver`'s file has no
+    /// descriptor (`NcbiStdio::file_of(None)`).
+    pub(crate) fn stdio(&self) -> crate::cli::NcbiStdio {
+        match self {
+            OpenedFile::Disk(file) => crate::cli::NcbiStdio::of_file(file),
+            _ => crate::cli::NcbiStdio::file_of(None),
+        }
+    }
+}
+
 impl Write for OpenedFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {

@@ -278,7 +278,7 @@ fn a_closed_pipe_ends_the_writes_where_sigpipe_ends_ncbi() {
 #[test]
 fn a_tool_stream_writes_at_its_end_and_reports_a_closed_pipe() {
     let files = OpenFiles::disk();
-    let pipe = ReportStream::tool_file(Box::new(ClosedPipe), "");
+    let pipe = ReportStream::tool_file(Box::new(ClosedPipe), crate::cli::NcbiStdio::File, "");
     files.keep_stream(pipe.share());
     let mut out = OutputFile::Stream(pipe);
     out.write_all(b"held").unwrap();
@@ -294,7 +294,11 @@ fn a_tool_stream_writes_at_its_end_and_reports_a_closed_pipe() {
     assert_eq!(out.closed(), cfg!(not(windows)));
 
     let files = OpenFiles::disk();
-    let full = ReportStream::tool_file(Box::new(Room(4, Vec::new())), "");
+    let full = ReportStream::tool_file(
+        Box::new(Room(4, Vec::new())),
+        crate::cli::NcbiStdio::File,
+        "",
+    );
     files.keep_stream(full.share());
     let mut out = OutputFile::Stream(full);
     out.write_all(b"abc").unwrap();
@@ -304,7 +308,11 @@ fn a_tool_stream_writes_at_its_end_and_reports_a_closed_pipe() {
     out.write_all(b"f").unwrap();
 
     let files = OpenFiles::disk();
-    let room = ReportStream::tool_file(Box::new(Room(4, Vec::new())), "");
+    let room = ReportStream::tool_file(
+        Box::new(Room(4, Vec::new())),
+        crate::cli::NcbiStdio::File,
+        "",
+    );
     files.keep_stream(room.share());
     OutputFile::Stream(room).write_all(b"abcd").unwrap();
     assert_eq!(files.finish_streams(), StreamEnd::Written);

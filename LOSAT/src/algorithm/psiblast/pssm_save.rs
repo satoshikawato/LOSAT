@@ -4,7 +4,8 @@
 //! report holds stays there), and gives it NCBI's bytes in NCBI's writes. The ASN.1 text is
 //! written whole at the save (NCBI's ASN.1 text insertion flushes at the object's end);
 //! a file that cannot be written ends the run as NCBI's does (`report::ostream::write_object_file`).
-//! The ASCII PSSM goes through a model of the file's `ofstream` buffer (`NcbiStdio::File`) by
+//! The ASCII PSSM goes through a model of the file's `ofstream` buffer (`NcbiStdio::File`; macOS's,
+//! whose writes follow the count of bytes alone, at the save: `NcbiStdio::write_ends`) by
 //! `PrintAsciiPssm`'s insertions, as its text is built (`InsertedText`): its bytes reach the file
 //! where that buffer writes, when the next save's `GetStream` deletes the stream (after the new
 //! file opened), and at the run's end, after the report (`AsciiStream`). With the writes of each descriptor in NCBI's
@@ -24,7 +25,8 @@ use anyhow::Result;
 /// `put` (one `sputc`) with no width, and with a width a `sputc` of each fill byte before the
 /// character's `sputn`. Each save inserts its one text into a new stream, whose buffer starts
 /// empty (`save_ascii`), so where that buffer writes depends on the text alone: `writes` is found
-/// as the text is built, by a model of the buffer (`NcbiStdio::File`).
+/// as the text is built, by a model of Linux's buffer (`NcbiStdio::File`; macOS's file buffer
+/// writes at counts of bytes alone, which the save finds for the opened file, `AsciiFile::insert`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InsertedText {
     pub(crate) bytes: Vec<u8>,
@@ -166,13 +168,18 @@ impl AsciiFile {
         }
     }
 
-    /// `PrintAsciiPssm` into the new stream, its one text: the writes of its buffer
-    /// (`InsertedText::writes`) are made, and the buffer holds the rest.
+    /// `PrintAsciiPssm` into the new stream, its one text: the writes of its buffer are made
+    /// (`InsertedText::writes`, those of Linux's file buffer; macOS's writes where its count of
+    /// bytes says, `NcbiStdio::write_ends` of the file's buffer), and the buffer holds the rest.
     fn insert(&mut self, text: &InsertedText) {
         use std::io::Write;
         debug_assert!(self.held.is_empty(), "one text a stream");
+        let ends = self
+            .file
+            .as_ref()
+            .and_then(|file| NcbiStdio::of_file(file).write_ends(text.bytes.len()));
         let mut from = 0;
-        for &end in &text.writes {
+        for &end in ends.as_deref().unwrap_or(&text.writes) {
             let Some(file) = self.file.as_mut() else {
                 return;
             };
@@ -325,20 +332,26 @@ pub(crate) fn save_asn(
     // run there (`BLAST failed to write output`) with no file opened, and a report stream that
     // is the PSSM file takes them before the open truncates it.
     crate::report::ostream::sync_report()?;
-    save_asn_into(saves, file.open(), asn, app, diagnostics)
+    let opened = file.open();
+    let stdio = opened
+        .as_ref()
+        .map_or(NcbiStdio::file_of(None), NcbiStdio::of_file);
+    save_asn_into(saves, opened, stdio, asn, app, diagnostics)
 }
 
 /// `save_asn` into `opened`, the open of the file (the command line's, or LOSAT Web's run file,
-/// `rounds::RoundFiles::write`).
+/// `rounds::RoundFiles::write`), whose buffer is `stdio` (`NcbiStdio::of_file`).
 pub(crate) fn save_asn_into(
     saves: &AsciiStream,
     opened: std::io::Result<impl std::io::Write>,
+    stdio: NcbiStdio,
     asn: AsnText<'_>,
     app: &'static str,
     diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
 ) -> Result<()> {
     let whole = crate::report::ostream::write_object_file(
         opened,
+        stdio,
         asn.bytes,
         || asn.pieces(),
         app,

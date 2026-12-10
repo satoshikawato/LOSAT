@@ -3,7 +3,7 @@
 //! `cli/stdio_buffer.rs`), the stream that NCBI's formatter writes to (`NcbiOstream`) and the tie of
 //! standard error to standard output (`tie_standard_output`).
 
-use crate::cli::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
+use crate::cli::{NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
 use crate::report::serial::out_buffer::{BufferPiece, FailedWindow, PassSink};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:116-119
@@ -563,6 +563,29 @@ fn write_device_gathered(
     }
 }
 
+/// NCBI's write `written` (`NcbiBuffer::written`) of a buffer that held `held` at the insertion
+/// `insertion`: the first bytes held and the insertion's first, by one call of `device` (a gathered
+/// one where `gathered`, `write_device_gathered`); then the buffer holds the rest of both. Where
+/// the write fails, `held` is as it was.
+fn write_written(
+    device: &mut dyn std::io::Write,
+    landed: &mut u64,
+    held: &mut Vec<u8>,
+    insertion: &[u8],
+    written: Written,
+    gathered: bool,
+) -> std::io::Result<()> {
+    let (first, second) = (&held[..written.held], &insertion[..written.inserted]);
+    if gathered {
+        write_device_gathered(device, landed, first, second)
+    } else {
+        write_device2(device, landed, first, second)
+    }?;
+    held.drain(..written.held);
+    held.extend_from_slice(&insertion[written.inserted..]);
+    Ok(())
+}
+
 /// NCBI's insertions of the pieces of an object (an object stream's buffer writes, their sizes
 /// given one by one to `fails`) into NCBI's buffer `buffer`, from the stream's position
 /// `position`, against a device that took the stream's first `landed` bytes: whether the buffer
@@ -766,21 +789,28 @@ impl Core {
         } else {
             buffer.sputn(buf.len(), buf);
         }
-        let kept = buffer.held();
         self.buffer = Some(buffer);
-        if kept == before.held() + buf.len() {
+        let Some(written) = buffer.written(before.held(), buf.len()) else {
             // NCBI's buffer takes it (a terminal's insertion without a newline).
             self.held.extend_from_slice(buf);
             self.update_room();
             return Ok(());
-        }
-        // NCBI's buffer writes all that it held, then the insertion's first bytes.
+        };
         let object = self
             .site
             .object()
             .then(|| self.object_start.unwrap_or((before, start)));
         let write = self.write_here(false, object);
-        let written = buf.len() - kept;
+        if written.held < before.held() {
+            // macOS's file buffer after a flush writes a block of the bytes it held and holds
+            // the others with the insertion.
+            let made = self.emit_written(write, buf, written);
+            made?;
+            self.update_room();
+            return Ok(());
+        }
+        // NCBI's buffer writes all that it held, then the insertion's first bytes.
+        let written = written.inserted;
         let made = if self.file_buffer() {
             self.write_file(write, &[], &buf[..written], put)
         } else {
@@ -930,10 +960,7 @@ impl Core {
         } else {
             buffer.sputn(n, &report[..end]);
         }
-        let kept = buffer.held();
-        if kept != before.held() + n {
-            let written = n - kept;
-            let write_end = at + written;
+        if let Some(written) = buffer.written(before.held(), n) {
             let seg_start = start + (at - from) as u64;
             self.inserted = start + (end - from) as u64;
             self.buffer = Some(*buffer);
@@ -942,6 +969,21 @@ impl Core {
                 .object()
                 .then(|| self.object_start.unwrap_or((before, seg_start)));
             let write = self.write_here(false, object);
+            if written.held < before.held() {
+                // macOS's file buffer after a flush: a block of the bytes it held (those before
+                // the run's and the run's since the last write); the insertion stays in the run.
+                self.held.extend_from_slice(&report[*chunk_start..at]);
+                let made = self.emit_written(write, &[], written);
+                if self.bad {
+                    made?;
+                    self.update_room();
+                    return Ok(true);
+                }
+                *chunk_start = at;
+                return Ok(false);
+            }
+            let write_end = at + written.inserted;
+            let written = written.inserted;
             // The run's bytes since the last write are held by NCBI's buffer, not in `held`.
             let made = if self.file_buffer() {
                 self.write_file(
@@ -1163,6 +1205,29 @@ impl Core {
         self.emit_with(write, extra, true)
     }
 
+    /// Makes NCBI's write `write` of the first bytes held and the first of `insertion`
+    /// (`written`, `write_written`), one write of the device; the buffer holds the rest of both.
+    /// Where it fails, the buffer keeps what it held (`write_failed`).
+    fn emit_written(
+        &mut self,
+        write: NcbiWrite,
+        insertion: &[u8],
+        written: Written,
+    ) -> std::io::Result<()> {
+        let Core {
+            device,
+            landed,
+            held,
+            ..
+        } = self;
+        match write_written(&mut **device, landed, held, insertion, written, false)
+            .and_then(|()| device.flush())
+        {
+            Ok(()) => Ok(()),
+            Err(error) => self.write_failed(write, error),
+        }
+    }
+
     /// `emit`, `emit_filled`, `emit_gathered`: the bytes held, then `extra`, written by one call
     /// of the device (a gathered one where `gathered`, else where both have bytes).
     fn emit_with(&mut self, write: NcbiWrite, extra: &[u8], gathered: bool) -> std::io::Result<()> {
@@ -1283,8 +1348,12 @@ impl Core {
     /// object streams, NCBI's pieces decide where NCBI's writes failed (`resolve_object`): the
     /// flush's failure is undecided too.
     fn flush_buffer(&mut self, tie: Tie) -> std::io::Result<()> {
-        if let Some(buffer) = &mut self.buffer {
+        // NCBI's buffer as the bytes held make it (`model`: insertions held within `room` are
+        // counted only here), then emptied: a buffer that was made stays made (macOS's file
+        // buffer keeps its put area after `sync`, `NcbiBuffer::flush`).
+        if let Some(mut buffer) = self.model() {
             buffer.flush();
+            self.buffer = Some(buffer);
         }
         if self.held.is_empty() {
             return Ok(());
@@ -1831,7 +1900,8 @@ impl ReportStream {
 
     /// The command line's report stream of `program` (the application's name in NCBI's posts)
     /// for the report of `-outfmt` `outfmt` (`Site::of_format`): the `-out` file `out_file`
-    /// (NCBI's file buffer, `NcbiStdio::File`: 8,190 bytes held, the 8,191st written with them)
+    /// (NCBI's file buffer of the file, `NcbiStdio::of_file`; on Linux 8,190 bytes held, the
+    /// 8,191st written with them)
     /// or, with `None`, standard output (`NcbiStdio::cout`, tied to standard error).
     ///
     /// The run's search strategy `strategy` gets the stream's handle (`RequestPoint`) so that
@@ -1846,7 +1916,10 @@ impl ReportStream {
         let number = crate::blastinput::app::parse_formatting_string(outfmt)
             .map_or(0, |choice| choice.number);
         let stream = match out_file {
-            Some(file) => Self::file(Box::new(file), program, Site::of_format(number)),
+            Some(file) => {
+                let stdio = NcbiStdio::of_file(&file);
+                Self::file(Box::new(file), stdio, program, Site::of_format(number))
+            }
             None => {
                 Self::standard_output(standard_output_device(), program, Site::of_format(number))
             }
@@ -1876,15 +1949,15 @@ impl ReportStream {
         stream
     }
 
-    /// The `-out` file `inner`, its report starting in `site`.
-    pub fn file(inner: Box<dyn std::io::Write + Send>, program: &'static str, site: Site) -> Self {
-        Self::new(
-            inner,
-            Some(NcbiBuffer::new(NcbiStdio::File)),
-            false,
-            program,
-            site,
-        )
+    /// The `-out` file `inner` with NCBI's file buffer `stdio` (`NcbiStdio::of_file`), its
+    /// report starting in `site`.
+    pub fn file(
+        inner: Box<dyn std::io::Write + Send>,
+        stdio: NcbiStdio,
+        program: &'static str,
+        site: Site,
+    ) -> Self {
+        Self::new(inner, Some(NcbiBuffer::new(stdio)), false, program, site)
     }
 
     /// A report kept in memory (`inner`, TBLASTN's Web ABI v1): each insertion is written at once
@@ -1925,14 +1998,18 @@ impl ReportStream {
     // `CNcbiOfstream`, or takes `cout`, and sets no exception mask on it)
     /// A tool's stream (dustmasker, segmasker, windowmasker, convert2blastmask, blastdbcmd, the
     /// file of makeprofiledb's `-logfile`): the `-out` file `device` of `program`, NCBI's file
-    /// buffer (`NcbiStdio::File`). It has no exception mask: a failed write sets `badbit`, later
+    /// buffer `stdio` (`NcbiStdio::of_file`). It has no exception mask: a failed write sets `badbit`, later
     /// insertions are dropped and the run goes on; a write that meets a closed pipe returns its
     /// error from that insertion, flush or tie (`ends_like_sigpipe`), where NCBI's process ends.
     /// NCBI's writes are made as the searches' are, each where NCBI makes it (`Core::emit`).
-    pub(crate) fn tool_file(device: Box<dyn std::io::Write + Send>, program: &'static str) -> Self {
+    pub(crate) fn tool_file(
+        device: Box<dyn std::io::Write + Send>,
+        stdio: NcbiStdio,
+        program: &'static str,
+    ) -> Self {
         let stream = Self::new(
             device,
-            Some(NcbiBuffer::new(NcbiStdio::File)),
+            Some(NcbiBuffer::new(stdio)),
             false,
             program,
             Site::Report,
@@ -1973,7 +2050,7 @@ impl ReportStream {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:335
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// blast_formatter's `-out` stream (`blast_formatter::archive`): the `-out` file `file`
-    /// (NCBI's file buffer) or, with `None`, the command line's standard output (`cout`), the
+    /// (with NCBI's file buffer of it, `NcbiStdio::of_file`) or, with `None`, the command line's standard output (`cout`), the
     /// stream of an `eOutputFile` argument (no exception mask, `AsOutputFile`) that each archive
     /// object's formatter sets to throw while it lives (`begin_formatter`, `finish`), as the
     /// search programs' formatter does. Its own posts (`Core::post`: 802.4) go to `posts`, which
@@ -1983,13 +2060,13 @@ impl ReportStream {
     /// whose reader closed it is a failed write like the others (NCBI BLAST+ 2.17.0: a closed
     /// standard output aborts as `/dev/full` does, line RG item T8b, probe `bf.*.closed`).
     pub(crate) fn formatter_output(
-        file: Option<Box<dyn std::io::Write + Send>>,
+        file: Option<(Box<dyn std::io::Write + Send>, NcbiStdio)>,
         posts: Box<dyn std::io::Write + Send>,
         untied_posts: bool,
     ) -> Self {
         let standard_output = file.is_none();
         let (device, stdio) = match file {
-            Some(file) => (file, NcbiStdio::File),
+            Some(file) => file,
             None => (standard_output_device(), NcbiStdio::cout()),
         };
         let stream = Self::new(
@@ -3759,19 +3836,26 @@ impl SideFileWriter<std::fs::File> {
             lock(&stream).sync()?;
         }
         let program = *lock(&RUN_PROGRAM);
-        let mut writer = Self::new(file, crate::cli::is_command_line_run(), program);
+        let stdio = NcbiStdio::of_file(&file);
+        let mut writer = Self::new(file, stdio, crate::cli::is_command_line_run(), program);
         writer.report = report;
         Ok(writer)
     }
 }
 
 impl<W: std::io::Write> SideFileWriter<W> {
-    pub(crate) fn new(file: W, in_pieces: bool, program: Option<&'static str>) -> Self {
+    /// The writer of the side file `file` whose buffer is `stdio` (`NcbiStdio::of_file`).
+    pub(crate) fn new(
+        file: W,
+        stdio: NcbiStdio,
+        in_pieces: bool,
+        program: Option<&'static str>,
+    ) -> Self {
         Self {
             file,
             in_pieces,
             program,
-            buffer: NcbiBuffer::new(NcbiStdio::File),
+            buffer: NcbiBuffer::new(stdio),
             held: Vec::new(),
             landed: 0,
             position: 0,
@@ -3904,10 +3988,10 @@ impl<W: std::io::Write> SideFileWriter<W> {
     }
 
     /// NCBI's writes of `bytes` to the file (`part`): each of `pieces` is one insertion into the
-    /// file's buffer (`NcbiStdio::File`), which writes as the `-out` file's does
-    /// (`Core::write_file`: a piece that the buffer cannot keep, with what it holds 8,191 bytes or
-    /// more, is written with what the buffer holds in one gathered write); the bytes after the
-    /// last piece are one more insertion.
+    /// file's buffer, which writes as the `-out` file's does (`Core::write_file`: on Linux a piece
+    /// that the buffer cannot keep, with what it holds 8,191 bytes or more, is written with what
+    /// the buffer holds in one gathered write; `NcbiBuffer::written`); the bytes after the last
+    /// piece are one more insertion.
     fn write_pieces(&mut self, bytes: &[u8], pieces: &[BufferPiece]) -> std::io::Result<()> {
         let mut at = 0;
         let ends = pieces
@@ -3925,18 +4009,16 @@ impl<W: std::io::Write> SideFileWriter<W> {
             let before = self.buffer.held();
             // The bytes are not read: a file's buffer counts them.
             self.buffer.sputn(n, &[]);
-            if self.buffer.held() == before + n {
-                self.held.extend_from_slice(&bytes[at..end]);
-            } else {
-                let written = n - self.buffer.held();
-                write_device_gathered(
+            match self.buffer.written(before, n) {
+                None => self.held.extend_from_slice(&bytes[at..end]),
+                Some(written) => write_written(
                     &mut self.file,
                     &mut self.landed,
-                    &self.held,
-                    &bytes[at..at + written],
-                )?;
-                self.held.clear();
-                self.held.extend_from_slice(&bytes[at + written..end]);
+                    &mut self.held,
+                    &bytes[at..end],
+                    written,
+                    true,
+                )?,
             }
             at = end;
         }
@@ -3951,11 +4033,11 @@ impl<W: std::io::Write> SideFileWriter<W> {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:270, :421, :477-479
 /// An object's ASN.1 text (`MSerial_AsnText`) into a file that NCBI's `GetStream` opened for it
 /// (psiblast's and deltablast's `-out_pssm`, `algorithm::psiblast::pssm_save`) in a run of
-/// `program`: `file` is that open, `document` the object's bytes, `pieces` its object stream's
-/// writes of its buffer (`back_limit` that buffer's `m_BackLimit`), `end` how NCBI's object stream
-/// ends the document (`DocumentEnd`; where it throws, `document` is the text before the throw),
-/// `diagnostics` the run's diagnostics. The caller made NCBI's writes of the report so
-/// far before the open (`sync_report`; what NCBI's buffer holds stays there): a report write that
+/// `program`: `file` is that open (its buffer `stdio`, `NcbiStdio::of_file`), `document` the
+/// object's bytes, `pieces` its object stream's writes of its buffer (`back_limit` that buffer's
+/// `m_BackLimit`), `end` how NCBI's object stream ends the document (`DocumentEnd`; where it
+/// throws, `document` is the text before the throw), `diagnostics` the run's diagnostics. The
+/// caller made NCBI's writes of the report so far before the open (`sync_report`; what NCBI's buffer holds stays there): a report write that
 /// fails stops NCBI before the save, and the open's truncation follows the report's writes. The
 /// document is written whole; `Ok(true)` where the file took it.
 ///
@@ -3980,6 +4062,7 @@ impl<W: std::io::Write> SideFileWriter<W> {
 /// library call and LOSAT Web's run end alike.
 pub fn write_object_file(
     file: std::io::Result<impl std::io::Write>,
+    stdio: NcbiStdio,
     document: &[u8],
     pieces: impl FnOnce() -> Vec<BufferPiece>,
     program: &str,
@@ -3998,6 +4081,7 @@ pub fn write_object_file(
     }
     object_file_failure(
         program,
+        stdio,
         opened.then_some(landed),
         document,
         pieces(),
@@ -4017,6 +4101,7 @@ pub fn write_object_file(
 #[inline(never)]
 fn object_file_failure(
     program: &str,
+    stdio: NcbiStdio,
     landed: Option<u64>,
     document: &[u8],
     mut pieces: Vec<BufferPiece>,
@@ -4026,7 +4111,7 @@ fn object_file_failure(
     let closing = end.closing(document.len(), &mut pieces);
     let failed = match landed {
         Some(landed) => {
-            let mut search = PieceSearch::new(NcbiBuffer::new(NcbiStdio::File), 0, landed);
+            let mut search = PieceSearch::new(NcbiBuffer::new(stdio), 0, landed);
             let k = pieces.iter().position(|piece| search.fails(piece.size));
             k.map(|k| (k, search.position as usize))
         }
@@ -4302,12 +4387,16 @@ pub struct StrategyStream {
 impl StrategyStream {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:781-797
     /// Creates a strategy stream over `device` for `program` (`ArchiveRequest::application`).
-    pub fn new(device: Box<dyn std::io::Write + Send>, program: &'static str) -> Self {
+    pub fn new(
+        device: Box<dyn std::io::Write + Send>,
+        stdio: NcbiStdio,
+        program: &'static str,
+    ) -> Self {
         Self {
             device,
             bad: false,
             program,
-            buffer: NcbiBuffer::new(NcbiStdio::File),
+            buffer: NcbiBuffer::new(stdio),
             tied: false,
         }
     }
@@ -4479,26 +4568,22 @@ impl StrategyStream {
         let before = self.buffer.held();
         // The piece's bytes: standard output's buffer on a terminal writes at its newlines.
         self.buffer.sputn(chunk.len(), chunk);
-        let kept = self.buffer.held();
-        if kept < before + chunk.len() {
-            // The buffer writes what it held and the piece's first bytes, and keeps the piece's
-            // last `kept` (none for a file's buffer; standard output's keeps what passes its last
-            // block).
-            debug_assert!(kept <= chunk.len());
-            let (out, rest) = chunk.split_at(chunk.len() - kept);
-            let written = write_device2(&mut *self.device, landed, held, out)
-                .and_then(|()| self.device.flush());
-            held.clear();
-            held.extend_from_slice(rest);
-            if written.is_err() {
-                held.clear();
-                self.buffer.flush();
-            }
-            written.is_err()
-        } else {
+        let Some(written) = self.buffer.written(before, chunk.len()) else {
             held.extend_from_slice(chunk);
-            false
+            return false;
+        };
+        // The buffer writes what it held and the piece's first bytes, and keeps the piece's last
+        // (none for Linux's file buffer; standard output's keeps what passes its last block), or,
+        // macOS's file buffer after a flush, a block of what it held, keeping the rest and the
+        // piece (`NcbiBuffer::written`).
+        let failed = write_written(&mut *self.device, landed, held, chunk, written, false)
+            .and_then(|()| self.device.flush())
+            .is_err();
+        if failed {
+            held.clear();
+            self.buffer.flush();
         }
+        failed
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:578-605

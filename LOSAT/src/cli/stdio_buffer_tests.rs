@@ -4,8 +4,8 @@
 //! which program, binary and host).
 
 use super::{
-    block_for, stdio_buffer_size, stdout_blksize, NcbiBuffer, NcbiStdio, Runtime, MAC_BUFSIZ,
-    NCBI_BUFSIZ,
+    block_for, stdio_buffer_size, stdout_blksize, NcbiBuffer, NcbiStdio, Runtime, Written,
+    MAC_BUFSIZ, NCBI_BUFSIZ,
 };
 
 /// The operations of a row: `W<n>[:<k>...]` an insertion of `n` bytes (newlines at the offsets
@@ -732,4 +732,120 @@ fn macos_file_buffer_after_a_flush_writes_a_full_file_block_and_keeps_its_last_p
     assert_eq!(grew[..2], [(16385, 16384), (32769, 32768)]);
     buffer.sputn(16385, b"x");
     assert_eq!(buffer.held(), 1);
+}
+
+/// Buffers of every Linux stream in several states: fresh, and after insertions of each size.
+fn linux_states() -> Vec<NcbiBuffer> {
+    let mut states = Vec::new();
+    for stream in [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::Cout {
+            block: 1024,
+            lines: true,
+        },
+        NcbiStdio::Cout {
+            block: 16,
+            lines: false,
+        },
+    ] {
+        for first in [0, 1, 70, 4095, 8190] {
+            let mut buffer = NcbiBuffer::new(stream);
+            if first > 0 {
+                buffer.sputn(first, &vec![b'x'; first]);
+            }
+            states.push(buffer);
+        }
+    }
+    states
+}
+
+#[test]
+fn written_is_the_bytes_held_and_the_insertions_first_that_left_the_buffer() {
+    // `written`: `None` where the insertion wrote nothing; else the bytes that left, the first of
+    // those held and of the insertion. Linux's buffers and macOS's standard output write all that
+    // they held and the insertion's first (`n - held` of it, the rule before `written`); macOS's
+    // file buffer after a flush may write only the first of the bytes held.
+    let mut prefixes = 0;
+    for (linux, buffer) in linux_states()
+        .into_iter()
+        .map(|buffer| (true, buffer))
+        .chain(macos_states().into_iter().map(|buffer| (false, buffer)))
+    {
+        for n in [1, 2, 37, 70, 4095, 4096, 4097, 8191, 16384, 20000] {
+            let before = buffer.held();
+            let mut after = buffer;
+            after.sputn(n, &vec![b'x'; before + n]);
+            let held = after.held();
+            let Some(written) = after.written(before, n) else {
+                assert_eq!(held, before + n, "{buffer:?} {n}");
+                continue;
+            };
+            assert!(held < before + n, "{buffer:?} {n}");
+            assert_eq!(
+                written.held + written.inserted + held,
+                before + n,
+                "{buffer:?} {n}"
+            );
+            if held <= n {
+                assert_eq!(
+                    written,
+                    Written {
+                        held: before,
+                        inserted: n - held
+                    },
+                    "{buffer:?} {n}"
+                );
+            } else {
+                assert!(
+                    !linux,
+                    "{buffer:?} {n}: Linux's buffers hold at most the insertion"
+                );
+                assert!(after.stream().is_file(), "{buffer:?} {n}");
+                assert_eq!(written.inserted, 0, "{buffer:?} {n}");
+                prefixes += 1;
+            }
+        }
+    }
+    assert!(prefixes > 0);
+    // The write that `macos_file_buffer_after_a_flush_...` meets: 20,479 bytes held, a byte
+    // inserted, the `FILE`'s block of 16,384 written and 4,096 kept.
+    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384)));
+    buffer.sputn(70, b"x");
+    buffer.flush();
+    buffer.sputn(20479, b"x");
+    assert_eq!(buffer.held(), 20479);
+    buffer.sputn(1, b"x");
+    assert_eq!(
+        buffer.written(20479, 1),
+        Some(Written {
+            held: 16384,
+            inserted: 0
+        })
+    );
+}
+
+#[test]
+fn write_ends_are_the_writes_of_the_file_buffer_byte_by_byte() {
+    // `write_ends`: macOS's file buffer writes where its count of bytes says, however they were
+    // inserted: the ends of its writes for `len` bytes are those of `len` insertions of a byte.
+    for block in [MAC_BUFSIZ, 4096, 16384, 65536] {
+        let stream = Runtime::Mac.file_of(Some(block as u64));
+        for len in [0, 1, 2, 4096, 4097, 8193, 16384, 16385, 40000, 140_000] {
+            let mut buffer = NcbiBuffer::new(stream);
+            let mut ends = Vec::new();
+            for at in 1..=len {
+                let before = buffer.held();
+                buffer.sputn(1, b"x");
+                if buffer.written(before, 1).is_some() {
+                    ends.push(at - buffer.held());
+                }
+            }
+            assert_eq!(stream.write_ends(len), Some(ends), "{stream:?} {len}");
+        }
+    }
+    assert_eq!(NcbiStdio::File.write_ends(140_000), None);
 }

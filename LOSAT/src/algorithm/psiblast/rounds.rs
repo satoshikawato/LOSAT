@@ -433,7 +433,14 @@ impl RoundFiles {
                 let file = stream.next_file();
                 let opened =
                     self.receiver_open(crate::report::run_files::RunFileOption::OutPssm, &file)?;
-                super::pssm_save::save_asn_into(&self.ascii_stream, opened, asn, app, diagnostics)?;
+                super::pssm_save::save_asn_into(
+                    &self.ascii_stream,
+                    opened,
+                    crate::cli::NcbiStdio::file_of(None),
+                    asn,
+                    app,
+                    diagnostics,
+                )?;
             }
             if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
                 let file = stream.next_file();

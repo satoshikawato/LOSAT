@@ -24,7 +24,7 @@ pub use reader::ArgvError;
 
 // NCBI's buffers of a report stream (`NcbiStdio`, `NcbiBuffer`).
 mod stdio_buffer;
-pub use stdio_buffer::{blksize_of, largest_block, NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
+pub use stdio_buffer::{largest_block, NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
 
 // The process's standard output and standard error with no buffer of Rust's, under the command
 // line's writers.

@@ -554,7 +554,7 @@ impl OutputFile<'_> {
         let stdio = match self {
             OutputFile::Stream(stream) => return stream.object_write_fails(pieces),
             OutputFile::Caller(_) => crate::cli::NcbiStdio::caller(),
-            OutputFile::Refused(_) => crate::cli::NcbiStdio::File,
+            OutputFile::Refused(_) => crate::cli::NcbiStdio::file_of(None),
         };
         crate::report::ostream::object_write_fails(stdio, pieces, 0)
     }
@@ -721,7 +721,10 @@ fn refused_write(reason: &str) -> std::io::Error {
 /// (`ReportStream::tie_to_process`).
 pub(crate) fn tool_stream(opened: Option<OpenedFile>, files: &OpenFiles) -> ReportStream {
     let stream = match opened {
-        Some(file) => ReportStream::tool_file(Box::new(file), ""),
+        Some(file) => {
+            let stdio = file.stdio();
+            ReportStream::tool_file(Box::new(file), stdio, "")
+        }
         None => ReportStream::tool_standard_output(""),
     };
     if files.command_line() {

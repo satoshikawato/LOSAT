@@ -2038,11 +2038,6 @@ pub(super) fn x_optimize_reference_for_test(
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:686-687,693-697,745-748
 // The port of this function, for the problems the exact module does not take (no relative-entropy
 // constraint) and the reference of the bitwise tests of `x_newton_lanes`.
-// No NCBI counterpart (placement only): not inlined, so that its arrays (the port's working
-// storage) are not a part of the frame of `blast_adjust_scores`, which stays on the stack under the
-// Newton iteration (`optimize_target_frequencies`) on every redo thread. It does not change any
-// value NCBI computes.
-#[inline(never)]
 fn optimize_target_frequencies_reference(
     x: &mut [f64],
     alphsize: usize,
@@ -2429,11 +2424,6 @@ pub(crate) fn x_newton_input(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1444-1482
-// No NCBI counterpart (placement only): not inlined, so that its arrays (the pair's lambda
-// iteration) are not a part of the frame of `blast_adjust_scores`, which stays on the stack under
-// the Newton iteration (`optimize_target_frequencies`) on every redo thread. It does not change any
-// value NCBI computes.
-#[inline(never)]
 fn compute_pair_composition_pvalue(
     permuted_query_probs: &[f64; COMPO_NUM_TRUE_AA],
     permuted_match_probs: &[f64; COMPO_NUM_TRUE_AA],
@@ -2457,11 +2447,6 @@ fn compute_pair_composition_pvalue(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1105-1155
-// No NCBI counterpart (placement only): not inlined, so that its arrays (the score probabilities)
-// are not a part of the frame of `blast_adjust_scores`, which stays on the stack under the Newton
-// iteration (`optimize_target_frequencies`) on every redo thread. It does not change any value NCBI
-// computes.
-#[inline(never)]
 fn compute_lambda_ratio(
     matrix_info: &BlastMatrixInfo,
     query_prob: &[f64; COMPO_LARGEST_ALPHABET],

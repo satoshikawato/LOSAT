@@ -512,15 +512,15 @@ fn reap_contained_hsps(output: Vec<RedoneHsp>) -> Vec<RedoneHsp> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3340-3367
-// No NCBI counterpart (placement only): the parameters (their matrix tables, 9.4 KiB), the
-// composition workspace (6.7 KiB) and the matrix slot (3.1 KiB) are boxed, so that a state is
-// under 1 KiB (it was 20 KiB): a state moves by value through `Runtime::batch_end`,
-// `kappa_redo_batch` and the redo board, and each inline copy was a part of the stack frame of
-// the functions under the redo, whose every page the stack probe touches on each pool thread (at
-// 64 threads, 60 threads' stacks). Each box is made once per state; the redo reads and writes
-// them in place, so no match allocates.
+// No NCBI counterpart (placement only): a state is made in the heap (`KappaState::new`,
+// `XKappaTemplate::build` and `KappaState::x_for_thread` return it boxed) and moves as a pointer
+// through `Runtime::batch_end`, `kappa_redo_batch` and the redo board. A state is 20 KiB (its
+// matrix tables 9.4 KiB, the composition workspace 6.7 KiB, the matrix slot 3.1 KiB), and each
+// inline copy was a part of the stack frame of the functions under the redo, whose every page the
+// stack probe touches on each pool thread (at 64 threads, 60 threads' stacks). One box per state,
+// as the redo already boxed each state it kept.
 pub struct KappaState {
-    params: Box<BlastRedoAlignParams>,
+    params: BlastRedoAlignParams,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3504
     // NCBI builds one query_info per thread (query_info_tld). Here the query information is never
     // written during the redo, so the per-thread states share one copy. Placement only.
@@ -528,8 +528,8 @@ pub struct KappaState {
     infos: std::sync::Arc<Vec<BlastCompoQueryInfo>>,
     lambda: f64,
     scratch: GapAlignScratch,
-    workspace: Box<BlastCompositionWorkspace>,
-    matrix: Box<Option<AdjustedProteinMatrix>>,
+    workspace: BlastCompositionWorkspace,
+    matrix: Option<AdjustedProteinMatrix>,
     /// `-use_sw_tback`: what the Smith-Waterman redo reads besides the X-drop redo's state
     /// (`SwState`); `None` without it.
     sw: Option<Box<SwState>>,
@@ -565,14 +565,12 @@ impl SwState {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3346-3357
 /// Snapshot of a validated `BlastRedoAlignParams` without the non-`Sync` callback context `Cell`,
 /// so `XKappaTemplate` can be shared across helper threads and build or rebind pooled workers
-/// without re-running `redo_params`. The matrix tables are boxed (placement only, as
-/// `KappaState`'s parameters).
+/// without re-running `redo_params`.
 #[cfg(feature = "parallel")]
 struct XParamsSnapshot {
-    matrix_info: Box<crate::core::composition_adjustment::adjust_scores::BlastMatrixInfo>,
+    matrix_info: crate::core::composition_adjustment::adjust_scores::BlastMatrixInfo,
     gap_open: i32,
     gap_extend: i32,
     x_dropoff: i32,
@@ -593,10 +591,9 @@ struct XParamsSnapshot {
 
 #[cfg(feature = "parallel")]
 impl XParamsSnapshot {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3346-3357
     fn from_params(params: &BlastRedoAlignParams) -> Self {
         Self {
-            matrix_info: Box::new(params.matrix_info.clone()),
+            matrix_info: params.matrix_info.clone(),
             gap_open: params.gapping_params.gap_open,
             gap_extend: params.gapping_params.gap_extend,
             x_dropoff: params.gapping_params.x_dropoff,
@@ -616,10 +613,9 @@ impl XParamsSnapshot {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3346-3357
-    fn to_params(&self) -> Box<BlastRedoAlignParams> {
-        Box::new(BlastRedoAlignParams {
-            matrix_info: (*self.matrix_info).clone(),
+    fn to_params(&self) -> BlastRedoAlignParams {
+        BlastRedoAlignParams {
+            matrix_info: self.matrix_info.clone(),
             gapping_params: BlastCompoGappingParams {
                 gap_open: self.gap_open,
                 gap_extend: self.gap_extend,
@@ -639,22 +635,22 @@ impl XParamsSnapshot {
             subject_is_translated: self.subject_is_translated,
             cutoff_score: self.cutoff_score,
             do_link_hsps: self.do_link_hsps,
-        })
+        }
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3326-3338,3346-3350,3499-3502
 /// Read-only snapshot of a validated `KappaState` (`KappaState::x_template`), shared across helper
 /// threads so run-scoped pooled workers can be built on first use or rebound to another query
-/// batch without repeating `redo_params` or `composition_workspace`. Its tables are boxed
-/// (placement only, as `KappaState`'s): `kappa_redo_batch` holds it through the redo.
+/// batch without repeating `redo_params` or `composition_workspace`. It is made in the heap
+/// (placement only, as `KappaState`): `kappa_redo_batch` holds it through the redo.
 #[cfg(feature = "parallel")]
 pub(crate) struct XKappaTemplate {
     infos: std::sync::Arc<Vec<BlastCompoQueryInfo>>,
     params: XParamsSnapshot,
     lambda: f64,
-    workspace: Box<BlastCompositionWorkspace>,
-    sw: Option<(f64, f64, Option<Box<AdjustedProteinMatrix>>)>,
+    workspace: BlastCompositionWorkspace,
+    sw: Option<(f64, f64, Option<AdjustedProteinMatrix>)>,
 }
 
 #[cfg(feature = "parallel")]
@@ -670,41 +666,41 @@ impl XKappaTemplate {
     // Each NCBI thread owns an NRrecord (composition workspace), a redo_align_params and a matrix.
     // This builds the same per-thread objects for one more Rust thread from the owner's already-
     // validated state; the query information is shared because it is read-only.
-    // No NCBI counterpart (placement only): not inlined, as `KappaState::new`, so that the values
-    // it builds before boxing them stay out of its callers' frames.
+    // No NCBI counterpart (placement only): the state is made in the heap, and the function is not
+    // inlined, so that the state it builds before boxing it stays out of its callers' frames.
     #[inline(never)]
-    pub(crate) fn build(&self) -> KappaState {
-        KappaState {
+    pub(crate) fn build(&self) -> Box<KappaState> {
+        Box::new(KappaState {
             params: self.params.to_params(),
             infos: std::sync::Arc::clone(&self.infos),
             lambda: self.lambda,
             scratch: GapAlignScratch::new(),
             workspace: self.workspace.clone(),
-            matrix: Box::new(None),
+            matrix: None,
             sw: self.sw.as_ref().map(|(log_k, cutoff_e, unadjusted)| {
                 Box::new(SwState {
                     log_k: *log_k,
                     cutoff_e: *cutoff_e,
-                    unadjusted: unadjusted.as_deref().cloned(),
+                    unadjusted: unadjusted.clone(),
                     scratch: SwMatchScratch::new(),
                 })
             }),
-        }
+        })
     }
 }
 
 impl KappaState {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3340-3367
-    // No NCBI counterpart (placement only): not inlined, so that the values it builds before
-    // boxing them (the parameters, the workspace) stay out of `Runtime::batch_end`'s frame, which
-    // stays on the stack under the redo.
+    // No NCBI counterpart (placement only): the state is made in the heap, and the function is not
+    // inlined, so that the values it builds before boxing them (the parameters, the workspace, the
+    // state) stay out of `Runtime::batch_end`'s frame, which stays on the stack under the redo.
     #[inline(never)]
     pub fn new(
         batch: &PreparedQueryBatch,
         parameters: &[ContextParameters],
         options: &ResolvedOptions,
-    ) -> Result<Self> {
+    ) -> Result<Box<Self>> {
         let params = redo_params(batch, parameters, options)?;
         let infos = query_infos(batch, parameters);
         let ka = lookup_protein_params(&ProteinScoringSpec {
@@ -712,23 +708,27 @@ impl KappaState {
             gap_open: options.gap_open,
             gap_extend: options.gap_extend,
         });
-        Ok(Self {
-            params: Box::new(params),
+        Ok(Box::new(Self {
+            params,
             infos: std::sync::Arc::new(infos),
             lambda: ka.lambda / redo_scale(options),
             scratch: GapAlignScratch::new(),
-            workspace: Box::new(composition_workspace(options.scoring)?),
-            matrix: Box::new(None),
+            workspace: composition_workspace(options.scoring)?,
+            matrix: None,
             sw: SwState::of(options, ka.k),
-        })
+        }))
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3326-3338,3346-3350,3499-3502
     /// Captures the read-only parts of this validated `KappaState` so helper threads can lazily
     /// build or rebind pooled workers (`XKappaTemplate::build`, `KappaState::x_rebind`).
+    ///
+    /// No NCBI counterpart (placement only): the snapshot is made in the heap, and the function is
+    /// not inlined, so that the snapshot it builds before boxing it stays out of `kappa_redo_batch`'s
+    /// frame.
     #[cfg(feature = "parallel")]
-    pub(crate) fn x_template(&self) -> XKappaTemplate {
-        XKappaTemplate {
+    #[inline(never)]
+    pub(crate) fn x_template(&self) -> Box<XKappaTemplate> {
+        Box::new(XKappaTemplate {
             infos: std::sync::Arc::clone(&self.infos),
             params: XParamsSnapshot::from_params(&self.params),
             lambda: self.lambda,
@@ -736,15 +736,15 @@ impl KappaState {
             sw: self
                 .sw
                 .as_ref()
-                .map(|sw| (sw.log_k, sw.cutoff_e, sw.unadjusted.clone().map(Box::new))),
-        }
+                .map(|sw| (sw.log_k, sw.cutoff_e, sw.unadjusted.clone())),
+        })
     }
 
     // No NCBI counterpart (scheduling/memory reuse only): rebinds a run-scoped pooled worker's
     // per-batch fields (`infos`, `ccat_query_length`, `cutoff_score`) so all concurrent query
     // batches share at most one `GapAlignScratch` / `SwMatchScratch` per worker thread.
     #[cfg(feature = "parallel")]
-    pub(crate) fn x_rebind(&mut self, template: &XKappaTemplate) {
+    pub(crate) fn x_rebind(self: &mut Box<Self>, template: &XKappaTemplate) {
         let same_run = self.params.matrix_info.matrix == template.params.matrix_info.matrix
             && self.params.gapping_params.gap_open == template.params.gap_open
             && self.params.gapping_params.gap_extend == template.params.gap_extend
@@ -769,7 +769,7 @@ impl KappaState {
             }
             self.params.ccat_query_length = template.params.ccat_query_length;
             self.params.cutoff_score = template.params.cutoff_score;
-            *self.matrix = None;
+            self.matrix = None;
         } else {
             *self = template.build();
         }
@@ -790,7 +790,7 @@ impl KappaState {
     // This builds the same per-thread objects for one more Rust thread; the query information is
     // shared because it is read-only.
     #[cfg(feature = "parallel")]
-    pub(crate) fn x_for_thread(&self) -> Self {
+    pub(crate) fn x_for_thread(&self) -> Box<Self> {
         self.x_template().build()
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3502,3625-3641
@@ -813,7 +813,7 @@ impl KappaState {
     // value); it does not change any value NCBI computes.
     /// Hand a match the matrix of its predecessor.
     pub(crate) fn x_set_matrix(&mut self, matrix: Option<AdjustedProteinMatrix>) {
-        *self.matrix = matrix;
+        self.matrix = matrix;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3625-3647
     pub fn redo_list_observed(
@@ -909,7 +909,8 @@ impl KappaState {
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:238-266
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3689-3703
-        let final_matrix = (*self.matrix)
+        let final_matrix = self
+            .matrix
             .as_ref()
             .map(|matrix| std::sync::Arc::new(matrix.clone()));
         for h in &mut output {

@@ -77,6 +77,8 @@
 //! and the table at once.
 
 use super::*;
+use crate::utils::x_regions::{XRegions, XStore};
+use std::sync::Arc;
 
 /// No NCBI counterpart: the letter width of the lookup alphabet (`charsize`, ilog2(28) + 1), as a
 /// constant.
@@ -896,14 +898,12 @@ struct XWideStripe {
     used: usize,
 }
 
-/// No NCBI counterpart: a table being built (step 3 (b)): its vectors, the lengths they take, and
-/// its totals.
+/// No NCBI counterpart: a table being built (step 3 (b)): its backbone and overflow array to be
+/// written (`XStore::x_uninit`), its presence vector, and its totals.
 struct XWideTable {
-    backbone: Vec<BackboneCell>,
-    overflow: Vec<i32>,
+    backbone: XStore<std::mem::MaybeUninit<BackboneCell>>,
+    overflow: XStore<std::mem::MaybeUninit<i32>>,
     pv: Vec<u32>,
-    backbone_len: usize,
-    overflow_size: usize,
     longest: u32,
     compact: bool,
 }
@@ -923,15 +923,16 @@ impl XPairLutQuery {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:446-469 and 283-358 (cited
     // at `x_build_group`): the exact backbone, the appends of s_AddWordHits for s ascending, then
     // BlastAaLookupFinalize's layout, for the locations of each table.
-    /// The tables that `x_build_group` builds from `tables[t]` and `mapped`, for every t (module comment), built
-    /// together with 32-bit indices on `pool` (on this thread when it has one thread).
+    /// The tables that `x_build_group` builds from `tables[t]` and `regions`, for every t (module
+    /// comment), built together with 32-bit indices on `pool` (on this thread when it has one
+    /// thread).
     pub(crate) fn x_build_tables_wide(
         &self,
         tables: &[Vec<(i32, i32)>],
         pool: &crate::utils::threading::SearchPool<'_>,
-        mapped: bool,
+        regions: &Arc<XRegions>,
     ) -> Vec<XPairLutGroup> {
-        self.x_build_tables_wide_with(tables, XWideOn::Pool(pool), mapped, None, true)
+        self.x_build_tables_wide_with(tables, XWideOn::Pool(pool), Some(regions), None, true)
     }
 
     /// The lookup table of 4-letter words (`-word_size 4`) of BLASTX (item SC9 of line NP), TBLASTN
@@ -958,7 +959,7 @@ impl XPairLutQuery {
     /// The body of [`Self::x_build_full_wide`] and [`Self::x_build_full_wide_on`].
     fn x_build_full_wide_with(&self, on: XWideOn<'_, '_>) -> BlastAaLookupTable {
         let tables = [self.prepared.lookup_locations.clone()];
-        let mut built = self.x_build_tables_wide_with(&tables, on, false, None, false);
+        let mut built = self.x_build_tables_wide_with(&tables, on, None, None, false);
         debug_assert!(built.len() == 1 && built[0].rank.is_empty());
         built.pop().expect("one table").table
     }
@@ -966,12 +967,13 @@ impl XPairLutQuery {
     // No NCBI counterpart (scheduling only): `x_build_tables_wide` with the stripes' size as an
     // argument (the unit tests take stripes of 32 cells: as many stripes as the backbone holds).
     /// `x_build_tables_wide` with stripes of `2^stripe_bits` cells where given, the tasks on `on`,
-    /// and tables compacted only where `compactable`.
+    /// and tables compacted only where `compactable`; the backbones and overflow arrays carved from
+    /// `regions` where given (`utils/x_regions.rs`), else vectors.
     fn x_build_tables_wide_with(
         &self,
         tables: &[Vec<(i32, i32)>],
         on: XWideOn<'_, '_>,
-        mapped: bool,
+        regions: Option<&Arc<XRegions>>,
         stripe_bits: Option<u32>,
         compactable: bool,
     ) -> Vec<XPairLutGroup> {
@@ -1121,14 +1123,9 @@ impl XPairLutQuery {
                     && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
                 let backbone_len = if compact { used } else { backbone_size };
                 XWideTable {
-                    backbone: Vec::with_capacity(x_group_capacity::<BackboneCell>(
-                        backbone_len,
-                        mapped,
-                    )),
-                    overflow: Vec::with_capacity(x_group_capacity::<i32>(overflow_size, mapped)),
+                    backbone: XStore::x_uninit(regions, backbone_len),
+                    overflow: XStore::x_uninit(regions, overflow_size),
                     pv: vec![0u32; pv_size],
-                    backbone_len,
-                    overflow_size,
                     longest,
                     compact,
                 }
@@ -1138,8 +1135,8 @@ impl XPairLutQuery {
             .map(|_| Vec::with_capacity(groups))
             .collect();
         for (t, table) in built.iter_mut().enumerate() {
-            let mut cells_left = &mut table.backbone.spare_capacity_mut()[..table.backbone_len];
-            let mut overflow_left = &mut table.overflow.spare_capacity_mut()[..table.overflow_size];
+            let mut cells_left = &mut table.backbone[..];
+            let mut overflow_left = &mut table.overflow[..];
             let mut pv_left = &mut table.pv[..];
             let mut cursor_base = 0usize;
             for (j, (stripe, place)) in totals.iter().zip(places.iter_mut()).enumerate() {
@@ -1302,15 +1299,17 @@ impl XPairLutQuery {
         built
             .into_iter()
             .zip(q_bounds)
-            .map(|(mut table, (q_min, q_max))| {
+            .map(|(table, (q_min, q_max))| {
                 // SAFETY: 3 (c) wrote every cell of the backbone (each stripe its part: all its
                 // cells, or, compacted, its cells with entries, which the totals counted) and
                 // every entry of the overflow (each stripe's part, as it asserted after its
                 // appends; the parts cover the overflow).
-                unsafe {
-                    table.backbone.set_len(table.backbone_len);
-                    table.overflow.set_len(table.overflow_size);
-                }
+                let (backbone, overflow) = unsafe {
+                    (
+                        table.backbone.x_assume_init(),
+                        table.overflow.x_assume_init(),
+                    )
+                };
                 let longest_chain = i32::try_from(table.longest)
                     .expect("NCBI BLAST lookup chain hit count must fit Int4");
                 let rank = if table.compact {
@@ -1323,8 +1322,8 @@ impl XPairLutQuery {
                     q_max,
                     rank,
                     table: BlastAaLookupTable {
-                        backbone: table.backbone,
-                        overflow: table.overflow,
+                        backbone,
+                        overflow,
                         pv: table.pv,
                         frame_bases: self.prepared.frame_bases.clone(),
                         num_contexts: self.prepared.contexts.len(),

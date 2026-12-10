@@ -348,8 +348,8 @@ pub(super) fn x_build_direct_pooled(
 /// empty).
 pub(crate) fn x_give_back_pooled(table: &mut BlastAaLookupTable) {
     let vectors = XAaVectors {
-        backbone: std::mem::take(&mut table.backbone),
-        overflow: std::mem::take(&mut table.overflow),
+        backbone: std::mem::take(&mut table.backbone).into_vec(),
+        overflow: std::mem::take(&mut table.overflow).into_vec(),
         pv: std::mem::take(&mut table.pv),
         grow: false,
         ..XAaVectors::default()
@@ -363,8 +363,8 @@ pub(crate) fn x_give_back_pooled(table: &mut BlastAaLookupTable) {
 /// [`x_give_back_pooled`] for a table of 16-bit hits (its padding goes with its vectors).
 pub(crate) fn x_give_back_pooled16(table: &mut BlastAaLookupTable<BackboneCell16>) {
     let vectors = XAaVectors {
-        backbone16: std::mem::take(&mut table.backbone),
-        overflow16: std::mem::take(&mut table.overflow),
+        backbone16: std::mem::take(&mut table.backbone).into_vec(),
+        overflow16: std::mem::take(&mut table.overflow).into_vec(),
         pv: std::mem::take(&mut table.pv),
         grow: false,
         ..XAaVectors::default()
@@ -607,8 +607,8 @@ impl XAaSpares {
     /// next block's own build (`x_build_on_block_spare`) takes them.
     pub(crate) fn give(&self, table: BlastAaLookupTable) {
         *x_locked(&self.block) = XAaVectors {
-            backbone: table.backbone,
-            overflow: table.overflow,
+            backbone: table.backbone.into_vec(),
+            overflow: table.overflow.into_vec(),
             pv: table.pv,
             grow: false,
             ..XAaVectors::default()
@@ -620,8 +620,8 @@ impl XAaSpares {
     /// the vectors; the next build of that width clears and fills them to its own sizes).
     pub(crate) fn give16(&self, table: BlastAaLookupTable<BackboneCell16>) {
         *x_locked(&self.block) = XAaVectors {
-            backbone16: table.backbone,
-            overflow16: table.overflow,
+            backbone16: table.backbone.into_vec(),
+            overflow16: table.overflow.into_vec(),
             pv: table.pv,
             grow: false,
             ..XAaVectors::default()
@@ -1431,8 +1431,8 @@ enum XBuilt {
 impl XTableMeta {
     fn table<C: XCell>(self, vectors: XVectors<C>) -> BlastAaLookupTable<C> {
         BlastAaLookupTable {
-            backbone: vectors.backbone,
-            overflow: vectors.overflow,
+            backbone: vectors.backbone.into(),
+            overflow: vectors.overflow.into(),
             pv: vectors.pv,
             frame_bases: self.frame_bases,
             num_contexts: self.num_contexts,
@@ -2045,8 +2045,8 @@ pub(super) fn x_build_lean_in(
     }
 
     Ok(BlastAaLookupTable {
-        backbone,
-        overflow,
+        backbone: backbone.into(),
+        overflow: overflow.into(),
         pv,
         frame_bases,
         num_contexts: contexts.len(),

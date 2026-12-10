@@ -1,0 +1,134 @@
+use super::*;
+use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES};
+
+// Blocks of one batch are aligned, disjoint, keep what was written into them while later blocks
+// are carved and after the batch's own handle is gone, and share regions on 64-bit glibc.
+#[test]
+fn carved_blocks_are_aligned_disjoint_and_kept() {
+    let regions = XRegions::new();
+    let mut blocks: Vec<XStore<i32>> = Vec::new();
+    for (k, len) in [1usize, 7, 4096, 100_000, 3, 1 << 20]
+        .into_iter()
+        .enumerate()
+    {
+        let block = XStore::x_filled(&regions, len, k as i32 + 1);
+        assert_eq!(block.len(), len);
+        assert_eq!(block.as_ptr().addr() % X_BLOCK_ALIGN, 0);
+        assert_eq!(block.capacity(), len);
+        blocks.push(block);
+    }
+    let mut spans: Vec<(usize, usize)> = blocks
+        .iter()
+        .map(|b| (b.as_ptr().addr(), b.as_ptr().addr() + b.len() * 4))
+        .collect();
+    spans.sort_unstable();
+    assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0), "{spans:?}");
+    let region_bytes = regions.x_region_bytes();
+    if X_MAPPED_ALLOCATOR {
+        // 4.5 MB of blocks in the first 32 MiB region.
+        assert_eq!(region_bytes, vec![X_MAPPED_BYTES]);
+    } else {
+        // A region is the block and at most `X_BLOCK_ALIGN` bytes more, which a small later block
+        // may take.
+        assert!(!region_bytes.is_empty() && region_bytes.len() <= blocks.len());
+    }
+    drop(regions);
+    blocks[2][4095] = -9;
+    for (k, block) in blocks.iter().enumerate() {
+        let tail = if k == 2 { -9 } else { k as i32 + 1 };
+        assert!(block[..block.len() - 1].iter().all(|&v| v == k as i32 + 1));
+        assert_eq!(block[block.len() - 1], tail);
+    }
+}
+
+// A block larger than a region takes a region of its own size (and at most `X_BLOCK_ALIGN` bytes
+// more); the next block, larger than that, goes into a new region.
+#[test]
+fn large_block_takes_its_own_region() {
+    let regions = XRegions::new();
+    let big = X_MAPPED_BYTES / 4 + 1000;
+    let a = XStore::x_filled(&regions, big, 5i32);
+    let b = XStore::x_filled(&regions, 1000, 6i32);
+    let bytes = regions.x_region_bytes();
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(bytes.len(), 2);
+        assert!(
+            bytes[0] >= big * 4 && bytes[1] == X_MAPPED_BYTES,
+            "{bytes:?}"
+        );
+    }
+    assert!(a.iter().all(|&v| v == 5) && b.iter().all(|&v| v == 6));
+}
+
+// Empty blocks allocate nothing; vectors round-trip without a copy; a block of regions converts
+// to a vector by a copy; clones and equality read the elements.
+#[test]
+fn heap_storage_and_conversions() {
+    let regions = XRegions::new();
+    let empty = XStore::x_filled(&regions, 0, 1u32);
+    assert!(empty.is_empty() && regions.x_region_bytes().is_empty());
+
+    let vec: Vec<u32> = (0..1000).collect();
+    let ptr = vec.as_ptr();
+    let store = XStore::from(vec);
+    assert_eq!(store.as_ptr(), ptr);
+    assert!(store.capacity() >= 1000);
+    let back = store.into_vec();
+    assert_eq!(back.as_ptr(), ptr);
+
+    let mut carved = XStore::x_filled(&regions, 1000, 0u32);
+    for (k, v) in carved.iter_mut().enumerate() {
+        *v = k as u32;
+    }
+    assert_eq!(carved, XStore::from(back.clone()));
+    let copied = carved.clone().into_vec();
+    assert_eq!(copied, back);
+    assert_ne!(copied.as_ptr(), carved.as_ptr());
+    assert_eq!(XStore::<u32>::default().len(), 0);
+}
+
+// An uninitialised block, from regions or from the heap, holds what was written into it.
+#[test]
+fn uninit_blocks_from_regions_and_heap() {
+    let regions = XRegions::new();
+    for from in [Some(&regions), None] {
+        let mut block = XStore::<MaybeUninit<u64>>::x_uninit(from, 513);
+        for (k, v) in block.iter_mut().enumerate() {
+            v.write(k as u64 * 3);
+        }
+        // SAFETY: every element was written above.
+        let block = unsafe { block.x_assume_init() };
+        assert!(block.iter().enumerate().all(|(k, &v)| v == k as u64 * 3));
+    }
+}
+
+// Threads carve blocks of one set of regions at once; every block is its own.
+#[test]
+fn threads_carve_disjoint_blocks() {
+    let regions = XRegions::new();
+    let blocks: Vec<XStore<u32>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..8u32)
+            .map(|t| {
+                let regions = &regions;
+                s.spawn(move || {
+                    (0..50u32)
+                        .map(|k| XStore::x_filled(regions, 1 + (k as usize * 37) % 5000, t))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("carving thread"))
+            .collect()
+    });
+    let mut spans: Vec<(usize, usize)> = blocks
+        .iter()
+        .map(|b| (b.as_ptr().addr(), b.as_ptr().addr() + b.len() * 4))
+        .collect();
+    spans.sort_unstable();
+    assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0));
+    for (k, block) in blocks.iter().enumerate() {
+        assert!(block.iter().all(|&v| v == (k / 50) as u32));
+    }
+}

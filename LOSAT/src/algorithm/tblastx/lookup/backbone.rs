@@ -17,6 +17,7 @@ use crate::stats::karlin_calc::{
 };
 use crate::stats::KarlinParams;
 use crate::utils::matrix::{blosum62_ncbistdaa_score_row, protein_score};
+use crate::utils::x_regions::XStore;
 
 pub const AA_HITS_PER_CELL: usize = 3;
 
@@ -698,9 +699,12 @@ fn lookup_matrix_score(matrix: ScoringMatrix, query: usize, subject: usize) -> i
 /// table has `XCell::PAD_CELLS` zero cells after its `backbone_size` cells and `XCell::PAD_HITS`
 /// zero hits after its overflow (the AVX2 tail of the fused loop reads 16 bytes from a hit list's
 /// start); the padding is in no count, `longest_chain` or presence bit.
+///
+/// The backbone and the overflow array are `XStore`s (`utils/x_regions.rs`): vectors, or blocks
+/// carved from the regions of a TBLASTX query batch; either reads as a slice.
 pub struct BlastAaLookupTable<C: XCell = BackboneCell> {
-    pub backbone: Vec<C>,
-    pub overflow: Vec<C::Hit>,
+    pub backbone: XStore<C>,
+    pub overflow: XStore<C::Hit>,
     // Presence vector: PV_ARRAY_TYPE = Uint4
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:41-44
     pub pv: Vec<u32>,
@@ -2627,8 +2631,8 @@ fn build_lookup_from_prepared(
 
     (
         BlastAaLookupTable {
-            backbone,
-            overflow,
+            backbone: backbone.into(),
+            overflow: overflow.into(),
             pv,
             frame_bases,
             num_contexts: contexts.len(),

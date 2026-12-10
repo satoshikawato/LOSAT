@@ -272,7 +272,7 @@ pub(crate) fn x_compact(lookup: &mut BlastAaLookupTable) -> Vec<u32> {
         kept,
         "a presence bit for every cell with entries"
     );
-    lookup.backbone = cells;
+    lookup.backbone = cells.into();
     rank
 }
 

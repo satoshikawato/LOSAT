@@ -494,3 +494,39 @@ fn entries_set_again_are_recorded_with_their_line() {
     assert!(read.error.is_some());
     assert_eq!(repeated(&read), [at("BLAST", "BLASTDB", 3)]);
 }
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990
+// RL4 s48 (2026-12-10): the check of an entry set again looked through every entry read before,
+// so a registry of many entries took the square of its lines; NCBI's `HasEntry` is a lookup in
+// its maps of sections and entries (`PNocase`). 100,000 entries of a section with a long name
+// take well under a second this way in a test build; the search compared the section and the
+// name of 5e9 pairs, minutes on any machine (50,000 took 67 s): the bound is far from both. A
+// section opened again later, in another case, still finds its entries.
+#[test]
+fn a_large_registry_is_read_without_a_search_per_entry() {
+    let section = "S".repeat(64);
+    let mut bytes = format!("[A]\nkey = 1\n[{section}]\n").into_bytes();
+    for i in 0..100_000u32 {
+        bytes.extend_from_slice(format!("k{i:09} = v\n").as_bytes());
+    }
+    let lower = section.to_ascii_lowercase();
+    bytes.extend_from_slice(format!("[a]\nKEY = 2\n[{lower}]\nK000000007 = w\n").as_bytes());
+    let start = std::time::Instant::now();
+    let read = unix(&bytes);
+    let took = start.elapsed();
+    assert!(read.error.is_none());
+    assert_eq!(read.entries.len(), 100_003);
+    let repeated: Vec<(&str, &str, usize)> = read
+        .repeated
+        .iter()
+        .map(|entry| (entry.section.as_str(), entry.name.as_str(), entry.line))
+        .collect();
+    assert_eq!(
+        repeated,
+        [
+            ("a", "KEY", 100_005),
+            (lower.as_str(), "K000000007", 100_007)
+        ]
+    );
+    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+}

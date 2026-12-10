@@ -1681,6 +1681,89 @@ fn an_alias_that_names_itself_reads_the_volume_beside_it() {
     }
 }
 
+// NCBI keeps the values in a `map<string, string>` (`m_Values`, seqdbalias.hpp:938): the pairs
+// in the order of their keys' bytes.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:400-449
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:689-710
+// NCBI reads the bytes of an alias file as they are (`std::string`): a NUL byte or a byte that
+// is not UTF-8 stays in a name or a value, a carriage return ends a line as a newline does
+// (`SEQDB_ISEOL`, seqdbgeneral.hpp:192), and a line of one NUL byte is a key without a value.
+#[test]
+fn alias_lines_keep_the_bytes_that_are_not_text() {
+    let values = test_read_values(b"K\x00ey v\x00al\xff \rK\xfe\t1\n\x00\n\xffDBLIST x\r\r");
+    let pairs: Vec<(&[u8], &[u8])> = values
+        .iter()
+        .map(|(k, v)| (k.as_slice(), v.as_slice()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            (b"\x00".as_slice(), b"".as_slice()),
+            (b"K\x00ey".as_slice(), b"v\x00al\xff".as_slice()),
+            (b"K\xfe".as_slice(), b"1".as_slice()),
+            (b"\xffDBLIST".as_slice(), b"x".as_slice()),
+        ]
+    );
+}
+
+// RL4 s48 (2026-12-10): a large file that is not an alias file (a running program read as the
+// alias file of `blastdb_aliastool -logfile`) has many lines whose first words differ. A search
+// through the keys read so far for each line made the read take the square of the lines (a
+// debug build: 1 MiB of such lines 25.7 s, 16 MiB of random bytes 57.2 s); NCBI's map
+// (`m_Values`, seqdbalias.cpp:446-449) takes O(log n) a line, and so does one sort of the keys.
+// 400,000 distinct keys take well under a second this way in a test build, and the square search
+// 8e10 comparisons, minutes on any machine (100,000 took 8.3 s): the bound is that far from both.
+#[test]
+fn a_large_file_of_distinct_keys_is_read_without_a_search_per_line() {
+    let lines = 400_000u32;
+    let mut bytes = Vec::with_capacity(lines as usize * 11);
+    for i in 0..lines {
+        bytes.extend_from_slice(format!("K{i:09}\n").as_bytes());
+    }
+    let start = std::time::Instant::now();
+    let values = test_read_values(&bytes);
+    let took = start.elapsed();
+    assert_eq!(values.len(), lines as usize);
+    let at = values
+        .binary_search_by(|(key, _)| key.as_slice().cmp(b"K000123456".as_slice()))
+        .unwrap();
+    assert!(values[at].1.is_empty());
+    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:740-752
+// A file of random bytes given as an alias file names no database: NCBI's
+// `No database names were found in alias file [<path>].`
+#[test]
+fn a_file_of_random_bytes_as_an_alias_file_names_no_database() {
+    let dir = temp_dir("alias-random");
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let bytes: Vec<u8> = (0..65_536)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        })
+        .collect();
+    let bytes: Vec<u8> = [b"#\x00\r".as_slice(), &bytes].concat();
+    std::fs::write(dir.join("junk.nal"), &bytes).unwrap();
+    let name = dir.join("junk");
+    let name = name.to_str().unwrap();
+    let error = match SeqDb::open(name, SeqType::Nucleotide) {
+        Ok(_) => panic!("junk opened"),
+        Err(error) => error,
+    };
+    let expected = format!(
+        "No database names were found in alias file [{}].",
+        crate::utils::test_dir::ncbi_platform_path(name)
+    );
+    assert!(
+        matches!(&error, SeqDbError::NotFound(message) if message == expected.as_bytes()),
+        "{error}"
+    );
+}
+
 #[test]
 fn alias_lines_are_read_as_ncbi_reads_them() {
     let values = test_read_values(
@@ -1693,9 +1776,9 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
     assert_eq!(
         pairs,
         [
-            (b"TITLE".as_slice(), b"again".as_slice()),
             (b"DBLIST".as_slice(), b"\"a b\" c".as_slice()),
             (b"KEY".as_slice(), b"".as_slice()),
+            (b"TITLE".as_slice(), b"again".as_slice()),
         ]
     );
     assert_eq!(

@@ -6,6 +6,8 @@
 //! entries before it stay in the registry, as in NCBI's. What a program does with them is
 //! `ncbi_environment`'s.
 
+use std::collections::BTreeMap;
+
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::{is_space, parse_escapes, truncate_spaces};
 
@@ -415,6 +417,14 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
     let mut entries: Vec<RegistryEntry> = Vec::new();
     let mut repeated = Vec::new();
     let mut section = String::new();
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990
+    // NCBI's registry keeps its sections and each section's entries in maps that compare names
+    // without case (`PNocase`), and `HasEntry` looks the entry up there. So does this map of the
+    // entries read so far, each with whether its last value is not empty: a lookup per entry,
+    // not a search through the entries read so far, which made a large file take the square of
+    // its lines.
+    let mut set: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
+    let mut section_key = String::new();
     let mut line = 0usize;
     let done = |entries: Vec<RegistryEntry>, repeated, error: NcbiException| RegistryRead {
         entries,
@@ -467,6 +477,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                     return Ok(done(entries, repeated, error));
                 }
                 section = String::from_utf8_lossy(name).into_owned();
+                section_key = section.to_ascii_lowercase();
             }
             _ => {
                 let Some(equals) = str.iter().position(|&c| c == b'=') else {
@@ -541,15 +552,21 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                     let name = String::from_utf8_lossy(name).into_owned();
                     let inherits = section.eq_ignore_ascii_case("NCBI")
                         && name.eq_ignore_ascii_case(".Inherits");
-                    if !inherits
-                        && last_value(&entries, &section, &name).is_some_and(|old| !old.is_empty())
-                    {
+                    if !set.contains_key(&section_key) {
+                        set.insert(section_key.clone(), BTreeMap::new());
+                    }
+                    let names = set
+                        .get_mut(&section_key)
+                        .expect("the section's map was inserted above");
+                    let has_value = names.entry(name.to_ascii_lowercase()).or_insert(false);
+                    if !inherits && *has_value {
                         repeated.push(RepeatedEntry {
                             section: section.clone(),
                             name: name.clone(),
                             line,
                         });
                     }
+                    *has_value = !value.is_empty();
                     entries.push(RegistryEntry {
                         section: section.clone(),
                         name,

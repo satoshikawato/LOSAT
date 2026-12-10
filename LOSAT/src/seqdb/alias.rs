@@ -37,10 +37,10 @@ use crate::ncbi_str::{string_to_int8, string_to_uint, string_to_uint8};
 /// top node) or one alias file.
 #[derive(Debug, Default)]
 pub(super) struct AliasNode {
-    /// The key / value lines of the alias file (`m_Values`, `read_values`), a
-    /// repeated key once with its last value; empty for the top node, whose
-    /// only value is the `DBLIST` of the names it was given.
-    pub values: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The key / value lines of the alias file (`m_Values`, `read_values`), a repeated key
+    /// once with its last value; empty for the top node, whose only value is the `DBLIST` of
+    /// the names it was given.
+    pub values: AliasValues,
     /// `FIRST_OID` / `LAST_OID` of the alias file as `ComputeMasks` reads them
     /// (`compute_masks`); `None` before it ran and for a node without them.
     pub range: Option<OidRange>,
@@ -75,10 +75,7 @@ impl AliasNode {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1578-1583
     /// The value of `key` in the alias file of this node (`find` of `key` in `m_Values`).
     pub fn value(&self, key: &str) -> Option<&[u8]> {
-        self.values
-            .iter()
-            .find(|(name, _)| name == key.as_bytes())
-            .map(|(_, value)| value.as_slice())
+        self.values.get(key.as_bytes())
     }
 }
 
@@ -610,48 +607,83 @@ pub(crate) fn report_names(dbname: &[u8]) -> Vec<Vec<u8>> {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:689-710
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:406-436
 // `SEQDB_ISEOL` of `x` is true for a newline or a carriage return (seqdbgeneral.hpp:192). A
-// key that appears again replaces the earlier value (seqdbalias.cpp:446-449).
-/// The key / value lines of an alias file, in file order.
-fn read_values(bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut values: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-    let ep = bytes.len();
+// key that appears again replaces the earlier value: NCBI swaps the value into the map's entry
+// of the name (seqdbalias.cpp:446-449), a map's lookup per line. The keys are sorted once at the
+// end here (a stable sort keeps one key's lines in file order, and the last stays), so that a
+// large file that is not an alias file (many lines of distinct first words) is read in
+// O(n log n) as NCBI reads it, not in the square of its lines, in its own bytes and an entry a
+// line.
+/// The key / value lines of the alias file `text` (`m_Values`).
+fn read_values(mut text: Vec<u8>) -> AliasValues {
+    let mut entries: Vec<[usize; 4]> = Vec::new();
+    let ep = text.len();
     let mut p = 0;
     while p < ep {
-        while p < ep && bytes[p] == b' ' {
+        while p < ep && text[p] == b' ' {
             p += 1;
         }
         let mut eolp = p;
-        while eolp < ep && bytes[eolp] != b'\n' && bytes[eolp] != b'\r' {
+        while eolp < ep && text[eolp] != b'\n' && text[eolp] != b'\r' {
             eolp += 1;
         }
-        if eolp != p && bytes[p] != b'#' {
-            let line = &bytes[p..eolp];
-            let mut spacep = 0;
-            while spacep < line.len() && line[spacep] != b' ' && line[spacep] != b'\t' {
+        if eolp != p && text[p] != b'#' {
+            let mut spacep = p;
+            while spacep < eolp && text[spacep] != b' ' && text[spacep] != b'\t' {
                 spacep += 1;
             }
-            let name = &line[..spacep];
-            while spacep < line.len() && (line[spacep] == b' ' || line[spacep] == b'\t') {
+            let name_end = spacep;
+            while spacep < eolp && (text[spacep] == b' ' || text[spacep] == b'\t') {
                 spacep += 1;
             }
-            let mut end = line.len();
-            while spacep < end && (line[end - 1] == b' ' || line[end - 1] == b'\t') {
+            let mut end = eolp;
+            while spacep < end && (text[end - 1] == b' ' || text[end - 1] == b'\t') {
                 end -= 1;
             }
-            let value: Vec<u8> = line[spacep..end]
-                .iter()
-                .map(|&c| if c == b'\t' { b' ' } else { c })
-                .collect();
-            if !name.is_empty() {
-                match values.iter_mut().find(|(key, _)| key == name) {
-                    Some(entry) => entry.1 = value,
-                    None => values.push((name.to_vec(), value)),
+            for byte in &mut text[spacep..end] {
+                if *byte == b'\t' {
+                    *byte = b' ';
                 }
+            }
+            if name_end != p {
+                entries.push([p, name_end, spacep, end]);
             }
         }
         p = eolp + 1;
     }
-    values
+    entries.sort_by(|a, b| text[a[0]..a[1]].cmp(&text[b[0]..b[1]]));
+    entries.dedup_by(|later, kept| {
+        let same = text[later[0]..later[1]] == text[kept[0]..kept[1]];
+        if same {
+            *kept = *later;
+        }
+        same
+    });
+    entries.shrink_to_fit();
+    AliasValues { text, entries }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:430
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:938
+/// The values of an alias file as NCBI's reader keeps them (`m_Values`, a
+/// `map<string, string>`): the bytes of the file, the tabs of its values made spaces, and for
+/// each key the place of the key and of its last value in them, in the order of the keys' bytes.
+#[derive(Debug, Default)]
+pub(super) struct AliasValues {
+    text: Vec<u8>,
+    /// The key's start and end and the value's start and end in `text`, a key once.
+    entries: Vec<[usize; 4]>,
+}
+
+impl AliasValues {
+    /// The value of the key `key` (`find` of `key` in `m_Values`).
+    fn get(&self, key: &[u8]) -> Option<&[u8]> {
+        let at = self
+            .entries
+            .binary_search_by(|entry| self.text[entry[0]..entry[1]].cmp(key))
+            .ok()?;
+        let [_, _, start, end] = self.entries[at];
+        Some(&self.text[start..end])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:117-139
@@ -991,12 +1023,8 @@ impl Resolver<'_, '_> {
                 false,
             ),
         };
-        let values = read_values(&bytes);
-        let dblist = values
-            .iter()
-            .find(|(key, _)| key == b"DBLIST")
-            .map(|(_, value)| value.as_slice())
-            .unwrap_or(&[]);
+        let values = read_values(bytes);
+        let dblist = values.get(b"DBLIST").unwrap_or(&[]);
         let entries: Vec<Vec<u8>> = split_quoted(dblist, false)
             .into_iter()
             .map(fix_delimiters)
@@ -3904,7 +3932,17 @@ fn join_delim(a: &mut Vec<u8>, b: &[u8]) {
 
 #[cfg(test)]
 pub(super) fn test_read_values(bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    read_values(bytes)
+    let values = read_values(bytes.to_vec());
+    values
+        .entries
+        .iter()
+        .map(|&[key, key_end, value, value_end]| {
+            (
+                values.text[key..key_end].to_vec(),
+                values.text[value..value_end].to_vec(),
+            )
+        })
+        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:929-958

@@ -534,6 +534,9 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
     assert_eq!(buffered.pv(), mapped.pv());
     assert_eq!(buffered.is_regrouped(), mapped.is_regrouped());
     assert!(!buffered.is_regrouped());
+    // Windows refuses to write a file that a mapping holds (os error 1224): the volumes are
+    // dropped before the files are written again.
+    drop((mapped, buffered));
 
     let ungrouped_cells: [(usize, &[i32]); 2] =
         [(5, &[G1 + 5, 10]), (11, &[10, G1 + 5, 20, G1 + 7])];
@@ -548,6 +551,7 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
     assert!(buffered_u.is_regrouped());
     assert_eq!(buffered_u.cells(), mapped_u.cells());
     assert_eq!(buffered_u.overflow(), mapped_u.overflow());
+    drop((mapped_u, buffered_u));
 
     let bad_cells: [(usize, &[i32]); 1] = [(7, &[10, 20, 30, 300_000])];
     let base_bad = write_wide_volume(&dir, &bad_cells);

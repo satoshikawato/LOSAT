@@ -177,19 +177,38 @@ pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     })
 }
 
-/// The path that NCBI's errors name: the volume's directory made absolute, with links and `..`
-/// resolved (`CSeqDB::FindVolumePaths`), and the volume's name without extension, as the
-/// system's bytes (NCBI's `std::string`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:325-335
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:928-946
+// `NormalizePath` reads the links of a path only outside Windows (its link loop is Unix-only), so
+// on Windows the volume's path is the name as the reader records it, relative to the current
+// directory (`alias::written_identity`): `std::fs::canonicalize` there would add the prefix `\\?\`
+// and write out the long names of directories given short (`RUNNER~1`), which NCBI's messages
+// never hold.
+/// The path that NCBI's errors name: the volume's path as `CSeqDB::FindVolumePaths` gives it
+/// (`CBlastRPSInfo::x_Init`), as the system's bytes (NCBI's `std::string`): the volume's directory
+/// made absolute, with `..` resolved and, outside Windows, its links; then the volume's name
+/// without extension.
 pub(crate) fn canonical_volume_path(base: &Path) -> Vec<u8> {
-    let name = base.file_name().map(PathBuf::from).unwrap_or_default();
-    let dir = match base.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let path = std::fs::canonicalize(&dir)
-        .map(|dir| dir.join(&name))
-        .unwrap_or_else(|_| base.to_path_buf());
-    crate::utils::os_bytes::path_bytes(&path).into_owned()
+    #[cfg(windows)]
+    {
+        super::alias::written_identity(
+            &crate::utils::os_bytes::path_bytes(base),
+            &SearchPath::current_dir(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let name = base.file_name().map(PathBuf::from).unwrap_or_default();
+        let dir = match base.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        let path = std::fs::canonicalize(&dir)
+            .map(|dir| dir.join(&name))
+            .unwrap_or_else(|_| base.to_path_buf());
+        crate::utils::os_bytes::path_bytes(&path).into_owned()
+    }
 }
 
 /// A file read at offsets (`.freq`, `.wcounts` and `.obsr`, and the `.loo` file's check): the file

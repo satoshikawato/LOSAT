@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::closed_pipe::closed_pipe;
+use crate::lmdb_pages::{losat_lmdb_line, ncbi_lmdb_line};
 
 mod temp_support;
 use temp_support::unique_dir;
@@ -63,7 +64,8 @@ enum Place {
 }
 
 /// One run: its exit status, NCBI's kept stream, and the files NCBI left (name, size, FNV-1a 64;
-/// LMDB's data files by name and size only, a written `.pin` by name only: its size follows the
+/// LMDB's data files by name and size only, on a host of other LMDB pages than Linux's by whole
+/// pages of the host's size (`lmdb_pages`); a written `.pin` by name only: its size follows the
 /// length of the build's date).
 struct Case {
     name: &'static str,
@@ -890,6 +892,13 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
         for &(name, size, hash) in case.files {
             let bytes = fs::read(dir.join(name)).unwrap();
             let by_size = name.ends_with(".pdb") || name.ends_with(".ptf");
+            if let Some(want) = ncbi_lmdb_line(name, size).filter(|_| by_size) {
+                let got = losat_lmdb_line(name, &bytes).unwrap_or_default();
+                if got != want {
+                    failures.push(format!("{label}: {got:?}, NCBI's {want:?}"));
+                }
+                continue;
+            }
             let got = if name.ends_with(".pin") || name.ends_with(".pal") {
                 (0, 0)
             } else {

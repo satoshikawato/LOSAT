@@ -488,6 +488,9 @@ fn entries_set_again_are_recorded_with_their_line() {
     // The value before is empty: no entry to `HasEntry`.
     let read = unix(b"[BLAST]\nBLASTDB =\nBLASTDB = /a\nBLASTDB = \"\"\nBLASTDB = /b\n");
     assert_eq!(repeated(&read), [at("BLAST", "BLASTDB", 4)]);
+    // Two entries set again: in the order of the file, not of their names.
+    let read = unix(b"[S]\nlong_name = 1\nab = 1\nlong_name = 2\nAB = 2\n");
+    assert_eq!(repeated(&read), [at("S", "long_name", 4), at("S", "AB", 5)]);
     let read = unix(b"BLASTDB = /a\nBLASTDB = /b\n[NCBI]\n.Inherits = a\n.Inherits = b\n");
     assert!(read.repeated.is_empty());
     let read = unix(b"[BLAST]\nBLASTDB = /a\nBLASTDB = /b\n[my blast]\n");

@@ -612,7 +612,9 @@ pub(crate) fn report_names(dbname: &[u8]) -> Vec<Vec<u8>> {
 // end here (a stable sort keeps one key's lines in file order, and the last stays), so that a
 // large file that is not an alias file (many lines of distinct first words) is read in
 // O(n log n) as NCBI reads it, not in the square of its lines, in its own bytes and an entry a
-// line.
+// line. The keys are ordered by their length first (`key_order`): keys of an alias file mostly
+// differ in length, so the sort and each lookup compare two lengths, and compare bytes only for
+// keys of one length.
 /// The key / value lines of the alias file `text` (`m_Values`).
 fn read_values(mut text: Vec<u8>) -> AliasValues {
     let mut entries: Vec<[usize; 4]> = Vec::new();
@@ -650,7 +652,7 @@ fn read_values(mut text: Vec<u8>) -> AliasValues {
         }
         p = eolp + 1;
     }
-    entries.sort_by(|a, b| text[a[0]..a[1]].cmp(&text[b[0]..b[1]]));
+    entries.sort_by(|a, b| key_order(&text[a[0]..a[1]], &text[b[0]..b[1]]));
     entries.dedup_by(|later, kept| {
         let same = text[later[0]..later[1]] == text[kept[0]..kept[1]];
         if same {
@@ -658,15 +660,20 @@ fn read_values(mut text: Vec<u8>) -> AliasValues {
         }
         same
     });
-    entries.shrink_to_fit();
     AliasValues { text, entries }
+}
+
+/// The order of the keys in `AliasValues`: by length, then by bytes. Any total order of the bytes
+/// finds a key as NCBI's map does; no one reads the keys in order.
+fn key_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:430
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:938
 /// The values of an alias file as NCBI's reader keeps them (`m_Values`, a
 /// `map<string, string>`): the bytes of the file, the tabs of its values made spaces, and for
-/// each key the place of the key and of its last value in them, in the order of the keys' bytes.
+/// each key the place of the key and of its last value in them, in `key_order`.
 #[derive(Debug, Default)]
 pub(super) struct AliasValues {
     text: Vec<u8>,
@@ -676,10 +683,11 @@ pub(super) struct AliasValues {
 
 impl AliasValues {
     /// The value of the key `key` (`find` of `key` in `m_Values`).
+    #[inline]
     fn get(&self, key: &[u8]) -> Option<&[u8]> {
         let at = self
             .entries
-            .binary_search_by(|entry| self.text[entry[0]..entry[1]].cmp(key))
+            .binary_search_by(|entry| key_order(&self.text[entry[0]..entry[1]], key))
             .ok()?;
         let [_, _, start, end] = self.entries[at];
         Some(&self.text[start..end])
@@ -3930,19 +3938,27 @@ fn join_delim(a: &mut Vec<u8>, b: &[u8]) {
     a.extend_from_slice(b);
 }
 
+/// The values that `read_values` keeps of `bytes`, each found by its key, as pairs in the order of
+/// their keys' bytes (the order of NCBI's map).
 #[cfg(test)]
 pub(super) fn test_read_values(bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let values = read_values(bytes.to_vec());
-    values
+    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = values
         .entries
         .iter()
         .map(|&[key, key_end, value, value_end]| {
+            assert_eq!(
+                values.get(&values.text[key..key_end]),
+                Some(&values.text[value..value_end])
+            );
             (
                 values.text[key..key_end].to_vec(),
                 values.text[value..value_end].to_vec(),
             )
         })
-        .collect()
+        .collect();
+    pairs.sort();
+    pairs
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:929-958

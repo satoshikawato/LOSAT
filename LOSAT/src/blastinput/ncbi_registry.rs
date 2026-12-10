@@ -6,7 +6,7 @@
 //! entries before it stay in the registry, as in NCBI's. What a program does with them is
 //! `ncbi_environment`'s.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::{is_space, parse_escapes, truncate_spaces};
@@ -415,22 +415,18 @@ fn failed_at_check(check: usize, checks: usize) -> RegistryRead {
 fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
     let mut lines = Lines { data, pos: 0, ends };
     let mut entries: Vec<RegistryEntry> = Vec::new();
-    let mut repeated = Vec::new();
+    // The index and the last line of each entry, for `repeated_entries`.
+    let mut entry_lines: Vec<(usize, usize)> = Vec::new();
     let mut section = String::new();
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990
-    // NCBI's registry keeps its sections and each section's entries in maps that compare names
-    // without case (`PNocase`), and `HasEntry` looks the entry up there. So does this map of the
-    // entries read so far, each with whether its last value is not empty: a lookup per entry,
-    // not a search through the entries read so far, which made a large file take the square of
-    // its lines.
-    let mut set: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
-    let mut section_key = String::new();
     let mut line = 0usize;
-    let done = |entries: Vec<RegistryEntry>, repeated, error: NcbiException| RegistryRead {
-        entries,
-        error: Some(error),
-        stream_failed: false,
-        repeated,
+    let done = |entries: Vec<RegistryEntry>, mut entry_lines: Vec<(usize, usize)>, error| {
+        let repeated = repeated_entries(&entries, &mut entry_lines);
+        RegistryRead {
+            entries,
+            error: Some(error),
+            stream_failed: false,
+            repeated,
+        }
     };
     while let Some(str) = lines.next_line() {
         line += 1;
@@ -453,7 +449,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 };
                 let name = truncate_spaces(&str[beg..end]);
                 if name.is_empty() {
@@ -464,7 +460,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 }
                 if !is_name(name) {
                     let error = registry_exception(
@@ -474,10 +470,9 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 }
                 section = String::from_utf8_lossy(name).into_owned();
-                section_key = section.to_ascii_lowercase();
             }
             _ => {
                 let Some(equals) = str.iter().position(|&c| c == b'=') else {
@@ -488,7 +483,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 };
                 let name = truncate_spaces(&str[..equals]);
                 if !is_name(name) {
@@ -499,7 +494,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 }
                 let mut value = truncate_spaces(&str[equals + 1..]).to_vec();
                 let mut text = str.to_vec();
@@ -531,7 +526,7 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                             "'",
                             line,
                         )?;
-                        return Ok(done(entries, repeated, error));
+                        return Ok(done(entries, entry_lines, error));
                     }
                     pos = value[at + 1..]
                         .iter()
@@ -546,42 +541,76 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                         "'",
                         line,
                     )?;
-                    return Ok(done(entries, repeated, error));
+                    return Ok(done(entries, entry_lines, error));
                 };
                 if !section.is_empty() {
-                    let name = String::from_utf8_lossy(name).into_owned();
-                    let inherits = section.eq_ignore_ascii_case("NCBI")
-                        && name.eq_ignore_ascii_case(".Inherits");
-                    if !set.contains_key(&section_key) {
-                        set.insert(section_key.clone(), BTreeMap::new());
-                    }
-                    let names = set
-                        .get_mut(&section_key)
-                        .expect("the section's map was inserted above");
-                    let has_value = names.entry(name.to_ascii_lowercase()).or_insert(false);
-                    if !inherits && *has_value {
-                        repeated.push(RepeatedEntry {
-                            section: section.clone(),
-                            name: name.clone(),
-                            line,
-                        });
-                    }
-                    *has_value = !value.is_empty();
+                    entry_lines.push((entries.len(), line));
                     entries.push(RegistryEntry {
                         section: section.clone(),
-                        name,
+                        name: String::from_utf8_lossy(name).into_owned(),
                         value,
                     });
                 }
             }
         }
     }
+    let repeated = repeated_entries(&entries, &mut entry_lines);
     Ok(RegistryRead {
         entries,
         error: None,
         stream_failed: false,
         repeated,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:783-799
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990
+// NCBI's registry keeps its sections and each section's entries in maps that compare names
+// without case (`PNocase`); as it sets each entry, `HasEntry` looks the entry up there and finds
+// it when its value is not empty. The entries that repeat are found here once all are read: in
+// the order of their sections and names without case, then of the file, an entry repeats the
+// one before it when both have the same section and name, and that one is the entry that set the
+// value it replaces. One sort of the entries, not a search through the entries read so far for
+// each entry, which made a large file take the square of its lines, and no copy of a name.
+/// The `RepeatedEntry`s of `entries`, in the order of the file, with `lines` the index and the
+/// last line of each entry (sorted here).
+fn repeated_entries(entries: &[RegistryEntry], lines: &mut [(usize, usize)]) -> Vec<RepeatedEntry> {
+    lines
+        .sort_unstable_by(|&(a, _), &(b, _)| entry_order(&entries[a], &entries[b]).then(a.cmp(&b)));
+    let mut repeated: Vec<(usize, usize)> = lines
+        .windows(2)
+        .filter(|pair| {
+            let (set, again) = (&entries[pair[0].0], &entries[pair[1].0]);
+            entry_order(set, again).is_eq()
+                && !set.value.is_empty()
+                && !(again.section.eq_ignore_ascii_case("NCBI")
+                    && again.name.eq_ignore_ascii_case(".Inherits"))
+        })
+        .map(|pair| pair[1])
+        .collect();
+    repeated.sort_unstable();
+    repeated
+        .into_iter()
+        .map(|(at, line)| RepeatedEntry {
+            section: entries[at].section.clone(),
+            name: entries[at].name.clone(),
+            line,
+        })
+        .collect()
+}
+
+/// An order of entries in which those of one section and name without case (one entry of NCBI's
+/// registry) are together: by name and then section, each by length and then by its bytes
+/// without case (names are ASCII). Its lengths decide most pairs at once.
+fn entry_order(a: &RegistryEntry, b: &RegistryEntry) -> Ordering {
+    let without_case = |a: &str, b: &str| {
+        a.len().cmp(&b.len()).then_with(|| {
+            a.bytes()
+                .map(|c| c.to_ascii_lowercase())
+                .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+        })
+    };
+    without_case(&a.name, &b.name).then_with(|| without_case(&a.section, &b.section))
 }
 
 #[cfg(test)]

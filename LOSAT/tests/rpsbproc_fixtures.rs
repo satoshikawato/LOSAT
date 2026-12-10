@@ -845,7 +845,8 @@ fn every_frozen_file_belongs_to_a_row() {
 }
 
 // The command line outside NCBI's report (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`): `-version`
-// prints rpsbproc's version (NCBI: `rpsbproc: 0.5.1`), so does `-version-full` in NCBI's form
+// prints NCBI's first line, rpsbproc's version `rpsbproc: 0.5.1`, then LOSAT's name and version
+// (the Owner 2026-12-10 「Q-VERLINE=A」), so does `-version-full` in NCBI's form
 // with LOSAT's values (line RG item E3), `-help` NCBI's help in LOSAT's words, the argument
 // errors are NCBI's reader's (status 1: `-dryrun=1` is the unknown `dryrun`, as `-dryrun` is not
 // an argument of the reader, `--i` is the unknown `-i`; line RG item K4i-2b), and a file name
@@ -859,9 +860,9 @@ fn rpsbproc_command_line() {
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.starts_with(concat!(
-            "rpsbproc: LOSAT ",
+            "rpsbproc: 0.5.1 compatible (LOSAT ",
             env!("CARGO_PKG_VERSION"),
-            "\n Package: LOSAT "
+            ")\n Package: LOSAT "
         )),
         "{out}"
     );
@@ -879,9 +880,9 @@ fn rpsbproc_command_line() {
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.starts_with(concat!(
-            "rpsbproc: LOSAT ",
+            "rpsbproc: 0.5.1 compatible (LOSAT ",
             env!("CARGO_PKG_VERSION"),
-            "\n Package: LOSAT "
+            ")\n Package: LOSAT "
         )) && out.ends_with(" Package-Config:  \n GI-64bit:  TRUE\n"),
         "{out}"
     );

@@ -2764,8 +2764,8 @@ fn help_full_is_help_and_the_reader_stops_at_a_help_flag() {
 fn ncbi_version_request_reads_the_word_before_the_arguments() {
     use crate::cli::ncbi_version_request;
     let version = |words: &[&str]| ncbi_version_request(words.iter().copied());
-    // LOSAT's version where NCBI's programs print their own (`crate::wording::LOSAT_VERSION`).
-    let losat = format!("LOSAT {}", env!("CARGO_PKG_VERSION"));
+    // NCBI's version, then LOSAT's name and version (the Owner 2026-12-10 「Q-VERLINE=A」).
+    let losat = format!("2.17.0+ compatible (LOSAT {})", env!("CARGO_PKG_VERSION"));
     let text = version(&["losat", "blastn", "-version"]).unwrap();
     assert!(
         text.starts_with(&format!("blastn: {losat}\n Package: LOSAT ")),

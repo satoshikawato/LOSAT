@@ -24,13 +24,15 @@ fn the_short_usage_is_the_head_of_the_help() {
 
 #[test]
 fn the_version_is_losat_s() {
-    // LOSAT's version where NCBI's windowmasker states its own `1.0.0` (AGENTS.md rule 8).
+    // NCBI's first line, windowmasker's own `1.0.0`, then LOSAT's name and version (the Owner
+    // 2026-12-10 「Q-VERLINE=A」).
     assert_eq!(
         run_words(&["-version"]),
         (
             0,
             format!(
-                "windowmasker: LOSAT {}\n Package: LOSAT {}, output compatible with blast {}\n",
+                "windowmasker: 1.0.0 compatible (LOSAT {})\n Package: LOSAT {}, output compatible with \
+                 blast {}\n",
                 env!("CARGO_PKG_VERSION"),
                 env!("CARGO_PKG_VERSION"),
                 crate::NCBI_BLAST_RELEASE

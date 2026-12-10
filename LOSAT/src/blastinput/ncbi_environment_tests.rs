@@ -1578,7 +1578,7 @@ fn a_log_name_is_read_on_windows_as_ncbi_reads_it() {
 fn a_name_is_made_absolute_on_windows_as_ncbi_makes_it() {
     let absolute = |name: &str, cwd: &str| {
         PathRules::Windows
-            .create_absolute_path(name.as_bytes(), cwd.as_bytes())
+            .create_absolute_path(name.as_bytes(), || cwd)
             .map(|path| String::from_utf8(path).unwrap())
     };
     let cwd = "C:\\w";
@@ -1624,7 +1624,7 @@ fn a_name_is_made_absolute_on_unix_as_ncbi_makes_it() {
     let absolute = |name: &str, cwd: &str| {
         String::from_utf8(
             PathRules::Unix
-                .create_absolute_path(name.as_bytes(), cwd.as_bytes())
+                .create_absolute_path(name.as_bytes(), || cwd)
                 .expect("Unix's rules refuse no name"),
         )
         .unwrap()

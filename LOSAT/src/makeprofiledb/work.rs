@@ -627,8 +627,9 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:680-703
 /// `s_DeleteMakeprofileDb`: the RPS files of a database of the name (each extension of the
 /// single volume, else of the volumes `.00`, `.01`, ... while they are removed), then the
-/// database itself (`DeleteBlastDb`); whether the database was removed.
-fn delete_makeprofile_db(name: &[u8]) -> Result<bool, RunError> {
+/// database itself (`DeleteBlastDb`, along the search path of `settings`' registry entry
+/// `[BLAST] BLASTDB`: `delete_blast_db`); whether the database was removed.
+fn delete_makeprofile_db(name: &[u8], settings: &ApplicationSettings) -> Result<bool, RunError> {
     let named = |suffix: String| path_of_bytes(&[name, suffix.as_bytes()].concat()).into_owned();
     for extension in [
         ".rps", ".loo", ".aux", ".freq", ".blocks", ".wcounts", ".obsr",
@@ -644,7 +645,8 @@ fn delete_makeprofile_db(name: &[u8]) -> Result<bool, RunError> {
             }
         }
     }
-    Ok(delete_blast_db(name, true)?)
+    let search = crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
+    Ok(delete_blast_db(name, true, &search)?)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:585-600
@@ -723,7 +725,7 @@ fn x_run(
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1331-1333
     // `m_LogFile` writes the line with `endl`: a closed pipe ends NCBI's process by SIGPIPE after
     // deleting the existing database and before creating any new volume.
-    if delete_makeprofile_db(&params.out_db_name)? {
+    if delete_makeprofile_db(&params.out_db_name, settings)? {
         params.log_line_flush(b"Deleted existing BLAST database with identical name.")?;
     }
     let list = std::mem::take(&mut params.in_list);

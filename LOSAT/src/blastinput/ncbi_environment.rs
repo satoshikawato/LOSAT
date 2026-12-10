@@ -499,12 +499,12 @@ impl PathRules {
     }
 
     /// Whether `byte` is one of `DIR_SEPARATORS`.
-    fn is_dir_separator(self, byte: u8) -> bool {
+    pub(crate) fn is_dir_separator(self, byte: u8) -> bool {
         byte == b'/' || (self == Self::Windows && byte == b'\\')
     }
 
     /// Whether `byte` is one of `ALL_SEPARATORS` (`CDirEntry::IsPathSeparator`).
-    fn is_separator(self, byte: u8) -> bool {
+    pub(crate) fn is_separator(self, byte: u8) -> bool {
         self.is_dir_separator(byte) || (self == Self::Windows && byte == b':')
     }
 
@@ -670,21 +670,26 @@ impl PathRules {
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:508-523, 664-710
-    /// `CDirEntry::CreateAbsolutePath` (`eRelativeToCwd`) of `path` in the working directory `cwd`
-    /// (`CDir::GetCwd`, empty where it cannot be read: `ncbi_cwd`): an absolute path
-    /// (`is_absolute`) normalized, any other as `absolute_path` makes it, so on Windows a path
-    /// from a separator follows the first 3 bytes of `cwd` as it is, not normalized (`/tmp/x/db`
-    /// in `C:\w` is `C:\/tmp/x/db`), and on every platform a relative path stays relative
-    /// without a working directory. `None` where NCBI throws (`CFileException::eRelativePath`):
-    /// on Windows a path with a ':' that is not a disk's path (`C:db`).
-    pub(crate) fn create_absolute_path(self, path: &[u8], cwd: &[u8]) -> Option<Vec<u8>> {
+    /// `CDirEntry::CreateAbsolutePath` (`eRelativeToCwd`) of `path` in the working directory that
+    /// `cwd` gives (`CDir::GetCwd`, empty where it cannot be read: `ncbi_cwd`), read only for a
+    /// path that is not absolute, as NCBI reads it: an absolute path (`is_absolute`) normalized,
+    /// any other as `absolute_path` makes it, so on Windows a path from a separator follows the
+    /// first 3 bytes of the working directory as it is, not normalized (`/tmp/x/db` in `C:\w` is
+    /// `C:\/tmp/x/db`), and on every platform a relative path stays relative without a working
+    /// directory. `None` where NCBI throws (`CFileException::eRelativePath`): on Windows a path
+    /// with a ':' that is not a disk's path (`C:db`).
+    pub(crate) fn create_absolute_path<C: AsRef<[u8]>>(
+        self,
+        path: &[u8],
+        cwd: impl FnOnce() -> C,
+    ) -> Option<Vec<u8>> {
         if self.is_absolute(path) {
             return Some(
                 self.normalize(path, None)
                     .expect("a path normalized without links has no link limit"),
             );
         }
-        self.absolute_path(path, cwd)
+        self.absolute_path(path, cwd().as_ref())
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:745-773
@@ -734,38 +739,39 @@ impl PathRules {
         path: &[u8],
         read_link: Option<&dyn Fn(&[u8]) -> Option<Vec<u8>>>,
     ) -> Option<Vec<u8>> {
+        use std::borrow::Cow;
+        use std::collections::VecDeque;
         if path.is_empty() {
             return Some(Vec::new());
         }
         let windows = self == Self::Windows;
         let separator = self.separator();
-        let mut current = if windows && path.contains(&b':') {
-            path.to_vec()
+        // The parts borrow the bytes of `path` (on Windows both '/' and '\\' separate them, as
+        // after NCBI's replacing each '/' with '\\'); only a link's target is copied.
+        let start = if windows && path.contains(&b':') {
+            path
         } else {
-            self.delete_trailing_separators(path).to_vec()
+            self.delete_trailing_separators(path)
         };
-        if current.is_empty() {
+        if start.is_empty() {
             return Some(vec![separator]);
-        }
-        if windows {
-            for byte in &mut current {
-                if *byte == b'/' {
-                    *byte = b'\\';
-                }
-            }
         }
         // NCBI follows links on Unix only.
         let follow = if windows { None } else { read_link };
         let mut link_depth = 0;
-        let mut head: Vec<Vec<u8>> = Vec::new();
-        let mut tail: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
-        while !current.is_empty() || !tail.is_empty() {
-            if !current.is_empty() {
-                let mut pretail: std::collections::VecDeque<Vec<u8>> = current
-                    .split(|&byte| byte == separator)
-                    .map(<[u8]>::to_vec)
-                    .collect();
-                current.clear();
+        let mut current: Option<Cow<'_, [u8]>> = Some(Cow::Borrowed(start));
+        let mut head: Vec<Cow<'_, [u8]>> = Vec::new();
+        let mut tail: VecDeque<Cow<'_, [u8]>> = VecDeque::new();
+        while current.is_some() || !tail.is_empty() {
+            if let Some(text) = current.take() {
+                let is_separator = |byte: &u8| self.is_dir_separator(*byte);
+                let mut pretail: VecDeque<Cow<'_, [u8]>> = match text {
+                    Cow::Borrowed(text) => text.split(is_separator).map(Cow::Borrowed).collect(),
+                    Cow::Owned(text) => text
+                        .split(is_separator)
+                        .map(|part| Cow::Owned(part.to_vec()))
+                        .collect(),
+                };
                 if pretail[0].is_empty() || (windows && pretail[0].contains(&b':')) {
                     head.clear();
                     if windows {
@@ -781,30 +787,34 @@ impl PathRules {
                             1 => 1,
                             _ => 0,
                         };
-                        head.resize(roots, Vec::new());
+                        head.resize(roots, Cow::Borrowed(&[]));
                     }
                 }
-                for part in pretail.into_iter().rev() {
-                    tail.push_front(part);
+                if tail.is_empty() {
+                    tail = pretail;
+                } else {
+                    for part in pretail.into_iter().rev() {
+                        tail.push_front(part);
+                    }
                 }
             }
             let next = tail.pop_front().unwrap_or_default();
             if let Some(last) = head.last_mut() {
-                if last.as_slice() == b"." {
+                if &**last == b"." {
                     if !next.is_empty() {
                         head.pop();
                     }
                 } else if windows && last.last() == Some(&b':') {
                     // Anything follows a disk's name.
-                } else if next == b"." || next.is_empty() {
+                } else if &*next == b"." || next.is_empty() {
                     continue;
-                } else if next == b".." {
+                } else if &*next == b".." {
                     if last.is_empty() {
                         continue;
                     }
                     if windows && last.contains(&b':') {
-                        last.truncate(2);
-                    } else if last.as_slice() != b".." {
+                        last.to_mut().truncate(2);
+                    } else if &**last != b".." {
                         head.pop();
                         continue;
                     }
@@ -812,12 +822,12 @@ impl PathRules {
             }
             if let Some(read) = follow {
                 let link = if head.is_empty() {
-                    next.clone()
+                    next.to_vec()
                 } else {
                     [head.join(&separator).as_slice(), &[separator], &next].concat()
                 };
                 if let Some(target) = read(&link).filter(|target| !target.is_empty()) {
-                    current = target;
+                    current = Some(Cow::Owned(target));
                     link_depth += 1;
                     if link_depth >= 1024 {
                         return None;
@@ -827,7 +837,7 @@ impl PathRules {
             }
             head.push(next);
         }
-        if head.is_empty() || (head.len() == 2 && head[0] == b"." && head[1].is_empty()) {
+        if head.is_empty() || (head.len() == 2 && &*head[0] == b"." && head[1].is_empty()) {
             return Some(b".".to_vec());
         }
         if head.len() == 1 && head[0].is_empty() {
@@ -835,10 +845,10 @@ impl PathRules {
         }
         if windows
             && head[0].contains(&b':')
-            && ((head.len() == 2 && head[1] == b".")
-                || (head.len() == 3 && head[1] == b"." && head[2].is_empty()))
+            && ((head.len() == 2 && &*head[1] == b".")
+                || (head.len() == 3 && &*head[1] == b"." && head[2].is_empty()))
         {
-            return Some([head[0].as_slice(), &[separator]].concat());
+            return Some([&*head[0], &[separator]].concat());
         }
         Some(head.join(&separator))
     }

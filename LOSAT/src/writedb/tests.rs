@@ -313,6 +313,7 @@ fn build_version(
             LINUX,
             Indices::default(),
             crate::report::run_files::OpenFiles::disk(),
+            None,
         )?;
         db.set_max_file_size(max_file_size);
         let mut warn = |line: &[u8]| {
@@ -1055,7 +1056,11 @@ fn a_name_from_a_separator_is_on_the_working_directory_s_disk() {
     let (status, log, messages) = makedb_version(&fasta, &out, "3GB", b"", 4);
     assert_eq!((status, messages.as_str()), (0, ""), "{out:?}");
     assert_eq!(logged_db_name(&log), format!("{disk}{out}"));
-    assert_eq!(files_named(&tmp, "db."), ["db.phr", "db.pin", "db.psq"]);
+    // The metadata file of the final open (`new_db + ".pjs"`, `C:\/x/db.pjs`) too.
+    assert_eq!(
+        files_named(&tmp, "db."),
+        ["db.phr", "db.pin", "db.pjs", "db.psq"]
+    );
     // `\<the folder without its disk>\db5`, version 5: the LMDB name is `db5.pdb`.
     let out = format!("\\{rest}\\db5");
     let (status, log, messages) = makedb_version(&fasta, &out, "3GB", b"", 5);

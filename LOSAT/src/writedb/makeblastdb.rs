@@ -904,6 +904,7 @@ fn build_database_with_log(
             trace: false,
         },
         files.clone(),
+        registry_blastdb,
     )?;
     if let Some(cout) = cout {
         db.set_cout(cout);

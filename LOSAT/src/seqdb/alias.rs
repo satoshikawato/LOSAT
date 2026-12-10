@@ -1604,6 +1604,14 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1517-1532
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+// `CSeqDBImpl::FindVolumePaths` resolves the name along the search path of the atlas it makes
+// (`GenerateSearchPath`: the working directory as `CDir::GetCwd` reads it, `BLASTDB`, the
+// registry's `[BLAST] BLASTDB`), as `output_db_read_paths` does: `search` is that path
+// (`SearchPath::from_environment`). In a working directory that `GetCwd` does not read (4095
+// bytes or more) a relative name is found in a directory of `BLASTDB` or the registry's entry,
+// and that database is the one removed.
+//
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
 // two points:
@@ -1621,12 +1629,14 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 /// The files of the one database `db_base` for its removal: its volumes
 /// (paths without extension, in NCBI's order) and the paths of the alias
 /// files that name them (`CSeqDB::FindVolumePaths` with `dbname`, `seqtype`, `paths` and
-/// `alias_paths`, with the two differences above).
+/// `alias_paths`, with the two differences above), `db_base` found in the directories of
+/// `search`.
 pub(crate) fn find_volume_paths(
     db_base: &[u8],
     seqtype: SeqType,
+    search: &SearchPath,
 ) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), SeqDbError> {
-    let tree = resolve_one_name(db_base, seqtype, LocalCopy::No, &SearchPath::current_dir())?;
+    let tree = resolve_one_name(db_base, seqtype, LocalCopy::No, search)?;
     let mut alias_files = std::collections::BTreeSet::new();
     collect_alias_files(&tree.root, &mut alias_files);
     Ok((tree.volumes, alias_files.into_iter().collect()))

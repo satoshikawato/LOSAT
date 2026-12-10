@@ -1508,8 +1508,10 @@ fn union_of_tax_ids(deflines: &[crate::seqid::BlastDefline]) -> Vec<i32> {
 
 /// `GetName` of a `CDirEntry` of `path`: the part after the last path separator.
 fn file_name(path: &[u8]) -> &[u8] {
-    let is_separator = |c: &u8| *c == b'/' || (cfg!(windows) && (*c == b'\\' || *c == b':'));
-    match path.iter().rposition(is_separator) {
+    match path
+        .iter()
+        .rposition(|&c| crate::blastinput::ncbi_environment::PathRules::HOST.is_separator(c))
+    {
         Some(at) => &path[at + 1..],
         None => path,
     }

@@ -180,13 +180,16 @@ impl XRegionsInner {
 }
 
 /// No NCBI counterpart: an element type of which all-zero bytes are a valid value, its zero (or,
-/// for the lookup tables' cells, their `Default`), so that `XStore::x_zeroed` gives zero elements.
+/// for the lookup tables' cells, their `Default`), so that `XStore::x_zeroed` and
+/// `x_try_zeroed` (`x_clut_direct.rs`) give zero elements. The one trait of that contract.
 ///
 /// # Safety
 /// Every bit pattern of `size_of::<Self>()` zero bytes is a valid `Self`.
 pub(crate) unsafe trait XZeroed: Copy {}
 
 // SAFETY: zero bytes are the integer 0.
+unsafe impl XZeroed for u16 {}
+// SAFETY: as above.
 unsafe impl XZeroed for u32 {}
 // SAFETY: as above.
 unsafe impl XZeroed for i32 {}

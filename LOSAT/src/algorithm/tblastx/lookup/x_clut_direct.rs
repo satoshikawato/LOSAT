@@ -758,17 +758,9 @@ impl XFlatBuild {
 #[derive(Debug)]
 pub(crate) struct XRefused;
 
-/// Integer types whose all-zero bytes are the value 0 (`x_try_zeroed`).
-///
-/// # Safety
-/// Every bit pattern of zeros must be a valid value of the type.
-pub(crate) unsafe trait XZeroed: Copy {}
-// SAFETY: all-zero bytes are 0 for each of these integer types.
-unsafe impl XZeroed for u16 {}
-// SAFETY: as above.
-unsafe impl XZeroed for u32 {}
-// SAFETY: as above.
-unsafe impl XZeroed for i32 {}
+/// The element types whose all-zero bytes are a valid value (`x_try_zeroed`): the one trait of
+/// `utils/x_regions.rs`, which `XStore::x_zeroed` takes too.
+pub(crate) use crate::utils::x_regions::XZeroed;
 
 /// `vec![0; n]` (calloc'd as that, so that a large one is mapped and its pages are touched only
 /// when written), or `XRefused` where the allocator refuses it.

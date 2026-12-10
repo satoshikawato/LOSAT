@@ -286,10 +286,9 @@ impl XPairLutQuery {
     /// tables (`utils/x_regions.rs`). The build's temporaries (`counts`, `slot`, `next`: 446 KiB
     /// at `-word_size 3`, 334 KiB without `slot`) are carved from regions of the build itself,
     /// freed when it ends. All are carved zeroed, so only the cells the passes write are touched,
-    /// as with `vec![0; n]`. As heap
-    /// vectors they stayed in the pool threads' arenas below the blocks a build keeps there, and
-    /// held their high water (ViPTreeGen Begomovirus.40, 40 x 40 genomes at 8 threads: max RSS
-    /// +1.8 MiB, +8 %, in 9 of 10 rounds).
+    /// as with `vec![0; n]`. As heap vectors they stayed in the pool threads' arenas below the
+    /// blocks a build keeps there, and held their high water (ViPTreeGen Begomovirus.40, 40 x 40
+    /// genomes at 8 threads: max RSS +1.8 MiB, +8 %, in 9 of 10 rounds).
     pub(crate) fn x_build_group(
         &self,
         locations: &[(i32, i32)],
@@ -335,8 +334,12 @@ impl XPairLutQuery {
             // Count pass: count[w] = number of appends the reference makes to cell w from the
             // source words of this group. The bounds of the entries are taken on the way: every
             // offset of a source word with a target is an entry of the table.
+            // The passes index the stores as slices: a block of `XRegions` is not a `Vec`, and
+            // each pass binds its pointer and length once (`counts` and `next` have exactly
+            // `backbone_size` elements), as the vectors of the passes were.
             let scratch = XRegions::new();
-            let mut counts = XStore::<u32>::x_zeroed(&scratch, backbone_size);
+            let mut counts_block = XStore::<u32>::x_zeroed(&scratch, backbone_size);
+            let counts: &mut [u32] = &mut counts_block[..backbone_size];
             let mut q_min = u32::MAX;
             let mut q_max = 0u32;
             for idx in 0..backbone_size {
@@ -378,17 +381,19 @@ impl XPairLutQuery {
             let compact =
                 crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
             let backbone_len = if compact { used } else { backbone_size };
-            let mut backbone = XStore::<BackboneCell>::x_zeroed(regions, backbone_len);
-            let mut slot = if compact {
+            let mut backbone_block = XStore::<BackboneCell>::x_zeroed(regions, backbone_len);
+            let mut slot_block = if compact {
                 XStore::<u32>::x_zeroed(&scratch, backbone_size)
             } else {
                 XStore::default()
             };
+            let backbone: &mut [BackboneCell] = &mut backbone_block[..backbone_len];
+            let slot: &mut [u32] = &mut slot_block[..];
             let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
             let mut pv: Vec<u32> = vec![0u32; pv_size];
             let mut overflow_size = 0usize;
             let mut longest_chain: i32 = 0;
-            for &count in &counts {
+            for &count in counts.iter() {
                 if count as usize > AA_HITS_PER_CELL {
                     overflow_size += count as usize;
                 }
@@ -396,11 +401,13 @@ impl XPairLutQuery {
                     longest_chain = count as i32;
                 }
             }
-            let mut overflow = XStore::<i32>::x_zeroed(regions, overflow_size);
+            let mut overflow_block = XStore::<i32>::x_zeroed(regions, overflow_size);
+            let overflow: &mut [i32] = &mut overflow_block[..overflow_size];
             // Where the fill pass writes each cell's next offset: 0 in the cell, the start of its
             // run in the overflow array (a `usize`: a position of an array of 2^32 entries or
             // more, which a `u32` wrapped).
-            let mut next = XStore::<usize>::x_zeroed(&scratch, backbone_size);
+            let mut next_block = XStore::<usize>::x_zeroed(&scratch, backbone_size);
+            let next: &mut [usize] = &mut next_block[..backbone_size];
             let mut overflow_cursor = 0usize;
             let mut kept = 0usize;
             for (idx, &count) in counts.iter().enumerate() {
@@ -454,8 +461,8 @@ impl XPairLutQuery {
                 q_max,
                 rank,
                 table: BlastAaLookupTable {
-                    backbone,
-                    overflow,
+                    backbone: backbone_block,
+                    overflow: overflow_block,
                     pv,
                     frame_bases: self.prepared.frame_bases.clone(),
                     num_contexts: self.prepared.contexts.len(),

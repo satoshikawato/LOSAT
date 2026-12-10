@@ -111,6 +111,31 @@ impl Read for Pieces<'_> {
     }
 }
 
+// A file stream in text mode writes each `\n` as `\r\n` on Windows only, and its own platform's
+// reader in text mode reads the file back as the text written (the alias file that
+// `-remove_redundant_dbs` reads, `seqdb::find`).
+#[test]
+fn a_text_file_holds_the_line_ends_of_its_platform_s_text_mode() {
+    use LineEnds::{Darwin, Unix, Windows};
+    let text = b"#\nTITLE a\rb\r\nDBLIST \"x\" \n";
+    assert_eq!(
+        &*Windows.text_file_bytes(text),
+        b"#\r\nTITLE a\rb\r\r\nDBLIST \"x\" \r\n"
+    );
+    assert_eq!(&*Windows.text_file_bytes(b"a\nb\r\n"), b"a\r\nb\r\r\n");
+    assert_eq!(&*Windows.text_file_bytes(b"no line end"), b"no line end");
+    assert_eq!(&*Windows.text_file_bytes(b""), b"");
+    for platform in [Unix, Darwin] {
+        assert_eq!(&*platform.text_file_bytes(text), text, "{platform:?}");
+    }
+    for platform in [Unix, Windows, Darwin] {
+        let file = platform.text_file_bytes(text);
+        assert_eq!(text_mode(&file, platform, file.len()), text, "{platform:?}");
+    }
+    let expected: &[u8] = if cfg!(windows) { b"a\r\n" } else { b"a\n" };
+    assert_eq!(&*LineEnds::HOST.text_file_bytes(b"a\n"), expected);
+}
+
 // The stream reads what the text mode makes of the file on each platform, whatever pieces
 // the source and the reader take (the read loop of Windows runs on every host here).
 #[test]

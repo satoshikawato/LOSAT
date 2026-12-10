@@ -3,6 +3,7 @@
 //! (`NcbiGetlineEOL`, c++/src/corelib/ncbistre.cpp) reads from them, on each platform NCBI
 //! builds for.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -63,6 +64,30 @@ impl LineEnds {
     } else {
         LineEnds::Unix
     };
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+    // NCBI's own file streams opened without `ios::binary` (`std::ofstream`, `CNcbiOfstream`:
+    // the alias files of writedb.cpp:374, 412, 457, 573 and 594, writedb_impl.cpp:430 and
+    // blastdb_aliastool.cpp:531) are in the C runtime's text mode, which on Windows (MSVC, the
+    // official build) writes each `\n` of the stream as `\r\n`; elsewhere the file holds the
+    // bytes written. The output of an `eOutputFile` argument is not written through this
+    // (`OutputFile`: LOSAT's programs write their bytes as they are on every platform).
+    /// The bytes that NCBI's file stream opened in text mode on this platform writes to its file
+    /// for `text`: on Windows each `\n` as `\r\n`, elsewhere `text` as it is.
+    pub(crate) fn text_file_bytes(self, text: &[u8]) -> Cow<'_, [u8]> {
+        if self != LineEnds::Windows || !text.contains(&b'\n') {
+            return Cow::Borrowed(text);
+        }
+        let mut out = Vec::with_capacity(text.len() * 2);
+        for &byte in text {
+            if byte == b'\n' {
+                out.push(b'\r');
+            }
+            out.push(byte);
+        }
+        Cow::Owned(out)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:580-585

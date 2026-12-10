@@ -23,6 +23,13 @@ fn check_disk_logfile<S: AsRef<OsStr>>(
     .map(|_| ())
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:753-780
+/// `path` as the value of a registry file names it: the reader takes every value's escapes
+/// (`NStr::ParseEscapes`; `ncbi_registry`), so each `\` of a path (Windows) is written `\\`.
+fn registry_value(path: &std::path::Path) -> String {
+    path.to_str().unwrap().replace('\\', "\\\\")
+}
+
 fn fresh_dir(tag: &str) -> PathBuf {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-log-inputs-{tag}-{}",
@@ -401,7 +408,11 @@ fn detects_database_component_files() {
 
     // Registry [BLAST] BLASTDB resolves bare database names and aliases.
     let conf = dir.join("blastdb.ini");
-    std::fs::write(&conf, format!("[BLAST]\nBLASTDB={}\n", dir.display())).unwrap();
+    std::fs::write(
+        &conf,
+        format!("[BLAST]\nBLASTDB={}\n", registry_value(&dir)),
+    )
+    .unwrap();
     let reg_words: Vec<OsString> = vec![
         "-conffile".into(),
         conf.as_os_str().to_os_string(),
@@ -502,7 +513,11 @@ fn oidlist_fallback_is_refused_only_where_the_run_reads_it() {
     )
     .unwrap();
     let conf = dir.join("blastdb.ini");
-    std::fs::write(&conf, format!("[BLAST]\nBLASTDB={}\n", vol_dir.display())).unwrap();
+    std::fs::write(
+        &conf,
+        format!("[BLAST]\nBLASTDB={}\n", registry_value(&vol_dir)),
+    )
+    .unwrap();
     let words = db_words(&alias_dir.join("m"), &["-conffile", conf.to_str().unwrap()]);
     let primary = alias_dir.join("o.msk");
     let fallback = vol_dir.join("o.msk");

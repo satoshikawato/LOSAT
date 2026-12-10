@@ -395,7 +395,6 @@ os-text	LOSAT/src/web_api/v1_blastp.rs	to_string_lossy	1	1
 os-text	LOSAT/src/windowmasker/counts.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/windowmasker/work.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/writedb/build_db.rs	display	1	1	
-os-text	LOSAT/src/writedb/build_db.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/writedb/gi_mask.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3	
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	

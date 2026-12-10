@@ -416,6 +416,14 @@ pub struct SearchPath {
     path: Vec<u8>,
 }
 
+/// The working directory as `CDir::GetCwd` gives it: empty where it cannot be read, also for one
+/// of 4095 bytes or more (`blastinput::ncbi_environment::ncbi_cwd`).
+fn ncbi_cwd() -> PathBuf {
+    crate::blastinput::ncbi_environment::ncbi_cwd()
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
 impl SearchPath {
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
     // `env.Get` gives the empty string for a variable that is not set
@@ -447,15 +455,14 @@ impl SearchPath {
     /// string when it cannot be read, as `CDir::GetCwd` gives), its
     /// environment variable `BLASTDB`, and `registry` as in [`Self::new`].
     pub fn from_environment(registry: Option<&[u8]>) -> Self {
-        let cwd = std::env::current_dir().unwrap_or_default();
         let blastdb = std::env::var_os("BLASTDB");
-        Self::new(&cwd, blastdb.as_deref(), registry)
+        Self::new(&ncbi_cwd(), blastdb.as_deref(), registry)
     }
 
     /// The search path that holds the current directory only (`SeqDb::open`: `BLASTDB` and
     /// the registry are not consulted).
     pub(crate) fn current_dir() -> Self {
-        Self::new(&std::env::current_dir().unwrap_or_default(), None, None)
+        Self::new(&ncbi_cwd(), None, None)
     }
 
     /// The string NCBI names in its "No alias or index file found" message:
@@ -1502,9 +1509,10 @@ fn not_found(seqtype: SeqType, name: &[u8], search: &SearchPath) -> SeqDbError {
 /// Resolves the one database `db_base` (a path without extension, taken as
 /// it is): an alias file when `db_base.{p|n}al` exists, else the single
 /// volume `db_base.{p|n}in`. `local_copy` says where the volumes named in an
-/// alias file are looked for; `search` is the search path that a database which is not there
-/// names in NCBI's message (the files are looked for at `db_base` only). The callers read no
-/// masks: `MASKLIST` is passed over (`AliasTree::gi_masks` is `None`).
+/// alias file are looked for; `search` is the search path whose directories `db_base` is looked
+/// for in (a path without a directory finds no name, an absolute one included) and that a
+/// database which is not there names in NCBI's message. The callers read no masks: `MASKLIST` is passed over
+/// (`AliasTree::gi_masks` is `None`).
 pub(super) fn resolve_one_name(
     db_base: &[u8],
     seqtype: SeqType,
@@ -1549,9 +1557,7 @@ pub(super) fn resolve_one_name_as(
         seqtype,
         recurse: Vec::new(),
         local_dir: match local_copy {
-            LocalCopy::CurrentDir => std::env::current_dir()
-                .ok()
-                .map(|cwd| path_bytes(&cwd).into_owned()),
+            LocalCopy::CurrentDir => Some(path_bytes(&ncbi_cwd()).into_owned()),
             LocalCopy::Dir(dir) => Some(dir.to_vec()),
             LocalCopy::No => None,
         },
@@ -1560,9 +1566,16 @@ pub(super) fn resolve_one_name_as(
         display_dir: host_display_dir(&db_base, &shown),
         written: None,
     };
-    if !exists(&resolver.alias_path(&db_base)) && !exists(&resolver.index_path(&db_base)) {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:249-275
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-392
+    // `x_ResolveNames` finds the name in the directories of the search path
+    // (`SeqDB_FindBlastDBPath`): a name from a separator is itself in each of them, a relative
+    // one is joined with each in turn; a search path without a directory (`[::]`: a working
+    // directory that `CDir::GetCwd` does not read, of 4095 bytes or more, and neither `BLASTDB`
+    // nor the registry's entry) finds no name.
+    let Some(db_base) = search.resolve_db(&db_base, seqtype) else {
         return Err(not_found(seqtype, &shown, search));
-    }
+    };
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
     resolver.expand(&mut root, b"", b"-", std::slice::from_ref(&db_base), true)?;

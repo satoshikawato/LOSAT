@@ -35,6 +35,8 @@ use crate::seqid::{DeflineSet, ParsedSeqId};
 /// `-hash_index`.
 pub struct WriteDb {
     dbname: Vec<u8>,
+    /// The name the LMDB name of the index files is cut from (`set_index_base_name`).
+    lmdb_base: Vec<u8>,
     protein: bool,
     title: Vec<u8>,
     date: Vec<u8>,
@@ -264,6 +266,7 @@ impl WriteDb {
     ) -> Self {
         Self {
             dbname: dbname.to_vec(),
+            lmdb_base: dbname.to_vec(),
             protein,
             title: title.to_vec(),
             date: date.to_vec(),
@@ -750,6 +753,7 @@ impl WriteDb {
                 .collect::<Result<Vec<_>, _>>()?;
             self.volumes.push(Volume::create(
                 &self.dbname,
+                &self.lmdb_base,
                 self.protein,
                 &self.title,
                 &self.date,
@@ -1248,6 +1252,17 @@ impl WriteDb {
     /// The date for a column when the clock cannot be read (the time of the build).
     pub fn set_column_date_fallback(&mut self, date: &[u8]) {
         self.column_dates.set_fallback(date);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:438-448
+    // No NCBI counterpart for a name apart from the files' (line NP WW4i, 2026-11-28): NCBI's
+    // files are where its name says, LOSAT Web's database in a folder of the host's
+    // (`report::run_files::OpenFiles::place`).
+    /// The name the index files' LMDB name is cut from (`x_MakeLmdbName` of `m_BaseName`), where
+    /// the files are made under another path: `name`, NCBI's name of the database
+    /// (`m_OutputDbName`), in place of the path the writer was made with.
+    pub fn set_index_base_name(&mut self, name: &[u8]) {
+        self.lmdb_base = name.to_vec();
     }
 
     fn alias_name(&self) -> Vec<u8> {

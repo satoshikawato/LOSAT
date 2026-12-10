@@ -669,6 +669,24 @@ impl PathRules {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:508-523, 664-710
+    /// `CDirEntry::CreateAbsolutePath` (`eRelativeToCwd`) of `path` in the working directory `cwd`
+    /// (`CDir::GetCwd`, empty where it cannot be read: `ncbi_cwd`): an absolute path
+    /// (`is_absolute`) normalized, any other as `absolute_path` makes it, so on Windows a path
+    /// from a separator follows the first 3 bytes of `cwd` as it is, not normalized (`/tmp/x/db`
+    /// in `C:\w` is `C:\/tmp/x/db`), and on every platform a relative path stays relative
+    /// without a working directory. `None` where NCBI throws (`CFileException::eRelativePath`):
+    /// on Windows a path with a ':' that is not a disk's path (`C:db`).
+    pub(crate) fn create_absolute_path(self, path: &[u8], cwd: &[u8]) -> Option<Vec<u8>> {
+        if self.is_absolute(path) {
+            return Some(
+                self.normalize(path, None)
+                    .expect("a path normalized without links has no link limit"),
+            );
+        }
+        self.absolute_path(path, cwd)
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:745-773
     /// `CDirEntry::ConvertToOSPath` of `path`: the path that the system opens, `path` normalized; a
     /// relative one (also on Unix, where the working directory cannot be read) with each '\\'

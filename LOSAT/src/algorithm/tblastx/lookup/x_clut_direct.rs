@@ -2606,16 +2606,17 @@ thread_local! {
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// Asks the system to fault the pages that lie whole inside `buffer`, a record block glibc maps
-/// (`x_is_mapped`), one by one and not as transparent huge pages of 2 MiB; elsewhere (another
-/// allocator, a smaller block) nothing is asked. A worker fills its last record block only in part
-/// and the partition returns a block's pages as it reads them (`x_release_pages`): with huge pages,
-/// each block would hold up to 2 MiB that no entry uses (at 16 threads some 50 worker records, up
-/// to ~90 MiB beside the table the records are written into) and each return would split one. The
-/// advice changes how the pages are faulted, never what they hold. The advice is a system call
-/// that takes the process's `mmap_lock` for writing, so it waits for any page return another thread
-/// makes (as the give of the last block's table does while Pass 1 starts): a record block is given
-/// it once, when it is mapped or grown, and a kept one is taken back without it (`XSegmentPool`).
+/// Asks the system (`x_mapped::x_advise_no_huge_pages`) to fault the pages that lie whole inside
+/// `buffer`, a record block glibc maps (`x_is_mapped`), one by one and not as transparent huge
+/// pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is asked. A worker fills
+/// its last record block only in part and the partition returns a block's pages as it reads them
+/// (`x_release_pages`): with huge pages, each block would hold up to 2 MiB that no entry uses (at
+/// 16 threads some 50 worker records, up to ~90 MiB beside the table the records are written into)
+/// and each return would split one. The advice changes how the pages are faulted, never what they
+/// hold. The advice is a system call that takes the process's `mmap_lock` for writing, so it waits
+/// for any page return another thread makes (as the give of the last block's table does while
+/// Pass 1 starts): a record block is given it once, when it is mapped or grown, and a kept one is
+/// taken back without it (`XSegmentPool`).
 fn x_no_huge_pages<T>(buffer: &Vec<T>) {
     #[cfg(test)]
     X_ADVICE_HOOK.with_borrow(|hook| {
@@ -2623,31 +2624,9 @@ fn x_no_huge_pages<T>(buffer: &Vec<T>) {
             hook();
         }
     });
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        let bytes = buffer.capacity() * std::mem::size_of::<T>();
-        if !crate::utils::x_mapped::x_is_mapped(bytes) {
-            return;
-        }
-        let page = rustix::param::page_size();
-        let base = buffer.as_ptr() as usize;
-        let start = base.next_multiple_of(page);
-        let end = (base + bytes) / page * page;
-        if end > start {
-            // SAFETY: the range lies inside `buffer`, an allocation of this process; the advice
-            // only stops the system from backing its pages with huge pages, and changes no value.
-            let _ = unsafe {
-                rustix::mm::madvise(
-                    start as *mut std::ffi::c_void,
-                    end - start,
-                    rustix::mm::Advice::LinuxNoHugepage,
-                )
-            };
-        }
-    }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    {
-        let _ = buffer;
+    let bytes = buffer.capacity() * std::mem::size_of::<T>();
+    if crate::utils::x_mapped::x_is_mapped(bytes) {
+        crate::utils::x_mapped::x_advise_no_huge_pages(buffer.as_ptr().cast(), bytes);
     }
 }
 

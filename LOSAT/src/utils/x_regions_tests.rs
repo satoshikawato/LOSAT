@@ -60,6 +60,62 @@ fn large_block_takes_its_own_region() {
     assert!(a.iter().all(|&v| v == 5) && b.iter().all(|&v| v == 6));
 }
 
+// On 64-bit glibc a region that takes no block more returns its pages past its blocks and keeps
+// them off transparent huge pages (`x_return_unused`): from the first page after its last block
+// to the end of the 2 MiB page that holds that block's end, no page is resident and the mapping
+// carries the `nh` flag; the pages of its blocks keep huge pages. The block is given huge pages
+// first (as the kernel's default `[always]` gives them, where the kernel has one free), so that
+// the write of its end faults the 2 MiB page whole.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn a_region_left_returns_its_tail() {
+    use crate::utils::x_mapped::{x_page_resident, x_vm_flags_at};
+    if !X_MAPPED_ALLOCATOR || !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists()
+    {
+        return;
+    }
+    let page = rustix::param::page_size();
+    let regions = XRegions::new();
+    let mut a = XStore::<MaybeUninit<u8>>::x_uninit(Some(&regions), X_MAPPED_BYTES / 2 + 1000);
+    let end = a.as_ptr().addr() + a.len();
+    let tail = end.next_multiple_of(page);
+    let from = a.as_ptr().addr().next_multiple_of(page);
+    // SAFETY: the range lies inside the region (16 MiB of it follow the block); the advice only
+    // lets the system back its pages with huge pages, and changes no value.
+    let _ = unsafe {
+        rustix::mm::madvise(
+            a.as_mut_ptr().with_addr(from).cast(),
+            end.next_multiple_of(2 << 20) - from,
+            rustix::mm::Advice::LinuxHugepage,
+        )
+    };
+    for element in a.iter_mut() {
+        element.write(1);
+    }
+    // SAFETY: every element was written above.
+    let a = unsafe { a.x_assume_init() };
+    assert_eq!(regions.x_region_bytes().len(), 1);
+    assert!(
+        !x_vm_flags_at(tail).iter().any(|flag| flag == "nh"),
+        "the last region keeps its tail"
+    );
+    let b = XStore::x_filled(&regions, X_MAPPED_BYTES / 2, 2u8);
+    assert_eq!(regions.x_region_bytes().len(), 2);
+    assert!(x_vm_flags_at(tail).iter().any(|flag| flag == "nh"));
+    let huge_end = end.next_multiple_of(2 << 20);
+    for at in (tail..huge_end).step_by(page) {
+        assert!(!x_page_resident(at), "{at:#x}");
+    }
+    assert!(x_page_resident(end - 1));
+    assert!(
+        !x_vm_flags_at(a.as_ptr().addr() + page)
+            .iter()
+            .any(|flag| flag == "nh"),
+        "a block keeps huge pages"
+    );
+    assert!(a.iter().all(|&v| v == 1) && b.iter().all(|&v| v == 2));
+}
+
 // Empty blocks allocate nothing; vectors round-trip without a copy; a block of regions converts
 // to a vector by a copy; clones and equality read the elements.
 #[test]

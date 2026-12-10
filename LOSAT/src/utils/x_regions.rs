@@ -24,7 +24,14 @@
 //! maps it, its allocation and its free leave the mmap threshold as it is, and only the pages
 //! written are resident. Later blocks go on in the last region while it has room, so a batch
 //! reserves the address space of its arrays plus one region's unused tail per region (84 slice
-//! tables of 7 MB: 19 regions of 32 MiB), not 32 MiB per array. Every block holds its batch's
+//! tables of 7 MB: 19 regions of 32 MiB), not 32 MiB per array. When a block does not fit and a
+//! new region is taken, the pages of the last one past its blocks are returned and kept off
+//! transparent huge pages (`x_mapped::x_return_unused`): where the kernel gives anonymous memory
+//! huge pages by default (`[always]`), the write of a region's last block faults the whole 2 MiB
+//! page that holds its end, about 1 MiB unused per region (MG1655 x AP027133 `-subject` at 8
+//! threads: max RSS 633 MiB against 612 MiB with the heap's vectors), while the
+//! blocks themselves keep their huge pages. So a batch holds at most one such page, in its last
+//! region, as a heap holds one at its top. Every block holds its batch's
 //! `Arc<XRegions>`, and the regions are freed when the last table of the batch is dropped, wherever
 //! the thread timing put the blocks around them. With other allocators, which return large blocks
 //! on their own, and in WebAssembly, which has no mapping, a region is the block asked for and at
@@ -132,6 +139,13 @@ impl XRegionsInner {
                 self.used = at + bytes;
                 // SAFETY: `at + bytes <= last.bytes`, so the block lies inside the region.
                 return unsafe { last.start.add(at) };
+            }
+            // The last region takes no block more: its pages past its blocks go back (module doc).
+            if crate::utils::x_mapped::x_is_mapped(last.bytes) {
+                crate::utils::x_mapped::x_return_unused(
+                    last.start.as_ptr().wrapping_add(self.used),
+                    last.bytes - self.used,
+                );
             }
         }
         let need = bytes

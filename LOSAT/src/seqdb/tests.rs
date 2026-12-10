@@ -2270,7 +2270,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         name.as_bytes(),
         SeqType::Protein,
         super::alias::LocalCopy::Dir(here.to_str().unwrap().as_bytes()),
-        &SearchPath::current_dir(),
+        &SearchPath::current_dir,
     )
     .unwrap();
     assert_eq!(
@@ -2304,7 +2304,7 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
     std::fs::create_dir(&host).unwrap();
     let host_db = host.join("db");
     let host_db_bytes = host_db.to_str().unwrap().as_bytes();
-    let search = SearchPath::current_dir();
+    let search = SearchPath::current_dir;
 
     // Missing volume referenced by an alias file: reports NCBI's folder (both non-root and `/`).
     std::fs::write(host.join("db.nal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();
@@ -2317,11 +2317,13 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
             &search,
         )
         .unwrap_err();
+        // NCBI's names of the databases with its separator of the platform (`x_Tokenize`:
+        // `FixDelimiters`, seqdbalias.cpp:85-97), `\` on Windows.
         assert_eq!(
             error.to_string(),
             format!(
                 "Could not find volume or alias file (db.00) referenced in alias file ({}).",
-                String::from_utf8_lossy(report)
+                crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(report).unwrap())
             )
         );
     }
@@ -2341,7 +2343,7 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
             error.to_string(),
             format!(
                 "No database names were found in alias file [{}].",
-                String::from_utf8_lossy(report)
+                crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(report).unwrap())
             )
         );
     }

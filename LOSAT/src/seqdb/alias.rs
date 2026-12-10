@@ -232,6 +232,21 @@ pub(super) fn combine_path(one: &[u8], two: &[u8]) -> Vec<u8> {
     out
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbgeneral.hpp:961-965
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:62-73
+// `CSeqDBLMDBSet` joins the volume's directory (the path before its last host separator, empty
+// without one) and the name the volume's index holds with `SeqDB_CombinePath`, on every
+// platform: a name that starts with the host separator, or a volume without a directory part,
+// keeps the name alone. So a volume in the root directory (`/p5`) names `p5.pdb` of the current
+// directory, and on Windows a name that starts with `/` (makeblastdb `-out /x/db`) follows the
+// volume's directory and a `\`.
+/// The path of the LMDB file `lmdb_name` that the index of the volume `volume` (its path without
+/// extension, as bytes) names, where NCBI's reader opens it when it opens the database.
+pub(crate) fn lmdb_path(volume: &[u8], lmdb_name: &[u8]) -> Vec<u8> {
+    combine_path(dir_name(volume), lmdb_name)
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:465-472
 // `DIR_SEPARATORS` is "/" on Unix and "/\\" on Windows (ncbifile.cpp:110, 114).
 fn delete_trailing_path_separator(path: &[u8]) -> &[u8] {
@@ -812,8 +827,10 @@ fn may_write(_path: &Path, _folder: bool) -> bool {
 }
 
 /// `path` (relative to the current folder of `search`) with its folder normalised
-/// (`normalize_path`, links followed): one text for the names of a file in a folder that exists.
-fn written_identity(path: &[u8], search: &SearchPath) -> Vec<u8> {
+/// (`normalize_path`, links followed): one text for the names of a file in a folder that exists,
+/// and the path of a volume of several of an RPS search as NCBI finds it again from the current
+/// folder (`rps::VolumeNamed::FoundAgain`).
+pub(super) fn written_identity(path: &[u8], search: &SearchPath) -> Vec<u8> {
     let path = combine_path(&search.cwd, &fix_delimiters(path));
     let mut identity = normalize_path(dir_name(&path));
     identity.push(SEPARATOR);
@@ -1502,14 +1519,15 @@ fn not_found(seqtype: SeqType, name: &[u8], search: &SearchPath) -> SeqDbError {
 /// Resolves the one database `db_base` (a path without extension, taken as
 /// it is): an alias file when `db_base.{p|n}al` exists, else the single
 /// volume `db_base.{p|n}in`. `local_copy` says where the volumes named in an
-/// alias file are looked for; `search` is the search path that a database which is not there
-/// names in NCBI's message (the files are looked for at `db_base` only). The callers read no
-/// masks: `MASKLIST` is passed over (`AliasTree::gi_masks` is `None`).
+/// alias file are looked for; `search` makes the search path that a database which is not there
+/// names in NCBI's message, called on that error only (the files are looked for at `db_base`
+/// only, so the path serves nothing else). The callers read no masks: `MASKLIST` is passed over
+/// (`AliasTree::gi_masks` is `None`).
 pub(super) fn resolve_one_name(
     db_base: &[u8],
     seqtype: SeqType,
     local_copy: LocalCopy<'_>,
-    search: &SearchPath,
+    search: &dyn Fn() -> SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
     resolve_one_name_as(db_base, db_base, seqtype, local_copy, search)
 }
@@ -1541,7 +1559,7 @@ pub(super) fn resolve_one_name_as(
     report_name: &[u8],
     seqtype: SeqType,
     local_copy: LocalCopy<'_>,
-    search: &SearchPath,
+    search: &dyn Fn() -> SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
     let db_base = fix_delimiters(db_base);
     let shown = fix_delimiters(report_name);
@@ -1561,7 +1579,7 @@ pub(super) fn resolve_one_name_as(
         written: None,
     };
     if !exists(&resolver.alias_path(&db_base)) && !exists(&resolver.index_path(&db_base)) {
-        return Err(not_found(seqtype, &shown, search));
+        return Err(not_found(seqtype, &shown, &search()));
     }
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
@@ -1613,7 +1631,7 @@ pub(crate) fn find_volume_paths(
     db_base: &[u8],
     seqtype: SeqType,
 ) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), SeqDbError> {
-    let tree = resolve_one_name(db_base, seqtype, LocalCopy::No, &SearchPath::current_dir())?;
+    let tree = resolve_one_name(db_base, seqtype, LocalCopy::No, &SearchPath::current_dir)?;
     let mut alias_files = std::collections::BTreeSet::new();
     collect_alias_files(&tree.root, &mut alias_files);
     Ok((tree.volumes, alias_files.into_iter().collect()))

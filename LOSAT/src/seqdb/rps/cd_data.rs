@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{canonical_volume_path, FreqSource, RpsOpenError, RPS_MAGIC_NUM, RPS_MAGIC_NUM_28};
+use super::{recorded_volume_path, FreqSource, RpsOpenError, RPS_MAGIC_NUM, RPS_MAGIC_NUM_28};
 
 /// `kAlphabetSize` of the conserved-domain input: the columns of a `.wcounts` row.
 pub(crate) const CD_ALPHABET: usize = 28;
@@ -46,7 +46,7 @@ impl CdFile {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:386-400
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:427-449
     fn open(base: &Path, extension: &'static str, program: &str) -> Result<Self, RpsOpenError> {
-        let volume = canonical_volume_path(base);
+        let volume = recorded_volume_path(base);
         let shown_bytes = [&volume[..], extension.as_bytes()].concat();
         let shown = String::from_utf8_lossy(&shown_bytes).into_owned();
         let mut path = base.as_os_str().to_os_string();

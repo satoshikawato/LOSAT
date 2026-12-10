@@ -64,6 +64,19 @@ pub(crate) fn ncbi_paths_on_windows(text: &str, roots: &[&str]) -> String {
     out
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:270-281
+/// A search path `value` (`BLASTDB`) of a row probed on Linux, its directories separated by `:`,
+/// as it is given to NCBI's code on the platform of the run, which splits the path at `;` on
+/// Windows and at `:` elsewhere (`s_GetPathSplitter`). The rows' directories are relative (no
+/// drive letter), so each `:` of the value separates two of them.
+pub(crate) fn search_path_on_platform(value: &str) -> String {
+    if cfg!(windows) {
+        value.replace(':', ";")
+    } else {
+        value.to_string()
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1963-2014
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:2016-2090
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181

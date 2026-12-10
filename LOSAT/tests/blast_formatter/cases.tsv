@@ -3703,6 +3703,53 @@ s7own_2	-archive in/s7own.asn -outfmt 2
 s7own_5	-archive in/s7own.asn -outfmt 5
 s7own_6	-archive in/s7own.asn -outfmt "6 std sseq nident positive"
 s7own_15	-archive in/s7own.asn -outfmt 15
+# Rows from a11_p3_0 on (line DBID item s7wk-a11, 2026-12-05): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on NCBI's own archives of -subject searches with -parse_deflines (blastdb-ids-20261021/R/ad70/a11/i1/probe and i2/probe, query ql local query): in/a11_<cell>.asn (the -subject records of ../db_search/x7s7/s3.fa or ns3.fa, emb||LOCUS3, gb||MIDDLE3, gb||LOCUS3, dbj||locus3, where NCBI's archive lists emb||LOCUS3 again for the third and fourth record; a11_pub: s_u.fa with BATCH_SIZE=1, two archives) and in/a11v_<cell>.asn (versions: s_v4 = gb|LOCUSV.1|, gb|LOCUSV.3|, gb|LOCUSV.2|, gb|LOCUSV| archived as LOCUSV.1, LOCUSV.3, LOCUSV.2, LOCUSV.3; s_ve = emb|LOCUSV.2|, gb|LOCUSV.1|, gb|LOCUSV| archived as the first, the second, the first; n_v4 = ns_v4.fa by blastn). Each -subject Bioseq equal to one listed before adds no ids, and a subject id finds the Bioseq that NCBI's scope chooses among the weakly matching ones (relation::weak_match_choice); the s7wk branch refused these archives ("names no -subject Bioseq of the request, or several"). In a11v_n_v4_17.out the @PG line's `CL:<path of NCBI's blast_formatter> ` is written `CL:@BLAST_FORMATTER@ ` as in the rows from of17_bn on.
+a11_p3_0	-archive in/a11_p3.asn
+a11_p3_5	-archive in/a11_p3.asn -outfmt 5
+a11_p3_6	-archive in/a11_p3.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs"
+a11_p3_0h	-archive in/a11_p3.asn -html
+a11_pub_0	-archive in/a11_pub.asn
+a11_pub_6	-archive in/a11_pub.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs"
+a11_n3_0	-archive in/a11_n3.asn
+a11_n3_5	-archive in/a11_n3.asn -outfmt 5
+a11_n3_6	-archive in/a11_n3.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs"
+a11_x3_0	-archive in/a11_x3.asn
+a11_x3_6	-archive in/a11_x3.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs"
+a11_tn3_0	-archive in/a11_tn3.asn
+a11_tn3_6	-archive in/a11_tn3.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs"
+a11_ps3_0	-archive in/a11_ps3.asn
+a11_ps3_5	-archive in/a11_ps3.asn -outfmt 5
+a11_ps3_6	-archive in/a11_ps3.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs"
+a11v_s_v4_0	-archive in/a11v_s_v4.asn
+a11v_s_v4_5	-archive in/a11v_s_v4.asn -outfmt 5
+a11v_s_v4_15	-archive in/a11v_s_v4.asn -outfmt 15
+a11v_s_v4_6	-archive in/a11v_s_v4.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs sallseqid salltitles"
+a11v_s_ve_0	-archive in/a11v_s_ve.asn
+a11v_s_ve_5	-archive in/a11v_s_ve.asn -outfmt 5
+a11v_s_ve_15	-archive in/a11v_s_ve.asn -outfmt 15
+a11v_s_ve_6	-archive in/a11v_s_ve.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs sallseqid salltitles"
+a11v_n_v4_0	-archive in/a11v_n_v4.asn
+a11v_n_v4_5	-archive in/a11v_n_v4.asn -outfmt 5
+a11v_n_v4_15	-archive in/a11v_n_v4.asn -outfmt 15
+a11v_n_v4_6	-archive in/a11v_n_v4.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs sallseqid salltitles"
+a11v_n_v4_17	-archive in/a11v_n_v4.asn -outfmt 17
+# Rows from a11_x9_0 on (line DBID item s7wk-a11 fix 3, review 3 S1, 2026-12-05): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on NCBI's own archive in/a11_x9.asn (blastp -query ql (local query) -subject of the records gb||LOCN, emb|XY000002.2|LOCN and gb|AB000001.1|LOCN -parse_deflines -outfmt 11, blastdb-ids-20261021/R/ad72/a11rv2/work/p/x/x9.t1.n.asn): its Seq-aligns of gb|AB000001.1|LOCN follow those of emb|XY000002.2|LOCN, ids that do not match of the one Bioseq that the formatter finds for both (record 0), so NCBI lists `LOCN record 0` twice. a11_x9_1 and a11_x9_0s4 are refused by name (REFUSED_ROWS in masker_fixtures.rs).
+a11_x9_0	-archive in/a11_x9.asn
+a11_x9_0h	-archive in/a11_x9.asn -html
+a11_x9_0d1	-archive in/a11_x9.asn -num_descriptions 1
+a11_x9_0a1	-archive in/a11_x9.asn -num_alignments 1
+a11_x9_0m1	-archive in/a11_x9.asn -max_target_seqs 1
+a11_x9_1	-archive in/a11_x9.asn -outfmt 1
+a11_x9_0s4	-archive in/a11_x9.asn -sorthits 4
+# Rows from nb_aba_subj_3 on (line DBID #1936 fix 15, review 15 B1, ad-DBID-95, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on archives that review 15 made of NCBI's own Seq-aligns (blastdb-ids-20261021/R/ad94/rv15/work/probe/scripts/mk.py): in/nb_aba_subj.asn (the Seq-align of in/bn.asn three times, its subject Subject_1 renamed to the local id nowhere in the first and third), in/nb_aba_db.asn (the Seq-aligns of in/r_bn_subjlcl.asn in the order AB000011, nowhere, AB000013, nowhere) and in/nb_aba_db_ctl.asn (AB000011, AB000013, nowhere, AB000013). A subject that no sequence holds (local id nowhere) makes no query-anchored rows in NCBI's CAlnMix and does not count, so its two hits stay as LOSAT shows them; -sorthits 1 puts the two hits of nowhere next to each other, which NCBI then joins in one hit: nb_aba_db_sh1 is refused by name (REFUSED_ROWS in masker_fixtures.rs).
+nb_aba_subj_3	-archive in/nb_aba_subj.asn -outfmt 3
+nb_aba_db_1	-archive in/nb_aba_db.asn -outfmt 1
+nb_aba_db_sh1	-archive in/nb_aba_db.asn -outfmt 0 -sorthits 1
+nb_aba_dbctl_1	-archive in/nb_aba_db_ctl.asn -outfmt 1
+# Rows nb_aba_dbctl_1 and nb_aba_x4_1 (line DBID #1936 fix 16, review 16 B1, ad-DBID-97, 2026-12-08): a subject that a sequence holds (AB000013) in two hits of a query is refused by name at -outfmt 1 to 4 (REFUSED_ROWS in masker_fixtures.rs; NCBI's bytes stay in ncbi/ as the record), also with only hits of a subject that no sequence holds between them: NCBI's CAlnMix makes one sequence of all the Bioseq's hits, whose first row takes the segment that its sort by length puts first, where LOSAT's rows are per hit. in/nb_aba_x4.asn (review 16's x4_db.asn, blastdb-ids-20261021/R/ad94/rv16/work/probe/scripts/mk2.py: the Seq-aligns of in/r_bn_subjlcl.asn AB000011, AB000013 at query 250-349, nowhere, AB000013 at query 200-399) is the shape where NCBI BLAST+ 2.17.0 shows the second AB000013 hit's row first and LOSAT's per-hit rows differ; nb_aba_dbctl_1 (two segments of one length) is the shape where they agree, refused all the same until LOSAT makes the rows per Bioseq. NCBI's runs twice identical under unshare -rn.
+nb_aba_x4_1	-archive in/nb_aba_x4.asn -outfmt 1
+# Row nb_aba_jh2_1 (line DBID #1936 fix 17, review 17 B1, ad-DBID-98, 2026-12-08): a -subject Bioseq shown in the hit of another whose ids match and also the first of a later hit is in two hits of the query, refused by name at -outfmt 1 to 4 (REFUSED_ROWS in masker_fixtures.rs; NCBI's bytes stay in ncbi/ as the record): NCBI's CAlnMix makes one sequence per Bioseq whichever hit shows it, whose first row takes the segment that its sort by length puts first. in/nb_aba_jh2.asn (review 17's jh2.asn, blastdb-ids-20261021/R/ad94/rv17/work/probe/scripts/mk6.py: in/s7own.asn with a third -subject Bioseq lcl|three, a copy of Bioseq one under its own id; Seq-aligns emb||LOCUSZ two, gb||LOCUSZ one (joined in the hit of two), three, and gb||LOCUSZ one at query 0-199 / subject 10-209) is the shape where NCBI BLAST+ 2.17.0 shows one's longer segment row first and LOSAT's per-hit rows differed (rc 0). NCBI's runs twice identical under unshare -rn.
+nb_aba_jh2_1	-archive in/nb_aba_jh2.asn -outfmt 1
 # Rows from nh_g4n_15 on (line RG item F3 5NH, agent 5NH-1 of ad-RG-F3-38, 2026-12-04): blast_formatter at a hitlist size of 0 (-num_alignments 0 at a format above 4, where -num_descriptions is ignored): NCBI trims each result to that size before the XML2 report, which resets the alignment set of a result with alignments; its Search then has no hits member and "No hits found \nNo hits found" as its message, and lists its masks (nh_mask_p_16, nh_mask_n_15); a result without alignments keeps its empty set (nh_g4nohit_16, the no-hit queries of nh_g4n_15); outfmt 5 (nh_g4n_5), a size of 1 (nh_db_15_na1) and an error object (nh_err_16) are as before. NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine (md5 64db907ecd46a0b7e2743d4682e84c27), every NCBI run under unshare -rn with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, run twice with identical bytes (F3/tmp/5nh/scripts/probe.py).
 nh_g4n_15	-archive in/aff_g4n.asn -outfmt 15 -num_alignments 0
 nh_g4n_16_nd0	-archive in/aff_g4n.asn -outfmt 16 -num_descriptions 0 -num_alignments 0

@@ -232,6 +232,21 @@ pub(super) fn combine_path(one: &[u8], two: &[u8]) -> Vec<u8> {
     out
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbgeneral.hpp:961-965
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:62-73
+// `CSeqDBLMDBSet` joins the volume's directory (the path before its last host separator, empty
+// without one) and the name the volume's index holds with `SeqDB_CombinePath`, on every
+// platform: a name that starts with the host separator, or a volume without a directory part,
+// keeps the name alone. So a volume in the root directory (`/p5`) names `p5.pdb` of the current
+// directory, and on Windows a name that starts with `/` (makeblastdb `-out /x/db`) follows the
+// volume's directory and a `\`.
+/// The path of the LMDB file `lmdb_name` that the index of the volume `volume` (its path without
+/// extension, as bytes) names, where NCBI's reader opens it when it opens the database.
+pub(crate) fn lmdb_path(volume: &[u8], lmdb_name: &[u8]) -> Vec<u8> {
+    combine_path(dir_name(volume), lmdb_name)
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:465-472
 // `DIR_SEPARATORS` is "/" on Unix and "/\\" on Windows (ncbifile.cpp:110, 114).
 fn delete_trailing_path_separator(path: &[u8]) -> &[u8] {

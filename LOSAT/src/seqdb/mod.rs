@@ -1944,9 +1944,11 @@ fn check_lmdb_names(volumes: &[(PathBuf, Option<&[u8]>)]) -> Result<(), SeqDbErr
             continue;
         }
         // The name's bytes, as the volume's header holds them (probe R8 of line LIB-B: a
-        // name that is not UTF-8).
+        // name that is not UTF-8), joined to the volume's directory as NCBI joins them
+        // (`alias::lmdb_path`).
         let lmdb_name = name.unwrap_or_default();
-        let lmdb_path = base.with_file_name(crate::utils::os_bytes::path_from_bytes(lmdb_name));
+        let base = crate::utils::os_bytes::path_bytes(base);
+        let lmdb_path = path_from_bytes(alias::lmdb_path(&base, lmdb_name));
         if !std::fs::metadata(&lmdb_path).is_ok_and(|meta| meta.is_file()) {
             return Err(missing_lmdb_file(&lmdb_path));
         }
@@ -2688,9 +2690,9 @@ impl SeqDb {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:217-233
     /// The LMDB file that the index file of the volume `volume` (its path without extension, as
-    /// bytes) names, as the opening of the database finds it (`check_lmdb_names`: the name in the
-    /// volume's directory): `None` for a version 4 volume, whose index names none. The error of
-    /// an index file that does not read.
+    /// bytes) names, as the opening of the database finds it (`check_lmdb_names`: the name joined
+    /// to the volume's directory, `alias::lmdb_path`): `None` for a version 4 volume, whose index
+    /// names none. The error of an index file that does not read.
     fn volume_lmdb_file(volume: &[u8], seqtype: SeqType) -> Result<Option<Vec<u8>>, SeqDbError> {
         let base = path_of_bytes(volume);
         let index_path = volume::with_extension(&base, seqtype, "in");
@@ -2699,10 +2701,7 @@ impl SeqDb {
         Ok(header
             .lmdb_file
             .filter(|name| !name.is_empty())
-            .map(|name| {
-                let lmdb = base.with_file_name(path_from_bytes(name.as_slice()));
-                crate::utils::os_bytes::path_bytes(&lmdb).into_owned()
-            }))
+            .map(|name| alias::lmdb_path(volume, &name)))
     }
 
     fn sort_volume_set(set: std::collections::BTreeSet<Vec<u8>>) -> Vec<Vec<u8>> {

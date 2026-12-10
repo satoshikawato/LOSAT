@@ -1676,18 +1676,18 @@ impl SeqDb {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:44-71
-    // NCBI opens these entries with the database, LOSAT only for a taxid list. A volume of
-    // the database that the LMDB file does not list, or lists with another number of OIDs,
-    // leaves NCBI's OIDs off by the difference; LOSAT refuses such a database.
+    // NCBI opens these entries with the database (`SeqDb::open_tree` reads them there too). A
+    // volume of the database that the LMDB file does not list, or lists with another number of
+    // OIDs, leaves NCBI's OIDs off by the difference; LOSAT refuses such a database.
     /// The LMDB file of each run of volumes that name the same one, with the volumes of the
-    /// run (`CSeqDBLMDBSet`'s grouping, cited above).
+    /// run (`CSeqDBLMDBSet`'s grouping, cited above; each path is `alias::lmdb_path`).
     fn lmdb_groups(&self) -> Vec<(PathBuf, std::ops::Range<usize>)> {
         let mut groups: Vec<(PathBuf, std::ops::Range<usize>)> = Vec::new();
         for (at, volume) in self.volumes.iter().enumerate() {
             let name = volume.index().lmdb_file.as_deref().unwrap_or_default();
-            let lmdb = volume
-                .base()
-                .with_file_name(crate::utils::os_bytes::path_from_bytes(name));
+            let base = crate::utils::os_bytes::path_bytes(volume.base());
+            let lmdb =
+                crate::utils::os_bytes::path_from_bytes(super::alias::lmdb_path(&base, name));
             match groups.last_mut() {
                 Some((path, range)) if *path == lmdb => range.end = at + 1,
                 _ => groups.push((lmdb, at..at + 1)),

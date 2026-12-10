@@ -573,6 +573,43 @@ fn makeprofiledb_refuses_binary_and_iupacna_high_byte_defects() {
     }
 }
 
+/// Writes `bytes` to `path`, whose name is not UTF-8: `false` where the file system refuses such a
+/// name (`EILSEQ`: APFS, macOS's), which then refuses LOSAT's and NCBI's names alike.
+#[cfg(unix)]
+fn write_non_utf8_name(path: &Path, bytes: &[u8]) -> bool {
+    match fs::write(path, bytes) {
+        Ok(()) => true,
+        Err(error)
+            if rustix::io::Errno::from_io_error(&error) == Some(rustix::io::Errno::ILSEQ) =>
+        {
+            false
+        }
+        Err(error) => panic!("write {}: {error}", path.display()),
+    }
+}
+
+/// Checks the run `output` in `dir` of a file system that refuses names that are not UTF-8
+/// (`write_non_utf8_name`) against NCBI's on such a file system (NCBI BLAST+ 2.17.0's official
+/// macOS binaries, arm64 and x64, probe run 48470506653 of 2026-12-10, where LOSAT's runs gave
+/// the same): the exit status `status`, the error `stderr`, nothing on the standard output and
+/// no file but `in`.
+#[cfg(unix)]
+fn assert_names_refused(dir: &Path, output: &std::process::Output, status: i32, stderr: &[u8]) {
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+        (Some(status), "".into(), String::from_utf8_lossy(stderr)),
+    );
+    let names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["in"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn makeprofiledb_binary_handles_non_utf8_paths() {
@@ -584,7 +621,7 @@ fn makeprofiledb_binary_handles_non_utf8_paths() {
     fs::create_dir_all(dir.join("in")).unwrap();
     let smp_bytes = fs::read(fixtures().join("in/nv01.smp.bin")).unwrap();
     let bad_name = OsStr::from_bytes(b"bad_\xff_name.smp.bin");
-    fs::write(dir.join("in").join(bad_name), &smp_bytes).unwrap();
+    let names_kept = write_non_utf8_name(&dir.join("in").join(bad_name), &smp_bytes);
     fs::write(dir.join("in/list.lst"), b"in/bad_\xff_name.smp.bin\n").unwrap();
     let out_name = OsStr::from_bytes(b"db_\xfe_out");
     let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
@@ -599,6 +636,21 @@ fn makeprofiledb_binary_handles_non_utf8_paths() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
+    if !names_kept {
+        // NCBI's makeprofiledb opens the volume's `.rps` before it reads a profile and stops
+        // where `db_\xfe_out.rps` is refused (`x_InitRPSDbInfo`, a `CSeqDBException`: exit
+        // status 2).
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:732-735, 1366-1381
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1886-1888
+        assert_names_refused(
+            &dir,
+            &output,
+            2,
+            b"Error: ERROR: Failed to open output .rps file \n",
+        );
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -721,7 +773,7 @@ fn makeprofiledb_delta_handles_non_utf8_paths() {
     fs::create_dir_all(dir.join("in")).unwrap();
     let smp_bytes = fs::read(fixtures().join("in/c1.smp")).unwrap();
     let bad_name = OsStr::from_bytes(b"delta_\xff_name.smp");
-    fs::write(dir.join("in").join(bad_name), &smp_bytes).unwrap();
+    let names_kept = write_non_utf8_name(&dir.join("in").join(bad_name), &smp_bytes);
     fs::write(dir.join("in/list.lst"), b"in/delta_\xff_name.smp\n").unwrap();
     let out_name = OsStr::from_bytes(b"db_\xfe_delta");
     let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
@@ -737,6 +789,20 @@ fn makeprofiledb_delta_handles_non_utf8_paths() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
+    if !names_kept {
+        // NCBI's makeprofiledb `-dbtype delta` looks for every profile of the list before it
+        // opens a file (`x_CreateDeltaList`, a `CInputException`: exit status 1).
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1334, 1511-1524
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1882-1884
+        assert_names_refused(
+            &dir,
+            &output,
+            1,
+            b"Error: INPUT ERROR: in/delta_\xff_name.smp does not exists\n",
+        );
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
     assert_eq!(
         output.status.code(),
         Some(0),

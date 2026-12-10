@@ -7,6 +7,12 @@
 //! `remaining-gaps-20261112/T/t8c/r3`, the same release, 2026-11-28), blastdb_aliastool's and
 //! blastdbcheck's included (the Owner's answer 「Q-T8d-W=A」 of 2026-11-28).
 //!
+//! On a host whose `/dev/` reports less than 20 KiB free, macOS's devfs, NCBI's handler of the
+//! `-logfile` file drops every post (`closed_pipe::dev_log_posts_dropped`), so nothing meets the
+//! closed pipe there but the program's own output: a row then expects what NCBI's run gives on
+//! such a host (`Dropped`; NCBI BLAST+ 2.17.0's official macOS binaries, arm64 and x64, probe
+//! run 48470506653 of 2026-12-10, where LOSAT's runs gave the same).
+//!
 //! NCBI's handler of the `-logfile` file writes each post at once and does not look at what the
 //! write returns, so the first post that meets the closed pipe ends NCBI by SIGPIPE (exit status
 //! 141 from the shell, no message): the configuration's messages and the run's warnings and errors. LOSAT ends there
@@ -81,6 +87,23 @@ struct Case {
     status: i32,
     kept: Kept,
     files: &'static [(&'static str, u64, u64)],
+    /// NCBI's run where its posts to `-logfile` are dropped.
+    dropped: Dropped,
+}
+
+/// NCBI's run of a `-logfile` row on a host where its posts to `/dev/stdout` and `/dev/stderr` are
+/// dropped (`closed_pipe::dev_log_posts_dropped`).
+enum Dropped {
+    /// The row's: no post decides it (an argument error's usage, NCBI's own output on the closed
+    /// pipe, a row without `-logfile`).
+    Same,
+    /// The run without the posts: its exit status, NCBI's kept stream and the files NCBI left, as
+    /// `Case`'s.
+    Run {
+        status: i32,
+        kept: Kept,
+        files: &'static [(&'static str, u64, u64)],
+    },
 }
 
 /// NCBI's kept stream.
@@ -94,6 +117,8 @@ enum Kept {
     /// The first lines of NCBI's standard output of the row's run without a closed pipe, a file of
     /// `tests` whose `<RUN>` is the run's directory (path, number of lines).
     Lines(&'static str, usize),
+    /// All of NCBI's standard output of the row's run without `-logfile`, a file of `tests`.
+    Whole(&'static str),
 }
 
 const EMPTY: u64 = 0xcbf2_9ce4_8422_2325;
@@ -116,6 +141,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 2,
+            kept: Kept::Bytes(b""),
+            files: &[],
+        },
     },
     Case {
         name: "missing_db",
@@ -127,6 +157,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 2,
+            kept: Kept::Bytes(b""),
+            files: &[],
+        },
     },
     // blastdbcmd: the error of a duplicate Seq-id of the FASTA formatter, after the
     // destructor of its `CFastaOstream` flushed the record before it.
@@ -146,6 +181,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Prefix("blastdbcmd/expected/D90.stdout", 559),
         files: &[],
+        dropped: Dropped::Run {
+            status: 1,
+            kept: Kept::Whole("blastdbcmd/expected/D90.stdout"),
+            files: &[],
+        },
     },
     // blastdbcmd `%d`: the error of an id that is not found, after the objects before it, each
     // flushed by the end of its object stream (3,658 of 7,879 bytes).
@@ -166,6 +206,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Prefix("blastdbcmd/expected/Q123.stdout", 3658),
         files: &[],
+        dropped: Dropped::Run {
+            status: 1,
+            kept: Kept::Whole("blastdbcmd/expected/Q123.stdout"),
+            files: &[],
+        },
     },
     // blastdbcmd: the error of an id that is not found, between found entries; the entries
     // before it are still in NCBI's buffer of the standard output, which the end loses.
@@ -179,6 +224,12 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        // The words of `F09` (`blastdbcmd_retrieve`).
+        dropped: Dropped::Run {
+            status: 1,
+            kept: Kept::Whole("blastdbcmd/expected/F09.stdout"),
+            files: &[],
+        },
     },
     // blastdbcmd: the configuration load's message of a malformed `.ncbirc`, before any entry
     // (`.ncbirc` is read once, at the configuration's load, as NCBI's with
@@ -193,6 +244,12 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        // The words of `M223` (`blastdbcmd_masks`), whose `-mask_sequence_with=-1` is the default.
+        dropped: Dropped::Run {
+            status: 0,
+            kept: Kept::Whole("blastdbcmd/expected/M223.stdout"),
+            files: &[],
+        },
     },
     // dustmasker: the reader's error of a record, after the record before it.
     Case {
@@ -205,6 +262,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b">record 0 of the T5d databases\n"),
         files: &[],
+        dropped: Dropped::Run {
+            status: 3,
+            kept: Kept::Whole("dustmasker/ncbi/db_t5d_seqid.out"),
+            files: &[],
+        },
     },
     Case {
         name: "db_t5d_seqid",
@@ -216,6 +278,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Same,
     },
     // dustmasker: a `-conffile` that NCBI cannot read (exit status 2 otherwise) or that is not
     // there (255).
@@ -229,6 +292,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 2,
+            kept: Kept::Bytes(b""),
+            files: &[],
+        },
     },
     Case {
         name: "conf_missing",
@@ -240,6 +308,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 255,
+            kept: Kept::Whole("dustmasker/ncbi/conf_missing.out"),
+            files: &[],
+        },
     },
     // segmasker: the taxonomy database's error of a record's title; the records before it are
     // written (762 of 2,695 bytes).
@@ -262,6 +335,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Prefix("segmasker/ncbi/db_t5b_offset_last_past_end_fasta.out", 762),
         files: &[],
+        dropped: Dropped::Run {
+            status: 0,
+            kept: Kept::Whole("segmasker/ncbi/db_t5b_offset_last_past_end_fasta.out"),
+            files: &[],
+        },
     },
     // windowmasker: the configuration's error of an id of `-exclude_ids` that `CSeq_id` cannot
     // read, before any output.
@@ -286,6 +364,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 0,
+            kept: Kept::Whole("windowmasker/ncbi/s_ps_ex_db.out"),
+            files: &[],
+        },
     },
     // windowmasker: the counts' warning of a `-t_low` below the stored one, before any output.
     Case {
@@ -305,6 +388,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 0,
+            kept: Kept::Whole("windowmasker/ncbi/t_low20.out"),
+            files: &[],
+        },
     },
     // windowmasker: the reader's warning of a record; the intervals before it are written.
     Case {
@@ -329,6 +417,11 @@ const CASES: &[Case] = &[
               5848 - 5861\n5891 - 5904\n>t_nrun\n",
         ),
         files: &[],
+        dropped: Dropped::Run {
+            status: 0,
+            kept: Kept::Whole("windowmasker/ncbi/d_letters.out"),
+            files: &[],
+        },
     },
     // windowmasker `-infmt seqids`: SIGPIPE ignored, the error post lost, exit status 1.
     Case {
@@ -348,6 +441,7 @@ const CASES: &[Case] = &[
         status: 1,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Same,
     },
     Case {
         name: "m_seqids_mi",
@@ -371,6 +465,7 @@ const CASES: &[Case] = &[
               algo-options \"\",\n  masks {\n    masks {\n    },\n    more FALSE\n  }\n}\n",
         ),
         files: &[],
+        dropped: Dropped::Same,
     },
     // windowmasker: an argument error keeps its exit status 1 and its usage.
     Case {
@@ -387,6 +482,7 @@ const CASES: &[Case] = &[
         status: 1,
         kept: Kept::StartsWith(b"USAGE\n  windowmasker "),
         files: &[],
+        dropped: Dropped::Same,
     },
     // convert2blastmask: the serial stream's error of a byte of an id, in the first object
     // (27,622 bytes without `-logfile`).
@@ -408,6 +504,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 0,
+            kept: Kept::Whole("convert2blastmask/ncbi/order_txt.out"),
+            files: &[],
+        },
     },
     Case {
         name: "conf_malformed",
@@ -428,6 +529,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 2,
+            kept: Kept::Bytes(b""),
+            files: &[],
+        },
     },
     // makembindex: the error of a database that is not there.
     Case {
@@ -447,6 +553,11 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Run {
+            status: 3,
+            kept: Kept::Bytes(b""),
+            files: &[],
+        },
     },
     // makeprofiledb: the argument error of an `-in` that `Run` cannot open (`AsInputFile`), a
     // `CArgException` reported with the usage: NCBI's post meets the closed pipe after the usage,
@@ -461,6 +572,7 @@ const CASES: &[Case] = &[
         status: 1,
         kept: Kept::StartsWith(b"USAGE\n  makeprofiledb "),
         files: &[],
+        dropped: Dropped::Same,
     },
     // blastdbcmd: `CATCH_ALL`'s argument error of an `-out` that `Run` cannot open, exit status 1.
     Case {
@@ -473,6 +585,7 @@ const CASES: &[Case] = &[
         status: 1,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Same,
     },
     // makeprofiledb: the error of the profile after the volume's close; the volume stays, the
     // RPS files hold the profile's rows, `.aux` what its buffer passed on (nothing).
@@ -500,6 +613,22 @@ const CASES: &[Case] = &[
             ("db.pto", 8, 0x89cd_3129_1d2a_efa4),
             ("db.rps", 16, 0x05c6_e401_c1af_5098),
         ],
+        // The files of the frozen run `QD36` (`makeprofiledb_fixtures`).
+        dropped: Dropped::Run {
+            status: 1,
+            kept: Kept::Whole("fixtures/makeprofiledb/ncbi/QD36.out"),
+            files: &[
+                ("db.pdb", 32768, 0),
+                ("db.phr", 642, 0xa75f_d20b_fa07_f754),
+                ("db.pin", 0, 0),
+                ("db.pog", 36, 0x4501_919c_e010_9275),
+                ("db.pos", 27, 0xdb9a_1f64_7a43_b26d),
+                ("db.pot", 20, 0x4192_1acc_144d_4237),
+                ("db.psq", 3, 0xd796_ac18_6a9a_b80e),
+                ("db.ptf", 16384, 0),
+                ("db.pto", 8, 0x89cd_3129_1d2a_efa4),
+            ],
+        },
     },
     // Without `-logfile`, on a closed standard error (line RG item T8c round 3). segmasker: the
     // report that its `Run` writes to `cerr` itself, after the records before the error (986 of
@@ -523,6 +652,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Prefix("segmasker/ncbi/db_t5b_offset_last_past_end_fasta.out", 986),
         files: &[],
+        dropped: Dropped::Same,
     },
     // dustmasker: the error post of the record after the first.
     Case {
@@ -535,6 +665,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b">record 0 of the T5d databases\n"),
         files: &[],
+        dropped: Dropped::Same,
     },
     // windowmasker: the warning after the records before it (470 of 765 bytes).
     Case {
@@ -554,6 +685,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Prefix("windowmasker/ncbi/d_letters.out", 470),
         files: &[],
+        dropped: Dropped::Same,
     },
     // convert2blastmask: the report of the exception that its `Run` writes to `cerr` itself.
     Case {
@@ -574,6 +706,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Same,
     },
     // blastdbcmd `%d`: the error post of an id that is not found, after the objects before it.
     Case {
@@ -593,6 +726,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Prefix("blastdbcmd/expected/Q123.stdout", 3658),
         files: &[],
+        dropped: Dropped::Same,
     },
     // blastdbcmd: the configuration load's message of a malformed `.ncbirc` on `cerr`, before
     // any entry (exception 15, as `ncbirc_config_load`).
@@ -606,6 +740,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Same,
     },
     // makembindex: its progress `creating idx.00.idx...`, before the volume's file is made.
     Case {
@@ -627,6 +762,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Same,
     },
     // makeprofiledb: the error post of the profile after the volume's close.
     Case {
@@ -653,6 +789,7 @@ const CASES: &[Case] = &[
             ("db.pto", 8, 0x89cd_3129_1d2a_efa4),
             ("db.rps", 16, 0x05c6_e401_c1af_5098),
         ],
+        dropped: Dropped::Same,
     },
     // blastdb_aliastool (the Owner's answer 「Q-T8d-W=A」): the post of the GI list's conversion,
     // before its file stream closes: the list file is empty, no alias file follows.
@@ -666,6 +803,12 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[("ga.p.gil", 0, EMPTY)],
+        // The files of the frozen run `A01` (`blastdb_aliastool_fixtures`).
+        dropped: Dropped::Run {
+            status: 0,
+            kept: Kept::Bytes(b""),
+            files: &[("ga.p.gil", 20, 0xeb76_9e36_0ec5_6ef9), ("ga.pal", 0, 0)],
+        },
     },
     Case {
         name: "A01",
@@ -677,6 +820,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[("ga.p.gil", 0, EMPTY)],
+        dropped: Dropped::Same,
     },
     // blastdb_aliastool `-gi_file_in`: the same post, the list file empty.
     Case {
@@ -689,6 +833,12 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[("ok.bgl", 0, EMPTY)],
+        // The file of the frozen run `G02` (`blastdb_aliastool_fixtures`).
+        dropped: Dropped::Run {
+            status: 0,
+            kept: Kept::Whole("fixtures/blastdb_aliastool/ncbi/G02.out"),
+            files: &[("ok.bgl", 20, 0xeb76_9e36_0ec5_6ef9)],
+        },
     },
     // blastdb_aliastool: the post of the alias file made (its date: by name).
     Case {
@@ -701,6 +851,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[("gb.pal", 0, 0)],
+        dropped: Dropped::Same,
     },
     // blastdbcheck: the reader's posts (`Error: (803.7)`) of the first OID's header, after the
     // report's lines before them, each flushed (`endl`).
@@ -714,6 +865,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Lines("fixtures/blastdbcheck/ncbi/d_p4_badchar.out", 9),
         files: &[],
+        dropped: Dropped::Same,
     },
     // blastdbcheck: the taxonomy database's error post of the MetaData test.
     Case {
@@ -726,6 +878,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Lines("fixtures/blastdbcheck/ncbi/t_bad_magic.out", 8),
         files: &[],
+        dropped: Dropped::Same,
     },
     Case {
         name: "t_bad_magic",
@@ -737,6 +890,7 @@ const CASES: &[Case] = &[
         status: 141,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Same,
     },
     // blastdbcheck: an argument error keeps exit status 1 where its usage met the closed pipe.
     Case {
@@ -749,6 +903,7 @@ const CASES: &[Case] = &[
         status: 1,
         kept: Kept::Bytes(b""),
         files: &[],
+        dropped: Dropped::Same,
     },
 ];
 
@@ -795,9 +950,33 @@ fn left(dir: &Path) -> Vec<String> {
 fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
     let tests = tests_dir();
     let fixtures = tests.to_string_lossy().into_owned();
+    let posts_dropped = crate::closed_pipe::dev_log_posts_dropped();
     let mut failures = Vec::new();
     for (index, case) in CASES.iter().enumerate() {
-        let label = format!("{} {} {:?}", case.program, case.name, case.log);
+        let dropped = match (&case.dropped, case.log) {
+            (Dropped::Run { .. }, Log::Cerr) => panic!("{}: no -logfile to drop", case.name),
+            (
+                Dropped::Run {
+                    status,
+                    kept,
+                    files,
+                },
+                _,
+            ) if posts_dropped => Some((*status, kept, *files)),
+            _ => None,
+        };
+        let label = format!(
+            "{} {} {:?}{}",
+            case.program,
+            case.name,
+            case.log,
+            if dropped.is_some() {
+                " (posts dropped)"
+            } else {
+                ""
+            }
+        );
+        let (status, kept_want, files) = dropped.unwrap_or((case.status, &case.kept, case.files));
         let home = unique_dir(&format!("losat_logpipe_{index}"));
         let mut run_dir = home.to_path_buf();
         let dir = match case.place {
@@ -811,8 +990,10 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
                 home.to_path_buf()
             }
             Place::CheckCase(name) => {
-                run_dir = home.join("run");
-                crate::blastdbcheck_fixtures::build_case_dir(&run_dir, name)
+                let (run, case_dir) =
+                    crate::blastdbcheck_fixtures::build_case_dir(&home.join("run"), name);
+                run_dir = run;
+                case_dir
             }
         };
         let before = left(&dir);
@@ -842,7 +1023,7 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
         };
         let output = run.output().unwrap();
         let kept: &[u8] = match case.log {
-            Log::Stdout if case.status == 141 => match output.stderr.strip_suffix(FAILED_WRITE) {
+            Log::Stdout if status == 141 => match output.stderr.strip_suffix(FAILED_WRITE) {
                 Some(ncbi) => ncbi,
                 None => {
                     failures.push(format!("{label}: no text of a failed write"));
@@ -852,11 +1033,11 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
             Log::Stdout => &output.stderr,
             Log::Stderr | Log::Cerr => &output.stdout,
         };
-        let status = if case.status == 141 { 6 } else { case.status };
+        let status = if status == 141 { 6 } else { status };
         if output.status.code() != Some(status) {
             failures.push(format!("{label}: exit status {:?}", output.status.code()));
         }
-        let same = match case.kept {
+        let same = match *kept_want {
             Kept::Bytes(want) => kept == losat::wording::losat_output_bytes(want).as_ref(),
             Kept::StartsWith(want) => kept.starts_with(want),
             Kept::Prefix(path, length) => {
@@ -873,6 +1054,10 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
                     .collect();
                 kept == losat::wording::losat_output_bytes(want.as_bytes()).as_ref()
             }
+            Kept::Whole(path) => {
+                let ncbi = fs::read(tests_dir().join(path)).unwrap();
+                kept == losat::wording::losat_output_bytes(&ncbi).as_ref()
+            }
         };
         if !same {
             failures.push(format!(
@@ -884,12 +1069,12 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
             .into_iter()
             .filter(|name| !before.contains(name))
             .collect();
-        let want: Vec<&str> = case.files.iter().map(|(name, _, _)| *name).collect();
+        let want: Vec<&str> = files.iter().map(|(name, _, _)| *name).collect();
         if made != want {
             failures.push(format!("{label}: files {made:?}"));
             continue;
         }
-        for &(name, size, hash) in case.files {
+        for &(name, size, hash) in files {
             let bytes = fs::read(dir.join(name)).unwrap();
             let by_size = name.ends_with(".pdb") || name.ends_with(".ptf");
             if let Some(want) = ncbi_lmdb_line(name, size).filter(|_| by_size) {

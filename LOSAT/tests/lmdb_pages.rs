@@ -71,4 +71,3 @@ pub(crate) fn ncbi_lmdb_line(name: &str, length: u64) -> Option<String> {
     }
     Some(pages_line(name, true, host))
 }
-

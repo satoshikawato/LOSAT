@@ -278,9 +278,12 @@ fn plan_of(
         placeholders: Vec::new(),
         query_id: None,
         run_ids: Vec::new(),
+        ids_shared: false,
         table_unchecked: false,
+        sort_unchecked: false,
         table_rows: 0,
         sorted_table: false,
+        seq_scores: Vec::new(),
         sort_failures: None,
         sources_before: 0,
         row_ids: std::collections::HashMap::new(),
@@ -314,6 +317,91 @@ fn joined_bioseqs_note_each_bioseq_once_per_run_with_its_first_id() {
     assert_eq!(aligns, vec![(1, 0), (2, 0), (4, 1)]);
     assert_eq!(runs, vec![4, 5, 7, 7]);
     assert_eq!(run_ids, vec![&ids[2], &ids[2], &ids[0], &ids[2]]);
+}
+
+#[test]
+fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
+    // CSeq_id::Match of text ids: `X` (no version) matches `X.1` and `X.2`, which do not match
+    // each other but share their key; a gi matches no text id. The plan notes each run's first
+    // id and each later id of a run that is not equal to the one before it.
+    let text = |name: Option<&[u8]>, accession: Option<&[u8]>, version: Option<i32>| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: name.map(<[u8]>::to_vec),
+            accession: accession.map(<[u8]>::to_vec),
+            release: None,
+            version,
+        })
+    };
+    let (x, x1, x2) = (
+        text(None, Some(b"X"), None),
+        text(None, Some(b"X"), Some(1)),
+        text(None, Some(b"X"), Some(2)),
+    );
+    let (g5, g6) = (ParsedSeqId::Gi(5), ParsedSeqId::Gi(6));
+    let mut matching = MatchingRuns::default();
+    // Runs of distinct ids: nothing shared.
+    for id in [&x1, &g5, &g6] {
+        matching.note(id);
+    }
+    assert!(!matching.take());
+    // A later run of `X.2` after one of `X.1`: shared (the writer compares them).
+    for id in [&x1, &g5, &x2] {
+        matching.note(id);
+    }
+    assert!(matching.take());
+    // The next query starts without the ids of this one's runs.
+    matching.note(&x1);
+    assert!(!matching.take());
+    // Two ids: one run (`X`, then `X.1`: no run before it to continue), or two runs of one id
+    // each, which do not `Match` (`X.1`, then `X.2`; the plan makes one run of ids that do).
+    matching.note(&x);
+    matching.note(&x1);
+    assert!(!matching.take());
+    matching.note(&x1);
+    matching.note(&x2);
+    assert!(!matching.take());
+    // A run `gb||NAME`, `gb|X.1|NAME`, `gb||NAME` and a later run `gb|X.1`: only the run's inner
+    // id `Match`es the later one (by accession; its neighbours by name), which the display
+    // compares where the run's last alignment is skipped or `-sorthsps` or `-sorthits 1` shows the
+    // inner one last.
+    let (name, x1_name) = (
+        text(Some(b"NAME"), None, None),
+        text(Some(b"NAME"), Some(b"X"), Some(1)),
+    );
+    for id in [&name, &x1_name, &name, &g5, &x1] {
+        matching.note(id);
+    }
+    assert!(matching.take());
+    for id in [&name, &g5, &x1] {
+        matching.note(id);
+    }
+    assert!(!matching.take(), "without the inner id no key is shared");
+}
+
+#[test]
+fn seq_align_ids_match_compares_each_hsp_s_own_id() {
+    // NCBI's display compares each alignment's id with that of the alignment it showed last:
+    // stretches of HSPs by their first index (`PairwiseConfig::seq_align_ids`).
+    let text = |version: Option<i32>| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(b"X".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let config = crate::report::pairwise::PairwiseConfig {
+        seq_align_ids: vec![(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))],
+        ..Default::default()
+    };
+    // HSPs 0 and 1 are `X.1`, 2 `X`, 3 and on `X.2`.
+    assert!(config.seq_align_ids_match(0, 1));
+    assert!(config.seq_align_ids_match(1, 2));
+    assert!(config.seq_align_ids_match(2, 5));
+    assert!(!config.seq_align_ids_match(1, 3));
+    assert!(!config.seq_align_ids_match(5, 0));
+    // No ids (every search, and a query whose ids cannot match): no HSP continues another.
+    assert!(!crate::report::pairwise::PairwiseConfig::default().seq_align_ids_match(0, 0));
 }
 
 #[test]
@@ -754,6 +842,113 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                 }
             }
         }
+    }
+}
+
+/// A protein Seq-align of one Dense-seg of 10 columns against the subject `subject`, with
+/// `num_ident` identities and, where given, the `seq_percent_identity` `seq`; its `bit_score` is
+/// 100 (`real`), or with `int_bits` the `int` 162, a value of the other kind that does not read
+/// (`ReadAlign::scores` stops).
+fn identity_align(
+    subject: &str,
+    num_ident: u32,
+    (seq, int_bits): (Option<u32>, bool),
+) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = seq.map_or(String::new(), |seq| {
+        format!(", {{ id str \"seq_percent_identity\", value real {{ {seq}, 10, 0 }} }}")
+    });
+    let bits = if int_bits {
+        "int 162"
+    } else {
+        "real { 100, 10, 0 }"
+    };
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value {bits} }}, \
+         {{ id str \"num_ident\", value int {num_ident} }}{seq} }}, segs denseg {{ dim 2, \
+         numseg 1, ids {{ local str \"q1\", local str \"{subject}\" }}, starts {{ 0, 0 }}, \
+         lens {{ 10 }}, strands {{ plus, plus }} }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
+// Under `-sorthits 3` without the prefetch, the hits that NCBI's report reads (`ReadHits`) follow
+// the sort that the report makes: the `seq_percent_identity` of each hit's first Seq-align where
+// it has one (s2's 95 above s1's 50, though s1's identities are more), the computed identity where
+// neither has one (s1's 9 of 10 above s2's 5 of 10).
+#[test]
+fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(3),
+        hsps: None,
+    };
+    for (seq, read) in [
+        ([Some(50), Some(95)], vec![false, true]),
+        ([None, None], vec![true, false]),
+    ] {
+        let values = [
+            identity_align("s1", 9, (seq[0], false)),
+            identity_align("s2", 5, (seq[1], false)),
+        ];
+        let set: Vec<_> = values
+            .iter()
+            .map(|value| V::new(named::SEQ_ALIGN, value))
+            .collect();
+        let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        assert_eq!(
+            sorted_read_hits(aligns.into_iter(), sort, false, 1),
+            Some(read),
+            "seq_percent_identity {seq:?}"
+        );
+    }
+}
+
+// Without the prefetch, a hit that NCBI's report never reads is not looked up, whatever its
+// Seq-aligns hold (review r9m H1): s2's scores do not read, but under `-sorthsps 1` the sort
+// compares none of its one HSP's values and the report reads s1 alone (`shown` 1). Where the sort
+// compares them (`-sorthits 1`, by bit score), NCBI's report ends at the sort: every hit is taken
+// as read (`None`), as the plan decides that stop.
+#[test]
+fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
+    use crate::report::hit_sort::ReportSort;
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let values = [
+        identity_align("s1", 9, (None, false)),
+        identity_align("s2", 5, (None, true)),
+    ];
+    let set: Vec<_> = values
+        .iter()
+        .map(|value| V::new(named::SEQ_ALIGN, value))
+        .collect();
+    let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+    assert!(aligns[1].scores().is_err());
+    for (sort, read) in [
+        (
+            ReportSort {
+                hits: None,
+                hsps: Some(1),
+            },
+            Some(vec![true, false]),
+        ),
+        (
+            ReportSort {
+                hits: Some(1),
+                hsps: None,
+            },
+            None,
+        ),
+    ] {
+        assert_eq!(
+            sorted_read_hits(aligns.iter().copied(), sort, false, 1),
+            read,
+            "{sort:?}"
+        );
     }
 }
 

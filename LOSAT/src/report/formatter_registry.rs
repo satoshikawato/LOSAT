@@ -431,6 +431,12 @@ impl InitConfig {
         self.file.registry()
     }
 
+    /// Whether the file's read throws (`registry`): then every id URL throws, and every heading
+    /// of a `-html` pairwise report, whose ids are links (`html_ids::id_url`).
+    pub(crate) fn throws(&self) -> bool {
+        matches!(self.file, ConfigFile::Throws { .. })
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3383-3415
     /// What one call of `InitConfig` (an id URL, `map_protocol`) by the report of the search's
     /// `report`th format writes, where the report reaches it: the posts of the read, to the run's

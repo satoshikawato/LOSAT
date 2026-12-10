@@ -860,7 +860,33 @@ pub(crate) fn optimize_target_frequencies_exact(
             _ => {}
         }
     }
-    optimize(x, q, row_sums, col_sums, relative_entropy, ln_one, shortcut)
+    optimize_plain(x, q, row_sums, col_sums, relative_entropy, ln_one, shortcut)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:752-752
+// No NCBI counterpart (placement only): the `optimize` body without target features, not inlined
+// as the AVX2 and AVX-512 compilations are not, so that its arrays (29 KiB) are not a part of the
+// frame of `optimize_target_frequencies_exact`, which stays on the stack under the compilation that
+// runs (37 KiB with AVX-512). It does not change any value NCBI computes.
+#[inline(never)]
+fn optimize_plain(
+    x: &mut [f64; NN],
+    q: &[f64; NN],
+    row_sums: &[f64; N],
+    col_sums: &[f64; N],
+    relative_entropy: f64,
+    ln_one: f64,
+    first_iteration_shortcut: bool,
+) -> i32 {
+    optimize(
+        x,
+        q,
+        row_sums,
+        col_sums,
+        relative_entropy,
+        ln_one,
+        first_iteration_shortcut,
+    )
 }
 
 #[cfg(test)]

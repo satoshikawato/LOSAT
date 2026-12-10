@@ -1826,3 +1826,43 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
         assert!(search.take_cerr().is_empty(), "{alias}: once per build");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:62-73
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
+/// The LMDB file of a volume is NCBI's `SeqDB_CombinePath` of the volume's directory and the name
+/// its index holds, with the host's separator only. NCBI BLAST+ 2.17.0 on Linux (probes c4-c8 of
+/// line RL4 item c6-win-lmdbopen, 2026-12-10): a volume in the root directory (`-db /p5`, and
+/// makeblastdb `-out /m5`) names `p5.pdb` (`m5.pdb`) of the current directory.
+#[test]
+fn the_lmdb_name_is_joined_to_the_volume_s_directory_as_ncbi_joins_it() {
+    let cases: &[(&[u8], &[u8], &[u8])] = if cfg!(windows) {
+        &[
+            // makeblastdb `-out /x/db`: the name starts with `/`, which Windows does not root.
+            (b"C:\\w\\x\\db", b"/x/db.pdb", b"C:\\w\\x\\/x/db.pdb"),
+            (b"C:\\w\\x\\db", b"db.pdb", b"C:\\w\\x\\db.pdb"),
+            (b"C:\\w\\x\\db", b"D:\\y\\z.pdb", b"D:\\y\\z.pdb"),
+            (b"C:\\w\\x\\db", b"\\y\\z.pdb", b"\\y\\z.pdb"),
+            (b"db", b"db.pdb", b"db.pdb"),
+        ]
+    } else {
+        &[
+            (b"/x/db", b"db.pdb", b"/x/db.pdb"),
+            // A volume in the root directory (probes c6 and c8).
+            (b"/p5", b"p5.pdb", b"p5.pdb"),
+            (b"db", b"db.pdb", b"db.pdb"),
+            // A rooted name (probe c4) and one with a directory part (probe c5).
+            (b"/x/db", b"/y/z.pdb", b"/y/z.pdb"),
+            (b"/x/db", b"s/z.pdb", b"/x/s/z.pdb"),
+        ]
+    };
+    for &(volume, name, path) in cases {
+        assert_eq!(
+            super::lmdb_path(volume, name),
+            path,
+            "{} {}",
+            String::from_utf8_lossy(volume),
+            String::from_utf8_lossy(name)
+        );
+    }
+}

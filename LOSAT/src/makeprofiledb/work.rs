@@ -645,7 +645,7 @@ fn delete_makeprofile_db(name: &[u8], settings: &ApplicationSettings) -> Result<
             }
         }
     }
-    let search = crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
+    let search = || crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
     Ok(delete_blast_db(name, true, &search)?)
 }
 

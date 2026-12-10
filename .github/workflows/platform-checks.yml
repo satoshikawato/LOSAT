@@ -11,8 +11,9 @@ name: Platform checks
 #    of the register pairs), must give the same outputs as well;
 #  - compare: the hashes of the platforms of the run must equal each other (no expected hash is
 #    stored; the frozen hashes are checked on Linux x64 by ci.yml);
-#  - tests: cargo test --all-features (cargo-nextest), built once per platform, on the platforms
-#    other than Linux x64 (ci.yml runs them on Linux x64).
+#  - tests: cargo test --all-features (cargo-nextest) on the platforms other than Linux x64
+#    (ci.yml runs them on Linux x64), in two jobs per platform (`lib`, the crate's unit tests;
+#    `rest`, the other test targets and the doc tests: job `tests`).
 #
 # Two sets of platforms (job `changes` chooses):
 #  - pull-request (a pull request into main, normally the promotion of dev): outputs on Linux
@@ -21,9 +22,12 @@ name: Platform checks
 #    and the macOS jobs were the queue (2026-10-16: six per pull request, three to four hours of
 #    runner time each).
 #  - full (push to main, the weekly schedule, workflow_dispatch): the pull-request set plus
-#    outputs on macOS x64 and tests on macOS arm64 and macOS x64. nightly.yml (job `dev-platform`)
-#    also starts a full run of dev each day when dev's head moved, as pull requests into dev run
-#    no platform job.
+#    outputs on macOS x64 and tests on macOS arm64 and macOS x64. That is six macOS jobs (the
+#    outputs of the two macOS platforms and the two parts of each one's tests), one more than
+#    the account runs at a time: the sixth waits until one of the others ends, and more wait
+#    while other runs (another full run, a pull request into main) hold macOS runners.
+#    nightly.yml (job `dev-platform`) also starts a full run of dev each day when dev's head
+#    moved, as pull requests into dev run no platform job.
 # Pull requests always start the workflow (so that `platform checks result` exists and can be
 # required), but its jobs run only when the engine, the Cargo files or this workflow's own files
 # change and the pull request is not a draft (a draft runs them when it is marked ready for
@@ -128,6 +132,8 @@ jobs:
               ;;
           esac
           ids=$(python3 -c 'import json, sys; print(" ".join(e["id"] for e in json.loads(sys.argv[1])))' "$outputs")
+          # Each test platform in its two parts (job `tests`).
+          tests=$(python3 -c 'import json, sys; print(json.dumps([dict(t, part=p) for t in json.loads(sys.argv[1]) for p in ("lib", "rest")], separators=(",", ":")))' "$tests")
 
           relevant=true
           if [ "$EVENT_NAME" = pull_request ]; then
@@ -155,7 +161,7 @@ jobs:
 
           echo "set=$set_name relevant=$relevant"
           echo "outputs: $ids"
-          echo "tests: $(python3 -c 'import json, sys; print(" ".join(e["id"] for e in json.loads(sys.argv[1])))' "$tests")"
+          echo "tests: $(python3 -c 'import json, sys; print(" ".join(e["id"] + "/" + e["part"] for e in json.loads(sys.argv[1])))' "$tests")"
           {
             echo "relevant=$relevant"
             echo "set=$set_name"
@@ -233,8 +239,19 @@ jobs:
           done
           python3 LOSAT/tests/platform_checks.py compare "${args[@]}"
 
+  # Two jobs per platform, the parts of ci.yml's `rust-tests`: `lib`, the crate's unit tests
+  # (`--lib`: one test binary, the whole crate compiled with cfg(test)); `rest`, the crate as a
+  # library, `losat`, the examples and the integration tests, then the doc tests.
+  # Built in one job (until 2026-12), the rustc of the unit tests and the library's ran together:
+  # the build of v0.2.0's candidate C5 (e6bb70549e, run 48352324961 on 2026-12-09) took 145 min
+  # on macOS arm64 (3 CPUs, 7 GB; 29 min in run 45409026507 on 2026-11-24) and 102 min on macOS
+  # x64 (4 CPUs, 14 GB; 47.5 min), and both jobs hit the limit below. C5 built with the test
+  # profile at -j 3 on the development host (Linux x64, 2026-12-10): the one build took 1,412 s
+  # with its rustc processes at 15.1 GB at most together; `lib` takes 933 s and 13.6 GB, `rest`
+  # 847 s and 7.1 GB. 256 codegen units instead of 16 left the unit tests' rustc at 12.7 GB for
+  # 52 % more CPU time (9.3 GB of it are taken before code generation starts).
   tests:
-    name: cargo test (${{ matrix.id }})
+    name: cargo test (${{ matrix.id }} ${{ matrix.part }})
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
     strategy:
@@ -242,9 +259,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.tests_matrix) }}
     runs-on: ${{ matrix.runner }}
-    # One cargo nextest run per platform. Until 2026-10 the job also ran the tests with every switch off;
-    # then (2026-10-18, two cargo test runs) it took 82-130 min and hit this limit on macOS x64. The
-    # limit stays until two full runs show the time of one run.
+    # Until 2026-10 the job also ran the tests with every switch off; then (2026-10-18, two cargo
+    # test runs) it took 82-130 min and hit this limit on macOS x64. The limit stays until two full
+    # runs show the time of one run.
     timeout-minutes: 150
     env:
       # Optimized test code; the test profile keeps the dev profile's debug assertions and
@@ -266,18 +283,50 @@ jobs:
         with:
           workspaces: LOSAT -> target
           key: tests-${{ matrix.id }}
+          # The key holds the job id and not the part: both parts read the one cache (they build
+          # the same dependencies) and the `rest` part saves it.
+          save-if: ${{ matrix.part == 'rest' }}
       # cargo-nextest runs the tests of all test binaries together (cargo test runs one binary at
       # a time), as in ci.yml.
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.148
-      - name: cargo nextest run --all-features
+      # Each part builds its test binaries in steps of their own and then runs them (the run
+      # rebuilds nothing), so that the step times give the build and the tests apart.
+      - name: cargo nextest run --all-features --lib --no-run
+        if: matrix.part == 'lib'
+        run: cd LOSAT && cargo nextest run --locked --all-features --lib --no-run
+      # cargo test builds the examples as programs only when no target is named (named, as with
+      # `--examples`, they become test harnesses), so they are built first with the test profile:
+      # the same library build the integration tests then link, and the examples some of them run.
+      - name: cargo build --all-features --profile test --examples
+        if: matrix.part == 'rest'
+        run: cd LOSAT && cargo build --locked --all-features --profile test --examples
+      - name: cargo nextest run --all-features --bins --test '*' --no-run
+        if: matrix.part == 'rest'
+        run: cd LOSAT && cargo nextest run --locked --all-features --bins --test '*' --no-run
+      # What the build left swapped out on macOS (7 GB of memory on arm64, 14 GB on x64; run
+      # 48352324961 above): the memory, the swap in use and vm_stat's counts since the runner
+      # started (Swapouts, Compressions).
+      - name: Memory after the build (macOS)
+        if: always() && runner.os == 'macOS'
         run: |
-          cd LOSAT
-          cargo nextest run --locked --all-features --no-fail-fast
-          cargo test --locked --all-features --doc
+          sysctl hw.ncpu hw.memsize vm.swapusage
+          vm_stat
+      - name: cargo nextest run --all-features --lib
+        if: matrix.part == 'lib'
+        run: cd LOSAT && cargo nextest run --locked --all-features --no-fail-fast --lib
         env:
           LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
+      - name: cargo nextest run --all-features --bins --test '*'
+        if: matrix.part == 'rest'
+        run: cd LOSAT && cargo nextest run --locked --all-features --no-fail-fast --bins --test '*'
+        env:
+          LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
+      # nextest runs no doc tests.
+      - name: cargo test --all-features --doc
+        if: matrix.part == 'rest'
+        run: cd LOSAT && cargo test --locked --all-features --doc
 
   # The check to require in the ruleset: it always runs and fails only if a job failed or was
   # cancelled (jobs skipped because no relevant file changed, or because the pull request is a

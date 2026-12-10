@@ -120,7 +120,7 @@ impl XPending {
 pub(super) struct KappaBatch<'a> {
     pub(super) batch: &'a PreparedQueryBatch,
     pub(super) full: &'a [ContextParameters],
-    pub(super) state: KappaState,
+    pub(super) state: Box<KappaState>,
     pub(super) stream: &'a mut HspStream,
     pub(super) queries: &'a mut [HitList],
     pub(super) heaps: &'a mut [CompoHeap],
@@ -370,7 +370,7 @@ impl Runtime<'_> {
         #[cfg(feature = "parallel")]
         let x_workers = if x_par_workers > 0 && !x_flow {
             (0..x_par_workers)
-                .map(|_| std::sync::Mutex::new(XKappaWorker(Box::new(state.x_for_thread()))))
+                .map(|_| std::sync::Mutex::new(XKappaWorker(state.x_for_thread())))
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -440,7 +440,7 @@ impl Runtime<'_> {
             board.seed_thread_worker(state);
             OwnerKappa::MatrixOnly(None)
         } else {
-            OwnerKappa::Owned(Box::new(state))
+            OwnerKappa::Owned(state)
         };
         #[cfg(not(feature = "parallel"))]
         let mut state = state;

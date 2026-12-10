@@ -2234,7 +2234,7 @@ fn one_name_is_not_a_list() {
         let (volumes, alias_files) = super::alias::find_volume_paths(
             path.as_bytes(),
             SeqType::Protein,
-            &SearchPath::current_dir(),
+            &SearchPath::current_dir,
         )
         .unwrap();
         assert_eq!(
@@ -2274,7 +2274,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         name.as_bytes(),
         SeqType::Protein,
         super::alias::LocalCopy::Dir(here.to_str().unwrap().as_bytes()),
-        &SearchPath::current_dir(),
+        &SearchPath::current_dir,
     )
     .unwrap();
     assert_eq!(
@@ -2285,7 +2285,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     let (volumes, alias_files) = super::alias::find_volume_paths(
         name.as_bytes(),
         SeqType::Protein,
-        &SearchPath::current_dir(),
+        &SearchPath::current_dir,
     )
     .unwrap();
     assert_eq!(
@@ -2300,7 +2300,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     let error = super::alias::find_volume_paths(
         name.as_bytes(),
         SeqType::Protein,
-        &SearchPath::current_dir(),
+        &SearchPath::current_dir,
     )
     .unwrap_err();
     assert!(
@@ -2317,7 +2317,7 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
     std::fs::create_dir(&host).unwrap();
     let host_db = host.join("db");
     let host_db_bytes = host_db.to_str().unwrap().as_bytes();
-    let search = SearchPath::current_dir();
+    let search = SearchPath::current_dir;
 
     // Missing volume referenced by an alias file: reports NCBI's folder (both non-root and `/`).
     std::fs::write(host.join("db.nal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();

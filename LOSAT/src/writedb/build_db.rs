@@ -436,12 +436,12 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   first, and so removes files that do not belong to the database being
 //   replaced.
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
-/// of one of their names, with its contents), found along the search path `search`
+/// of one of their names, with its contents), found along the search path that `search` makes
 /// (`find_volume_paths`); `true` when one was removed.
 pub(crate) fn delete_blast_db(
     dbpath: &[u8],
     is_protein: bool,
-    search: &SearchPath,
+    search: &dyn Fn() -> SearchPath,
 ) -> Result<bool, WriteDbError> {
     let letter = if is_protein { 'p' } else { 'n' };
     let seqtype = if is_protein {
@@ -592,7 +592,7 @@ impl<'a> BuildDatabase<'a> {
         endl(log)?;
         let _ = write!(log, "Sequence type: {mol_type}");
         endl(log)?;
-        let search = SearchPath::from_environment(registry_blastdb);
+        let search = || SearchPath::from_environment(registry_blastdb);
         if delete_blast_db(&database_path, is_protein, &search)? {
             let _ = write!(log, "Deleted existing {mol_type} BLAST database named ")
                 .and_then(|()| log.write_all(&output_dbname));
@@ -775,11 +775,6 @@ impl<'a> BuildDatabase<'a> {
     /// The log stream (`m_LogFile`).
     pub fn log(&mut self) -> &mut dyn Write {
         self.log
-    }
-
-    /// The database being written (`m_OutputDb`).
-    pub fn output_db(&self) -> &WriteDb {
-        &self.output_db
     }
 
     /// `SetMaxFileSize`.

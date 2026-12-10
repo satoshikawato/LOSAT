@@ -52,6 +52,21 @@ fn blastdbcmd(words: &[&str], out_dir: &Path) -> (Vec<u8>, Vec<u8>, i32) {
 /// `blastdbcmd` with `BLASTDB` set to the directory `blastdb` of `tests/blastdbcmd` (where the
 /// taxonomy database of the run is), or unset.
 fn blastdbcmd_in(words: &[&str], out_dir: &Path, blastdb: Option<&str>) -> (Vec<u8>, Vec<u8>, i32) {
+    let run_dir = tests_dir().join("blastdbcmd");
+    let blastdb = blastdb.map(|dir| run_dir.join(dir));
+    losat_in("blastdbcmd", words, &run_dir, out_dir, blastdb.as_deref())
+}
+
+/// One run of `losat tool words...` in the directory `run_dir`, `{O}` in a word standing for
+/// `out_dir`: stdout, stderr, exit status. `BLASTDB` is `blastdb` or unset, no registry file
+/// (`NCBI_CONFIG_PATH` names `out_dir` alone), no LOSAT variable.
+fn losat_in(
+    tool: &str,
+    words: &[&str],
+    run_dir: &Path,
+    out_dir: &Path,
+    blastdb: Option<&Path>,
+) -> (Vec<u8>, Vec<u8>, i32) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -60,17 +75,26 @@ fn blastdbcmd_in(words: &[&str], out_dir: &Path, blastdb: Option<&str>) -> (Vec<
         }
     }
     if let Some(dir) = blastdb {
-        command.env("BLASTDB", tests_dir().join("blastdbcmd").join(dir));
+        command.env("BLASTDB", dir);
     }
     let out_dir = out_dir.to_str().unwrap();
     let output = command
         .env("NCBI_CONFIG_PATH", out_dir)
-        .current_dir(tests_dir().join("blastdbcmd"))
-        .arg("blastdbcmd")
+        .current_dir(run_dir)
+        .arg(tool)
         .args(words.iter().map(|word| word.replace("{O}", out_dir)))
         .output()
         .unwrap();
     (output.stdout, output.stderr, output.status.code().unwrap())
+}
+
+/// NCBI's message of a database file `path` that is not there, in LOSAT's words.
+fn missing_file_message(path: &str) -> String {
+    format!(
+        "LOSAT database error: File {path} not found. If you renamed any BLAST database files, \
+         please use original file names, and makeblastdb to rename the database. If you deleted \
+         any BLAST database files, you need to recreate the database."
+    )
 }
 
 /// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed, in LOSAT's words
@@ -913,11 +937,7 @@ fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
     open_error(
         &nopdb,
         &["-entry", "all"],
-        format!(
-            "LOSAT database error: File {nopdb}.pdb not found. If you renamed any BLAST database \
-             files, please use original file names, and makeblastdb to rename the database. If \
-             you deleted any BLAST database files, you need to recreate the database."
-        ),
+        missing_file_message(&format!("{nopdb}.pdb")),
     );
     let garbage = damaged("garbage", &|db| {
         fs::write(db.join("p5.pdb"), vec![0x5a; 8192]).unwrap();
@@ -1015,6 +1035,225 @@ fn damaged_lookup_files_are_reported_as_ncbi_s_or_refused() {
         (String::from_utf8_lossy(&stdout).as_ref(), code),
         ("0\n", 0)
     );
+}
+
+/// Writes `name` as the LMDB file name of the version 5 index file `index`: the version, the
+/// molecule type and the volume number (4 bytes each), then the title and the LMDB name, each
+/// a big-endian 4-byte length and its bytes. The offset arrays after the header point into the
+/// other files, so the name may change length.
+fn set_lmdb_name(index: &Path, name: &[u8]) {
+    let bytes = fs::read(index).unwrap();
+    let length = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!(length(0), 5, "{}", index.display());
+    let at = 12 + 4 + length(12);
+    let end = at + 4 + length(at);
+    let mut out = bytes[..at].to_vec();
+    out.extend_from_slice(&(name.len() as u32).to_be_bytes());
+    out.extend_from_slice(name);
+    out.extend_from_slice(&bytes[end..]);
+    fs::write(index, out).unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
+/// The LMDB file that a version 5 index names is opened with the database, at NCBI's join of the
+/// volume's directory and the name (`SeqDB_CombinePath`), for `-info` and every retrieval alike.
+/// NCBI BLAST+ 2.17.0 on Linux (probes c3-c5 of line RL4 item c6-win-lmdbopen, 2026-12-10, with
+/// `-info`, `-entry` and a `blastp` search): a name with a directory part is read below the
+/// volume's directory and a name that starts with `/` as it is, each as the intact database; a
+/// name that is not there fails the opening. On Windows the join's separator is `\` and a name
+/// that starts with `/` (makeblastdb's name of `-out /x/db`) is not rooted for it, so NCBI looks
+/// for it below the volume's directory.
+#[test]
+fn the_lmdb_file_is_where_ncbi_joins_its_name_to_the_volume_s_directory() {
+    let dir = TestDir::new("lmdbpath");
+    let place = |case: &str| {
+        let db = dir.0.join(case);
+        copy_db("p5", &db);
+        db
+    };
+    let entries = |db: &Path| {
+        let p5 = db.join("p5").display().to_string();
+        blastdbcmd(&["-db", &p5, "-dbtype", "prot", "-entry", "all"], &dir.0)
+    };
+    let missing = |path: &str| format!("{}\n", missing_file_message(path));
+    let intact = entries(&place("intact"));
+    assert_eq!(intact.2, 0, "{}", String::from_utf8_lossy(&intact.1));
+
+    // A name with a directory part (probe c5).
+    let sub = place("sub");
+    fs::create_dir(sub.join("lmdb")).unwrap();
+    fs::rename(sub.join("p5.pdb"), sub.join("lmdb").join("p5.pdb")).unwrap();
+    set_lmdb_name(&sub.join("p5.pin"), b"lmdb/p5.pdb");
+    assert_eq!(entries(&sub), intact);
+
+    // A name that is not there (probe c3): the opening fails, `-info` too.
+    let other = place("other");
+    set_lmdb_name(&other.join("p5.pin"), b"q5.pdb");
+    let message = missing(&other.join("q5.pdb").display().to_string());
+    let p5 = other.join("p5").display().to_string();
+    for words in [&["-entry", "all"][..], &["-info"][..]] {
+        let mut all = vec!["-db", p5.as_str(), "-dbtype", "prot"];
+        all.extend_from_slice(words);
+        let (stdout, stderr, code) = blastdbcmd(&all, &dir.0);
+        assert_eq!(stdout, b"", "{all:?}");
+        assert_eq!(String::from_utf8_lossy(&stderr), message, "{all:?}");
+        assert_eq!(code, 2, "{all:?}");
+    }
+
+    // A name that starts with `/`, the file's absolute path with `/` for each separator (and on
+    // Windows without its disk): the file itself on Linux (probe c4), below the volume's
+    // directory on Windows, where it is not.
+    let rooted = place("rooted");
+    let elsewhere = dir.0.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::rename(rooted.join("p5.pdb"), elsewhere.join("p5.pdb")).unwrap();
+    let file = elsewhere.join("p5.pdb").display().to_string();
+    let name = if cfg!(windows) {
+        file[file.find('\\').unwrap()..].replace('\\', "/")
+    } else {
+        file
+    };
+    set_lmdb_name(&rooted.join("p5.pin"), name.as_bytes());
+    if cfg!(windows) {
+        let joined = format!("{}\\{name}", rooted.display());
+        assert_eq!(
+            entries(&rooted),
+            (Vec::new(), missing(&joined).into_bytes(), 2)
+        );
+    } else {
+        assert_eq!(entries(&rooted), intact);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-840
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1660-1667
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1740-1746
+/// makeblastdb's metadata file describes the new database as its last opening of it finds it:
+/// the LMDB files it counts and whose taxid files give `number-of-taxids` are those of the
+/// opened volumes, at NCBI's join of their directory and the name their index holds, not the
+/// `<db>.pdb` makeblastdb wrote. A volume of an alias file's list is looked for in the current
+/// directory first, so with another database of the volumes' names there (a stale `m5` built
+/// with `-parse_seqids -taxid 9606`) the database of `-out <dir>/sub/m5` is opened with that
+/// one's volumes and LMDB file, and a broken LMDB file there ends the run.
+/// NCBI BLAST+ 2.17.0 on Linux (probe P of line RL4 item c6-win-lmdbopen, fix round 1,
+/// 2026-12-10, with `-out` relative and absolute): the metadata file lists the current
+/// directory's volumes and LMDB files with `sub/m5.pal`, counts their bytes, has
+/// `number-of-taxids` 1 and equals `blastdbcmd -metadata`'s output; with 8 KiB of `Z` as the
+/// current directory's `m5.pdb` makeblastdb and `blastdbcmd -metadata` exit 2 with the LMDB
+/// error and no metadata file is written. The same case with the database in the root directory
+/// (where NCBI joins `/` and the name) needs a changed root, which the CI runners do not allow;
+/// this form holds on every platform, and the LMDB file's size (its page size) is read here.
+#[test]
+fn makeblastdb_metadata_counts_the_lmdb_files_its_opening_found() {
+    let dir = TestDir::new("mkmeta");
+    let fasta: String = (0..80usize)
+        .map(|i| {
+            let residues: String = (0..400usize)
+                .map(|j| char::from(b"ACDEFGHIKLMNPQRSTVWY"[(i * 7 + j * 3 + j * j % 11) % 20]))
+                .collect();
+            format!(">sp|P{i:05}|S{i}_HUMAN protein {i}\n{residues}\n")
+        })
+        .collect();
+    let files = [
+        "m5.00.phr",
+        "m5.00.pin",
+        "m5.00.pog",
+        "m5.00.psq",
+        "m5.01.phr",
+        "m5.01.pin",
+        "m5.01.pog",
+        "m5.01.psq",
+        "m5.pal",
+        "m5.pdb",
+        "m5.pos",
+        "m5.pot",
+        "m5.ptf",
+        "m5.pto",
+    ];
+    let lmdb_error =
+        "LOSAT database error: LMDB runtime error: mdb_env_open: MDB_INVALID: File is not an LMDB \
+         file\n";
+    for broken in [false, true] {
+        let work = dir.0.join(if broken { "broken" } else { "intact" });
+        fs::create_dir_all(work.join("sub")).unwrap();
+        fs::write(work.join("p.fa"), &fasta).unwrap();
+        let makeblastdb = |words: &[&str]| {
+            let mut all = vec!["-in", "p.fa", "-dbtype", "prot", "-blastdb_version", "5"];
+            all.extend_from_slice(&["-max_file_sz", "20000"]);
+            all.extend_from_slice(words);
+            losat_in("makeblastdb", &all, &work, &dir.0, None)
+        };
+        let stale = makeblastdb(&["-parse_seqids", "-taxid", "9606", "-out", "m5"]);
+        assert_eq!(stale.2, 0, "{}", String::from_utf8_lossy(&stale.1));
+        if broken {
+            fs::write(work.join("m5.pdb"), vec![b'Z'; 8192]).unwrap();
+        }
+        let sub = work.join("sub").join("m5").display().to_string();
+        let (_, stderr, code) = makeblastdb(&["-out", &sub]);
+        let pjs = work.join("sub").join("m5.pjs");
+        let metadata = losat_in(
+            "blastdbcmd",
+            &["-db", &sub, "-dbtype", "prot", "-metadata"],
+            &work,
+            &dir.0,
+            None,
+        );
+        if broken {
+            assert_eq!(
+                (String::from_utf8_lossy(&stderr).as_ref(), code),
+                (lmdb_error, 2)
+            );
+            assert!(!pjs.exists());
+            assert_eq!(
+                (
+                    String::from_utf8_lossy(&metadata.0).as_ref(),
+                    String::from_utf8_lossy(&metadata.1).as_ref(),
+                    metadata.2
+                ),
+                ("", lmdb_error, 2)
+            );
+            continue;
+        }
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
+        let written = fs::read_to_string(&pjs).unwrap();
+        assert_eq!(
+            (
+                String::from_utf8_lossy(&metadata.0).as_ref(),
+                String::from_utf8_lossy(&metadata.1).as_ref(),
+                metadata.2
+            ),
+            (written.as_str(), "", 0)
+        );
+        assert!(
+            written.contains("\n  \"number-of-taxids\": 1,\n"),
+            "{written}"
+        );
+        let listed: Vec<&str> = written
+            .split_once("\"files\": [\n")
+            .and_then(|(_, rest)| rest.split_once("\n  ]"))
+            .map(|(list, _)| {
+                list.lines()
+                    .map(|line| line.trim().trim_end_matches(',').trim_matches('"'))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(listed, files, "{written}");
+        let bytes_total: u64 = files
+            .iter()
+            .map(|name| {
+                let place = if *name == "m5.pal" {
+                    work.join("sub")
+                } else {
+                    work.clone()
+                };
+                fs::metadata(place.join(name)).unwrap().len()
+            })
+            .sum();
+        assert!(
+            written.contains(&format!("\n  \"bytes-total\": {bytes_total},\n")),
+            "{bytes_total}: {written}"
+        );
+    }
 }
 
 /// A damaged ISAM of a version 4 database (probe I913-I1101): a missing file is a silent miss,

@@ -458,13 +458,11 @@ fn text_mode_pairs_name_the_bytes_windows_reads() {
     }
 }
 
-/// `as_on_linux`'s parts, on every platform, on files of NCBI's shapes: the title that NCBI's
-/// build for Windows takes from a path given with `/` (`in/pvm`, `in/ids.txt`) is given back as
-/// its Linux build writes it (`in/ids.bsl` is NCBI's list of `-seqid_file_in in/ids.txt`); the
-/// Linux title is not NCBI's on Windows (none, so `as_on_linux` marks the file); and a file with
-/// no title, the alias file of a volume of `-oid_masks` and the empty list of a failed
-/// conversion, is as it is.
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
+/// `as_on_linux`'s line ends, on every platform: an alias file (`.pal`, `.nal`, `.pvl`, `.nvl`)
+/// whose lines end as NCBI's text-mode stream ends them on this platform (`\r\n` on Windows) is
+/// given back with the Linux build's `\n`; one with the other line ends is marked on Windows and
+/// is as it is elsewhere; a file that is not an alias file is as it is.
 #[test]
 fn only_alias_line_ends_as_ncbi_writes_them_are_given_back_or_marked() {
     let lf =
@@ -498,6 +496,12 @@ fn only_alias_line_ends_as_ncbi_writes_them_are_given_back_or_marked() {
     assert_eq!(as_on_linux("db.out", &crlf, &[]), crlf);
 }
 
+/// `as_on_linux`'s parts, on every platform, on files of NCBI's shapes: the title that NCBI's
+/// build for Windows takes from a path given with `/` (`in/pvm`, `in/ids.txt`) is given back as
+/// its Linux build writes it (`in/ids.bsl` is NCBI's list of `-seqid_file_in in/ids.txt`); the
+/// Linux title is not NCBI's on Windows (none, so `as_on_linux` marks the file); and a file with
+/// no title, the alias file of a volume of `-oid_masks` and the empty list of a failed
+/// conversion, is as it is.
 #[test]
 fn only_a_title_taken_from_a_path_is_given_back_or_marked() {
     let volume = b"DBLIST pvm.00\nOIDLIST pvm.00.pxm\nOID_MASK_TYPE 1\n".as_slice();

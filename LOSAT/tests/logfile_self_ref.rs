@@ -2734,7 +2734,16 @@ fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
     // unchanged.
     assert!(refused(), "{}", image.display());
     assert!(unchanged(), "{}", image.display());
-    let mut running = Command::new(&image)
+    // The copy starts under the program's own file name (`arg0`): a multi-call program (Ubuntu
+    // 26.04's /bin/cat is uutils coreutils, one binary that picks its tool by `argv[0]`) run as
+    // `made.nal` would not know which tool it is and exit at once.
+    let mut command = Command::new(&image);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::arg0(
+        &mut command,
+        program.file_name().expect("the program has a file name"),
+    );
+    let mut running = command
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -2742,20 +2751,47 @@ fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
         .spawn()
         .unwrap_or_else(|error| panic!("{}: {error}", image.display()));
     let mut stdin = running.stdin.take().unwrap();
-    std::io::Write::write_all(&mut stdin, ask).unwrap();
-    // The copy runs, and waits, before the checks.
-    let mut said = Vec::new();
+    std::io::Write::write_all(&mut stdin, ask).unwrap_or_else(|error| {
+        panic!(
+            "{} ({}) did not take its input ({error}); it {:?}",
+            image.display(),
+            program.display(),
+            running.try_wait()
+        )
+    });
+    // The copy runs, and waits, before the checks. A thread reads its answer, so that a copy that
+    // stays alive without answering ends the test at the bound (and is killed) and not at the
+    // job's limit.
     let mut stdout = running.stdout.take().unwrap();
-    while !said.windows(RUNS.len()).any(|window| window == RUNS) {
-        let mut byte = [0];
-        match std::io::Read::read(&mut stdout, &mut byte) {
-            Ok(1) => said.push(byte[0]),
-            _ => panic!(
-                "{} ({}) ended before it waited: {}",
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut said = Vec::new();
+        while !said.windows(RUNS.len()).any(|window| window == RUNS) {
+            let mut byte = [0];
+            match std::io::Read::read(&mut stdout, &mut byte) {
+                Ok(1) => said.push(byte[0]),
+                _ => break,
+            }
+        }
+        let _ = sender.send(said);
+    });
+    match receiver.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(said) if said.windows(RUNS.len()).any(|window| window == RUNS) => {}
+        Ok(said) => panic!(
+            "{} ({}) ended before it waited: {:?}, it {:?}",
+            image.display(),
+            program.display(),
+            String::from_utf8_lossy(&said),
+            running.try_wait()
+        ),
+        Err(_) => {
+            let _ = running.kill();
+            let _ = running.wait();
+            panic!(
+                "{} ({}) did not answer within 60 s",
                 image.display(),
-                program.display(),
-                String::from_utf8_lossy(&said)
-            ),
+                program.display()
+            );
         }
     }
     let opens = fs::OpenOptions::new().write(true).open(&image).is_ok();

@@ -42,9 +42,10 @@ import {
   type SearchRequest,
   type ToolRequest,
 } from '../../src/application/coordinator';
+import { formatChoices } from '../../src/application/format-choices';
 import { isToolRun } from '../../src/application/run-kept';
 import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
-import { archiveFileName, archiveMediaType, formatFileName } from '../../src/domain/output-format';
+import { archiveFileName, archiveMediaType, archiveOutput, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
 import type { RunStatus } from '../../src/domain/run';
@@ -152,6 +153,11 @@ class ManualEngine implements EngineGateway {
   printed?: Uint8Array;
   /** Where the error is of the archive (stream 13) that the next runs discard, as the engine does when it cannot write it. */
   archiveDiscard?: OutputPlace;
+  /**
+   * The archive (stream 13) that the next runs write where their argv stores it (`archiveOutput`; an own -outfmt 11 is
+   * written as output 4, which this engine does not write); `''` writes none, as the engine before line WUX's WUX-3 W1.
+   */
+  archive = 'Blast4-archive ::= {}\n';
 
   /** How many times the engine was asked to describe a program. */
   described = 0;
@@ -177,6 +183,7 @@ class ManualEngine implements EngineGateway {
           writer.write(6, new TextEncoder().encode(`${req.runId}\n`));
           writer.write(DIAGNOSTICS_STREAM, new TextEncoder().encode(`Warning: ${req.runId}\n`));
           if (this.archiveDiscard !== undefined) writer.discard(ARCHIVE_STREAM, this.archiveDiscard);
+          else if (this.archive !== '' && archiveOutput(req.argv) === ARCHIVE_STREAM) writer.write(ARCHIVE_STREAM, new TextEncoder().encode(this.archive));
           writer.end();
           resolve({
             path: 'fake',
@@ -697,6 +704,8 @@ describe('Coordinator', () => {
   it("reads the engine's start at enqueue: the -conffile file read once, under the argv's name, and the dry run", async () => {
     const engine = new ManualEngine();
     engine.startResult = startOf({ conffile: 'settings.ini', dryRun: true });
+    // A dry run searches nothing and writes no archive.
+    engine.archive = '';
     const { coordinator } = setup(engine);
     const text = '[BLAST]\n';
     const sha256 = createHash('sha256').update(text).digest('hex');
@@ -718,7 +727,9 @@ describe('Coordinator', () => {
     expect(engine.requests[0]!.conffile!.file).toBe(engine.registries[0]!.file);
     engine.finish(runId);
     await waitFor(coordinator, runId, 'completed');
+    // A completed run with no archive makes nothing from it: its registry file goes.
     expect(held.size).toBe(0);
+    engine.archive = new ManualEngine().archive;
 
     // An argv without -conffile does not read a chosen file, and a run that is not a dry run says nothing of one.
     engine.startResult = startOf({});
@@ -766,9 +777,11 @@ describe('Coordinator', () => {
       engine.finish(id);
       await waitFor(coordinator, id, 'completed');
     }
-    // The runs of the group read the one copy.
+    // The runs of the group read the one copy, and keep it with their archives for the outputs made from them (WUX-3
+    // design §5.2: blast_formatter reads the registry as the search did).
     expect(engine.requests.at(-2)!.conffile!.file).toBe(engine.requests.at(-1)!.conffile!.file);
-    expect(held.size).toBe(0);
+    expect([...held.keys()]).toEqual(ids.slice(0, 2));
+    expect(new Set(held.values()).size).toBe(1);
   });
 
   // Review 3 L4: the bytes of a run's registry file go when the run ends however it ends: completed (above),
@@ -1582,6 +1595,8 @@ class ToolEngine extends ManualEngine {
   readonly toolRuns: Array<{ readonly argv: readonly string[]; readonly directory: readonly string[] }> = [];
   hold = false;
   refusal?: string;
+  /** What a held run rejects with when it is aborted (the engine's Cancel): `RunCancelledError`, or another error. */
+  abortError?: Error;
   private readonly held: Array<() => void> = [];
 
   describeTool(tool: string) {
@@ -1593,7 +1608,7 @@ class ToolEngine extends ManualEngine {
     if (this.hold) {
       await new Promise<void>((resolve, reject) => {
         this.held.push(resolve);
-        options.signal?.addEventListener('abort', () => reject(new RunCancelledError('tool')));
+        options.signal?.addEventListener('abort', () => reject(this.abortError ?? new RunCancelledError('tool')));
       });
     }
     if (this.refusal !== undefined) {
@@ -1717,6 +1732,21 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     expect(statusOf(coordinator, await completedSearch(engine, coordinator))).toBe('completed');
   });
 
+  // PR-2 F1: the engine's run of a tool may stop with an error of its own; the making is still cancelled, and its save
+  // says nothing (`outputs.ts`: no "Not saved: run <id> was cancelled").
+  it('rejects a cancelled making as cancelled, whatever the tool threw as it stopped', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    engine.hold = true;
+    engine.abortError = new Error('The engine stopped');
+    const active = coordinator.format(runId, '5');
+    while (engine.toolRuns.length === 0) await tick();
+    coordinator.cancelFormat(runId, '5');
+    await expect(active).rejects.toBeInstanceOf(RunCancelledError);
+    expect(coordinator.formatted(runId, '5')).toBeUndefined();
+  });
+
   it('refuses a value of a run whose archive is lost, and runs no tool', async () => {
     const engine = new ToolEngine();
     engine.archiveDiscard = 'diagnostics';
@@ -1728,6 +1758,31 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     // What the run stored is served.
     expect(await coordinator.format(lost, '6')).toEqual({ kind: 'stored', output: 6 });
     expect(engine.toolRuns).toHaveLength(0);
+  });
+
+  // Line WUX's D-33-1 (2026-12-09): an archive of no bytes is none. A run whose engine wrote no stream 13 (the engine
+  // before WUX-3 W1) offers no made format and no 11, is not in Format Archive, and says nothing of an archive.
+  it('offers nothing made from a run whose engine wrote no archive, lists it nowhere, and runs no tool', async () => {
+    const engine = new ToolEngine();
+    engine.archive = '';
+    const { coordinator } = setup(engine);
+    const files = [{ name: 'taxdb.bti', file: new Blob(['bti']) }];
+    const runId = await completedSearch(engine, coordinator, { ...request, files });
+    const view = viewOf(coordinator, runId) as RunView;
+    expect(view.result!.archiveByteLength).toBe(0);
+    expect(view.result!.archiveLost).toBeUndefined();
+    expect(formatChoices(view).map((choice) => choice.key)).toEqual(['0', '6', '7']);
+    expect(sessionArchiveOf(view)).toBeUndefined();
+    expect(coordinator.sessionArchives()).toEqual([]);
+    for (const value of ['5', '11']) {
+      await expect(coordinator.format(runId, value)).rejects.toThrow('run 1 keeps no archive');
+      expect(coordinator.formatted(runId, value)).toMatchObject({ kind: 'refused' });
+    }
+    await expect(coordinator.getArchiveFile(runId, 'archive.asn')).rejects.toThrow('run 1 keeps no archive');
+    expect(await coordinator.format(runId, '6')).toEqual({ kind: 'stored', output: 6 });
+    expect(engine.toolRuns).toHaveLength(0);
+    // Nothing is made from the run: its directory goes as it ends.
+    expect((coordinator as unknown as { runDirectories: Map<string, unknown> }).runDirectories.has(runId)).toBe(false);
   });
 
   it("answers blast_formatter's refusal in its words, and does not ask it again", async () => {
@@ -1760,6 +1815,42 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     await waitFor(coordinator, failed, 'failed');
     expect(held.has(failed)).toBe(false);
   });
+
+  // PR-2 review round 1, A-L2 (WUX-3 design §5.2): the made output reads the run's registry file as the search did.
+  it("gives blast_formatter the run's -conffile under its name, its file beside the archive", async () => {
+    const engine = new ToolEngine();
+    engine.startResult = startOf({ conffile: 'settings.ini' });
+    const { coordinator } = setup(engine);
+    const chosen = new File(['[BLAST]\n'], 'my settings.ini');
+    const runId = await completedSearch(engine, coordinator, { ...request, extra: ['-conffile', 'settings.ini'], conffile: chosen });
+    const { snapshot } = viewOf(coordinator, runId)!;
+    const before = madeFormat(snapshot, '5', await coordinator.formatterDescription());
+    expect(before.argv).toEqual(['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '5', '-conffile', 'settings.ini']);
+    await coordinator.format(runId, '5');
+    expect(engine.toolRuns[0]!.argv).toEqual(before.argv);
+    expect(engine.toolRuns[0]!.directory).toEqual([archiveFileName(snapshot), 'settings.ini']);
+  });
+
+  // PR-2 review round 1, A-L5: blast_formatter reads the archive from the store's file, not from a copy on the page.
+  it("reads the archive as the store's file, not as a copy of its bytes", async () => {
+    const engine = new ToolEngine();
+    const reads: Array<readonly [string, number]> = [];
+    const { coordinator } = setup(engine, (data) => {
+      const readOutput = data.readOutput.bind(data);
+      const getOutputFile = data.getOutputFile.bind(data);
+      data.readOutput = (runId, output) => (reads.push(['readOutput', output]), readOutput(runId, output));
+      data.getOutputFile = (runId, output, fileName, type) => (reads.push(['getOutputFile', output]), getOutputFile(runId, output, fileName, type));
+      return data;
+    });
+    const runId = await completedSearch(engine, coordinator);
+    const file = await coordinator.getArchiveFile(runId, 'run.asn');
+    expect([file.name, await file.text()]).toEqual(['run.asn', engine.archive]);
+    await coordinator.format(runId, '5');
+    expect(reads).toEqual([
+      ['getOutputFile', ARCHIVE_STREAM],
+      ['getOutputFile', ARCHIVE_STREAM],
+    ]);
+  });
 });
 
 // WUX-3 design §5.4 (W6): the Outputs and "Download All" show the outputs being made (`AppState.formats`), what is known of
@@ -1787,7 +1878,8 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     while (engine.toolRuns.length === 0) await tick();
     const making = coordinator.state.get().formats!;
     expect(making).toHaveLength(1);
-    expect(making[0]).toMatchObject({ runId, runNumber: 1, value: '5', startedAt: expect.any(Number) });
+    // Its start is the coordinator's clock (`deps.now`, PR-2 review round 1, A-L3).
+    expect(making[0]).toEqual({ runId, runNumber: 1, value: '5', startedAt: 1000 });
     engine.hold = false;
     engine.release();
     await made;

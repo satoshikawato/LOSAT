@@ -5,7 +5,8 @@
 //! log names `db` and the index file the LMDB file `db.pdb`; the database is built in the working
 //! directory, and the search path that opens it for its metadata has no working directory
 //! (`[::]`), so makeblastdb ends with that database error and exit status 2, without the
-//! metadata file. With `BLASTDB` naming a folder that holds an old database of the name, the
+//! metadata file; a name from the root is kept, and that search path does not find it either.
+//! With `BLASTDB` naming a folder that holds an old database of the name, the
 //! removal before the build (`DeleteBlastDb` -> `CSeqDB::FindVolumePaths`, along the search path
 //! of the working directory, `BLASTDB` and the registry) finds that database there and removes it,
 //! and the search path in the message names the folder (`[:<folder>:]`).
@@ -163,6 +164,42 @@ fn a_working_directory_ncbi_does_not_read_leaves_the_name_relative() {
     assert!(
         index.starts_with(b"\0\0\0\x05\0\0\0\x01\0\0\0\0\0\0\0\x05in.fa\0\0\0\x06db.pdb"),
         "{index:?}"
+    );
+}
+
+/// The probe's case `absout` (2026-12-10, RL4 s46 review 1): `-out <folder>/db`, a name from the
+/// root, in a working directory of 4095 bytes. `CreateAbsolutePath` keeps the name and the
+/// database is built in the folder, but the search path without a directory (`[::]`) finds no
+/// name, one from the root included (`SeqDB_CombinePath` gives such a name itself in each
+/// directory, and there is none): the database error of that name, exit status 2, no metadata
+/// file.
+#[test]
+fn a_name_from_the_root_is_not_found_in_a_search_path_without_a_directory() {
+    let base = temp_base("long-cwd-root");
+    let folder = base.0.join("abs");
+    std::fs::create_dir(&folder).unwrap();
+    let name = folder.join("db");
+    let name = name.to_str().unwrap();
+    let (status, stdout, stderr, _run) = run_in_long_cwd(
+        &base.0,
+        &["-in", "in.fa", "-dbtype", "prot", "-out", name],
+        None,
+    );
+    let message = format!(
+        "LOSAT database error: No alias or index file found for protein database [{name}] in \
+         search path [::]. Please verify the spelling of the BLAST database and its molecule type.\n"
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (
+            Some(2),
+            STDOUT.replace("New DB name:   db\n", &format!("New DB name:   {name}\n")),
+            message
+        )
+    );
+    assert_eq!(
+        db_files(&folder),
+        ["db.pdb", "db.phr", "db.pin", "db.pot", "db.psq", "db.ptf", "db.pto"]
     );
 }
 

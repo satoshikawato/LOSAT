@@ -1552,6 +1552,7 @@ fn more_than_a_hundred_volumes_get_makeblastdb_s_names() {
 
 /// A log whose pipe closes after `lines` lines (flushes): from then on every write and flush
 /// fails as on a pipe whose reader has closed.
+#[cfg(not(windows))]
 pub(super) struct ClosedAfter {
     lines: usize,
     /// The lines written (flushed).
@@ -1560,6 +1561,7 @@ pub(super) struct ClosedAfter {
     pub(super) log: Vec<u8>,
 }
 
+#[cfg(not(windows))]
 impl ClosedAfter {
     pub(super) fn new(lines: usize) -> Self {
         Self {
@@ -1570,6 +1572,7 @@ impl ClosedAfter {
     }
 }
 
+#[cfg(not(windows))]
 impl std::io::Write for ClosedAfter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         if self.flushed == self.lines {
@@ -1590,6 +1593,7 @@ impl std::io::Write for ClosedAfter {
 
 /// One nucleotide build of `input` into `base` (version 5, title "t") whose log is `log`: the exit
 /// status and the standard error stream.
+#[cfg(not(windows))]
 fn makedb_logged(input: &str, base: &str, log: &mut dyn std::io::Write) -> (i32, Vec<u8>) {
     let words: Vec<String> = ["-in", input, "-dbtype", "nucl", "-out", base, "-title", "t"]
         .iter()

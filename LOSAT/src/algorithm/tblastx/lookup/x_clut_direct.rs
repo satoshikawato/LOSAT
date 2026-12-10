@@ -427,7 +427,7 @@ impl XHitsDebt {
     }
 
     /// The debt left (bytes).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
     pub(super) fn left(&self) -> usize {
         self.0.load(Ordering::Relaxed)
     }

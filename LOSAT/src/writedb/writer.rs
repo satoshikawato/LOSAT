@@ -1256,7 +1256,8 @@ impl WriteDb {
     // the build goes on as a build of several volumes does (approved exception 25 of
     // PD-LOSAT-NCBI-DEFECTS, the Owner's decision of 2026-11-20; NCBI BLAST+ 2.17.0 reads such a
     // database: `docs/evidence/gi_mask_single_volume/`). `MASKLIST` names the GI masks that got
-    // GIs, each followed by a space.
+    // GIs, each followed by a space. NCBI's `ofstream` is in text mode: on Windows each line
+    // ends in `\r\n` (`Platform::text_line_ends`).
     /// `x_MakeAlias`: the alias file of a database of several volumes, or of a database with GI
     /// masks.
     fn make_alias(&self) {
@@ -1278,19 +1279,21 @@ impl WriteDb {
         }
         let mut alias =
             OfStream::create(&crate::utils::os_bytes::path_of_bytes(&self.alias_name()));
-        alias.insert(b"#\n# Alias file created: ");
-        alias.insert(&self.date);
-        alias.insert(b"\n#\n");
-        alias.insert(b"TITLE ");
-        alias.insert(&self.title);
-        alias.insert(b"\n");
-        alias.insert(b"DBLIST ");
-        alias.insert(&dblist);
-        alias.insert(b"\n");
+        let line_ends = self.platform.text_line_ends;
+        let mut insert = |text: &[u8]| alias.insert(&line_ends.text_file_bytes(text));
+        insert(b"#\n# Alias file created: ");
+        insert(&self.date);
+        insert(b"\n#\n");
+        insert(b"TITLE ");
+        insert(&self.title);
+        insert(b"\n");
+        insert(b"DBLIST ");
+        insert(&dblist);
+        insert(b"\n");
         if !masklist.is_empty() {
-            alias.insert(b"MASKLIST ");
-            alias.insert(&masklist);
-            alias.insert(b"\n");
+            insert(b"MASKLIST ");
+            insert(&masklist);
+            insert(b"\n");
         }
     }
 

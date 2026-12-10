@@ -270,6 +270,77 @@ fn the_platform_reaches_the_index_header_and_the_lmdb_files() {
     assert_eq!((windows[3].len(), windows[4].len()), (500_000, 500_000));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+/// The alias file of several volumes (`x_MakeAlias`) is written through NCBI's `ofstream` in text
+/// mode: with Windows' line ends (`Platform::text_line_ends`) each of its lines ends in `\r\n`
+/// instead of `\n`, on whatever platform the test runs; the volumes are the same files.
+#[test]
+fn the_alias_file_of_several_volumes_ends_its_lines_as_the_platform_s_text_mode() {
+    use crate::ncbi_app::files::LineEnds;
+    let fixtures = seqdb_fixtures();
+    let windows_text = Platform {
+        text_line_ends: LineEnds::Windows,
+        ..LINUX
+    };
+    let mut built = Vec::new();
+    for platform in [LINUX, windows_text] {
+        let tmp = TempDir::unique("writedb-alias-line-ends");
+        let mut db = WriteDb::new(
+            base_in(&tmp, "mv").as_bytes(),
+            true,
+            b"protein in volumes",
+            b"Oct 12, 2026  9:00 PM",
+            300,
+            DbVersion::V4,
+            platform,
+            Indices::default(),
+        );
+        for bioseq in protein_bioseqs(&fixtures.join("prot.faa")) {
+            db.extract_bioseq_deflines(&bioseq);
+            db.add_sequence(bioseq).unwrap();
+        }
+        db.close().unwrap();
+        let files: Vec<(String, Vec<u8>)> = files_named(&tmp, "mv")
+            .into_iter()
+            .map(|file| {
+                let bytes = std::fs::read(tmp.join(&file)).unwrap();
+                (file, bytes)
+            })
+            .collect();
+        built.push(files);
+    }
+    let pal = |files: &[(String, Vec<u8>)]| {
+        files
+            .iter()
+            .find(|(file, _)| file == "mv.pal")
+            .map(|(_, bytes)| bytes.clone())
+            .unwrap()
+    };
+    let linux = pal(&built[0]);
+    assert!(linux.starts_with(b"#\n# Alias file created: Oct 12, 2026  9:00 PM\n#\n"));
+    assert!(linux.windows(13).any(|w| w == b"DBLIST mv.00 "));
+    assert!(!linux.contains(&b'\r'));
+    let crlf: Vec<u8> = linux
+        .iter()
+        .flat_map(|&byte| {
+            if byte == b'\n' {
+                vec![b'\r', b'\n']
+            } else {
+                vec![byte]
+            }
+        })
+        .collect();
+    assert_eq!(pal(&built[1]), crlf);
+    let volumes = |files: &[(String, Vec<u8>)]| {
+        files
+            .iter()
+            .filter(|(file, _)| file != "mv.pal")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(volumes(&built[0]), volumes(&built[1]));
+}
+
 /// One build through `BuildDatabase` with the FASTA source: the result, the
 /// log, and the messages for the standard error stream.
 fn build(

@@ -36,7 +36,8 @@
 //! platform: the page size of the LMDB files of version 5 (`GET_PAGESIZE`, mdb.c), their
 //! default map sizes (`DEFAULT_LMDB_MAP_SIZE`, `NCBI_OS_MSWIN`), the length LMDB gives a data
 //! file on Windows (`mdb_env_map`, `_WIN32`), the `sizeof` of `long` in the header size of an index
-//! file (`x_Overhead`, versions 4 and 5) and the `size_t` that holds a map size. A build takes
+//! file (`x_Overhead`, versions 4 and 5), the `size_t` that holds a map size, and the line ends
+//! of the alias file that a stream in text mode writes (`\r\n` on Windows). A build takes
 //! these from the host once ([`Platform::host`]); the byte-for-byte tests, whose expected files
 //! are makeblastdb's on Linux x86-64, pin [`Platform::LINUX_X86_64`] so that they hold on every
 //! platform the tests run on (makedb-v5 line, PR1 review B1).
@@ -47,6 +48,7 @@
 use std::sync::OnceLock;
 
 use super::WriteDbError;
+use crate::ncbi_app::files::LineEnds;
 
 /// The page size of the LMDB files: the operating system's, or a fixed one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +77,10 @@ pub struct Platform {
     /// The largest map size the platform's `size_t` holds (`mdb_env_set_mapsize`, which takes a
     /// `size_t`).
     pub max_map_size: u64,
+    /// The line ends of the text files makeblastdb writes through a stream in text mode (the
+    /// alias file of several volumes or of GI masks, `x_MakeAlias`): `\r\n` on Windows
+    /// (`LineEnds::text_file_bytes`).
+    pub(crate) text_line_ends: LineEnds,
 }
 
 /// The operating systems whose makeblastdb differs in NCBI's source.
@@ -89,6 +95,7 @@ pub(crate) enum NcbiOs {
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_writer/writedb_lmdb.hpp:51-57
 // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:3979-4003 (mdb_env_map)
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:347-351
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
 /// The platform values NCBI's source gives for the operating system `os` with a C `long` of
 /// `sizeof_long` bytes and a `size_t` of at most `max_map_size`.
 pub(crate) const fn ncbi_platform(
@@ -105,6 +112,11 @@ pub(crate) const fn ncbi_platform(
         file_length_is_map_size: windows,
         sizeof_long,
         max_map_size,
+        text_line_ends: if windows {
+            LineEnds::Windows
+        } else {
+            LineEnds::Unix
+        },
     }
 }
 

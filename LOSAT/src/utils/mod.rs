@@ -38,8 +38,9 @@ mod seg_lnfact;
 pub(crate) mod std_shuffle;
 // No NCBI counterpart: test plumbing; the tests' temporary directory and process id
 // (`std::env::temp_dir()` and `std::process::id()` panic on WASI), a copy of a fixture database
-// with a UTF8String title, and the name NCBI's database reader gives such a directory
-// (`test_dir::ncbi_dir`, cited there).
+// with a UTF8String title, the name NCBI's database reader gives such a directory
+// (`test_dir::ncbi_dir`, cited there), and a path of NCBI's text from Linux as NCBI's code writes
+// it on the platform (`test_dir::ncbi_platform_path`, cited there).
 #[cfg(test)]
 pub(crate) mod test_dir;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:177-188

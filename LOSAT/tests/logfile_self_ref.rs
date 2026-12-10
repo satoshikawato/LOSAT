@@ -15,6 +15,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::SystemTime;
 
+use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
+
+mod temp_support;
+use temp_support::SYSTEM_WIDE_REGISTRY;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 const NUCL_FASTA: &[u8] = b">seq1\nATGCGTACGTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAG\n";
@@ -91,7 +96,7 @@ fn search_programs_refuse_self_referencing_logfile() {
     let nucl_s = dir.join("ns.fa");
     let prot_q = dir.join("pq.fa");
     let prot_s = dir.join("ps.fa");
-    let ncbirc = dir.join(if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" });
+    let ncbirc = dir.join(SYSTEM_WIDE_REGISTRY);
     let conf = dir.join("custom.ini");
     let list = dir.join("ids.list");
     let pssm = dir.join("check.pssm");
@@ -173,10 +178,17 @@ fn search_programs_refuse_self_referencing_logfile() {
             &format!("{prog} -logfile subject"),
         );
 
-        let rc_name = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
         let out_rc = run_in(
             &dir,
-            &[prog, "-query", q, "-subject", s, "-logfile", rc_name],
+            &[
+                prog,
+                "-query",
+                q,
+                "-subject",
+                s,
+                "-logfile",
+                SYSTEM_WIDE_REGISTRY,
+            ],
             &[],
         );
         assert_refused_and_unchanged(
@@ -2141,7 +2153,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
         let (id, class, form, edits, argv) = (f[0], f[1], f[2], f[3], f[4]);
         let runs: usize = f[5].parse().unwrap();
         let dir = fresh_dir(&format!("id-isam-{id}"));
-        let run = fs::canonicalize(&dir).unwrap();
+        let run = canonical(&dir);
         prepare_id_isam_row(&fix, form, edits, &run);
         let words: Vec<&str> = argv.split(' ').collect();
         let log = words[words.iter().position(|w| *w == "-logfile").unwrap() + 1];
@@ -2166,6 +2178,16 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
             }
             out
         };
+        // NCBI's frozen bytes with the paths in the run's folder written as on the platform
+        // (`ncbi_windows_paths::ncbi_paths_on_windows`: `<RUN>\db` on Windows).
+        let want_on_platform = |want: Vec<u8>| -> String {
+            let text = String::from_utf8_lossy(&want);
+            if cfg!(windows) {
+                ncbi_paths_on_windows(&text, &["<RUN>"])
+            } else {
+                text.into_owned()
+            }
+        };
         for n in 1..=runs {
             let before = id_isam_tree(&run);
             let out = run_in(&run, &words, &[]);
@@ -2182,7 +2204,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                         let want = fs::read(ncbi.join(format!("{what}{n}"))).unwrap();
                         assert_eq!(
                             String::from_utf8_lossy(&mask(got)),
-                            String::from_utf8_lossy(&want),
+                            want_on_platform(want),
                             "{label}: standard {what}"
                         );
                     }
@@ -2190,7 +2212,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                     match fs::read(ncbi.join(format!("log{n}"))) {
                         Ok(want) => assert_eq!(
                             String::from_utf8_lossy(&mask(&fs::read(&made).unwrap())),
-                            String::from_utf8_lossy(&want),
+                            want_on_platform(want),
                             "{label}: the log {log}"
                         ),
                         Err(_) => assert!(!made.exists(), "{label}: {log} was made"),
@@ -2328,7 +2350,12 @@ fn a_logfile_that_a_directory_walk_or_the_default_database_reads_is_refused() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for line in ["T/new Protein", "T/p1 Protein"] {
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:3043-3049
+    // NCBI's walk of `T` (`FindFilesInDir`) names each database `T` joined to it with the
+    // separator of the platform (`AddTrailingPathSeparator`): `T\new` on Windows.
+    let sep = std::path::MAIN_SEPARATOR;
+    for name in ["new", "p1"] {
+        let line = format!("T{sep}{name} Protein");
         assert!(stdout.lines().any(|got| got == line), "{label}: {stdout}");
     }
     assert!(new.exists(), "{label}: T/new.pal was not made");

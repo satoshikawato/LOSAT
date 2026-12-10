@@ -173,10 +173,21 @@ fn set_mode_644(path: &Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
 }
 
+/// Makes the fresh run directory `dir` and gives its path as a run in it reads it, which NCBI's
+/// report prints in the paths of the volumes: the working directory's path without links, as
+/// `getcwd` gives it (on macOS `/var` of the temporary directory is a link to `/private/var`).
+fn fresh_run_dir(dir: &Path) -> PathBuf {
+    let _ = fs::remove_dir_all(dir);
+    fs::create_dir_all(dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
 /// Builds `run/in`, `run/home` and `run/cases/<dir>` by the operations of `setup.tsv` for the
-/// case directory `dir`: the directory `run/cases/<dir>` (the tests of a closed pipe,
-/// `tool_logfile_closed_pipe`).
-pub(crate) fn build_case_dir(run: &Path, dir: &str) -> PathBuf {
+/// case directory `dir` in the fresh run directory `run` (the tests of a closed pipe,
+/// `tool_logfile_closed_pipe`): the run directory as a run reads it (`fresh_run_dir`) and the
+/// directory `run/cases/<dir>` in it.
+pub(crate) fn build_case_dir(run: &Path, dir: &str) -> (PathBuf, PathBuf) {
+    let run = fresh_run_dir(run);
     let row = Row {
         id: String::new(),
         dir: dir.to_string(),
@@ -184,8 +195,9 @@ pub(crate) fn build_case_dir(run: &Path, dir: &str) -> PathBuf {
         seed: String::new(),
         args: String::new(),
     };
-    build(run, &row);
-    run.join("cases").join(dir)
+    build(&run, &row);
+    let case = run.join("cases").join(dir);
+    (run, case)
 }
 
 /// Builds `run/in`, `run/home` and `run/cases/<dir>` of `row` by the operations of `setup.tsv`.
@@ -342,9 +354,7 @@ fn command(binary: &Path, cwd: &Path, home: &Path, row: &Row) -> Command {
 
 /// The run of `losat blastdbcheck` for `row` in the fresh run directory `dir`.
 fn run(dir: &Path, row: &Row) -> Run {
-    let _ = fs::remove_dir_all(dir);
-    fs::create_dir_all(dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = fresh_run_dir(dir);
     build(&dir, row);
     let before = listing(&dir);
     let cwd = dir.join("cases").join(&row.dir);

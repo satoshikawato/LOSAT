@@ -95,6 +95,8 @@ mod library_out_taxdb;
 mod library_strategy;
 #[path = "../llvm_profile.rs"]
 mod llvm_profile;
+#[path = "../lmdb_pages.rs"]
+mod lmdb_pages;
 #[path = "../logfile_self_ref.rs"]
 mod logfile_self_ref;
 #[path = "../makeblastdb_closed_pipe.rs"]

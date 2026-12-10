@@ -142,7 +142,11 @@ impl FoundBioseq {
             },
             length: record.length,
             tax_deflines: std::sync::OnceLock::from(vec![
-                crate::report::tax_report::TaxDefline::of_record(id, record.title, protein),
+                crate::report::tax_report::TaxDefline::of_record(
+                    id,
+                    crate::report::defline::generate_defline(record.title, protein, false),
+                    protein,
+                ),
             ]),
             protein,
             letters: bioseq_letters(record.letters),

@@ -1,0 +1,198 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: in/m3.faa
+           3 sequences; 119 total letters
+
+
+
+Query= 
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+seq1 unnamed protein product [Homo sapiens]                           83.2    5e-29
+seq3 protein three                                                    73.6    3e-25
+P0E7A2.1 protein two                                                  53.9    2e-17
+
+
+>seq1 unnamed protein product [Homo sapiens]
+Length=40
+
+ Score = 83.2 bits (204),  Expect = 5e-29, Method: Compositional matrix adjust.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+
+Query  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+           DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV
+Sbjct  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+
+
+>seq3 protein three
+Length=39
+
+ Score = 73.6 bits (179),  Expect = 3e-25, Method: Compositional matrix adjust.
+ Identities = 35/35 (100%), Positives = 35/35 (100%), Gaps = 0/35 (0%)
+
+Query  6   KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+           KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV
+Sbjct  1   KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  35
+
+
+>P0E7A2.1 protein two
+Length=40
+
+ Score = 53.9 bits (128),  Expect = 2e-17, Method: Compositional matrix adjust.
+ Identities = 34/40 (85%), Positives = 34/40 (85%), Gaps = 0/40 (0%)
+
+Query  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+           DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V
+Sbjct  1   DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+
+
+
+Lambda      K        H
+   0.323    0.138    0.428 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 3640
+
+
+Query= P0E7A2.1 protein two
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P0E7A2.1 protein two                                                  80.1    7e-28
+seq1 unnamed protein product [Homo sapiens]                           71.6    2e-24
+seq3 protein three                                                    63.5    3e-21
+
+
+>P0E7A2.1 protein two
+Length=40
+
+ Score = 80.1 bits (196),  Expect = 7e-28, Method: Compositional matrix adjust.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+
+Query  1   DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+           DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV
+Sbjct  1   DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+
+
+>seq1 unnamed protein product [Homo sapiens]
+Length=40
+
+ Score = 71.6 bits (174),  Expect = 2e-24, Method: Compositional matrix adjust.
+ Identities = 34/40 (85%), Positives = 34/40 (85%), Gaps = 0/40 (0%)
+
+Query  1   DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+           DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V
+Sbjct  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+
+
+>seq3 protein three
+Length=39
+
+ Score = 63.5 bits (153),  Expect = 3e-21, Method: Compositional matrix adjust.
+ Identities = 30/35 (86%), Positives = 30/35 (86%), Gaps = 0/35 (0%)
+
+Query  6   KIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+           KIELD HAAHLL SANRWE CSKIKQ LDDGIH V
+Sbjct  1   KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  35
+
+
+
+Lambda      K        H
+   0.323    0.138    0.428 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 3640
+
+
+Query= protein three
+
+Length=39
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+seq3 protein three                                                    80.1    8e-28
+seq1 unnamed protein product [Homo sapiens]                           73.6    3e-25
+P0E7A2.1 protein two                                                  45.8    2e-14
+
+
+>seq3 protein three
+Length=39
+
+ Score = 80.1 bits (196),  Expect = 8e-28, Method: Compositional matrix adjust.
+ Identities = 39/39 (100%), Positives = 39/39 (100%), Gaps = 0/39 (0%)
+
+Query  1   KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVVMKVL  39
+           KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVVMKVL
+Sbjct  1   KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVVMKVL  39
+
+
+>seq1 unnamed protein product [Homo sapiens]
+Length=40
+
+ Score = 73.6 bits (179),  Expect = 3e-25, Method: Compositional matrix adjust.
+ Identities = 35/35 (100%), Positives = 35/35 (100%), Gaps = 0/35 (0%)
+
+Query  1   KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  35
+           KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV
+Sbjct  6   KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+
+
+>P0E7A2.1 protein two
+Length=40
+
+ Score = 45.8 bits (107),  Expect = 2e-14, Method: Compositional matrix adjust.
+ Identities = 30/35 (86%), Positives = 30/35 (86%), Gaps = 0/35 (0%)
+
+Query  1   KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  35
+           KIELD HAAHLL SANRWE CSKIKQ LDDGIH V
+Sbjct  6   KIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+
+
+
+Lambda      K        H
+   0.323    0.138    0.428 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 3640
+
+
+  Database: in/m3.faa
+    Posted date:  Nov 27, 2026  1:35 PM
+  Number of letters in database: 119
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

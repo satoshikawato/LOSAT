@@ -1344,6 +1344,40 @@ pub(crate) struct LocatedDatabase {
     pub volume_totals: Vec<(u32, u64)>,
     /// The alias files (paths with extension), sorted.
     pub alias_files: Vec<Vec<u8>>,
+    /// `GetLMDBFileNames`: the LMDB files of a version 5 database where NCBI's reader opens them
+    /// (`filter::lmdb_groups`), which the opening opened (`filter::lmdb_set`); none for version
+    /// 4.
+    pub lmdb_files: Vec<PathBuf>,
+    /// The host folder prefix and NCBI's prefix of the messages (`alias::host_display_dir`).
+    display_dir: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl LocatedDatabase {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1307-1325
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:356-366
+    // Without an OID list (the alias files that makeblastdb writes have no OID ranges) NCBI
+    // reads every key of each LMDB entry's taxid file (`TaxIdLookup::db_tax_ids` of an opened
+    // database without a filter).
+    /// `GetDBTaxIds`: the taxids of the taxid files beside `lmdb_files`, ascending, with the
+    /// reader's errors.
+    pub(crate) fn db_tax_ids(&self) -> Result<std::collections::BTreeSet<i32>, SeqDbError> {
+        let mut tax_ids = std::collections::BTreeSet::new();
+        for lmdb in &self.lmdb_files {
+            match filter::lmdb_db_tax_ids(lmdb) {
+                Ok(found) => tax_ids.extend(found),
+                Err(error) => return Err(self.map_error(error)),
+            }
+        }
+        Ok(tax_ids)
+    }
+
+    /// `error` with the host folder of its paths shown as NCBI's (`alias::host_display_dir`).
+    fn map_error(&self, error: SeqDbError) -> SeqDbError {
+        match &self.display_dir {
+            Some((host, shown)) => error.replace_path_prefix(host, shown),
+            None => error,
+        }
+    }
 }
 
 /// The lines that another `CSeqDB` of a database's name writes when it builds its OID list, and
@@ -2825,6 +2859,54 @@ impl SeqDb {
             })
             .collect();
         check_lmdb_names(&bases).map_err(&map_error)?;
+        let version5 = headers.first().is_some_and(|header| {
+            header
+                .lmdb_file
+                .as_ref()
+                .is_some_and(|name| !name.is_empty())
+        });
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
+        // The opening opens the LMDB file of each run of volumes, at NCBI's join of the volume's
+        // directory and the name its index holds, and compares the file's volume list with the
+        // volumes, as `SeqDb::open_tree` does: the file the metadata counts and whose taxid file
+        // it reads, which need not be the one makeblastdb wrote (a volume in the root directory,
+        // a volume of the alias file found in the current directory).
+        let lmdb_files = if version5 {
+            let counts: Vec<i32> = headers
+                .iter()
+                .map(|header| header.num_oids as i32)
+                .collect();
+            let ranges = VolumeRange::partition(&counts).map_err(|at| {
+                map_error(SeqDbError::Unsupported {
+                    path: bases[at].0.clone(),
+                    message: "a volume of 2^31 sequences or more before it makes its OIDs overlap \
+                              those of an earlier volume"
+                        .to_string(),
+                })
+            })?;
+            // Each volume's count as `Volume::num_oids` reads it: 0 where it is negative.
+            let set_volumes: Vec<filter::LmdbSetVolume<'_>> = bases
+                .iter()
+                .zip(&counts)
+                .zip(&ranges)
+                .map(|(((base, name), &count), range)| filter::LmdbSetVolume {
+                    base,
+                    lmdb_name: name.unwrap_or_default(),
+                    num_oids: u32::try_from(count).unwrap_or(0),
+                    first_oid: range.first(),
+                })
+                .collect();
+            match filter::lmdb_set(&set_volumes) {
+                Ok(_) | Err(SeqDbError::Unsupported { .. } | SeqDbError::NcbiCrashes { .. }) => {}
+                Err(error) => return Err(map_error(error)),
+            }
+            filter::lmdb_groups(&set_volumes)
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut title = Vec::new();
         alias::walk_title(
             &tree.root,
@@ -2847,18 +2929,15 @@ impl SeqDb {
         Ok(LocatedDatabase {
             title,
             date: date::database_date(&date_refs),
-            version5: headers.first().is_some_and(|header| {
-                header
-                    .lmdb_file
-                    .as_ref()
-                    .is_some_and(|name| !name.is_empty())
-            }),
+            version5,
             volume_totals: headers
                 .iter()
                 .map(|header| (header.num_oids, header.volume_length))
                 .collect(),
             volumes: tree.volumes,
             alias_files: alias_files.into_iter().collect(),
+            lmdb_files,
+            display_dir,
         })
     }
 

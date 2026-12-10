@@ -645,6 +645,13 @@ pub(super) fn lmdb_file_beside(lmdb: &[u8], letters: &str) -> Vec<u8> {
     name
 }
 
+/// The file beside the LMDB file `lmdb` with the last two letters of its extension replaced
+/// ([`lmdb_file_beside`] of its bytes, line LIB-B).
+fn lmdb_lookup_file(lmdb: &Path, letters: &str) -> PathBuf {
+    let name = crate::utils::os_bytes::path_bytes(lmdb);
+    crate::utils::os_bytes::path_from_bytes(lmdb_file_beside(&name, letters))
+}
+
 /// The volumes of a database that share one LMDB file (`CSeqDBLMDBEntry`).
 pub(super) struct LmdbEntry {
     /// The LMDB file (`.pdb`, `.ndb`).
@@ -666,8 +673,7 @@ impl LmdbEntry {
     /// ([`lmdb_file_beside`]): `tf`, `to`, `ot`, `os`. The name's bytes are the volume's
     /// header's (line LIB-B).
     fn lookup_file(&self, letters: &str) -> PathBuf {
-        let name = crate::utils::os_bytes::path_bytes(&self.lmdb);
-        crate::utils::os_bytes::path_from_bytes(lmdb_file_beside(&name, letters))
+        lmdb_lookup_file(&self.lmdb, letters)
     }
 
     /// The name NCBI's messages give the entry: the LMDB file's name without directory and
@@ -739,24 +745,9 @@ impl LmdbEntry {
         Ok(found)
     }
 
-    /// Every taxid key of the entry's `.ntf` (`CSeqDBLMDBEntry::GetDBTaxIds`, the keys of
-    /// `CSeqDBLMDB::GetDBTaxIds`, cited at `tax_files::get_db_tax_ids`), with the errors of
-    /// `tax_oids`.
+    /// Every taxid key of the entry's `.ntf` ([`lmdb_db_tax_ids`]).
     fn db_tax_ids(&self) -> Result<Vec<i32>, SeqDbError> {
-        let ntf_path = self.lookup_file("tf");
-        if !ntf_path.is_file() {
-            return Err(missing_file(&ntf_path));
-        }
-        let ntf_file = DbFile::open(&ntf_path).map_err(lmdb_file_error)?;
-        let ntf = Env::open(&ntf_file).map_err(|message| lmdb_open_error(&ntf_file, message))?;
-        tax_files::get_db_tax_ids(&ntf).map_err(|error| match error {
-            tax_files::TaxError::Data(message) => SeqDbError::Format {
-                path: ntf_path.clone(),
-                message,
-            },
-            tax_files::TaxError::Unreadable(error) => error,
-            other => SeqDbError::NotFound(other.message(&Self::base_name(&ntf_path))),
-        })
+        lmdb_db_tax_ids(&self.lmdb)
     }
 
     /// The end of the database's OIDs that the entry holds (`m_OIDEnd`, seqdblmdbset.cpp:
@@ -1337,6 +1328,144 @@ pub(super) fn tax_ids_not_found(entries: &[LmdbEntry]) -> Vec<u8> {
     .concat()
 }
 
+/// Every taxid key of the `.ntf` (`.ptf`) beside the LMDB file `lmdb`
+/// (`CSeqDBLMDBEntry::GetDBTaxIds`, the keys of `CSeqDBLMDB::GetDBTaxIds`, cited at
+/// `tax_files::get_db_tax_ids`), with the errors of `LmdbEntry::tax_oids`.
+pub(super) fn lmdb_db_tax_ids(lmdb: &Path) -> Result<Vec<i32>, SeqDbError> {
+    let ntf_path = lmdb_lookup_file(lmdb, "tf");
+    if !ntf_path.is_file() {
+        return Err(missing_file(&ntf_path));
+    }
+    let ntf_file = DbFile::open(&ntf_path).map_err(lmdb_file_error)?;
+    let ntf = Env::open(&ntf_file).map_err(|message| lmdb_open_error(&ntf_file, message))?;
+    tax_files::get_db_tax_ids(&ntf).map_err(|error| match error {
+        tax_files::TaxError::Data(message) => SeqDbError::Format {
+            path: ntf_path.clone(),
+            message,
+        },
+        tax_files::TaxError::Unreadable(error) => error,
+        other => SeqDbError::NotFound(other.message(&LmdbEntry::base_name(&ntf_path))),
+    })
+}
+
+/// A volume as `CSeqDBLMDBSet` takes it: of an opened database (`SeqDb::lmdb_entries`) or of
+/// one whose index headers alone were read (`SeqDb::locate_one_name_metadata`).
+pub(super) struct LmdbSetVolume<'a> {
+    /// The volume's path without extension.
+    pub(super) base: &'a Path,
+    /// The LMDB file name its index holds, empty for a version 4 volume.
+    pub(super) lmdb_name: &'a [u8],
+    /// Its number of OIDs as NCBI reads it (`Volume::num_oids`).
+    pub(super) num_oids: u32,
+    /// The OID of its first sequence (`VolumeRange::first`).
+    pub(super) first_oid: u32,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
+/// The LMDB file of each run of volumes that name the same one, with the volumes of the run
+/// (`CSeqDBLMDBSet`'s grouping; each path is `alias::lmdb_path`).
+pub(super) fn lmdb_groups(volumes: &[LmdbSetVolume<'_>]) -> Vec<(PathBuf, std::ops::Range<usize>)> {
+    let mut groups: Vec<(PathBuf, std::ops::Range<usize>)> = Vec::new();
+    for (at, volume) in volumes.iter().enumerate() {
+        let base = crate::utils::os_bytes::path_bytes(volume.base);
+        let lmdb = crate::utils::os_bytes::path_from_bytes(super::alias::lmdb_path(
+            &base,
+            volume.lmdb_name,
+        ));
+        match groups.last_mut() {
+            Some((path, range)) if *path == lmdb => range.end = at + 1,
+            _ => groups.push((lmdb, at..at + 1)),
+        }
+    }
+    groups
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:44-71
+// NCBI opens these entries with the database (`SeqDb::open_tree` and
+// `SeqDb::locate_one_name_metadata` read them there too). A volume of the database that the LMDB
+// file does not list, or lists with another number of OIDs, leaves NCBI's OIDs off by the
+// difference; LOSAT refuses such a database where a lookup needs its OIDs
+// (`SeqDbError::Unsupported`).
+/// The LMDB files of the version 5 volumes `volumes`, each opened with the volumes it lists and
+/// checked against the volumes of its run (`CSeqDBLMDBEntry`'s constructor).
+pub(super) fn lmdb_set(volumes: &[LmdbSetVolume<'_>]) -> Result<Vec<LmdbEntry>, SeqDbError> {
+    let groups = lmdb_groups(volumes);
+    let mut entries = Vec::with_capacity(groups.len());
+    for (lmdb, range) in groups {
+        let file = DbFile::open(&lmdb).map_err(lmdb_file_error)?;
+        let env = Env::open(&file).map_err(|message| lmdb_open_error(&file, message))?;
+        let listed = tax_files::volumes(&env).map_err(|error| {
+            error.into_seqdb(|message| {
+                if tax_files::is_ncbi_volume_error(&message) {
+                    SeqDbError::NotFound(message.into_bytes())
+                } else {
+                    SeqDbError::Format {
+                        path: lmdb.clone(),
+                        message,
+                    }
+                }
+            })
+        })?;
+        let held = &volumes[range.clone()];
+        if held.len() > listed.len() {
+            return Err(SeqDbError::NotFound(VOLUME_COUNT_ERROR.into()));
+        }
+        let mut next = 0;
+        let mut lmdb_volumes = Vec::with_capacity(listed.len());
+        let (mut total, mut included) = (0u64, 0u64);
+        for (name, count) in &listed {
+            total += u64::from(*count);
+            let holds = held.get(next).is_some_and(|volume| {
+                volume
+                    .base
+                    .file_name()
+                    .is_some_and(|base| base.as_encoded_bytes() == name.as_slice())
+            });
+            if holds {
+                if held[next].num_oids != *count {
+                    return Err(SeqDbError::Unsupported {
+                        path: lmdb.clone(),
+                        message: format!(
+                            "the LMDB file gives volume {} {count} sequences, its index {}",
+                            String::from_utf8_lossy(name),
+                            held[next].num_oids
+                        ),
+                    });
+                }
+                included += u64::from(*count);
+                next += 1;
+            }
+            let max_oid = u32::try_from(total).map_err(|_| SeqDbError::Unsupported {
+                path: lmdb.clone(),
+                message: "the LMDB file lists more sequences than a signed 32-bit count"
+                    .to_string(),
+            })?;
+            lmdb_volumes.push((max_oid, if holds { 0 } else { *count }));
+        }
+        if included == 0 {
+            return Err(SeqDbError::NotFound(VOLUME_NAME_ERROR.into()));
+        }
+        if next < held.len() {
+            return Err(SeqDbError::Unsupported {
+                path: lmdb.clone(),
+                message: format!(
+                    "the LMDB file does not list volume {}",
+                    held[next].base.display()
+                ),
+            });
+        }
+        entries.push(LmdbEntry {
+            lmdb,
+            oid_start: volumes[range.start].first_oid,
+            partial: included != total,
+            num_oids: total as u32,
+            volumes: lmdb_volumes,
+        });
+    }
+    Ok(entries)
+}
+
 /// The taxid lookup files of a version 5 database opened without a list, for the lookups
 /// of `losat blastdbcmd` (`-taxids` without `-target_only`, `-tax_info`): NCBI's
 /// `CSeqDBImpl::TaxIdsToOids` and `GetDBTaxIds` over the database's `CSeqDBLMDBSet`.
@@ -1674,26 +1803,18 @@ impl SeqDb {
         Ok(all.into_iter().flatten().chain(listed))
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:44-71
-    // NCBI opens these entries with the database (`SeqDb::open_tree` reads them there too). A
-    // volume of the database that the LMDB file does not list, or lists with another number of
-    // OIDs, leaves NCBI's OIDs off by the difference; LOSAT refuses such a database.
-    /// The LMDB file of each run of volumes that name the same one, with the volumes of the
-    /// run (`CSeqDBLMDBSet`'s grouping, cited above; each path is `alias::lmdb_path`).
-    fn lmdb_groups(&self) -> Vec<(PathBuf, std::ops::Range<usize>)> {
-        let mut groups: Vec<(PathBuf, std::ops::Range<usize>)> = Vec::new();
-        for (at, volume) in self.volumes.iter().enumerate() {
-            let name = volume.index().lmdb_file.as_deref().unwrap_or_default();
-            let base = crate::utils::os_bytes::path_bytes(volume.base());
-            let lmdb =
-                crate::utils::os_bytes::path_from_bytes(super::alias::lmdb_path(&base, name));
-            match groups.last_mut() {
-                Some((path, range)) if *path == lmdb => range.end = at + 1,
-                _ => groups.push((lmdb, at..at + 1)),
-            }
-        }
-        groups
+    /// The volumes as `CSeqDBLMDBSet` takes them ([`LmdbSetVolume`]).
+    fn lmdb_set_volumes(&self) -> Vec<LmdbSetVolume<'_>> {
+        self.volumes
+            .iter()
+            .zip(&self.volume_ranges)
+            .map(|(volume, range)| LmdbSetVolume {
+                base: volume.base(),
+                lmdb_name: volume.index().lmdb_file.as_deref().unwrap_or_default(),
+                num_oids: volume.num_oids(),
+                first_oid: range.first(),
+            })
+            .collect()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:399-405
@@ -1704,88 +1825,15 @@ impl SeqDb {
         if !self.is_version5() {
             return Vec::new();
         }
-        self.lmdb_groups()
+        lmdb_groups(&self.lmdb_set_volumes())
             .into_iter()
             .map(|(path, _)| path)
             .collect()
     }
 
-    /// The LMDB files of a version 5 database with the volumes each one lists.
+    /// The LMDB files of a version 5 database with the volumes each one lists ([`lmdb_set`]).
     pub(super) fn lmdb_entries(&self) -> Result<Vec<LmdbEntry>, SeqDbError> {
-        let groups = self.lmdb_groups();
-        let mut entries = Vec::with_capacity(groups.len());
-        for (lmdb, range) in groups {
-            let file = DbFile::open(&lmdb).map_err(lmdb_file_error)?;
-            let env = Env::open(&file).map_err(|message| lmdb_open_error(&file, message))?;
-            let listed = tax_files::volumes(&env).map_err(|error| {
-                error.into_seqdb(|message| {
-                    if tax_files::is_ncbi_volume_error(&message) {
-                        SeqDbError::NotFound(message.into_bytes())
-                    } else {
-                        SeqDbError::Format {
-                            path: lmdb.clone(),
-                            message,
-                        }
-                    }
-                })
-            })?;
-            let held = &self.volumes[range.clone()];
-            if held.len() > listed.len() {
-                return Err(SeqDbError::NotFound(VOLUME_COUNT_ERROR.into()));
-            }
-            let mut next = 0;
-            let mut volumes = Vec::with_capacity(listed.len());
-            let (mut total, mut included) = (0u64, 0u64);
-            for (name, count) in &listed {
-                total += u64::from(*count);
-                let holds = held.get(next).is_some_and(|volume| {
-                    volume
-                        .base()
-                        .file_name()
-                        .is_some_and(|base| base.as_encoded_bytes() == name.as_slice())
-                });
-                if holds {
-                    if held[next].num_oids() != *count {
-                        return Err(SeqDbError::Unsupported {
-                            path: lmdb.clone(),
-                            message: format!(
-                                "the LMDB file gives volume {} {count} sequences, its index {}",
-                                String::from_utf8_lossy(name),
-                                held[next].num_oids()
-                            ),
-                        });
-                    }
-                    included += u64::from(*count);
-                    next += 1;
-                }
-                let max_oid = u32::try_from(total).map_err(|_| SeqDbError::Unsupported {
-                    path: lmdb.clone(),
-                    message: "the LMDB file lists more sequences than a signed 32-bit count"
-                        .to_string(),
-                })?;
-                volumes.push((max_oid, if holds { 0 } else { *count }));
-            }
-            if included == 0 {
-                return Err(SeqDbError::NotFound(VOLUME_NAME_ERROR.into()));
-            }
-            if next < held.len() {
-                return Err(SeqDbError::Unsupported {
-                    path: lmdb.clone(),
-                    message: format!(
-                        "the LMDB file does not list volume {}",
-                        held[next].base().display()
-                    ),
-                });
-            }
-            entries.push(LmdbEntry {
-                lmdb,
-                oid_start: self.volume_ranges[range.start].first(),
-                partial: included != total,
-                num_oids: total as u32,
-                volumes,
-            });
-        }
-        Ok(entries)
+        lmdb_set(&self.lmdb_set_volumes())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:315-333

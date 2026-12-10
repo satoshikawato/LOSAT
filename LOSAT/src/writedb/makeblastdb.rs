@@ -18,7 +18,7 @@ use super::platform::Platform;
 use super::raw_source::{scan_leaf_tax_ids, RawCopyError, RawSeqDbSource};
 use super::taxid_set::{TaxIdMapError, TaxIdSet};
 use super::time::LocalTime;
-use super::writer::{build_lmdb_file_name, DbVersion, Indices};
+use super::writer::{DbVersion, Indices};
 use super::WriteDbError;
 use crate::blastinput::compressed::{compression_of_name, Compression};
 use crate::blastinput::ncbi_environment::{ApplicationSettings, DiagTarget, PathRules, TextPlace};
@@ -1463,10 +1463,6 @@ fn open_new_database(
     // count and length are the ones its index file holds in its header
     // (`LocatedDatabase::volume_totals`); no volume is opened.
     let totals = &located.volume_totals;
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1705-1747
-    // Without `-taxid` and `-taxid_map` every OID has tax id 0, so
-    // `number-of-taxids` is not set. `GetDBTaxIds` reads the taxids of the tax id files,
-    // which are the ones the writer gave them (`WriteDb::db_tax_ids`).
     let dbname = match output_dbname
         .iter()
         .rposition(|&byte| byte == std::path::MAIN_SEPARATOR as u8)
@@ -1484,20 +1480,27 @@ fn open_new_database(
         Err(error) => Err((*error.exception).clone()),
     }
     .map_err(|exception| MakedbError::Build(WriteDbError::Exception(exception)))?;
-    // The name of a database makeblastdb built is not empty (`build_lmdb_file_name`'s error).
-    let lmdb: Vec<std::path::PathBuf> = version5
-        .then(|| build_lmdb_file_name(new_db, is_protein).ok())
-        .flatten()
-        .map(crate::utils::os_bytes::path_from_bytes)
-        .into_iter()
-        .collect();
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1660-1667
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:2680-2683
+    // The LMDB files are those the opening opened (`GetLMDBFileNames`), at NCBI's join of each
+    // volume's directory and the name its index holds: the file makeblastdb wrote unless a
+    // volume sits in the root directory or was found in the current directory.
     let (bytes_total, bytes_to_cache, files) = db_files_metadata(
         &located.volumes,
         &located.alias_files,
-        &lmdb,
+        &located.lmdb_files,
         is_protein,
         user_path,
     );
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1740-1746
+    // `GetDBTaxIds` reads the taxid files beside those LMDB files (without `-taxid` and
+    // `-taxid_map` the writer gives every OID tax id 0, so `number-of-taxids` is not set); a
+    // file that does not read ends the run with the reader's error before the metadata file.
+    let tax_ids = if version5 {
+        Some(located.db_tax_ids().map_err(MakedbError::Database)?)
+    } else {
+        None
+    };
     let metadata = DbMetadata {
         dbname: dbname.to_vec(),
         dbtype: if is_protein { "Protein" } else { "Nucleotide" },
@@ -1511,8 +1514,7 @@ fn open_new_database(
         number_of_sequences: totals.iter().map(|(oids, _)| i64::from(*oids)).sum(),
         last_updated,
         number_of_volumes: located.volumes.len() as i32,
-        number_of_taxids: version5
-            .then(|| db.output_db().db_tax_ids())
+        number_of_taxids: tax_ids
             .filter(|tax_ids| {
                 tax_ids.len() > 1 || (tax_ids.len() == 1 && tax_ids.first() != Some(&0))
             })

@@ -223,9 +223,10 @@ fn file_length(path: impl AsRef<Path>) -> Option<i64> {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1610-1702
 // `volumes` and `alias_files` are `FindVolumePaths` of `paths` and `alias` with the last argument
 // true: each path once. `user_path` is the `-metadata_output_prefix` of makeblastdb and of
-// blastdbcmd (`metadata_user_path`). makeblastdb's `lmdbs` is the one LMDB file of the version 5
-// database it wrote, `<db>.pdb`; blastdbcmd's are the LMDB files of the database's volumes
-// (`GetLMDBFileNames`, one per `CSeqDBLMDBEntry`). The `GetDir` of `file` followed by its `GetBase`
+// blastdbcmd (`metadata_user_path`). `lmdbs` are the LMDB files of the database's volumes where
+// the reader opened them (`GetLMDBFileNames`, one per `CSeqDBLMDBEntry`): blastdbcmd's
+// `SeqDb::lmdb_file_names`, makeblastdb's `LocatedDatabase::lmdb_files` of its final opening,
+// which need not be the `<db>.pdb` it wrote. The `GetDir` of `file` followed by its `GetBase`
 // is the LMDB file's path without its extension. A file the earlier database of the same name left
 // (a `<db>.pjs` that the removal of a database of several volumes does not take) is listed and
 // counted as NCBI lists it.

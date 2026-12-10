@@ -840,11 +840,6 @@ impl<'a> BuildDatabase<'a> {
         self.log
     }
 
-    /// The database being written (`m_OutputDb`).
-    pub fn output_db(&self) -> &WriteDb {
-        &self.output_db
-    }
-
     /// `SetMaxFileSize`.
     pub fn set_max_file_size(&mut self, max_file_size: u64) {
         self.output_db.set_max_file_size(max_file_size);

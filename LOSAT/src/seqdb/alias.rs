@@ -1576,6 +1576,7 @@ fn not_found(seqtype: SeqType, name: &[u8], search: &SearchPath) -> SeqDbError {
 /// for in ([`SearchPath::find_db`], which makes it only where the answer depends on it) and that a
 /// database which is not there names in NCBI's message. The callers read no masks: `MASKLIST` is
 /// passed over (`AliasTree::gi_masks` is `None`).
+#[cfg(test)]
 pub(super) fn resolve_one_name(
     db_base: &[u8],
     seqtype: SeqType,
@@ -1604,7 +1605,7 @@ pub(super) fn host_display_dir(host_base: &[u8], report_base: &[u8]) -> Option<(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-97
-/// Same as [`resolve_one_name`], but reports `report_name` (and rewrites the host folder prefix to
+/// Same as `resolve_one_name` (the tests' entry), but reports `report_name` (and rewrites the host folder prefix to
 /// `report_name`'s folder in every diagnostic emitted while walking the alias tree) when files are
 /// located at a host-placed path (`db_base`) different from NCBI's database name.
 pub(super) fn resolve_one_name_as(

@@ -136,7 +136,7 @@ pub const LOSAT_VERSION: &str = losat_version!();
 pub const REPORT_VERSION: &str = report_version!();
 
 // No NCBI counterpart: LOSAT's words after NCBI's version on the first line of `-version` (the
-// Owner, 2026-12-10 「Q-VERLINE=A」, docs/decisions/OWNER_DECISIONS.d). Tools read BLAST's
+// Owner, 2026-12-10 「Q-VERLINE=A」, docs/decisions/OWNER_DECISIONS.d/2043.md). Tools read BLAST's
 // version from that line and stop when it holds none (ABRicate 1.4.0, Prokka 1.15.6), so the
 // line keeps NCBI's version and names LOSAT after it; the Owner's 2026-11-21 「Q1=B」 had LOSAT's
 // version alone there.

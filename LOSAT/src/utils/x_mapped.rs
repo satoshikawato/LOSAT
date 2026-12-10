@@ -137,7 +137,7 @@ pub(crate) fn x_return_unused(base: *const u8, bytes: usize) {
 /// No NCBI counterpart: the flags (`VmFlags` of `/proc/self/smaps`; `nh` = no huge pages) of the
 /// mapping that holds `address` (the unit tests of the callers of `x_advise_no_huge_pages` and
 /// `x_return_unused`).
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
 pub(crate) fn x_vm_flags_at(address: usize) -> Vec<String> {
     let smaps = std::fs::read_to_string("/proc/self/smaps").expect("smaps");
     let mut inside = false;
@@ -162,7 +162,7 @@ pub(crate) fn x_vm_flags_at(address: usize) -> Vec<String> {
 /// No NCBI counterpart: whether the page that holds `address` is resident (bit 63 of its entry in
 /// `/proc/self/pagemap`, which the kernel shows to the process itself; the unit tests of
 /// `x_return_unused`'s callers).
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
 pub(crate) fn x_page_resident(address: usize) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     let mut pagemap = std::fs::File::open("/proc/self/pagemap").expect("pagemap");

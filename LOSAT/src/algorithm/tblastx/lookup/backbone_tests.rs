@@ -33,12 +33,13 @@ fn lookup_segments_are_the_complement_of_the_masks() {
 }
 
 // No NCBI counterpart (LOSAT_X_BPDBKEEP): the unthresholded arena cuts its slabs and long chains
-// from one region while it has room (one region per 32 MiB on 64-bit glibc, else one per
-// allocation): the blocks it gives do not overlap and keep what was written to them.
+// from one region of its `XRegions` while it has room (one region per 32 MiB on 64-bit glibc,
+// else one per allocation): the blocks it gives do not overlap and keep what was written to them,
+// and `x_reset` frees the regions.
 #[test]
 fn unthresholded_slabs_are_cut_from_one_region() {
     let mut arena = XChainArena::new();
-    arena.x_unthresholded = true;
+    arena.x_unthresholded = Some(crate::utils::x_regions::XRegions::new());
     let sizes = [
         XChainArena::SLAB_INTS,
         1 << 15,
@@ -70,9 +71,14 @@ fn unthresholded_slabs_are_cut_from_one_region() {
     } else {
         sizes.len()
     };
-    assert_eq!(arena.x_unthresholded_slabs.len(), regions);
+    let used = arena.x_unthresholded.as_ref().expect("the arena's regions");
+    assert_eq!(used.x_region_bytes().len(), regions);
+    let freed = std::sync::Arc::downgrade(used);
     arena.x_reset();
-    assert!(arena.x_unthresholded_slabs.is_empty());
+    assert!(freed.upgrade().is_none(), "x_reset frees the regions");
+    assert!(arena.x_unthresholded_blocks.is_empty());
+    let fresh = arena.x_unthresholded.as_ref().expect("new regions");
+    assert!(fresh.x_region_bytes().is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:87-129

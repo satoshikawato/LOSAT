@@ -17,7 +17,7 @@ use crate::stats::karlin_calc::{
 };
 use crate::stats::KarlinParams;
 use crate::utils::matrix::{blosum62_ncbistdaa_score_row, protein_score};
-use crate::utils::x_regions::XStore;
+use crate::utils::x_regions::{XRegions, XStore};
 
 pub const AA_HITS_PER_CELL: usize = 3;
 
@@ -786,12 +786,12 @@ struct XChainArena {
     free: Vec<Vec<std::ptr::NonNull<i32>>>,
     /// Slabs of `SLAB_INTS` kept by `x_reset` for the next build (the pooled build).
     spare: Vec<Box<[i32]>>,
-    /// EXPERIMENT (LOSAT_X_BPDBKEEP): every allocation is made by `x_allocate_unthresholded`.
-    x_unthresholded: bool,
-    /// EXPERIMENT (LOSAT_X_BPDBKEEP): the regions of `x_allocate_unthresholded`.
-    x_unthresholded_slabs: Vec<Vec<i32>>,
-    /// EXPERIMENT (LOSAT_X_BPDBKEEP): the ints of the last region given out.
-    x_unthresholded_used: usize,
+    /// EXPERIMENT (LOSAT_X_BPDBKEEP): when set, every allocation is made by
+    /// `x_allocate_unthresholded`, carved from these regions.
+    x_unthresholded: Option<std::sync::Arc<XRegions>>,
+    /// EXPERIMENT (LOSAT_X_BPDBKEEP): the blocks of `x_allocate_unthresholded`; each holds the
+    /// regions, which are freed with the last of them.
+    x_unthresholded_blocks: Vec<XStore<std::mem::MaybeUninit<i32>>>,
 }
 
 impl XChainArena {
@@ -805,9 +805,8 @@ impl XChainArena {
             remaining: 0,
             free: Vec::new(),
             spare: Vec::new(),
-            x_unthresholded: false,
-            x_unthresholded_slabs: Vec::new(),
-            x_unthresholded_used: 0,
+            x_unthresholded: None,
+            x_unthresholded_blocks: Vec::new(),
         }
     }
 
@@ -819,8 +818,11 @@ impl XChainArena {
                 self.spare.push(slab);
             }
         }
-        self.x_unthresholded_slabs.clear();
-        self.x_unthresholded_used = 0;
+        if self.x_unthresholded.is_some() {
+            // The regions go back with their blocks; the next build carves from new ones.
+            self.x_unthresholded_blocks.clear();
+            self.x_unthresholded = Some(XRegions::new());
+        }
         self.cursor = std::ptr::null_mut();
         self.remaining = 0;
         for list in &mut self.free {
@@ -836,8 +838,8 @@ impl XChainArena {
                 return start;
             }
         }
-        if self.x_unthresholded {
-            return self.x_allocate_unthresholded(ints);
+        if let Some(regions) = &self.x_unthresholded {
+            return Self::x_allocate_unthresholded(regions, &mut self.x_unthresholded_blocks, ints);
         }
         let mut slab = vec![0i32; ints].into_boxed_slice();
         let start = slab.as_mut_ptr();
@@ -847,38 +849,27 @@ impl XChainArena {
     }
 
     // No NCBI counterpart (LOSAT_X_BPDBKEEP): where the ints are allocated.
-    /// `allocate(ints)` from a region that glibc maps and unmaps without raising its mmap threshold
-    /// (`utils::x_mapped::x_unthresholded_capacity`: zeroed by `calloc`, whose mapped pages are not
-    /// touched until written). The slabs and long chains are cut from the last region while it has
-    /// room, so that a build reserves the address space of one region per 32 MiB of chains, not
-    /// one per slab (3,000 human proteins x `BlastDBSpecies6` at one thread, blocks of 50,000 query
-    /// letters: VmPeak 129 -> 97 MB, RssAnon the same).
+    /// `allocate(ints)` carved from `regions` (`utils/x_regions.rs`; the block is kept in
+    /// `blocks`), which take at least
+    /// `utils::x_mapped::X_MAPPED_BYTES` each on 64-bit glibc: glibc maps and unmaps them without
+    /// raising its mmap threshold, and only the pages written are resident. The slabs and long
+    /// chains are cut from the last region while it has room, so that a build reserves the address
+    /// space of one region per 32 MiB of chains, not one per slab (3,000 human proteins x
+    /// `BlastDBSpecies6` at one thread, blocks of 50,000 query letters: VmPeak 129 -> 97 MB,
+    /// RssAnon the same), and a region left for a new one returns its pages past its blocks
+    /// (`x_mapped::x_return_unused`). The ints are not zeroed: `take`'s blocks have unspecified
+    /// contents, and every chain writes all its ints before it is read (`LookupChain::x_zeroed8`,
+    /// `LookupChain::x_resize`).
     #[inline(never)]
-    fn x_allocate_unthresholded(&mut self, ints: usize) -> *mut i32 {
-        let room = self
-            .x_unthresholded_slabs
-            .last()
-            .map_or(0, |region| region.len() - self.x_unthresholded_used);
-        if room < ints {
-            self.x_unthresholded_slabs.push(vec![
-                0i32;
-                crate::utils::x_mapped::x_unthresholded_capacity(
-                    ints,
-                    std::mem::size_of::<i32>()
-                )
-            ]);
-            self.x_unthresholded_used = 0;
-        }
-        let used = self.x_unthresholded_used;
-        let region = self
-            .x_unthresholded_slabs
-            .last_mut()
-            .expect("a region with room for the ints");
-        debug_assert!(used + ints <= region.len());
-        // SAFETY: `used + ints <= region.len()`, and the region is never resized, so the ints
-        // stay inside it, where earlier cuts do not reach, until the arena drops it.
-        let start = unsafe { region.as_mut_ptr().add(used) };
-        self.x_unthresholded_used = used + ints;
+    fn x_allocate_unthresholded(
+        regions: &std::sync::Arc<XRegions>,
+        blocks: &mut Vec<XStore<std::mem::MaybeUninit<i32>>>,
+        ints: usize,
+    ) -> *mut i32 {
+        let mut block = XStore::<std::mem::MaybeUninit<i32>>::x_uninit(Some(regions), ints);
+        let start = block.as_mut_ptr().cast::<i32>();
+        // Moving the block into the list does not move its ints.
+        blocks.push(block);
         start
     }
 
@@ -1012,7 +1003,7 @@ impl LookupBackboneChains {
         ));
         cells.resize_with(backbone_size, || None);
         let mut arena = XChainArena::new();
-        arena.x_unthresholded = true;
+        arena.x_unthresholded = Some(XRegions::new());
         Self { cells, arena }
     }
 

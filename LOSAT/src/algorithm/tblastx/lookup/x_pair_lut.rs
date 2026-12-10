@@ -283,7 +283,11 @@ impl XPairLutQuery {
     /// The lookup table of one group: the table `build_groups` filters out of the full table for
     /// the group whose lookup locations are `locations` (module comment).
     /// The backbone and the overflow array are carved from `regions`, the regions of the batch's
-    /// tables (`utils/x_regions.rs`); the build's other arrays are its own.
+    /// tables (`utils/x_regions.rs`). The build's temporaries (`counts`, `slot`, `next`: 512 KiB
+    /// at `-word_size 3`) are carved from regions of the build itself, freed when it ends: as heap
+    /// vectors they stayed in the pool threads' arenas below the blocks a build keeps there, and
+    /// held their high water (ViPTreeGen Begomovirus.40, 40 x 40 genomes at 8 threads: max RSS
+    /// +1.8 MiB, +8 %, in 9 of 10 rounds).
     pub(crate) fn x_build_group(
         &self,
         locations: &[(i32, i32)],
@@ -329,7 +333,8 @@ impl XPairLutQuery {
             // Count pass: count[w] = number of appends the reference makes to cell w from the
             // source words of this group. The bounds of the entries are taken on the way: every
             // offset of a source word with a target is an entry of the table.
-            let mut counts: Vec<u32> = vec![0; backbone_size];
+            let scratch = XRegions::new();
+            let mut counts = XStore::x_filled(&scratch, backbone_size, 0u32);
             let mut q_min = u32::MAX;
             let mut q_max = 0u32;
             for idx in 0..backbone_size {
@@ -372,10 +377,10 @@ impl XPairLutQuery {
                 crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
             let backbone_len = if compact { used } else { backbone_size };
             let mut backbone = XStore::x_filled(regions, backbone_len, BackboneCell::default());
-            let mut slot: Vec<u32> = if compact {
-                vec![0; backbone_size]
+            let mut slot = if compact {
+                XStore::x_filled(&scratch, backbone_size, 0u32)
             } else {
-                Vec::new()
+                XStore::default()
             };
             let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
             let mut pv: Vec<u32> = vec![0u32; pv_size];
@@ -393,7 +398,7 @@ impl XPairLutQuery {
             // Where the fill pass writes each cell's next offset: 0 in the cell, the start of its
             // run in the overflow array (a `usize`: a position of an array of 2^32 entries or
             // more, which a `u32` wrapped).
-            let mut next: Vec<usize> = vec![0; backbone_size];
+            let mut next = XStore::x_filled(&scratch, backbone_size, 0usize);
             let mut overflow_cursor = 0usize;
             let mut kept = 0usize;
             for (idx, &count) in counts.iter().enumerate() {

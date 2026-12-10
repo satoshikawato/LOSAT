@@ -37,6 +37,12 @@
 //! on their own, and in WebAssembly, which has no mapping, a region is the block asked for and at
 //! most `X_BLOCK_ALIGN` bytes more (from the heap, as the vector it replaces was): the same code,
 //! in effect one block per region.
+//!
+//! The chains of a BLASTP lookup build where LOSAT_X_BPDBKEEP is on (`tblastx/lookup/backbone.rs`
+//! `XChainArena::x_allocate_unthresholded`) carve their slabs and long chains from an `XRegions`
+//! of their own in the same way, freed with the build's chains, and so do the temporaries of a
+//! TBLASTX group build (`x_pair_lut.rs` `x_build_group`), freed when the build ends: one owner of
+//! such regions, and their unused tails go back as the tables' do.
 
 use std::alloc::Layout;
 use std::mem::{ManuallyDrop, MaybeUninit};
@@ -51,7 +57,8 @@ const X_BLOCK_ALIGN: usize = 64;
 const X_REGION_ALIGN: usize = 16;
 
 /// No NCBI counterpart: the regions from which the tables of one TBLASTX query batch carve their
-/// arrays (module doc). Shared through an `Arc` by every block carved from it.
+/// arrays, or the chains of one BLASTP lookup build their slabs (module doc). Shared through an
+/// `Arc` by every block carved from it.
 pub(crate) struct XRegions {
     inner: Mutex<XRegionsInner>,
 }

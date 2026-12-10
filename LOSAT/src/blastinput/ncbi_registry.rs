@@ -6,6 +6,7 @@
 //! entries before it stay in the registry, as in NCBI's. What a program does with them is
 //! `ncbi_environment`'s.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -496,16 +497,20 @@ fn read_lines(data: &[u8], ends: LineEnds) -> Result<RegistryRead, String> {
                     )?;
                     return Ok(done(entries, entry_lines, error));
                 }
-                let mut value = truncate_spaces(&str[equals + 1..]).to_vec();
-                let mut text = str.to_vec();
+                // The value and the text of the entry are the bytes of its line until a
+                // continuation line joins them.
+                let mut value = Cow::Borrowed(truncate_spaces(&str[equals + 1..]));
+                let mut text = Cow::Borrowed(str);
                 while backslashed(&value, value.len()) {
                     let Some(cont) = lines.next_line() else {
                         break;
                     };
                     line += 1;
+                    let value = value.to_mut();
                     let last = value.len() - 1;
                     value[last] = b'\n';
                     value.extend_from_slice(truncate_spaces(cont));
+                    let text = text.to_mut();
                     text.push(b'n');
                     text.extend_from_slice(cont);
                 }

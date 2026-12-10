@@ -37,9 +37,8 @@ use crate::ncbi_str::{string_to_int8, string_to_uint, string_to_uint8};
 /// top node) or one alias file.
 #[derive(Debug, Default)]
 pub(super) struct AliasNode {
-    /// The key / value lines of the alias file (`m_Values`, `read_values`), a repeated key
-    /// once with its last value; empty for the top node, whose only value is the `DBLIST` of
-    /// the names it was given.
+    /// The values of the alias file (`m_Values`, `read_values`), the last value of a repeated
+    /// key; empty for the top node, whose only value is the `DBLIST` of the names it was given.
     pub values: AliasValues,
     /// `FIRST_OID` / `LAST_OID` of the alias file as `ComputeMasks` reads them
     /// (`compute_masks`); `None` before it ran and for a node without them.
@@ -74,8 +73,8 @@ pub(super) struct AliasNode {
 impl AliasNode {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1578-1583
     /// The value of `key` in the alias file of this node (`find` of `key` in `m_Values`).
-    pub fn value(&self, key: &str) -> Option<&[u8]> {
-        self.values.get(key.as_bytes())
+    pub fn value(&self, key: AliasKey) -> Option<&[u8]> {
+        self.values.get(key)
     }
 }
 
@@ -131,7 +130,13 @@ pub(super) struct AliasTree {
 }
 
 /// The alias keys whose value is a path (`compute_masks`).
-const PATH_KEYS: [&str; 5] = ["OIDLIST", "GILIST", "TILIST", "SEQIDLIST", "TAXIDLIST"];
+const PATH_KEYS: [AliasKey; 5] = [
+    AliasKey::OidList,
+    AliasKey::GiList,
+    AliasKey::TiList,
+    AliasKey::SeqIdList,
+    AliasKey::TaxIdList,
+];
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:232-262
 /// Extensions that `s_SeqDB_DBExists` (`SearchPath::find`) checks for a database name, in NCBI's
@@ -606,18 +611,11 @@ pub(crate) fn report_names(dbname: &[u8]) -> Vec<Vec<u8>> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:689-710
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:406-436
-// `SEQDB_ISEOL` of `x` is true for a newline or a carriage return (seqdbgeneral.hpp:192). A
-// key that appears again replaces the earlier value: NCBI swaps the value into the map's entry
-// of the name (seqdbalias.cpp:446-449), a map's lookup per line. The keys are sorted once at the
-// end here (a stable sort keeps one key's lines in file order, and the last stays), so that a
-// large file that is not an alias file (many lines of distinct first words) is read in
-// O(n log n) as NCBI reads it, not in the square of its lines, in its own bytes and an entry a
-// line. The keys are ordered by their length first (`key_order`): keys of an alias file mostly
-// differ in length, so the sort and each lookup compare two lengths, and compare bytes only for
-// keys of one length.
-/// The key / value lines of the alias file `text` (`m_Values`).
-fn read_values(mut text: Vec<u8>) -> AliasValues {
-    let mut entries: Vec<[usize; 4]> = Vec::new();
+// `SEQDB_ISEOL` of `x` is true for a newline or a carriage return (seqdbgeneral.hpp:192).
+/// Reads the key / value lines of the alias file `text` as NCBI reads them: makes the tabs of each
+/// value spaces, and gives `line` the bytes and the start and end of the key and of the value of
+/// each line that has a key, in the order of the file.
+fn alias_lines(text: &mut [u8], mut line: impl FnMut(&[u8], [usize; 4])) {
     let ep = text.len();
     let mut p = 0;
     while p < ep {
@@ -647,49 +645,114 @@ fn read_values(mut text: Vec<u8>) -> AliasValues {
                 }
             }
             if name_end != p {
-                entries.push([p, name_end, spacep, end]);
+                line(text, [p, name_end, spacep, end]);
             }
         }
         p = eolp + 1;
     }
-    entries.sort_by(|a, b| key_order(&text[a[0]..a[1]], &text[b[0]..b[1]]));
-    entries.dedup_by(|later, kept| {
-        let same = text[later[0]..later[1]] == text[kept[0]..kept[1]];
-        if same {
-            *kept = *later;
-        }
-        same
-    });
-    AliasValues { text, entries }
 }
 
-/// The order of the keys in `AliasValues`: by length, then by bytes. Any total order of the bytes
-/// finds a key as NCBI's map does; no one reads the keys in order.
-fn key_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:446-449
+// A key that appears again replaces the earlier value: NCBI swaps the value into the map's entry
+// of the name, a map's lookup per line. LOSAT looks up only the keys of `AliasKey`, so it keeps
+// the place of the last value of each of them, a slot a key, made at the first of them: a line
+// costs one match of its key, a file of many lines (a large file that is not an alias file, many
+// lines of distinct first words) is read in time that grows with its size, not with the square of
+// its lines, and a lookup is one index.
+/// The values of the alias file `text` (`m_Values`).
+fn read_values(mut text: Vec<u8>) -> AliasValues {
+    let mut values: Option<Box<AliasSlots>> = None;
+    alias_lines(&mut text, |bytes, [key, key_end, start, end]| {
+        if let Some(key) = AliasKey::of(&bytes[key..key_end]) {
+            values.get_or_insert_with(Box::default)[key as usize] = Some((start, end));
+        }
+    });
+    AliasValues { text, values }
+}
+
+/// The start and end of the last value of each `AliasKey` in the bytes of an alias file.
+type AliasSlots = [Option<(usize, usize)>; AliasKey::COUNT];
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:938
+/// The keys of an alias file that LOSAT reads. NCBI keeps every key of the file in `m_Values` and
+/// finds these there by their names; no other key is looked up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AliasKey {
+    DbList,
+    Title,
+    MaskList,
+    NSeq,
+    Length,
+    MinSeqLength,
+    StatsNSeq,
+    StatsTotLen,
+    FirstOid,
+    LastOid,
+    OidList,
+    OidMaskType,
+    MembBit,
+    GiList,
+    TiList,
+    SeqIdList,
+    TaxIdList,
+}
+
+impl AliasKey {
+    /// The number of keys.
+    const COUNT: usize = AliasKey::TaxIdList as usize + 1;
+
+    /// The key whose name in an alias file is `name`, its bytes compared as NCBI's map compares
+    /// them (all of them, case kept); `None` for a name that LOSAT does not look up.
+    fn of(name: &[u8]) -> Option<AliasKey> {
+        Some(match name {
+            b"DBLIST" => AliasKey::DbList,
+            b"TITLE" => AliasKey::Title,
+            b"MASKLIST" => AliasKey::MaskList,
+            b"NSEQ" => AliasKey::NSeq,
+            b"LENGTH" => AliasKey::Length,
+            b"MIN_SEQ_LENGTH" => AliasKey::MinSeqLength,
+            b"STATS_NSEQ" => AliasKey::StatsNSeq,
+            b"STATS_TOTLEN" => AliasKey::StatsTotLen,
+            b"FIRST_OID" => AliasKey::FirstOid,
+            b"LAST_OID" => AliasKey::LastOid,
+            b"OIDLIST" => AliasKey::OidList,
+            b"OID_MASK_TYPE" => AliasKey::OidMaskType,
+            b"MEMB_BIT" => AliasKey::MembBit,
+            b"GILIST" => AliasKey::GiList,
+            b"TILIST" => AliasKey::TiList,
+            b"SEQIDLIST" => AliasKey::SeqIdList,
+            b"TAXIDLIST" => AliasKey::TaxIdList,
+            _ => return None,
+        })
+    }
+
+    /// The key of the ID list of `kind`.
+    fn of_list(kind: IdListKind) -> AliasKey {
+        match kind {
+            IdListKind::Gi => AliasKey::GiList,
+            IdListKind::Ti => AliasKey::TiList,
+            IdListKind::Si => AliasKey::SeqIdList,
+            IdListKind::TaxId => AliasKey::TaxIdList,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:430
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:938
 /// The values of an alias file as NCBI's reader keeps them (`m_Values`, a
-/// `map<string, string>`): the bytes of the file, the tabs of its values made spaces, and for
-/// each key the place of the key and of its last value in them, in `key_order`.
+/// `map<string, string>`), for the keys that LOSAT reads: the bytes of the file, the tabs of its
+/// values made spaces, and for each `AliasKey` the start and end of its last value in them
+/// (`None`: a file without any of them, and the top node).
 #[derive(Debug, Default)]
 pub(super) struct AliasValues {
     text: Vec<u8>,
-    /// The key's start and end and the value's start and end in `text`, a key once.
-    entries: Vec<[usize; 4]>,
+    values: Option<Box<AliasSlots>>,
 }
 
 impl AliasValues {
     /// The value of the key `key` (`find` of `key` in `m_Values`).
-    #[inline]
-    fn get(&self, key: &[u8]) -> Option<&[u8]> {
-        let at = self
-            .entries
-            .binary_search_by(|entry| key_order(&self.text[entry[0]..entry[1]], key))
-            .ok()?;
-        let [_, _, start, end] = self.entries[at];
+    fn get(&self, key: AliasKey) -> Option<&[u8]> {
+        let (start, end) = self.values.as_ref()?[key as usize]?;
         Some(&self.text[start..end])
     }
 }
@@ -711,7 +774,7 @@ fn gi_mask_list(root: &AliasNode, names: usize) -> Option<Vec<Vec<u8>>> {
     if names != 1 {
         return None;
     }
-    let value = subnode.value("MASKLIST")?;
+    let value = subnode.value(AliasKey::MaskList)?;
     Some(
         split_quoted(value, false)
             .into_iter()
@@ -1032,7 +1095,7 @@ impl Resolver<'_, '_> {
             ),
         };
         let values = read_values(bytes);
-        let dblist = values.get(b"DBLIST").unwrap_or(&[]);
+        let dblist = values.get(AliasKey::DbList).unwrap_or(&[]);
         let entries: Vec<Vec<u8>> = split_quoted(dblist, false)
             .into_iter()
             .map(fix_delimiters)
@@ -1688,7 +1751,7 @@ pub(super) fn walk_title(
     volume_title: &dyn Fn(&[u8]) -> Option<Vec<u8>>,
     title: &mut Vec<u8>,
 ) {
-    if let Some(value) = node.value("TITLE") {
+    if let Some(value) = node.value(AliasKey::Title) {
         join_delim(title, value);
         return;
     }
@@ -1718,7 +1781,7 @@ enum Reached<'a> {
 /// leaves NCBI's.
 fn walk_nodes<'a>(
     node: &'a AliasNode,
-    key: &str,
+    key: AliasKey,
     visit: &mut dyn FnMut(Reached<'a>) -> Result<(), NcbiException>,
 ) -> Result<(), NcbiException> {
     if let Some(value) = node.value(key) {
@@ -1809,7 +1872,7 @@ impl AliasTotals {
 /// `STATS_TOTLEN`: `StringToUInt8`; `MIN_SEQ_LENGTH`: `StringToUInt`, read as an `int`).
 pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)) -> AliasTotals {
     let mut nseq: i64 = 0;
-    let nseq = walk_nodes(root, "NSEQ", &mut |reached| {
+    let nseq = walk_nodes(root, AliasKey::NSeq, &mut |reached| {
         let add = match reached {
             Reached::Value(value) => string_to_int8(value, 0)?,
             Reached::Volume(path) => i64::from(volume(path).0),
@@ -1819,7 +1882,7 @@ pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)
     })
     .map(|()| nseq);
     let mut length: u64 = 0;
-    let length = walk_nodes(root, "LENGTH", &mut |reached| {
+    let length = walk_nodes(root, AliasKey::Length, &mut |reached| {
         let add = match reached {
             Reached::Value(value) => string_to_uint8(value)?,
             Reached::Volume(path) => volume(path).1,
@@ -1829,7 +1892,7 @@ pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)
     })
     .map(|()| length);
     let mut min = i32::MAX;
-    let min_seq_length = walk_nodes(root, "MIN_SEQ_LENGTH", &mut |reached| {
+    let min_seq_length = walk_nodes(root, AliasKey::MinSeqLength, &mut |reached| {
         // `new_min` (an `int`) is set from `NStr::StringToUInt` of `value`: a value of 2^31 or more
         // is a negative `int`.
         let new_min = match reached {
@@ -1841,7 +1904,7 @@ pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)
     })
     .map(|()| min);
     let mut stats_nseq: i64 = 0;
-    let stats_nseq = walk_nodes(root, "STATS_NSEQ", &mut |reached| {
+    let stats_nseq = walk_nodes(root, AliasKey::StatsNSeq, &mut |reached| {
         if let Reached::Value(value) = reached {
             stats_nseq = stats_nseq.wrapping_add(string_to_int8(value, 0)?);
         }
@@ -1849,7 +1912,7 @@ pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)
     })
     .map(|()| stats_nseq);
     let mut stats_totlen: u64 = 0;
-    let stats_totlen = walk_nodes(root, "STATS_TOTLEN", &mut |reached| {
+    let stats_totlen = walk_nodes(root, AliasKey::StatsTotLen, &mut |reached| {
         if let Reached::Value(value) = reached {
             stats_totlen = stats_totlen.wrapping_add(string_to_uint8(value)?);
         }
@@ -1901,15 +1964,15 @@ pub(super) fn compute_masks_recording(
     mut record: Option<&mut Vec<Vec<u8>>>,
 ) -> Result<(), SeqDbError> {
     let convert = |value: &[u8]| string_to_uint(value).map_err(SeqDbError::Ncbi);
-    let first_oid = node.value("FIRST_OID").map(convert).transpose()?;
-    let last_oid = node.value("LAST_OID").map(convert).transpose()?;
+    let first_oid = node.value(AliasKey::FirstOid).map(convert).transpose()?;
+    let last_oid = node.value(AliasKey::LastOid).map(convert).transpose()?;
     if first_oid.is_some() || last_oid.is_some() {
         node.range = Some(OidRange {
             first_oid,
             last_oid,
         });
     }
-    if let Some(value) = node.value("OIDLIST") {
+    if let Some(value) = node.value(AliasKey::OidList) {
         let mut path = combine_path(&node.db_path, value);
         if let Some(log) = record.as_deref_mut() {
             push_unique(log, path.clone());
@@ -1924,7 +1987,7 @@ pub(super) fn compute_masks_recording(
         }
         node.oid_list = Some(path);
         node.oid_mask_type = node
-            .value("OID_MASK_TYPE")
+            .value(AliasKey::OidMaskType)
             .map(convert)
             .transpose()?
             .unwrap_or(0);
@@ -1932,9 +1995,9 @@ pub(super) fn compute_masks_recording(
     node.lists.clear();
     for kind in IdListKind::ALL {
         if kind == IdListKind::TaxId {
-            node.memb_bit = node.value("MEMB_BIT").map(convert).transpose()?;
+            node.memb_bit = node.value(AliasKey::MembBit).map(convert).transpose()?;
         }
-        let Some(value) = node.value(kind.key()) else {
+        let Some(value) = node.value(AliasKey::of_list(kind)) else {
             continue;
         };
         if value.contains(&b' ') {
@@ -1997,10 +2060,10 @@ pub(super) fn reads_id_lists(node: &AliasNode, version5: bool) -> bool {
 /// `node` (`NeedTotalsScan`): a node with `GILIST`, `TILIST`, `SEQIDLIST`, `TAXIDLIST` or
 /// `OIDLIST` is reached without passing a node that has both `NSEQ` and `LENGTH`.
 pub(super) fn needs_totals_scan(node: &AliasNode) -> bool {
-    if node.value("NSEQ").is_some() && node.value("LENGTH").is_some() {
+    if node.value(AliasKey::NSeq).is_some() && node.value(AliasKey::Length).is_some() {
         return false;
     }
-    if PATH_KEYS.iter().any(|key| node.value(key).is_some()) {
+    if PATH_KEYS.iter().any(|&key| node.value(key).is_some()) {
         return true;
     }
     node.subnodes.iter().any(needs_totals_scan)
@@ -3938,27 +4001,37 @@ fn join_delim(a: &mut Vec<u8>, b: &[u8]) {
     a.extend_from_slice(b);
 }
 
-/// The values that `read_values` keeps of `bytes`, each found by its key, as pairs in the order of
-/// their keys' bytes (the order of NCBI's map).
+/// The key / value pairs of `bytes` read as NCBI reads an alias file (`m_Values`: each key once
+/// with its last value, in the order of the keys' bytes). For each `AliasKey`, `read_values` keeps
+/// the same value, and no other.
 #[cfg(test)]
 pub(super) fn test_read_values(bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut pairs = std::collections::BTreeMap::new();
+    alias_lines(&mut bytes.to_vec(), |text, [key, key_end, start, end]| {
+        pairs.insert(text[key..key_end].to_vec(), text[start..end].to_vec());
+    });
     let values = read_values(bytes.to_vec());
-    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = values
-        .entries
-        .iter()
-        .map(|&[key, key_end, value, value_end]| {
-            assert_eq!(
-                values.get(&values.text[key..key_end]),
-                Some(&values.text[value..value_end])
-            );
-            (
-                values.text[key..key_end].to_vec(),
-                values.text[value..value_end].to_vec(),
-            )
-        })
-        .collect();
-    pairs.sort();
-    pairs
+    let mut found = 0;
+    for (name, value) in &pairs {
+        if let Some(key) = AliasKey::of(name) {
+            assert_eq!(values.get(key), Some(value.as_slice()));
+            found += 1;
+        }
+    }
+    let kept = values
+        .values
+        .as_ref()
+        .map_or(0, |slots| slots.iter().flatten().count());
+    assert_eq!(kept, found);
+    pairs.into_iter().collect()
+}
+
+/// The value of the key named `name` that `read_values` keeps of `bytes`.
+#[cfg(test)]
+pub(super) fn test_read_value(bytes: &[u8], name: &[u8]) -> Option<Vec<u8>> {
+    read_values(bytes.to_vec())
+        .get(AliasKey::of(name)?)
+        .map(<[u8]>::to_vec)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:929-958

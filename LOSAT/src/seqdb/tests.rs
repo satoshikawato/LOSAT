@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-use super::alias::{test_read_values, test_split_quoted};
+use super::alias::{test_read_value, test_read_values, test_split_quoted};
 use super::header::{decode_defline_set, decode_defline_taxids, holds_a_seqid};
 use super::index::IndexFile;
 use super::*;
@@ -1710,24 +1710,26 @@ fn alias_lines_keep_the_bytes_that_are_not_text() {
 // alias file of `blastdb_aliastool -logfile`) has many lines whose first words differ. A search
 // through the keys read so far for each line made the read take the square of the lines (a
 // debug build: 1 MiB of such lines 25.7 s, 16 MiB of random bytes 57.2 s); NCBI's map
-// (`m_Values`, seqdbalias.cpp:446-449) takes O(log n) a line, and so does one sort of the keys.
-// 400,000 distinct keys take well under a second this way in a test build, and the square search
-// 8e10 comparisons, minutes on any machine (100,000 took 8.3 s): the bound is that far from both.
+// (`m_Values`, seqdbalias.cpp:446-449) takes O(log n) a line, and LOSAT's match of each key with
+// the keys it reads one step a line. 400,000 distinct keys take well under a second this way in a
+// test build, and the square search 8e10 comparisons, minutes on any machine (100,000 took
+// 8.3 s): the bound is that far from both. The last `DBLIST` is the one kept.
 #[test]
 fn a_large_file_of_distinct_keys_is_read_without_a_search_per_line() {
     let lines = 400_000u32;
-    let mut bytes = Vec::with_capacity(lines as usize * 11);
+    let mut bytes = Vec::with_capacity(lines as usize * 11 + 18);
     for i in 0..lines {
         bytes.extend_from_slice(format!("K{i:09}\n").as_bytes());
+        if i == lines / 2 {
+            bytes.extend_from_slice(b"DBLIST a\n");
+        }
     }
+    bytes.extend_from_slice(b"DBLIST b\n");
     let start = std::time::Instant::now();
-    let values = test_read_values(&bytes);
+    let dblist = test_read_value(&bytes, b"DBLIST");
     let took = start.elapsed();
-    assert_eq!(values.len(), lines as usize);
-    let at = values
-        .binary_search_by(|(key, _)| key.as_slice().cmp(b"K000123456".as_slice()))
-        .unwrap();
-    assert!(values[at].1.is_empty());
+    assert_eq!(dblist.as_deref(), Some(b"b".as_slice()));
+    assert_eq!(test_read_value(&bytes, b"K000123456"), None);
     assert!(took < std::time::Duration::from_secs(30), "{took:?}");
 }
 

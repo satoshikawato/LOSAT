@@ -1,4 +1,5 @@
 use super::*;
+use crate::ncbi_app::files::LineEnds;
 use crate::utils::test_dir::TempDir;
 
 // The file makeblastdb 2.17.0 wrote for the three proteins of survey A's
@@ -84,13 +85,22 @@ fn metadata(volumes: usize, pad: usize) -> DbMetadata {
 
 /// The metadata file's text (when it is a regular file: `/dev/full` reads without end), its
 /// messages and how the write ended: the exception that ends makeblastdb, or the end of the
-/// file's stream.
+/// file's stream; written with the line ends of NCBI's Linux build (the bytes as they are).
 fn written(
     path: &str,
     metadata: &DbMetadata,
 ) -> (Option<Vec<u8>>, String, Result<StreamEnd, &'static str>) {
+    written_as(path, metadata, LineEnds::Unix)
+}
+
+/// `written` with the line ends of the text mode of `line_ends`.
+fn written_as(
+    path: &str,
+    metadata: &DbMetadata,
+    line_ends: LineEnds,
+) -> (Option<Vec<u8>>, String, Result<StreamEnd, &'static str>) {
     let mut err = Vec::new();
-    let escaped = write_metadata_file(path.as_bytes(), true, metadata, &mut err);
+    let escaped = write_metadata_file(path.as_bytes(), true, metadata, line_ends, &mut err);
     let pjs = format!("{path}.pjs");
     let text = std::fs::metadata(&pjs)
         .is_ok_and(|meta| meta.is_file())
@@ -108,6 +118,30 @@ fn the_metadata_file_holds_the_object_and_a_line_feed() {
         let metadata = metadata(volumes, 3);
         let (text, err, escaped) = written(&db_path(&tmp), &metadata);
         assert_eq!(text, Some(metadata.to_json()), "{volumes}");
+        assert_eq!((err.as_str(), escaped), ("", Ok(StreamEnd::Written)));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1309
+// makeblastdb opens the metadata file without `ios::binary` (`ofstream out(name)`): on Windows
+// the C runtime writes each `\n` of the text as `\r\n`, also in the parts of a text longer than
+// the serializer's buffer, whatever platform the test runs on.
+#[test]
+fn on_windows_the_metadata_file_s_lines_end_in_crlf() {
+    for volumes in [1, 130] {
+        let tmp = TempDir::unique(&format!("metadata-crlf{volumes}"));
+        let metadata = metadata(volumes, 3);
+        let (text, err, escaped) = written_as(&db_path(&tmp), &metadata, LineEnds::Windows);
+        let crlf: Vec<u8> = metadata
+            .to_json()
+            .iter()
+            .flat_map(|&byte| match byte {
+                b'\n' => b"\r\n".to_vec(),
+                _ => vec![byte],
+            })
+            .collect();
+        assert!(metadata.to_json().len() > 4096 || volumes == 1, "{volumes}");
+        assert_eq!(text, Some(crlf), "{volumes}");
         assert_eq!((err.as_str(), escaped), ("", Ok(StreamEnd::Written)));
     }
 }

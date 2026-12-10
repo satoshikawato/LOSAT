@@ -22,7 +22,7 @@ use super::lmdb::{
     lmdb_file_name, lmdb_map_size_from_env, LmdbEnvSettings, WriteDbLmdb, WriteDbTaxId,
 };
 use super::mask_data::{MaskWriter, MaskedRanges};
-use super::ofstream::{OfStream, StreamBuf};
+use super::ofstream::{OfStream, StreamBuf, TextOfStream};
 use super::platform::Platform;
 pub use super::volume::Indices;
 use super::volume::{IndexScratch, Volume};
@@ -1292,10 +1292,11 @@ impl WriteDb {
             masklist.extend_from_slice(name);
             masklist.push(b' ');
         }
-        let mut alias =
-            OfStream::create(&crate::utils::os_bytes::path_of_bytes(&self.alias_name()));
-        let line_ends = self.platform.text_line_ends;
-        let mut insert = |text: &[u8]| alias.insert(&line_ends.text_file_bytes(text));
+        let mut alias = TextOfStream::create_text(
+            &crate::utils::os_bytes::path_of_bytes(&self.alias_name()),
+            self.platform.text_line_ends,
+        );
+        let mut insert = |text: &[u8]| alias.insert(text);
         insert(b"#\n# Alias file created: ");
         insert(&self.date);
         insert(b"\n#\n");
@@ -1310,6 +1311,11 @@ impl WriteDb {
             insert(&masklist);
             insert(b"\n");
         }
+    }
+
+    /// The platform whose makeblastdb the files follow.
+    pub(crate) fn platform(&self) -> Platform {
+        self.platform
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1655-1674

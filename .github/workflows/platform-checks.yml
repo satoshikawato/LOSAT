@@ -22,9 +22,12 @@ name: Platform checks
 #    and the macOS jobs were the queue (2026-10-16: six per pull request, three to four hours of
 #    runner time each).
 #  - full (push to main, the weekly schedule, workflow_dispatch): the pull-request set plus
-#    outputs on macOS x64 and tests on macOS arm64 and macOS x64. nightly.yml (job `dev-platform`)
-#    also starts a full run of dev each day when dev's head moved, as pull requests into dev run
-#    no platform job.
+#    outputs on macOS x64 and tests on macOS arm64 and macOS x64. That is six macOS jobs (the
+#    outputs of the two macOS platforms and the two parts of each one's tests), one more than
+#    the account runs at a time: the sixth waits until one of the others ends, and more wait
+#    while other runs (another full run, a pull request into main) hold macOS runners.
+#    nightly.yml (job `dev-platform`) also starts a full run of dev each day when dev's head
+#    moved, as pull requests into dev run no platform job.
 # Pull requests always start the workflow (so that `platform checks result` exists and can be
 # required), but its jobs run only when the engine, the Cargo files or this workflow's own files
 # change and the pull request is not a draft (a draft runs them when it is marked ready for
@@ -240,12 +243,13 @@ jobs:
   # (`--lib`: one test binary, the whole crate compiled with cfg(test)); `rest`, the crate as a
   # library, `losat`, the examples and the integration tests, then the doc tests.
   # Built in one job (until 2026-12), the rustc of the unit tests and the library's ran together:
-  # on 2026-12-09 (run 48352324961) the build took 145 min on macOS arm64 (3 CPUs, 7 GB; 29 min
-  # on 2026-11-24) and 102 min on macOS x64 (4 CPUs, 14 GB; 47.5 min), and both jobs hit the
-  # limit below. With the test profile at -j 3 (development host, 2026-12-10) the one build took
-  # 1,412 s with its rustc processes at 15.1 GB at most together; `lib` takes 933 s and 13.6 GB,
-  # `rest` 847 s and 7.1 GB. 256 codegen units instead of 16 left the unit tests' rustc at
-  # 12.7 GB for 52 % more CPU time (9.3 GB of it are taken before code generation starts).
+  # the build of v0.2.0's candidate C5 (e6bb70549e, run 48352324961 on 2026-12-09) took 145 min
+  # on macOS arm64 (3 CPUs, 7 GB; 29 min in run 45409026507 on 2026-11-24) and 102 min on macOS
+  # x64 (4 CPUs, 14 GB; 47.5 min), and both jobs hit the limit below. C5 built with the test
+  # profile at -j 3 on the development host (Linux x64, 2026-12-10): the one build took 1,412 s
+  # with its rustc processes at 15.1 GB at most together; `lib` takes 933 s and 13.6 GB, `rest`
+  # 847 s and 7.1 GB. 256 codegen units instead of 16 left the unit tests' rustc at 12.7 GB for
+  # 52 % more CPU time (9.3 GB of it are taken before code generation starts).
   tests:
     name: cargo test (${{ matrix.id }} ${{ matrix.part }})
     needs: [changes]

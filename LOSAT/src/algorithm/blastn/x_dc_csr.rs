@@ -980,12 +980,15 @@ pub(super) fn build(
     unsafe { assemble(offsets, qs, cells, n_words) }
 }
 
-/// No NCBI counterpart (scheduling only): a spin barrier for the `n` threads of one
-/// `rayon::broadcast` (`x_disc_lookup_par::csr`): the last of the `n` arrivals resets the count
-/// and bumps the generation, the others wait until it changes (spinning `SPINS` times, then
-/// yielding the CPU on native targets; WebAssembly only spins). A thread that panics between
-/// barriers (`Poison`, unwinding builds only: the release profile aborts) makes the waiting
-/// threads panic instead of waiting for it forever.
+/// No NCBI counterpart (scheduling only): a barrier for the `n` threads of one
+/// `rayon::broadcast` (`x_disc_lookup_par::csr`, `x_mb_lookup_once`'s pool builds): the last of
+/// the `n` arrivals resets the count and bumps the generation, the others wait until it changes
+/// (spinning `SPINS` times, then yielding the CPU on native targets until they have yielded for
+/// `YIELDING`, and then asleep on `woken` until the last arrival wakes them; WebAssembly only
+/// spins). The last arrival takes the lock only when a thread sleeps
+/// (`sleepers`), so a pass where no waiter sleeps costs it one atomic load. A thread that panics
+/// between barriers (`Poison`, unwinding builds only: the release profile aborts) makes the
+/// waiting threads panic instead of waiting for it forever.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -995,21 +998,45 @@ pub(super) struct SpinBarrier {
     count: AtomicUsize,
     generation: AtomicUsize,
     poisoned: std::sync::atomic::AtomicBool,
+    /// The waiters asleep on `woken` (under `sleeping`).
+    sleepers: AtomicUsize,
+    sleeping: std::sync::Mutex<()>,
+    woken: std::sync::Condvar,
 }
 
 /// No NCBI counterpart (scheduling only): the spins of a thread waiting at a `SpinBarrier` before
-/// it yields its CPU at every further check (native targets). Where each thread of the pool has a
-/// CPU, a yield finds nothing else to run and the waiter checks again at once; where the threads
-/// outnumber the free CPUs (a pool of more threads than CPUs, other processes running), a
-/// spinning waiter holds the CPU that a thread still to arrive needs. 2^16 spins made
-/// `csr_on_a_pool_lists_the_chains` (pools of 2, 3 and 5 threads, chunks down to one position)
-/// take 354.6 s on 3 CPUs, 2^8 10.6 s (8.2 s on 32 free CPUs; development host,
-/// `taskset -c 29-31`, 2026-12-10).
+/// it yields its CPU (native targets). A spinning waiter holds its CPU, which, where the threads
+/// outnumber the free CPUs, a thread still to arrive needs: with 2^16 spins (until 2026-12),
+/// `x_disc_lookup_par`'s `csr_on_a_pool_lists_the_chains` took 1,502.7 s on a macOS x64 runner
+/// (v0.2.0's candidate C5, e6bb70549e, Platform checks run 48352324961), with 2^8 spins and
+/// yields after them 161.9 s (rl4-c6-macos at 578bcac3c9, run 48460095397).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 const SPINS: u32 = 1 << 8;
+
+/// No NCBI counterpart (scheduling only): how long a thread waiting at a `SpinBarrier` yields its
+/// CPU after its spins before it sleeps until the last arrival wakes it (native targets).
+/// Where each thread has a CPU, a pass mostly ends within this time and the waiter, awake, sees
+/// the change at once; waking sleepers there made the table builds slower (a sleeper's CPU has
+/// to wake up). Where the threads outnumber the free CPUs (a pool of more threads than
+/// CPUs, other processes running), a waiter that spins or yields stays runnable and shares a CPU
+/// with the thread still to arrive; asleep, it leaves the CPU to it. Workstation (Xeon 6338,
+/// 2026-12-10; ci.yml's test profile and the release profile of rl4-c6-macos at b40d544739, the
+/// form chosen at run time): on 3 CPUs shared with 2 busy processes (nextest's other tests),
+/// `x_mb_lookup_once`'s `csr_on_a_pool_is_the_serial_build` took 41.1 to 45.5 s and
+/// `x_disc_lookup_par`'s `csr_on_a_pool_lists_the_chains` 34.9 s, against 354.2 and 348.3 s
+/// with yields alone (at 57911d9861) and 21.2 and 28.0 s asleep after 2^6 spins. Asleep after
+/// the spins, the release table builds on idle CPUs took longer (MG1655 query, PsCLPV subject:
+/// dc-megablast at 16 threads 25 to 37 ms, blastn task at 8 threads 45 to 66.5 ms); with 300 us
+/// of yields they took as long as with yields alone (medians within 1 ms at 2, 4, 8 and 16
+/// threads), with 100 us not at 16 threads (24 to 27 ms, 31 to 39 ms).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+const YIELDING: std::time::Duration = std::time::Duration::from_micros(300);
 
 /// Held by each thread of a build that waits at a `SpinBarrier`: poisons the barrier when the
 /// thread unwinds.
@@ -1026,7 +1053,8 @@ pub(super) struct Poison<'a>(pub(super) &'a SpinBarrier);
 impl Drop for Poison<'_> {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            self.0.poisoned.store(true, Ordering::Release);
+            self.0.poisoned.store(true, Ordering::SeqCst);
+            self.0.wake();
         }
     }
 }
@@ -1042,6 +1070,9 @@ impl SpinBarrier {
             count: AtomicUsize::new(0),
             generation: AtomicUsize::new(0),
             poisoned: std::sync::atomic::AtomicBool::new(false),
+            sleepers: AtomicUsize::new(0),
+            sleeping: std::sync::Mutex::new(()),
+            woken: std::sync::Condvar::new(),
         }
     }
 
@@ -1049,20 +1080,59 @@ impl SpinBarrier {
         let g = self.generation.load(Ordering::Acquire);
         if self.count.fetch_add(1, Ordering::AcqRel) + 1 == self.n {
             self.count.store(0, Ordering::Relaxed);
-            self.generation.store(g.wrapping_add(1), Ordering::Release);
+            self.generation.store(g.wrapping_add(1), Ordering::SeqCst);
+            self.wake();
             return;
         }
         let mut spins = 0u32;
+        // when the spins ended (native targets)
+        let mut yielding: Option<std::time::Instant> = None;
         while self.generation.load(Ordering::Acquire) == g {
             if self.poisoned.load(Ordering::Acquire) {
                 panic!("DCCSR: another thread of the table's build panicked");
             }
-            if cfg!(target_arch = "wasm32") || spins < SPINS {
+            if spins < SPINS {
                 std::hint::spin_loop();
                 spins += 1;
-            } else {
+            } else if cfg!(target_arch = "wasm32") {
+                std::hint::spin_loop();
+            } else if yielding
+                .get_or_insert_with(std::time::Instant::now)
+                .elapsed()
+                < YIELDING
+            {
                 std::thread::yield_now();
+            } else {
+                self.sleep(g);
             }
+        }
+    }
+
+    /// Sleeps on `woken` until the generation is no longer `g` or the barrier is poisoned. The
+    /// sleeper counts itself and checks both under `sleeping`; `wake`'s caller changes one of
+    /// them before it reads `sleepers` (both sequentially consistent), so either it sees the
+    /// sleeper and notifies it under the lock, or the sleeper sees the change and does not sleep.
+    fn sleep(&self, g: usize) {
+        use std::sync::PoisonError;
+        let mut sleeping = self.sleeping.lock().unwrap_or_else(PoisonError::into_inner);
+        self.sleepers.fetch_add(1, Ordering::SeqCst);
+        while self.generation.load(Ordering::SeqCst) == g && !self.poisoned.load(Ordering::SeqCst) {
+            sleeping = self
+                .woken
+                .wait(sleeping)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        self.sleepers.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Wakes the sleepers after the generation changed or the barrier was poisoned.
+    fn wake(&self) {
+        if self.sleepers.load(Ordering::SeqCst) != 0 {
+            let _sleeping = self
+                .sleeping
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.woken.notify_all();
         }
     }
 }

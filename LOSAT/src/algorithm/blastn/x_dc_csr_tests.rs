@@ -471,3 +471,82 @@ fn the_size_rule_takes_a_quarter_of_the_cells() {
     assert!(wanted(1 << 20, 1 << 22));
     assert!(wanted(usize::MAX, 1 << 22));
 }
+
+/// Arrives at `bar` (of 2 threads) first and sleeps at once (`SpinBarrier::sleep`, which `wait`
+/// takes after its spins and `YIELDING` of yields); returns the generation it waited on.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn arrive_and_sleep(bar: &SpinBarrier) -> usize {
+    let g = bar.generation.load(Ordering::Acquire);
+    assert_eq!(bar.count.fetch_add(1, Ordering::AcqRel), 0);
+    bar.sleep(g);
+    g
+}
+
+/// Returns once the other thread of `bar` has arrived and sleeps (it counts itself under the
+/// lock, so a `wake` from now on finds it waiting).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn until_the_other_sleeps(bar: &SpinBarrier) {
+    while bar.count.load(Ordering::SeqCst) != 1 || bar.sleepers.load(Ordering::SeqCst) != 1 {
+        std::thread::yield_now();
+    }
+}
+
+// The barrier's sleep: a waiter asleep wakes when the last thread arrives, pass after pass, and
+// the barrier is left as a new one (no sleeper, no arrival).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_sleeping_waiter_wakes_when_the_last_thread_arrives() {
+    let bar = SpinBarrier::new(2);
+    std::thread::scope(|s| {
+        let sleeper = s.spawn(|| {
+            for _ in 0..200 {
+                let g = arrive_and_sleep(&bar);
+                assert_eq!(bar.generation.load(Ordering::Acquire), g.wrapping_add(1));
+            }
+        });
+        for _ in 0..200 {
+            until_the_other_sleeps(&bar);
+            bar.wait();
+        }
+        sleeper.join().unwrap();
+    });
+    assert_eq!(bar.generation.load(Ordering::SeqCst), 200);
+    assert_eq!(bar.count.load(Ordering::SeqCst), 0);
+    assert_eq!(bar.sleepers.load(Ordering::SeqCst), 0);
+    assert!(!bar.poisoned.load(Ordering::SeqCst));
+}
+
+// The barrier's sleep: a thread that unwinds holding its `Poison` wakes a waiter asleep, which
+// finds the barrier poisoned and the generation unchanged (`wait` then panics).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_sleeping_waiter_wakes_when_a_thread_of_the_build_panics() {
+    let bar = SpinBarrier::new(2);
+    std::thread::scope(|s| {
+        let sleeper = s.spawn(|| arrive_and_sleep(&bar));
+        until_the_other_sleeps(&bar);
+        let panicked = s
+            .spawn(|| {
+                let _poison = Poison(&bar);
+                panic!("a thread of the build panics");
+            })
+            .join();
+        assert!(panicked.is_err());
+        let g = sleeper.join().unwrap();
+        assert_eq!(bar.generation.load(Ordering::SeqCst), g);
+    });
+    assert!(bar.poisoned.load(Ordering::SeqCst));
+    assert_eq!(bar.sleepers.load(Ordering::SeqCst), 0);
+}

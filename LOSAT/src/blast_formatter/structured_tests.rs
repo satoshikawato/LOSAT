@@ -446,13 +446,22 @@ fn swapped(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/");
     let absolute = format!("{dir}{db}");
-    let swap = |bytes: Vec<u8>| {
+    // A JSON report (`-outfmt 13`, `15`) writes the name as a JSON string, where each `\` of the
+    // directory (Windows: `D:\a\...`) is `\\` and a `"` is `\"`; standard error and XML write it
+    // as it is.
+    let absolute_out = if matches!(format, "13" | "15") {
+        absolute.replace('\\', r"\\").replace('"', r#"\""#)
+    } else {
+        absolute.clone()
+    };
+    let swap_to = |bytes: Vec<u8>, to: &str| {
         if db.is_empty() {
             bytes
         } else {
-            swapped(&bytes, db.as_bytes(), absolute.as_bytes())
+            swapped(&bytes, db.as_bytes(), to.as_bytes())
         }
     };
+    let swap = |bytes: Vec<u8>| swap_to(bytes, &absolute);
     let read = |path: String| std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let input = swap(read(format!("{dir}in/{archive}.asn")));
     let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", format]
@@ -463,8 +472,9 @@ fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
     let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
     // NCBI's bytes in LOSAT's words, as the fixture rows compare them (tests/masker_fixtures.rs
     // `expected_row`).
-    let want_out = swap(
+    let want_out = swap_to(
         crate::wording::losat_output_bytes(&read(format!("{dir}ncbi/{row}.out"))).into_owned(),
+        &absolute_out,
     );
     let want_err =
         swap(crate::wording::losat_bytes(&read(format!("{dir}ncbi/{row}.err"))).into_owned());

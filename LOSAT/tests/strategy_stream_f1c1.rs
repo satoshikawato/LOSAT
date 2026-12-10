@@ -50,6 +50,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod temp_support;
+use temp_support::NULL_DEVICE;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 const BATCHES: [(&str, &str, &str, &str); 5] = [
@@ -91,7 +94,7 @@ fn engine() -> PathBuf {
 
 fn clean_env(cmd: &mut Command) {
     cmd.env("BLAST_USAGE_REPORT", "false")
-        .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
+        .env("LOSAT_BLASTX_WORKER_LOG", NULL_DEVICE);
     for (name, _) in std::env::vars() {
         if name.starts_with("LOSAT_X_")
             || name.starts_with("NCBI")

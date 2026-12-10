@@ -743,6 +743,754 @@ def build_webassembly(wasm_csv: Path) -> list[dict[str, object]]:
     return rows
 
 
+# ---------------------------------------------------------------------------
+# Spec v2.2 tables (MAN s4): Tier 1 search cases and their figure views, Suite E whole-tool rows, SCOPe40 AUC1 arms.
+# Written only when the matching options are given; the schema is in the MAN line's SNAPSHOT_SCHEMA_V22.md.
+# ---------------------------------------------------------------------------
+
+V22_MODE_ORDER = [spec[3] for spec in MODES_ORDER]
+V22_MODE_GROUP = {spec[3]: spec[0] for spec in MODES_ORDER}
+V22_SUITE_A_CASE = {spec[3]: f"A_{spec[1]}" for spec in MODES_ORDER}
+STANDARD_GRID_MODE = {spec[1]: spec[3] for spec in MODES_ORDER}
+D3_THREADS = (1, 2, 4, 8, 16)
+DIST_EXCLUDED_SUITES = frozenset({"suite_d3", "suite_g1_wasm", "suite_c"})
+ARMS = ("ncbi", "losat")
+
+# Spec v2.2 case catalog (bench_v2/scripts/run_tier1_bench.py build_catalog) for v2.0-format Tier 1 rows, which carry
+# no query/DB columns: case -> (mode, query asset, target asset, query_len_class, lineage); assets are MANIFEST.tsv
+# asset ids, so sizes and counts come from MANIFEST. D3_<x> uses the A_<x> entry (D3 mirrors Suite A).
+CASE_META: dict[str, tuple[str, str, str, str, str]] = {
+    "A_mb": ("megablast", "draft200", "db_ref_prok_rep_genomes", "contig/genome", "Bacteria"),
+    "A_dc": ("dc-megablast", "mmus_cdna_2000", "db_hsap_dna", "transcript", "Metazoa"),
+    "A_bn": ("blastn", "amp100", "db_silva144_nr99", "short", "Bacteria"),
+    "A_bns": ("blastn-short", "short_mirna_sgrna_1000", "db_hsap_dna", "ultra-short", "Metazoa"),
+    "A_bp": ("blastp", "hsap_q250", "db_swissprot", "protein", "Metazoa"),
+    "A_bpff": ("blastp-fast", "sp4_first3000", "db_swissprot", "protein", "Metazoa"),
+    "A_bx": ("blastx", "hsap_cdna_250", "db_swissprot", "transcript", "Metazoa"),
+    "A_tbn": ("tblastn", "hsap_p50", "db_hsap_dna", "protein", "Metazoa"),
+    "A_tbx": ("tblastx", "dmel_cdna_20", "db_drer_cdna", "transcript", "Metazoa"),
+    "A_psi": ("psiblast", "ecoli_100", "db_swissprot", "protein", "Bacteria"),
+    "A_rps": ("rpsblast", "mg1655_proteome", "db_cdd", "protein", "Bacteria"),
+    "A_rpstbn": ("rpstblastn", "mg5k_100", "db_cdd", "contig/genome", "Bacteria"),
+    "B1_bn_pair": ("blastn", "mg1655_genome", "sakai_genome", "contig/genome", "Bacteria"),
+    "B1_bp_pair": ("blastp", "sp4_first3000", "scer_proteome_sp6", "protein", "Metazoa"),
+    "B1_tbx_phage": ("tblastx", "phage10", "phage10", "contig/genome", "Virus/Phage"),
+    "B1_tbx_cand": ("tblastx", "txB_q", "txB_s", "contig/genome", "Bacteria"),
+    "B2_mb_mt": ("megablast", "reads1e5", "db_16s_all", "short", "Mixed"),
+    "B2_bp_mt": ("blastp", "hsap_q250", "db_swissprot", "protein", "Metazoa"),
+    "B2_bns_mt": ("blastn-short", "short_mirna_sgrna_1000", "db_hsap_dna", "ultra-short", "Metazoa"),
+    "B3_ont_silva_mb": ("megablast", "ont_zymo_10000", "db_silva144_nr99", "long-read", "Mixed"),
+    "B3_ont_rpr_mb": ("megablast", "ont_zymo_2000", "db_ref_prok_rep_genomes", "long-read", "Mixed"),
+    "B3_ont_rpr_dc": ("dc-megablast", "ont_zymo_2000", "db_ref_prok_rep_genomes", "long-read", "Mixed"),
+    "B3_hifi_rpr_mb": ("megablast", "hifi_zymo_1000", "db_ref_prok_rep_genomes", "long-read", "Mixed"),
+    "B3_hifi_cnt_mb": ("megablast", "hifi_zymo_1000", "db_core_nt", "long-read", "Mixed"),
+    "D1N_abr": ("megablast", "draft200", "db_abr_genes", "contig/genome", "Bacteria"),
+    "D1N_16s": ("megablast", "draft200", "db_16s_all", "contig/genome", "Bacteria"),
+    "D1N_silva": ("megablast", "draft200", "db_silva144_nr99", "contig/genome", "Bacteria"),
+    "D1N_rpr_warm": ("megablast", "draft200", "db_ref_prok_rep_genomes", "contig/genome", "Bacteria"),
+    "D1P_bp_scer": ("blastp", "hsap_q100", "db_scer_pep", "protein", "Metazoa"),
+    "D1P_bp_dmel": ("blastp", "hsap_q100", "db_dmel_pep", "protein", "Metazoa"),
+    "D1P_bp_sprot": ("blastp", "hsap_q100", "db_swissprot", "protein", "Metazoa"),
+    "D1P_bx_scer": ("blastx", "hsap_cdna_100", "db_scer_pep", "transcript", "Metazoa"),
+    "D1P_bx_dmel": ("blastx", "hsap_cdna_100", "db_dmel_pep", "transcript", "Metazoa"),
+    "D1P_bx_sprot": ("blastx", "hsap_cdna_100", "db_swissprot", "transcript", "Metazoa"),
+    "D1T_tbn_ecoli": ("tblastn", "hsap_p20", "db_mg1655", "protein", "Metazoa"),
+    "D1T_tbn_dmel": ("tblastn", "hsap_p20", "db_dmel_dna", "protein", "Metazoa"),
+    "D1T_tbn_drer": ("tblastn", "hsap_p20", "db_drer_dna", "protein", "Metazoa"),
+    "D1T_tbn_hsap": ("tblastn", "hsap_p20", "db_hsap_dna", "protein", "Metazoa"),
+    "D1T_tbx_ecoli": ("tblastx", "dmel_cdna_20", "db_mg1655", "transcript", "Metazoa"),
+    "D1T_tbx_dmel": ("tblastx", "dmel_cdna_20", "db_dmel_dna", "transcript", "Metazoa"),
+    "D1T_tbx_drer": ("tblastx", "dmel_cdna_20", "db_drer_dna", "transcript", "Metazoa"),
+    "D2_mb_1e4": ("megablast", "reads1e4", "db_16s_all", "short", "Mixed"),
+    "D2_mb_1e5": ("megablast", "reads1e5", "db_16s_all", "short", "Mixed"),
+    "D2_mb_1e6": ("megablast", "reads1e6", "db_16s_all", "short", "Mixed"),
+    "D2_bp_100": ("blastp", "hsap_p100", "db_swissprot", "protein", "Metazoa"),
+    "D2_bp_1k": ("blastp", "hsap_p1k", "db_swissprot", "protein", "Metazoa"),
+    "D2_bp_10k": ("blastp", "hsap_p10k", "db_swissprot", "protein", "Metazoa"),
+}
+
+# MAN Decision 25 (v2.1) changed these cases' inputs, so their v2.0-format rows take no catalog metadata.
+DECISION25_CASES = frozenset({
+    "A_bn", "A_bns", "A_bp", "A_bpff", "A_bx", "A_tbx", "B2_bns_mt", "B2_bp_mt",
+    "B3_ont_rpr_mb", "B3_ont_rpr_dc", "B3_hifi_rpr_mb", "B3_hifi_cnt_mb",
+})
+
+# Fig 3 named-DB points (never joined by a line): case -> display label.
+NAMED_DB_LABELS: dict[str, str] = {
+    "D1N_abr": "abr_genes",
+    "D1N_16s": "16S",
+    "D1N_silva": "SILVA 144",
+    "D1N_rpr_warm": "ref_prok",
+    "D1N_rpr_cold": "ref_prok (cold)",
+    "D1N_cnt_warm": "core_nt",
+    "D1N_cnt_cold": "core_nt (cold)",
+    "D1P_bp_scer": "S. cer. pep",
+    "D1P_bp_dmel": "D. mel. pep",
+    "D1P_bp_sprot": "Swiss-Prot",
+    "D1P_bp_ur50": "UniRef50",
+    "D1P_bx_scer": "S. cer. (bx)",
+    "D1P_bx_dmel": "D. mel. (bx)",
+    "D1P_bx_sprot": "Swiss-Prot (bx)",
+    "D1P_bx_ur50": "UniRef50 (bx)",
+    "D1T_tbn_ecoli": "MG1655 (tbn)",
+    "D1T_tbn_dmel": "D. mel. DNA (tbn)",
+    "D1T_tbn_drer": "D. rer. DNA (tbn)",
+    "D1T_tbn_hsap": "GRCh38 (tbn)",
+    "D1T_tbx_ecoli": "MG1655 (tbx)",
+    "D1T_tbx_dmel": "D. mel. DNA (tbx)",
+    "D1T_tbx_drer": "D. rer. DNA (tbx)",
+}
+# Dev standard scaling panel db_size (megablast, 210 contigs): (case, inputs_ext key, toolmt key or None for the
+# bench-v020-ext 16-thread runs, cache, named-DB case it anchors in named_dbs.tsv).
+DB_SIZE_SCALING_CASES: list[tuple[str, str, str | None, str, str]] = [
+    ("m3_abr", "m3_abr", None, "warm", "D1N_abr"),
+    ("m3_16s", "m3_16s", None, "warm", "D1N_16s"),
+    ("m3_rpr", "m3_rpr", None, "warm", "D1N_rpr_warm"),
+    ("m3_rprc", "m3_rpr", "M3_rprc", "cold", "D1N_rpr_cold"),
+    ("m3_cnt", "m3_cnt", "M3_cnt", "warm", "D1N_cnt_warm"),
+    ("m3_cntc", "m3_cnt", "M3_cntc", "cold", "D1N_cnt_cold"),
+]
+QUERY_VOLUME_SERIES: dict[str, str] = {
+    "D2_mb": "megablast: short reads vs 16S rRNA",
+    "D2_bp": "blastp: human proteins vs Swiss-Prot",
+}
+# Nested subset family -> (display label, MANIFEST asset of the full DB = the 1/1 point).
+SUBSET_FAMILIES: dict[str, tuple[str, str]] = {
+    "rpr": ("ref_prok", "db_ref_prok_rep_genomes"),
+    "ur50": ("UniRef50", "db_uniref50"),
+}
+SCOP_TOOL_ORDER = ("NCBI BLAST+", "LOSAT", "DIAMOND", "MMseqs2")
+SCOP_SHA256 = "85ec793791a78c0d6ffc2dbfcfbbed46962f1c37b540be1e2588d52f2fd2b820"
+
+TIER1_COLUMNS = (
+    "suite", "case", "program", "form", "threads", "mt_mode", "cache", "round", "arm", "wall_s",
+    "maxrss_kb", "rss_anon_kb", "rss_file_kb", "rc", "rows", "sha16", "note",
+)
+TIER1_V22_COLUMNS = ("mode", "tree_rss_peak_kb", "query_len_class", "query_seqs", "db_bytes", "db_residues", "lineage")
+TIER1_VALUE_FIELDS = ("wall_s", "maxrss_kb", "rss_anon_kb", "rss_file_kb", "tree_rss_peak_kb", "rows")
+SUITE_E_COLUMNS = (
+    "case", "tool", "dataset_kind", "program_primary", "threads", "round", "arm", "tool_wall_s",
+    "tree_rss_peak_kb", "tree_anon_peak_kb", "tree_file_peak_kb", "blast_calls", "blast_search_calls", "blast_sum_s",
+    "blast_union_s", "blast_peak_rss_kb", "peak_in_blast", "rc", "output_files", "output_sha16", "masked_fields", "note",
+)
+SUITE_E_VALUE_FIELDS = (
+    "tool_wall_s", "blast_union_s", "blast_sum_s", "tree_rss_peak_kb", "tree_anon_peak_kb", "tree_file_peak_kb",
+    "blast_peak_rss_kb", "blast_calls", "blast_search_calls", "output_files",
+)
+
+VIEW_FIELDS = [
+    "threads", "cache", "ncbi_status", "losat_status", "ncbi_wall_s", "losat_wall_s", "ncbi_rss_mib", "losat_rss_mib",
+    "ncbi_anon_mib", "losat_anon_mib", "same_output", "speedup", "mem_share_pct", "source", "build",
+]
+SEARCH_CASE_FIELDS = [
+    "case", "suite", "mode", "mode_group", "program", "form", "threads", "mt_mode", "cache", "db_name",
+    "query_len_class", "query_seqs", "db_bytes", "db_residues", "hit_density", "lineage", "meta_source",
+    "ncbi_status", "losat_status", "ncbi_rounds", "losat_rounds", "ncbi_wall_s", "losat_wall_s",
+    "ncbi_rss_mib", "losat_rss_mib", "ncbi_anon_mib", "losat_anon_mib", "ncbi_file_mib", "losat_file_mib",
+    "ncbi_tree_rss_mib", "losat_tree_rss_mib", "ncbi_out_rows", "losat_out_rows", "same_output", "speedup",
+    "mem_share_pct", "suite_a_rep", "dist_eligible", "dist_note", "source", "build", "note",
+]
+IDENTITY_SWEEP_FIELDS = ["mode", "case", "identity_pct", "query_seqs", "db_name", "db_bytes", *VIEW_FIELDS]
+DB_SUBSET_FIELDS = [
+    "family", "family_label", "mode", "case", "frac_label", "frac", "frac_display", "seqs", "residues", "disk_bytes",
+    *VIEW_FIELDS,
+]
+NAMED_DB_FIELDS = ["case", "label", "mode", "db_name", "db_bytes", "anchor", *VIEW_FIELDS]
+QUERY_VOLUME_FIELDS = ["series", "series_label", "mode", "case", "n_queries", "db_name", "db_bytes", *VIEW_FIELDS]
+THREAD_SCALING_FIELDS = [
+    "series_id", "series_source", "mode", "case", "series_complete", "preferred_series", *VIEW_FIELDS,
+]
+WHOLE_TOOL_FIELDS = [
+    "case", "tool", "dataset_kind", "program", "threads", "rounds", "ncbi_status", "losat_status",
+    "ncbi_rounds", "losat_rounds", "ncbi_tool_wall_s", "losat_tool_wall_s", "whole_tool_speedup",
+    "ncbi_blast_union_s", "losat_blast_union_s", "blast_only_speedup", "ncbi_blast_sum_s", "losat_blast_sum_s",
+    "blast_share_ncbi", "blast_share_losat", "blast_calls_ncbi", "blast_search_calls_ncbi", "ncbi_blast_s_per_call",
+    "passes_1s_blast_rule", "ncbi_tree_rss_mib", "losat_tree_rss_mib", "mem_share_pct", "ncbi_tree_anon_mib",
+    "losat_tree_anon_mib", "ncbi_tree_file_mib", "losat_tree_file_mib", "ncbi_blast_peak_rss_mib",
+    "losat_blast_peak_rss_mib", "peak_in_blast_ncbi", "peak_in_blast_losat", "final_output_same",
+    "ncbi_output_files", "losat_output_files", "masked_fields", "source", "build", "note",
+]
+SCOP_FIELDS = [
+    "tool", "version", "mode", "setting_label", "query_set", "n_queries", "threads", "auc1", "wall_s", "s_per_query",
+    "speedup_vs_blastp", "maxrss_mib", "anon_mib", "losat_eq_ncbi", "same_output_as_ncbi", "ncbi_pair_mode",
+    "baseline", "build_sha", "from_query_set", "from_n_queries", "from_auc1", "from_s_per_query",
+    "from_speedup_vs_blastp", "source", "build",
+]
+
+_TIMEOUT_NOTE_RE = re.compile(r"timeout_(\d+)s")
+_ABS_PATH_RE = re.compile(r"/[^\s'\"|,;:()]+")
+
+
+def classify_status(rc: int, note: str) -> str:
+    if rc == 0:
+        return "ok"
+    if "did_not_finish_under" in note or rc == 137:
+        return "cap_64g"
+    m = _TIMEOUT_NOTE_RE.search(note)
+    if m:
+        return f"timeout_{m.group(1)}s"
+    if rc == 124:
+        return "timeout"
+    return f"fail_{rc}"
+
+
+def _fmt(val: float | None, dp: int) -> str:
+    return "" if val is None else f"{val:.{dp}f}"
+
+
+def _mib(kib: float | None) -> float | None:
+    return None if kib is None else kib / 1024.0
+
+
+def _ratio(num: float | None, den: float | None) -> float | None:
+    return None if num is None or den is None or den <= 0 else num / den
+
+
+def _int_field(row: dict[str, str], key: str, ctx: str) -> int:
+    raw = (row.get(key) or "").strip()
+    try:
+        return int(raw)
+    except ValueError:
+        sys.exit(f"invalid integer {key}={raw!r} in {ctx}")
+
+
+def _float_or_none(raw: str | None, key: str, ctx: str) -> float | None:
+    raw = (raw or "").strip()
+    if raw in ("", "-"):
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        sys.exit(f"invalid number {key}={raw!r} in {ctx}")
+
+
+def short_note(note: str, limit: int = 160) -> str:
+    text = _ABS_PATH_RE.sub(lambda m: m.group(0).rstrip("/").rsplit("/", 1)[-1], note)
+    text = " ".join(text.replace("\"", "'").split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def parse_label_path(spec: str, opt: str) -> tuple[str, Path]:
+    label, sep, path = spec.partition("=")
+    if not sep or not label.strip() or not path.strip():
+        sys.exit(f"{opt} expects LABEL=PATH, got {spec!r}")
+    p = Path(path.strip())
+    if not p.is_file():
+        sys.exit(f"missing completed input file: {p}")
+    return label.strip(), p
+
+
+def read_checked_tsv(path: Path, required: tuple[str, ...]) -> list[dict[str, str]]:
+    rows = read_tsv(path)
+    if not rows:
+        sys.exit(f"no rows in {path}")
+    missing = [c for c in required if c not in rows[0]]
+    if missing:
+        sys.exit(f"missing column(s) {missing} in {path}")
+    for r in rows:
+        if None in r:
+            sys.exit(f"malformed row in {path}: {r}")
+    return rows
+
+
+def aggregate_arm(rows: list[dict[str, str]], fields: tuple[str, ...], ctx: str) -> dict[str, object]:
+    """One arm of one case: warm-up (round 0) ignored; ok only if every counted round has rc 0; medians of the ok
+    rounds, else of the failing rounds."""
+    counted = sorted((r for r in rows if _int_field(r, "round", ctx) != 0), key=lambda r: _int_field(r, "round", ctx))
+    if not counted:
+        sys.exit(f"only warm-up rows for {ctx}")
+    failing = [r for r in counted if _int_field(r, "rc", ctx) != 0]
+    if failing:
+        first = failing[0]
+        status = classify_status(_int_field(first, "rc", ctx), first.get("note") or "")
+        used = failing
+    else:
+        status, used = "ok", counted
+    values: dict[str, float | None] = {}
+    for f in fields:
+        nums = [v for v in (_float_or_none(r.get(f), f, ctx) for r in used) if v is not None]
+        values[f] = statistics.median(nums) if nums else None
+    return {"status": status, "rounds": len(counted), "values": values, "rows": used}
+
+
+def load_manifest(path: Path) -> dict[str, dict[str, str]]:
+    rows = read_checked_tsv(path, ("asset_id", "role", "sequences", "residues", "disk_bytes"))
+    out: dict[str, dict[str, str]] = {}
+    for r in rows:
+        aid = r["asset_id"].strip()
+        if aid in out:
+            sys.exit(f"duplicate asset_id {aid!r} in {path}")
+        out[aid] = r
+    return out
+
+
+def _manifest_int(manifest: dict[str, dict[str, str]], aid: str, key: str) -> int:
+    if aid not in manifest:
+        sys.exit(f"MANIFEST has no asset {aid!r}")
+    raw = (manifest[aid].get(key) or "").strip()
+    try:
+        return int(raw)
+    except ValueError:
+        sys.exit(f"MANIFEST asset {aid!r} has no integer {key}: {raw!r}")
+
+
+def _manifest_db_by_bytes(manifest: dict[str, dict[str, str]]) -> dict[int, str]:
+    seen: dict[int, list[str]] = defaultdict(list)
+    for aid, r in manifest.items():
+        if r["role"] in ("db", "subject", "query_subject"):
+            raw = (r.get("disk_bytes") or "").strip()
+            if raw.isdigit():
+                seen[int(raw)].append(aid)
+    return {b: ids[0] for b, ids in seen.items() if len(ids) == 1}
+
+
+def case_meta(case: str) -> tuple[str, str, str, str, str] | None:
+    if case in CASE_META:
+        return CASE_META[case]
+    if case.startswith("D3_"):
+        return CASE_META.get("A_" + case[3:])
+    return None
+
+
+def is_decision25_case(case: str) -> bool:
+    return case in DECISION25_CASES or (case.startswith("D3_") and "A_" + case[3:] in DECISION25_CASES)
+
+
+def load_tier1(specs: list[tuple[str, Path]]) -> tuple[dict[tuple[str, int, int, str], tuple[str, Path, list[dict[str, str]]]], int]:
+    """Tier 1 rows (Spec v2.0 and v2.2 runner format) keyed (case, threads, mt_mode, cache); earlier files win."""
+    keyed: dict[tuple[str, int, int, str], tuple[str, Path, list[dict[str, str]]]] = {}
+    skipped_utility = 0
+    for label, path in specs:
+        rows = read_checked_tsv(path, TIER1_COLUMNS)
+        is_v22 = "mode" in rows[0]
+        if is_v22:
+            missing = [c for c in TIER1_V22_COLUMNS if c not in rows[0]]
+            if missing:
+                sys.exit(f"missing v2.2 column(s) {missing} in {path}")
+        groups: dict[tuple[str, int, int, str], list[dict[str, str]]] = defaultdict(list)
+        seen: set[tuple[object, ...]] = set()
+        for r in rows:
+            if r["form"].strip() == "utility":
+                skipped_utility += 1
+                continue
+            ctx = f"{path} case {r['case']}"
+            key = (r["case"].strip(), _int_field(r, "threads", ctx), _int_field(r, "mt_mode", ctx), r["cache"].strip())
+            arm = r["arm"].strip()
+            if arm not in ARMS:
+                sys.exit(f"unknown arm {arm!r} in {ctx}")
+            rk = (*key, arm, _int_field(r, "round", ctx))
+            if rk in seen:
+                sys.exit(f"duplicate Tier 1 row {rk} in {path}")
+            seen.add(rk)
+            groups[key].append(r)
+        for key, grp in groups.items():
+            if key not in keyed:
+                keyed[key] = (label, path, grp)
+    return keyed, skipped_utility
+
+
+def _same_output(arms: dict[str, dict[str, object]], ctx: str) -> str:
+    if any(arms[a]["status"] != "ok" for a in ARMS):
+        return ""
+    shas = [require_single_sha16([row_sha16(r) for r in arms[a]["rows"]], f"{ctx} {a}") for a in ARMS]
+    return "yes" if shas[0] == shas[1] else "no"
+
+
+def build_search_cases(
+    tier1: dict[tuple[str, int, int, str], tuple[str, Path, list[dict[str, str]]]],
+    manifest: dict[str, dict[str, str]],
+) -> list[dict[str, object]]:
+    db_by_bytes = _manifest_db_by_bytes(manifest)
+    out: list[dict[str, object]] = []
+    for key, (label, path, rows) in tier1.items():
+        case, threads, mt_mode, cache = key
+        ctx = f"{path} {key}"
+        first = rows[0]
+        for col in ("suite", "program", "form"):
+            if len({r[col].strip() for r in rows}) != 1:
+                sys.exit(f"{col} differs across rows of {ctx}")
+        cm = case_meta(case)
+        if "mode" in first:
+            for col in ("mode", "query_len_class", "query_seqs", "db_bytes", "db_residues", "lineage"):
+                if len({r[col].strip() for r in rows}) != 1:
+                    sys.exit(f"{col} differs across rows of {ctx}")
+            mode = first["mode"].strip()
+            qlen, lineage = first["query_len_class"].strip(), first["lineage"].strip()
+            qseqs = _int_field(first, "query_seqs", ctx)
+            db_bytes = _int_field(first, "db_bytes", ctx)
+            db_res = _int_field(first, "db_residues", ctx)
+            db_name = db_by_bytes.get(db_bytes, "")
+            meta_source = "row"
+            if cm is not None and first["form"].strip() == "db":
+                exp = (cm[0], _manifest_int(manifest, cm[1], "sequences"), _manifest_int(manifest, cm[2], "disk_bytes"))
+                if (mode, qseqs, db_bytes) != exp:
+                    sys.exit(f"{ctx}: (mode, query_seqs, db_bytes) {(mode, qseqs, db_bytes)} != catalog/MANIFEST {exp}")
+        elif cm is None:
+            sys.exit(f"{ctx}: v2.0-format row of a case without catalog metadata (add it to CASE_META)")
+        elif is_decision25_case(case):
+            mode, qlen, lineage, qseqs, db_bytes, db_res, db_name = cm[0], "", "", None, None, None, ""
+            meta_source = "none_v20_inputs"
+        else:
+            mode, qlen, lineage = cm[0], cm[3], cm[4]
+            qseqs = _manifest_int(manifest, cm[1], "sequences")
+            db_bytes = _manifest_int(manifest, cm[2], "disk_bytes")
+            db_res = _manifest_int(manifest, cm[2], "residues")
+            db_name = cm[2]
+            meta_source = "case_meta"
+        if mode not in V22_MODE_GROUP:
+            sys.exit(f"{ctx}: unknown mode {mode!r}")
+        arms = {a: aggregate_arm([r for r in rows if r["arm"].strip() == a], TIER1_VALUE_FIELDS, f"{ctx} {a}")
+                for a in ARMS if any(r["arm"].strip() == a for r in rows)}
+        rec: dict[str, object] = {
+            "case": case, "suite": first["suite"].strip(), "mode": mode, "mode_group": V22_MODE_GROUP[mode],
+            "program": first["program"].strip(), "form": first["form"].strip(), "threads": threads,
+            "mt_mode": mt_mode, "cache": cache, "db_name": db_name, "query_len_class": qlen,
+            "query_seqs": "" if qseqs is None else qseqs, "db_bytes": "" if db_bytes is None else db_bytes,
+            "db_residues": "" if db_res is None else db_res, "lineage": lineage, "meta_source": meta_source,
+        }
+        vals: dict[str, dict[str, float | None]] = {}
+        for a in ARMS:
+            agg = arms.get(a)
+            v = agg["values"] if agg else {f: None for f in TIER1_VALUE_FIELDS}
+            vals[a] = v
+            rec[f"{a}_status"] = agg["status"] if agg else "not_run"
+            rec[f"{a}_rounds"] = agg["rounds"] if agg else ""
+            rec[f"{a}_wall_s"] = _fmt(v["wall_s"], 4)
+            rec[f"{a}_rss_mib"] = _fmt(_mib(v["maxrss_kb"]), 2)
+            rec[f"{a}_anon_mib"] = _fmt(_mib(v["rss_anon_kb"]), 2)
+            rec[f"{a}_file_mib"] = _fmt(_mib(v["rss_file_kb"]), 2)
+            rec[f"{a}_tree_rss_mib"] = _fmt(_mib(v["tree_rss_peak_kb"]), 2)
+            rec[f"{a}_out_rows"] = "" if v["rows"] is None else _fmt(v["rows"], 0 if float(v["rows"]).is_integer() else 1)
+        both_ok = all(rec[f"{a}_status"] == "ok" for a in ARMS)
+        rec["same_output"] = _same_output(arms, ctx) if both_ok else ""
+        rec["speedup"] = _fmt(_ratio(vals["ncbi"]["wall_s"], vals["losat"]["wall_s"]), 4) if both_ok else ""
+        share = _ratio(vals["losat"]["maxrss_kb"], vals["ncbi"]["maxrss_kb"])
+        rec["mem_share_pct"] = _fmt(None if share is None else 100.0 * share, 4) if both_ok else ""
+        dens_arm = next((a for a in ("losat", "ncbi") if rec[f"{a}_status"] == "ok"), None)
+        dens = _ratio(vals[dens_arm]["rows"], float(qseqs)) if dens_arm and qseqs else None
+        rec["hit_density"] = _fmt(dens, 4)
+        rec["suite_a_rep"] = "yes" if case == V22_SUITE_A_CASE[mode] else "no"
+        rec["source"], rec["build"] = path.stem, label
+        rec["note"] = ";".join(sorted({short_note(r.get("note") or "") for r in rows if (r.get("note") or "").strip()}))
+        out.append(rec)
+    _mark_dist_eligible(out)
+    order = {m: i for i, m in enumerate(V22_MODE_ORDER)}
+    out.sort(key=lambda r: (order[str(r["mode"])], str(r["case"]), int(r["threads"]), int(r["mt_mode"]), str(r["cache"])))
+    return out
+
+
+def _mark_dist_eligible(rows: list[dict[str, object]]) -> None:
+    """Fig 7: per case, the warm mt_mode 0 row with both arms ok whose threads are closest to 16."""
+    best: dict[str, dict[str, object]] = {}
+    for r in rows:
+        if r["cache"] != "warm":
+            note = "cold_cache"
+        elif r["mt_mode"] != 0:
+            note = "mt_mode_1"
+        elif r["suite"] in DIST_EXCLUDED_SUITES:
+            note = "suite_excluded"
+        elif r["meta_source"] == "none_v20_inputs":
+            note = "v20_inputs_changed"
+        elif r["ncbi_status"] != "ok" or r["losat_status"] != "ok":
+            note = "arm_not_ok"
+        else:
+            note = ""
+            prev = best.get(str(r["case"]))
+            rank = (abs(int(r["threads"]) - 16), int(r["threads"]))
+            if prev is None or rank < (abs(int(prev["threads"]) - 16), int(prev["threads"])):
+                best[str(r["case"])] = r
+        r["dist_note"] = note
+    for r in rows:
+        if r["dist_note"] == "" and best.get(str(r["case"])) is not r:
+            r["dist_note"] = "not_closest_to_16t"
+        r["dist_eligible"] = "yes" if r["dist_note"] == "" else "no"
+
+
+def _view(rec: dict[str, object], **head: object) -> dict[str, object]:
+    return {**head, **{f: rec[f] for f in VIEW_FIELDS}}
+
+
+def build_identity_sweep(cases: list[dict[str, object]]) -> list[dict[str, object]]:
+    out = []
+    for r in cases:
+        m = re.fullmatch(r"D5_(mb|dc|bn)_id(\d+)", str(r["case"]))
+        if m:
+            out.append(_view(r, mode=r["mode"], case=r["case"], identity_pct=int(m.group(2)),
+                             query_seqs=r["query_seqs"], db_name=r["db_name"], db_bytes=r["db_bytes"]))
+    order = {mo: i for i, mo in enumerate(V22_MODE_ORDER)}
+    out.sort(key=lambda v: (order[str(v["mode"])], int(v["identity_pct"]), int(v["threads"]), str(v["cache"])))
+    return out
+
+
+def load_subset_builds(paths: list[Path]) -> dict[tuple[str, str], dict[str, str]]:
+    out: dict[tuple[str, str], dict[str, str]] = {}
+    for p in paths:
+        for r in read_checked_tsv(p, ("family", "frac", "seqs", "residues", "disk_bytes")):
+            k = (r["family"].strip(), r["frac"].strip())
+            if k in out:
+                sys.exit(f"duplicate subset build {k} in {p}")
+            out[k] = r
+    return out
+
+
+def build_db_subsets(
+    cases: list[dict[str, object]], builds: dict[tuple[str, str], dict[str, str]], manifest: dict[str, dict[str, str]],
+) -> list[dict[str, object]]:
+    out = []
+    for r in cases:
+        case = str(r["case"])
+        m = re.fullmatch(r"D1N_sub_(1_(\d+))", case) or re.fullmatch(r"D1P_sub_(?:bp|bx)_(1_(\d+))", case)
+        if not m:
+            continue
+        family = "rpr" if case.startswith("D1N_") else "ur50"
+        flabel, parent = SUBSET_FAMILIES[family]
+        frac_lbl, den = m.group(1), int(m.group(2))
+        if den == 1:
+            seqs, res, disk = (_manifest_int(manifest, parent, k) for k in ("sequences", "residues", "disk_bytes"))
+        else:
+            b = builds.get((family, frac_lbl))
+            if b is None:
+                sys.exit(f"no subset build row for {family} {frac_lbl} (case {case})")
+            seqs, res, disk = (_int_field(b, k, f"subset build {family} {frac_lbl}") for k in ("seqs", "residues", "disk_bytes"))
+        if r["db_bytes"] != "" and (int(r["db_bytes"]) != disk or int(r["db_residues"]) != res):
+            sys.exit(f"{case}: row db_bytes/db_residues {r['db_bytes']}/{r['db_residues']} != subset build {disk}/{res}")
+        out.append(_view(r, family=family, family_label=flabel, mode=r["mode"], case=case, frac_label=frac_lbl,
+                         frac=repr(1 / den) if den != 1 else "1", frac_display=f"1/{den}", seqs=seqs, residues=res,
+                         disk_bytes=disk))
+    out.sort(key=lambda v: (str(v["family"]), str(v["mode"]), int(v["disk_bytes"]), int(v["threads"]), str(v["cache"])))
+    return out
+
+
+def build_named_dbs(cases: list[dict[str, object]], anchors: list[dict[str, object]]) -> list[dict[str, object]]:
+    out = []
+    for r in cases:
+        if r["case"] in NAMED_DB_LABELS:
+            out.append(_view(r, case=r["case"], label=NAMED_DB_LABELS[str(r["case"])], mode=r["mode"],
+                             db_name=r["db_name"], db_bytes=r["db_bytes"], anchor="no"))
+    for a in anchors:
+        has_ok = any(
+            v["case"] == a["case"] and v["cache"] == a["cache"] and int(v["threads"]) == int(a["threads"])
+            and v["ncbi_status"] == "ok" and v["losat_status"] == "ok"
+            for v in out
+        )
+        if not has_ok:
+            out.append({"label": NAMED_DB_LABELS[str(a["case"])], "anchor": "yes", "db_name": "", **a})
+    order = list(NAMED_DB_LABELS)
+    out.sort(key=lambda v: (order.index(str(v["case"])), v["anchor"], int(v["threads"])))
+    return out
+
+
+def build_query_volume(cases: list[dict[str, object]]) -> list[dict[str, object]]:
+    out = []
+    for r in cases:
+        m = re.fullmatch(r"(D2_(?:mb|bp))_\w+", str(r["case"]))
+        if m:
+            if r["query_seqs"] == "":
+                sys.exit(f"{r['case']}: no query_seqs for the query-volume view")
+            out.append(_view(r, series=m.group(1), series_label=QUERY_VOLUME_SERIES[m.group(1)], mode=r["mode"],
+                             case=r["case"], n_queries=r["query_seqs"], db_name=r["db_name"], db_bytes=r["db_bytes"]))
+    out.sort(key=lambda v: (str(v["series"]), int(v["n_queries"]), int(v["threads"]), str(v["cache"])))
+    return out
+
+
+def build_thread_scaling(cases: list[dict[str, object]], grid: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Tier 1 series (D3 + the mode's Suite A rows; D3 wins at equal threads) then the dev standard grid series."""
+    series: list[tuple[str, str, list[dict[str, object]]]] = []
+    d3_cases = {str(r["case"]) for r in cases if str(r["case"]).startswith("D3_")}
+    d3_modes = sorted({str(r["mode"]) for r in cases if r["case"] in d3_cases}, key=V22_MODE_ORDER.index)
+    for mode in d3_modes:
+        pts: dict[int, dict[str, object]] = {}
+        for r in cases:
+            case = str(r["case"])
+            if r["mode"] != mode or r["cache"] != "warm" or r["mt_mode"] != 0:
+                continue
+            if case in d3_cases or (case.startswith("A_") and f"D3_{case[2:]}" in d3_cases):
+                th = int(r["threads"])
+                if th not in pts or case in d3_cases:
+                    pts[th] = r
+        series.append(("tier1", mode, [pts[t] for t in sorted(pts)]))
+    for mode in V22_MODE_ORDER:
+        g = sorted((x for x in grid if x["mode"] == mode), key=lambda x: int(x["threads"]))
+        if g:
+            series.append(("standard_grid", mode, g))
+    out = []
+    preferred: set[str] = set()
+    for src, mode, pts in series:
+        ok_threads = {int(p["threads"]) for p in pts if p["ncbi_status"] == "ok" and p["losat_status"] == "ok"}
+        complete = all(t in ok_threads for t in D3_THREADS)
+        pref = complete and mode not in preferred
+        if pref:
+            preferred.add(mode)
+        for p in pts:
+            out.append(_view(p, series_id=f"{src}:{mode}", series_source=src, mode=mode, case=p["case"],
+                             series_complete="yes" if complete else "no", preferred_series="yes" if pref else "no"))
+    return out
+
+
+def build_whole_tool(specs: list[tuple[str, Path]]) -> list[dict[str, object]]:
+    by_case: dict[str, tuple[str, Path, list[dict[str, str]]]] = {}
+    for label, path in specs:
+        groups: dict[str, list[dict[str, str]]] = defaultdict(list)
+        seen: set[tuple[str, str, int]] = set()
+        for r in read_checked_tsv(path, SUITE_E_COLUMNS):
+            ctx = f"{path} case {r['case']}"
+            arm = r["arm"].strip()
+            if arm not in ARMS:
+                sys.exit(f"unknown arm {arm!r} in {ctx}")
+            rk = (r["case"].strip(), arm, _int_field(r, "round", ctx))
+            if rk in seen:
+                sys.exit(f"duplicate Suite E row {rk} in {path}")
+            seen.add(rk)
+            wall = _float_or_none(r["tool_wall_s"], "tool_wall_s", ctx)
+            union = _float_or_none(r["blast_union_s"], "blast_union_s", ctx)
+            if wall is not None and union is not None and union > wall:
+                sys.exit(f"{ctx} {arm}: blast_union_s {union} > tool_wall_s {wall}")
+            groups[r["case"].strip()].append(r)
+        for case, grp in groups.items():
+            by_case.setdefault(case, (label, path, grp))
+    out = []
+    for case, (label, path, rows) in by_case.items():
+        ctx = f"{path} case {case}"
+        first = rows[0]
+        for col in ("tool", "dataset_kind", "program_primary", "threads", "masked_fields"):
+            if len({r[col].strip() for r in rows}) != 1:
+                sys.exit(f"{col} differs across rows of {ctx}")
+        arms = {a: aggregate_arm([r for r in rows if r["arm"].strip() == a], SUITE_E_VALUE_FIELDS, f"{ctx} {a}")
+                for a in ARMS if any(r["arm"].strip() == a for r in rows)}
+        empty = {f: None for f in SUITE_E_VALUE_FIELDS}
+        v = {a: (arms[a]["values"] if a in arms else empty) for a in ARMS}
+        st = {a: (arms[a]["status"] if a in arms else "not_run") for a in ARMS}
+        both_ok = st["ncbi"] == "ok" and st["losat"] == "ok"
+        rec: dict[str, object] = {
+            "case": case, "tool": first["tool"].strip(), "dataset_kind": first["dataset_kind"].strip(),
+            "program": first["program_primary"].strip(), "threads": _int_field(first, "threads", ctx),
+            "ncbi_status": st["ncbi"], "losat_status": st["losat"],
+            "ncbi_rounds": arms["ncbi"]["rounds"] if "ncbi" in arms else "",
+            "losat_rounds": arms["losat"]["rounds"] if "losat" in arms else "",
+        }
+        rec["rounds"] = min(int(rec[f"{a}_rounds"] or 0) for a in ARMS)
+        for a in ARMS:
+            rec[f"{a}_tool_wall_s"] = _fmt(v[a]["tool_wall_s"], 4)
+            rec[f"{a}_blast_union_s"] = _fmt(v[a]["blast_union_s"], 4)
+            rec[f"{a}_blast_sum_s"] = _fmt(v[a]["blast_sum_s"], 4)
+            rec[f"blast_share_{a}"] = _fmt(_ratio(v[a]["blast_union_s"], v[a]["tool_wall_s"]), 4) if st[a] == "ok" else ""
+            rec[f"{a}_tree_rss_mib"] = _fmt(_mib(v[a]["tree_rss_peak_kb"]), 2)
+            rec[f"{a}_tree_anon_mib"] = _fmt(_mib(v[a]["tree_anon_peak_kb"]), 2)
+            rec[f"{a}_tree_file_mib"] = _fmt(_mib(v[a]["tree_file_peak_kb"]), 2)
+            rec[f"{a}_blast_peak_rss_mib"] = _fmt(_mib(v[a]["blast_peak_rss_kb"]), 2)
+            rec[f"{a}_output_files"] = _fmt(v[a]["output_files"], 0)
+            if a in arms:
+                used = arms[a]["rows"]
+                yes = sum(r["peak_in_blast"].strip() == "yes" for r in used)
+                rec[f"peak_in_blast_{a}"] = "yes" if yes * 2 >= len(used) else "no"
+            else:
+                rec[f"peak_in_blast_{a}"] = ""
+        rec["whole_tool_speedup"] = _fmt(_ratio(v["ncbi"]["tool_wall_s"], v["losat"]["tool_wall_s"]), 4) if both_ok else ""
+        rec["blast_only_speedup"] = _fmt(_ratio(v["ncbi"]["blast_union_s"], v["losat"]["blast_union_s"]), 4) if both_ok else ""
+        share = _ratio(v["losat"]["tree_rss_peak_kb"], v["ncbi"]["tree_rss_peak_kb"])
+        rec["mem_share_pct"] = _fmt(None if share is None else 100.0 * share, 4) if both_ok else ""
+        calls, scalls = v["ncbi"]["blast_calls"], v["ncbi"]["blast_search_calls"]
+        rec["blast_calls_ncbi"] = "" if calls is None else int(round(calls))
+        rec["blast_search_calls_ncbi"] = "" if scalls is None else int(round(scalls))
+        if st["ncbi"] == "ok":
+            spc = _ratio(v["ncbi"]["blast_sum_s"], None if scalls is None else float(int(round(scalls))))
+            rec["ncbi_blast_s_per_call"] = _fmt(spc, 4)
+            rec["passes_1s_blast_rule"] = "yes" if spc is not None and spc >= 1.0 else "no"
+        else:
+            rec["ncbi_blast_s_per_call"], rec["passes_1s_blast_rule"] = "", ""
+        if both_ok:
+            sets = [{r["output_sha16"].strip() for r in arms[a]["rows"]
+                     if r["output_sha16"].strip() not in ("", "0") and _int_field(r, "output_files", ctx) > 0}
+                    for a in ARMS]
+            if not sets[0] and not sets[1]:
+                rec["final_output_same"] = "not_hashed"
+            else:
+                rec["final_output_same"] = "yes" if len(sets[0]) == 1 and sets[0] == sets[1] else "no"
+        else:
+            rec["final_output_same"] = ""
+        rec["masked_fields"] = first["masked_fields"].strip()
+        rec["source"], rec["build"] = path.stem, label
+        notes = []
+        for a in ARMS:
+            if st[a] not in ("ok", "not_run"):
+                texts = sorted({short_note(r.get("note") or "") for r in arms[a]["rows"]} - {""})
+                notes.append(f"{a}: " + (texts[0] if texts else st[a]))
+        rec["note"] = "; ".join(notes)
+        out.append(rec)
+    return out
+
+
+def scop_setting_label(mode: str) -> str:
+    s = mode.replace(" (paper: fast)", "").replace(" --max-seqs 12500", "").replace(" --max-seqs ", ", max-seqs ")
+    return s[2:] if s.startswith("--") else s
+
+
+def build_scop_auc1(path: Path) -> list[dict[str, object]]:
+    rows = read_checked_tsv(path, (
+        "tool", "version", "mode", "threads", "query_set", "n_queries", "round", "AUC1", "wall_s", "maxrss_kb",
+        "rss_anon_kb", "losat_eq_ncbi", "build_sha", "timing", "s_per_query",
+    ))
+    cand = [
+        r for r in rows
+        if r["threads"].strip() == "32" and r["round"].strip() == "1" and r["AUC1"].strip()
+        and "timed lease" in r["timing"] and "untimed" not in r["timing"]
+    ]
+    for r in cand:
+        if r["tool"] not in SCOP_TOOL_ORDER:
+            sys.exit(f"unknown SCOPe tool {r['tool']!r} in {path}")
+    plotted: dict[tuple[str, str], dict[str, str]] = {}
+    for r in cand:
+        k = (r["tool"], r["mode"])
+        n = _int_field(r, "n_queries", str(path))
+        if k in plotted and _int_field(plotted[k], "n_queries", str(path)) == n:
+            sys.exit(f"two SCOPe rows for {k} at n_queries {n} in {path}")
+        if k not in plotted or n > _int_field(plotted[k], "n_queries", str(path)):
+            plotted[k] = r
+    s10k = {(r["tool"], r["mode"]): r for r in cand if r["query_set"] == "S10000"}
+    base = s10k.get(("NCBI BLAST+", "blastp"))
+    if base is None:
+        sys.exit(f"no NCBI BLAST+ blastp S10000 32-thread timed row in {path}")
+
+    def spq(r: dict[str, str]) -> float:
+        val = float(r["wall_s"]) / _int_field(r, "n_queries", str(path))
+        if abs(val - float(r["s_per_query"])) > 5e-7:
+            sys.exit(f"s_per_query {r['s_per_query']} != wall_s/n_queries {val:.7f} for {r['tool']} {r['mode']}")
+        return val
+
+    base_spq = spq(base)
+    losat_builds = sorted({r["version"] for r in cand if r["tool"] == "LOSAT"})
+    build = ",".join(losat_builds)
+    out = []
+    for k in sorted(plotted, key=lambda k: SCOP_TOOL_ORDER.index(k[0])):
+        r = plotted[k]
+        th = r["threads"].strip()
+        is_pair = r["tool"] in ("NCBI BLAST+", "LOSAT")
+        rec: dict[str, object] = {
+            "tool": r["tool"], "version": r["version"], "mode": r["mode"], "setting_label": scop_setting_label(r["mode"]),
+            "query_set": r["query_set"], "n_queries": _int_field(r, "n_queries", str(path)), "threads": int(th),
+            "auc1": f"{float(r['AUC1']):.6f}", "wall_s": f"{float(r['wall_s']):.4f}", "s_per_query": f"{spq(r):.7f}",
+            "speedup_vs_blastp": f"{base_spq / spq(r):.4f}",
+            "maxrss_mib": _fmt(_mib(_float_or_none(r["maxrss_kb"], "maxrss_kb", str(path))), 2),
+            "anon_mib": _fmt(_mib(_float_or_none(r["rss_anon_kb"], "rss_anon_kb", str(path))), 2),
+            "losat_eq_ncbi": r["losat_eq_ncbi"].strip() if r["tool"] == "LOSAT" else "",
+            "same_output_as_ncbi": ("yes" if f"= NCBI t{th}" in r["losat_eq_ncbi"] else "no") if r["tool"] == "LOSAT" else "",
+            "ncbi_pair_mode": r["mode"] if is_pair else "",
+            "baseline": "yes" if r is base else "no",
+            "build_sha": r["build_sha"].strip(),
+        }
+        tail = s10k.get(k) if r["query_set"] != "S10000" else None
+        rec.update({
+            "from_query_set": tail["query_set"] if tail else "",
+            "from_n_queries": _int_field(tail, "n_queries", str(path)) if tail else "",
+            "from_auc1": f"{float(tail['AUC1']):.6f}" if tail else "",
+            "from_s_per_query": f"{spq(tail):.7f}" if tail else "",
+            "from_speedup_vs_blastp": f"{base_spq / spq(tail):.4f}" if tail else "",
+            "source": path.stem, "build": build,
+        })
+        out.append(rec)
+    return out
+
+
 def main() -> int:
     base = Path(os.environ.get("LOSAT_BASELINES_DIR", Path.home() / "losat-baselines"))
     ap = argparse.ArgumentParser()
@@ -766,11 +1514,38 @@ def main() -> int:
     ap.add_argument("--losat-version", default="0.2.0")
     ap.add_argument("--wasm-paired", action="store_true")
     ap.add_argument("--wasm-derived-from", default="6a0a8719")
+    ap.add_argument("--tier1", action="append", default=[], metavar="LABEL=PATH",
+                    help="Spec v2.0/v2.2 Tier 1 rows (LABEL = build label); earlier files win per case key")
+    ap.add_argument("--suite-e", action="append", default=[], metavar="LABEL=PATH",
+                    help="Suite E whole-tool raw rows (LABEL = build label); earlier files win per case")
+    ap.add_argument("--subset-builds", action="append", type=Path, default=[], help="nested DB subset builds TSV")
+    ap.add_argument("--manifest", type=Path, help="Spec v2.2 MANIFEST.tsv (required with --tier1)")
+    ap.add_argument("--scop-tsv", type=Path, help="SCOPe40 F1_scop_blastp.tsv for scop_auc1.tsv")
+    ap.add_argument("--scop-sha256", default=SCOP_SHA256, help="expected sha256 of --scop-tsv")
+    ap.add_argument("--provisional-label", help="written to metadata.json provisional_label (pilot builds)")
     args = ap.parse_args()
 
     wasm_derived_from = args.wasm_derived_from.strip()
     if not args.wasm_paired and not wasm_derived_from:
         sys.exit("--wasm-derived-from must be non-empty unless --wasm-paired is set")
+
+    tier1_specs = [parse_label_path(s, "--tier1") for s in args.tier1]
+    suite_e_specs = [parse_label_path(s, "--suite-e") for s in args.suite_e]
+    if tier1_specs and args.manifest is None:
+        sys.exit("--tier1 needs --manifest")
+    if (args.manifest is not None or args.subset_builds) and not tier1_specs:
+        sys.exit("--manifest and --subset-builds are used only with --tier1")
+    v22_paths = [
+        *(p for _, p in tier1_specs), *(p for _, p in suite_e_specs), *args.subset_builds,
+        *([args.manifest] if args.manifest is not None else []), *([args.scop_tsv] if args.scop_tsv is not None else []),
+    ]
+    for req in v22_paths:
+        if not req.is_file():
+            sys.exit(f"missing completed input file: {req}")
+    if args.scop_tsv is not None:
+        scop_sha = sha256_file(args.scop_tsv)
+        if scop_sha != args.scop_sha256:
+            sys.exit(f"sha256 of {args.scop_tsv} is {scop_sha}, expected {args.scop_sha256}")
 
     dt_source_paths = [args.toolmt, *(args.dt_dir / f"{tag}.tsv" for tag in DT_TAGS)]
     j_n16_path = args.j2_dir / "n16/runs.tsv"
@@ -803,7 +1578,7 @@ def main() -> int:
 
     input_files = [
         j_n16_path, *j_n1_paths, j_inputs_path, ext_n0_path, ext_n1_path, ext_inputs_path,
-        ext_bp_path, args.wasm_csv, *dt_source_paths, *dt_sha_paths, *heur_paths,
+        ext_bp_path, args.wasm_csv, *dt_source_paths, *dt_sha_paths, *heur_paths, *v22_paths,
     ]
     input_checksums = collect_input_checksums(input_files, base)
 
@@ -964,24 +1739,84 @@ def main() -> int:
     def _db_mb(inp_key: str) -> float:
         return round(parse_disk_bytes(inputs_ext, inp_key) / 1e6, 4)
 
-    for cid, inp_key in (("m3_abr", "m3_abr"), ("m3_16s", "m3_16s"), ("m3_rpr", "m3_rpr")):
-        sc_rows.append(
-            _median_scaling_row(
+    db_size_anchors: list[dict[str, object]] = []
+    for cid, inp_key, tm_key, cache, named_case in DB_SIZE_SCALING_CASES:
+        if tm_key is None:
+            sc_row = _median_scaling_row(
                 "db_size", cid, _db_mb(inp_key), inputs_ext[inp_key]["file"],
                 ext_n1[(cid, 16, "cp")], ext_n1[(cid, 16, "ncbi")],
             )
-        )
-    for tm_key, inp_key, cache in (("M3_rprc", "m3_rpr", "cold"), ("M3_cnt", "m3_cnt", "warm"), ("M3_cntc", "m3_cnt", "cold")):
-        if tm_key not in tm_by_case:
-            sys.exit(f"missing toolmt entry for {tm_key}")
-        r = tm_by_case[tm_key]
-        sc_rows.append(
-            _scaling_row(
-                "db_size", tm_key.lower(), _db_mb(inp_key), inputs_ext[inp_key]["file"], cache,
+            anchor_threads, anchor_build = 16, args.losat_commit
+        else:
+            if tm_key not in tm_by_case:
+                sys.exit(f"missing toolmt entry for {tm_key}")
+            r = tm_by_case[tm_key]
+            sc_row = _scaling_row(
+                "db_size", cid, _db_mb(inp_key), inputs_ext[inp_key]["file"], cache,
                 float(r["losat_s"]), float(r["ncbi_s"]), float(r["x"]),
                 float(r["losat_rss_mib"]), float(r["ncbi_rss_mib"]),
             )
-        )
+            anchor_threads, anchor_build = int(r["threads"]), str(r["build"])
+        sc_rows.append(sc_row)
+        db_size_anchors.append({
+            "case": named_case, "mode": "megablast", "db_bytes": parse_disk_bytes(inputs_ext, inp_key),
+            "threads": anchor_threads, "cache": sc_row["cache"], "ncbi_status": "ok", "losat_status": "ok",
+            "ncbi_wall_s": sc_row["ncbi_wall_s"], "losat_wall_s": sc_row["losat_wall_s"],
+            "ncbi_rss_mib": sc_row["ncbi_rss_mib"], "losat_rss_mib": sc_row["losat_rss_mib"],
+            "ncbi_anon_mib": "", "losat_anon_mib": "", "same_output": "", "speedup": sc_row["speedup"],
+            "mem_share_pct": f"{100.0 * float(sc_row['losat_rss_mib']) / float(sc_row['ncbi_rss_mib']):.4f}",
+            "source": "standard_grid", "build": anchor_build,
+        })
+
+    v22_tables: dict[str, tuple[list[str], list[dict[str, object]]]] = {}
+    v22_sources: dict[str, list[dict[str, str]]] = {}
+    v22_counts: list[str] = []
+    if tier1_specs:
+        manifest = load_manifest(args.manifest)
+        tier1, skipped_utility = load_tier1(tier1_specs)
+        cases = build_search_cases(tier1, manifest)
+        grid = [
+            {
+                "mode": STANDARD_GRID_MODE[str(r["case"])], "case": r["case"], "threads": int(r["x_value"]),
+                "cache": r["cache"], "ncbi_status": "ok", "losat_status": "ok",
+                "ncbi_wall_s": r["ncbi_wall_s"], "losat_wall_s": r["losat_wall_s"],
+                "ncbi_rss_mib": r["ncbi_rss_mib"], "losat_rss_mib": r["losat_rss_mib"],
+                "ncbi_anon_mib": "", "losat_anon_mib": "", "same_output": "", "speedup": r["speedup"],
+                "mem_share_pct": f"{100.0 * float(r['losat_rss_mib']) / float(r['ncbi_rss_mib']):.4f}",
+                "source": "standard_grid", "build": args.losat_commit,
+            }
+            for r in sc_rows if r["panel"] == "threads"
+        ]
+        named = build_named_dbs(cases, db_size_anchors)
+        t1_src = [{"input": sanitize_input_key(p, base), "build": label} for label, p in tier1_specs]
+        man_src = {"input": sanitize_input_key(args.manifest, base), "build": "assets"}
+        sub_src = [{"input": sanitize_input_key(p, base), "build": "assets"} for p in args.subset_builds]
+        anchor_src = [
+            {"input": "scaling.tsv", "build": b}
+            for b in sorted({str(r["build"]) for r in named if r["anchor"] == "yes"})
+        ]
+        for name, fields, rows, srcs in (
+            ("search_cases", SEARCH_CASE_FIELDS, cases, [*t1_src, man_src]),
+            ("identity_sweep", IDENTITY_SWEEP_FIELDS, build_identity_sweep(cases), [*t1_src, man_src]),
+            ("db_subsets", DB_SUBSET_FIELDS,
+             build_db_subsets(cases, load_subset_builds(args.subset_builds), manifest), [*t1_src, *sub_src, man_src]),
+            ("named_dbs", NAMED_DB_FIELDS, named, [*t1_src, man_src, *anchor_src]),
+            ("query_volume", QUERY_VOLUME_FIELDS, build_query_volume(cases), [*t1_src, man_src]),
+            ("thread_scaling", THREAD_SCALING_FIELDS, build_thread_scaling(cases, grid),
+             [*t1_src, man_src, {"input": "scaling.tsv", "build": args.losat_commit}]),
+        ):
+            v22_tables[name] = (fields, rows)
+            v22_sources[f"{name}.tsv"] = srcs
+        v22_counts.append(f"tier1_utility_rows_skipped={skipped_utility}")
+    if suite_e_specs:
+        v22_tables["whole_tool"] = (WHOLE_TOOL_FIELDS, build_whole_tool(suite_e_specs))
+        v22_sources["whole_tool.tsv"] = [{"input": sanitize_input_key(p, base), "build": lb} for lb, p in suite_e_specs]
+    if args.scop_tsv is not None:
+        scop_rows = build_scop_auc1(args.scop_tsv)
+        v22_tables["scop_auc1"] = (SCOP_FIELDS, scop_rows)
+        v22_sources["scop_auc1.tsv"] = [{"input": sanitize_input_key(args.scop_tsv, base), "build": str(scop_rows[0]["build"])}]
+    for name, (_fields, rows) in v22_tables.items():
+        v22_counts.append(f"{name}={len(rows)}")
 
     wasm_rows = build_webassembly(args.wasm_csv)
     in_rows = [{"source": "j2", **r} for r in read_tsv(j_inputs_path)] + [
@@ -1019,6 +1854,10 @@ def main() -> int:
         "bp_db_parity": bp_par,
         "input_checksums": input_checksums,
     })
+    if v22_sources:
+        meta["v22_sources"] = v22_sources
+    if args.provisional_label is not None:
+        meta["provisional_label"] = args.provisional_label
 
     for name, rows in (
         ("standard_workloads", std_rows),
@@ -1044,6 +1883,8 @@ def main() -> int:
     write_tsv(args.out / "webassembly.tsv", list(wasm_rows[0].keys()), wasm_rows)
     in_fields = ["source", "case", "role", "file", "sequences", "residues", "disk_bytes", "sha256", "db_name"]
     write_tsv(args.out / "inputs.tsv", in_fields, in_rows)
+    for name, (fields, rows) in v22_tables.items():
+        write_tsv(args.out / f"{name}.tsv", fields, rows)
     (args.out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
     print(
@@ -1051,6 +1892,8 @@ def main() -> int:
         f"sc={len(sc_rows)} large={len(large_rows)} dt={len(dt_rows)} "
         f"ur50={len(ur50_rows)} silva={len(silva_rows)} wasm={len(wasm_rows)} in={len(in_rows)}"
     )
+    if v22_counts:
+        print("Spec v2.2 tables: " + " ".join(v22_counts))
     return 0
 
 

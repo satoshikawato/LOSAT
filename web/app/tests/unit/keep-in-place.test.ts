@@ -442,6 +442,30 @@ describe('the reader’s place', () => {
     expect([win.scrollY, drawnAt()]).toEqual([5, 299]);
   });
 
+  // Review r4 of #2013, L6: the same for the canvas at the page's end, which stopped the scroll half a px short.
+  it('leaves the canvas that the page could not keep at its end where the page left it (Chromium at 200 %)', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = CHROMIUM_200;
+    win.end = 1471;
+    const at = {
+      laid: 199.53125 + win.scrollY,
+      get at() {
+        return this.laid - win.scrollY;
+      },
+      set at(y: number) {
+        this.laid = y + win.scrollY;
+      },
+    };
+    const { canvas } = plot(at);
+    act('pointermove', { clientX: 300, clientY: 400 });
+    await keepInPlace(NOWHERE, () => (at.at += 471.75));
+    const left = drawn(canvas.getBoundingClientRect().top);
+    expect([scrolls(), win.scrollY, left]).toEqual([[1471.5], 1471, 300.5]);
+    win.end = Infinity;
+    await keepInPlace(NOWHERE, () => (at.at += 5));
+    expect([win.scrollY, drawn(canvas.getBoundingClientRect().top)]).toEqual([1476, left]);
+  });
+
   it('goes to the device px for what is no canvas, which WebKit draws at the device px nearest its top at DPR 2', async () => {
     win.devicePixelRatio = 2;
     win.lands = WEBKIT;

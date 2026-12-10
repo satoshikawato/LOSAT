@@ -169,6 +169,9 @@ pub(crate) struct CallBatches<'a> {
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`).
+    pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
     pub query_masks: &'a [Vec<MaskedInterval>],
     /// The masks from which the archive writes each query's `LCaseMask` (plus strand, in the
     /// searched letters): its DUST masks, with `-window_masker_db` (`window_masker`) the
@@ -468,7 +471,7 @@ pub(crate) fn for_each_batch(
         call.spans
     };
     // The request without `LCaseMask` parameters: the archive writes its own (above).
-    let requests = requests(call.subject_records, false);
+    let requests = requests(call.subject_records, false).with_listing(call.subject_listing);
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;

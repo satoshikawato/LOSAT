@@ -1143,7 +1143,10 @@ fn read_subject_set(
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_defline(args.archive.is_some() || args.strategy.is_some())
+            .with_record_files(crate::api::input::RecordFiles {
+                archive: args.archive.is_some(),
+                strategy: args.strategy.is_some(),
+            })
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());
@@ -1533,7 +1536,10 @@ fn search_cli(
     let mut query_source = FastaInputSource::from_file(
         query_file,
         ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-            .with_defline(args.archive.is_some() || args.strategy.is_some())
+            .with_record_files(crate::api::input::RecordFiles {
+                archive: args.archive.is_some(),
+                strategy: args.strategy.is_some(),
+            })
             .with_parse_deflines(args.parse_deflines)
             .with_strand(&args.strand),
     );
@@ -2015,6 +2021,9 @@ pub(crate) struct TblastxReportRun<'a> {
     /// The `-subject` records with hits in the batches before these, these added by their
     /// reports (`db_subject::refuse_weak_batches`).
     pub record_hits: &'a std::cell::RefCell<crate::report::db_subject::RecordHits>,
+    /// The archive's listing of the `-subject` records (`db_subject::archive_listed`), made once
+    /// by the run before its search (`BatchReports::listing`).
+    pub listing: &'a crate::report::db_subject::ArchiveListing,
     pub args: &'a TblastxArgs,
     /// The queries reported (those of the batches searched so far) and the subjects.
     pub queries: &'a [FastaRecord],
@@ -2367,6 +2376,7 @@ fn archive_data<'a>(
             Some(_) => &[],
             None => run.subjects,
         },
+        subject_listing: run.listing,
         hits,
         engine: engine_counts,
         subjects,
@@ -2416,28 +2426,38 @@ fn write_tblastx_outputs(
             .iter()
             .map(|record| record.believed())
             .collect();
-        // One Seq-align for each subject of each query: the search is ungapped
-        // (`database::seq_aligns_of`, which reads them in report order).
-        let mut aligned: Vec<(usize, usize)> = hits
-            .iter()
-            .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize))
-            .collect();
-        aligned.sort_unstable();
-        aligned.dedup();
-        let of_queries = |queries: std::ops::Range<usize>| {
-            let from = aligned.partition_point(|&(query, _)| query < queries.start);
-            let to = aligned.partition_point(|&(query, _)| query < queries.end);
-            &aligned[from..to.max(from)]
+        // The hits are in report order, queries in input order (`write_tblastx_outputs`'s
+        // pairwise reports), so each batch's Seq-aligns and their reads in NCBI's order are those
+        // of its queries' hits (`database::subject_hsps`, one for each subject of each query: the
+        // search is ungapped).
+        debug_assert!(hits.is_sorted_by_key(|hsp| hsp.hit.q_idx));
+        let of_queries =
+            |queries: std::ops::Range<usize>| super::super::database::query_hits(&hits, queries);
+        let batches_of = |format| {
+            crate::algorithm::common::database::BatchPrefetch::of(
+                format,
+                run.queries.len(),
+                0,
+                run.archive_spans,
+                |span| super::super::database::seq_aligns_of(of_queries(span)),
+                |_| false,
+            )
         };
-        let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
-            super::super::database::prefetch_format(&outputs.formats),
-            run.queries.len(),
-            0,
-            run.archive_spans,
-            |span| of_queries(span).len(),
-            |_| false,
+        let prefetch = batches_of(super::super::database::prefetch_format(&outputs.formats));
+        // Each format's batches as its own command line's run prefetches them, a later format's
+        // where it answers otherwise than the first (`common::database::FormatBatches`; review 3
+        // of the s7dl merge, S1: an archive after outfmt 6).
+        let format_batches = crate::algorithm::common::database::FormatBatches::of(
+            &output_formats
+                .iter()
+                .map(|format| format.prefetch_format())
+                .collect::<Vec<_>>(),
+            prefetch.limit(),
+            batches_of,
         );
-        for (format, output_format) in outputs.formats.iter_mut().zip(&output_formats) {
+        for (index, (format, output_format)) in
+            outputs.formats.iter_mut().zip(&output_formats).enumerate()
+        {
             if output_format.is_pairwise() {
                 format
                     .refusal
@@ -2450,6 +2470,7 @@ fn write_tblastx_outputs(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
+                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Tblastx,
             ) {
                 format
@@ -2457,20 +2478,27 @@ fn write_tblastx_outputs(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        &run.record_hits.borrow(),
-                        prefetch.report_batches().map(|(batch, one_by_one)| {
-                            (
-                                one_by_one,
-                                of_queries(batch).iter().map(|&(_, subject)| subject),
-                            )
-                        }),
+                        run.listing,
+                        &mut run.record_hits.borrow_mut(),
+                        format_batches
+                            .format(index, &prefetch)
+                            .report_batches()
+                            .map(|(batch, one_by_one)| {
+                                (
+                                    one_by_one,
+                                    crate::report::db_subject::SeqAlignReads::of_report(
+                                        super::super::database::subject_hsps(of_queries(batch))
+                                            .map(|hsps| hsps[0].hit.s_idx as usize),
+                                    ),
+                                )
+                            }),
                         args.app().name(),
                     ))?;
             }
         }
         run.record_hits
             .borrow_mut()
-            .add(aligned.iter().map(|&(_, subject)| subject));
+            .add(hits.iter().map(|hsp| hsp.hit.s_idx as usize));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1220
     // The Seq-aligns (outfmt 8, 12) show the engine's identities and positives
@@ -3392,8 +3420,18 @@ fn run_in_pool(
         ShownSubjects::Database { database, .. } => database.filtered_empty(),
         ShownSubjects::Fasta { .. } => false,
     };
+    // The archive's listing of the `-subject` records, made once before the search
+    // (`db_subject::archive_listed`); the reports' refusal of the archive raises its refusal.
+    let listing = match &subjects.shown {
+        ShownSubjects::Fasta { records, .. } => crate::report::db_subject::ArchiveListing::of_run(
+            records.iter().map(FastaRecord::believed),
+            outputs.writes_archive(),
+        ),
+        ShownSubjects::Database { .. } => crate::report::db_subject::ArchiveListing::default(),
+    };
     let reports = BatchReports {
         record_hits: std::cell::RefCell::default(),
+        listing,
         filtered_empty,
         args: &args,
         query_runs,
@@ -5228,6 +5266,9 @@ struct BatchReports<'a> {
     /// The `-subject` records with hits in the batches written so far
     /// (`db_subject::RecordHits`, `TblastxReportRun::record_hits`).
     record_hits: std::cell::RefCell<crate::report::db_subject::RecordHits>,
+    /// The archive's listing of the `-subject` records (`db_subject::archive_listed`), made once
+    /// in `run_in_pool` before the search; each its own for a database.
+    listing: crate::report::db_subject::ArchiveListing,
     /// How the loop writes the batches' reports (`report_stream::Writes`, set before the loop).
     writes: std::cell::Cell<report_stream::Writes>,
     /// The texts of the subjects that each query's report reads one by one (its batch's prefetch
@@ -5521,6 +5562,7 @@ impl BatchReports<'_> {
             outputs,
             &TblastxReportRun {
                 record_hits: &self.record_hits,
+                listing: &self.listing,
                 args: self.args,
                 queries,
                 subjects,

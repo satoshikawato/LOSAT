@@ -1711,20 +1711,14 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
     db.mt_check_scan_without_blocks().unwrap();
 }
 
-/// The variable under which the test executable, run by
-/// [`run_creates_opens_an_existing_file_to_write_as_the_run_does`] as the running executable of
-/// its last check, runs that test only to wait until its standard input closes.
-const RUNNING_IMAGE: &str = "LOSAT_TEST_RUN_CREATES_RUNNING_IMAGE";
-
 // Line WQA D26, review r6 L2: the `-logfile` check asks whether the run's write of its alias
 // file succeeds (`run_creates`): an existing regular file is opened to write as the run opens it,
 // on every system (WASI's `Permissions::readonly` is always false), and is left unchanged.
+// Review r7 L1's running executable, which needs a process that this test starts, is checked in
+// `tests/logfile_self_ref.rs`
+// (`a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says`).
 #[test]
 fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
-    if std::env::var_os(RUNNING_IMAGE).is_some() {
-        let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new());
-        return;
-    }
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-run-creates-{}",
         crate::utils::test_dir::process_id()
@@ -1773,31 +1767,6 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
         rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
         assert!(super::run_creates(&fifo));
-    }
-    // Review r7 L1: a file that the process may write by its mode, which the system does not let
-    // it open to write: a running executable (Linux: `ETXTBSY`, where access(2) says yes;
-    // Windows: a sharing violation). The open with no write leaves it unchanged. The executable is
-    // a copy of the test executable in the test's folder, run (as `RUNNING_IMAGE`) until the check
-    // ends: the test executable itself is never opened to write, as macOS lets the open succeed
-    // and on Apple silicon every later process of that image then died by `SIGKILL` (Platform
-    // checks 48460095397: the 1,267 unit tests that started after this one).
-    if let Ok(exe) = std::env::current_exe() {
-        let image = dir.join(exe.file_name().unwrap());
-        std::fs::copy(&exe, &image).unwrap();
-        let test = module_path!().split_once("::").unwrap().1;
-        let test = format!("{test}::run_creates_opens_an_existing_file_to_write_as_the_run_does");
-        let mut running = std::process::Command::new(&image)
-            .args([test.as_str(), "--exact"])
-            .env(RUNNING_IMAGE, "1")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap_or_else(|error| panic!("{}: {error}", image.display()));
-        let opens = std::fs::OpenOptions::new().write(true).open(&image).is_ok();
-        assert_eq!(super::run_creates(&image), opens, "{}", image.display());
-        drop(running.stdin.take());
-        running.wait().unwrap();
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

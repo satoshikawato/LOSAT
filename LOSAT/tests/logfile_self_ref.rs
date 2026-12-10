@@ -2658,3 +2658,116 @@ fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A small program of the system that, run with these arguments and given these bytes on its
+/// standard input, writes `running` on its standard output (it writes what it reads) and then waits
+/// until its standard input closes. A copy of it is the running executable of
+/// [`a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says`]: a small one, as
+/// the `-logfile` check reads that file as the alias file where its open to write fails.
+#[cfg(not(windows))]
+fn small_waiting_program() -> (PathBuf, &'static [&'static str], &'static [u8]) {
+    (PathBuf::from("/bin/cat"), &[], b"running\n")
+}
+
+/// [`small_waiting_program`] on Windows: `find /v ""` writes every line of its standard input
+/// that does not hold the empty string, so every line, as it reads it.
+#[cfg(windows)]
+fn small_waiting_program() -> (PathBuf, &'static [&'static str], &'static [u8]) {
+    let root = std::env::var_os("SystemRoot").expect("SystemRoot names the Windows folder");
+    (
+        Path::new(&root).join("System32").join("find.exe"),
+        &["/v", ""],
+        b"running\r\n",
+    )
+}
+
+// Line WQA D26 review r7 L1, moved here by #2036 from the crate's unit test of `run_creates`
+// (src/seqdb/alias_tests.rs): a check that starts a process stays out of the crate's sources,
+// which check_pure_rust_runtime_boundary.py reads as the program's. The `-logfile` check reads the
+// alias file that blastdb_aliastool writes as the run writes it where the run's write opens the
+// file (`run_creates`), and as it is on the disk where it does not: a file that the process may
+// write by its mode, which the system may not let it open to write, is a running executable
+// (Linux: `ETXTBSY`, where access(2) says yes; Windows: a sharing violation; macOS opens it). The
+// open with no write leaves it unchanged. The running executable is a copy of a small program of
+// the system named as the alias file ([`small_waiting_program`]): never the test executable
+// itself, as macOS lets the open succeed, and on Apple silicon every later process of the image
+// that was opened then died by `SIGKILL` (Platform checks 48460095397: the 1,267 unit tests that
+// started after the old check, which opened the test executable); and not a copy of the test
+// executable (hundreds of MB), which Linux and Windows read here as the alias file.
+#[test]
+fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
+    const RUNS: &[u8] = b"running";
+    let dir = fresh_dir("alias-image");
+    for ext in ["nin", "nhr", "nsq"] {
+        fs::write(dir.join(format!("rcdb.{ext}")), b"x").unwrap();
+    }
+    fs::write(dir.join("list.txt"), b"rcdb\n").unwrap();
+    let (program, args, ask) = small_waiting_program();
+    let image = dir.join("made.nal");
+    fs::copy(&program, &image).unwrap_or_else(|error| panic!("{}: {error}", program.display()));
+    let before = fs::metadata(&image).unwrap();
+    let unchanged = || {
+        let after = fs::metadata(&image).unwrap();
+        (after.len(), after.modified().unwrap()) == (before.len(), before.modified().unwrap())
+    };
+    // `-dblist_file` names databases that the run opens only through the alias file that it
+    // writes: `rcdb.nin` is read, so refused, where the check reads the file as the run writes it.
+    let refused = || {
+        let words = [
+            "blastdb_aliastool",
+            "-dblist_file",
+            "list.txt",
+            "-out",
+            "made",
+            "-dbtype",
+            "nucl",
+            "-title",
+            "t",
+            "-logfile",
+            "rcdb.nin",
+        ];
+        let out = run_in(&dir, &words, &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        out.status.code() == Some(1) && stderr.contains("Error: a -logfile file")
+    };
+    // Not running, the copy opens to write: the run is refused, and the check's open left the file
+    // unchanged.
+    assert!(refused(), "{}", image.display());
+    assert!(unchanged(), "{}", image.display());
+    let mut running = Command::new(&image)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap_or_else(|error| panic!("{}: {error}", image.display()));
+    let mut stdin = running.stdin.take().unwrap();
+    std::io::Write::write_all(&mut stdin, ask).unwrap();
+    // The copy runs, and waits, before the checks.
+    let mut said = Vec::new();
+    let mut stdout = running.stdout.take().unwrap();
+    while !said.windows(RUNS.len()).any(|window| window == RUNS) {
+        let mut byte = [0];
+        match std::io::Read::read(&mut stdout, &mut byte) {
+            Ok(1) => said.push(byte[0]),
+            _ => panic!(
+                "{} ({}) ended before it waited: {}",
+                image.display(),
+                program.display(),
+                String::from_utf8_lossy(&said)
+            ),
+        }
+    }
+    let opens = fs::OpenOptions::new().write(true).open(&image).is_ok();
+    let refused_running = refused();
+    assert_eq!(refused_running, opens, "{}", image.display());
+    // Where the run is not refused, it goes on as NCBI's does: its write of the alias file fails
+    // (writedb.cpp:374), and it removes the file, which names no database that it can open
+    // (writedb.cpp:396-400) where the system lets a running file be removed (Linux does).
+    if refused_running {
+        assert!(unchanged(), "{}", image.display());
+    }
+    drop(stdin);
+    let _ = running.wait();
+    let _ = fs::remove_dir_all(&dir);
+}

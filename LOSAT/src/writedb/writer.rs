@@ -4,8 +4,6 @@
 //! the size limit, and closing renames a single volume or writes the alias
 //! file of several.
 
-use std::collections::BTreeSet;
-
 use super::bioseq::Bioseq;
 use super::column::{unsupported_late_column, BlobPair, ColumnDates, ColumnMeta};
 use super::convert::{
@@ -88,8 +86,6 @@ pub struct WriteDb {
     /// `m_TaxIds` of the sequence published last: the taxids of its definition lines,
     /// ascending, each once.
     tax_ids: Vec<i32>,
-    /// Every taxid given to `m_Taxdb` (version 5): `GetDBTaxIds` of the new database.
-    db_tax_ids: BTreeSet<i32>,
     /// Version 5 with `-parse_seqids`: whether a sequence gave `m_Lmdbdb` keys, and the first
     /// sequence after such a one whose ids were all GIs (its OID and the FASTA form of its
     /// first id), until a sequence with keys follows.
@@ -288,7 +284,6 @@ impl WriteDb {
             pending_pig: 0,
             ids: Vec::new(),
             tax_ids: Vec::new(),
-            db_tax_ids: BTreeSet::new(),
             lmdb_had_keys: false,
             gi_only_after_keys: None,
             gi_only_between_keys: None,
@@ -390,11 +385,6 @@ impl WriteDb {
     /// publication (`cook_header`) with this taxid (`FixTaxId`).
     pub fn set_taxid(&mut self, taxid: i32) {
         self.pending_taxid = taxid;
-    }
-
-    /// The taxids of the database (version 5; `GetDBTaxIds` of the new database), each once.
-    pub fn db_tax_ids(&self) -> &BTreeSet<i32> {
-        &self.db_tax_ids
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:158-180
@@ -867,11 +857,6 @@ impl WriteDb {
                 }
             }
             taxdb.insert_entries(&self.tax_ids, self.lmdb_oid);
-            if self.tax_ids.is_empty() {
-                self.db_tax_ids.insert(0);
-            } else {
-                self.db_tax_ids.extend(self.tax_ids.iter().copied());
-            }
             self.lmdb_oid += 1;
         }
         Ok(())

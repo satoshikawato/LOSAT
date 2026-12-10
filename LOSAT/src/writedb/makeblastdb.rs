@@ -1450,8 +1450,9 @@ fn open_new_database(
     // current directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` (`registry_blastdb`,
     // of the application settings that the callers of `run_in` read before the build: the
     // command line through `run_with`, the library's `run_makeblastdb` and LOSAT Web through
-    // `api::tools::makeblastdb_call`).
-    let search = SearchPath::from_environment(registry_blastdb);
+    // `api::tools::makeblastdb_call`). Only that message names it (only the new database's own
+    // path is looked for), so the path is made on that error alone.
+    let search = || SearchPath::from_environment(registry_blastdb);
     let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, &search) {
         Ok(located) => located,
         Err(error) => return Err(MakedbError::Database(error)),

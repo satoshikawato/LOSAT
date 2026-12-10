@@ -1517,14 +1517,15 @@ fn not_found(seqtype: SeqType, name: &[u8], search: &SearchPath) -> SeqDbError {
 /// Resolves the one database `db_base` (a path without extension, taken as
 /// it is): an alias file when `db_base.{p|n}al` exists, else the single
 /// volume `db_base.{p|n}in`. `local_copy` says where the volumes named in an
-/// alias file are looked for; `search` is the search path that a database which is not there
-/// names in NCBI's message (the files are looked for at `db_base` only). The callers read no
-/// masks: `MASKLIST` is passed over (`AliasTree::gi_masks` is `None`).
+/// alias file are looked for; `search` makes the search path that a database which is not there
+/// names in NCBI's message, called on that error only (the files are looked for at `db_base`
+/// only, so the path serves nothing else). The callers read no masks: `MASKLIST` is passed over
+/// (`AliasTree::gi_masks` is `None`).
 pub(super) fn resolve_one_name(
     db_base: &[u8],
     seqtype: SeqType,
     local_copy: LocalCopy<'_>,
-    search: &SearchPath,
+    search: &dyn Fn() -> SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
     resolve_one_name_as(db_base, db_base, seqtype, local_copy, search)
 }
@@ -1556,7 +1557,7 @@ pub(super) fn resolve_one_name_as(
     report_name: &[u8],
     seqtype: SeqType,
     local_copy: LocalCopy<'_>,
-    search: &SearchPath,
+    search: &dyn Fn() -> SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
     let db_base = fix_delimiters(db_base);
     let shown = fix_delimiters(report_name);
@@ -1576,7 +1577,7 @@ pub(super) fn resolve_one_name_as(
         written: None,
     };
     if !exists(&resolver.alias_path(&db_base)) && !exists(&resolver.index_path(&db_base)) {
-        return Err(not_found(seqtype, &shown, search));
+        return Err(not_found(seqtype, &shown, &search()));
     }
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
@@ -1628,7 +1629,7 @@ pub(crate) fn find_volume_paths(
     db_base: &[u8],
     seqtype: SeqType,
 ) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), SeqDbError> {
-    let tree = resolve_one_name(db_base, seqtype, LocalCopy::No, &SearchPath::current_dir())?;
+    let tree = resolve_one_name(db_base, seqtype, LocalCopy::No, &SearchPath::current_dir)?;
     let mut alias_files = std::collections::BTreeSet::new();
     collect_alias_files(&tree.root, &mut alias_files);
     Ok((tree.volumes, alias_files.into_iter().collect()))

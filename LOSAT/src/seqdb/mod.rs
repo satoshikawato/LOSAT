@@ -2805,7 +2805,7 @@ impl SeqDb {
             name.as_bytes(),
             seqtype,
             alias::LocalCopy::CurrentDir,
-            &SearchPath::current_dir(),
+            &SearchPath::current_dir,
         )?;
         Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES)
     }
@@ -2820,14 +2820,15 @@ impl SeqDb {
     /// `CSeqDB::GetDBMetaData` reads of the opened database: the title (`GetTitle`: the alias
     /// files' `TITLE`, else the volumes' titles), the date, the volume paths with their totals
     /// and the paths of the alias files (`FindVolumePaths` with `paths`, `alias` and true).
-    /// `search` is the search path that the message of a database which is not there names; only
-    /// `name` itself is looked for, while `report_name` is the database name named in NCBI's
-    /// not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host folder).
+    /// `search` makes the search path that the message of a database which is not there names,
+    /// called on that error only; only `name` itself is looked for, while `report_name` is the
+    /// database name named in NCBI's not-found diagnostic (NCBI's `m_OutputDbName` when files are
+    /// placed at a host folder).
     pub(crate) fn locate_one_name_metadata(
         name: &[u8],
         report_name: &[u8],
         seqtype: SeqType,
-        search: &SearchPath,
+        search: &dyn Fn() -> SearchPath,
     ) -> Result<LocatedDatabase, SeqDbError> {
         let tree = alias::resolve_one_name_as(
             name,
@@ -2896,14 +2897,20 @@ impl SeqDb {
                     first_oid: range.first(),
                 })
                 .collect();
+            // The opened entries are those of the runs, one each in their order.
             match filter::lmdb_set(&set_volumes) {
-                Ok(_) | Err(SeqDbError::Unsupported { .. } | SeqDbError::NcbiCrashes { .. }) => {}
+                Ok(entries) => entries
+                    .into_iter()
+                    .map(filter::LmdbEntry::into_lmdb)
+                    .collect(),
+                Err(SeqDbError::Unsupported { .. } | SeqDbError::NcbiCrashes { .. }) => {
+                    filter::lmdb_groups(&set_volumes)
+                        .into_iter()
+                        .map(|(path, _)| path)
+                        .collect()
+                }
                 Err(error) => return Err(map_error(error)),
             }
-            filter::lmdb_groups(&set_volumes)
-                .into_iter()
-                .map(|(path, _)| path)
-                .collect()
         } else {
             Vec::new()
         };

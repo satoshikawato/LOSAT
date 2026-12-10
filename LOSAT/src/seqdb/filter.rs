@@ -669,6 +669,11 @@ pub(super) struct LmdbEntry {
 }
 
 impl LmdbEntry {
+    /// The LMDB file of the entry (`CSeqDBLMDBEntry::GetLMDBFileName`), the entry given up.
+    pub(super) fn into_lmdb(self) -> PathBuf {
+        self.lmdb
+    }
+
     /// The file beside the LMDB file with the last two letters of its extension replaced
     /// ([`lmdb_file_beside`]): `tf`, `to`, `ot`, `os`. The name's bytes are the volume's
     /// header's (line LIB-B).
@@ -720,7 +725,7 @@ impl LmdbEntry {
         if !ntf_path.is_file() {
             return Err(missing_file(&ntf_path));
         }
-        let ntf_file = DbFile::open(&ntf_path).map_err(lmdb_file_error)?;
+        let ntf_file = DbFile::open_existing(&ntf_path).map_err(lmdb_file_error)?;
         let ntf = Env::open(&ntf_file).map_err(|message| lmdb_open_error(&ntf_file, message))?;
         let nto_path = self.lookup_file("to");
         let nto = DbFile::open(&nto_path).map_err(lookup_file_error)?;
@@ -1336,7 +1341,7 @@ pub(super) fn lmdb_db_tax_ids(lmdb: &Path) -> Result<Vec<i32>, SeqDbError> {
     if !ntf_path.is_file() {
         return Err(missing_file(&ntf_path));
     }
-    let ntf_file = DbFile::open(&ntf_path).map_err(lmdb_file_error)?;
+    let ntf_file = DbFile::open_existing(&ntf_path).map_err(lmdb_file_error)?;
     let ntf = Env::open(&ntf_file).map_err(|message| lmdb_open_error(&ntf_file, message))?;
     tax_files::get_db_tax_ids(&ntf).map_err(|error| match error {
         tax_files::TaxError::Data(message) => SeqDbError::Format {

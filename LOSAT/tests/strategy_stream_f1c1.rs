@@ -47,7 +47,9 @@
 //!   `-export_search_strategy -` with `-out F` on a standard output on `/dev/full` or a closed
 //!   pipe ends the same way in every program, `F` the written run's report or its start.
 
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 mod temp_support;

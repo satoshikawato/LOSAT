@@ -16,7 +16,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
+use crate::ncbi_windows_paths::{
+    canonical, ncbi_paths_on_windows, text_file_as_on_linux, NOT_NCBIS_WINDOWS_LINE_ENDS,
+};
 
 mod temp_support;
 mod windows_text_mode_support;
@@ -219,8 +221,23 @@ fn run(dir: &Path, words: &[String]) -> Run {
 /// gets `NOT_NCBIS_WINDOWS_TITLE` in front, so its digest is none of NCBI's. A file with no title
 /// (the volume alias files of `-oid_masks`, the empty list of a failed conversion) is as it is
 /// (`alias_without_title_directories`, `seqid_list_without_title_directories`), and so are the
-/// bytes off Windows and a file whose title no such path gives.
+/// bytes off Windows and a file whose title no such path gives. NCBI writes an alias file (`.pal`,
+/// `.nal`, and `-vdblist`'s `.pvl`, `.nvl`) through an `ofstream` in text mode, whose lines end
+/// in `\r\n` on Windows: they end in `\n` again here (`text_file_as_on_linux`), before the title,
+/// and an alias file with a line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
 fn as_on_linux(path: &str, bytes: &[u8], words: &[String]) -> Vec<u8> {
+    let alias = [".pal", ".nal", ".pvl", ".nvl"]
+        .iter()
+        .any(|extension| path.ends_with(extension));
+    let lines;
+    let bytes = match alias.then(|| text_file_as_on_linux(bytes)) {
+        None => bytes,
+        Some(Some(text)) => {
+            lines = text;
+            lines.as_slice()
+        }
+        Some(None) => return [NOT_NCBIS_WINDOWS_LINE_ENDS, bytes].concat(),
+    };
     let value = |option: &str| {
         words
             .windows(2)
@@ -447,6 +464,40 @@ fn text_mode_pairs_name_the_bytes_windows_reads() {
 /// Linux title is not NCBI's on Windows (none, so `as_on_linux` marks the file); and a file with
 /// no title, the alias file of a volume of `-oid_masks` and the empty list of a failed
 /// conversion, is as it is.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
+#[test]
+fn only_alias_line_ends_as_ncbi_writes_them_are_given_back_or_marked() {
+    let lf =
+        b"#\n# Alias file created: Dec 10, 2026  5:00 PM\n#\nTITLE t\nDBLIST \"a\" \n".as_slice();
+    let crlf: Vec<u8> = lf
+        .iter()
+        .flat_map(|&byte| {
+            if byte == b'\n' {
+                vec![b'\r', b'\n']
+            } else {
+                vec![byte]
+            }
+        })
+        .collect();
+    // What NCBI's text mode writes on this platform reads back to the Linux bytes; the other line
+    // ends are marked on Windows and stay as they are elsewhere (where they are not Linux's).
+    let (ncbi, other) = if cfg!(windows) {
+        (crlf.as_slice(), lf)
+    } else {
+        (lf, crlf.as_slice())
+    };
+    let other_on_linux = if cfg!(windows) {
+        [NOT_NCBIS_WINDOWS_LINE_ENDS, other].concat()
+    } else {
+        other.to_vec()
+    };
+    for path in ["db.pal", "db.nal", "v.pvl", "v.nvl"] {
+        assert_eq!(as_on_linux(path, ncbi, &[]), lf, "{path}");
+        assert_eq!(as_on_linux(path, other, &[]), other_on_linux, "{path}");
+    }
+    assert_eq!(as_on_linux("db.out", &crlf, &[]), crlf);
+}
+
 #[test]
 fn only_a_title_taken_from_a_path_is_given_back_or_marked() {
     let volume = b"DBLIST pvm.00\nOIDLIST pvm.00.pxm\nOID_MASK_TYPE 1\n".as_slice();

@@ -22,7 +22,7 @@ use super::model::ParsedSeqId;
 // callers keep this path.
 pub(crate) use super::relation::{
     kind_keys, match_form, name_kind_bit, name_other_kind_keys, version_key, version_keys,
-    weak_keys, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
+    weak_keys, weak_match_choice, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
 };
 
 /// What tells a record from another of the same ids, taken while it is read.

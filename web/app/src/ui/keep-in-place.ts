@@ -11,7 +11,7 @@
 // change, with no change of the store) would keep the same place.
 
 import { nextTick } from 'vue';
-import { pressHeld } from './press-hold';
+import { pressHeld, scrollToDraw, scrollUnit } from './press-hold';
 
 /** Where something is in the window (the top or the end of an element); nothing while there is nothing to keep. */
 export type Place = () => number | undefined;
@@ -118,27 +118,41 @@ function readerAt(region: Element): boolean {
 }
 
 /**
- * The reader's place: the top of the first preferred anchor that is in the page and on the screen, at whose region the
- * reader is. It is measured again after the change wherever it went (a change may push it off the screen).
+ * What keeps the reader's place: the first preferred anchor that is in the page and on the screen, at whose region the
+ * reader is. Its top is measured again after the change wherever it went (a change may push it off the screen).
  */
-export function readerPlace(): Place | undefined {
+export function readerAnchor(): Element | undefined {
   for (const { place } of preferred) {
     const anchor = place.anchor();
     if (anchor?.isConnected !== true) continue;
     const region = place.region();
     if (region === undefined || !readerAt(region)) continue;
     const box = anchor.getBoundingClientRect();
-    if (box.top < window.innerHeight && box.bottom > 0) return () => topOf(anchor);
+    if (box.top < window.innerHeight && box.bottom > 0) return anchor;
   }
   return undefined;
 }
 
 /** The keeping that waits for the page's update: one at a time, as two would scroll the page twice for one change. */
 let keeping: Promise<void> | undefined;
+/**
+ * What the last keeping kept: the reader's anchor (nothing: the caller's place), where it kept it in the window (`aim`),
+ * where it left it, and the page's scroll then; nothing where the page's top or end stopped it (scrollToDraw).
+ */
+let last: { anchor: Element | undefined; aim: number; left: number; scroll: number } | undefined;
 
 /**
- * Applies `change` and keeps the reader's place (readerPlace), else what `place` measures, where it was: once Vue has
- * updated the page, the page scrolls by as much as it moved. `place` is measured only when there is no reader's place.
+ * Applies `change` and keeps the reader's place (readerAnchor), else what `place` measures, where it was: once Vue has
+ * updated the page, the page scrolls by as much as it moved, to where it is drawn where it was (scrollToDraw). Where it
+ * was is where the last keeping kept the same place, while it is where that keeping left it (nothing moved it since: no
+ * scroll, no change kept by no keeping) and less than a step (scrollUnit) from there: so a fraction of a px that a
+ * keeping left in the layout does not add up with the next (the Dot Plot went down 0.5, then 0.75 px, as a subject chosen
+ * in it brought its heading and its alignment: WebKit, dev run 48221752632, 2026-12-09), nor does a device px that no
+ * scroll could keep (WebKit at DPR 2 draws a Range block half a px off at some changes: measured afresh, it went 9 px off
+ * in 300 changes; review r2 of #2013, M3). Else it is measured afresh, and so is it where that keeping did not take the
+ * page to the scroll it chose (the page's top or end stopped it short): a place that the page could not keep stays where
+ * the page left it, by less than a step too (aimed back at its old row, it went 1 px down at the next change: review r3
+ * of #2013, L5). `place` is measured only when there is no reader's place.
  * Nothing to measure (`place` gives undefined), the page stays. A change made while another keeping waits for the same
  * update is kept by that one. While a press keeps the pressed control in its place (press-hold.ts: from the press until
  * its click, while the pointer is on it), that keeps the page instead: a scroll here would move the control from under
@@ -149,17 +163,31 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     change();
     return keeping;
   }
-  const kept = readerPlace() ?? place;
+  const anchor = readerAnchor();
+  const kept: Place = anchor === undefined ? place : () => topOf(anchor);
   const before = kept();
   change();
   if (before === undefined) return Promise.resolve();
+  const page = document.scrollingElement ?? document.documentElement;
+  const prior = last;
+  last = undefined;
+  const aim =
+    prior !== undefined &&
+    prior.anchor === anchor &&
+    prior.left === before &&
+    prior.scroll === page.scrollTop &&
+    Math.abs(prior.left - prior.aim) < scrollUnit(window)
+      ? prior.aim
+      : before;
   const keep = (async () => {
     await nextTick();
     keeping = undefined;
     const after = kept();
     if (after === undefined || pressHeld()) return;
-    const moved = after - before;
-    if (Math.abs(moved) >= 1) window.scrollBy(0, moved);
+    // Nothing moved (a change of nothing above it): the page stays where the last keeping left it.
+    const reached = after === before || scrollToDraw(window, page, after, aim, { canvas: anchor?.localName === 'canvas', was: before });
+    const left = kept();
+    if (left !== undefined && reached) last = { anchor, aim, left, scroll: page.scrollTop };
   })();
   keeping = keep;
   return keep;

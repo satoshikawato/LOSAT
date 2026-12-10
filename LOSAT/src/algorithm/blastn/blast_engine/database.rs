@@ -2151,15 +2151,19 @@ pub(super) fn prefetch_format(output_formats: &[BlastnOutputFormat]) -> shared::
 pub(super) type LoadedBefore<'a> = shared::LoadedBefore<'a, Option<BlastnHitList>>;
 
 pub(super) fn seq_aligns_of(hit_lists: &[Option<BlastnHitList>], gapped: bool) -> usize {
-    hit_lists
-        .iter()
-        .flatten()
-        .flat_map(|hit_list| {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            &hit_list.hsplist_array[..count]
-        })
+    seq_align_lists(hit_lists)
         .map(|hsp_list| shared::subject_seq_aligns(hsp_list.hsps.len(), gapped))
         .sum()
+}
+
+/// The HSP lists of the final hit lists `hit_lists` (by query) that make Seq-aligns, in the
+/// reports' order: the one walk of them for the count of the batches' prefetch (`seq_aligns_of`)
+/// and the reads of the `-subject` records in NCBI's order (`db_subject::SeqAlignReads`,
+/// `run::write_reports_untimed`).
+pub(super) fn seq_align_lists(
+    hit_lists: &[Option<BlastnHitList>],
+) -> impl Iterator<Item = &BlastnHspList> {
+    hit_lists.iter().flat_map(shown_lists)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at

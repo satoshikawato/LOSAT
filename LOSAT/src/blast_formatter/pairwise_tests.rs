@@ -259,6 +259,8 @@ fn plan_of(
     hits: usize,
     joined_aligns: Vec<(usize, usize)>,
 ) -> PlannedQuery<'static> {
+    let hits_by_runs =
+        !joined_aligns.is_empty() || bioseq_in_hits(runs[..hits].iter().copied().enumerate());
     PlannedQuery {
         aligns: Vec::new(),
         align_s_idx,
@@ -269,6 +271,7 @@ fn plan_of(
         self_runs: Vec::new(),
         hsp_queries: Vec::new(),
         hits,
+        hits_by_runs,
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
@@ -352,6 +355,85 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
     // Runs of the copies 0 and 1 follow each other: the writer joins them, NCBI does not.
     let copies = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
     assert!(refuse_writer_groups(&[copies], &shown).is_err());
+    // Two runs of the source 0 (ids of one Bioseq that do not match) follow each other: two hits,
+    // as NCBI's, which the writer keeps apart by their hits (`hits_by_runs`).
+    let one_bioseq = plan_of(vec![0, 1], vec![0, 0], 2, Vec::new());
+    assert!(one_bioseq.hits_by_runs);
+    assert!(refuse_writer_groups(&[one_bioseq], &shown).is_ok());
+}
+
+#[test]
+fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
+    use crate::report::hit_sort::ReportSort;
+    let of_runs = |runs: &[u32]| bioseq_in_hits(runs.iter().copied().enumerate());
+    assert!(of_runs(&[0, 2, 0]));
+    assert!(of_runs(&[1, 1]));
+    assert!(!of_runs(&[0, 1, 2]));
+    // A `-subject` Bioseq (source 7) shown in the hit 0 of another whose ids match (source 8) is
+    // in two hits where it is the first of the hit 2 too (NCBI's `CAlnMix` makes one sequence of
+    // it), and in one where the hits that show it are one (noted twice, or its own).
+    let ids = [ParsedSeqId::Gi(11), ParsedSeqId::Gi(12)];
+    let mut joined = JoinedBioseqs::default();
+    joined.note(0, 7, &ids[0], 1);
+    joined.note(0, 7, &ids[1], 2);
+    let runs = [8u32, 9, 7];
+    assert!(!of_runs(&runs));
+    let with_joined =
+        |runs: &[u32]| bioseq_in_hits(runs.iter().copied().enumerate().chain(joined.hit_sources()));
+    assert!(with_joined(&runs));
+    assert!(!with_joined(&[8, 9]));
+    assert!(!bioseq_in_hits([(1, 7), (1, 7), (0, 8)]));
+    assert!(refuse_bioseq_in_hits(true, ReportSort::default()).is_err());
+    assert!(refuse_bioseq_in_hits(false, ReportSort::default()).is_ok());
+    let sorted = ReportSort {
+        hits: Some(4),
+        ..ReportSort::default()
+    };
+    assert!(sorted.sorts());
+    assert!(refuse_bioseq_in_hits(false, sorted).is_err());
+    // `hits_of_one_subject`: the joined Bioseq's two hits refuse the query-anchored formats and the
+    // sorts, not the pairwise format unsorted. A subject that no sequence holds (source 0) in two
+    // hits is not counted; under a sort the sort's join (asked only then) decides.
+    let anchored = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let unsorted = ReportSort::default();
+    let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], shown, join| {
+        hits_of_one_subject((runs, joined), sources, shown, || join)
+    };
+    let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted), false);
+    assert!(held && refusal.is_err());
+    let (held, refusal) = of(
+        &runs,
+        &joined,
+        &[],
+        (PairwiseView::Pairwise, unsorted),
+        false,
+    );
+    assert!(held && refusal.is_ok());
+    let (held, refusal) = of(&runs, &joined, &[], (PairwiseView::Pairwise, sorted), false);
+    assert!(held && refusal.is_err());
+    let none = JoinedBioseqs::default();
+    let nowhere = [SubjectSource::NoBioseq(kcd8_gi_subject())];
+    let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, (anchored, unsorted), true);
+    assert!(!held && refusal.is_ok());
+    let (held, refusal) = of(
+        &[0, 1, 0],
+        &none,
+        &nowhere,
+        (PairwiseView::Pairwise, sorted),
+        true,
+    );
+    assert!(!held && refusal.is_err());
+    let (held, refusal) = of(
+        &[0, 1, 0],
+        &none,
+        &nowhere,
+        (PairwiseView::Pairwise, sorted),
+        false,
+    );
+    assert!(!held && refusal.is_ok());
 }
 
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {

@@ -1609,8 +1609,9 @@ impl OpenFiles {
     /// entries (`user_makes`: `../db`, `sub/../../db`, `/tmp/x/db`) is made in a folder of the
     /// host's, one per folder (`file_key`: `../` and `sub/../../` are one), whose files the run
     /// hands back under their names when it ends (`hand_back`); the path of `name` there, joined
-    /// with the platform's separator as the listing of the folder joins its files' paths
-    /// (`host_separator`).
+    /// with the platform's separator (`MAIN_SEPARATOR`) as the listing of the folder
+    /// (`std::fs::read_dir`) joins its files' paths, which `ncbi_path_for` maps back at any of the
+    /// platform's separators (`std::path::is_separator`: `/`, and `\` too on Windows).
     /// `opened_name` is the path NCBI opens (`m_OutputDbName` for a database, `name` for a GI
     /// mask), recorded so `check_disk_path` and `hand_back` apply Linux's `NAME_MAX`/`PATH_MAX`
     /// limits to NCBI's path rather than the shorter host folder path. `None` on `Disk`, where the
@@ -1845,14 +1846,6 @@ fn is_gi_mask_suffix(suffix: &[u8]) -> bool {
         .any(|ext| suffix.ends_with(*ext))
 }
 
-/// Whether `byte` separates the parts of a path of the host's folders: `/`, and on Windows `\`
-/// too, which joins the paths of a folder's listing there (`std::fs::read_dir`) and of
-/// `OpenFiles::place`. No NCBI counterpart: NCBI writes its files where it names them; the host's
-/// folders are LOSAT's.
-fn host_separator(byte: u8) -> bool {
-    byte == b'/' || (cfg!(windows) && byte == b'\\')
-}
-
 /// Maps a placed host path back to the path NCBI opens, or `None` if `host_path` is not inside a
 /// placed folder.
 fn ncbi_path_for(
@@ -1865,7 +1858,7 @@ fn ncbi_path_for(
         let Some(rest) = host_path.strip_prefix(prefix.host.as_slice()) else {
             continue;
         };
-        if !rest.is_empty() && rest[0] != b'.' && !host_separator(rest[0]) {
+        if !rest.is_empty() && rest[0] != b'.' && !std::path::is_separator(char::from(rest[0])) {
             continue;
         }
         let kind_match = prefix.gi_mask == is_gi_mask_suffix(rest);
@@ -1891,7 +1884,7 @@ fn ncbi_path_for(
         if let Some(rest) = host_path
             .strip_prefix(folder.as_ref())
             .and_then(|tail| tail.split_first())
-            .filter(|(first, _)| host_separator(**first))
+            .filter(|(first, _)| std::path::is_separator(char::from(**first)))
             .map(|(_, rest)| rest)
         {
             return Some([place.opened.as_slice(), rest].concat());

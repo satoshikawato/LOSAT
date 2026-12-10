@@ -35,7 +35,7 @@ Links made by an earlier LOSAT are replaced without a message, so you can run th
 
 ## `blastn: command not found`, or the wrong `blastn` answers
 
-The names exist only after `losat --install-shims`. Make sure the folder you gave is on your `PATH`, and before any folder with NCBI's programs if you want LOSAT to answer. `blastn -version` shows who answers: LOSAT's first line is `blastn: LOSAT 0.2.0` and its second line starts with `Package: LOSAT`.
+The names exist only after `losat --install-shims`. Make sure the folder you gave is on your `PATH`, and before any folder with NCBI's programs if you want LOSAT to answer. `blastn -version` shows who answers: LOSAT's first line ends with `compatible (LOSAT 0.2.0)` (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`) and its second line starts with `Package: LOSAT`.
 
 If you moved or replaced `losat` after making the links, run `losat --install-shims DIR` again.
 

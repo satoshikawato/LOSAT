@@ -21,7 +21,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `-dbtype {prot,nucl}` | Required. Molecule type (`prot` for `.pal`/`.pin`/`.p??`, `nucl` for `.nal`/`.nin`/`.n??`). |
 | `-dry-run` | Do not delete any files; print each extra volume (`Will remove extra volume ...`). |
 | `-verbose` | With `-dry-run`, also print each file that would be removed (`Will remove ...`). |
-| `-version` | Print the version line (`cleanup-blastdb-volumes.py LOSAT 0.2.0`) and exit with status `0`. |
+| `-version` | Print the version line (`cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)`) and exit with status `0`. |
 
 ## What it removes
 
@@ -32,7 +32,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 
 ## Differences from NCBI BLAST+
 
-- **`-version`**: prints `cleanup-blastdb-volumes.py LOSAT 0.2.0` where NCBI's script prints `cleanup-blastdb-volumes.py 1.0`.
+- **`-version`**: prints `cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)` where NCBI's script prints `cleanup-blastdb-volumes.py 1.0`.
 - **Python version**: LOSAT matches NCBI BLAST+ 2.17.0's `cleanup-blastdb-volumes.py` running under Python 3.13 (including `argparse` wording and terminal-width wrapping). Under Python 3.12, `argparse` quotes invalid `-dbtype` choices (`(choose from 'prot', 'nucl')`), whereas Python 3.13 and LOSAT print `(choose from prot, nucl)`.
 - **Not a C++ Toolkit application**: like NCBI's `cleanup-blastdb-volumes.py`, this subcommand uses Python `argparse`-style options (exit status `2` on argument errors) and does not take NCBI C++ Toolkit flags such as `-logfile`, `-conffile`, `-dryrun`, `-xmlhelp`, or `-version-full`.
 - **Windows**: Windows path joining and invariant case folding follow Python 3.13's `ntpath` rules (`LCMapStringEx` on Windows), but live parity against NCBI BLAST+ on Windows has not been checked yet.

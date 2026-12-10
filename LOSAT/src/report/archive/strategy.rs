@@ -751,7 +751,7 @@ impl StrategyExport {
             }
             StrategyTarget::Received(file) => Box::new(ReceivedFile(Some(StrategyStream::new(
                 Box::new(file),
-                crate::cli::NcbiStdio::file_of(None),
+                crate::cli::NcbiStdio::receiver(),
                 inputs.kind.application(),
             )))),
             StrategyTarget::None => Box::new(NoSink),

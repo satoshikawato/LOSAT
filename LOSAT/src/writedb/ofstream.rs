@@ -115,7 +115,7 @@ pub(crate) trait RawFile: Sized {
     fn seek(&mut self, pos: u64) -> io::Result<()>;
     /// `close(2)`: the descriptor is released whether or not it reports an error.
     fn close(self) -> io::Result<()>;
-    /// NCBI's file buffer of this file (`NcbiStdio::file_of`): Linux's unless a file says
+    /// NCBI's file buffer of this file (`NcbiStdio::of_file`): Linux's unless a file says
     /// otherwise (the tables of `ofstream_fixture_tests` are Linux's).
     fn stdio(&self) -> NcbiStdio {
         NcbiStdio::File

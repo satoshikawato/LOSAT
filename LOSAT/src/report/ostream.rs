@@ -611,7 +611,8 @@ impl PieceSearch {
     fn fails(&mut self, piece: usize) -> bool {
         self.position += piece as u64;
         let held = self.buffer.held();
-        // The pieces' bytes are not read: a file's buffer counts them.
+        // The pieces' bytes are not read: a file's buffer counts them (a terminal's newlines
+        // among them are not seen, on Linux's standard output as on macOS's streams).
         self.buffer.sputn(piece, &[]);
         let writes = piece > 0 && self.buffer.held() < held + piece;
         writes && self.position - self.buffer.held() as u64 > self.landed
@@ -802,8 +803,8 @@ impl Core {
             .then(|| self.object_start.unwrap_or((before, start)));
         let write = self.write_here(false, object);
         if written.held < before.held() {
-            // macOS's file buffer after a flush writes a block of the bytes it held and holds
-            // the others with the insertion.
+            // macOS's file buffer after a flush (or on a terminal, through a newline of its put
+            // area) writes the first of the bytes it held and holds the others with the insertion.
             let made = self.emit_written(write, buf, written);
             made?;
             self.update_room();
@@ -970,8 +971,9 @@ impl Core {
                 .then(|| self.object_start.unwrap_or((before, seg_start)));
             let write = self.write_here(false, object);
             if written.held < before.held() {
-                // macOS's file buffer after a flush: a block of the bytes it held (those before
-                // the run's and the run's since the last write); the insertion stays in the run.
+                // macOS's file buffer after a flush (or on a terminal, through a newline of its
+                // put area): the first of the bytes it held (those before the run's and the run's
+                // since the last write); the insertion stays in the run.
                 self.held.extend_from_slice(&report[*chunk_start..at]);
                 let made = self.emit_written(write, &[], written);
                 if self.bad {
@@ -4007,8 +4009,8 @@ impl<W: std::io::Write> SideFileWriter<W> {
                 continue;
             }
             let before = self.buffer.held();
-            // The bytes are not read: a file's buffer counts them.
-            self.buffer.sputn(n, &[]);
+            // A file's buffer counts the bytes, and reads them on a terminal (macOS's).
+            self.buffer.sputn(n, &bytes[at..end]);
             match self.buffer.written(before, n) {
                 None => self.held.extend_from_slice(&bytes[at..end]),
                 Some(written) => write_written(

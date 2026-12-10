@@ -23,7 +23,9 @@
 //! program that inserts the same operations into `std::cout` and `std::ofstream` on GitHub's
 //! macOS 15 runners (arm64 and x64, the same results; the sizes of the file after each insertion)
 //! and from NCBI makeprofiledb 2.17.0's official macOS binaries on a closed pipe (line RL4, run
-//! 48470506653; `tests/makeprofiledb_closed_pipe.rs`).
+//! 48470506653; `tests/makeprofiledb_closed_pipe.rs`). A macOS `FILE` on a terminal, which no
+//! runner has, is line-buffered as Apple's C library makes it (Libc's `__smakebuf` and
+//! `__sfvwrite`, FreeBSD's stdio: `mac_fwrite_lines`).
 
 /// The block size below which standard output's buffer writes whole insertions
 /// (`tests/fixtures/stdio_buffer/cout_blksize_*.tsv`).
@@ -92,16 +94,18 @@ impl Runtime {
         }
     }
 
-    /// The file buffer of an output file whose `st_blksize` is `blksize` (`stdio_block`; Linux's
-    /// file buffer has no `FILE` under it).
+    /// The file buffer of an output file whose `st_blksize` is `blksize` (`stdio_block`), a
+    /// terminal where `lines` (macOS's `FILE` is then line-buffered; Linux's file buffer has no
+    /// `FILE` under it).
     #[cfg_attr(not(any(target_os = "macos", test)), allow(unused_variables))]
-    pub fn file_of(self, blksize: Option<u64>) -> NcbiStdio {
+    pub fn file_of(self, blksize: Option<u64>, lines: bool) -> NcbiStdio {
         match self {
             #[cfg(any(not(target_os = "macos"), test))]
             Runtime::Linux => NcbiStdio::File,
             #[cfg(any(target_os = "macos", test))]
             Runtime::Mac => NcbiStdio::MacFile {
                 block: self.stdio_block(blksize),
+                lines,
             },
         }
     }
@@ -190,8 +194,8 @@ pub fn largest_block() -> usize {
 /// `block` bytes, written at each newline too when `lines` (a terminal) (`Cout`); or an output
 /// file (`-out`, rpsbproc's `-o`: `File`). NCBI's macOS builds (`Runtime::Mac`): standard output,
 /// Apple's C `stdout` of `block` bytes (`MacCout`); or an output file, libc++'s file buffer over a
-/// C `FILE` of `block` bytes (`MacFile`). macOS's exist in a build for macOS and in the tests only
-/// (the module's head).
+/// C `FILE` of `block` bytes (`MacFile`); either `FILE` line-buffered on a terminal (`lines`).
+/// macOS's exist in a build for macOS and in the tests only (the module's head).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NcbiStdio {
     Cout {
@@ -207,6 +211,7 @@ pub enum NcbiStdio {
     #[cfg(any(target_os = "macos", test))]
     MacFile {
         block: usize,
+        lines: bool,
     },
 }
 
@@ -216,53 +221,61 @@ impl NcbiStdio {
         Runtime::HOST.cout_of(stdio_buffer_size(), stdout_is_terminal())
     }
 
-    /// The file buffer of an output file whose `st_blksize` is `blksize` (`blksize_of`; `None`
-    /// where it has no descriptor), as the host's NCBI build has it (`Runtime::file_of`).
-    pub fn file_of(blksize: Option<u64>) -> NcbiStdio {
-        Runtime::HOST.file_of(blksize)
+    /// The file buffer of an output file that did not open, as the host's NCBI build has it: no
+    /// descriptor, so no block size and no terminal (Apple's `__swhatbuf`: `BUFSIZ`). Nothing is
+    /// written to it.
+    pub fn unopened() -> NcbiStdio {
+        Runtime::HOST.file_of(None, false)
     }
 
-    /// The file buffer of the opened output file `file` (`file_of` of its `st_blksize`): the one
-    /// place where a report stream, a tool's stream or a database tool's file takes its buffer.
-    /// Linux's file buffer has no `FILE` under it, so its block size is not read (no `fstat`).
+    /// The file buffer of the opened output file `file` (`Runtime::file_of` of its `st_blksize`,
+    /// and whether it is a terminal): the one place where a report stream, a tool's stream or a
+    /// database tool's file takes its buffer. Linux's file buffer has no `FILE` under it, so its
+    /// block size is not read (no `fstat`). Apple's `__swhatbuf` takes a terminal (`isatty`) as
+    /// such only where `fstat` succeeds.
     #[cfg_attr(not(any(target_os = "macos", test)), allow(unused_variables))]
     pub fn of_file(file: &std::fs::File) -> NcbiStdio {
         match Runtime::HOST {
             #[cfg(any(not(target_os = "macos"), test))]
             Runtime::Linux => NcbiStdio::File,
             #[cfg(any(target_os = "macos", test))]
-            Runtime::Mac => Runtime::Mac.file_of(blksize_of(file)),
+            Runtime::Mac => {
+                use std::io::IsTerminal;
+                let blksize = blksize_of(file);
+                Runtime::Mac.file_of(blksize, blksize.is_some() && file.is_terminal())
+            }
         }
     }
 
-    /// The ends of the writes that a new buffer of this file stream makes of `len` bytes, however
+    /// The ends of the writes that a new buffer of this file stream makes of `bytes`, however
     /// they were inserted: macOS's file buffer (`MacFile`) writes where its count of bytes says
-    /// (its first byte alone, then 4,096 bytes per `fwrite` into its `FILE`, `mac_file_put`);
-    /// `None` for Linux's, whose writes follow the insertions (`NcbiBuffer::sputn`).
+    /// (its first byte alone, then 4,096 bytes per `fwrite` into its `FILE`, `mac_file_put`; on
+    /// a terminal where those `fwrite`s hold newlines); `None` for Linux's, whose writes follow
+    /// the insertions (`NcbiBuffer::sputn`).
     #[cfg_attr(not(any(target_os = "macos", test)), allow(unused_variables))]
-    pub fn write_ends(self, len: usize) -> Option<Vec<usize>> {
+    pub fn write_ends(self, bytes: &[u8]) -> Option<Vec<usize>> {
         match self {
             #[cfg(any(target_os = "macos", test))]
-            NcbiStdio::MacFile { .. } => Some(self.mac_file_write_ends(len)),
+            NcbiStdio::MacFile { .. } => Some(self.mac_file_write_ends(bytes)),
             _ => None,
         }
     }
 
     /// `write_ends` of macOS's file buffer.
     #[cfg(any(target_os = "macos", test))]
-    fn mac_file_write_ends(self, len: usize) -> Vec<usize> {
+    fn mac_file_write_ends(self, bytes: &[u8]) -> Vec<usize> {
         let mut buffer = NcbiBuffer::new(self);
         let mut ends = Vec::new();
         let mut at = 0;
-        while at < len {
+        while at < bytes.len() {
             // One `fwrite` of libc++'s file buffer at a time: each write of its `FILE` an end.
             let n = if at == 0 {
                 1
             } else {
-                MAC_FILEBUF.min(len - at)
+                MAC_FILEBUF.min(bytes.len() - at)
             };
             let before = buffer.held();
-            buffer.sputn(n, &[]);
+            buffer.sputn(n, &bytes[..at + n]);
             at += n;
             if buffer.written(before, n).is_some() {
                 ends.push(at - buffer.held());
@@ -279,6 +292,13 @@ impl NcbiStdio {
             block: 4096,
             lines: false,
         }
+    }
+
+    /// The file buffer of a library run's or LOSAT Web's file that is no file of the process (a
+    /// `Receiver`'s file, a refused name): Linux's (`File`) on every host, as `caller` is for
+    /// standard output (a receiver's file has no descriptor of any host's).
+    pub(crate) fn receiver() -> NcbiStdio {
+        NcbiStdio::File
     }
 
     /// Whether this is an output file's buffer (`File`, `MacFile`), not standard output's.
@@ -331,6 +351,38 @@ fn mac_fwrite(held: &mut usize, mut n: usize, block: usize) -> usize {
     written
 }
 
+/// One `fwrite` of `n` bytes into a C `FILE` of Apple's C library, whose first `line` bytes end
+/// at its last newline (0: none), where the `FILE` is line-buffered (a terminal's: `__smakebuf`
+/// sets `__SLBF` where `isatty`): `__sfvwrite`'s line-buffered branch writes the bytes held and
+/// all those through each newline (a full buffer as it fills, a `__fflush` at the newline), then
+/// treats the bytes after the last newline as a fully buffered `FILE` treats them from empty
+/// (`mac_fwrite`); with no newline it is `mac_fwrite`. Returns how many bytes reached the device.
+#[cfg(any(target_os = "macos", test))]
+fn mac_fwrite_lines(held: &mut usize, n: usize, line: usize, block: usize) -> usize {
+    if line == 0 {
+        return mac_fwrite(held, n, block);
+    }
+    let written = *held + line;
+    *held = 0;
+    written + mac_fwrite(held, n - line, block)
+}
+
+/// The end (the byte after it) of the last newline among the bytes `from..to` of an insertion of
+/// `n` bytes whose last bytes are `known` (`NcbiBuffer::sputn`'s `stream`); a byte not known is
+/// no newline (a stream that counts its bytes gives none).
+#[cfg(any(target_os = "macos", test))]
+fn line_end(known: &[u8], n: usize, from: usize, to: usize) -> Option<usize> {
+    let unknown = n - known.len();
+    let from = from.max(unknown);
+    if from >= to {
+        return None;
+    }
+    known[from - unknown..to - unknown]
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map(|at| from + at + 1)
+}
+
 /// How many bytes follow the last newline among the last `scan` bytes of `stream`, if there is one.
 fn bytes_after_newline(stream: &[u8], scan: usize) -> Option<usize> {
     let tail = &stream[stream.len().saturating_sub(scan)..];
@@ -359,6 +411,10 @@ pub struct NcbiBuffer {
     /// (at most 4,095); the others are in the `FILE` under it.
     #[cfg(any(target_os = "macos", test))]
     put: usize,
+    /// macOS's file buffer on a terminal: how many of the put area's bytes end at its last
+    /// newline (0: none); the `FILE` holds none (it writes through each newline).
+    #[cfg(any(target_os = "macos", test))]
+    put_line: usize,
 }
 
 impl NcbiBuffer {
@@ -370,6 +426,8 @@ impl NcbiBuffer {
             made: false,
             #[cfg(any(target_os = "macos", test))]
             put: 0,
+            #[cfg(any(target_os = "macos", test))]
+            put_line: 0,
         }
     }
 
@@ -395,9 +453,9 @@ impl NcbiBuffer {
     pub(crate) fn set_held(&mut self, held: usize) {
         #[cfg(any(target_os = "macos", test))]
         match self.stream {
-            NcbiStdio::MacFile { block } if held >= self.held => {
+            NcbiStdio::MacFile { block, lines } if held >= self.held => {
                 let mut grown = *self;
-                grown.mac_file_put(held - self.held, block);
+                grown.mac_file_put(held - self.held, block, lines, &[]);
                 if grown.held == held {
                     *self = grown;
                 } else {
@@ -405,10 +463,10 @@ impl NcbiBuffer {
                     // write (`report::ostream`'s `Core::write_failed`), its put area's and
                     // `FILE`'s anew.
                     self.made = true;
-                    self.put = held.min(MAC_FILEBUF - 1);
+                    self.set_put(held.min(MAC_FILEBUF - 1));
                 }
             }
-            NcbiStdio::MacFile { .. } => self.put = held.min(MAC_FILEBUF - 1),
+            NcbiStdio::MacFile { .. } => self.set_put(held.min(MAC_FILEBUF - 1)),
             NcbiStdio::MacCout { .. } if held > self.held => self.made = true,
             _ => {}
         }
@@ -421,7 +479,8 @@ impl NcbiBuffer {
     /// first (Linux's buffers, whose writes empty them, and macOS's standard output), or, where
     /// it now holds more than the insertion, the first of the bytes it held, keeping the others
     /// with the whole insertion (macOS's file buffer after a flush, whose `FILE` of a block above
-    /// 4,096 bytes writes a block that ends before the insertion's bytes: `mac_file_put`). This is
+    /// 4,096 bytes writes a block that ends before the insertion's bytes, or on a terminal, whose
+    /// `FILE` writes through a newline of its put area: `mac_file_put`). This is
     /// the one split of every stream that keeps the bytes held itself (`report::ostream`,
     /// `writedb::ofstream`).
     #[inline]
@@ -466,7 +525,9 @@ impl NcbiBuffer {
             #[cfg(any(target_os = "macos", test))]
             NcbiStdio::MacCout { block, .. } => block - self.held + 1,
             #[cfg(any(target_os = "macos", test))]
-            NcbiStdio::MacFile { block } => self.mac_file_room(block),
+            NcbiStdio::MacFile { lines: true, .. } => 0,
+            #[cfg(any(target_os = "macos", test))]
+            NcbiStdio::MacFile { block, .. } => self.mac_file_room(block),
         }
     }
 
@@ -524,18 +585,20 @@ impl NcbiBuffer {
             }
             #[cfg(any(target_os = "macos", test))]
             NcbiStdio::MacCout { block, lines } => {
-                mac_fwrite(&mut self.held, n, block);
+                // libc++'s `cout` passes each insertion to `stdout` as one `fwrite`.
+                let known = &stream[stream.len().saturating_sub(n)..];
+                let line = match lines {
+                    true => line_end(known, n, 0, n).unwrap_or(0),
+                    false => 0,
+                };
+                mac_fwrite_lines(&mut self.held, n, line, block);
                 self.made = true;
-                // A terminal's stream (line-buffered) holds what follows the last newline, as
-                // on Linux (unobserved on macOS).
-                if lines && self.held > 0 {
-                    if let Some(after) = bytes_after_newline(stream, n.min(self.held)) {
-                        self.held = after;
-                    }
-                }
             }
             #[cfg(any(target_os = "macos", test))]
-            NcbiStdio::MacFile { block } => self.mac_file_put(n, block),
+            NcbiStdio::MacFile { block, lines } => {
+                let known = &stream[stream.len().saturating_sub(n)..];
+                self.mac_file_put(n, block, lines, known);
+            }
         }
     }
 
@@ -575,6 +638,7 @@ impl NcbiBuffer {
         #[cfg(any(target_os = "macos", test))]
         {
             self.put = 0;
+            self.put_line = 0;
         }
     }
 
@@ -586,30 +650,59 @@ impl NcbiBuffer {
     /// insertions, at the 59th of 70-byte ones and in blocks of 4,096 for 5,000-byte ones; on a
     /// pipe (16,384-byte blocks) NCBI makeprofiledb keeps 234 lines of 70 bytes and writes at the
     /// 235th. A flush (`sync`) writes the put area into the `FILE` and the `FILE` to the device.
+    /// On a terminal (`lines`) each `fwrite` writes through its last newline (`mac_fwrite_lines`),
+    /// read from the insertion's bytes `known` (its last ones) and the put area's (`put_line`).
     #[cfg(any(target_os = "macos", test))]
-    fn mac_file_put(&mut self, mut n: usize, block: usize) {
+    fn mac_file_put(&mut self, n: usize, block: usize, lines: bool, known: &[u8]) {
         if n == 0 {
             return;
         }
+        // The end of the last newline of an `fwrite` of the put area's `put` bytes and the
+        // insertion's `from..to`, from its first byte (0: none, or not a terminal).
+        let line_of = |from: usize, to: usize, put: usize, put_line: usize| match lines {
+            true => line_end(known, n, from, to).map_or(put_line, |end| put + end - from),
+            false => 0,
+        };
         let mut file = self.held - self.put;
+        let mut at = 0;
         if !self.made {
             self.made = true;
-            mac_fwrite(&mut file, 1, block);
-            n -= 1;
+            mac_fwrite_lines(&mut file, 1, line_of(0, 1, 0, 0), block);
+            at = 1;
         }
-        let mut put = self.put;
-        while n > 0 {
+        let (mut put, mut put_line) = (self.put, self.put_line);
+        while at < n {
             let space = MAC_FILEBUF - 1 - put;
-            if n <= space {
-                put += n;
+            if n - at <= space {
+                put_line = line_of(at, n, put, put_line);
+                put += n - at;
                 break;
             }
-            n -= space + 1;
-            put = 0;
-            mac_fwrite(&mut file, MAC_FILEBUF, block);
+            // The put area full and the byte after it: one `fwrite` of 4,096 bytes.
+            let end = at + space + 1;
+            mac_fwrite_lines(
+                &mut file,
+                MAC_FILEBUF,
+                line_of(at, end, put, put_line),
+                block,
+            );
+            (put, put_line) = (0, 0);
+            at = end;
         }
         self.put = put;
+        self.put_line = put_line;
         self.held = file + put;
+    }
+
+    /// macOS's file buffer whose put area holds the last `put` of the bytes held anew (after a
+    /// write that its stream made itself): a newline among them stays where it was, and bytes
+    /// taken from the `FILE` hold none on a terminal.
+    #[cfg(any(target_os = "macos", test))]
+    fn set_put(&mut self, put: usize) {
+        if self.put_line > 0 {
+            self.put_line = (self.put_line + put).saturating_sub(self.put);
+        }
+        self.put = put;
     }
 
     /// `room` of macOS's file buffer: the bytes up to the one whose `fwrite` into the `FILE`

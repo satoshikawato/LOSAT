@@ -436,7 +436,7 @@ impl RoundFiles {
                 super::pssm_save::save_asn_into(
                     &self.ascii_stream,
                     opened,
-                    crate::cli::NcbiStdio::file_of(None),
+                    crate::cli::NcbiStdio::receiver(),
                     asn,
                     app,
                     diagnostics,

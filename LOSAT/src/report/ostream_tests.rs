@@ -2076,7 +2076,13 @@ fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
 /// side file of the T8e review probe: a `writev` of 8,192 bytes, then a `write` of 7,315).
 #[test]
 fn a_side_files_pieces_are_written_as_the_out_files_stream_writes_them() {
-    let document: Vec<u8> = (0..15_507u32).map(|i| b'a' + (i % 26) as u8).collect();
+    // A newline every 70 bytes (what a terminal's buffer writes through).
+    let document: Vec<u8> = (0..15_507u32)
+        .map(|i| match i % 70 {
+            69 => b'\n',
+            at => b'a' + (at % 26) as u8,
+        })
+        .collect();
     let cases: [&[usize]; 4] = [
         &[4_096, 4_096, 4_096, 3_219],
         &[10, 700, 4_000, 4_096, 6_701],
@@ -2084,11 +2090,21 @@ fn a_side_files_pieces_are_written_as_the_out_files_stream_writes_them() {
         &[],
     ];
     // macOS's file buffer (`NcbiStdio::MacFile`) writes a side file's pieces as its report stream
-    // does too (`NcbiBuffer::written`).
+    // does too (`NcbiBuffer::written`), on a terminal through each `fwrite`'s last newline.
     let streams = [
         NcbiStdio::File,
-        NcbiStdio::MacFile { block: 4096 },
-        NcbiStdio::MacFile { block: 16384 },
+        NcbiStdio::MacFile {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: false,
+        },
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: true,
+        },
     ];
     for (stream, sizes) in streams
         .into_iter()
@@ -2490,11 +2506,29 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
             block: 16,
             lines: true,
         },
-        NcbiStdio::MacFile { block: 4096 },
-        NcbiStdio::MacFile { block: 16384 },
+        NcbiStdio::MacFile {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: false,
+        },
+        NcbiStdio::MacFile {
+            block: 4096,
+            lines: true,
+        },
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: true,
+        },
         NcbiStdio::MacCout {
             block: 16384,
             lines: false,
+        },
+        NcbiStdio::MacCout {
+            block: 16384,
+            lines: true,
         },
     ];
     // Mix of tiny tabular-like fields, newlines, LEB128 boundaries (127, 128, 16_384), and
@@ -2963,8 +2997,10 @@ fn a_write_faults_line_leaves_out_the_ends_of_line_that_the_line_count_does_not_
 
 /// macOS's file buffer (`NcbiStdio::MacFile`) in a report stream: after a flush, its `FILE` of a
 /// block above 4,096 bytes writes blocks that end before an insertion's bytes
-/// (`NcbiBuffer::written`). After each insertion, `put` or flush the device has every byte
-/// inserted but those that the buffer holds, each write of NCBI's one write of the device.
+/// (`NcbiBuffer::written`), and on a terminal (`lines`) writes through the last newline of each
+/// `fwrite`, a prefix of the bytes held where it is in the put area. After each insertion, `put`
+/// or flush the device has every byte inserted but those that the buffer holds, each write of
+/// NCBI's one write of the device.
 #[test]
 fn macos_file_buffer_in_a_report_stream_writes_what_its_buffer_wrote() {
     use std::io::Write;
@@ -2975,8 +3011,15 @@ fn macos_file_buffer_in_a_report_stream_writes_what_its_buffer_wrote() {
         12289, 1, 1, 4094, PUT, 65536, 40000,
     ];
     let mut prefixes = 0;
-    for block in [4096, 16384, 65536] {
-        let stream = NcbiStdio::MacFile { block };
+    let blocks = [
+        (4096, false),
+        (16384, false),
+        (65536, false),
+        (4096, true),
+        (16384, true),
+    ];
+    for (block, lines) in blocks {
+        let stream = NcbiStdio::MacFile { block, lines };
         let (device, calls) = Recorder::new(&[]);
         let mut report = report_over(device, stream);
         let mut buffer = NcbiBuffer::new(stream);
@@ -2993,7 +3036,13 @@ fn macos_file_buffer_in_a_report_stream_writes_what_its_buffer_wrote() {
                     let bytes: Vec<u8> = if op == PUT {
                         b"\n".to_vec()
                     } else {
-                        (0..op).map(|k| b'a' + ((i + k) % 26) as u8).collect()
+                        // A newline every 71 bytes (what a terminal's buffer writes through).
+                        (0..op)
+                            .map(|k| match (i + k) % 71 {
+                                70 => b'\n',
+                                at => b'a' + (at % 26) as u8,
+                            })
+                            .collect()
                     };
                     inserted.extend_from_slice(&bytes);
                     if op == PUT {
@@ -3039,7 +3088,10 @@ fn a_strategys_pieces_into_macos_file_buffer_are_written_as_the_report_stream_wr
     lengths.push(document.len() - lengths.iter().sum::<usize>());
     let pieces: Vec<BufferPiece> = lengths.iter().map(|&n| BufferPiece::new(n, 0)).collect();
     for block in [4096, 16384] {
-        let stream = NcbiStdio::MacFile { block };
+        let stream = NcbiStdio::MacFile {
+            block,
+            lines: false,
+        };
         let (device, calls) = Recorder::new(&[]);
         let mut strategy = StrategyStream::new(Box::new(device), stream, "blastn");
         let (device, report_calls) = Recorder::new(&[]);

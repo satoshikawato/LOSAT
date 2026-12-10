@@ -4,8 +4,8 @@
 //! which program, binary and host).
 
 use super::{
-    block_for, stdio_buffer_size, stdout_blksize, NcbiBuffer, NcbiStdio, Runtime, Written,
-    MAC_BUFSIZ, NCBI_BUFSIZ,
+    blksize_of, block_for, stdio_buffer_size, stdout_blksize, NcbiBuffer, NcbiStdio, Runtime,
+    Written, MAC_BUFSIZ, NCBI_BUFSIZ,
 };
 
 /// The operations of a row: `W<n>[:<k>...]` an insertion of `n` bytes (newlines at the offsets
@@ -527,8 +527,8 @@ fn macos_gives_a_c_stream_its_block_size_uncapped_and_linux_keeps_its_rule() {
             lines: true
         }
     );
-    assert_eq!(Runtime::Linux.file_of(Some(16384)), NcbiStdio::File);
-    assert_eq!(Runtime::Linux.file_of(None), NcbiStdio::File);
+    assert_eq!(Runtime::Linux.file_of(Some(16384), false), NcbiStdio::File);
+    assert_eq!(Runtime::Linux.file_of(None, false), NcbiStdio::File);
     assert_eq!(
         Runtime::Mac.cout_of(16384, false),
         NcbiStdio::MacCout {
@@ -537,12 +537,18 @@ fn macos_gives_a_c_stream_its_block_size_uncapped_and_linux_keeps_its_rule() {
         }
     );
     assert_eq!(
-        Runtime::Mac.file_of(Some(16384)),
-        NcbiStdio::MacFile { block: 16384 }
+        Runtime::Mac.file_of(Some(16384), false),
+        NcbiStdio::MacFile {
+            block: 16384,
+            lines: false
+        }
     );
     assert_eq!(
-        Runtime::Mac.file_of(None),
-        NcbiStdio::MacFile { block: MAC_BUFSIZ }
+        Runtime::Mac.file_of(None, false),
+        NcbiStdio::MacFile {
+            block: MAC_BUFSIZ,
+            lines: false
+        }
     );
 }
 
@@ -577,7 +583,7 @@ fn macos_cout_and_ofstream_write_where_apples_libraries_wrote() {
         let f: Vec<&str> = line.split('\t').collect();
         let stream = match f[0] {
             "cout" => Runtime::Mac.cout_of(Runtime::Mac.stdio_block(Some(4096)), false),
-            "ofstream" => Runtime::Mac.file_of(Some(4096)),
+            "ofstream" => Runtime::Mac.file_of(Some(4096), false),
             other => panic!("stream {other}"),
         };
         let len: usize = f[1].parse().unwrap();
@@ -607,12 +613,12 @@ fn ncbis_makeprofiledb_keeps_a_blocks_lines_on_a_closed_pipe() {
             Runtime::Linux.cout_of(Runtime::Linux.stdio_block(Some(4096)), false),
             58,
         ),
-        (Runtime::Linux.file_of(Some(4096)), 117),
+        (Runtime::Linux.file_of(Some(4096), false), 117),
         (
             Runtime::Mac.cout_of(Runtime::Mac.stdio_block(Some(16384)), false),
             234,
         ),
-        (Runtime::Mac.file_of(Some(16384)), 234),
+        (Runtime::Mac.file_of(Some(16384), false), 234),
     ] {
         assert_eq!(
             growths(stream, 70, kept + 1).first().map(|&(at, _)| at),
@@ -629,7 +635,7 @@ fn macos_states() -> Vec<NcbiBuffer> {
     for block in [MAC_BUFSIZ, 4096, 8192, 16384, 65536] {
         for stream in [
             Runtime::Mac.cout_of(block, false),
-            Runtime::Mac.file_of(Some(block as u64)),
+            Runtime::Mac.file_of(Some(block as u64), false),
         ] {
             for (first, flush, then) in [
                 (0, false, 0),
@@ -711,7 +717,7 @@ fn macos_file_buffer_after_a_flush_writes_a_full_file_block_and_keeps_its_last_p
     // `FILE` in 4,096-byte `fwrite`s; a `FILE` of 16,384 bytes is full after four, and the fifth
     // writes the full block and keeps itself (`mac_fwrite`). The write is all but the last 4,096
     // bytes held: fewer than the insertion that made it.
-    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384)));
+    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384), false));
     buffer.sputn(70, b"x");
     buffer.flush();
     let mut inserted = 0usize;
@@ -727,7 +733,7 @@ fn macos_file_buffer_after_a_flush_writes_a_full_file_block_and_keeps_its_last_p
     }
     // Before a flush the first byte went alone, so the `FILE`'s blocks end one byte later, at an
     // insertion: each write is the `FILE`'s block and the bytes held stay fewer than an insertion.
-    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384)));
+    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384), false));
     let grew = growths(buffer.stream(), 1, 40000);
     assert_eq!(grew[..2], [(16385, 16384), (32769, 32768)]);
     buffer.sputn(16385, b"x");
@@ -813,7 +819,7 @@ fn written_is_the_bytes_held_and_the_insertions_first_that_left_the_buffer() {
     assert!(prefixes > 0);
     // The write that `macos_file_buffer_after_a_flush_...` meets: 20,479 bytes held, a byte
     // inserted, the `FILE`'s block of 16,384 written and 4,096 kept.
-    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384)));
+    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384), false));
     buffer.sputn(70, b"x");
     buffer.flush();
     buffer.sputn(20479, b"x");
@@ -830,22 +836,140 @@ fn written_is_the_bytes_held_and_the_insertions_first_that_left_the_buffer() {
 
 #[test]
 fn write_ends_are_the_writes_of_the_file_buffer_byte_by_byte() {
-    // `write_ends`: macOS's file buffer writes where its count of bytes says, however they were
-    // inserted: the ends of its writes for `len` bytes are those of `len` insertions of a byte.
+    // `write_ends`: macOS's file buffer writes where its count of bytes says (and on a terminal
+    // where its `fwrite`s hold newlines), however they were inserted: the ends of its writes for
+    // `len` bytes are those of `len` insertions of a byte.
+    let text: Vec<u8> = (0..140_000u32)
+        .map(|i| if i % 5003 == 70 { b'\n' } else { b'x' })
+        .collect();
     for block in [MAC_BUFSIZ, 4096, 16384, 65536] {
-        let stream = Runtime::Mac.file_of(Some(block as u64));
-        for len in [0, 1, 2, 4096, 4097, 8193, 16384, 16385, 40000, 140_000] {
-            let mut buffer = NcbiBuffer::new(stream);
-            let mut ends = Vec::new();
-            for at in 1..=len {
-                let before = buffer.held();
-                buffer.sputn(1, b"x");
-                if buffer.written(before, 1).is_some() {
-                    ends.push(at - buffer.held());
+        for lines in [false, true] {
+            let stream = Runtime::Mac.file_of(Some(block as u64), lines);
+            for len in [0, 1, 2, 4096, 4097, 8193, 16384, 16385, 40000, 140_000] {
+                let mut buffer = NcbiBuffer::new(stream);
+                let mut ends = Vec::new();
+                for at in 1..=len {
+                    let before = buffer.held();
+                    buffer.sputn(1, &text[..at]);
+                    if buffer.written(before, 1).is_some() {
+                        ends.push(at - buffer.held());
+                    }
                 }
+                assert_eq!(
+                    stream.write_ends(&text[..len]),
+                    Some(ends),
+                    "{stream:?} {len}"
+                );
             }
-            assert_eq!(stream.write_ends(len), Some(ends), "{stream:?} {len}");
         }
     }
-    assert_eq!(NcbiStdio::File.write_ends(140_000), None);
+    assert_eq!(NcbiStdio::File.write_ends(&text), None);
+}
+
+/// Insertions of `texts` into a new buffer of `stream`, each given with every byte inserted
+/// before it: after each, what the buffer wrote (`written`) and what it holds.
+fn rows_of(stream: NcbiStdio, texts: &[&[u8]]) -> Vec<(Option<Written>, usize)> {
+    let mut buffer = NcbiBuffer::new(stream);
+    let mut inserted = Vec::new();
+    texts
+        .iter()
+        .map(|text| {
+            let before = buffer.held();
+            inserted.extend_from_slice(text);
+            buffer.sputn(text.len(), &inserted);
+            (buffer.written(before, text.len()), buffer.held())
+        })
+        .collect()
+}
+
+#[test]
+fn macos_terminal_streams_write_through_each_newline_as_bsd_sfvwrite_does() {
+    // Rows derived by hand from FreeBSD's `__sfvwrite` (lib/libc/stdio/fvwrite.c, carried by
+    // Apple's Libc): a line-buffered `FILE` (a terminal's: `__smakebuf` sets `__SLBF` where
+    // `isatty`) writes the bytes held and those through each newline of an `fwrite`, and treats
+    // the bytes after its last newline as a fully buffered `FILE` treats them from empty.
+    let x = |n: usize| vec![b'x'; n];
+    let written = |held, inserted| Some(Written { held, inserted });
+    // Apple's `stdout` on a terminal of 1,024-byte blocks (`MacCout`): one `fwrite` an insertion.
+    let cout = Runtime::Mac.cout_of(1024, true);
+    // 1,014 bytes held, then "xx\n" and 20 bytes: the held bytes and "xx\n" are written, the
+    // 20 held (glibc's rule, `Cout`, writes the block and holds 13).
+    let tail = [&b"xx\n"[..], &x(20)].concat();
+    assert_eq!(
+        rows_of(cout, &[&x(1014), &tail]),
+        [(None, 1014), (written(1014, 3), 20)]
+    );
+    assert_eq!(
+        rows_of(Runtime::Linux.cout_of(1024, true), &[&x(1014), &tail])[1].1,
+        13
+    );
+    // No newline: fill and flush as fully buffered (1,024 written, 26 held).
+    assert_eq!(
+        rows_of(cout, &[&x(1000), &x(50)]),
+        [(None, 1000), (written(1000, 24), 26)]
+    );
+    // A line longer than the block: written through its newline, the 499 bytes after it held.
+    let long = [x(2500), b"\n".to_vec(), x(499)].concat();
+    assert_eq!(rows_of(cout, &[&long]), [(written(0, 2501), 499)]);
+    // After the newline, 2,100 bytes from empty: 2,048 written directly, 52 held.
+    let after = [b"\n".to_vec(), x(2100)].concat();
+    assert_eq!(
+        rows_of(cout, &[&x(5), &after]),
+        [(None, 5), (written(5, 2049), 52)]
+    );
+    assert_eq!(
+        rows_of(cout, &[b"\n", b"abc\n", b"ab"]),
+        [(written(0, 1), 0), (written(0, 4), 0), (None, 2)]
+    );
+
+    // libc++'s file buffer over a `FILE` on a terminal of 16,384-byte blocks (`MacFile`): an
+    // `fwrite` of its first byte alone, then of a full put area (4,095 bytes) and the byte after.
+    let file = Runtime::Mac.file_of(Some(16384), true);
+    assert_eq!(rows_of(file, &[b"a"]), [(None, 1)]);
+    assert_eq!(rows_of(file, &[b"\n"]), [(written(0, 1), 0)]);
+    // A newline at the put area's 100th byte: the `fwrite` that overflows the put area writes
+    // the `FILE`'s byte and the put area's first 100, a prefix of the bytes held; the `FILE`
+    // holds the other 3,996.
+    let put = [x(99), b"\n".to_vec(), x(3994)].concat();
+    assert_eq!(
+        rows_of(file, &[b"a", &put, b"zz"]),
+        [(None, 1), (None, 4095), (written(101, 0), 3996)]
+    );
+    // A newline among the bytes of the insertion that overflows the put area: written through it,
+    // its 46 bytes after it held by the `FILE` and the next 103 by the put area. Not a terminal:
+    // nothing is written (the `FILE` holds 4,097 bytes of 16,384).
+    let over = [x(50), b"\n".to_vec(), x(149)].concat();
+    assert_eq!(
+        rows_of(file, &[b"a", &x(3999), &over]),
+        [(None, 1), (None, 4000), (written(4000, 51), 149)]
+    );
+    assert_eq!(
+        rows_of(
+            Runtime::Mac.file_of(Some(16384), false),
+            &[b"a", &x(3999), &over]
+        )[2],
+        (None, 4200)
+    );
+    // A terminal's buffer reads every insertion (`room`), as Linux's terminal `cout` does.
+    let mut buffer = NcbiBuffer::new(file);
+    for text in [&b"a"[..], &x(70), &x(5000)] {
+        assert_eq!(buffer.room(), 0, "{buffer:?}");
+        buffer.sputn(text.len(), text);
+    }
+    assert_eq!(buffer.room(), 0, "{buffer:?}");
+}
+
+#[test]
+fn a_receivers_file_has_linuxs_buffer_on_every_host_and_a_file_its_hosts() {
+    // A library run's or LOSAT Web's file that is no file of the process: Linux's file buffer
+    // on every host, as `caller` is standard output's; a file that did not open has no block
+    // size and no terminal; a regular file is no terminal.
+    assert_eq!(NcbiStdio::receiver(), NcbiStdio::File);
+    assert_eq!(NcbiStdio::unopened(), Runtime::HOST.file_of(None, false));
+    let dir = crate::utils::test_dir::TempDir::unique("of-file");
+    let file = std::fs::File::create(dir.join("out")).unwrap();
+    assert_eq!(
+        NcbiStdio::of_file(&file),
+        Runtime::HOST.file_of(blksize_of(&file), false)
+    );
 }

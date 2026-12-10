@@ -177,7 +177,7 @@ impl AsciiFile {
         let ends = self
             .file
             .as_ref()
-            .and_then(|file| NcbiStdio::of_file(file).write_ends(text.bytes.len()));
+            .and_then(|file| NcbiStdio::of_file(file).write_ends(&text.bytes));
         let mut from = 0;
         for &end in ends.as_deref().unwrap_or(&text.writes) {
             let Some(file) = self.file.as_mut() else {
@@ -335,7 +335,7 @@ pub(crate) fn save_asn(
     let opened = file.open();
     let stdio = opened
         .as_ref()
-        .map_or(NcbiStdio::file_of(None), NcbiStdio::of_file);
+        .map_or(NcbiStdio::unopened(), NcbiStdio::of_file);
     save_asn_into(saves, opened, stdio, asn, app, diagnostics)
 }
 

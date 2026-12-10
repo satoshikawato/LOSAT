@@ -554,7 +554,7 @@ impl OutputFile<'_> {
         let stdio = match self {
             OutputFile::Stream(stream) => return stream.object_write_fails(pieces),
             OutputFile::Caller(_) => crate::cli::NcbiStdio::caller(),
-            OutputFile::Refused(_) => crate::cli::NcbiStdio::file_of(None),
+            OutputFile::Refused(_) => crate::cli::NcbiStdio::receiver(),
         };
         crate::report::ostream::object_write_fails(stdio, pieces, 0)
     }

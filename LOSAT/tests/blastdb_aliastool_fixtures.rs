@@ -215,8 +215,9 @@ fn run(dir: &Path, words: &[String]) -> Run {
 /// directories in the title: an alias file's `TITLE in/p4 limited by ...` (`-db in/p4` without
 /// `-title`) and a binary seqid list's title `in/ids.txt` (`-seqid_file_in in/ids.txt` without
 /// `-seqid_title`, whose title length and file size fields count them). They are taken out again
-/// here. Off Windows, and for a file without that title, the bytes are as they are, so a title
-/// that is not NCBI's still differs.
+/// here. A file that on Windows lacks the title NCBI writes there (such as one with the Linux
+/// title) gets `NOT_NCBIS_WINDOWS_TITLE` in front, so its digest is none of NCBI's. Off Windows,
+/// and for a file whose title no such path gives, the bytes are as they are.
 fn as_on_linux(path: &str, bytes: &[u8], words: &[String]) -> Vec<u8> {
     let value = |option: &str| {
         words
@@ -228,42 +229,59 @@ fn as_on_linux(path: &str, bytes: &[u8], words: &[String]) -> Vec<u8> {
     // `title` replaces the title taken from it.
     let directories = |option: &str, title: &str| {
         let path = value(option).filter(|_| cfg!(windows) && value(title).is_none())?;
-        path.rfind('/').map(|at| path[..=at].as_bytes())
+        path.rfind('/').map(|at| &path.as_bytes()[..=at])
     };
-    if path.ends_with(".pal") || path.ends_with(".nal") {
-        if let Some(dir) = directories("-db", "-title") {
-            let line = [b"TITLE ".as_slice(), dir].concat();
-            let at = (0..bytes.len())
-                .find(|&at| (at == 0 || bytes[at - 1] == b'\n') && bytes[at..].starts_with(&line));
-            if let Some(at) = at {
-                return [&bytes[..at + b"TITLE ".len()], &bytes[at + line.len()..]].concat();
-            }
-        }
+    let on_linux = if path.ends_with(".pal") || path.ends_with(".nal") {
+        directories("-db", "-title").map(|dir| alias_without_title_directories(bytes, dir))
+    } else if path.ends_with(".bsl") {
+        directories("-seqid_file_in", "-seqid_title")
+            .map(|dir| seqid_list_without_title_directories(bytes, dir))
+    } else {
+        None
+    };
+    match on_linux {
+        None => bytes.to_vec(),
+        Some(Some(on_linux)) => on_linux,
+        Some(None) => [NOT_NCBIS_WINDOWS_TITLE, bytes].concat(),
     }
-    if path.ends_with(".bsl") && bytes.len() > 21 && bytes[0] == 0 {
-        if let Some(dir) = directories("-seqid_file_in", "-seqid_title") {
-            let length = u32::from_le_bytes(bytes[17..21].try_into().unwrap()) as usize;
-            let size = u64::from_le_bytes(bytes[1..9].try_into().unwrap());
-            if let (Some(title), Some(size)) = (
-                bytes.get(21..21 + length),
-                size.checked_sub(dir.len() as u64),
-            ) {
-                if let Some(rest) = title.strip_prefix(dir) {
-                    let length = u32::try_from(rest.len()).unwrap();
-                    return [
-                        &bytes[..1],
-                        &size.to_le_bytes(),
-                        &bytes[9..17],
-                        &length.to_le_bytes(),
-                        rest,
-                        &bytes[21 + title.len()..],
-                    ]
-                    .concat();
-                }
-            }
-        }
+}
+
+/// What `as_on_linux` puts in front of a file that lacks the title NCBI writes on Windows.
+const NOT_NCBIS_WINDOWS_TITLE: &[u8] = b"(no title as NCBI writes it on Windows)\n";
+
+/// The alias file `bytes` with the directories `dir` taken out of the start of its title (the
+/// line `TITLE <dir>...`); none for a file without such a line.
+fn alias_without_title_directories(bytes: &[u8], dir: &[u8]) -> Option<Vec<u8>> {
+    let line = [b"TITLE ".as_slice(), dir].concat();
+    let at = (0..bytes.len())
+        .find(|&at| (at == 0 || bytes[at - 1] == b'\n') && bytes[at..].starts_with(&line))?;
+    Some([&bytes[..at + b"TITLE ".len()], &bytes[at + line.len()..]].concat())
+}
+
+/// The binary seqid list `bytes` (a 0 byte, the file's size, 8 bytes, the title's length, the
+/// title, ...) with the directories `dir` taken out of the start of its title and out of the size
+/// and length fields that count them; none for a list whose title does not start with them.
+fn seqid_list_without_title_directories(bytes: &[u8], dir: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() <= 21 || bytes[0] != 0 {
+        return None;
     }
-    bytes.to_vec()
+    let length = u32::from_le_bytes(bytes[17..21].try_into().unwrap()) as usize;
+    let size = u64::from_le_bytes(bytes[1..9].try_into().unwrap());
+    let size = size.checked_sub(dir.len() as u64)?;
+    let title = bytes.get(21..21 + length)?;
+    let rest = title.strip_prefix(dir)?;
+    let length = u32::try_from(rest.len()).unwrap();
+    Some(
+        [
+            &bytes[..1],
+            &size.to_le_bytes(),
+            &bytes[9..17],
+            &length.to_le_bytes(),
+            rest,
+            &bytes[21 + title.len()..],
+        ]
+        .concat(),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:167-169

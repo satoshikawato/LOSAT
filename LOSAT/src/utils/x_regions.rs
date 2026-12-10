@@ -22,8 +22,10 @@
 //! table's backbone and overflow array at its exact size from the batch's `XRegions`. On 64-bit
 //! glibc a region takes at least `x_mapped::X_MAPPED_BYTES` (`x_unthresholded_capacity`): glibc
 //! maps it, its allocation and its free leave the mmap threshold as it is, and only the pages
-//! written are resident. Later blocks go on in the last region while it has room, so a batch
-//! reserves the address space of its arrays plus one region's unused tail per region (84 slice
+//! written are resident. A region is allocated zeroed (`calloc`, which writes nothing in a fresh
+//! mapping, as `vec![0; n]` did) and no byte of it is carved twice, so a block is zero until it
+//! is written (`XStore::x_zeroed`). Later blocks go on in the last region while it has room, so a
+//! batch reserves the address space of its arrays plus one region's unused tail per region (84 slice
 //! tables of 7 MB: 19 regions of 32 MiB), not 32 MiB per array. When a block does not fit and a
 //! new region is taken, the pages of the last one past its blocks are returned and kept off
 //! transparent huge pages (`x_mapped::x_return_unused`): where the kernel gives anonymous memory
@@ -36,7 +38,7 @@
 //! the thread timing put the blocks around them. With other allocators, which return large blocks
 //! on their own, and in WebAssembly, which has no mapping, a region is the block asked for and at
 //! most `X_BLOCK_ALIGN` bytes more (from the heap, as the vector it replaces was): the same code,
-//! in effect one block per region.
+//! in effect one block per region (a later block shares one only when it fits in those bytes).
 //!
 //! The chains of a BLASTP lookup build where LOSAT_X_BPDBKEEP is on (`tblastx/lookup/backbone.rs`
 //! `XChainArena::x_allocate_unthresholded`) carve their slabs and long chains from an `XRegions`
@@ -51,7 +53,7 @@ use std::sync::{Arc, Mutex};
 
 /// No NCBI counterpart: the alignment of a block carved from an `XRegions` (a cache line; the
 /// heap's blocks were 16-byte aligned).
-const X_BLOCK_ALIGN: usize = 64;
+pub(crate) const X_BLOCK_ALIGN: usize = 64;
 
 /// No NCBI counterpart: the alignment of a region's allocation (the heap's own).
 const X_REGION_ALIGN: usize = 16;
@@ -84,7 +86,7 @@ impl Drop for XRegionsInner {
         for region in self.regions.drain(..) {
             let layout = Layout::from_size_align(region.bytes, X_REGION_ALIGN)
                 .expect("the layout of an allocated region");
-            // SAFETY: `start` was returned by `std::alloc::alloc(layout)` for this layout in
+            // SAFETY: `start` was returned by `std::alloc::alloc_zeroed(layout)` for this layout in
             // `x_room`, and is freed once, here; no block of it outlives the regions (each holds
             // the `Arc` that owns them).
             unsafe { std::alloc::dealloc(region.start.as_ptr(), layout) };
@@ -137,7 +139,7 @@ impl XRegions {
 
 impl XRegionsInner {
     /// No NCBI counterpart: the start of `bytes` bytes aligned to `align`, in the last region
-    /// after its used bytes, or in a new region of `x_unthresholded_capacity` bytes.
+    /// after its used bytes, or in a new zeroed region of `x_unthresholded_capacity` bytes.
     fn x_room(&mut self, bytes: usize, align: usize) -> NonNull<u8> {
         if let Some(last) = self.regions.last() {
             let at = (last.start.as_ptr().addr() + self.used).next_multiple_of(align)
@@ -162,7 +164,7 @@ impl XRegionsInner {
         let layout = Layout::from_size_align(region_bytes, X_REGION_ALIGN)
             .expect("a lookup table region's layout");
         // SAFETY: `layout` has a nonzero size (`need > 0`).
-        let start = NonNull::new(unsafe { std::alloc::alloc(layout) })
+        let start = NonNull::new(unsafe { std::alloc::alloc_zeroed(layout) })
             .unwrap_or_else(|| std::alloc::handle_alloc_error(layout));
         let at = start.as_ptr().addr().next_multiple_of(align) - start.as_ptr().addr();
         debug_assert!(at + bytes <= region_bytes);
@@ -176,6 +178,20 @@ impl XRegionsInner {
         unsafe { start.add(at) }
     }
 }
+
+/// No NCBI counterpart: an element type of which all-zero bytes are a valid value, its zero (or,
+/// for the lookup tables' cells, their `Default`), so that `XStore::x_zeroed` gives zero elements.
+///
+/// # Safety
+/// Every bit pattern of `size_of::<Self>()` zero bytes is a valid `Self`.
+pub(crate) unsafe trait XZeroed: Copy {}
+
+// SAFETY: zero bytes are the integer 0.
+unsafe impl XZeroed for u32 {}
+// SAFETY: as above.
+unsafe impl XZeroed for i32 {}
+// SAFETY: as above.
+unsafe impl XZeroed for usize {}
 
 /// No NCBI counterpart: who frees the elements of an `XStore`.
 enum XStoreOwner {
@@ -309,7 +325,21 @@ impl<T> XStore<T> {
         }
     }
 
-    /// No NCBI counterpart: `len` elements, each `value`, carved from `regions`.
+    /// No NCBI counterpart: `len` zero elements carved from `regions`, not written: the regions
+    /// are allocated zeroed and no byte of them is carved twice (module doc), so only the pages
+    /// that are written later are touched, as with `vec![0; len]`.
+    pub(crate) fn x_zeroed(regions: &Arc<XRegions>, len: usize) -> Self
+    where
+        T: XZeroed,
+    {
+        let block = XStore::<MaybeUninit<T>>::x_uninit(Some(regions), len);
+        // SAFETY: the block is carved from a zeroed region and was never handed out before (or is
+        // empty), and all-zero bytes are a valid `T` (`XZeroed`).
+        unsafe { block.x_assume_init() }
+    }
+
+    /// No NCBI counterpart: `len` elements, each `value`, carved from `regions` (the unit tests).
+    #[cfg(test)]
     pub(crate) fn x_filled(regions: &Arc<XRegions>, len: usize, value: T) -> Self
     where
         T: Copy,

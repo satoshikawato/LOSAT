@@ -1716,18 +1716,7 @@ fn x_laid_out<C: XVec>(
         ),
         Some(room) => room.x_take_zeroed::<C>(backbone_size, pv_size, overflow_size)?,
     };
-    let mut overflow_cursor = 0usize;
-    for (idx, &count) in counts.iter().enumerate() {
-        if count == 0 {
-            continue;
-        }
-        pv_set(&mut pv, idx);
-        backbone[idx].set_count(count as usize);
-        if count as usize > AA_HITS_PER_CELL {
-            backbone[idx].set_cursor(overflow_cursor);
-            overflow_cursor += count as usize;
-        }
-    }
+    x_layout_pass(&counts, &mut backbone, &mut pv);
 
     // Fill pass: the reference's appends, in the reference's order.
     let mut fill: Vec<u32> = if pooled {
@@ -1735,14 +1724,82 @@ fn x_laid_out<C: XVec>(
     } else {
         vec![0; backbone_size]
     };
-    for idx in 0..backbone_size {
-        let Some(offset_list) = exact_backbone[idx].as_deref() else {
+    x_fill_pass(
+        &exact_backbone,
+        &lists,
+        &counts,
+        &mut backbone,
+        &mut overflow,
+        &mut fill,
+    );
+
+    if pooled {
+        temps.counts = counts;
+        temps.fill = fill;
+        temps.chains = Some(exact_backbone);
+        x_pool_lock(&X_BX_TEMPS).push(temps);
+    }
+    Some(XVectors {
+        backbone,
+        pv,
+        overflow,
+        longest_chain,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:338-358
+/// The layout pass of [`x_laid_out`], BlastAaLookupFinalize's rule applied to `counts` (one per
+/// cell of the backbone): each used cell's presence bit and count and, past `AA_HITS_PER_CELL`
+/// hits, the start of its run in the overflow array. No NCBI counterpart for the form (time only):
+/// a function of its own over the backbone cut to the counts' length, so that a cell takes no
+/// bounds check and the loop's registers do not depend on the rest of the build.
+#[inline(never)]
+fn x_layout_pass<C: XCell>(counts: &[u32], backbone: &mut [C], pv: &mut [u32]) {
+    let backbone = &mut backbone[..counts.len()];
+    let mut overflow_cursor = 0usize;
+    for (idx, (&count, cell)) in counts.iter().zip(backbone.iter_mut()).enumerate() {
+        if count == 0 {
+            continue;
+        }
+        pv_set(pv, idx);
+        cell.set_count(count as usize);
+        if count as usize > AA_HITS_PER_CELL {
+            cell.set_cursor(overflow_cursor);
+            overflow_cursor += count as usize;
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:461-467
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:338-358
+/// The fill pass of [`x_laid_out`]: the reference's appends of the offsets of each cell of
+/// `exact_backbone`, cells ascending, to the cells of its list, written where the layout put them
+/// (`fill` keeps each cell's next position; `counts` tells a cell's own entries from its run of
+/// `overflow`). No NCBI counterpart for the form (time only): a function of its own over the cells
+/// cut to the counts' length, so that a target cell takes one bounds check for its count, its
+/// fill position and itself, and the loop's registers do not depend on the rest of the build.
+#[inline(never)]
+fn x_fill_pass<C: XCell>(
+    exact_backbone: &[Option<LookupChain>],
+    lists: &XLists<'_>,
+    counts: &[u32],
+    backbone: &mut [C],
+    overflow: &mut [C::Hit],
+    fill: &mut [u32],
+) {
+    let cells = counts.len();
+    let (exact_backbone, backbone, fill) = (
+        &exact_backbone[..cells],
+        &mut backbone[..cells],
+        &mut fill[..cells],
+    );
+    for (idx, offset_list) in exact_backbone.iter().enumerate() {
+        let Some(offset_list) = offset_list.as_deref() else {
             continue;
         };
         // query_bias is 0 here (build_lookup_from_prepared passes 0).
         let offsets = lookup_chain_entries(offset_list);
-        let list = lists.get(idx);
-        for &w in list {
+        for &w in lists.get(idx) {
             let w = w as usize;
             let at = fill[w] as usize;
             if counts[w] as usize <= AA_HITS_PER_CELL {
@@ -1757,19 +1814,6 @@ fn x_laid_out<C: XVec>(
             fill[w] += offsets.len() as u32;
         }
     }
-
-    if pooled {
-        temps.counts = counts;
-        temps.fill = fill;
-        temps.chains = Some(exact_backbone);
-        x_pool_lock(&X_BX_TEMPS).push(temps);
-    }
-    Some(XVectors {
-        backbone,
-        pv,
-        overflow,
-        longest_chain,
-    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:461-467 and 283-358 (cited

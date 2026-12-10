@@ -33,9 +33,10 @@ fn lookup_segments_are_the_complement_of_the_masks() {
 }
 
 // No NCBI counterpart (LOSAT_X_BPDBKEEP): the unthresholded arena cuts its slabs and long chains
-// from one region of its `XRegions` while it has room (one region per 32 MiB on 64-bit glibc,
-// else one per allocation): the blocks it gives do not overlap and keep what was written to them,
-// and `x_reset` frees the regions.
+// from the last region of its `XRegions` while it has room, else from a new region of
+// `x_unthresholded_capacity` bytes (at least 32 MiB on 64-bit glibc, else the block and
+// `X_BLOCK_ALIGN` bytes more): the blocks it gives do not overlap and keep what was written to
+// them, and `x_reset` frees the regions.
 #[test]
 fn unthresholded_slabs_are_cut_from_one_region() {
     let mut arena = XChainArena::new();
@@ -66,13 +67,25 @@ fn unthresholded_slabs_are_cut_from_one_region() {
             );
         }
     }
-    let regions = if crate::utils::x_mapped::X_MAPPED_ALLOCATOR {
-        1
+    // On every allocator the 3 ints follow the slab before them in its region: on 64-bit glibc
+    // the one region holds all five blocks; elsewhere they fit in the `X_BLOCK_ALIGN` bytes that
+    // region has past the slab, and each other block takes a region of its own.
+    assert_eq!(blocks[3].0, blocks[2].0 + XChainArena::SLAB_INTS * 4);
+    let region = |ints: usize| {
+        crate::utils::x_mapped::x_unthresholded_capacity(
+            ints * 4 + crate::utils::x_regions::X_BLOCK_ALIGN,
+            1,
+        )
+    };
+    let regions: Vec<usize> = if crate::utils::x_mapped::X_MAPPED_ALLOCATOR {
+        vec![region(sizes[0])]
     } else {
-        sizes.len()
+        [sizes[0], sizes[1], sizes[2], sizes[4]]
+            .map(region)
+            .to_vec()
     };
     let used = arena.x_unthresholded.as_ref().expect("the arena's regions");
-    assert_eq!(used.x_region_bytes().len(), regions);
+    assert_eq!(used.x_region_bytes(), regions);
     let freed = std::sync::Arc::downgrade(used);
     arena.x_reset();
     assert!(freed.upgrade().is_none(), "x_reset frees the regions");

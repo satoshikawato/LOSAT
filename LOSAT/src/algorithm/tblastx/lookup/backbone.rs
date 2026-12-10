@@ -118,6 +118,9 @@ pub struct BackboneCell {
     pub entries: [i32; AA_HITS_PER_CELL],
 }
 
+// SAFETY: a cell is `#[repr(C)]` integers; zero bytes are the empty cell (`Default`).
+unsafe impl crate::utils::x_regions::XZeroed for BackboneCell {}
+
 impl Default for BackboneCell {
     fn default() -> Self {
         Self {
@@ -857,9 +860,9 @@ impl XChainArena {
     /// space of one region per 32 MiB of chains, not one per slab (3,000 human proteins x
     /// `BlastDBSpecies6` at one thread, blocks of 50,000 query letters: VmPeak 129 -> 97 MB,
     /// RssAnon the same), and a region left for a new one returns its pages past its blocks
-    /// (`x_mapped::x_return_unused`). The ints are not zeroed: `take`'s blocks have unspecified
-    /// contents, and every chain writes all its ints before it is read (`LookupChain::x_zeroed8`,
-    /// `LookupChain::x_resize`).
+    /// (`x_mapped::x_return_unused`). The ints are not written here: the regions are allocated
+    /// zeroed, `take`'s blocks have unspecified contents, and every chain writes all its ints
+    /// before it is read (`LookupChain::x_zeroed8`, `LookupChain::x_resize`).
     #[inline(never)]
     fn x_allocate_unthresholded(
         regions: &std::sync::Arc<XRegions>,

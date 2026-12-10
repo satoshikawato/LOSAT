@@ -1,0 +1,9 @@
+<h1>Tax BLAST report</h1><pre><b>Query=</b> 
+Length=40
+</pre><table><caption><h2>Organism Report</h2></caption><tr><th>Accession</th><th>Descr</th><th>Score</th><th>E-value</th></tr></table><h1>Tax BLAST report</h1><pre><b>Query=</b> P0E7A2.1 protein two
+
+Length=40
+</pre><table><caption><h2>Organism Report</h2></caption><tr><th>Accession</th><th>Descr</th><th>Score</th><th>E-value</th></tr></table><h1>Tax BLAST report</h1><pre><b>Query=</b> protein three
+
+Length=39
+</pre><table><caption><h2>Organism Report</h2></caption><tr><th>Accession</th><th>Descr</th><th>Score</th><th>E-value</th></tr></table>

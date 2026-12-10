@@ -3889,6 +3889,63 @@ setsrc_inner_18_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt 18
 setsrc_inner_6tax_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames'
 setsrc_inner_18_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt 18 -parse_deflines
 setsrc_inner_6tax_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames' -parse_deflines
+# Rows from bsrc_18_subj_n_srcx on (2026-12-07): archives whose -subject Bioseq, or the query Bioseq that a subject id finds (with or without -db), carries a BioSource or an Org-ref of its own. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs, each the Bioseq that the subject id finds edited (Subject_1 of a -subject archive, else the first query): in/bsrc_subj_n_srcx.asn from in/bn.asn (title removed; a BioSource of genome mitochondrion with strain X1), in/bsrc_subj_p_mag.asn, in/bsrc_subj_p_srcx.asn and in/bsrc_subj_p_org.asn from in/bp_subject.asn (a BioSource with a metagenome-source; title removed and the BioSource of bsrc_subj_n_srcx; an Org-ref descriptor), in/bsrc_qas_n_src.asn and in/bsrc_qas_n_mag.asn from in/self_subj.asn (a BioSource of Homo sapiens; one with a metagenome-source), in/bsrc_qasdb_p_src.asn from in/self_lcl_db.asn (title removed; a BioSource of Homo sapiens). NCBI's organism report reads a taxid only from a Blast-def-line, so it never reads a Bioseq's own BioSource or Org-ref (LOSAT refused those rows); the pairwise, XML and tabular titles are GenerateDefline of the whole Bioseq, which reads its BioSource (LOSAT showed the title descriptor).
+bsrc_18_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18
+bsrc_18h_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18 -html
+bsrc_18_subj_p_org	-archive in/bsrc_subj_p_org.asn -outfmt 18
+bsrc_18h_subj_p_org	-archive in/bsrc_subj_p_org.asn -outfmt 18 -html
+bsrc_18_qas_n_src	-archive in/bsrc_qas_n_src.asn -outfmt 18
+bsrc_18h_qas_n_src	-archive in/bsrc_qas_n_src.asn -outfmt 18 -html
+bsrc_18_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt 18
+bsrc_18h_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt 18 -html
+bsrc_0_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 0
+bsrc_0_subj_p_mag	-archive in/bsrc_subj_p_mag.asn -outfmt 0
+bsrc_0_subj_p_srcx	-archive in/bsrc_subj_p_srcx.asn -outfmt 0
+bsrc_0_qas_n_mag	-archive in/bsrc_qas_n_mag.asn -outfmt 0
+bsrc_0_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt 0
+bsrc_0_subj_p_mag_pd	-archive in/bsrc_subj_p_mag.asn -outfmt 0 -parse_deflines
+bsrc_5_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 5
+bsrc_5_subj_p_mag	-archive in/bsrc_subj_p_mag.asn -outfmt 5
+bsrc_5_qas_n_mag	-archive in/bsrc_qas_n_mag.asn -outfmt 5
+bsrc_5_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt 5
+bsrc_6t_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt '6 qseqid sseqid stitle salltitles'
+bsrc_6t_subj_p_mag	-archive in/bsrc_subj_p_mag.asn -outfmt '6 qseqid sseqid stitle salltitles'
+bsrc_6t_subj_p_srcx	-archive in/bsrc_subj_p_srcx.asn -outfmt '6 qseqid sseqid stitle salltitles'
+bsrc_6t_qas_n_mag	-archive in/bsrc_qas_n_mag.asn -outfmt '6 qseqid sseqid stitle salltitles'
+bsrc_6t_qasdb_p_src	-archive in/bsrc_qasdb_p_src.asn -outfmt '6 qseqid sseqid stitle salltitles'
+# Rows bsrc_18_subj_p_magp and bsrc_18h_subj_p_magp (2026-12-07, line WQA-AR item D59, NCBI BLAST+ 2.17.0 official release as above): in/bsrc_subj_p_magp.asn is in/bsrc_subj_p_mag.asn with Subject_1's title descriptor ", ,". The organism report's title of a subject without a Blast-def-line is GenerateDefline of the whole Bioseq (taxFormat.cpp:926): its metagenome-source makes it "MAG: , ,", which NCBI's x_CleanAndCompress does not read past the end of, so the report is written (the subject dropped at GetTaxInfo(0)); the title descriptor alone is a protein title of punctuation that LOSAT refuses.
+bsrc_18_subj_p_magp	-archive in/bsrc_subj_p_magp.asn -outfmt 18
+bsrc_18h_subj_p_magp	-archive in/bsrc_subj_p_magp.asn -outfmt 18 -html
+# Rows from bsrc_h1a_6q on (2026-12-07, line WQA-AR item D59, review R-D59r1 findings H1 and M1; NCBI BLAST+ 2.17.0 official release as above, under unshare -cn, probe R-D59r1b): the -subject Bioseq's titles are makeblastdb's, made with the TSE feature index. Inputs by fix-d59/r1/probe/mk.py, edits of in/bn.asn: in/bsrc_h1_annot.asn (Subject_1 untitled, no BioSource, a whole comment feature), in/bsrc_h1_annot_s1.asn (the same with the local id s1), in/bsrc_h1_graph.asn (Subject_1 untitled with a byte Seq-graph alone), in/bsrc_h1_two.asn (a titled Subject_1 best hit and an untitled Subject_2 with the comment feature, second hit), in/bsrc_m1_autodef.asn (Subject_1 untitled with a BioSource of Homo sapiens and an empty AutodefOptions user object: CAutoDef's title "Homo sapiens sequence"), in/bsrc_m1_htgs.asn (Subject_1 an HTGS-1 delta of 8 letters, a gap of 4 and 8 letters: ", *** SEQUENCING IN PROGRESS ***, 2 unordered pieces").
+bsrc_h1a_6q	-archive in/bsrc_h1_annot.asn -outfmt '6 qseqid evalue bitscore'
+bsrc_h1a_6	-archive in/bsrc_h1_annot.asn -outfmt 6
+bsrc_h1a_6t	-archive in/bsrc_h1_annot.asn -outfmt '6 sseqid stitle salltitles'
+bsrc_h1a_18	-archive in/bsrc_h1_annot.asn -outfmt 18
+bsrc_h1a_0	-archive in/bsrc_h1_annot.asn -outfmt 0
+bsrc_h1a_5	-archive in/bsrc_h1_annot.asn -outfmt 5
+bsrc_h1s_6	-archive in/bsrc_h1_annot_s1.asn -outfmt 6
+bsrc_h1s_6t	-archive in/bsrc_h1_annot_s1.asn -outfmt '6 sseqid stitle salltitles'
+bsrc_h1t_0	-archive in/bsrc_h1_two.asn -outfmt 0
+bsrc_h1t_0n1	-archive in/bsrc_h1_two.asn -outfmt 0 -num_descriptions 1 -num_alignments 1
+bsrc_h1t_5	-archive in/bsrc_h1_two.asn -outfmt 5
+bsrc_h1t_5m1	-archive in/bsrc_h1_two.asn -outfmt 5 -max_target_seqs 1
+bsrc_h1t_6q	-archive in/bsrc_h1_two.asn -outfmt '6 qseqid sseqid evalue'
+bsrc_h1g_0	-archive in/bsrc_h1_graph.asn -outfmt 0
+bsrc_h1g_5	-archive in/bsrc_h1_graph.asn -outfmt 5
+bsrc_m1a_0	-archive in/bsrc_m1_autodef.asn -outfmt 0
+bsrc_m1a_5	-archive in/bsrc_m1_autodef.asn -outfmt 5
+bsrc_m1a_6t	-archive in/bsrc_m1_autodef.asn -outfmt '6 sseqid stitle salltitles'
+bsrc_m1h_0	-archive in/bsrc_m1_htgs.asn -outfmt 0
+bsrc_m1h_5	-archive in/bsrc_m1_htgs.asn -outfmt 5
+# Rows from bsrc_k2_0n1 on (2026-12-07, line WQA-AR item D59, fix round 1 of review R-D59r1, agent I-D59j; NCBI BLAST+ 2.17.0 official release under unshare -cn as above): a Bioseq whose title LOSAT's makeblastdb does not make either is refused only where the report makes that title. in/bsrc_k2_two.asn by fix-d59/e/mk_k2.py (edit of in/bn.asn), as NCBI blast_formatter -outfmt 11 writes it back: a titled Subject_1 best hit and Subject_2, a circular Escherichia coli Bioseq with an empty AutodefOptions user object, genes gA and gB over the origin on minus and a CDS over it on both-rev, whose automatic title NCBI picks by the order of Seq-id handles in memory (LOSAT's makeblastdb keeps it as a title alternative, asn_source_tests s2_br), second hit. NCBI shows that title in -outfmt 0, 5 and 6, which LOSAT refuses (tabular_tests a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown); these rows do not make it.
+bsrc_k2_0n1	-archive in/bsrc_k2_two.asn -outfmt 0 -num_descriptions 1 -num_alignments 1
+bsrc_k2_5m1	-archive in/bsrc_k2_two.asn -outfmt 5 -max_target_seqs 1
+bsrc_k2_6q	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid evalue bitscore'
+bsrc_k2_18	-archive in/bsrc_k2_two.asn -outfmt 18
+# Rows from bsrc_k2_6sall on (2026-12-08, line WQA-AR item D59, fix round 2 of review R-D59r2 M1, agent I-D59q; NCBI BLAST+ 2.17.0 official release under unshare -cn as above, fix-d59/c/freeze.py): the sall ids of a Bioseq without a Blast-def-line set are its Seq-ids after s_ReplaceLocalId alone (x_SetSubjectIds), which make no title, so Subject_2 of in/bsrc_k2_two.asn is written with them (only sseqid, sgi, sacc and saccver read its Seq-ids through GetSeqIdList, which makes the title of its lcl|Subject_ id).
+bsrc_k2_6sall	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid sallseqid'
+bsrc_k2_6sacc	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid sallacc'
+bsrc_k2_6sgi	-archive in/bsrc_k2_two.asn -outfmt '6 qseqid sallgi'
 # Rows kbd4c_tn_mix_0, kbd4c_tn_mix_1 and kbd4c_tn_mix_3 (line RG-KB item X7-3 PR-D f1d, review D1 LOW-1, 2026-12-07; carried by item 12h, Decision KB-F1-4): in/kbd4c_tn_mix.asn is PR-D's NCBI-written tblastn archive kbd4c_tn_n1.asn on the database in/db/s3gt (AB000011.1, AB000011.2, AB000012.1, AB000013.2) with the query location AB000011.1, the query row of its first Seq-align AB000011 (no version; subject AB000012.1) and of its second AB000011.2 (subject AB000011.1), made by remaining-gaps-20261112/K/kb/ix73/f1d/tools/make_mix.py. CSeq_id::Match joins an id without version to each version, so both Seq-aligns are the block's, and the second names another sequence (AB000011.2) than the block's query (AB000011.1). NCBI BLAST+ 2.17.0 (run twice with identical bytes under unshare -rn): -outfmt 0 writes the report, exit status 0 (LOSAT the same bytes); -outfmt 1 to 4 end after the query's preamble with CAlnMixMerger::x_Merge's eMergeFailure (Proper row not found for the match), exit status 255. LOSAT refuses the query-anchored formats there (refused/kbd4c_tn_mix_*; a known difference for made-up input, RGCUT-1, src/blast_formatter/pairwise.rs). DECISIONS KB-F1-4 (review D1 LOW-1, Owner-delegated under the standing rule of 2026-09-29 and 2026-10-07; floor of RGCUT-1, no silent output difference on made-up input): a named refusal where a blastx, rpstblastn, tblastn or tblastx archive's Seq-align names as its query another sequence than its block's query (NCBI-written archives give only the block's query there); rejected: modelling NCBI's alignment mix of such translated sections per row for edited archives only.
 kbd4c_tn_mix_0	-archive in/kbd4c_tn_mix.asn -outfmt 0
 kbd4c_tn_mix_1	-archive in/kbd4c_tn_mix.asn -outfmt 1

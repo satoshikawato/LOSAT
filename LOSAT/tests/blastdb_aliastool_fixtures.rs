@@ -8,8 +8,8 @@
 //! output file cannot be made, which NCBI ends with exit status 0, ends with LOSAT's text of a
 //! failed write and exit status 6 (`failed_write_end`). On Windows the expected bytes are NCBI's as
 //! its code writes them there: the paths of its messages (`ncbi_windows_paths`), the titles it takes
-//! from a path given with `/` (`as_on_linux`) and the rows whose input it reads otherwise there
-//! (`READ_ON_WINDOWS_AS`).
+//! from a path given with `/` (`as_on_linux`); on Windows and macOS, the rows whose input it reads
+//! otherwise there (`READ_ON_WINDOWS_AND_MACOS_AS`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -318,18 +318,25 @@ fn seqid_list_without_title_directories(bytes: &[u8], dir: &[u8]) -> Option<Vec<
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:167-169
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:580-585
-/// The rows whose input NCBI's build for Windows reads as other bytes than its Linux build, and the
-/// row of the bytes it reads there, whose NCBI run is the row's on Windows: `-gi_file_in` is an
-/// input file opened without `fBinary`, which the C runtime of Windows reads in text mode (`\r\n`
-/// as `\n`, the end at a Ctrl-Z), so G06's `in/gi_crlf.txt` is read there as G17's `in/gi_lf.txt`
-/// (`text_mode_pairs_name_the_bytes_windows_reads` checks each pair on every platform).
-const READ_ON_WINDOWS_AS: [(&str, &str); 1] = [("G06", "G17")];
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:360-372
+// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:196-208
+// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:90-104
+/// The rows whose input NCBI's builds for Windows and macOS read as other lines than its Linux
+/// build, and the row of the lines they read there, whose NCBI run is the row's on those platforms.
+/// On Windows `-gi_file_in` is an input file opened without `fBinary`, which the C runtime reads in
+/// text mode (`\r\n` as `\n`, the end at a Ctrl-Z), so G06's `in/gi_crlf.txt` is read there as
+/// G17's `in/gi_lf.txt` (`text_mode_pairs_name_the_bytes_windows_reads`). On macOS
+/// `ConvertGiFile` reads its lines with `NcbiGetlineEOL`, which on `NCBI_OS_DARWIN` ends a line at
+/// a `\r`, a `\n` or the pair `\r\n`, so the lines it reads of `in/gi_crlf.txt` are those of
+/// `in/gi_lf.txt`, where Linux keeps each `\r` and converts no GI
+/// (`darwin_pairs_name_the_lines_macos_reads`). Both tests check each pair on every platform.
+const READ_ON_WINDOWS_AND_MACOS_AS: [(&str, &str); 1] = [("G06", "G17")];
 
-/// The row whose NCBI run the row `name` gives on this platform (`READ_ON_WINDOWS_AS`).
+/// The row whose NCBI run the row `name` gives on this platform (`READ_ON_WINDOWS_AND_MACOS_AS`).
 fn ncbi_row(name: &str) -> &str {
-    READ_ON_WINDOWS_AS
+    READ_ON_WINDOWS_AND_MACOS_AS
         .iter()
-        .find(|(row, _)| cfg!(windows) && *row == name)
+        .find(|(row, _)| (cfg!(windows) || cfg!(target_os = "macos")) && *row == name)
         .map_or(name, |(_, read_as)| read_as)
 }
 
@@ -429,14 +436,14 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
 }
 
-/// Each pair of `READ_ON_WINDOWS_AS`: the second row is the first with its input file replaced by
+/// Each pair of `READ_ON_WINDOWS_AND_MACOS_AS`: the second row is the first with its input file replaced by
 /// one of the bytes that the text mode of Windows reads from it (`windows_text_mode`: before the
 /// first Ctrl-Z, each `\r\n` as `\n`), and the bytes differ, so the pair is not a row that runs
 /// as on Linux.
 #[test]
 fn text_mode_pairs_name_the_bytes_windows_reads() {
     let rows: BTreeMap<String, Vec<String>> = cases().into_iter().collect();
-    for (row, read_as) in READ_ON_WINDOWS_AS {
+    for (row, read_as) in READ_ON_WINDOWS_AND_MACOS_AS {
         let (words, read_as_words) = (&rows[row], &rows[read_as]);
         let at = words.iter().position(|word| word == "-gi_file_in").unwrap() + 1;
         let mut replaced = words.clone();
@@ -454,6 +461,41 @@ fn text_mode_pairs_name_the_bytes_windows_reads() {
             fs::read(fixtures().join(&read_as_words[at])).unwrap(),
             "{read_as}: {}",
             read_as_words[at]
+        );
+    }
+}
+
+/// The lines, not empty, that NCBI's `ConvertGiFile` reads of `bytes` with `NcbiGetlineEOL` (it
+/// skips the empty ones): on macOS (`NCBI_OS_DARWIN`, `NcbiGetline` with the delimiters `\r\n`) a
+/// line ends at a `\r`, a `\n` or the pair `\r\n`; on Linux at a `\n` only.
+fn gi_lines(bytes: &[u8], darwin: bool) -> Vec<&[u8]> {
+    bytes
+        .split(|&byte| byte == b'\n' || (darwin && byte == b'\r'))
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// Each pair of `READ_ON_WINDOWS_AND_MACOS_AS`: the lines that NCBI's build for macOS reads of the
+/// first row's `-gi_file_in` are those it reads of the second row's, and its build for Linux reads
+/// other lines of the first, so the pair is not a row that runs as on Linux.
+#[test]
+fn darwin_pairs_name_the_lines_macos_reads() {
+    let rows: BTreeMap<String, Vec<String>> = cases().into_iter().collect();
+    for (row, read_as) in READ_ON_WINDOWS_AND_MACOS_AS {
+        let (words, read_as_words) = (&rows[row], &rows[read_as]);
+        let at = words.iter().position(|word| word == "-gi_file_in").unwrap() + 1;
+        let bytes = fs::read(fixtures().join(&words[at])).unwrap();
+        let read_as_bytes = fs::read(fixtures().join(&read_as_words[at])).unwrap();
+        assert_ne!(
+            gi_lines(&bytes, true),
+            gi_lines(&bytes, false),
+            "{row}: {} reads the same on macOS",
+            words[at]
+        );
+        assert_eq!(
+            gi_lines(&bytes, true),
+            gi_lines(&read_as_bytes, true),
+            "{row} and {read_as}"
         );
     }
 }

@@ -31,6 +31,8 @@ blastdb_aliastool: 2.17.0+	blastdb_aliastool: 2.17.0+ compatible (LOSAT {version
 blastn: 2.17.0+ Package: blast 2.17.0, build Jul 1 2025 08:59:18	blastn: 2.17.0+ compatible (LOSAT {version}) Package: blast 2.17.0, build Jul 1 2025 08:59:18
 cleanup-blastdb-volumes.py: 2.17.0+, x\n	cleanup-blastdb-volumes.py: LOSAT {version}, x\n
 Version: 2.17.0+\n	Version: LOSAT {version}\n
+Error: blastn: 2.17.0+\n	Error: blastn: LOSAT {version}\n
+a b: 2.17.0+\n	a b: LOSAT {version}\n
 Post-RPSBLAST Processing Utility v0.5.1\n---\n	Post-RPSBLAST Processing Utility (LOSAT {version})\n---\n
 BLAST Database error: No alias or index file found for protein database [x]\n	LOSAT database error: No alias or index file found for protein database [x]\n
 BLAST options error: Masking algorithm ID 3 is not supported\n	LOSAT options error: Masking algorithm ID 3 is not supported\n

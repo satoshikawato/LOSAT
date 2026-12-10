@@ -116,7 +116,8 @@ fn same_file_target_matches_aliases_and_missing_targets() {
 /// Web's engine) gives what `canonicalize` (`realpath(3)`) gives: a relative and an absolute name,
 /// `.` and `..`, a link to a directory (relative and absolute, a link to a link, `..` after a
 /// link: the link's parent), a file, and nothing for a missing name, a name or a final `/` after
-/// a file and a loop of links (line NP WW4b1, 2026-11-27).
+/// a file and a loop of links (line NP WW4b1, 2026-11-27): Linux's `realpath(3)`, not macOS's,
+/// which resolves some of the latter (and `canonical_path` there follows the kernel: below).
 #[cfg(unix)]
 #[test]
 fn a_path_resolved_by_its_names_is_canonicalize_s() {
@@ -156,6 +157,17 @@ fn a_path_resolved_by_its_names_is_canonicalize_s() {
             "{name}"
         );
     }
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:2738-2757
+    // NCBI's code calls no `realpath(3)`: it compares files on Unix by `stat(2)` (`IsIdentical`)
+    // and opens them through the kernel. macOS's `realpath(3)` resolves `..`, `.` or a final `/`
+    // after a file, which its kernel refuses (`ENOTDIR`) as Linux's does, except a final `/` after
+    // a link to a file, which its `stat(2)` follows (Platform checks probe 48481441905, arm64 and
+    // x64 alike); `canonical_path` gives what the kernel finds.
+    let darwin_realpath = |name: &str| match name {
+        "a/file/.." => Some(root.join("a")),
+        "a/file/" | "tofile/" | "tofile_dir" => Some(root.join("a/file")),
+        _ => None,
+    };
     for name in [
         "missing",
         "a/file/x",
@@ -166,8 +178,16 @@ fn a_path_resolved_by_its_names_is_canonicalize_s() {
         "loop1",
         "rel/missing/..",
     ] {
-        assert!(std::fs::canonicalize(root.join(name)).is_err(), "{name}");
-        assert_eq!(resolved_by_names(&root.join(name)), None, "{name}");
+        let path = root.join(name);
+        let realpath = if cfg!(target_os = "macos") {
+            darwin_realpath(name)
+        } else {
+            None
+        };
+        assert_eq!(std::fs::canonicalize(&path).ok(), realpath, "{name}");
+        let found = (cfg!(target_os = "macos") && name == "tofile/").then(|| root.join("a/file"));
+        assert_eq!(canonical_path(&path), found, "{name}");
+        assert_eq!(resolved_by_names(&path), None, "{name}");
     }
     // A relative name is read from the current directory.
     let here = std::env::current_dir().unwrap();

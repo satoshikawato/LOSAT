@@ -24,11 +24,20 @@ fn gi_ids_skip_comments_and_lines_that_do_not_convert() {
     assert_eq!(gi_ids(text), [101, -5, 0, 4_294_967_297]);
 }
 
-#[cfg(unix)]
+// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:196-208
+// NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:90-104
+// `NcbiGetlineEOL` ends a line at `\n` on Linux, so the `\r` stays in it and `StringToInt8` fails;
+// on macOS (`NCBI_OS_DARWIN`) at `\r` or `\n`, a `\r\n` being one end; on Windows it drops the
+// `\r` before the `\n`.
 #[test]
-fn gi_ids_keep_a_carriage_return_on_unix() {
-    // NCBI 2.17.0 on Linux (probe G06): a list with CRLF ends converts no GI.
-    assert!(gi_ids(b"101\r\n102\r\n").is_empty());
+fn gi_ids_read_crlf_ends_as_ncbi_getline_eol_does_on_the_host() {
+    // NCBI 2.17.0 on Linux (probe G06): a list with CRLF ends converts no GI. On Windows and macOS
+    // the lines are `101` and `102`, which convert.
+    let want: &[i64] = match LineEnds::HOST {
+        LineEnds::Unix => &[],
+        LineEnds::Darwin | LineEnds::Windows => &[101, 102],
+    };
+    assert_eq!(gi_ids(b"101\r\n102\r\n"), want);
 }
 
 #[test]

@@ -419,10 +419,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         DbUse::of_program("blastn"),
         None,
     );
-    let has = |list: &[Vec<u8>], path: &std::path::Path| {
-        let want = path.as_os_str().as_encoded_bytes();
-        list.iter().any(|p| p.as_slice() == want)
-    };
+    let has = crate::utils::test_dir::lists_file;
     assert!(has(&got, &dir.join("a.nal")));
     assert!(has(&got, &dir.join("b.nal")));
     assert!(has(&got, &dir.join("v1.nal")));
@@ -549,10 +546,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
         DbUse::TOOL,
         None,
     );
-    let has = |path: &std::path::Path| {
-        let want = path.as_os_str().as_encoded_bytes();
-        got.iter().any(|p| p.as_slice() == want)
-    };
+    let has = |path: &std::path::Path| crate::utils::test_dir::lists_file(&got, path);
     for file in [
         dir.join("m.nal"),
         dir.join("o.msk"),
@@ -573,9 +567,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
     // (`windowmasker -out` counts only the former).
     let split = super::database_files(m_bytes, SeqType::Nucleotide, Some(vols_bytes), DbUse::TOOL);
     let within = |files: &[Vec<u8>], path: std::path::PathBuf| {
-        files
-            .iter()
-            .any(|p| p.as_slice() == path.as_os_str().as_encoded_bytes())
+        crate::utils::test_dir::lists_file(files, &path)
     };
     for file in [dir.join("m.nal"), dir.join("o.msk"), dir.join("index.alx")] {
         assert!(within(&split.looked_up, file.clone()), "{}", file.display());
@@ -622,9 +614,10 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
         database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
     };
     let other_dir = [base, b"/o/v.nnd"].concat();
+    let has = crate::utils::test_dir::lists_file;
     for log in [None, Some(b"v.nsi".as_slice()), Some(other_dir.as_slice())] {
         let got = files(log);
-        assert!(!got.contains(&nni), "{log:?}: {got:?}");
+        assert!(!has(&got, &dir.join("v.nni")), "{log:?}: {got:?}");
         assert!(!got.iter().any(|file| file.ends_with(b"v.nnd")), "{got:?}");
     }
     for log in [nni.as_slice(), b"v.nni", b"o/v.nni"] {
@@ -638,11 +631,15 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     // where the headers do not read (every kind held).
     std::fs::write(dir.join("v.nni"), b"x").unwrap();
     let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
-    assert!(complete.found.contains(&nni), "{:?}", complete.found);
+    assert!(
+        has(&complete.found, &dir.join("v.nni")),
+        "{:?}",
+        complete.found
+    );
     for log in [None, Some(b"v.nni".as_slice()), Some(b"v.nnd".as_slice())] {
         let got = files(log);
         assert!(
-            got.contains(&nni) && got.contains(&[base, b"/v.nnd"].concat()),
+            has(&got, &dir.join("v.nni")) && has(&got, &dir.join("v.nnd")),
             "{log:?}: {got:?}"
         );
     }
@@ -752,7 +749,7 @@ fn database_files_follow_what_the_run_asks_for() {
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
-                file.strip_prefix(&format!("{}/", dir.display()))
+                crate::utils::test_dir::name_in_dir(&file, &dir)
                     .map_or(file.clone(), str::to_string)
             })
             .collect()
@@ -1001,10 +998,7 @@ fn version_5_volumes_look_string_ids_up_in_lmdb() {
         database_lookup_files(&name, SeqType::Nucleotide, Some(base), db_use, None)
             .iter()
             .map(|file| String::from_utf8_lossy(file).into_owned())
-            .filter_map(|file| {
-                file.strip_prefix(&format!("{}/", dir.display()))
-                    .map(str::to_string)
-            })
+            .filter_map(|file| crate::utils::test_dir::name_in_dir(&file, &dir).map(str::to_string))
             .collect()
     };
     let with = |option: &str| {
@@ -1077,7 +1071,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
-                file.strip_prefix(&format!("{}/", dir.display()))
+                crate::utils::test_dir::name_in_dir(&file, &dir)
                     .map_or(file.clone(), str::to_string)
             })
             .collect()

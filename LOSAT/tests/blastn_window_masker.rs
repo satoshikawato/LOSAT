@@ -28,7 +28,7 @@ use std::process::Command;
 use std::sync::Once;
 
 mod temp_support;
-use temp_support::TempFile;
+use temp_support::{TempFile, SYSTEM_WIDE_REGISTRY};
 
 fn engine() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -173,14 +173,8 @@ fn make_counts() {
         // `-window_masker_taxid`: <dir>/<taxid>/wmasker.obinary, the directory named by the
         // registry files relative to LOSAT/.
         let rc = b"[WINDOW_MASKER]\nWINDOW_MASKER_PATH = target/winmask_blastn/taxid\n".to_vec();
-        // NCBI's system-wide file: `ncbi.ini` on Windows (`ncbi_environment`'s
-        // SYSTEM_WIDE_REGISTRY), whose NCBI reads it as the Linux build reads `.ncbirc`.
-        let system_wide = |dir: &str| {
-            format!(
-                "{dir}/{}",
-                if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" }
-            )
-        };
+        // NCBI's system-wide file (`ncbi.ini` on Windows).
+        let system_wide = |dir: &str| format!("{dir}/{SYSTEM_WIDE_REGISTRY}");
         let ini_dont = b"[NCBI]\nDONT_USE_NCBIRC = 1\n".to_vec();
         // Malformed system-wide files (line NP M3c): the entry above the line NCBI reports, the
         // line before the entry, a file of one byte whose stream fails.

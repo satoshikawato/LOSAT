@@ -16,6 +16,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod temp_support;
+use temp_support::{NULL_DEVICE, SYSTEM_WIDE_REGISTRY};
+
 // Matches `algorithm::blastn::query_split::{empty_chunk_refusal, negative_split_refusal}`
 // (`algorithm` is `pub(crate)`, so integration tests assert the rendered message directly).
 const EMPTY_CHUNK: &str = "a query chunk without a query is not supported by LOSAT's BLASTN";
@@ -54,7 +57,7 @@ fn manifest_path(rel: &str) -> PathBuf {
 fn run_blastn(args: &[&str], env: &[(&str, &str)], cwd: Option<&Path>) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
     cmd.arg("blastn").args(args);
-    cmd.env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
+    cmd.env("LOSAT_BLASTX_WORKER_LOG", NULL_DEVICE);
     cmd.env_remove("CHUNK_SIZE");
     cmd.env_remove("OVERLAP_CHUNK_SIZE");
     cmd.env_remove("BATCH_SIZE");
@@ -393,7 +396,8 @@ fn resplit_exception_one_boundary_and_negative_gaps_match_across_tasks() {
 
 #[test]
 fn window_masker_registry_loads_follow_ncbis_split_step_order() {
-    // With a malformed `.ncbirc` and `-window_masker_taxid`:
+    // With a malformed system-wide registry file (`.ncbirc`; `ncbi.ini` on Windows) and
+    // `-window_masker_taxid`:
     // - startup posts the registry error once (at configuration load; `BLAST_USAGE_REPORT` is
     //   ignored under `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15);
     // - batch 1's query masking posts it once (2 total);
@@ -410,7 +414,7 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     std::fs::create_dir_all(wm_dir.join("9606")).unwrap();
     std::fs::copy(&counts_src, wm_dir.join("9606/wmasker.obinary")).unwrap();
     std::fs::write(
-        dir.path(".ncbirc"),
+        dir.path(SYSTEM_WIDE_REGISTRY),
         format!(
             "[WINDOW_MASKER]\nWINDOW_MASKER_PATH = {}\nmalformed line without equals\n",
             wm_dir.display()

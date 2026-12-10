@@ -165,6 +165,19 @@ impl AsRef<OsStr> for TempFile {
     }
 }
 
+/// The null device of the platform, `NUL` on Windows and `/dev/null` elsewhere (the file LOSAT
+/// itself opens to discard a diagnostic): the worker log (`LOSAT_BLASTX_WORKER_LOG`) of a test
+/// that keeps none. `/dev/null` does not exist on Windows, so a binary built with the
+/// `blastx-worker-probe` feature cannot open it there.
+pub const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+// NCBI reference (598d8ae6): c++/src/corelib/metareg.cpp:284-303
+/// The name of the system-wide registry file that NCBI's application (and LOSAT, `ncbi_environment`'s
+/// `SYSTEM_WIDE_REGISTRY`) reads in the current directory: `.ncbirc`, and `ncbi.ini` on Windows
+/// (`CMetaRegistry::eName_RcOrIni`). Fixtures frozen on Linux name `.ncbirc`; a Windows run gives
+/// the file the name that its NCBI reads.
+pub const SYSTEM_WIDE_REGISTRY: &str = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
+
 /// The files of one run of the binary that the test makes only for it: an empty `HOME` and a
 /// worker log. They are removed when the value is dropped; the log is kept when the test panics.
 pub struct RunFiles {

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod temp_support;
-use temp_support::{NULL_DEVICE, SYSTEM_WIDE_REGISTRY};
+use temp_support::{registry_value, NULL_DEVICE, SYSTEM_WIDE_REGISTRY};
 
 // Matches `algorithm::blastn::query_split::{empty_chunk_refusal, negative_split_refusal}`
 // (`algorithm` is `pub(crate)`, so integration tests assert the rendered message directly).
@@ -405,6 +405,8 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     //   stays at 2 posts;
     // - a negative-pair gap refusal happens inside chunk 0 after chunk 0's mask load, so it posts
     //   a 3rd time.
+    // The registry names the counts directory with its escapes (`registry_value`: a Windows path's
+    // `\` doubled), or the counts file is not found there and batch 1 stops with exit status 3.
     let dir = TempDir::new("wm");
     let db = manifest_path("tests/db_search/taxfilter/tfn");
     let q_under1 = manifest_path("tests/fasta/xchunk/q_under1.fna");
@@ -417,7 +419,7 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
         dir.path(SYSTEM_WIDE_REGISTRY),
         format!(
             "[WINDOW_MASKER]\nWINDOW_MASKER_PATH = {}\nmalformed line without equals\n",
-            wm_dir.display()
+            registry_value(&wm_dir)
         ),
     )
     .unwrap();

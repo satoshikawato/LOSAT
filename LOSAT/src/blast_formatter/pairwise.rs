@@ -323,6 +323,14 @@ struct PlannedQuery<'a> {
     /// The Seq-aligns (index in `aligns`) of a `-subject` Bioseq other than their run's first
     /// Seq-align's, with that Bioseq's subject (`runs[hits + at]`), in their order.
     joined_aligns: Vec<(usize, usize)>,
+    /// Whether the subjects' ids do not give the hits, which are then the runs alone
+    /// (`subjects_parsed`): a hit shows the Seq-aligns of other `-subject` Bioseqs
+    /// (`joined_aligns`), or one Bioseq is in several hits (`bioseq_in_hits`,
+    /// `refuse_bioseq_in_hits`). A Seq-align whose id does not match the one before opens a hit,
+    /// whether or not its Bioseq is that of an earlier hit (NCBI BLAST+ 2.17.0 lists `LOCN record
+    /// 0` twice for the ids `gb||LOCN` and `gb|AB000001.1|LOCN` of one Bioseq, review 3 S1 of line
+    /// DBID s7wk-a11).
+    hits_by_runs: bool,
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
     /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
@@ -384,6 +392,35 @@ impl PlannedQuery<'_> {
             Ok(found) => u32::try_from(self.hits + self.joined_aligns[found].1).unwrap_or(u32::MAX),
             Err(_) => self.align_s_idx[i],
         }
+    }
+
+    /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`), by which the
+    /// writers join following subjects in one hit (`db_subject::rank_joins_in_hit`). Where a hit
+    /// shows the Seq-aligns of other `-subject` Bioseqs or one Bioseq is the subject of several
+    /// hits (`hits_by_runs`), each subject is that of its hit ([`ParsedSubject::in_hit`]): the
+    /// hits are the runs of matching Seq-align ids, which a Bioseq found by several ids does not
+    /// give.
+    fn subjects_parsed<'s>(
+        &'s self,
+        shown: &'s [SourceShown],
+    ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
+        self.runs.iter().enumerate().map(move |(at, &source)| {
+            let parsed = shown[source as usize].parsed.as_ref()?;
+            if !self.hits_by_runs {
+                return Some(Arc::clone(parsed));
+            }
+            let hit = match at.checked_sub(self.hits) {
+                None => at,
+                Some(joined) => self
+                    .joined_aligns
+                    .iter()
+                    .find(|&&(_, of)| of == joined)
+                    .map_or(at, |&(align, _)| self.align_s_idx[align] as usize),
+            };
+            Some(Arc::new(
+                parsed.in_hit(u32::try_from(hit).unwrap_or(u32::MAX)),
+            ))
+        })
     }
 
     /// Whether the report never converts the Seq-align `i` of the query (`placeholders`, else
@@ -455,6 +492,12 @@ impl<'a> JoinedBioseqs<'a> {
         };
         self.aligns.push((align, at));
         self.joined[at].2
+    }
+
+    /// The (run, source) of each Bioseq noted: the hits that show it besides their first
+    /// Seq-align's Bioseq.
+    fn hit_sources(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        self.joined.iter().map(|&(run, source, _)| (run, source))
     }
 
     /// Appends the Bioseqs' sources and ids to the query's `runs` and `run_ids` (past its hits)
@@ -928,16 +971,12 @@ pub(super) fn print_object(
         // throws, ends the report after the query's preamble (`stopped`; `range_failed`: the
         // hit's stop is a range's). Under `-sorthits` or `-sorthsps` the sort and the table read
         // the hits in the sorted order (`sorted_conversions` of the Seq-aligns that do not
-        // convert, `sorted_failures`, and of those whose ranges do not read, `range_failures`).
+        // convert or whose ranges do not read, `failed`).
         // A conversion past the table is the alignment display's (`validate_object_hits`),
         // which reads no range first.
         let mut unconverted: Option<Stop> = None;
         let mut range_failed = false;
-        let mut sorted_failures: Vec<(usize, Stop)> = Vec::new();
-        let mut range_failures: Vec<(usize, [Option<Stop>; 2])> = Vec::new();
-        // Under a sort, the Seq-aligns whose conversion LOSAT does not write: refused only where
-        // the sort or the report reaches that conversion (`sorted_conversions`).
-        let mut sorted_unsupported: Vec<(usize, &'static str)> = Vec::new();
+        let mut failed = SortFailures::default();
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         // The Seq-aligns that the report never converts (`PlannedQuery::placeholders`).
         let mut placeholders = Placeholders::new();
@@ -961,8 +1000,8 @@ pub(super) fn print_object(
                 Ok(id) => id,
                 Err(_)
                     if unconverted.is_some()
-                        || !sorted_failures.is_empty()
-                        || !range_failures.is_empty() =>
+                        || !failed.failures.is_empty()
+                        || !failed.range_failures.is_empty() =>
                 {
                     catch_up_tables!(runs.len().saturating_sub(1));
                     return Err(refused(
@@ -1039,14 +1078,9 @@ pub(super) fn print_object(
             };
             // `runs` holds source indices (`Subjects::sources`) as u32, as `align_s_idx` its subjects.
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
+            // An id that does not match the one before opens a hit (`PlannedQuery::hits_by_runs`).
             let s_idx = if same_hit {
                 runs.len() - 1
-            } else if matches!(previous, Some((_, previous_source)) if previous_source == source) {
-                catch_up_tables!(runs.len().saturating_sub(1));
-                return Err(refused(
-                    "consecutive Seq-aligns of one subject under different ids, which NCBI \
-                     BLAST+ shows as two subjects",
-                ));
             } else {
                 runs.push(source_at);
                 run_ids.push(id);
@@ -1089,11 +1123,7 @@ pub(super) fn print_object(
                 (sort, view, translated == Some(Translated::Tblastx)),
                 (num_descriptions, formatting.counts.num_alignments),
                 (&mut unconverted, &mut range_failed, &mut end),
-                (
-                    &mut sorted_failures,
-                    &mut range_failures,
-                    &mut sorted_unsupported,
-                ),
+                &mut failed,
             ) {
                 catch_up_tables!(s_idx);
                 return Err(error);
@@ -1127,6 +1157,13 @@ pub(super) fn print_object(
         }
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
+        let sort_inputs = SortInputs {
+            aligns: &aligns,
+            s_idxs: &align_s_idx,
+            failed: &failed,
+            sort,
+            tblastx: translated == Some(Translated::Tblastx),
+        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
         // Under a sort the table runs unless the Seq-align that the sort puts first is `type
         // global` (`sorted_first_global`, read only where one of them is). Where the sort does
@@ -1135,26 +1172,13 @@ pub(super) fn print_object(
             && table_runs
             && num_descriptions > 0
             && (!aligns.iter().any(|align| align.is_global())
-                || sorted_first_global(
-                    (&aligns, &align_s_idx),
-                    (&sorted_failures, &range_failures),
-                    &sorted_unsupported,
-                    sort,
-                    translated == Some(Translated::Tblastx),
-                ) == Some(false));
-        if !sorted_failures.is_empty()
-            || !range_failures.is_empty()
-            || !sorted_unsupported.is_empty()
-        {
+                || sorted_first_global(sort_inputs) == Some(false));
+        if !failed.is_empty() {
             // The earlier queries' deferred tables come first (under a sort, the table of this
             // query is the sort's and `sorted_conversions`').
             catch_up_tables!(0);
             match sorted_conversions(
-                (&aligns, &align_s_idx),
-                (&sorted_failures, &range_failures),
-                &sorted_unsupported,
-                sort,
-                translated == Some(Translated::Tblastx),
+                sort_inputs,
                 (
                     if sorted_table { num_descriptions } else { 0 },
                     formatting.counts.num_alignments,
@@ -1193,7 +1217,18 @@ pub(super) fn print_object(
         }
         let ended = end.is_some();
         let hits = runs.len();
+        let (held_in_hits, refusal) =
+            hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
+                sorted_hits_join(sort_inputs)
+            });
+        // As every error of the plan: the deferred tables before it first (NCBI's table of
+        // this query and of the earlier ones comes before the rows or the sort's joins).
+        if held_in_hits || refusal.is_err() {
+            catch_up_tables!(runs.len());
+            refusal?;
+        }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
+        let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
         planned.push(PlannedQuery {
             aligns,
             align_s_idx,
@@ -1205,6 +1240,7 @@ pub(super) fn print_object(
             hsp_queries: Vec::new(),
             hits,
             joined_aligns,
+            hits_by_runs,
             end: end.map(Box::new),
             unread_from,
             placeholders,
@@ -1213,17 +1249,7 @@ pub(super) fn print_object(
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             table_rows: if table_steps { num_descriptions } else { 0 },
             sorted_table,
-            sort_failures: (sorted_table
-                && !(sorted_failures.is_empty()
-                    && range_failures.is_empty()
-                    && sorted_unsupported.is_empty()))
-            .then(|| {
-                Box::new(SortFailures {
-                    failures: sorted_failures,
-                    range_failures,
-                    unsupported: sorted_unsupported,
-                })
-            }),
+            sort_failures: (sorted_table && !failed.is_empty()).then(|| Box::new(failed)),
             sources_before,
             row_ids,
             mask_mismatch: mask_check.mismatch,
@@ -1529,7 +1555,7 @@ pub(super) fn print_object(
 
     for (q, pq) in planned[..write_end].iter().enumerate() {
         let subject_oids = run_values(
-            &pq.runs,
+            pq,
             &shown,
             db,
             (
@@ -1947,7 +1973,7 @@ fn described_sources(
 /// `-num_alignments`): where the description table reads its run or a sort reads every Seq-align
 /// (`table_reads`), the stops of its ranges (`std_range_stops`; without a sort, the run's first
 /// only, `range_failed`), then its conversion to a Dense-seg (a failure kept in `unconverted`,
-/// under a sort in `failures`, `range_failures` and `unsupported` for `sorted_conversions`);
+/// under a sort in `failed` for `sorted_conversions`);
 /// past the table, the alignment display's conversion, whose first exception ends the report
 /// (`end`). An error ends the report after the deferred tables before it (`catch_up_tables`).
 fn plan_std_align(
@@ -1960,11 +1986,7 @@ fn plan_std_align(
         &mut bool,
         &mut Option<(usize, crate::ncbi_exception::NcbiException)>,
     ),
-    (failures, range_failures, unsupported): (
-        &mut Vec<(usize, Stop)>,
-        &mut Vec<(usize, [Option<Stop>; 2])>,
-        &mut Vec<(usize, &'static str)>,
-    ),
+    failed: &mut SortFailures,
 ) -> Result<()> {
     if align.variant() != "std" {
         return Ok(());
@@ -1973,7 +1995,7 @@ fn plan_std_align(
     if table_reads && (sort.sorts() || !*range_failed) {
         if let Some(stops) = std_range_stops(align)? {
             if sort.sorts() {
-                range_failures.push((at, stops));
+                failed.range_failures.push((at, stops));
             } else {
                 *unconverted = stops.into_iter().flatten().next();
                 *range_failed = true;
@@ -2005,9 +2027,9 @@ fn plan_std_align(
                 }
             }
             Err(_) if display_only => {}
-            Err(ReadStop::Stop(stop)) if sort.sorts() => failures.push((at, stop)),
+            Err(ReadStop::Stop(stop)) if sort.sorts() => failed.failures.push((at, stop)),
             Err(ReadStop::Stop(stop)) => *unconverted = Some(stop),
-            Err(ReadStop::Unsupported(what)) if sort.sorts() => unsupported.push((at, what)),
+            Err(ReadStop::Unsupported(what)) if sort.sorts() => failed.unsupported.push((at, what)),
             Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
         }
     } else if !sort.sorts() && end.is_none() && unconverted.is_none() && s_idx < num_alignments {
@@ -2023,11 +2045,11 @@ fn plan_std_align(
     Ok(())
 }
 
-/// The values of the runs `runs` of a query's report as its writers read them: the titles, parsed
-/// subjects and sources of the runs' subjects as shown (`shown`), into the three buffers; the OIDs
-/// of a database's subjects.
+/// The values of the runs of the query `pq`'s report as its writers read them: the titles, parsed
+/// subjects (each that of its hit, `PlannedQuery::subjects_parsed`) and sources of the runs'
+/// subjects as shown (`shown`), into the three buffers; the OIDs of a database's subjects.
 fn run_values(
-    runs: &[u32],
+    pq: &PlannedQuery<'_>,
     shown: &[SourceShown],
     db: Option<&crate::seqdb::SeqDb>,
     (titles, parsed, sources): (
@@ -2036,11 +2058,12 @@ fn run_values(
         &mut Vec<SourceTaxname>,
     ),
 ) -> Option<Arc<[u32]>> {
+    let runs = &pq.runs;
     let of = |at: &u32| &shown[*at as usize];
     titles.clear();
     titles.extend(runs.iter().map(|at| Arc::clone(&of(at).title)));
     parsed.clear();
-    parsed.extend(runs.iter().map(|at| of(at).parsed.clone()));
+    parsed.extend(pq.subjects_parsed(shown));
     sources.clear();
     sources.extend(runs.iter().map(|at| of(at).source.clone()));
     db.map(|db| {
@@ -2434,21 +2457,116 @@ fn write_query_range(
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
+/// Whether a subject that a sequence holds is in two of a query's hits (`runs`, the hits' first
+/// sources, and the `-subject` Bioseqs `joined` shown in them, as `CAlnMix` makes one sequence per
+/// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
+/// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
+/// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
+/// `sort` if so, else, under a sort and with a subject in two hits, the join of two hits that
+/// `sorted_join` finds (`sorted_hits_join`). A subject that no sequence holds
+/// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
+/// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
+fn hits_of_one_subject(
+    (runs, joined): (&[u32], &JoinedBioseqs<'_>),
+    sources: &[SubjectSource],
+    (view, sort): (PairwiseView, crate::report::hit_sort::ReportSort),
+    sorted_join: impl FnOnce() -> bool,
+) -> (bool, Result<()>) {
+    let held = |source: u32| {
+        !matches!(
+            sources.get(source as usize),
+            Some(SubjectSource::NoBioseq(_))
+        )
+    };
+    let held_in_hits = bioseq_in_hits(
+        runs.iter()
+            .copied()
+            .enumerate()
+            .chain(joined.hit_sources())
+            .filter(|&(_, source)| held(source)),
+    );
+    if held_in_hits {
+        return (
+            true,
+            refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort),
+        );
+    }
+    if sort.sorts() && bioseq_in_hits(runs.iter().copied().enumerate()) && sorted_join() {
+        return (
+            false,
+            Err(refused(
+                "a query in which a subject that no sequence holds (a local or SRA Seq-id) is in \
+                 two hits, with two hits of matching subject ids that the sort of -sorthits or \
+                 -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
+                 hit",
+            )),
+        );
+    }
+    (false, Ok(()))
+}
+
+/// Whether one subject is in several of a query's hits: `hit_sources` gives (hit, source) pairs,
+/// each hit's first Seq-align's (`PlannedQuery::runs`) and the `-subject` Bioseqs shown in it
+/// (`JoinedBioseqs::hit_sources`), or those of them that a sequence holds.
+fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
+    let mut in_hits: Vec<(u32, usize)> = hit_sources
+        .into_iter()
+        .map(|(hit, source)| (source, hit))
+        .collect();
+    in_hits.sort_unstable();
+    in_hits.dedup();
+    in_hits.windows(2).any(|pair| pair[0].0 == pair[1].0)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:160-180
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+/// Refuses the reports in which one Bioseq in two of a query's hits (ids of it that do not match,
+/// other hits between them, or a `-subject` Bioseq shown in the hit of another whose ids match and
+/// in a hit of its own: `bioseq_in_hits`; `PlannedQuery::hits_by_runs`) does not stay in the hits
+/// that LOSAT shows: the query-anchored formats (`apart_in_rows`, -outfmt 1 to 4), whose rows
+/// NCBI's `CAlnMix` makes per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits,
+/// whose first row takes the segment that its sort by length places first; LOSAT's rows are per
+/// hit, in the hits' order: NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`,
+/// AB000013 of a database, whose second AB000013 segment is the longer, shows it first; review 16
+/// B1 of line DBID ad-DBID-96), and the sorts (`-sorthits`, `-sorthsps` 1 to 4,
+/// `ReportSort::sorts`), after which NCBI's description table and alignments join the Seq-aligns
+/// that follow each other where their ids match, which can make those hits one (NCBI BLAST+ 2.17.0
+/// on an archive of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with
+/// `-sorthits 4`; review 3 S1 of line DBID s7wk-a11). The pairwise format unsorted shows each hit
+/// as NCBI does.
+fn refuse_bioseq_in_hits(
+    apart_in_rows: bool,
+    sort: crate::report::hit_sort::ReportSort,
+) -> Result<()> {
+    if apart_in_rows {
+        return Err(refused(
+            "a query with one subject Bioseq in two hits, whose query-anchored rows NCBI BLAST+ \
+             makes per Bioseq",
+        ));
+    }
+    if sort.sorts() {
+        return Err(refused(
+            "a query with one subject Bioseq in two hits under a sort of -sorthits or -sorthsps \
+             (1 to 4), after which NCBI BLAST+ joins the Seq-aligns of matching ids that follow \
+             each other",
+        ));
+    }
+    Ok(())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
 /// Refuses an object whose report would show a query's Seq-aligns in other hits than NCBI's, which
 /// joins those of one subject id run (`CSeq_id::Match` of the Seq-aligns that follow each other:
 /// `PlannedQuery::runs`, the plan's hit of each Seq-align `align_s_idx`): the writers join the
 /// subjects whose hits follow each other by `db_subject::rank_joins_in_hit` of their parsed
 /// Seq-ids (`QueryGroup::new`, `x_pairwise_par::shown_subjects`), here of each Seq-align's own
-/// subject (`PlannedQuery::subject_of`; `shown`, by source). Past it the runs are the writer's
-/// hits: the plan's counts, sorts and reads take a run as a hit.
+/// subject (`PlannedQuery::subject_of`, `PlannedQuery::subjects_parsed`). Past it the runs are
+/// the writer's hits: the plan's counts, sorts and reads take a run as a hit.
 fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> Result<()> {
     for pq in planned {
-        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-            .runs
-            .iter()
-            .map(|&at| shown[at as usize].parsed.clone())
-            .collect();
+        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
         let hits = crate::report::x_pairwise_par::shown_subjects(
             (0..pq.align_s_idx.len()).map(|i| pq.subject_of(i)),
             |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
@@ -2988,7 +3106,7 @@ fn validate_object_hits<'r>(
                     .map(|&at| Arc::clone(&shown[at as usize].title)),
             );
             q_run_parsed.clear();
-            q_run_parsed.extend(pq.runs.iter().map(|&at| shown[at as usize].parsed.clone()));
+            q_run_parsed.extend(pq.subjects_parsed(shown));
             build_query_hits(
                 pq,
                 queries,
@@ -3057,20 +3175,17 @@ fn validate_object_hits<'r>(
 /// What the pairwise report of one query reads: its hits, each the subjects (by index in
 /// `pq.runs`) that it shows, those with a description line and the number with an alignment,
 /// `QueryGroup::read_order` of the writer's groups and sort (`reading`) of the query's HSPs, each
-/// with its subject (`PlannedQuery::subject_of`, its `build_query_hits` row's). `scores` gives the
-/// values of the HSP `i` (`HspScores::of` its row), which the order reads only where the sort
-/// sorts (`reading.sort.sorts()`).
+/// with its subject (`PlannedQuery::subject_of`, its `build_query_hits` row's; parsed as the
+/// subject of its hit, `PlannedQuery::subjects_parsed`). `scores` gives the values of the HSP `i`
+/// (`HspScores::of` its row), which the order reads only where the sort sorts
+/// (`reading.sort.sorts()`).
 fn pairwise_reads(
     pq: &PlannedQuery<'_>,
     shown: &[SourceShown],
     scores: impl Fn(usize) -> crate::report::hit_sort::HspScores,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> crate::report::db_subject::PairwiseReads {
-    let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-        .runs
-        .iter()
-        .map(|&at| shown[at as usize].parsed.clone())
-        .collect();
+    let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),
@@ -3350,10 +3465,31 @@ fn sorted_table_scores_refusal() -> anyhow::Error {
 /// (`sorted_conversions`' inputs, by index in its Seq-aligns, in that order): the Std-segs that
 /// do not convert with their stops, the rows whose ranges do not read (`std_range_stops`) and the
 /// conversions that LOSAT does not write.
+#[derive(Default)]
 struct SortFailures {
     failures: Vec<(usize, Stop)>,
     range_failures: Vec<(usize, [Option<Stop>; 2])>,
+    /// Refused only where the sort or the report reaches that conversion (`sorted_conversions`).
     unsupported: Vec<(usize, &'static str)>,
+}
+
+impl SortFailures {
+    fn is_empty(&self) -> bool {
+        self.failures.is_empty() && self.range_failures.is_empty() && self.unsupported.is_empty()
+    }
+}
+
+/// One query's inputs to its sort under `-sorthits` or `-sorthsps` (`sorted_order`,
+/// `sorted_first_global`, `sorted_hits_join`, `sorted_conversions`): its Seq-aligns `aligns` with
+/// their runs `s_idxs`, the reads of the sort that fail (`failed`), the sort and whether the
+/// program is TBLASTX (`tblastx`). Made once per query, after its plan's loop.
+#[derive(Clone, Copy)]
+struct SortInputs<'a, 'r> {
+    aligns: &'a [ReadAlign<'r>],
+    s_idxs: &'a [u32],
+    failed: &'a SortFailures,
+    sort: ReportSort,
+    tblastx: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1563-1590
@@ -3403,18 +3539,9 @@ fn sorted_table_scores(
     pq: &PlannedQuery<'_>,
     tblastx: bool,
 ) -> Result<Vec<crate::report::hit_sort::HspScores>> {
-    let no_failures = SortFailures {
-        failures: Vec::new(),
-        range_failures: Vec::new(),
-        unsupported: Vec::new(),
-    };
+    let no_failures = SortFailures::default();
     let failed = pq.sort_failures.as_deref().unwrap_or(&no_failures);
-    let values = sort_values(
-        &pq.aligns,
-        (&failed.failures, &failed.range_failures),
-        &failed.unsupported,
-        tblastx,
-    )?;
+    let values = sort_values(&pq.aligns, failed, tblastx)?;
     Ok(values.iter().map(SortValues::scores).collect())
 }
 
@@ -5025,15 +5152,20 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
 }
 
 /// The values that the sort of `-sorthits` or `-sorthsps` reads of each of one query's Seq-aligns
-/// `aligns` (`SortValues`, in their order): a Std-seg of `failures` or `unsupported` (by index, in
-/// that order) that does not convert carries its rows' ends, and the rows of `range_failures` (by
-/// index, in that order) that do not read are marked (`SortValues::unread_rows`).
+/// `aligns` (`SortValues`, in their order): a Std-seg of `failed`'s `failures` or `unsupported`
+/// (by index, in that order) that does not convert carries its rows' ends, and the rows of its
+/// `range_failures` (by index, in that order) that do not read are marked
+/// (`SortValues::unread_rows`).
 fn sort_values(
     aligns: &[ReadAlign<'_>],
-    (failures, range_failures): (&[(usize, Stop)], &[(usize, [Option<Stop>; 2])]),
-    unsupported: &[(usize, &'static str)],
+    failed: &SortFailures,
     tblastx: bool,
 ) -> Result<Vec<SortValues>> {
+    let SortFailures {
+        failures,
+        range_failures,
+        unsupported,
+    } = failed;
     let mut scratch = HspScratch::new();
     let mut values = Vec::with_capacity(aligns.len());
     let mut failed = failures.iter().map(|(at, _)| *at).peekable();
@@ -5094,19 +5226,32 @@ fn sort_values(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:559-566
 /// Under `-sorthits` or `-sorthsps`, whether the Seq-align that the sort puts first among one
-/// query's (`aligns`, with their runs `s_idxs`; the others as `sorted_conversions` takes them) is
-/// `type global`: `s_IsGlobalSeqAlign` of the sorted set, the front of which decides whether the
-/// description table runs. `None` where the sort does not reach its end (a value that a
-/// comparator reads does not read, or a Seq-align's scores or conversion do not read): NCBI's
-/// report then ends at the sort, before the table.
-fn sorted_first_global(
-    (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
-    (failures, range_failures): (&[(usize, Stop)], &[(usize, [Option<Stop>; 2])]),
-    unsupported: &[(usize, &'static str)],
-    sort: crate::report::hit_sort::ReportSort,
-    tblastx: bool,
-) -> Option<bool> {
-    let values = sort_values(aligns, (failures, range_failures), unsupported, tblastx).ok()?;
+/// query's (`inputs`: `aligns`, with their runs `s_idxs`; the others as `sorted_conversions`
+/// takes them) is `type global`: `s_IsGlobalSeqAlign` of the sorted set, the front of which
+/// decides whether the description table runs. `None` where the sort does not reach its end (a
+/// value that a comparator reads does not read, or a Seq-align's scores or conversion do not
+/// read): NCBI's report then ends at the sort, before the table.
+fn sorted_first_global(inputs: SortInputs<'_, '_>) -> Option<bool> {
+    let groups = sorted_order(inputs)?;
+    let first = *groups.first()?.first()?;
+    Some(inputs.aligns[first].is_global())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
+/// Under `-sorthits` or `-sorthsps`, the order in which the sort puts one query's Seq-aligns
+/// (`inputs`: `aligns`, with their runs `s_idxs`; the others as `sorted_conversions` takes them):
+/// its hits (the runs) in their order, each the indices of its Seq-aligns in their order
+/// (`QueryGroup::sorted_reads`). `None` where the sort does not reach its end (a value that a
+/// comparator reads does not read, or a Seq-align's scores or conversion do not read).
+fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
+    let SortInputs {
+        aligns,
+        s_idxs,
+        failed,
+        sort,
+        tblastx,
+    } = inputs;
+    let values = sort_values(aligns, failed, tblastx).ok()?;
     let scores: Vec<_> = values.iter().map(SortValues::scores).collect();
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         s_idxs,
@@ -5115,11 +5260,29 @@ fn sorted_first_global(
         sort,
         tblastx,
     )?;
-    if read.is_some() {
-        return None;
-    }
-    let first = *groups.first()?.first()?;
-    Some(aligns[first].is_global())
+    read.is_none().then_some(groups)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+/// Under `-sorthits` or `-sorthsps`, whether NCBI's description table and alignments join two of
+/// one query's hits after the sort (`sorted_order` of the same inputs): the last Seq-align of a
+/// hit in the sorted order and the first of the next have subject ids that match (`CSeq_id::Match`
+/// of the Seq-aligns that follow each other). NCBI BLAST+ 2.17.0 joins the two hits of
+/// `lcl|nowhere` that a database holds none of, apart in the archive, where `-sorthits` 1 to 4
+/// puts them next to each other (review 15 B1 of line DBID ad-DBID-94). Where the sort does not
+/// reach its end, the report ends there, before any join.
+fn sorted_hits_join(inputs: SortInputs<'_, '_>) -> bool {
+    let Some(groups) = sorted_order(inputs) else {
+        return false;
+    };
+    let subject_id = |at: Option<&usize>| at.and_then(|&at| inputs.aligns[at].seq_id(1).ok());
+    groups.windows(2).any(|pair| {
+        matches!(
+            (subject_id(pair[0].last()), subject_id(pair[1].first())),
+            (Some(last), Some(first)) if compare(last, first) == Sic::Yes
+        )
+    })
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its
@@ -5248,17 +5411,26 @@ fn sorted_read_hits<'a>(
 /// `PlannedQuery::sorted_table`), and the alignment display converts
 /// those of its first `num_alignments` without reading their ranges, in the sorted order (NCBI
 /// BLAST+ 2.17.0 with crafted TBLASTX archives, line RG-F3 4C12-4C14, and with a `seq_hspnum`,
-/// line WQA item D43). `aligns` are the query's Seq-aligns with their runs (`s_idxs`).
+/// line WQA item D43). `inputs` holds the query's Seq-aligns (`aligns`) with their runs
+/// (`s_idxs`), and `failures`, `range_failures` and `unsupported` (`failed`).
 fn sorted_conversions(
-    (aligns, s_idxs): (&[ReadAlign<'_>], &[u32]),
-    (failures, range_failures): (&[(usize, Stop)], &[(usize, [Option<Stop>; 2])]),
-    unsupported: &[(usize, &'static str)],
-    sort: crate::report::hit_sort::ReportSort,
-    tblastx: bool,
+    inputs: SortInputs<'_, '_>,
     (num_descriptions, num_alignments): (usize, usize),
 ) -> Result<SortedConversions> {
     use crate::report::hit_sort::FailedRead;
-    let values = sort_values(aligns, (failures, range_failures), unsupported, tblastx)?;
+    let SortInputs {
+        aligns,
+        s_idxs,
+        failed,
+        sort,
+        tblastx,
+    } = inputs;
+    let SortFailures {
+        failures,
+        range_failures,
+        unsupported,
+    } = failed;
+    let values = sort_values(aligns, failed, tblastx)?;
     let mut scores: Vec<_> = values.iter().map(SortValues::scores).collect();
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1574
     // `-sorthits 3` reads the `seq_` scores of the first Seq-align of each two hits it compares,

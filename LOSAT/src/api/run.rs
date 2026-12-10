@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use super::error::Error;
 use super::id::Id;
-use super::input::{check_archive_inputs, is_protein, Inputs, Role};
+use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -932,10 +932,27 @@ fn psiblast_args(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2800-2803
-// No NCBI counterpart: NCBI's application reads its records itself, with the option.
-/// The refusal of records read without their ids for a search with `-parse_deflines`: the
-/// reports would show the local ids of a search without the option.
-pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Error> {
+// No NCBI counterpart: NCBI's application reads its records itself, with the option, for the one
+// format of its run.
+/// The refusals of a call's records before its searches, which the formats `numbers` (the
+/// `-outfmt` numbers of the call) decide: the one check of every search of read records (`run`,
+/// `run_to_file`, `run_collect` through `searches`, and `run_batches`, whose batches write the
+/// tabular format). Records read without their ids for a search with `-parse_deflines` are refused
+/// (the reports would show the local ids of a search without the option), and so is what the
+/// command line's reader of those formats refuses as it reads it, which the reader of
+/// `read_inputs` leaves to the search, not knowing the formats: an id with a range of a search
+/// that writes the archive (`check_archive_inputs`), and two subject records of one weak id family
+/// of a search that writes another format (`check_subject_id_families`), both `Error::Search`.
+/// The reading of `read_input_records` goes on where the command line's reader of the format
+/// stops, so a reader error of a later subject record (with `read_inputs`, of any query record) is
+/// what it returns (`Error::Input`), where the command line gives this refusal: both refuse the
+/// input (exit status 1), with another text.
+pub(super) fn check_inputs(
+    search: &Search,
+    inputs: Inputs<'_>,
+    numbers: &[i32],
+) -> Result<(), Error> {
+    use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let records = || inputs.query.iter().chain(inputs.subject);
     if search.parse_deflines()
         && records().next().is_some()
@@ -945,13 +962,21 @@ pub(super) fn check_inputs(search: &Search, inputs: Inputs<'_>) -> Result<(), Er
             "-parse_deflines needs the records of read_inputs, which reads the ids".into(),
         ));
     }
+    if numbers.contains(&ARCHIVE_FORMAT) {
+        check_archive_inputs(search.program(), inputs)?;
+    }
+    if numbers.iter().any(|&number| number != ARCHIVE_FORMAT) {
+        check_subject_id_families(search.program(), inputs)?;
+    }
     Ok(())
 }
 
 /// The searches of a call: `formats` grouped by hit list size and cut (`search_groups`), and the
 /// threads of the pool they share. A `-outfmt` value that the command line rejects, and a call
 /// without formats (the engines refuse one), fail here, before any search; the command line's
-/// error of a value goes to tblastx's `-logfile` file, as there (`RunLog::post`).
+/// error of a value goes to tblastx's `-logfile` file, as there (`RunLog::post`). The records are
+/// checked for the formats after their values, as the command line reads its records after its
+/// arguments (`check_inputs`).
 fn searches(
     search: &Search,
     inputs: Inputs<'_>,
@@ -959,12 +984,10 @@ fn searches(
     start: &CallStart,
     log: &mut RunLog,
 ) -> Result<(Vec<Vec<usize>>, usize), Error> {
-    use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     use crate::blastinput::app::parse_formatting_string;
     if formats.is_empty() {
         return Err(Error::Argv("no output format was requested".into()));
     }
-    check_inputs(search, inputs)?;
     let numbers: Vec<i32> = formats
         .iter()
         .map(|outfmt| {
@@ -976,9 +999,7 @@ fn searches(
                 })
         })
         .collect::<Result<_, _>>()?;
-    if numbers.contains(&ARCHIVE_FORMAT) {
-        check_archive_inputs(search.program(), inputs)?;
-    }
+    check_inputs(search, inputs, &numbers)?;
     let command = start.command_ref();
     let groups = search_groups(command, &numbers);
     if groups.len() > 1 {

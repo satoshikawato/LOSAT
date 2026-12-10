@@ -78,11 +78,15 @@ fn posts(compact: &str) -> String {
 
 /// NCBI's frozen file `<program>.<extension>` of `tests/fixtures/syntax_logfile`, in LOSAT's words.
 fn frozen(program: &str, extension: &str) -> Vec<u8> {
+    losat::wording::losat_output_bytes(&frozen_ncbi(program, extension)).into_owned()
+}
+
+/// NCBI's frozen text of `program` (`<program>.<extension>`), as NCBI's program wrote it.
+fn frozen_ncbi(program: &str, extension: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/syntax_logfile")
         .join(format!("{program}.{extension}"));
-    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    losat::wording::losat_output_bytes(&bytes).into_owned()
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 /// A folder of the case `name` alone, empty.
@@ -175,28 +179,33 @@ fn a_version_word_prints_ncbis_version_text_in_losats_words() {
         let output = run_in(&dir, case);
         let text = shown(&output.stdout);
         let ncbi = shown(&frozen(&case.program, "version"));
-        // The lines compared: all but those that name a build, the package's and rpsbproc's first
-        // (its own version).
+        // The lines compared: all but the first (below) and the package's, which names a build.
         let compared_lines = |text: &str| -> Vec<String> {
             text.lines()
-                .enumerate()
-                .filter(|(at, line)| {
-                    let names_a_build =
-                        line.starts_with(" Package: ") || (case.program == "rpsbproc" && *at == 0);
-                    !names_a_build
-                })
-                .map(|(_, line)| line.to_string())
+                .skip(1)
+                .filter(|line| !line.starts_with(" Package: "))
+                .map(str::to_string)
                 .collect()
         };
         let package = text.lines().nth(1).unwrap_or_default();
         let first = text.lines().next().unwrap_or_default();
+        // The first line is NCBI's (`blastn: 2.17.0+`, rpsbproc's `rpsbproc: 0.5.1`), then
+        // LOSAT's name and version (the Owner 2026-12-10 「Q-VERLINE=A」).
+        let ncbi_first = format!(
+            "{}{}",
+            shown(&frozen_ncbi(&case.program, "version"))
+                .lines()
+                .next()
+                .unwrap_or_default(),
+            losat::wording::VERSION_LINE_SUFFIX
+        );
         if output.status.code() != Some(0)
             || !output.stderr.is_empty()
             || text.lines().count() != ncbi.lines().count()
             || !text.ends_with('\n')
             || compared_lines(&text) != compared_lines(&ncbi)
             || !package.starts_with(" Package: LOSAT ")
-            || first != format!("{}: {}", case.program, losat::wording::LOSAT_VERSION)
+            || first != ncbi_first
         {
             failures.push(format!(
                 "{} {:?}: rc {:?}, stdout {text:?}, stderr {:?} (NCBI {ncbi:?})",

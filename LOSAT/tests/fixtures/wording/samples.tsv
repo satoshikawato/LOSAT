@@ -25,7 +25,12 @@ SESSION\t1\tblastp\t2.17.0+\tCdd\n	SESSION\t1\tblastp\tLOSAT {version}\tCdd\n
 SESSION\t1\tRPSBLAST 2.17.0+\tCdd\n	SESSION\t1\tRPSBLAST (LOSAT {version})\tCdd\n
    Translated Reverse Position Specific BLAST 2.17.0+\n	   Translated Reverse Position Specific BLAST (LOSAT {version})\n
    BLAST database client, version 2.17.0+\n	   BLAST database client, version LOSAT {version}\n
-blastn: 2.17.0+\n	blastn: LOSAT {version}\n
+blastn: 2.17.0+\n	blastn: 2.17.0+ compatible (LOSAT {version})\n
+makeblastdb: 2.17.0+\x0d\n Package: blast 2.17.0, build Jul  1 2025 08:59:18\x0d\n	makeblastdb: 2.17.0+ compatible (LOSAT {version})\x0d\n Package: blast 2.17.0, build Jul  1 2025 08:59:18\x0d\n
+blastdb_aliastool: 2.17.0+	blastdb_aliastool: 2.17.0+ compatible (LOSAT {version})
+blastn: 2.17.0+ Package: blast 2.17.0, build Jul 1 2025 08:59:18	blastn: 2.17.0+ compatible (LOSAT {version}) Package: blast 2.17.0, build Jul 1 2025 08:59:18
+cleanup-blastdb-volumes.py: 2.17.0+, x\n	cleanup-blastdb-volumes.py: LOSAT {version}, x\n
+Version: 2.17.0+\n	Version: LOSAT {version}\n
 Post-RPSBLAST Processing Utility v0.5.1\n---\n	Post-RPSBLAST Processing Utility (LOSAT {version})\n---\n
 BLAST Database error: No alias or index file found for protein database [x]\n	LOSAT database error: No alias or index file found for protein database [x]\n
 BLAST options error: Masking algorithm ID 3 is not supported\n	LOSAT options error: Masking algorithm ID 3 is not supported\n

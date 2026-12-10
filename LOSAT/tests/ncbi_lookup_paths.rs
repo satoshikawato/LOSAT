@@ -466,9 +466,9 @@ fn a_malformed_registry_file_is_reported_as_ncbi_reports_it() {
     let version = run_in(losat, &["blastn", "-version"], &dir, &[], b"");
     assert!(version.stderr.is_empty(), "{version:?}");
     assert!(text(&version.stdout).starts_with(concat!(
-        "blastn: LOSAT ",
+        "blastn: 2.17.0+ compatible (LOSAT ",
         env!("CARGO_PKG_VERSION"),
-        "\n"
+        ")\n"
     )));
     assert_eq!(version.status.code(), Some(0));
     let help = run_in(losat, &["blastn", "-h"], &dir, &[], b"");
@@ -598,9 +598,9 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
     );
     assert!(version.stderr.is_empty(), "{version:?}");
     assert!(text(&version.stdout).starts_with(concat!(
-        "makeblastdb: LOSAT ",
+        "makeblastdb: 2.17.0+ compatible (LOSAT ",
         env!("CARGO_PKG_VERSION"),
-        "\n"
+        ")\n"
     )));
     assert!(log.is_file());
     assert_eq!(logged(), "");
@@ -629,9 +629,9 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
     );
     assert!(version.stderr.is_empty(), "{version:?}");
     assert!(text(&version.stdout).starts_with(concat!(
-        "blastn: LOSAT ",
+        "blastn: 2.17.0+ compatible (LOSAT ",
         env!("CARGO_PKG_VERSION"),
-        "\n"
+        ")\n"
     )));
     assert!(log.is_file());
     assert_eq!(logged(), "");

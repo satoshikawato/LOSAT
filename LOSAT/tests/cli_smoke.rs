@@ -1738,7 +1738,10 @@ fn ncbi_version_is_two_lines_for_every_program() {
         ("psiblast", "psiblast"),
         ("makeblastdb", "makeblastdb"),
     ] {
-        let expected = format!("{printed}: LOSAT {}\n{package}", env!("CARGO_PKG_VERSION"));
+        let expected = format!(
+            "{printed}: 2.17.0+ compatible (LOSAT {})\n{package}",
+            env!("CARGO_PKG_VERSION")
+        );
         for words in [
             vec![name, "-version"],
             vec![name, "-out", "-version"],

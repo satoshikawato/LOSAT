@@ -148,15 +148,31 @@ pub(crate) struct RpsAux {
 }
 
 /// The tokens of the `.aux` text as the C++ stream's `>>` separates them: by the white space of
-/// the C locale (`isspace`, `\v` included, which `split_ascii_whitespace` does not take).
+/// the C locale (`isspace`, `\v` included, which `split_ascii_whitespace` does not take). Each
+/// token is cut at white space, which is ASCII, so it is a slice of `text` at character
+/// boundaries; the scan is one comparison per byte.
 fn aux_tokens(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| c.is_ascii() && crate::ncbi_str::is_space(c as u8))
-        .filter(|token| !token.is_empty())
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let start = at + bytes[at..].iter().position(|&b| !crate::ncbi_str::is_space(b))?;
+        let end = bytes[start..]
+            .iter()
+            .position(|&b| crate::ncbi_str::is_space(b))
+            .map_or(bytes.len(), |len| start + len);
+        at = end;
+        Some(&text[start..end])
+    })
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
 /// Reads the `.aux` text: the tokens separated by any white space, as the C++ stream's `>>`
-/// reads them. `None` when a token is not of its kind or a pair is incomplete (NCBI's stream
-/// then fails and leaves its values at 0).
+/// reads them. `None` when a token of the header is not of its kind or the header is short (NCBI's
+/// stream then fails and leaves its values unset). The pairs (length, K) that follow are read as
+/// `while (input)` reads them: up to the end of the text or the first token that does not read
+/// (a length that is not a number, a K that is not a number, a last length without its K), where
+/// the stream fails and NCBI goes on with the pairs read; only the K of the profiles the
+/// database has are used.
 pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     let mut tokens = aux_tokens(text);
     let matrix = tokens.next()?.to_string();
@@ -170,9 +186,10 @@ pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     }
     let scale = tokens.next()?.parse::<f64>().ok()?;
     let mut karlin_k = Vec::new();
-    while let Some(length) = tokens.next() {
-        length.parse::<i32>().ok()?;
-        let k = tokens.next()?.parse::<f64>().ok()?;
+    while let (Some(Ok(_)), Some(Ok(k))) = (
+        tokens.next().map(str::parse::<i32>),
+        tokens.next().map(str::parse::<f64>),
+    ) {
         karlin_k.push(k);
     }
     Some(RpsAux {

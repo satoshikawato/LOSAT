@@ -167,12 +167,6 @@ fn on_windows_only_the_aux_file_s_lines_end_in_crlf() {
         volume_files(LineEnds::Darwin),
         [&rps, &loo, &aux, &freq].map(Vec::clone)
     );
-    let crlf: Vec<u8> = aux
-        .iter()
-        .flat_map(|&byte| match byte {
-            b'\n' => b"\r\n".to_vec(),
-            _ => vec![byte],
-        })
-        .collect();
+    let crlf = LineEnds::Windows.text_file_bytes(&aux).into_owned();
     assert_eq!(volume_files(LineEnds::Windows), [rps, loo, crlf, freq]);
 }

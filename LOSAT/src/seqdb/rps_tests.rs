@@ -1,4 +1,5 @@
 use super::*;
+use crate::ncbi_app::files::LineEnds;
 
 /// A temporary directory of this test (tests of one binary run in parallel).
 fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
@@ -52,9 +53,16 @@ fn the_aux_text_is_read_as_the_streams_do() {
     // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.
     assert_eq!(parse_aux(&AUX.replace('\n', " \t")).unwrap(), aux);
     assert_eq!(parse_aux(&AUX.replace('\n', "\x0b\x0c\r")).unwrap(), aux);
-    // A pair without its K, and a token of the wrong kind.
-    assert!(parse_aux(&format!("{AUX}7\n")).is_none());
+    // The pairs are read as `while (input)` reads them: up to the first token that does not read
+    // (a last length without its K, a length or a K that is not a number), the pairs read stay.
+    for tail in ["7\n", "junk\n", "7\nK\n", "7\n1.5\nmore\n"] {
+        let kept = parse_aux(&format!("{AUX}{tail}")).unwrap();
+        assert_eq!(kept.karlin_k[..2], aux.karlin_k[..], "{tail:?}");
+        assert_eq!(kept.karlin_k.len(), 2 + usize::from(tail.starts_with("7\n1.5")));
+    }
+    // A token of the header of the wrong kind, or a header that is not complete: no values.
     assert!(parse_aux(&AUX.replace("\n11\n", "\neleven\n")).is_none());
+    assert!(parse_aux("BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n").is_none());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191
@@ -63,8 +71,8 @@ fn the_aux_text_is_read_as_the_streams_do() {
 // a Ctrl-Z; elsewhere the stream reads the file's bytes. `>>` skips any white space of the C
 // locale.
 /// The `.aux` that makeprofiledb writes on Windows (`\r\n`) reads as the one it writes on Linux,
-/// on every platform; one whose separators are only `\v` too; the bytes after a Ctrl-Z are not
-/// read on Windows only (elsewhere they are a token that is not a length: refused).
+/// on every platform; one whose separators are only `\v` too; the bytes from a Ctrl-Z on are not
+/// read on Windows only (elsewhere the byte is part of a token).
 #[test]
 fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
     let dir = scratch("aux-text");
@@ -75,12 +83,22 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
     let linux = aux(AUX).unwrap();
     assert_eq!(aux(&AUX.replace('\n', "\r\n")), Ok(linux.clone()));
     assert_eq!(aux(&AUX.replace('\n', "\x0b")), Ok(linux.clone()));
-    let ended = aux(&format!("{AUX}\x1ajunk\n"));
-    if cfg!(windows) {
-        assert_eq!(ended, Ok(linux));
-    } else {
-        assert!(matches!(ended, Err(RpsOpenError::Refused(_))), "{ended:?}");
-    }
+    // Windows' stream ends at the first Ctrl-Z, elsewhere the byte is part of a token. A Ctrl-Z
+    // behind the K of the first pair: that K is read as the last one on Windows, and is not a
+    // number elsewhere (the pairs end before it).
+    let cut = AUX.replace("4.1e-02\n", "4.1e-02\x1a\n");
+    let read_as = |line_ends: LineEnds| {
+        let text = line_ends.text_mode_read(cut.clone().into_bytes());
+        parse_aux(&String::from_utf8(text).unwrap()).unwrap().karlin_k
+    };
+    assert_eq!(read_as(LineEnds::Windows), [0.041]);
+    assert_eq!(read_as(LineEnds::Unix), [] as [f64; 0]);
+    assert_eq!(read_as(LineEnds::Darwin), [] as [f64; 0]);
+    // The file's stream of this platform reads it as that platform's text mode does.
+    let path = dir.join("cut.aux");
+    std::fs::write(&path, &cut).unwrap();
+    let read = crate::ncbi_app::files::read_text_file(&path).unwrap();
+    assert_eq!(read, LineEnds::HOST.text_mode_read(cut.into_bytes()));
     // Only white space (`\v` among it): no matrix.
     assert!(matches!(
         RpsVolumeFiles::open_for_in_pool(

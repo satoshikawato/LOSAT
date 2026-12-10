@@ -47,13 +47,7 @@ fn a_text_stream_s_file_ends_its_lines_as_the_platform_s_text_mode() {
         let mut stream = TextOfStream::create_text(&path, line_ends);
         write_lines!(stream);
         let expected = match line_ends {
-            LineEnds::Windows => written()
-                .iter()
-                .flat_map(|&byte| match byte {
-                    b'\n' => b"\r\n".to_vec(),
-                    _ => vec![byte],
-                })
-                .collect(),
+            LineEnds::Windows => LineEnds::Windows.text_file_bytes(&written()).into_owned(),
             LineEnds::Unix | LineEnds::Darwin => written(),
         };
         assert_eq!(std::fs::read(&path).unwrap(), expected, "{line_ends:?}");

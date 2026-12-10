@@ -132,14 +132,9 @@ fn on_windows_the_metadata_file_s_lines_end_in_crlf() {
         let tmp = TempDir::unique(&format!("metadata-crlf{volumes}"));
         let metadata = metadata(volumes, 3);
         let (text, err, escaped) = written_as(&db_path(&tmp), &metadata, LineEnds::Windows);
-        let crlf: Vec<u8> = metadata
-            .to_json()
-            .iter()
-            .flat_map(|&byte| match byte {
-                b'\n' => b"\r\n".to_vec(),
-                _ => vec![byte],
-            })
-            .collect();
+        let crlf = LineEnds::Windows
+            .text_file_bytes(&metadata.to_json())
+            .into_owned();
         assert!(metadata.to_json().len() > 4096 || volumes == 1, "{volumes}");
         assert_eq!(text, Some(crlf), "{volumes}");
         assert_eq!((err.as_str(), escaped), ("", Ok(StreamEnd::Written)));

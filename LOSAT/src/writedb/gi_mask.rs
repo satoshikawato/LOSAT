@@ -479,10 +479,11 @@ fn files_place(name: &[u8]) -> Option<(PathBuf, Vec<u8>)> {
     Some((dir, file.to_vec()))
 }
 
-/// The directory `dir` resolved through symbolic links, as `realpath(3)` resolves it
-/// (`utils::same_file::canonical_path`: also where the platform has no `canonicalize`, LOSAT Web's
-/// engine, so that two names of one directory are one place there too; line NP WW4b1,
-/// 2026-11-27); `None` where it is not a directory.
+/// The directory `dir` resolved through symbolic links, as the kernel finds it
+/// (`utils::same_file::canonical_path`: `realpath(3)`, except on macOS where `realpath(3)` also
+/// resolves a name the kernel refuses, `a/file/..`; also where the platform has no
+/// `canonicalize`, LOSAT Web's engine, so that two names of one directory are one place there
+/// too; line NP WW4b1, 2026-11-27); `None` where it is not a directory.
 fn resolved_dir(dir: &Path) -> Option<PathBuf> {
     crate::utils::same_file::canonical_path(dir).filter(|path| path.is_dir())
 }

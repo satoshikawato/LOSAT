@@ -157,9 +157,10 @@ fn a_path_resolved_by_its_names_is_canonicalize_s() {
             "{name}"
         );
     }
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:2738-2757
-    // NCBI's code calls no `realpath(3)`: it compares files on Unix by `stat(2)` (`IsIdentical`)
-    // and opens them through the kernel. macOS's `realpath(3)` resolves `..`, `.` or a final `/`
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:196-201
+    // NCBI's code calls no `realpath(3)`: it opens files through the kernel
+    // (`CWriteDB_File::Create`'s `ofstream::open` fails there with `ENOTDIR` and writes nothing).
+    // macOS's `realpath(3)` resolves `..`, `.` or a final `/`
     // after a file, which its kernel refuses (`ENOTDIR`) as Linux's does, except a final `/` after
     // a link to a file, which its `stat(2)` follows (Platform checks probe 48481441905, arm64 and
     // x64 alike); `canonical_path` gives what the kernel finds.

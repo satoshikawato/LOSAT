@@ -71,3 +71,21 @@ pub(crate) fn ncbi_lmdb_line(name: &str, length: u64) -> Option<String> {
     }
     Some(pages_line(name, true, host))
 }
+
+/// Where LMDB's pages are not Linux's, the check of LOSAT's LMDB file `name` (`bytes`) against
+/// NCBI's of `length` bytes frozen on Linux, by whole pages of the host's size in place of the
+/// length and digest (`ncbi_lmdb_line` against `losat_lmdb_line`): `Err` of the difference where
+/// they differ; `None` where the file keeps its exact check (as for `ncbi_lmdb_line`).
+pub(crate) fn lmdb_pages_check(
+    name: &str,
+    length: u64,
+    bytes: &[u8],
+) -> Option<Result<(), String>> {
+    let want = ncbi_lmdb_line(name, length)?;
+    let got = losat_lmdb_line(name, bytes).unwrap_or_default();
+    Some(if got == want {
+        Ok(())
+    } else {
+        Err(format!("{got:?}, NCBI's {want:?}"))
+    })
+}

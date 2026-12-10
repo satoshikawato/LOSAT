@@ -24,7 +24,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
 use crate::closed_pipe::closed_pipe;
-use crate::lmdb_pages::{losat_lmdb_line, ncbi_lmdb_line};
+use crate::lmdb_pages::lmdb_pages_check;
 
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
@@ -621,10 +621,9 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
         }
         for ((name, path), &(_, size, hash)) in made.iter().zip(row.files) {
             let bytes = std::fs::read(path).unwrap();
-            if let Some(want) = ncbi_lmdb_line(name, size).filter(|_| hash == 0) {
-                let got = losat_lmdb_line(name, &bytes).unwrap_or_default();
-                if got != want {
-                    failures.push(format!("{label}: {got:?}, NCBI's {want:?}"));
+            if let Some(check) = lmdb_pages_check(name, size, &bytes) {
+                if let Err(difference) = check {
+                    failures.push(format!("{label}: {difference}"));
                 }
                 continue;
             }

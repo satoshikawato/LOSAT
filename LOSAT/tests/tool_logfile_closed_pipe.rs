@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::closed_pipe::closed_pipe;
-use crate::lmdb_pages::{losat_lmdb_line, ncbi_lmdb_line};
+use crate::lmdb_pages::{is_lmdb, lmdb_pages_check};
 
 mod temp_support;
 use temp_support::unique_dir;
@@ -1076,11 +1076,9 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
         }
         for &(name, size, hash) in files {
             let bytes = fs::read(dir.join(name)).unwrap();
-            let by_size = name.ends_with(".pdb") || name.ends_with(".ptf");
-            if let Some(want) = ncbi_lmdb_line(name, size).filter(|_| by_size) {
-                let got = losat_lmdb_line(name, &bytes).unwrap_or_default();
-                if got != want {
-                    failures.push(format!("{label}: {got:?}, NCBI's {want:?}"));
+            if let Some(check) = lmdb_pages_check(name, size, &bytes) {
+                if let Err(difference) = check {
+                    failures.push(format!("{label}: {difference}"));
                 }
                 continue;
             }
@@ -1089,7 +1087,7 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
             } else {
                 (
                     bytes.len() as u64,
-                    if by_size { 0 } else { fnv1a64(&bytes) },
+                    if is_lmdb(name) { 0 } else { fnv1a64(&bytes) },
                 )
             };
             if got != (size, hash) {

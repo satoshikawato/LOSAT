@@ -591,17 +591,21 @@ fn write_non_utf8_name(path: &Path, bytes: &[u8]) -> bool {
 /// Checks the run `output` in `dir` of a file system that refuses names that are not UTF-8
 /// (`write_non_utf8_name`) against NCBI's on such a file system (NCBI BLAST+ 2.17.0's official
 /// macOS binaries, arm64 and x64, probe run 48470506653 of 2026-12-10, where LOSAT's runs gave
-/// the same): the exit status `status`, the error `stderr`, nothing on the standard output and
-/// no file but `in`.
+/// the same): the exit status `status`, the error `stderr` byte for byte (the name's bytes that
+/// are not UTF-8 written as they are), nothing on the standard output and no file but `in`.
 #[cfg(unix)]
 fn assert_names_refused(dir: &Path, output: &std::process::Output, status: i32, stderr: &[u8]) {
     assert_eq!(
         (
             output.status.code(),
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            output.stdout.as_slice(),
+            output.stderr.as_slice()
         ),
-        (Some(status), "".into(), String::from_utf8_lossy(stderr)),
+        (Some(status), &b""[..], stderr),
+        "stdout {:?}, stderr {:?}, NCBI's stderr {:?}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(stderr),
     );
     let names: Vec<_> = fs::read_dir(dir)
         .unwrap()

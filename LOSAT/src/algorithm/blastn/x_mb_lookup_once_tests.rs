@@ -914,7 +914,8 @@ fn arena_regions_and_rows_have_lines_of_their_own() {
 // chunks of 5,000 positions with the repeat cells.
 // Cost: each chunk takes about four passes of the pool's `SpinBarrier`; a pool of more threads
 // than CPUs (8 and 40 threads on a CI runner's 3 or 4) waits at every pass for threads that are
-// not running, which the barrier's short spin (`x_dc_csr::SPINS`) keeps cheap.
+// not running, to which its waiters leave the CPUs once they have spun and yielded for a short
+// while (`x_dc_csr::SPINS`, `x_dc_csr::YIELDING`) and sleep.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

@@ -6,14 +6,23 @@
 //! alias file and of a binary seqid list replaced by `<DATE>`, its size `*`), frozen from the oracle
 //! of row RG-D2a (2026-11-24; README.md of the directory). NCBI is not run here. A row whose
 //! output file cannot be made, which NCBI ends with exit status 0, ends with LOSAT's text of a
-//! failed write and exit status 6 (`failed_write_end`).
+//! failed write and exit status 6 (`failed_write_end`). On Windows the expected bytes are NCBI's as
+//! its code writes them there: the paths of its messages (`ncbi_windows_paths`), the titles it takes
+//! from a path given with `/` (`as_on_linux`) and the rows whose input it reads otherwise there
+//! (`READ_ON_WINDOWS_AS`).
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::ncbi_windows_paths::{
+    canonical, ncbi_paths_on_windows, text_file_as_on_linux, NOT_NCBIS_WINDOWS_LINE_ENDS,
+};
+
 mod temp_support;
+mod windows_text_mode_support;
+use windows_text_mode_support::windows_text_mode;
 
 /// `tests/fixtures/blastdb_aliastool`.
 fn fixtures() -> PathBuf {
@@ -163,7 +172,7 @@ fn with_run(bytes: &[u8], dir: &Path) -> Vec<u8> {
 fn run(dir: &Path, words: &[String]) -> Run {
     let _ = fs::remove_dir_all(dir);
     copy_tree(&fixtures().join("in"), &dir.join("in"));
-    let dir = dir.canonicalize().unwrap();
+    let dir = canonical(dir);
     let before = listing(&dir);
     let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
         .arg("blastdb_aliastool")
@@ -177,6 +186,7 @@ fn run(dir: &Path, words: &[String]) -> Run {
         if before.get(path) == Some(bytes) {
             continue;
         }
+        let bytes = &as_on_linux(path, bytes, words);
         match masked(path, bytes) {
             Some(masked) => files.push_str(&format!("{path}\t*\t{:016x}\n", fnv1a64(&masked))),
             None => files.push_str(&format!(
@@ -195,6 +205,146 @@ fn run(dir: &Path, words: &[String]) -> Run {
         output.status.code().unwrap(),
         files,
     )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:50-59
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:409-412
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:586-591
+/// The bytes `bytes` of the file `path` that the row `words` made, as NCBI's Linux build, whose
+/// bytes are frozen, writes them. The title that NCBI's blastdb_aliastool takes from a path of the
+/// command line is the path after its last separator of the platform (`SeqDB_RemoveDirName`:
+/// `CFile::GetPathSeparator()`, `\` on Windows), so on Windows a path given with `/` keeps its
+/// directories in the title: an alias file's `TITLE in/p4 limited by ...` (`-db in/p4` without
+/// `-title`) and a binary seqid list's title `in/ids.txt` (`-seqid_file_in in/ids.txt` without
+/// `-seqid_title`, whose title length and file size fields count them). They are taken out again
+/// here. A file whose title on Windows is not the one NCBI writes there (such as the Linux title)
+/// gets `NOT_NCBIS_WINDOWS_TITLE` in front, so its digest is none of NCBI's. A file with no title
+/// (the volume alias files of `-oid_masks`, the empty list of a failed conversion) is as it is
+/// (`alias_without_title_directories`, `seqid_list_without_title_directories`), and so are the
+/// bytes off Windows and a file whose title no such path gives. NCBI writes an alias file (`.pal`,
+/// `.nal`, and `-vdblist`'s `.pvl`, `.nvl`) through an `ofstream` in text mode, whose lines end
+/// in `\r\n` on Windows: they end in `\n` again here (`text_file_as_on_linux`), before the title,
+/// and an alias file with a line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
+fn as_on_linux(path: &str, bytes: &[u8], words: &[String]) -> Vec<u8> {
+    let alias = [".pal", ".nal", ".pvl", ".nvl"]
+        .iter()
+        .any(|extension| path.ends_with(extension));
+    let lines;
+    let bytes = match alias.then(|| text_file_as_on_linux(bytes)) {
+        None => bytes,
+        Some(Some(text)) => {
+            lines = text;
+            lines.as_slice()
+        }
+        Some(None) => return [NOT_NCBIS_WINDOWS_LINE_ENDS, bytes].concat(),
+    };
+    let value = |option: &str| {
+        words
+            .windows(2)
+            .find(|pair| pair[0] == option)
+            .map(|pair| pair[1].as_str())
+    };
+    // The directories (up to the last `/`) of the path `option` names, when no title option
+    // `title` replaces the title taken from it.
+    let directories = |option: &str, title: &str| {
+        let path = value(option).filter(|_| cfg!(windows) && value(title).is_none())?;
+        path.rfind('/').map(|at| &path.as_bytes()[..=at])
+    };
+    let on_linux = if path.ends_with(".pal") || path.ends_with(".nal") {
+        directories("-db", "-title").map(|dir| alias_without_title_directories(bytes, dir))
+    } else if path.ends_with(".bsl") {
+        directories("-seqid_file_in", "-seqid_title")
+            .map(|dir| seqid_list_without_title_directories(bytes, dir))
+    } else {
+        None
+    };
+    match on_linux {
+        None => bytes.to_vec(),
+        Some(Some(on_linux)) => on_linux,
+        Some(None) => [NOT_NCBIS_WINDOWS_TITLE, bytes].concat(),
+    }
+}
+
+/// What `as_on_linux` puts in front of a file whose title is not the one NCBI writes on Windows.
+const NOT_NCBIS_WINDOWS_TITLE: &[u8] = b"(no title as NCBI writes it on Windows)\n";
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:573-598
+/// The alias file `bytes` with the directories `dir` taken out of the start of its title (the
+/// line `TITLE <dir>...`); none for a file whose title line does not start with them. A file
+/// with no title line is as it is: `-oid_masks` writes the title only into the alias file of the
+/// database, and the alias file of each of its volumes holds `DBLIST`, `OIDLIST` and
+/// `OID_MASK_TYPE` alone.
+fn alias_without_title_directories(bytes: &[u8], dir: &[u8]) -> Option<Vec<u8>> {
+    let line_at = |line: &[u8]| {
+        (0..bytes.len())
+            .find(|&at| (at == 0 || bytes[at - 1] == b'\n') && bytes[at..].starts_with(line))
+    };
+    let line = [b"TITLE ".as_slice(), dir].concat();
+    match line_at(&line) {
+        Some(at) => Some([&bytes[..at + b"TITLE ".len()], &bytes[at + line.len()..]].concat()),
+        None if line_at(b"TITLE ").is_some() => None,
+        None => Some(bytes.to_vec()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:593
+/// The binary seqid list `bytes` (a 0 byte, the file's size, 8 bytes, the title's length, the
+/// title, ...) with the directories `dir` taken out of the start of its title and out of the size
+/// and length fields that count them; none for a list whose title does not start with them. A
+/// file that holds no list is as it is: the conversion opens its output before it reads the ids,
+/// so one that fails leaves the file empty.
+fn seqid_list_without_title_directories(bytes: &[u8], dir: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() <= 21 || bytes[0] != 0 {
+        return Some(bytes.to_vec());
+    }
+    let length = u32::from_le_bytes(bytes[17..21].try_into().unwrap()) as usize;
+    let size = u64::from_le_bytes(bytes[1..9].try_into().unwrap());
+    let size = size.checked_sub(dir.len() as u64)?;
+    let title = bytes.get(21..21 + length)?;
+    let rest = title.strip_prefix(dir)?;
+    let length = u32::try_from(rest.len()).unwrap();
+    Some(
+        [
+            &bytes[..1],
+            &size.to_le_bytes(),
+            &bytes[9..17],
+            &length.to_le_bytes(),
+            rest,
+            &bytes[21 + title.len()..],
+        ]
+        .concat(),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:167-169
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:580-585
+/// The rows whose input NCBI's build for Windows reads as other bytes than its Linux build, and the
+/// row of the bytes it reads there, whose NCBI run is the row's on Windows: `-gi_file_in` is an
+/// input file opened without `fBinary`, which the C runtime of Windows reads in text mode (`\r\n`
+/// as `\n`, the end at a Ctrl-Z), so G06's `in/gi_crlf.txt` is read there as G17's `in/gi_lf.txt`
+/// (`text_mode_pairs_name_the_bytes_windows_reads` checks each pair on every platform).
+const READ_ON_WINDOWS_AS: [(&str, &str); 1] = [("G06", "G17")];
+
+/// The row whose NCBI run the row `name` gives on this platform (`READ_ON_WINDOWS_AS`).
+fn ncbi_row(name: &str) -> &str {
+    READ_ON_WINDOWS_AS
+        .iter()
+        .find(|(row, _)| cfg!(windows) && *row == name)
+        .map_or(name, |(_, read_as)| read_as)
+}
+
+/// NCBI's run `ncbi` with the paths of its messages as NCBI's code writes them on the platform of
+/// the run (`ncbi_paths_on_windows` of the run's directory `<RUN>` on Windows).
+fn paths_on_platform(ncbi: Run) -> Run {
+    if !cfg!(windows) {
+        return ncbi;
+    }
+    let on_windows = |bytes: Vec<u8>| match String::from_utf8(bytes) {
+        Ok(text) => ncbi_paths_on_windows(&text, &["<RUN>"]).into_bytes(),
+        Err(error) => error.into_bytes(),
+    };
+    let (out, err, status, files) = ncbi;
+    (on_windows(out), on_windows(err), status, files)
 }
 
 /// NCBI's run of the row `name`, its standard error in LOSAT's words (`losat::wording`).
@@ -257,7 +407,7 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
     for (name, words) in cases() {
         let dir = scratch(&name);
         let got = run(&dir, &words);
-        let want = failed_write_end(&dir, &words, expected(&name));
+        let want = failed_write_end(&dir, &words, paths_on_platform(expected(ncbi_row(&name))));
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\
@@ -277,4 +427,111 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
         }
     }
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
+}
+
+/// Each pair of `READ_ON_WINDOWS_AS`: the second row is the first with its input file replaced by
+/// one of the bytes that the text mode of Windows reads from it (`windows_text_mode`: before the
+/// first Ctrl-Z, each `\r\n` as `\n`), and the bytes differ, so the pair is not a row that runs
+/// as on Linux.
+#[test]
+fn text_mode_pairs_name_the_bytes_windows_reads() {
+    let rows: BTreeMap<String, Vec<String>> = cases().into_iter().collect();
+    for (row, read_as) in READ_ON_WINDOWS_AS {
+        let (words, read_as_words) = (&rows[row], &rows[read_as]);
+        let at = words.iter().position(|word| word == "-gi_file_in").unwrap() + 1;
+        let mut replaced = words.clone();
+        replaced[at].clone_from(&read_as_words[at]);
+        assert_eq!(&replaced, read_as_words, "{row} and {read_as}");
+        let bytes = fs::read(fixtures().join(&words[at])).unwrap();
+        let text_mode = windows_text_mode(&bytes);
+        assert_ne!(
+            text_mode, bytes,
+            "{row}: {} reads the same on Windows",
+            words[at]
+        );
+        assert_eq!(
+            text_mode,
+            fs::read(fixtures().join(&read_as_words[at])).unwrap(),
+            "{read_as}: {}",
+            read_as_words[at]
+        );
+    }
+}
+
+/// `as_on_linux`'s parts, on every platform, on files of NCBI's shapes: the title that NCBI's
+/// build for Windows takes from a path given with `/` (`in/pvm`, `in/ids.txt`) is given back as
+/// its Linux build writes it (`in/ids.bsl` is NCBI's list of `-seqid_file_in in/ids.txt`); the
+/// Linux title is not NCBI's on Windows (none, so `as_on_linux` marks the file); and a file with
+/// no title, the alias file of a volume of `-oid_masks` and the empty list of a failed
+/// conversion, is as it is.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
+#[test]
+fn only_alias_line_ends_as_ncbi_writes_them_are_given_back_or_marked() {
+    let lf =
+        b"#\n# Alias file created: Dec 10, 2026  5:00 PM\n#\nTITLE t\nDBLIST \"a\" \n".as_slice();
+    let crlf: Vec<u8> = lf
+        .iter()
+        .flat_map(|&byte| {
+            if byte == b'\n' {
+                vec![b'\r', b'\n']
+            } else {
+                vec![byte]
+            }
+        })
+        .collect();
+    // What NCBI's text mode writes on this platform reads back to the Linux bytes; the other line
+    // ends are marked on Windows and stay as they are elsewhere (where they are not Linux's).
+    let (ncbi, other) = if cfg!(windows) {
+        (crlf.as_slice(), lf)
+    } else {
+        (lf, crlf.as_slice())
+    };
+    let other_on_linux = if cfg!(windows) {
+        [NOT_NCBIS_WINDOWS_LINE_ENDS, other].concat()
+    } else {
+        other.to_vec()
+    };
+    for path in ["db.pal", "db.nal", "v.pvl", "v.nvl"] {
+        assert_eq!(as_on_linux(path, ncbi, &[]), lf, "{path}");
+        assert_eq!(as_on_linux(path, other, &[]), other_on_linux, "{path}");
+    }
+    assert_eq!(as_on_linux("db.out", &crlf, &[]), crlf);
+}
+
+#[test]
+fn only_a_title_taken_from_a_path_is_given_back_or_marked() {
+    let volume = b"DBLIST pvm.00\nOIDLIST pvm.00.pxm\nOID_MASK_TYPE 1\n".as_slice();
+    assert_eq!(
+        alias_without_title_directories(volume, b"in/").as_deref(),
+        Some(volume)
+    );
+    let linux = b"TITLE pvm limited by exclude model oid masks\nDBLIST oc.00 oc.01\n".as_slice();
+    let windows = b"TITLE in/pvm limited by exclude model oid masks\nDBLIST oc.00 oc.01\n";
+    assert_eq!(
+        alias_without_title_directories(windows, b"in/").as_deref(),
+        Some(linux)
+    );
+    assert_eq!(alias_without_title_directories(linux, b"in/"), None);
+
+    assert_eq!(
+        seqid_list_without_title_directories(b"", b"in/").as_deref(),
+        Some(b"".as_slice())
+    );
+    let linux = fs::read(fixtures().join("in/ids.bsl")).unwrap();
+    let length = u32::from_le_bytes(linux[17..21].try_into().unwrap()) as usize;
+    assert_eq!(&linux[21..21 + length], b"ids.txt");
+    let windows = [
+        &linux[..1],
+        &(linux.len() as u64 + 3).to_le_bytes(),
+        &linux[9..17],
+        &(length as u32 + 3).to_le_bytes(),
+        b"in/",
+        &linux[21..],
+    ]
+    .concat();
+    assert_eq!(
+        seqid_list_without_title_directories(&windows, b"in/"),
+        Some(linux.clone())
+    );
+    assert_eq!(seqid_list_without_title_directories(&linux, b"in/"), None);
 }

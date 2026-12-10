@@ -47,8 +47,13 @@
 //!   `-export_search_strategy -` with `-out F` on a standard output on `/dev/full` or a closed
 //!   pipe ends the same way in every program, `F` the written run's report or its start.
 
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+mod temp_support;
+use temp_support::NULL_DEVICE;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -91,7 +96,7 @@ fn engine() -> PathBuf {
 
 fn clean_env(cmd: &mut Command) {
     cmd.env("BLAST_USAGE_REPORT", "false")
-        .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
+        .env("LOSAT_BLASTX_WORKER_LOG", NULL_DEVICE);
     for (name, _) in std::env::vars() {
         if name.starts_with("LOSAT_X_")
             || name.starts_with("NCBI")

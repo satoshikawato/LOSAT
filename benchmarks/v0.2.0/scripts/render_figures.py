@@ -34,7 +34,7 @@ import statistics
 import sys
 import textwrap
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 os.environ.setdefault("MPLBACKEND", "Agg")
@@ -201,27 +201,45 @@ def fmt_sec(val: float) -> str:
     return f"{val:.2f}s"
 
 
-def fmt_mem(mib: float, compact: bool = False) -> str:
+def fmt_mem(mib: float) -> str:
+    """Memory data label, the one memory form of every figure: `41.9 MiB`, `579 MiB`, `1,020 MiB`, `2.0 GiB`, `60 GiB`.
+
+    The axis labels of fmt_tick_13 use the same unit words (`300 MiB`, `1 GiB`).
+    """
     if mib >= 10240:
-        return f"{mib / 1024.0:.0f}{'G' if compact else ' GiB'}"
+        return f"{mib / 1024.0:.0f} GiB"
     if mib >= 1024:
-        return f"{mib / 1024.0:.1f}{'G' if compact else ' GiB'}"
+        return f"{mib / 1024.0:.1f} GiB"
     if mib >= 100:
-        return f"{mib:.0f}{'M' if compact else ' MiB'}"
-    if compact:
-        return f"{mib:.0f}M"
+        return f"{mib:,.0f} MiB"
     return f"{mib:.1f} MiB"
 
 
-def mem_log_ticks(lo_mib: float, hi_mib: float, max_n: int) -> list[float]:
-    """Power-of-4 MiB ticks inside [lo_mib, hi_mib], every other one when more than max_n fit."""
-    ticks = [4.0 ** k for k in range(0, 12) if lo_mib <= 4.0 ** k <= hi_mib]
-    return ticks[::2] if len(ticks) > max_n else ticks
+def log_ticks_13(lo: float, hi: float, max_n: int, mib: bool) -> tuple[list[float], list[float]]:
+    """Log-axis (major, minor) ticks inside [lo, hi]. Major: the 1-3-10 sequence (1 and 3 per decade; 1 per decade when
+    more than max_n fit); minor: the other steps 2-9 of each decade.
+
+    With mib (memory in MiB) both restart at 1 GiB (100 MiB, 300 MiB, 1 GiB, 3 GiB, 10 GiB; minor 2 GiB, 4 GiB), so
+    each tick is a round number in the unit fmt_tick_13 writes it in (1,000 MiB is not 1 GiB). Every memory axis of
+    every figure takes its ticks from here.
+    """
+    def seq(steps: tuple[int, ...]) -> list[float]:
+        vals = [s * 10.0 ** k for k in range(-3, 8) for s in steps]
+        if mib:
+            vals = [v for v in vals if v < 1000.0] + [v * 1024.0 for v in vals if v >= 1.0]
+        return sorted(v for v in vals if lo <= v <= hi)
+
+    major = seq((1, 3))
+    if len(major) > max_n:
+        major = seq((1,))
+    return major, [v for v in seq(tuple(range(2, 10))) if v not in major]
 
 
-def fmt_mem_tick(mib: float) -> str:
-    """Axis label of a power-of-4 MiB tick: `256M`, `1G`, `64G`."""
-    return f"{mib / 1024.0:g}G" if mib >= 1024 else f"{mib:g}M"
+def fmt_tick_13(val: float, mib: bool) -> str:
+    """Axis label of a log_ticks_13 tick in the data labels' units (fmt_mem, fmt_sec): `300 MiB`, `1 GiB`, `3s`, `1,000s`."""
+    if mib:
+        return f"{val / 1024.0:,g} GiB" if val >= 1024.0 else f"{val:g} MiB"
+    return f"{val:,.0f}s" if val >= 1.0 else f"{val:g}s"
 
 
 def fmt_mem_share(losat_mib: float, base_mib: float, compact: bool = False) -> str:
@@ -400,9 +418,13 @@ def hide_minor_y(ax: plt.Axes) -> None:
     ax.yaxis.set_minor_formatter(NullFormatter())
 
 
+GRID_GID = "grid"  # gid of a gridline drawn as a line (background: labels may cross it, place_labels ignores it)
+
+
 def style_pct_mem_x(ax_m: plt.Axes, ticks: list[int], labels: list[str], theme: dict[str, object], tick_fs: float = 7.4, ref_lw: float = 1.1) -> None:
     for tk in ticks:
-        ax_m.axvline(tk, color=theme["ref"] if tk == 100 else theme["grid"], linewidth=ref_lw if tk == 100 else 0.6, zorder=1)
+        ax_m.axvline(tk, color=theme["ref"] if tk == 100 else theme["grid"], linewidth=ref_lw if tk == 100 else 0.6, zorder=1,
+                     gid=None if tk == 100 else GRID_GID)
     ax_m.set_xticks(ticks)
     ax_m.set_xticklabels(labels, fontsize=tick_fs, color=theme["ink2"])
     ax_m.tick_params(axis="x", which="major", color=theme["hairline"], labelcolor=theme["ink2"], length=3.0, width=0.8)
@@ -425,7 +447,7 @@ def style_log_x(
     ax.set_xscale("log")
     for tk in ticks:
         if not (skip_one and tk == 1):
-            ax.axvline(tk, color=theme["grid"], linewidth=0.6, zorder=1)
+            ax.axvline(tk, color=theme["grid"], linewidth=0.6, zorder=1, gid=GRID_GID)
     ax.set_xticks(ticks)
     ax.set_xticklabels(labels, fontsize=tick_fs, color=theme["ink2"])
     hide_minor_x(ax)
@@ -539,11 +561,13 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     # b: a row at or above BLAST+'s memory runs past 100 % (draw_shrink_mem_bar); its label moves right of the bar, the
     # axis grows to hold it, and the legend gains the `over` row, as in Fig 2.
     mem_pcts = [100.0 * float(r["losat_rss_mib"]) / float(r["ncbi_rss_mib"]) for r in std16 + util]
+    # A utility can have several workload rows (makeblastdb on 16S and on GRCh38); the title counts utilities.
+    n_util = len(dict.fromkeys(r["label"] for r in util))
     any_over = max(mem_pcts) >= 100.0
     fig = new_fig((13.4, 8.8), theme)
     add_header(
         fig,
-        f"LOSAT v{need_meta(meta, 'losat_version', 'fig1')} outperforms NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} across all {len(std16)} search modes and {len(util)} utilities",
+        f"LOSAT v{need_meta(meta, 'losat_version', 'fig1')} outperforms NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} across all {len(std16)} search modes and {n_util} utilities",
         f"16-thread wall time: {fmt_fold(non_tbx[0][0])} ({non_tbx[0][1]}) to {fmt_fold(non_tbx[-1][0], True)} faster ({fmt_fold(tbx_sp)} on tblastx)  \u00b7  "
         f"Peak memory: {_share(min_pct, min_pct_red)} to {_share(max_pct, max_pct_red)} of BLAST+  \u00b7  Same output form for form (searches)",
         theme,
@@ -690,6 +714,8 @@ FIG2_MASK_WORDS = {
     "gbk_locus_date": "GenBank LOCUS date",
     "workdir_path": "work-folder paths",
     "xml_version_tag": "BLAST version tag in the XML",
+    "busco_version": "BUSCO version line",
+    "timestamp": "time stamps",
 }
 
 
@@ -911,7 +937,7 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             lab_c = theme["over"] if pct >= 100.0 else (theme["wasm"] if pct < 25.0 else theme["ink"])
             ax_m.text(x_lab, yv + 0.15, fmt_mem_share(lm, nm), ha="left", va="center", fontsize=7.5,
                       fontweight="bold" if pct < 20.0 or pct >= 100.0 else "semibold", color=lab_c)
-            ax_m.text(x_lab, yv - 0.21, f"{fmt_mem(lm, True)} / {fmt_mem(nm, True)}", ha="left", va="center", fontsize=6.3, color=theme["muted"])
+            ax_m.text(x_lab, yv - 0.21, f"{fmt_mem(lm)} / {fmt_mem(nm)}", ha="left", va="center", fontsize=6.3, color=theme["muted"])
 
         if split is not None:
             sep_y = (ys[split - 1] + ys[split]) / 2.0
@@ -931,16 +957,9 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 # Modes whose DBs Fig 3 a/b draws: the modes of the nested DB families (ref_prok megablast, UniRef50 blastp/blastx).
 FIG3_DB_MODES = ("megablast", "blastp", "blastx")
 MODE_MARKER = {"megablast": "o", "blastp": "D", "blastx": "s"}  # a, b mode shapes (the triangle and cross mark a status)
-# Layout only: named-DB label placement per panel ("rss" = a, "wall" = b), keyed by MANIFEST id: "below" (under the
-# LOSAT point), "right" (right of the LOSAT point) or (dx, dy) points from the LOSAT point with a leader line;
-# default above the BLAST+ point.
 # Words for thread_scaling.tsv series_source (schema: `tier1` = D3 + Suite A search-case rows, `standard_grid` = committed
 # dev scaling runs); an unknown source stops the render.
 FIG3_SERIES_SOURCE_WORDS = {"tier1": "search-case runs", "standard_grid": "committed standard runs"}
-FIG3_LABEL_POS = {
-    "rss": {"db_swissprot": "below", "db_dmel_pep": "below", "db_silva144_nr99": "right"},
-    "wall": {"db_scer_pep": "below", "db_silva144_nr99": (-34, -30)},
-}
 
 
 def fmt_count(v: float) -> str:
@@ -953,12 +972,13 @@ def fmt_count(v: float) -> str:
 
 
 def set_mem_log_y(ax: plt.Axes, lo_mib: float, hi_mib: float, theme: dict[str, object], fs: float = 7.2) -> None:
-    """Log memory axis with power-of-4 MiB ticks (every other one when more than six fit)."""
+    """Log memory axis with the 1-3-10 MiB/GiB ticks of log_ticks_13 (one per decade when more than six fit), as Fig 6."""
     ax.set_yscale("log")
     ax.set_ylim(lo_mib, hi_mib)
-    ticks = mem_log_ticks(lo_mib, hi_mib, 6)
+    ticks, minor = log_ticks_13(lo_mib, hi_mib, 6, True)
     ax.set_yticks(ticks)
-    ax.set_yticklabels([fmt_mem_tick(t) for t in ticks], fontsize=fs, color=theme["ink2"])
+    ax.set_yticks(minor, minor=True)
+    ax.set_yticklabels([fmt_tick_13(t, True) for t in ticks], fontsize=fs, color=theme["ink2"])
     hide_minor_y(ax)
 
 
@@ -1011,8 +1031,8 @@ def fig3_arm_y(r: dict[str, str], arm: str, key: str, is_mem: bool) -> float | N
     return limit_or_value(r[f"{arm}_status"], r[key], is_mem, 1024.0)
 
 
-# Fig 3 a/b line-end label spots, tried in order: (anchor, dx pt, dy pt, ha, va); anchor `mid` = between the two arms'
-# values, `lo` / `hi` = the lower / upper arm's value at that subset.
+# Data-label spots: (anchor, dx pt, dy pt, ha, va). END_LABEL_SPOTS for a line-end label at x with the two arms' values:
+# anchor `mid` = between them, `lo` / `hi` = the lower / upper one.
 END_LABEL_SPOTS = (
     ("mid", 6, 0, "left", "center"),
     ("mid", -6, 0, "right", "center"),
@@ -1021,6 +1041,36 @@ END_LABEL_SPOTS = (
     ("lo", 0, -8, "center", "top"),
     ("hi", 0, 8, "center", "bottom"),
 )
+# A place_labels spot: (anchor xy in data coordinates, (dx, dy) offset in points, ha, va, leader line to the anchor).
+Spot = tuple[tuple[float, float], tuple[float, float], str, str, bool]
+LabelItem = tuple[str, list[Spot], dict[str, object]]
+
+
+LEADER_SHRINK_PT = 4.0  # a leader line stops this far from its data point
+FAR_REACH = 6  # ring_spots reach of the leader spots a label tries when none of its own spots is free
+
+
+def ring_spots(anchors: list[tuple[float, float]], reach: int = 3) -> list[Spot]:
+    """Leader-line spots around data points, nearest first (offset length, then anchor order): right / left of a point
+    at 6 + 9 i pt and up to `reach` 9-pt steps up or down, above / below it at 6 + 9 i pt and up to `reach` steps
+    sideways (i = 0..reach), except the four plain 6-pt spots."""
+    offs: list[tuple[float, tuple[float, float], str, str]] = []
+    for i in range(reach + 1):
+        for j in range(-reach, reach + 1):
+            if j == 0 and i == 0:
+                continue
+            a, b = 6.0 + 9.0 * i, 9.0 * j
+            offs += [(a * a + b * b, (a, b), "left", "center"), (a * a + b * b, (-a, b), "right", "center"),
+                     (a * a + b * b, (b, -a), "center", "top"), (a * a + b * b, (b, a), "center", "bottom")]
+    offs.sort(key=lambda o: o[0])  # stable: equal lengths keep right, left, below, above
+    return [(xy, off, ha, va, True) for _d, off, ha, va in offs for xy in anchors]
+
+
+def end_label_spots(x: float, yn: float, yl: float) -> list[Spot]:
+    """Spots for a line-end label at x (BLAST+ value yn, LOSAT value yl): END_LABEL_SPOTS, then leader spots around
+    LOSAT's end point."""
+    anchor = {"mid": math.sqrt(yn * yl), "lo": min(yn, yl), "hi": max(yn, yl)}
+    return [((x, anchor[a]), (float(dx), float(dy)), ha, va, False) for a, dx, dy, ha, va in END_LABEL_SPOTS] + ring_spots([(x, yl)])
 
 
 def _seg_hits_box(p: tuple[float, float], q: tuple[float, float], bb: object) -> bool:
@@ -1049,51 +1099,104 @@ def _text_box(t: Text, renderer: object) -> object:
     return Text.get_window_extent(t, renderer)
 
 
-def place_end_labels(ax: plt.Axes, labels: list[tuple[float, float, float, str]], color: str) -> None:
-    """Fig 3 a/b line-end labels (x, BLAST+ value, LOSAT value, text). Call once the axes' limits and other texts are
-    final: each label takes the first END_LABEL_SPOTS spot whose text box stays inside the axes and touches no data
-    line, marker or other text (any data: a subset that follows the label, another family's line); the first spot when
-    none is free. Status markers stay above it (zorder 8 > 7)."""
+def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object]) -> None:
+    """The one placer for data labels inside an axes (Fig 3 a-d, Fig 4 b memory, Fig 4 c). Call once the axes' limits
+    and fixed texts are final. Items (text, spots, text style) are placed one by one, the item with the fewest free
+    spots among the fixed obstacles first (list order among equals). Each takes its first free spot: the text box
+    inside the axes and 1.5 pt clear of every line (data or reference line), marker and text (fixed, or a label placed
+    before; 6 pt from markers when the label has a leader, so it is not read as their label), the box around the label
+    and its leader line clear of every text, the leader clear of every marker but its own. With no free spot it tries
+    leader spots farther out around its leader anchors (ring_spots up to FAR_REACH steps), then takes the spot inside
+    the axes with the fewest contacts (the first among equals). A placed label and its leader are obstacles for the
+    next ones."""
     rend = ax.figure.canvas.get_renderer()
+    pt = ax.figure.dpi / 72.0
+    pad = 1.5 * pt  # clearance
+    far = 6.0 * pt  # clearance of a leader label from markers, so it is not read as their label
     segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
-    dots: list[tuple[float, float]] = []
-    for ln in ax.lines:
-        if ln.get_transform() is not ax.transData:
+    dots: list[tuple[float, float, float]] = []  # marker centre and radius, display px
+    for ln in ax.lines:  # data lines and reference lines (axvline, axhline), each in its own transform; not gridlines
+        if ln.get_gid() == GRID_GID:
             continue
-        xy = [tuple(v) for v in ax.transData.transform(list(zip(map(float, ln.get_xdata()), map(float, ln.get_ydata()))))]
-        segs += list(zip(xy[:-1], xy[1:]))
-        dots += xy
+        xy = [tuple(v) for v in ln.get_transform().transform(list(zip(map(float, ln.get_xdata()), map(float, ln.get_ydata()))))]
+        if ln.get_linestyle() not in ("None", "none", "", " "):
+            segs += list(zip(xy[:-1], xy[1:]))
+        if ln.get_marker() not in (None, "None", "none", "", " "):
+            dots += [(px, py, ln.get_markersize() / 2.0 * pt) for px, py in xy]
     for c in ax.collections:
-        dots += [tuple(v) for v in c.get_offset_transform().transform(c.get_offsets())]
+        sizes = [math.sqrt(float(s)) / 2.0 * pt for s in c.get_sizes()] or [3.0 * pt]
+        offs = c.get_offset_transform().transform(c.get_offsets())
+        dots += [(float(v[0]), float(v[1]), sizes[i % len(sizes)]) for i, v in enumerate(offs)]
     boxes = [_text_box(t, rend) for t in ax.texts if t.get_text()]
     ax_bb = ax.get_window_extent(rend)
-    pad = 1.5 * ax.figure.dpi / 72.0  # 1.5 pt clearance
-    r_dot = 3.0 * ax.figure.dpi / 72.0  # marker radius
-    for x, yn, yl, txt in labels:
-        anchor = {"mid": math.sqrt(yn * yl), "lo": min(yn, yl), "hi": max(yn, yl)}
-        for k, (a, dx, dy, ha, va) in enumerate(END_LABEL_SPOTS + END_LABEL_SPOTS[:1]):
-            ann = ax.annotate(txt, xy=(x, anchor[a]), xytext=(dx, dy), textcoords="offset points", ha=ha, va=va, fontsize=7.6,
-                              fontweight="bold", color=color, zorder=7)
-            bb = _text_box(ann, rend)
-            if k == len(END_LABEL_SPOTS):
-                break  # no free spot: the first one
-            free = (ax_bb.x0 <= bb.x0 and bb.x1 <= ax_bb.x1 and ax_bb.y0 <= bb.y0 and bb.y1 <= ax_bb.y1
-                    and not any(_seg_hits_box(p, q, bb.padded(pad)) for p, q in segs)
-                    and not any(bb.x0 - r_dot - pad < px < bb.x1 + r_dot + pad and bb.y0 - r_dot - pad < py < bb.y1 + r_dot + pad
-                                for px, py in dots)
-                    and not any(bb.overlaps(o.padded(pad)) for o in boxes))
-            if free:
-                break
-            ann.remove()
-        boxes.append(bb)
+    fx, fy = {"left": 0.0, "center": 0.5, "right": 1.0}, {"bottom": 0.0, "center": 0.5, "top": 1.0}
+
+    def geom(spot: Spot, w: float, h: float) -> tuple[object, object, object, bool]:
+        """(text box, box around text and leader, leader or None, inside the axes) of a spot. The leader is (start,
+        text centre, anchor): drawn from LEADER_SHRINK_PT off the anchor, as the annotation arrow is (it ends at the
+        text's edge, so the start-centre segment holds it)."""
+        xy, (dx, dy), ha, va, leader = spot
+        ax_x, ax_y = (float(v) for v in ax.transData.transform([xy])[0])
+        bb = mtransforms.Bbox.from_bounds(ax_x + dx * pt - fx[ha] * w, ax_y + dy * pt - fy[va] * h, w, h)
+        lead = None
+        if leader:
+            cx, cy = (bb.x0 + bb.x1) / 2.0, (bb.y0 + bb.y1) / 2.0
+            f = min(1.0, LEADER_SHRINK_PT * pt / max(math.hypot(cx - ax_x, cy - ax_y), 1e-9))
+            lead = ((ax_x + (cx - ax_x) * f, ax_y + (cy - ax_y) * f), (cx, cy), (ax_x, ax_y))
+        full = bb if lead is None else mtransforms.Bbox.union([bb, mtransforms.Bbox(lead[:2])])
+        return bb, full, lead, ax_bb.x0 <= bb.x0 and bb.x1 <= ax_bb.x1 and ax_bb.y0 <= bb.y0 and bb.y1 <= ax_bb.y1
+
+    def contacts(g: tuple[object, object, object, bool]) -> Iterator[bool]:
+        bb, full, lead, _inside = g
+        pb = bb.padded(pad)
+        yield from (_seg_hits_box(p, q, pb) for p, q in segs)
+        mp = pad if lead is None else far  # a label away from its point keeps off other points' markers
+        yield from (bb.x0 - r - mp < qx < bb.x1 + r + mp and bb.y0 - r - mp < qy < bb.y1 + r + mp for qx, qy, r in dots)
+        yield from (full.overlaps(o.padded(pad)) for o in boxes)
+        if lead is not None:  # a leader passes no marker but its own
+            lx, ly = lead[2]
+            yield from (_seg_hits_box(lead[0], lead[1], mtransforms.Bbox.from_extents(qx - r - pad, qy - r - pad, qx + r + pad, qy + r + pad))
+                        for qx, qy, r in dots if math.hypot(qx - lx, qy - ly) > r)
+
+    geoms, sizes = [], []
+    for txt, spots, style in items:
+        probe = ax.annotate(txt, xy=spots[0][0], xytext=(0, 0), textcoords="offset points", **style)
+        size = _text_box(probe, rend)
+        probe.remove()
+        sizes.append((size.width, size.height))
+        geoms.append([geom(s, size.width, size.height) for s in spots])
+    # The label with the fewest free spots among the fixed obstacles goes first (list order among equals).
+    n_free = [sum(1 for g in gs if g[3] and not any(contacts(g))) for gs in geoms]
+    for i in sorted(range(len(items)), key=lambda i: (n_free[i], i)):
+        txt, spots, style = items[i]
+        k = next((k for k, g in enumerate(geoms[i]) if g[3] and not any(contacts(g))), None)
+        if k is None:  # nothing free near: leader spots farther out around the item's leader anchors
+            have = set(spots)
+            anchors = list(dict.fromkeys(sp[0] for sp in spots if sp[4]))
+            more = [sp for sp in ring_spots(anchors, FAR_REACH) if sp not in have]
+            spots = spots + more
+            geoms[i] += [geom(s, *sizes[i]) for s in more]
+            k = next((k for k, g in enumerate(geoms[i]) if g[3] and not any(contacts(g))), None)
+        if k is None:
+            k = min(range(len(spots)), key=lambda k: (not geoms[i][k][3], sum(contacts(geoms[i][k])), k))
+        xy, off, ha, va, leader = spots[k]
+        _bb, full, lead, _inside = geoms[i][k]
+        arrow = dict(arrowstyle="-", color=theme["hairline"], lw=0.6, shrinkA=1, shrinkB=LEADER_SHRINK_PT) if leader else None
+        ax.annotate(txt, xy=xy, xytext=off, textcoords="offset points", ha=ha, va=va, arrowprops=arrow, **style)
+        boxes.append(full)
+        if lead is not None:
+            segs.append(lead[:2])
 
 
 def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]]], fam_label: dict[tuple[str, str], str],
                    pts: list[dict[str, str]], kn: str, kl: str, xlim: tuple[float, float], theme: dict[str, object],
-                   is_mem: bool) -> list[tuple[float, float, float, str]]:
+                   is_mem: bool) -> list[LabelItem]:
     """Nested subsets as lines (an arm's line breaks at a subset where that arm is not ok), named DBs as points; an arm
-    that is not ok is a status marker at its limit, as in c, d. Returns the line-end labels for place_end_labels."""
+    that is not ok is a status marker at its limit, as in c, d. Returns the labels for place_labels, in placement order:
+    line-end labels (fixed to their line ends), series labels (long), named-DB labels."""
     lo_c, nc_c = theme["losat"], theme["ncbi"]
+    series_items: list[LabelItem] = []
+    db_items: list[LabelItem] = []
     marks: list[tuple[float, float, str, str]] = []  # status markers, drawn last by draw_status_marks
 
     def mark(x: float, r: dict[str, str], arm: str, key: str) -> None:
@@ -1102,7 +1205,7 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
             marks.append((float(x), y, status_marker(r[f"{arm}_status"]), nc_c if arm == "ncbi" else lo_c))
 
     ends = set()
-    end_lbls: list[tuple[float, float, float, str]] = []
+    end_items: list[LabelItem] = []
     for (fam, mode), rs in fams.items():
         mk = MODE_MARKER.get(mode, "o")
         for arm, key in (("ncbi", kn), ("losat", kl)):
@@ -1121,20 +1224,29 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
                 if r is not None:
                     mark(int(r["disk_bytes"]), r, arm, key)
         ends.add((int(rs[-1]["disk_bytes"]), mode))
-        # Series label: above-left of the BLAST+ line in a (free space), below-right of the LOSAT line in b.
-        lbl_arm, lbl_key = ("ncbi", kn) if is_mem else ("losat", kl)
-        lbl_rows = [r for r in rs if r[f"{lbl_arm}_status"] == "ok"]
-        if lbl_rows:
-            rm = lbl_rows[len(lbl_rows) // 2]
-            lbl_off, lbl_ha, lbl_va = ((-6, 8), "right", "bottom") if is_mem else ((6, -9), "left", "top")
-            ax.annotate(f"{fam_label[(fam, mode)]} ({mode}), nested {rs[0]['frac_display']}\u2013{rs[-1]['frac_display']}",
-                        xy=(int(rm["disk_bytes"]), float(rm[lbl_key])), xytext=lbl_off, textcoords="offset points", ha=lbl_ha,
-                        va=lbl_va, fontsize=6.9, fontweight="semibold", color=theme["ink2"])
+        # Series label: first choice above-left of the BLAST+ line in a, below-right of the LOSAT line in b, at the middle
+        # subset, then outward along the line; then the other diagonals on both lines; then leader spots around them.
+        arms = (("ncbi", kn), ("losat", kl)) if is_mem else (("losat", kl), ("ncbi", kn))
+        diag = [((-6.0, 8.0), "right", "bottom"), ((6.0, -9.0), "left", "top"), ((6.0, 8.0), "left", "bottom"), ((-6.0, -9.0), "right", "top")]
+        if not is_mem:
+            diag[:2] = diag[1::-1]
+        pts_by_arm = []
+        for arm, key in arms:
+            ok_xy = [(float(r["disk_bytes"]), float(r[key])) for r in rs if r[f"{arm}_status"] == "ok"]
+            mid = len(ok_xy) // 2
+            pts_by_arm.append([ok_xy[i] for i in sorted(range(len(ok_xy)), key=lambda i: (abs(i - mid), i))])
+        if pts_by_arm[0]:
+            spots: list[Spot] = [(xy, off, ha, va, False) for xy in pts_by_arm[0] for off, ha, va in diag[:1]]
+            spots += [(xy, off, ha, va, False) for pts_a in pts_by_arm for xy in pts_a for off, ha, va in diag]
+            spots += ring_spots([xy for pts_a in pts_by_arm for xy in pts_a])
+            series_items.append((f"{fam_label[(fam, mode)]} ({mode}), nested {rs[0]['frac_display']}\u2013{rs[-1]['frac_display']}",
+                                 spots, dict(fontsize=6.9, fontweight="semibold", color=theme["ink2"])))
         pair = [r for r in rs if both_ok(r)]
         if pair:  # line-end label at the largest subset with both arms ok
             e = pair[-1]
             yn, yl = float(e[kn]), float(e[kl])
-            end_lbls.append((int(e["disk_bytes"]), yn, yl, fmt_mem_share(yl, yn, compact=True) if is_mem else fmt_fold(yn / yl)))
+            end_items.append((fmt_mem_share(yl, yn, compact=True) if is_mem else fmt_fold(yn / yl),
+                              end_label_spots(float(e["disk_bytes"]), yn, yl), dict(fontsize=7.6, fontweight="bold", color=lo_c, zorder=7)))
     groups: dict[int, list[dict[str, str]]] = defaultdict(list)
     for r in pts:
         x = int(r["db_bytes"])
@@ -1154,24 +1266,14 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
             groups[x].append(r)
     for x, rs in sorted(groups.items()):
         lbl = min((r["label"] for r in rs), key=len) + ("*" if any(r["anchor"] == "yes" for r in rs) else "")
-        pos = next((FIG3_LABEL_POS["rss" if is_mem else "wall"][r["db_name"]] for r in rs
-                    if r["db_name"] in FIG3_LABEL_POS["rss" if is_mem else "wall"]), "above")
         drawn = [y for r in rs for y in (fig3_arm_y(r, "losat", kl, is_mem), fig3_arm_y(r, "ncbi", kn, is_mem)) if y is not None]
         if not drawn:
             continue
-        y_lo, y_hi = min(drawn), max(drawn)
-        arrow = None
-        if pos == "below":
-            y, off, ha, va = y_lo, (0, -7), "center", "top"
-        elif pos == "right":
-            y, off, ha, va = y_lo, (7, -1), "left", "center"
-        elif isinstance(pos, tuple):
-            y, off, ha, va = y_lo, pos, "center", "center"
-            arrow = dict(arrowstyle="-", color=theme["hairline"], lw=0.6, shrinkA=1, shrinkB=4)
-        else:
-            y, off, ha, va = y_hi, (0, 6), "center", "bottom"
-        ax.annotate(lbl, xy=(x, y), xytext=off, textcoords="offset points", ha=ha, va=va, fontsize=6.7, color=theme["muted"],
-                    arrowprops=arrow)
+        lo_xy, hi_xy = (float(x), min(drawn)), (float(x), max(drawn))
+        db_items.append((lbl, [(hi_xy, (0.0, 6.0), "center", "bottom", False), (lo_xy, (0.0, -7.0), "center", "top", False),
+                               (lo_xy, (7.0, -1.0), "left", "center", False), (lo_xy, (-7.0, -1.0), "right", "center", False),
+                               (hi_xy, (7.0, 0.0), "left", "center", False), (hi_xy, (-7.0, 0.0), "right", "center", False)]
+                         + ring_spots([lo_xy, hi_xy]), dict(fontsize=6.7, color=theme["muted"])))
     draw_status_marks(ax, marks, theme)
     ax.set_xscale("log")
     ax.set_xlim(*xlim)
@@ -1180,7 +1282,7 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
     ax.set_xticklabels([fmt_bytes(t) for t in xt], fontsize=7.2, color=theme["ink2"])
     style_xy_grid(ax, theme, lw=0.6, plain_y=not is_mem)
     ax.set_xlabel("Database size on disk (log)", fontsize=7.6, color=theme["ink2"])
-    return end_lbls
+    return end_items + series_items + db_items
 
 
 def _fig3_query_panel(fig: plt.Figure, rect_t: list[float], rect_r: list[float], rows: list[dict[str, str]],
@@ -1219,12 +1321,6 @@ def _fig3_query_panel(fig: plt.Figure, rect_t: list[float], rect_r: list[float],
         txt = "; ".join(f"{'open triangles' if status_marker(st) == '^' else 'crosses'}: {fmt_status(st)} ({', '.join(v)})"
                         for st, v in sorted(notes.items()))
         ax_t.text(0.015, 0.97, textwrap.fill(txt, 120), transform=ax_t.transAxes, ha="left", va="top", fontsize=6.6, color=theme["muted"])
-    pair = [r for r in rows if both_ok(r)]
-    if pair:
-        r = pair[-1]
-        ln, ll = float(r["ncbi_rss_mib"]), float(r["losat_rss_mib"])
-        ax_r.annotate(fmt_mem_share(ll, ln, compact=True), xy=(int(r["n_queries"]), math.sqrt(ln * ll)), xytext=(-6, 0),
-                      textcoords="offset points", ha="right", va="center", fontsize=7.4, fontweight="bold", color=lo_c)
     qs = [int(r["n_queries"]) for r in rows]
     xlim = (min(qs) / 1.6, max(qs) * 1.6)
     xt = [10.0 ** k for k in range(0, 9) if xlim[0] <= 10.0 ** k <= xlim[1]]
@@ -1239,6 +1335,12 @@ def _fig3_query_panel(fig: plt.Figure, rect_t: list[float], rect_r: list[float],
         ax.tick_params(axis="y", labelsize=7.0)
     ax_t.set_xticklabels([])
     ax_r.set_xticklabels([fmt_count(t) for t in xt], fontsize=7.2, color=theme["ink2"])
+    pair = [r for r in rows if both_ok(r)]
+    if pair:  # line-end label (LOSAT's share) at the largest query count with both arms ok
+        r = pair[-1]
+        ln, ll = float(r["ncbi_rss_mib"]), float(r["losat_rss_mib"])
+        place_labels(ax_r, [(fmt_mem_share(ll, ln, compact=True), end_label_spots(float(r["n_queries"]), ln, ll),
+                             dict(fontsize=7.4, fontweight="bold", color=lo_c))], theme)
     ax_t.set_ylabel("Wall time (s)", fontsize=7.4, color=theme["ink2"])
     ax_r.set_ylabel("Peak memory", fontsize=7.4, color=theme["ink2"])
     r0 = rows[0]
@@ -1373,7 +1475,7 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     ax_a.set_facecolor(theme["surface"])
     end_a = _fig3_db_panel(ax_a, fams, fam_label, pts, "ncbi_rss_mib", "losat_rss_mib", xlim, theme, True)
     set_mem_log_y(ax_a, min(rss_vals) / 1.7, max(rss_vals) * 3.0, theme)
-    place_end_labels(ax_a, end_a, lo_c)
+    place_labels(ax_a, end_a, theme)
     ax_a.set_ylabel("Peak memory (max RSS, log)", fontsize=7.8, color=theme["ink2"])
     add_panel(ax_a, "a", "Database size \u2192 peak memory", theme, y=1.04, sub="label at line end: LOSAT's share of BLAST+")
     ax_b = fig.add_axes([0.565, 0.672, 0.410, 0.200])
@@ -1390,7 +1492,7 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             f"({fmt_fold(float(r['ncbi_wall_s']) / float(r['losat_wall_s']))} faster)" for r in cold)
         ax_b.text(0.015, 0.965, ctxt, transform=ax_b.transAxes, ha="left", va="top", fontsize=6.7, color=theme["ink2"], linespacing=1.3,
                   bbox=dict(boxstyle="round,pad=0.25", facecolor=theme["surface"], edgecolor=theme["grid"], lw=0.6))
-    place_end_labels(ax_b, end_b, lo_c)
+    place_labels(ax_b, end_b, theme)
 
     # Row 2: c, d query volume (time over memory)
     for letter, ser, x0, w in (("c", q_ser[0], 0.068, 0.405), ("d", q_ser[1] if len(q_ser) > 1 else None, 0.565, 0.410)):
@@ -1658,6 +1760,7 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         for i, yv in enumerate(ys):
             if i % 2 == 1:
                 ax.axhspan(yv - 0.5, yv + 0.5, color=theme["band"], zorder=0)
+    m_items: list[LabelItem] = []  # LOSAT memory-share labels, placed once the memory axis is final
     for a, yv in zip(arms, ys):
         r0 = first[a]
         col = tcol[r0["tool"]]
@@ -1674,9 +1777,10 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                                edgecolors=col, linewidths=1.2, zorder=5 if filled else 4)
         rb = by.get((q_big, a))
         if r0["tool"] == "LOSAT" and rb is not None:
-            ax_m.annotate(fmt_mem_share(float(rb["max_rss_gib"]), float(nc_base[q_big]["max_rss_gib"]), compact=True),
-                          xy=(100.0 * float(rb["max_rss_gib"]) / float(nc_base[q_big]["max_rss_gib"]), yv), xytext=(6, 0),
-                          textcoords="offset points", ha="left", va="center", fontsize=6.8, fontweight="bold", color=col)
+            xy = (100.0 * float(rb["max_rss_gib"]) / float(nc_base[q_big]["max_rss_gib"]), yv)
+            m_items.append((fmt_mem_share(float(rb["max_rss_gib"]), float(nc_base[q_big]["max_rss_gib"]), compact=True),
+                            [(xy, (6.0, 0.0), "left", "center", False), (xy, (-6.0, 0.0), "right", "center", False)] + ring_spots([xy]),
+                            dict(fontsize=6.8, fontweight="bold", color=col)))
     lbls = []
     for a in arms:
         r0 = first[a]
@@ -1700,12 +1804,14 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     style_log_x(ax_m, st, [f"{t:,.0f}%" if t >= 1 else f"{t:g}%" for t in st], theme, tick_fs=6.7)
     ax_m.axvline(100.0, color=theme["ref"], lw=1.0, zorder=2)
     ax_m.set_xlim(s_lo, s_hi * 2.2)
+    place_labels(ax_m, m_items, theme)  # right of the LOSAT marker, else left (off the 100 % line and other markers)
     rec = [100.0 * float(r["recall_uncapped"]) for r in ur50 if _f4_status(r) == "ok"]
     r_lo = math.floor(min(rec) / 10.0) * 10.0 - 2.0
     ax_r.set_xlim(r_lo, 103.0)
     rt = [v for v in (50, 60, 70, 80, 90, 100) if v >= r_lo]
     for tk in rt:
-        ax_r.axvline(tk, color=theme["ref"] if tk == 100 else theme["grid"], lw=1.0 if tk == 100 else 0.6, zorder=1)
+        ax_r.axvline(tk, color=theme["ref"] if tk == 100 else theme["grid"], lw=1.0 if tk == 100 else 0.6, zorder=1,
+                     gid=None if tk == 100 else GRID_GID)
     rt_l = rt[::-2][::-1] if len(rt) > 3 else rt
     ax_r.set_xticks(rt_l)
     ax_r.set_xticklabels([f"{t}%" for t in rt_l], fontsize=6.9, color=theme["ink2"])
@@ -1735,6 +1841,7 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ax.set_facecolor(theme["surface"])
         ax.set_ylim(-0.62, len(cases) - 0.35)
         vals_all = [v for r in silva if (v := _silva_pos(r, metric)) is not None]
+        labels: list[tuple[int, LabelItem]] = []
         for i, (yv, cid) in enumerate(zip(ys_s, cases)):
             if i % 2 == 1:
                 ax.axhspan(yv - 0.5, yv + 0.5, color=theme["band"], zorder=0)
@@ -1750,19 +1857,27 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                     ax.scatter([_silva_pos(r, metric)], [yv], marker="X", s=46, facecolors=theme["surface"],
                                edgecolors=tcol[r["tool"]], linewidths=1.3, zorder=6)
             lo_v, nc_v = float(by_sc[(cid, "losat")][metric]), float(by_sc[(cid, "ncbi")][metric])
-            lo_txt = fmt_sec(lo_v) if p_idx == 0 else f"{fmt_mem(lo_v, True)} ({fmt_mem_share(lo_v, nc_v, compact=True)})"
-            ax.text(lo_v, yv + 0.22, lo_txt, ha="center", va="bottom", fontsize=6.7, fontweight="bold", color=theme["losat"])
-            ax.text(nc_v, yv - 0.24, fmt_sec(nc_v) if p_idx == 0 else fmt_mem(nc_v, True), ha="center", va="top", fontsize=6.6, color=theme["ink2"])
-            for a in arms_c:
-                if a in ("losat", "ncbi"):
-                    continue
-                v = _silva_pos(by_sc[(cid, a)], metric)
-                ax.annotate(fmt_sec(v) if p_idx == 0 else fmt_mem(v, True), xy=(v, yv), xytext=(6, 0), textcoords="offset points",
-                            ha="left", va="center", fontsize=6.6, fontweight="semibold", color=tcol[by_sc[(cid, a)]["tool"]])
+            lo_txt = fmt_sec(lo_v) if p_idx == 0 else f"{fmt_mem(lo_v)} ({fmt_mem_share(lo_v, nc_v, compact=True)})"
+            # Value labels: LOSAT above its marker, BLAST+ below it, any other tool right of it, else below (the row
+            # above is LOSAT's); each falls back to its next spots (place_labels) when one leaves the panel or touches a
+            # marker, line or label.
+            for v, txt, first, style in (
+                (lo_v, lo_txt, 0, dict(fontsize=6.7, fontweight="bold", color=theme["losat"])),
+                (nc_v, fmt_sec(nc_v) if p_idx == 0 else fmt_mem(nc_v), 1, dict(fontsize=6.6, color=theme["ink2"])),
+            ) + tuple((v, fmt_sec(v) if p_idx == 0 else fmt_mem(v), 2,
+                       dict(fontsize=6.6, fontweight="semibold", color=tcol[by_sc[(cid, a)]["tool"]]))
+                      for a in arms_c if a not in ("losat", "ncbi") for v in (_silva_pos(by_sc[(cid, a)], metric),)):
+                # Above / below: centred on the marker, else starting or ending at it.
+                side = {"above": [((v, yv + 0.22), (dx, 0.0), ha, "bottom", False) for dx, ha in ((0.0, "center"), (-3.0, "left"), (3.0, "right"))],
+                        "below": [((v, yv - 0.24), (dx, 0.0), ha, "top", False) for dx, ha in ((0.0, "center"), (-3.0, "left"), (3.0, "right"))],
+                        "right": [((v, yv), (6.0, 0.0), "left", "center", False)], "left": [((v, yv), (-6.0, 0.0), "right", "center", False)]}
+                order = (("above", "below", "right", "left"), ("below", "above", "right", "left"), ("right", "below", "left", "above"))[first]
+                labels.append((first, (txt, [sp for sd in order for sp in side[sd]] + ring_spots([(v, yv)]), style)))
         lo_x, hi_x = min(vals_all) / 2.2, max(vals_all) * 3.2
-        dec = [10.0 ** k for k in range(0, 7) if lo_x <= 10.0 ** k <= hi_x] if p_idx == 0 else mem_log_ticks(lo_x, hi_x, 4)
-        style_log_x(ax, dec, [fmt_sec(t) if p_idx == 0 else fmt_mem_tick(t) for t in dec], theme, tick_fs=6.9)
+        dec = [10.0 ** k for k in range(0, 7) if lo_x <= 10.0 ** k <= hi_x] if p_idx == 0 else log_ticks_13(lo_x, hi_x, 4, True)[0]
+        style_log_x(ax, dec, [fmt_sec(t) if p_idx == 0 else fmt_tick_13(t, True) for t in dec], theme, tick_fs=6.9)
         ax.set_xlim(lo_x, hi_x)
+        place_labels(ax, [it for _first, it in sorted(labels, key=lambda fl: fl[0])], theme)
         ax.set_xlabel("\u2190 Faster   Wall time (log)" if p_idx == 0 else "\u2190 Smaller   Peak memory (log)", fontsize=7.2, color=theme["ink2"])
         ax.set_yticks(ys_s)
         if p_idx == 0:
@@ -1778,7 +1893,7 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     # Footer
     sets = sorted({(int(r["n_queries"]), r["query_set"]) for r in scop})
     set_txt = ", ".join(f"{q} = {n:,}" for n, q in sets)
-    lo_scop = sorted({r["version"] for r in scop if r["tool"] == "LOSAT"})
+    lo_scop = sorted({r["build"] for r in scop if r["tool"] == "LOSAT"})  # the LOSAT build, as the other figures name it
     ur_builds = ", ".join(dict.fromkeys(r["build_note"] for r in ur50 if r["tool"] == "LOSAT"))
     sv_builds = ", ".join(dict.fromkeys(r["build_note"] for r in silva if r["tool"] == "LOSAT"))
     vs = next((r for r in silva if r["arm"] not in ("losat", "ncbi")), None)
@@ -1904,10 +2019,19 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ri += 1
             ax_lbl.text(0.04, yv, by_kt[(str(txt), 16)]["mode_label"], ha="left", va="center", fontsize=8.7, fontweight="bold", color=theme["ink"])
 
-    for plot_rect, pct_rect, let, title, th, xlim, ticks, tlbls in [
-        ([0.162, bot_y, 0.205, h_ax], [0.370, bot_y, 0.052, h_ax], "a", "Wall time, 16t (s)", 16, (0.35, 52.0), [0.5, 2, 5, 15, 35], ["0.5", "2", "5", "15", "35"]),
-        ([0.442, bot_y, 0.205, h_ax], [0.650, bot_y, 0.052, h_ax], "b", "Wall time, 1t (s)",  1,  (5.0, 420.0), [10, 30, 100, 300],   ["10", "30", "100", "300"]),
+    def _data_xlim(keys: tuple[str, ...], th: int) -> tuple[float, float]:
+        """Axis range from the drawn values (every arm of every drawn row), padded x1.6 both sides."""
+        vals = [float(r[k]) for r in rows if int(r["threads"]) == th and r["case"] in drawn for k in keys if r[k]]
+        return min(vals) / 1.6, max(vals) * 1.6
+
+    drawn = {str(c) for kind, _, c in y_rows if kind == "case"}
+    for plot_rect, pct_rect, let, title, th in [
+        ([0.162, bot_y, 0.205, h_ax], [0.370, bot_y, 0.052, h_ax], "a", "Wall time, 16t (s)", 16),
+        ([0.442, bot_y, 0.205, h_ax], [0.650, bot_y, 0.052, h_ax], "b", "Wall time, 1t (s)",  1),
     ]:
+        xlim = _data_xlim(("native_s", "wasm_s", "ncbi_s"), th)
+        ticks = log_ticks_13(*xlim, 6, False)[0]
+        tlbls = [fmt_tick_13(t, False) for t in ticks]
         ax, ax_p = fig.add_axes(plot_rect), fig.add_axes(pct_rect)
         ax.set_facecolor(theme["surface"]); ax.set_xlim(*xlim); ax.set_ylim(ymin, ymax); ax.set_yticks([])
         ax_p.set_facecolor(theme["surface"]); ax_p.set_xlim(0, 1); ax_p.set_ylim(ymin, ymax); ax_p.axis("off")
@@ -1938,16 +2062,17 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ax_p.text(0.5, yv, f"{float(r['wasm_pct_of_native']):.0f}%", ha="center", va="center", fontsize=8.1, fontweight="semibold", color=theme["wasm"])
 
     ax_c = fig.add_axes([0.728, bot_y, 0.252, h_ax])
-    ax_c.set_facecolor(theme["surface"]); ax_c.set_xlim(10.0, 12000.0); ax_c.set_ylim(ymin, ymax); ax_c.set_yticks([])
+    ax_c.set_facecolor(theme["surface"]); ax_c.set_xlim(*_data_xlim(("native_mib", "wasm_mib", "ncbi_mib"), 16)); ax_c.set_ylim(ymin, ymax); ax_c.set_yticks([])
     ri = 0
     for kind, yv, _ in y_rows:
         if kind == "case":
             if ri % 2 == 1:
                 ax_c.axhspan(yv - 0.47, yv + 0.47, color=theme["band"], zorder=0)
             ri += 1
-    style_log_x(ax_c, [20, 100, 500, 2000, 5000], ["20", "100", "500", "2k", "5k"], theme, tick_fs=7.5)
-    ax_c.set_xlabel("\u2190 Smaller   Peak memory, 16t (MiB)", fontsize=7.7, color=theme["ink2"])
-    add_panel(ax_c, "c", "Peak memory, 16t (MiB)", theme, y=1.024)
+    mticks = log_ticks_13(*ax_c.get_xlim(), 6, True)[0]
+    style_log_x(ax_c, mticks, [fmt_tick_13(t, True) for t in mticks], theme, tick_fs=7.5)
+    ax_c.set_xlabel("\u2190 Smaller   Peak memory, 16t (log)", fontsize=7.7, color=theme["ink2"])
+    add_panel(ax_c, "c", "Peak memory, 16t", theme, y=1.024)
     for kind, yv, txt in y_rows:
         if kind != "case":
             continue
@@ -2050,32 +2175,6 @@ def spread_labels(vals: list[float], gap: float, lo: float, hi: float) -> list[f
     return out
 
 
-def log_ticks_13(lo: float, hi: float, max_n: int, mib: bool) -> tuple[list[float], list[float]]:
-    """Log-axis (major, minor) ticks inside [lo, hi]. Major: the 1-3-10 sequence (1 and 3 per decade; 1 per decade when
-    more than max_n fit); minor: the other steps 2-9 of each decade.
-
-    With mib (memory in MiB) both restart at 1 GiB (100 MiB, 300 MiB, 1 GiB, 3 GiB, 10 GiB; minor 2 GiB, 4 GiB), so
-    each tick is a round number in the unit fmt_tick_13 writes it in (1,000 MiB is not 1 GiB).
-    """
-    def seq(steps: tuple[int, ...]) -> list[float]:
-        vals = [s * 10.0 ** k for k in range(-3, 8) for s in steps]
-        if mib:
-            vals = [v for v in vals if v < 1000.0] + [v * 1024.0 for v in vals if v >= 1.0]
-        return sorted(v for v in vals if lo <= v <= hi)
-
-    major = seq((1, 3))
-    if len(major) > max_n:
-        major = seq((1,))
-    return major, [v for v in seq(tuple(range(2, 10))) if v not in major]
-
-
-def fmt_tick_13(val: float, mib: bool) -> str:
-    """Axis label of a log_ticks_13 tick in the data labels' units: `300 MiB`, `1 GiB`, `3s`, `1,000s`."""
-    if mib:
-        return f"{val / 1024.0:,g} GiB" if val >= 1024.0 else f"{val:g} MiB"
-    return f"{val:,.0f}s" if val >= 1.0 else f"{val:g}s"
-
-
 def _and_list(words: list[str]) -> str:
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
 
@@ -2122,7 +2221,7 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ax.set_facecolor(theme["surface"])
         xs = [0.0, 1.0, 2.0]
         for x in xs:
-            ax.axvline(x, color=theme["grid"], lw=1.1, zorder=1)
+            ax.axvline(x, color=theme["grid"], lw=1.1, zorder=1, gid=GRID_GID)
         ax.axvspan(1.65, 2.65, color=theme["zone"], alpha=0.52, zorder=0)
         vals = [num(r, k) for r in rows for k in (k0, kn, kl)]
         y_lo, y_hi = min(vals) / FIG6_PAD_LO, max(vals) * FIG6_PAD_HI

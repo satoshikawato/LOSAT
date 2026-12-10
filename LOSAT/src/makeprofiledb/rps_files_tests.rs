@@ -153,7 +153,7 @@ fn volume_files(line_ends: LineEnds) -> [Vec<u8>; 4] {
         .map(|extension| std::fs::read(tmp.join(format!("db.{extension}"))).unwrap())
 }
 
-// makeprofiledb opens `.aux` without `ios::binary` (`aux_file.open(aux_str.c_str())`) and the
+// makeprofiledb opens `.aux` without `ios::binary` (its `ofstream` opened by name only) and the
 // other three files with it: on Windows the C runtime writes each `\n` of `.aux` as `\r\n`, and
 // the bytes of the binary files as they are; whatever platform the test runs on.
 #[test]

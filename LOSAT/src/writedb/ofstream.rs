@@ -417,11 +417,11 @@ impl<F: RawFile> FileStreamBuf for FileBuf<F> {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1310
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
-// makeblastdb's metadata file (`ofstream out(metadata_filename.c_str())`), makeprofiledb's
-// `.aux` (`aux_file.open(aux_str.c_str())`) and the alias file of `x_MakeAlias` are opened
-// without `ios::binary`. On Windows (MSVC, the official build) the C runtime writes each `\n` of
-// such a stream as `\r\n` when its buffer goes to the file; the calls on the file there are not
-// modeled (see the module's text), so the conversion is made before the buffer.
+// makeblastdb's metadata file, makeprofiledb's `.aux` and the alias file of `x_MakeAlias` are
+// each an `ofstream` opened by name only, without `ios::binary`. On Windows (MSVC, the official
+// build) the C runtime writes each `\n` of such a stream as `\r\n` when its buffer goes to the
+// file; the calls on the file there are not modeled (see the module's text), so the conversion is
+// made before the buffer.
 /// The buffer `B` of a stream opened in text mode: what each output function writes, as the text
 /// mode of `line_ends` puts it in the file (`LineEnds::text_file_bytes`: off Windows the bytes as
 /// they are, so `B` gets the calls of a binary stream).

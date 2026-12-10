@@ -673,8 +673,9 @@ impl RpsVolumeFiles {
             PathBuf::from(path)
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
-        // `CNcbiIfstream auxfile(file2open.c_str())`: the text mode of the platform (on Windows
-        // each `\r\n` read as `\n`, and nothing after a Ctrl-Z; elsewhere the file's bytes).
+        // opens `.aux` as an input file stream given only its name: the text mode of the platform
+        // (on Windows each `\r\n` read as `\n`, and nothing after a Ctrl-Z; elsewhere the file's
+        // bytes).
         let aux_text = crate::ncbi_app::files::read_text_file(with(".aux"))
             .map_err(|_| RpsOpenError::Ncbi(aux_open_message(&shown())))?;
         let map = |extension: &str| {

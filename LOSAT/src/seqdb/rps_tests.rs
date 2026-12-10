@@ -58,9 +58,10 @@ fn the_aux_text_is_read_as_the_streams_do() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191
-// `CNcbiIfstream auxfile(...)` opens `.aux` in the C runtime's text mode: on Windows (MSVC, the
-// official build) each `\r\n` is read as `\n` and the stream ends at a Ctrl-Z; elsewhere the
-// stream reads the file's bytes. `>>` skips any white space of the C locale.
+// The input file stream made for `.aux`, given only its name, opens it in the C runtime's text
+// mode: on Windows (MSVC, the official build) each `\r\n` is read as `\n` and the stream ends at
+// a Ctrl-Z; elsewhere the stream reads the file's bytes. `>>` skips any white space of the C
+// locale.
 /// The `.aux` that makeprofiledb writes on Windows (`\r\n`) reads as the one it writes on Linux,
 /// on every platform; one whose separators are only `\v` too; the bytes after a Ctrl-Z are not
 /// read on Windows only (elsewhere they are a token that is not a length: refused).

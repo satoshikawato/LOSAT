@@ -1756,7 +1756,7 @@ fn a_file_of_random_bytes_as_an_alias_file_names_no_database() {
     };
     let expected = format!(
         "No database names were found in alias file [{}].",
-        crate::utils::test_dir::ncbi_platform_path(name)
+        ncbi_dir(&dir).join("junk").display()
     );
     assert!(
         matches!(&error, SeqDbError::NotFound(message) if message == expected.as_bytes()),

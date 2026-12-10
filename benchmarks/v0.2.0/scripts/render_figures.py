@@ -183,6 +183,43 @@ def fmt_mem(mib: float, compact: bool = False) -> str:
     return f"{mib:.1f} MiB"
 
 
+def fmt_mem_share(losat_mib: float, base_mib: float, compact: bool = False) -> str:
+    """LOSAT's memory as a share of the baseline (DECISIONS 26 Q1=A): `44% (1/2.3)`, compact `1/2.3`.
+
+    At or above the baseline there is no `1/N` form (`1/0.9` would read as a reduction): the percent alone (`101%`).
+    """
+    pct = 100.0 * losat_mib / base_mib
+    if losat_mib >= base_mib:
+        return fmt_pct(pct)
+    frac = fmt_frac(base_mib / losat_mib)
+    return frac if compact else f"{fmt_pct(pct)} ({frac})"
+
+
+# Text no figure may contain: memory as "N× lower/less/smaller" (DECISIONS 26 Q1=A) and the public words the
+# project does not use for itself.
+FORBIDDEN_TEXT_RE = re.compile(
+    r"\d[\d.,]*\s*(?:×|x|-fold|times)\s*(?:lower|less|smaller)|\bverif(?:y|ied|ication)\b|\bcertifi(?:ed|cation)\b",
+    re.IGNORECASE,
+)
+
+# Set by main() from the snapshot's metadata.json `provisional_label` (a pilot build); every figure then carries it.
+PROVISIONAL_LABEL = ""
+
+
+def audit_figure_text(fig: plt.Figure, stem: str) -> None:
+    hits = [t.get_text() for t in fig.findobj(matplotlib.text.Text) if FORBIDDEN_TEXT_RE.search(t.get_text() or "")]
+    if hits:
+        raise SystemExit(f"{stem}: forbidden wording in figure text: {hits}")
+
+
+def stamp_provisional(fig: plt.Figure, theme: dict[str, object]) -> None:
+    if not PROVISIONAL_LABEL:
+        return
+    fig.text(0.980, 0.992, PROVISIONAL_LABEL.upper(), ha="right", va="top", fontsize=8.0, fontweight="bold", color=theme["losat"])
+    fig.text(0.5, 0.5, PROVISIONAL_LABEL, ha="center", va="center", rotation=24, fontsize=46, fontweight="bold",
+             color=theme["muted"], alpha=0.10, zorder=100)
+
+
 def plain_log(v: float, _pos: object = None) -> str:
     return f"{v:,.0f}" if v >= 1 else f"{v:g}"
 
@@ -215,6 +252,8 @@ def new_fig(figsize: tuple[float, float], theme: dict[str, object]) -> plt.Figur
 
 def save_themed(fig: plt.Figure, out: Path, stem: str, dark: bool, theme: dict[str, object], dpi: int = 200) -> Path:
     p = out / f"{stem}{'_dark.png' if dark else '.png'}"
+    stamp_provisional(fig, theme)
+    audit_figure_text(fig, stem)
     fig.savefig(
         p,
         dpi=dpi,
@@ -1371,6 +1410,8 @@ def main() -> int:
                     help="also copy every PNG here (the user manual's copy); '' to skip")
     args = ap.parse_args()
 
+    global PROVISIONAL_LABEL
+    PROVISIONAL_LABEL = str(read_meta(args.snapshot).get("provisional_label", ""))
     args.out.mkdir(parents=True, exist_ok=True)
     mirror = Path(args.manual_images) if args.manual_images else None
     if mirror:

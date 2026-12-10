@@ -179,36 +179,21 @@ pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:325-335
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:928-946
-// `NormalizePath` reads the links of a path only outside Windows (its link loop is Unix-only), so
-// on Windows the volume's path is the name as the reader records it, relative to the current
-// directory (`alias::written_identity`): `std::fs::canonicalize` there would add the prefix `\\?\`
-// and write out the long names of directories given short (`RUNNER~1`), which NCBI's messages
-// never hold.
-/// The path that NCBI's errors name: the volume's path as `CSeqDB::FindVolumePaths` gives it
-/// (`CBlastRPSInfo::x_Init`), as the system's bytes (NCBI's `std::string`): the volume's directory
-/// made absolute, with `..` resolved and, outside Windows, its links; then the volume's name
-/// without extension.
-pub(crate) fn canonical_volume_path(base: &Path) -> Vec<u8> {
-    #[cfg(windows)]
-    {
-        super::alias::written_identity(
-            &crate::utils::os_bytes::path_bytes(base),
-            &SearchPath::current_dir(),
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        let name = base.file_name().map(PathBuf::from).unwrap_or_default();
-        let dir = match base.parent() {
-            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-            _ => PathBuf::from("."),
-        };
-        let path = std::fs::canonicalize(&dir)
-            .map(|dir| dir.join(&name))
-            .unwrap_or_else(|_| base.to_path_buf());
-        crate::utils::os_bytes::path_bytes(&path).into_owned()
-    }
+// `CBlastRPSInfo::x_Init` names the volume by the first path of `CSeqDB::FindVolumePaths`, the
+// name the reader records for it: the directory where the search path found it, normalised with
+// its links followed (`NormalizePath` reads links on Unix only), its separator and the volume's
+// name. Nothing joins it to the current directory or resolves it further: a volume found in a
+// relative `BLASTDB` keeps a relative name (`dbs/cdd`), one found in the current directory (the
+// search path's first, absolute directory) an absolute one. A search's volumes are opened by
+// that name (`alias::Resolver::normal_name`, `SeqDb::open_tree`).
+/// The path that NCBI's errors name for the volume `base` (a path without extension): `base` as
+/// the database reader recorded it, as the system's bytes (NCBI's `std::string`). It is also the
+/// volume's key in the run's set-up (`RpsVolumeSetup`): the reader records each volume once.
+pub(crate) fn recorded_volume_path(base: &Path) -> Vec<u8> {
+    crate::utils::os_bytes::path_bytes(base).into_owned()
 }
 
 /// A file read at offsets (`.freq`, `.wcounts` and `.obsr`, and the `.loo` file's check): the file
@@ -635,7 +620,7 @@ impl RpsVolumeFiles {
             ))
             .into());
         }
-        let shown = canonical_volume_path(base);
+        let shown = recorded_volume_path(base);
         let with = |extension: &str| {
             let mut path = base.as_os_str().to_os_string();
             path.push(extension);
@@ -810,7 +795,7 @@ impl RpsVolumeFiles {
         program: &str,
         database_name: Option<&[u8]>,
     ) -> Result<(), RpsOpenError> {
-        let shown = database_name.map_or_else(|| canonical_volume_path(base), <[u8]>::to_vec);
+        let shown = database_name.map_or_else(|| recorded_volume_path(base), <[u8]>::to_vec);
         let missing = || RpsOpenError::Ncbi(freq_ratios_missing_message(&shown));
         let mut path = base.as_os_str().to_os_string();
         path.push(".freq");

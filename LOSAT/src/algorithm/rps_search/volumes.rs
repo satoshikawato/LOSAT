@@ -9,7 +9,7 @@
 use anyhow::{bail, Result};
 
 use crate::algorithm::blastp::hsp::BlastpHitList;
-use crate::seqdb::rps::{canonical_volume_path, RpsOpenError, RpsVolumeFault, RpsVolumeFiles};
+use crate::seqdb::rps::{recorded_volume_path, RpsOpenError, RpsVolumeFault, RpsVolumeFiles};
 
 /// NCBI's own errors of a volume's files, which its search of a query batch raises (`BLAST
 /// engine error`, exit status 3).
@@ -916,7 +916,7 @@ impl<'a> ProfileLetters<'a> {
 pub(crate) struct RpsVolumeSetup {
     program: &'static str,
     first_costs: Option<(String, i32, i32)>,
-    /// The volumes (`canonical_volume_path`) whose cells `check` or `open` found not in groups of
+    /// The volumes (`recorded_volume_path`) whose cells `check` or `open` found not in groups of
     /// buckets in order and regrouped (`RpsVolumeFiles::is_regrouped`; series PR, item PS12m):
     /// `reopen` regroups them again without reading every hit. This set-up is the one owner of the
     /// fact: a run that reopens volumes keeps the set-up that checked them.
@@ -924,7 +924,7 @@ pub(crate) struct RpsVolumeSetup {
     /// The `-db` value of a database of one volume, which NCBI's error of a missing `.freq`
     /// names (`with_database`); `None`: each volume's path.
     database_name: Option<Vec<u8>>,
-    /// The volumes (`canonical_volume_path`) whose files `check` or `open` has checked: `open`
+    /// The volumes (`recorded_volume_path`) whose files `check` or `open` has checked: `open`
     /// opens them again as `reopen` does (series PR, item PS13a: deltablast's domain search opens
     /// the volume for each query batch, with this set-up kept from search to search,
     /// `engine::RpsRunState`).
@@ -968,7 +968,7 @@ impl RpsVolumeSetup {
         pool: Option<&crate::utils::threading::SearchPool<'_>>,
         buffered_loo_check: bool,
     ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
-        let path = canonical_volume_path(volume.base());
+        let path = recorded_volume_path(volume.base());
         if self.checked.contains(&path) {
             return self.reopen(volume, cbs);
         }
@@ -1010,7 +1010,7 @@ impl RpsVolumeSetup {
             Err(error) => return Ok(Err(error)),
         };
         self.check_files(volume, &files)?;
-        self.checked.insert(canonical_volume_path(volume.base()));
+        self.checked.insert(recorded_volume_path(volume.base()));
         Ok(Ok(()))
     }
 
@@ -1063,7 +1063,7 @@ impl RpsVolumeSetup {
         } else {
             let regroup = self
                 .regrouped
-                .contains(&canonical_volume_path(volume.base()));
+                .contains(&recorded_volume_path(volume.base()));
             RpsVolumeFiles::open_checked(volume.base(), &lengths, self.program, regroup)
         };
         let mut files = match opened {
@@ -1091,7 +1091,7 @@ impl RpsVolumeSetup {
     /// LOSAT's refusals of what NCBI's search does not reproducibly run on the volume's files.
     fn check_files(&mut self, volume: &Volume, files: &RpsVolumeFiles) -> Result<()> {
         if files.is_regrouped() {
-            self.regrouped.insert(canonical_volume_path(volume.base()));
+            self.regrouped.insert(recorded_volume_path(volume.base()));
         }
         let aux = &files.aux;
         if aux.matrix != "BLOSUM62" || aux.gap_open != 11 || aux.gap_extend != 1 {

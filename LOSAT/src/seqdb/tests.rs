@@ -2317,11 +2317,13 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
             &search,
         )
         .unwrap_err();
+        // NCBI's names of the databases with its separator of the platform (`x_Tokenize`:
+        // `FixDelimiters`, seqdbalias.cpp:85-97), `\` on Windows.
         assert_eq!(
             error.to_string(),
             format!(
                 "Could not find volume or alias file (db.00) referenced in alias file ({}).",
-                String::from_utf8_lossy(report)
+                crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(report).unwrap())
             )
         );
     }
@@ -2341,7 +2343,7 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
             error.to_string(),
             format!(
                 "No database names were found in alias file [{}].",
-                String::from_utf8_lossy(report)
+                crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(report).unwrap())
             )
         );
     }

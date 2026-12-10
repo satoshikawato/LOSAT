@@ -5076,6 +5076,9 @@ struct BlastnReportInputs<'a> {
     subjects: SubjectLetters<'a>,
     /// Where the searched letters lie in the records (`-query_loc`, `-subject_loc`).
     ranges: &'a ReportRanges<'a>,
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`, `ReportSubjects::listing`).
+    subject_listing: &'a crate::report::db_subject::ArchiveListing,
     /// Per query, plus strand: DUST and, with `-lcase_masking`, the input lowercase.
     query_masks: &'a [Vec<MaskedInterval>],
     /// The masks from which outfmt 11 writes each query's `LCaseMask`: the DUST-only masks of
@@ -5122,11 +5125,6 @@ struct BlastnReportInputs<'a> {
     /// `-line_length`, `-sorthits` and `-sorthsps` of the pairwise report
     /// (`BlastnArgs::formatting`).
     formatting: crate::blastinput::report_counts::FormattingArgs,
-    /// `-culling_limit` (0: no culling), read when the hit lists are finished.
-    culling_limit: i32,
-    /// `-best_hit_overhang` and `-best_hit_score_edge` (`None`: neither given), read when the
-    /// hit lists are finished.
-    best_hit: Option<crate::core::hspfilter_besthit::BestHitParams>,
     db_num_seqs: i32,
     /// NCBI's `Int8` (`SubjectMetadata::db_len_total`).
     db_len_total: i64,
@@ -5160,9 +5158,6 @@ struct BlastnReportInputs<'a> {
     /// of a database search, by rank (`database::ReportedSubjects::sources`; empty without them
     /// and for a subject set).
     database_sources: &'a [crate::report::defline::SourceTaxname],
-    /// Whether the hit lists were finished after each query batch's traceback (a database
-    /// search, `run_in_pool`), not by `post_process_hits_and_write`.
-    finished_hit_lists: bool,
     /// Whether NCBI's epilog (`PrintEpilog`: the outfmt 0 footer, outfmt 7's last line)
     /// follows the reports; an error in a later batch skips it.
     epilog: bool,
@@ -5349,6 +5344,7 @@ fn call_batches<'a>(
                 .records
                 .unwrap_or_else(|| report.subjects.records())
         }),
+        subject_listing: report.subject_listing,
         query_masks: report.query_masks,
         dust_masks: report.archive_dust,
         repeat_hits: report.archive_repeats,
@@ -5661,12 +5657,44 @@ fn drop_hsps_of_score_zero(hit_list: &mut BlastnHitList) {
     hit_list.hsplist_count = hit_list.hsplist_array.len();
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:836-867
+/// Finishes the hit lists `hit_lists` of a call over `-subject`'s records (`finish_query_hit_list`
+/// of each query, of the lengths `query_lengths`, then `drop_hsps_of_score_zero`): the final lists
+/// in the reports' order, which every reader of the call's lists reads (`write_reports_untimed`:
+/// the batches' prefetch counts their Seq-aligns, and the refusal of the records that NCBI's scope
+/// finds one for the other reads them in that order, `db_subject::SeqAlignReads`; then the
+/// writers). A database search has finished the hit lists of each query batch after its traceback
+/// (`run_in_pool`: NCBI reads the definition lines of the batch's final hit lists between the two
+/// steps).
+fn finish_record_hit_lists(
+    hit_lists: &mut [Option<BlastnHitList>],
+    query_lengths: &[usize],
+    args: &BlastnArgs,
+) {
+    for (q_idx, hit_list) in hit_lists.iter_mut().enumerate() {
+        let Some(hit_list) = hit_list else {
+            continue;
+        };
+        finish_query_hit_list(
+            hit_list,
+            query_lengths.get(q_idx).copied().unwrap_or_default(),
+            args.report_counts.hitlist_size,
+            args.max_hsps_per_subject.unwrap_or(0),
+            args.qcov_hsp_perc.unwrap_or(0.0),
+            args.subject_besthit,
+            args.culling_limit_value(),
+            args.best_hit(),
+            args.ungapped,
+            // A FASTA subject set (NCBI's `dbscan` source totals its records): a set without
+            // letters finds no hit.
+            true,
+        );
+        drop_hsps_of_score_zero(hit_list);
+    }
+}
+
 fn post_process_hits_and_write(
     mut hit_lists: Vec<Option<BlastnHitList>>,
-    hitlist_size: usize,
-    max_hsps_per_subject: usize,
-    query_cov_hsp_perc: f64,
-    subject_besthit: bool,
     query_lengths: &[usize],
     outputs: &mut ReportOutputs<'_>,
     verbose: bool,
@@ -5698,34 +5726,6 @@ fn post_process_hits_and_write(
         );
     }
     let chain_start = std::time::Instant::now();
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:836-867
-    // A database search has finished the hit lists of each query batch after its traceback
-    // (`run_in_pool`: NCBI reads the definition lines of the batch's final hit lists between
-    // the two steps), so they are not finished again.
-    if !report.finished_hit_lists {
-        for (q_idx, hit_list_opt) in hit_lists.iter_mut().enumerate() {
-            let hit_list = match hit_list_opt {
-                Some(value) => value,
-                None => continue,
-            };
-            finish_query_hit_list(
-                hit_list,
-                query_lengths.get(q_idx).copied().unwrap_or_default(),
-                hitlist_size,
-                max_hsps_per_subject,
-                query_cov_hsp_perc,
-                subject_besthit,
-                report.culling_limit,
-                report.best_hit,
-                report.ungapped,
-                // A FASTA subject set (NCBI's `dbscan` source totals its records): a set
-                // without letters finds no hit.
-                true,
-            );
-            drop_hsps_of_score_zero(hit_list);
-        }
-    }
 
     let total_hits: usize = hit_lists
         .iter()
@@ -6618,7 +6618,10 @@ pub fn run(
             &args,
             &settings,
             &mut *diagnostics,
-            archive.is_some() || args.strategy.is_some(),
+            crate::api::input::RecordFiles {
+                archive: archive.is_some(),
+                strategy: args.strategy.is_some(),
+            },
         ) {
             Ok(read) => Some(read),
             Err(error) => {
@@ -6796,7 +6799,7 @@ fn read_cli_subjects(
     args: &BlastnArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     diagnostics: &mut (dyn std::io::Write + Send),
-    keep_deflines: bool,
+    files: crate::api::input::RecordFiles,
 ) -> Result<CliSubjects> {
     // An imported strategy's subject Bioseqs (`import::apply`) stand for `-subject`.
     let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
@@ -6833,7 +6836,7 @@ fn read_cli_subjects(
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_defline(keep_deflines)
+            .with_record_files(files)
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());
@@ -6845,7 +6848,7 @@ fn read_cli_subjects(
     let (read_subjects, stores) = {
         let mut warn = |message: &[u8]| std::io::Write::write_all(&mut *diagnostics, message);
         // The archive writes the subjects' letters from the records, not from a packed store.
-        if x_bnstore() && subject_range.is_none() && !keep_deflines {
+        if x_bnstore() && subject_range.is_none() && !files.keeps_deflines() {
             x_read_subject_stores(&mut subject_source, &mut warn)?
         } else {
             (
@@ -7078,7 +7081,10 @@ fn search_cli(
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
     let query_config = ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-        .with_defline(args.archive.is_some() || args.strategy.is_some())
+        .with_record_files(crate::api::input::RecordFiles {
+            archive: args.archive.is_some(),
+            strategy: args.strategy.is_some(),
+        })
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
     // Line RG-KB item 7d: under -parse_deflines, the query file to read again where a
@@ -9247,6 +9253,15 @@ fn run_in_pool(
     // The subjects as the reports show them, and the stored titles of the database
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(&args, source);
+    // The archive's listing of the `-subject` records, made once before the search
+    // (`db_subject::archive_listed`); the run's refusal of the archive raises its refusal.
+    let listing = match source {
+        SubjectSource::Prepared(prepared) => crate::report::db_subject::ArchiveListing::of_run(
+            prepared.records.iter().map(FastaRecord::believed),
+            outputs.writes_archive(),
+        ),
+        SubjectSource::Database(_) => crate::report::db_subject::ArchiveListing::default(),
+    };
     let mut titles = database::DatabaseTitles::new();
     // What the reports show of the reported database sequences (`database::parsed_shown`), made
     // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
@@ -9283,6 +9298,7 @@ fn run_in_pool(
                 parsed: parsed_shown,
                 titles: &titles,
                 seen: &query_bioseqs,
+                listing: &listing,
             }
         };
     }
@@ -10897,6 +10913,9 @@ struct ReportSubjects<'a> {
     /// The query Bioseqs that NCBI's scope finds for reported sequences, by the run's searched
     /// query (`report::query_bioseq`).
     seen: &'a crate::report::query_bioseq::FoundShown,
+    /// The archive's listing of the run's `-subject` records (`db_subject::archive_listed`), made
+    /// once in `run_in_pool` before the search; each its own for a database.
+    listing: &'a crate::report::db_subject::ArchiveListing,
 }
 
 /// Writes the reports of `query_records` (the queries of the batches searched), with
@@ -10983,6 +11002,10 @@ fn write_reports_untimed(
     let megablast = args.structured_megablast_reference();
     let config = configure_task(args);
     let mut hit_lists = results.hit_lists;
+    // `-subject`'s lists are finished before anything reads them (`finish_record_hit_lists`).
+    if matches!(subjects.source, SubjectSource::Prepared(_)) {
+        finish_record_hit_lists(&mut hit_lists, results.lengths, args);
+    }
     // The SAM documents (outfmt 17), one per SAM format: the stream's, which only its last call
     // writes (the stream acts for one format), else documents of this call's own, which it
     // writes at its end (the off path's single call, and the calls that write the document of
@@ -11162,24 +11185,39 @@ fn write_reports_untimed(
             .iter()
             .map(|record| record.believed())
             .collect();
-        let prefetch = database::batches_prefetch(
-            database::prefetch_format(output_formats),
-            (&hit_lists, None),
-            written.queries,
-            results.batches,
-            !args.ungapped,
+        let batches_of = |format| {
+            database::batches_prefetch(
+                format,
+                (&hit_lists, None),
+                written.queries,
+                results.batches,
+                !args.ungapped,
+            )
+        };
+        let prefetch = batches_of(database::prefetch_format(output_formats));
+        // Each format's batches as its own command line's run prefetches them, a later format's
+        // where it answers otherwise than the first (`common::database::FormatBatches`; review 3 of the
+        // s7dl merge, S1: an archive after outfmt 6).
+        let format_batches = crate::algorithm::common::database::FormatBatches::of(
+            &output_formats
+                .iter()
+                .map(|format| format.prefetch_format())
+                .collect::<Vec<_>>(),
+            prefetch.limit(),
+            batches_of,
         );
+        // The subjects of the batch's Seq-aligns in the reports' order (the lists are final,
+        // `finish_record_hit_lists`), as the batches' prefetch counts them
+        // (`database::seq_align_lists`).
         let batch_records = |batch: std::ops::Range<usize>| {
-            hit_lists[batch].iter().flatten().flat_map(|hit_list| {
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                hit_list.hsplist_array[..count]
-                    .iter()
-                    .flat_map(|hsp_list| hsp_list.hsps.iter().map(|hsp| hsp.s_idx as usize))
-            })
+            database::seq_align_lists(&hit_lists[batch])
+                .flat_map(|hsp_list| hsp_list.hsps.iter().map(|hsp| hsp.s_idx as usize))
         };
         let mut own_hits = crate::report::db_subject::RecordHits::default();
         let earlier = written.record_hits.take().unwrap_or(&mut own_hits);
-        for (format, output_format) in outputs.formats.iter_mut().zip(output_formats) {
+        for (index, (format, output_format)) in
+            outputs.formats.iter_mut().zip(output_formats).enumerate()
+        {
             if output_format.is_pairwise() {
                 format
                     .refusal
@@ -11192,6 +11230,7 @@ fn write_reports_untimed(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
+                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Blastn,
             ) {
                 format
@@ -11199,10 +11238,19 @@ fn write_reports_untimed(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        earlier,
-                        prefetch
+                        subjects.listing,
+                        &mut *earlier,
+                        format_batches
+                            .format(index, &prefetch)
                             .report_batches()
-                            .map(|(batch, one_by_one)| (one_by_one, batch_records(batch))),
+                            .map(|(batch, one_by_one)| {
+                                (
+                                    one_by_one,
+                                    crate::report::db_subject::SeqAlignReads::of_report(
+                                        batch_records(batch),
+                                    ),
+                                )
+                            }),
                         args.app().name(),
                     ))?;
             }
@@ -11239,6 +11287,7 @@ fn write_reports_untimed(
         ),
         subjects: subject_letters,
         ranges,
+        subject_listing: subjects.listing,
         query_masks: results.query_masks,
         archive_dust: if x_search_masks {
             archive::DustMasks {
@@ -11274,8 +11323,6 @@ fn write_reports_untimed(
         num_descriptions: args.report_counts.num_descriptions,
         num_alignments: args.report_counts.num_alignments,
         formatting: args.formatting,
-        culling_limit: args.culling_limit_value(),
-        best_hit: args.best_hit(),
         db_num_seqs: subjects.shown.num_seqs,
         db_len_total: subjects.shown.total_letters,
         database: subjects.shown.database.as_ref(),
@@ -11299,7 +11346,6 @@ fn write_reports_untimed(
             .as_ref()
             .map_or(&every_loaded, |reported| &reported.loads),
         database_seen: subjects.seen.numbered_from(written.queries),
-        finished_hit_lists: reported.is_some(),
         epilog,
         stops: !epilog && !written.continues,
         show_gis: args.show_gis,
@@ -11351,13 +11397,8 @@ fn write_reports_untimed(
     // `User specified sequence set (Input: PATH)` for a subject set, the `-db` value for a
     // database (`ShownSubjects`).
     let subject_title = &subjects.shown.name;
-    let hitlist_size = args.report_counts.hitlist_size;
     post_process_hits_and_write(
         hit_lists,
-        hitlist_size,
-        args.max_hsps_per_subject.unwrap_or(0),
-        args.qcov_hsp_perc.unwrap_or(0.0),
-        args.subject_besthit,
         results.lengths,
         outputs,
         args.verbose,

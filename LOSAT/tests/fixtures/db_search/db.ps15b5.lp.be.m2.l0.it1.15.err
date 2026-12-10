@@ -2,5 +2,5 @@ Error: [psiblast] Error: Offset error at end of taxdb file.
 Error: [psiblast] Error: Offset error at end of taxdb file.
 Error: [psiblast] Error: Offset error at end of taxdb file.
 Error: [psiblast] DB contains no accession info.NCBI C++ Exception:
-    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp", line 142: Error: (CSeqDBException::eInvalid) BLASTDB::ncbi::CBlastLMDBManager::CBlastEnv::GetDbi() - DB contains no accession info.
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp", line 142: Error: (CSeqDBException::eInvalid) BLASTDB::ncbi::CBlastLMDBManager::CBlastEnv::GetDbi() - DB contains no accession info.
 

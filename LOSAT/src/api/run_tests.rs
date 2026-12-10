@@ -173,6 +173,79 @@ fn psiblast_formats_of_other_cuts_are_each_the_command_lines() {
     }
 }
 
+// Review 3 of line DBID's a11 + s7dl merge, S1: blastn, tblastn and tblastx check each format of a
+// call by its own command line's prefetch (`common::database::FormatBatches`), as blastp's
+// formats are checked. The archive (outfmt 11), which NCBI writes in place of the prefetch, came
+// after outfmt 6, whose batches prefetch, and took outfmt 6's: it was refused (its record
+// `gb||LOCUSZ`, listed as `emb||LOCUSZ`, taken for loaded as itself). Outfmt 6 after the
+// archive took the archive's batches, read one by one, and was refused (review 3's observation
+// of the Web's groups, which write the argv's archive first). Each format alone is written, and
+// each call's reports are the formats' own.
+#[test]
+fn each_format_of_a_call_is_checked_by_its_own_prefetch() {
+    // `PROTEIN`, one codon for each residue.
+    let nucleotide: Vec<u8> = PROTEIN
+        .iter()
+        .flat_map(|residue| match residue {
+            b'A' => b"GCT",
+            b'D' => b"GAT",
+            b'E' => b"GAA",
+            b'F' => b"TTT",
+            b'G' => b"GGT",
+            b'H' => b"CAT",
+            b'I' => b"ATT",
+            b'K' => b"AAA",
+            b'L' => b"CTG",
+            b'M' => b"ATG",
+            b'N' => b"AAT",
+            b'P' => b"CCG",
+            b'Q' => b"CAG",
+            b'R' => b"CGT",
+            b'S' => b"TCT",
+            b'T' => b"ACC",
+            b'V' => b"GTT",
+            b'Y' => b"TAT",
+            other => unreachable!("{}", char::from(*other)),
+        })
+        .copied()
+        .collect();
+    let nucleotide = String::from_utf8(nucleotide).unwrap();
+    let subject = format!(">emb||LOCUSZ e\n{nucleotide}\n>gb||LOCUSZ g\n{nucleotide}\n");
+    let protein = format!(">q1\n{}\n", std::str::from_utf8(PROTEIN).unwrap());
+    let nucleotide = format!(">q1\n{nucleotide}\n");
+    for (program, query) in [
+        (Program::Blastn, &nucleotide),
+        (Program::Tblastn, &protein),
+        (Program::Tblastx, &nucleotide),
+    ] {
+        let search = validate(program, &["-parse_deflines"]).unwrap();
+        let (queries, subjects) =
+            crate::api::read_inputs(&search, query.as_bytes(), subject.as_bytes()).unwrap();
+        let inputs = Inputs::new(&queries, &subjects);
+        let alone = |outfmt: &str| {
+            run_collect(&search, inputs, &[outfmt])
+                .unwrap_or_else(|error| panic!("{program:?} -outfmt {outfmt}: {error}"))
+                .reports
+                .remove(0)
+                .bytes
+        };
+        for formats in [["6", "11"], ["11", "6"]] {
+            let outcome = run_collect(&search, inputs, &formats)
+                .unwrap_or_else(|error| panic!("{program:?} {formats:?}: {error}"));
+            for (report, outfmt) in outcome.reports.iter().zip(formats) {
+                assert!(
+                    !report.bytes.is_empty(),
+                    "{program:?} {formats:?}: {outfmt}"
+                );
+                assert!(
+                    report.bytes == alone(outfmt),
+                    "{program:?} {formats:?}: -outfmt {outfmt}"
+                );
+            }
+        }
+    }
+}
+
 /// A query of the case of `psiblast_formats_of_other_cuts_are_each_the_command_lines` whose
 /// sequence has a hyphen and a digit: the reader's posts (`FastaRecord::warnings`) that the
 /// first format of a search writes once and the archive keeps of its queries.

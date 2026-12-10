@@ -1713,8 +1713,9 @@ fn a_protein_at_offset_0_reads_from_the_first_byte_and_the_searches_refuse_it() 
             "{stem}"
         );
         let refusal = format!(
-            "/{stem}.psq: unsupported database: sequence 0: start offset 0 leaves no byte before \
-             the sequence for the leading sentinel of LOSAT's search"
+            "{}: unsupported database: sequence 0: start offset 0 leaves no byte before the \
+             sequence for the leading sentinel of LOSAT's search",
+            crate::utils::test_dir::ncbi_platform_path(&format!("/{stem}.psq"))
         );
         for search in [
             db.read_protein_search_block(range),

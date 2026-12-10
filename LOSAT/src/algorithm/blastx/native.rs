@@ -641,8 +641,8 @@ fn run_inner(
     // `-query -`: `cin`, which is tied to `cout` (`ostream::before_read`).
     let from_cin = query_file.is_standard_input();
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-873
-    let mut query_stream =
-        query_settings.stream(query_file, archive.is_some() || strategy.is_some());
+    let files = crate::api::input::RecordFiles::new(archive.is_some(), strategy.is_some());
+    let mut query_stream = query_settings.stream(query_file, files);
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
     // `input_source::BatchCutter::add`: the batch drops a record whose range starts past its end, after
     // the reader added it to its scope)
@@ -746,13 +746,20 @@ fn run_inner(
         .map(|database| database.pairwise_database_masked(options.db_mask.as_ref()));
     let no_reported = ReportedSubjects::default();
     let records_parsed = if args.parse_deflines {
+        // The archive's listing of the records, made once before the search
+        // (`db_subject::archive_listed`).
+        let listing = crate::report::db_subject::ArchiveListing::of_run(
+            subjects.iter().map(|record| record.believed()),
+            i32::from(options.outfmt) == crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+        );
         report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {
                 crate::report::db_subject::check_pairwise_records(parsed, true, args.app().name())
             } else {
-                report::refuse_archived_records(&subjects, &options)
+                report::refuse_archived_records(&listing, &options)
             }
         })?
+        .with_listing(listing)
     } else {
         report::RecordsParsed::default()
     };
@@ -857,6 +864,7 @@ fn run_inner(
             (Some(_), Some(_)) => None,
             _ => Some(&subjects[..]),
         })
+        .with_listing(records_parsed.archive_listing())
     });
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264
     // The search strategy's request of a reader batch (`-export_search_strategy`), which NCBI
@@ -871,7 +879,7 @@ fn run_inner(
         args,
         &query_settings,
         (batch_size, query_stream.around),
-        archive.is_some() || strategy.is_some(),
+        files,
         query_scopes.borrow().as_ref(),
     );
     let batch_take = BatchTake::new(

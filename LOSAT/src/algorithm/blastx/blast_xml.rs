@@ -1236,7 +1236,7 @@ pub(super) fn prescan_queries(
     let scan = if batch_size == 0 {
         QueryScan::default()
     } else {
-        let mut stream = settings.stream_before_search(file, false);
+        let mut stream = settings.stream_before_search(file, Default::default());
         let scan = scan_query_stream(
             &mut stream,
             options,

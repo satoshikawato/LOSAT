@@ -199,7 +199,7 @@ fn the_score_bound_of_a_profile_sums_its_rows_positive_maxima() {
 fn a_missing_or_bad_freq_file_is_ncbis_error_and_a_short_one_is_refused() {
     let dir = scratch("freqerr");
     let base = write_volume(&dir, 28, AUX);
-    let shown = String::from_utf8(canonical_volume_path(&base)).unwrap();
+    let shown = base.display().to_string();
     let text = format!(
         "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
     );
@@ -233,7 +233,7 @@ fn a_missing_or_bad_freq_file_is_ncbis_error_and_a_short_one_is_refused() {
 fn ncbis_errors_come_in_ncbis_file_order() {
     let dir = scratch("errors");
     let base = write_volume(&dir, 28, AUX);
-    let shown = String::from_utf8(canonical_volume_path(&base)).unwrap();
+    let shown = base.display().to_string();
     let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
     std::fs::write(base.with_extension("rps"), words(&[7, 2])).unwrap();
     assert_eq!(
@@ -255,6 +255,38 @@ fn ncbis_errors_come_in_ncbis_file_order() {
         Some(RpsOpenError::Ncbi(
             format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux").into_bytes()
         ))
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:380-399
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529
+#[test]
+fn a_volume_of_several_is_named_as_found_again_from_the_current_directory() {
+    // NCBI's search of a database of several volumes opens each by its recorded path, which
+    // `FindVolumePaths` finds again in the current directory, the search path's first: the
+    // errors of its files name the current directory joined to it, `..` removed (and links
+    // followed outside Windows). The volume of one volume keeps the recorded path. Unit tests
+    // run in the package's directory.
+    let base = Path::new("tests/db_search/delta/../delta/deltatest");
+    assert!(base.with_extension("rps").is_file(), "run from LOSAT/");
+    assert_eq!(
+        VolumeNamed::AsRecorded.path(base),
+        b"tests/db_search/delta/../delta/deltatest"
+    );
+    let cwd = std::env::current_dir().unwrap();
+    let cwd = if cfg!(windows) {
+        cwd
+    } else {
+        std::fs::canonicalize(cwd).unwrap()
+    };
+    let found = cwd
+        .join("tests")
+        .join("db_search")
+        .join("delta")
+        .join("deltatest");
+    assert_eq!(
+        VolumeNamed::FoundAgain.path(base),
+        crate::utils::os_bytes::path_bytes(&found).into_owned()
     );
 }
 
@@ -333,7 +365,9 @@ fn files_checked_in_the_run_open_without_the_check_of_the_hits() {
     let dir = scratch("checked");
     let base = write_volume(&dir, 28, AUX);
     let checked = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-    let reopened = RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false).unwrap();
+    let reopened =
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false)
+            .unwrap();
     assert_eq!(reopened.pv(), checked.pv());
     assert_eq!(reopened.rows(), checked.rows());
     drop((checked, reopened));
@@ -345,13 +379,15 @@ fn files_checked_in_the_run_open_without_the_check_of_the_hits() {
         RpsVolumeFiles::open(&base, &[3, 2]),
         Err(RpsOpenError::Refused(text)) if text.contains(".loo word 5 names a position")
     ));
-    let reopened = RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false).unwrap();
+    let reopened =
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false)
+            .unwrap();
     assert_ne!(reopened.pv()[0] & (1 << 5), 0);
     drop(reopened);
     // NCBI's own errors of the files stay: a missing .loo.
     std::fs::remove_file(base.with_extension("loo")).unwrap();
     assert!(matches!(
-        RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false),
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false),
         Err(RpsVolumeFault::Files(RpsOpenError::Ncbi(_)))
     ));
 }
@@ -472,10 +508,14 @@ fn cells_not_in_groups_of_buckets_are_regrouped_stably() {
     let (head, run) = cell_hits(&cells[15], overflow).unwrap();
     assert_eq!((head, run), (&[10][..], &[20, G1 + 5, G1 + 7][..]));
     // The reopening of a file checked in the run: regrouped when told so, as it was.
-    let reopened = RpsVolumeFiles::open_checked(&base, &lengths, "RPSBLAST", true).unwrap();
+    let reopened =
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &lengths, "RPSBLAST", true)
+            .unwrap();
     assert_eq!(reopened.cells(), files.cells());
     assert_eq!(reopened.overflow(), files.overflow());
-    let raw = RpsVolumeFiles::open_checked(&base, &lengths, "RPSBLAST", false).unwrap();
+    let raw =
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &lengths, "RPSBLAST", false)
+            .unwrap();
     assert!(!raw.is_regrouped());
     assert_eq!(raw.cells().unwrap()[5], [2, G1 + 5, 10, 0]);
     drop((files, reopened, raw));
@@ -526,37 +566,80 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
         (9, &[10, 20, 3000, 2500, 40_000]),
     ];
     let base_grouped = write_wide_volume(&dir, &grouped_cells);
-    let mapped =
-        RpsVolumeFiles::open_for_in_pool(&base_grouped, &lengths, "RPSBLAST", None, false).unwrap();
-    let buffered =
-        RpsVolumeFiles::open_for_in_pool(&base_grouped, &lengths, "DELTABLAST", None, true)
-            .unwrap();
+    let mapped = RpsVolumeFiles::open_for_in_pool(
+        &base_grouped,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "RPSBLAST",
+        None,
+        false,
+    )
+    .unwrap();
+    let buffered = RpsVolumeFiles::open_for_in_pool(
+        &base_grouped,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "DELTABLAST",
+        None,
+        true,
+    )
+    .unwrap();
     assert_eq!(buffered.pv(), mapped.pv());
     assert_eq!(buffered.is_regrouped(), mapped.is_regrouped());
     assert!(!buffered.is_regrouped());
+    // Windows refuses to write a file that a mapping holds (os error 1224): the volumes are
+    // dropped before the files are written again.
+    drop((mapped, buffered));
 
     let ungrouped_cells: [(usize, &[i32]); 2] =
         [(5, &[G1 + 5, 10]), (11, &[10, G1 + 5, 20, G1 + 7])];
     let base_ungrouped = write_wide_volume(&dir, &ungrouped_cells);
-    let mapped_u =
-        RpsVolumeFiles::open_for_in_pool(&base_ungrouped, &lengths, "RPSBLAST", None, false)
-            .unwrap();
-    let buffered_u =
-        RpsVolumeFiles::open_for_in_pool(&base_ungrouped, &lengths, "DELTABLAST", None, true)
-            .unwrap();
+    let mapped_u = RpsVolumeFiles::open_for_in_pool(
+        &base_ungrouped,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "RPSBLAST",
+        None,
+        false,
+    )
+    .unwrap();
+    let buffered_u = RpsVolumeFiles::open_for_in_pool(
+        &base_ungrouped,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "DELTABLAST",
+        None,
+        true,
+    )
+    .unwrap();
     assert_eq!(buffered_u.pv(), mapped_u.pv());
     assert!(buffered_u.is_regrouped());
     assert_eq!(buffered_u.cells(), mapped_u.cells());
     assert_eq!(buffered_u.overflow(), mapped_u.overflow());
+    drop((mapped_u, buffered_u));
 
     let bad_cells: [(usize, &[i32]); 1] = [(7, &[10, 20, 30, 300_000])];
     let base_bad = write_wide_volume(&dir, &bad_cells);
-    let err_m = RpsVolumeFiles::open_for_in_pool(&base_bad, &lengths, "DELTABLAST", None, false)
-        .err()
-        .unwrap();
-    let err_b = RpsVolumeFiles::open_for_in_pool(&base_bad, &lengths, "DELTABLAST", None, true)
-        .err()
-        .unwrap();
+    let err_m = RpsVolumeFiles::open_for_in_pool(
+        &base_bad,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "DELTABLAST",
+        None,
+        false,
+    )
+    .err()
+    .unwrap();
+    let err_b = RpsVolumeFiles::open_for_in_pool(
+        &base_bad,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "DELTABLAST",
+        None,
+        true,
+    )
+    .err()
+    .unwrap();
     assert_eq!(err_b, err_m);
 }
 

@@ -11,6 +11,19 @@ fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask")
 }
 
+/// `path` (a test's directory with `/` and a name after it) as the database lookups give their
+/// paths, every separator NCBI's of the platform (`SeqDB_ConvertOSPath`, `super::fix_delimiters`;
+/// `ncbi_platform_path`).
+fn os_path(path: &[u8]) -> Vec<u8> {
+    crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(path).unwrap()).into_bytes()
+}
+
+/// The last component of a path that the database lookups give (`os_path`).
+fn file_name(path: &str) -> &str {
+    let separator = crate::utils::test_dir::ncbi_platform_path("/");
+    path.rsplit(separator.as_str()).next().unwrap_or(path)
+}
+
 fn open(name: &str, seqtype: SeqType) -> Result<SeqDb, SeqDbError> {
     SeqDb::open(fixtures().join(name).to_str().unwrap(), seqtype)
 }
@@ -382,9 +395,9 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
             None
         ),
         vec![
-            b"sub dir/index.alx".to_vec(),
-            b"sub dir/x1.nal".to_vec(),
-            b"sub dir/x1.nin".to_vec(),
+            os_path(b"sub dir/index.alx"),
+            os_path(b"sub dir/x1.nal"),
+            os_path(b"sub dir/x1.nin"),
         ]
     );
     let qdir = crate::utils::test_dir::TempDir::unique("losat-d19b-quoted");
@@ -601,7 +614,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     let name = [base, b"/v"].concat();
     let search = DbUse::of_program("blastn");
     let split = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
-    let nni = [base, b"/v.nni"].concat();
+    let nni = os_path(&[base, b"/v.nni"].concat());
     assert!(
         matches!(
             split.pending.as_slice(),
@@ -678,7 +691,7 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
             database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
                 .into_iter()
                 .map(|file| String::from_utf8(file).unwrap())
-                .filter_map(|file| file.rsplit('/').next().map(str::to_owned))
+                .map(|file| file_name(&file).to_owned())
                 .filter(|file| matches!(&file[3..], "nsi" | "nsd" | "nni" | "nnd"))
                 .collect();
         got.sort();

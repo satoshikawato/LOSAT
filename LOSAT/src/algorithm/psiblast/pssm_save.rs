@@ -155,15 +155,26 @@ impl InsertedText {
 #[derive(Debug)]
 pub(crate) struct AsciiFile {
     file: Option<std::fs::File>,
+    /// The file buffer of the host's NCBI build (`NcbiStdio::of_file`), whose writes `insert` makes.
+    stdio: NcbiStdio,
     held: Vec<u8>,
     failed: bool,
 }
 
 impl AsciiFile {
     fn new(file: Option<std::fs::File>) -> Self {
+        let stdio = file
+            .as_ref()
+            .map_or(NcbiStdio::unopened(), NcbiStdio::of_file);
+        Self::with_stdio(file, stdio)
+    }
+
+    /// `new` with the file buffer given (`save_asn_into`'s `stdio`; the tests pin each host's).
+    fn with_stdio(file: Option<std::fs::File>, stdio: NcbiStdio) -> Self {
         Self {
             failed: file.is_none(),
             file,
+            stdio,
             held: Vec::new(),
         }
     }
@@ -174,10 +185,7 @@ impl AsciiFile {
     fn insert(&mut self, text: &InsertedText) {
         use std::io::Write;
         debug_assert!(self.held.is_empty(), "one text a stream");
-        let ends = self
-            .file
-            .as_ref()
-            .and_then(|file| NcbiStdio::of_file(file).write_ends(&text.bytes));
+        let ends = self.stdio.write_ends(&text.bytes);
         let mut from = 0;
         for &end in ends.as_deref().unwrap_or(&text.writes) {
             let Some(file) = self.file.as_mut() else {

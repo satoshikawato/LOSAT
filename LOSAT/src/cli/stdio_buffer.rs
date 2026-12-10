@@ -45,6 +45,11 @@ pub const MAC_BUFSIZ: usize = 1024;
 #[cfg(any(target_os = "macos", test))]
 const MAC_FILEBUF: usize = 4096;
 
+/// Apple's `TTYBUFSIZE`: the buffer of a `FILE` on a terminal is its `st_blksize` at most this
+/// ("st_blksize for ttys is 128K", `__smakebuf`).
+#[cfg(any(target_os = "macos", test))]
+const MAC_TTYBUFSIZE: usize = 4096;
+
 /// The runtime whose buffers NCBI's build for a platform has: glibc's `stdout` and libstdc++'s
 /// file buffer (Linux), or Apple's C library's `stdout` and libc++'s file buffer over a C `FILE`
 /// (macOS). A build has its own platform's alone (`Runtime::HOST`); this crate's tests have both.
@@ -84,13 +89,17 @@ impl Runtime {
         }
     }
 
-    /// Standard output of `block` bytes, line-buffered where `lines`.
+    /// Standard output of `block` bytes (`stdio_block`), line-buffered where `lines`: on macOS
+    /// a terminal's `FILE` has at most `MAC_TTYBUFSIZE` of them.
     pub fn cout_of(self, block: usize, lines: bool) -> NcbiStdio {
         match self {
             #[cfg(any(not(target_os = "macos"), test))]
             Runtime::Linux => NcbiStdio::Cout { block, lines },
             #[cfg(any(target_os = "macos", test))]
-            Runtime::Mac => NcbiStdio::MacCout { block, lines },
+            Runtime::Mac => NcbiStdio::MacCout {
+                block: mac_terminal_block(block, lines),
+                lines,
+            },
         }
     }
 
@@ -104,10 +113,21 @@ impl Runtime {
             Runtime::Linux => NcbiStdio::File,
             #[cfg(any(target_os = "macos", test))]
             Runtime::Mac => NcbiStdio::MacFile {
-                block: self.stdio_block(blksize),
+                block: mac_terminal_block(self.stdio_block(blksize), lines),
                 lines,
             },
         }
+    }
+}
+
+/// The size of the buffer of Apple's `FILE` whose block size is `block`: on a terminal (`lines`)
+/// at most `MAC_TTYBUFSIZE` (`__smakebuf`).
+#[cfg(any(target_os = "macos", test))]
+fn mac_terminal_block(block: usize, lines: bool) -> usize {
+    if lines {
+        block.min(MAC_TTYBUFSIZE)
+    } else {
+        block
     }
 }
 

@@ -950,6 +950,35 @@ fn macos_terminal_streams_write_through_each_newline_as_bsd_sfvwrite_does() {
         )[2],
         (None, 4200)
     );
+    // A terminal's `FILE` has at most 4,096 bytes (`__smakebuf`: `TTYBUFSIZE`, whatever the
+    // `st_blksize` of 131,072), not a file's block: so 4,096 bytes after the last newline are
+    // written whole, and 100 stay held; a `FILE` that is no terminal has its 131,072.
+    assert_eq!(
+        Runtime::Mac.file_of(Some(131_072), true),
+        NcbiStdio::MacFile {
+            block: 4096,
+            lines: true
+        }
+    );
+    assert_eq!(
+        Runtime::Mac.cout_of(Runtime::Mac.stdio_block(Some(131_072)), true),
+        NcbiStdio::MacCout {
+            block: 4096,
+            lines: true
+        }
+    );
+    assert_eq!(
+        Runtime::Mac.file_of(Some(131_072), false),
+        NcbiStdio::MacFile {
+            block: 131_072,
+            lines: false
+        }
+    );
+    let cout = Runtime::Mac.cout_of(Runtime::Mac.stdio_block(Some(131_072)), true);
+    let row = [b"ab\n".to_vec(), x(4196)].concat();
+    assert_eq!(rows_of(cout, &[&row]), [(written(0, 4099), 100)]);
+    let block = Runtime::Mac.cout_of(131_072, false);
+    assert_eq!(rows_of(block, &[&row]), [(None, 4199)]);
     // A terminal's buffer reads every insertion (`room`), as Linux's terminal `cout` does.
     let mut buffer = NcbiBuffer::new(file);
     for text in [&b"a"[..], &x(70), &x(5000)] {

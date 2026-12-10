@@ -1682,6 +1682,12 @@ fn x_build_direct_sel(
 
 /// The layout and fill passes of [`x_build_direct_sel`] for the cells of width `C`, after the count
 /// pass: the table's vectors, `None` where `room` lacks the capacity.
+///
+/// A function of its own (called once per build): inlined, its loops shared the registers of the
+/// whole build, so a change elsewhere in the caller moved the backbone's address and length to the
+/// stack in them (one reload per cell and per hit list: +5,000 to +10,000 instructions per build,
+/// callgrind, `x_build_direct_sel` of 60bfb9b1 against its merge base).
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn x_laid_out<C: XVec>(
     room: Option<&mut XAaVectors>,

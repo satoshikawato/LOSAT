@@ -4,11 +4,11 @@
 //! A fresh `-dbtype rps` build writes nothing to standard output, so a closed standard-output pipe
 //! builds the full database and exits with status 0 in both NCBI and LOSAT. For `-dbtype delta`,
 //! exclusion lines are written without `endl` to `m_LogFile` (`cout` by default or with
-//! `-logfile -`, 4096-byte pipe buffer; `OfStream` with `-logfile /dev/stdout`, 8191-byte put
-//! area): exclusion text within the stream buffer stays buffered so all volumes are built (14
-//! files; LOSAT's end of the log then meets the closed pipe), whereas exclusion text that
-//! overflows the buffer hits the closed pipe before any volume is created (0 files; NCBI SIGPIPE
-//! 141). Overwriting an
+//! `-logfile -`; `OfStream` with `-logfile /dev/stdout`; the buffers of NCBI's builds for each
+//! platform, `delta_exclusion_overflow_matches_ncbi_buffer_boundaries`): exclusion text within
+//! the stream buffer stays buffered so all volumes are built (14 files; LOSAT's end of the log
+//! then meets the closed pipe), whereas exclusion text that overflows the buffer hits the closed
+//! pipe before any volume is created (0 files; NCBI SIGPIPE 141). Overwriting an
 //! existing database of the same name deletes its files (`s_DeleteMakeprofileDb`) and then writes
 //! `Deleted existing BLAST database with identical name.` with `endl` to `m_LogFile`: when that
 //! stream is a closed pipe outside Windows, NCBI 2.17.0 is ended by SIGPIPE (exit status 141, no
@@ -346,23 +346,42 @@ fn delta_buffered_exclusion_completes_on_closed_stdout_pipe() {
     }
 }
 
+/// The bytes that NCBI makeprofiledb 2.17.0's official build for this platform keeps unwritten on
+/// a pipe whose `st_blksize` is `blksize`, of standard output (`cout`) and of an `OfStream` of
+/// `/dev/stdout`. Linux (glibc and libstdc++): `stdout`'s buffer is the block size up to `BUFSIZ`
+/// (8192), and the file buffer holds 8,190 bytes (an 8,191-byte put area). macOS (Apple's C
+/// library and libc++): `stdout`'s buffer is the block size, with no cap, and so is that of the
+/// C `FILE` under libc++'s file buffer, whose 4,096-byte `fwrite`s (the first byte alone, then a
+/// full put area and one byte) fill it before it writes (probe of line RL4, run 48470506653:
+/// 234 lines of 70 bytes kept by all three on a pipe of 16,384-byte blocks).
+fn ncbi_kept_on_a_pipe(blksize: usize) -> (usize, usize) {
+    if cfg!(target_os = "macos") {
+        (blksize, blksize)
+    } else {
+        (blksize.min(8192), 8190)
+    }
+}
+
 /// Many excluded delta profiles (70 bytes per line) test NCBI's exact stream buffer thresholds on a
-/// closed stdout pipe: `cout` / `-logfile -` builds all 14 files at 58 lines (4060 <= 4096 bytes)
-/// and stops with 0 files at 59 lines (4130 > 4096 bytes); `-logfile /dev/stdout` (`OfStream`,
-/// 8191-byte put area) builds all 14 files at 117 lines (8190 < 8191) and stops with 0 files at
-/// 118 lines (8260 >= 8191).
+/// closed stdout pipe (`ncbi_kept_on_a_pipe` of the pipe's `st_blksize`): the lines that the
+/// buffer keeps build all 14 files, one line more stops with 0 files. Linux (4,096-byte pipe
+/// blocks): `cout` / `-logfile -` at 58 lines (4060 <= 4096 bytes) and 59 (4130 > 4096);
+/// `-logfile /dev/stdout` at 117 lines (8190 < 8191) and 118 (8260 >= 8191). macOS (16,384-byte
+/// pipe blocks): all three at 234 lines (16380 <= 16384) and 235 (16450 > 16384).
 #[test]
 fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
     let dir = unique_dir("losat_mp_pipe_delta_overflow");
     copy_profiles(dir.path(), &["d_obsr49.smp", "c2.smp"]);
 
+    let (cout_kept, file_kept) = ncbi_kept_on_a_pipe(pipe_blksize());
+    let (cout_lines, file_lines) = (cout_kept / 70, file_kept / 70);
     let cases: &[(&str, &[&str], usize, usize)] = &[
-        ("def_58", &[], 58, 14),
-        ("def_59", &[], 59, 0),
-        ("dash_58", &["-logfile", "-"], 58, 14),
-        ("dash_59", &["-logfile", "-"], 59, 0),
-        ("dev_117", &["-logfile", "/dev/stdout"], 117, 14),
-        ("dev_118", &["-logfile", "/dev/stdout"], 118, 0),
+        ("def_kept", &[], cout_lines, 14),
+        ("def_over", &[], cout_lines + 1, 0),
+        ("dash_kept", &["-logfile", "-"], cout_lines, 14),
+        ("dash_over", &["-logfile", "-"], cout_lines + 1, 0),
+        ("dev_kept", &["-logfile", "/dev/stdout"], file_lines, 14),
+        ("dev_over", &["-logfile", "/dev/stdout"], file_lines + 1, 0),
     ];
     for &(label, extra, excluded_count, want_files) in cases {
         let list_name = format!("list_{label}.pn");
@@ -389,8 +408,20 @@ fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
             String::from_utf8_lossy(&out.stderr)
         );
         let files = db_files(dir.path(), &format!("{label}."));
-        assert_eq!(files.len(), want_files, "{label}: {files:?}");
+        assert_eq!(
+            files.len(),
+            want_files,
+            "{label} ({excluded_count} lines): {files:?}"
+        );
     }
+}
+
+/// The `st_blksize` of a pipe of this host (Linux 4,096, macOS 16,384).
+fn pipe_blksize() -> usize {
+    use std::os::unix::fs::MetadataExt;
+    let (_reader, writer) = std::io::pipe().expect("make a pipe");
+    let file = fs::File::from(std::os::fd::OwnedFd::from(writer));
+    file.metadata().expect("fstat of a pipe").blksize() as usize
 }
 
 /// Overwriting an existing delta DB with an exclusion list on a closed stdout pipe: the

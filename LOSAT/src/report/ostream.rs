@@ -685,11 +685,8 @@ pub(crate) fn object_write_fails(stdio: NcbiStdio, pieces: &[usize], landed: u64
 /// made, is filled and written first, then the insertion's whole blocks that follow, in a write of
 /// their own (`_IO_new_file_xsputn`); the `-out` file's buffer writes them all at once.
 fn fill_of(before: NcbiBuffer, written: usize) -> usize {
-    match before.stream() {
-        NcbiStdio::Cout {
-            block,
-            lines: false,
-        } if before.room() > 0 => (block - before.held()).min(written),
+    match before.stream().cout_block() {
+        Some((block, false)) if before.room() > 0 => (block - before.held()).min(written),
         _ => written,
     }
 }
@@ -742,8 +739,7 @@ impl Core {
 
     /// Whether NCBI's buffer is the `-out` file's (the C++ file buffer).
     fn file_buffer(&self) -> bool {
-        self.buffer
-            .is_some_and(|buffer| buffer.stream() == NcbiStdio::File)
+        self.buffer.is_some_and(|buffer| buffer.stream().is_file())
     }
 
     /// An insertion (or a `put`, `put`) that NCBI's buffer may write: what it writes of the bytes
@@ -863,11 +859,12 @@ impl Core {
     /// once (`_IO_new_file_xsputn` writes whole blocks directly only for a longer insertion); LOSAT
     /// inserts the object whole or in parts of its own.
     fn object_block(&self, write: NcbiWrite) -> Option<usize> {
-        match self.buffer.as_ref().map(NcbiBuffer::stream) {
-            Some(NcbiStdio::Cout {
-                block,
-                lines: false,
-            }) if write.object.is_some() => Some(block),
+        match self
+            .buffer
+            .as_ref()
+            .and_then(|buffer| buffer.stream().cout_block())
+        {
+            Some((block, false)) if write.object.is_some() => Some(block),
             _ => None,
         }
     }
@@ -1321,10 +1318,13 @@ impl Core {
             return false;
         };
         let mut landed = 0;
-        if buffer.stream() == NcbiStdio::File {
+        if buffer.stream().is_file() {
             // Bytes that fit are copied into the buffer, which the flush writes (one write);
             // others reach its end and are written with it (`write_file`).
-            let fits = self.held.len() + bytes.len() < NCBI_BUFSIZ - 1;
+            let mut after = buffer;
+            after.set_held(self.held.len());
+            after.sputn(bytes.len(), bytes);
+            let fits = after.held() == self.held.len() + bytes.len();
             let written = if fits {
                 self.held.extend_from_slice(bytes);
                 write_device2(&mut *self.device, &mut landed, &self.held, &[])
@@ -3413,7 +3413,7 @@ pub fn insert(out: &mut (impl std::io::Write + ?Sized), bytes: &[u8]) -> std::io
 /// the `Insertion`, which writes them in pieces that NCBI's buffers (`NcbiBuffer`) write as they
 /// write the whole. Each piece is longer than a buffer (an output file's buffer writes it with
 /// what it holds and keeps nothing; standard output's keeps `(held + n) % block`, which adds up
-/// over the pieces as over the whole, `cli::NcbiBuffer::sputn`), and each but the last ends in `NCBI_BUFSIZ` bytes without a newline (so a
+/// over the pieces as over the whole, `cli::NcbiBuffer::sputn`), and each but the last ends in `largest_block` bytes without a newline (so a
 /// line-buffered `cout` keeps its whole remainder there, as within the whole); the last is the
 /// rest. A string without such a place is written in one piece.
 pub fn insert_streamed<W: std::io::Write + ?Sized>(
@@ -3470,16 +3470,13 @@ impl<W: std::io::Write + ?Sized> Insertion<'_, W> {
     }
 
     /// Writes the piece where it may end (`insert_streamed`) once it is `PIECE` bytes long. A
-    /// piece ends only if more than `NCBI_BUFSIZ` bytes follow it, which is at least a block (a
-    /// block never exceeds `NCBI_BUFSIZ`), so the last piece always takes the buffer's branch of
-    /// an insertion longer than the room, as the whole insertion does; a final piece that exactly
-    /// filled a block would differ from the whole.
+    /// piece ends only if more than `largest_block` bytes follow it, which is at least a block, so
+    /// the last piece always takes the buffer's branch of an insertion longer than the room, as the
+    /// whole insertion does; a final piece that exactly filled a block would differ from the whole.
     fn end_piece(&mut self) -> std::io::Result<()> {
         let n = self.piece.len() as u64;
-        if n >= Self::PIECE as u64
-            && self.since_newline >= NCBI_BUFSIZ as u64
-            && self.left - n > NCBI_BUFSIZ as u64
-        {
+        let largest = crate::cli::largest_block() as u64;
+        if n >= Self::PIECE as u64 && self.since_newline >= largest && self.left - n > largest {
             self.out.write_all(&self.piece)?;
             self.left -= n;
             self.piece.clear();

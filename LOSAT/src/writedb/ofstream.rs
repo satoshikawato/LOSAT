@@ -115,6 +115,11 @@ pub(crate) trait RawFile: Sized {
     fn seek(&mut self, pos: u64) -> io::Result<()>;
     /// `close(2)`: the descriptor is released whether or not it reports an error.
     fn close(self) -> io::Result<()>;
+    /// NCBI's file buffer of this file (`NcbiStdio::file_of`): Linux's unless a file says
+    /// otherwise (the tables of `ofstream_fixture_tests` are Linux's).
+    fn stdio(&self) -> NcbiStdio {
+        NcbiStdio::File
+    }
 }
 
 /// `close(2)` of a file on disk (`RawFile::close`).
@@ -173,6 +178,13 @@ impl RawFile for OpenedFile {
         }
     }
 
+    fn stdio(&self) -> NcbiStdio {
+        match self {
+            OpenedFile::Disk(file) => NcbiStdio::file_of(crate::cli::blksize_of(file)),
+            _ => NcbiStdio::file_of(None),
+        }
+    }
+
     fn close(self) -> io::Result<()> {
         match self {
             OpenedFile::Disk(file) => close_disk_file(file),
@@ -206,6 +218,10 @@ pub(crate) struct FileBuf<F: RawFile> {
     held: Vec<u8>,
     /// A write failed as on a closed pipe (`StreamBuf::closed_pipe`).
     closed_pipe: bool,
+    /// NCBI's file buffer (`NcbiBuffer`): when the bytes held are written. Linux's
+    /// (`NcbiStdio::File`) holds all or writes all; macOS's (`NcbiStdio::MacFile`) writes the
+    /// bytes before the last ones that it holds.
+    rule: NcbiBuffer,
 }
 
 /// A call on the file that failed with `error` (the system did not open the file, a `write` that
@@ -229,6 +245,7 @@ impl<F: RawFile> FileBuf<F> {
             file: None,
             held: Vec::with_capacity(BUFSIZ),
             closed_pipe: false,
+            rule: NcbiBuffer::new(NcbiStdio::File),
         }
     }
 
@@ -267,50 +284,73 @@ impl<F: RawFile> FileBuf<F> {
         }
     }
 
-    /// The file buffer's rule (`NcbiBuffer`) holding the bytes held here.
-    fn rule(&self) -> NcbiBuffer {
-        let mut rule = NcbiBuffer::new(NcbiStdio::File);
-        rule.set_held(self.held.len());
-        rule
+    /// After the rule took bytes, `total` bytes held with them: writes those that it no longer
+    /// holds, the first ones (all of the bytes held and the first of `data` on Linux, where the
+    /// held bytes and `data` go out in one gathered write), keeping the rest. `false` when a call
+    /// fails; the bytes held before stay held.
+    fn write_settled(&mut self, data: &[u8]) -> bool {
+        let Some(file) = self.file.as_mut() else {
+            return false;
+        };
+        let total = self.held.len() + data.len();
+        let written = total - self.rule.held();
+        let ok = if data.is_empty() || written < self.held.len() {
+            // Bytes held only (a `put`'s, which is held already: one write), or, in macOS's
+            // file buffer after a flush, a block of them that its `FILE` writes.
+            let ok = FileBuf::write_all(file, &mut [&self.held[..written]], &mut self.closed_pipe);
+            if ok {
+                self.held.drain(..written);
+                self.held.extend_from_slice(data);
+            }
+            ok
+        } else {
+            let cut = written - self.held.len();
+            let ok =
+                FileBuf::write_all(file, &mut [&self.held, &data[..cut]], &mut self.closed_pipe);
+            if ok {
+                self.held.clear();
+                self.held.extend_from_slice(&data[cut..]);
+            }
+            ok
+        };
+        if !ok {
+            self.rule.set_held(self.held.len());
+        }
+        ok
     }
 
     /// `sputn`: whether all `data` was taken (held or written).
     fn put_bytes(&mut self, data: &[u8]) -> bool {
-        let mut rule = self.rule();
-        let Some(file) = self.file.as_mut() else {
+        if self.file.is_none() {
             return data.is_empty();
-        };
-        rule.sputn(data.len(), data);
-        if rule.held() == self.held.len() + data.len() {
+        }
+        let before = self.rule;
+        self.rule.sputn(data.len(), data);
+        if self.rule.held() == self.held.len() + data.len() {
             self.held.extend_from_slice(data);
             return true;
         }
-        if FileBuf::write_all(file, &mut [&self.held, data], &mut self.closed_pipe) {
-            self.held.clear();
+        if self.write_settled(data) {
             true
         } else {
             // The held bytes stay; a call of no bytes takes all of them.
+            self.rule = before;
             data.is_empty()
         }
     }
 
     /// `sputc`.
     fn put_byte(&mut self, byte: u8) -> bool {
-        let mut rule = self.rule();
-        let Some(file) = self.file.as_mut() else {
+        if self.file.is_none() {
             return false;
-        };
-        rule.sputc(&[byte]);
+        }
+        self.rule.sputc(&[byte]);
         self.held.push(byte);
-        if rule.held() == self.held.len() {
+        if self.rule.held() == self.held.len() {
             return true;
         }
-        if FileBuf::write_all(file, &mut [&self.held], &mut self.closed_pipe) {
-            self.held.clear();
-            true
-        } else {
-            false
-        }
+        // The byte is held already; on failure it stays held.
+        self.write_settled(&[])
     }
 
     /// `sync`: the held bytes go out; a stream with no file is in sync.
@@ -319,10 +359,12 @@ impl<F: RawFile> FileBuf<F> {
             return true;
         };
         if self.held.is_empty() {
+            self.rule.flush();
             return true;
         }
         if FileBuf::write_all(file, &mut [&self.held], &mut self.closed_pipe) {
             self.held.clear();
+            self.rule.flush();
             true
         } else {
             false
@@ -478,6 +520,7 @@ impl<F: RawFile> Stream<F> {
         }
         match opener() {
             Ok(file) => {
+                self.buf.rule = NcbiBuffer::new(file.stdio());
                 self.buf.file = Some(file);
                 self.buf.held.clear();
                 self.state = IoState::GOOD;

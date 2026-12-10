@@ -3,7 +3,10 @@
 //! after each of them (`strace` of the program that made them; the header of each table says
 //! which program, binary and host).
 
-use super::{block_for, stdio_buffer_size, NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
+use super::{
+    block_for, stdio_buffer_size, stdout_blksize, NcbiBuffer, NcbiStdio, Runtime, MAC_BUFSIZ,
+    NCBI_BUFSIZ,
+};
 
 /// The operations of a row: `W<n>[:<k>...]` an insertion of `n` bytes (newlines at the offsets
 /// `k`), `C` the insertion of a character, `L` of a newline character, `F` a flush, `E` a write
@@ -163,11 +166,29 @@ fn a_char_on_standard_output_is_held_in_a_buffer_that_it_makes() {
 }
 
 #[test]
-fn the_size_of_standard_outputs_buffer_is_below_bufsiz_or_bufsiz() {
+fn the_size_of_standard_outputs_buffer_is_the_hosts_rule_of_its_block_size() {
     let size = stdio_buffer_size();
-    assert!(size > 0 && size <= NCBI_BUFSIZ, "{size}");
-    // A terminal's, a pipe's and a file's are what `st_blksize` says (1024, 4096).
-    assert!(matches!(NcbiStdio::cout(), NcbiStdio::Cout { block, .. } if block == size));
+    match Runtime::HOST {
+        // Linux (and the targets that keep its rules): a terminal's, a pipe's and a file's are
+        // what `st_blksize` says (1024, 4096), never above `BUFSIZ`.
+        Runtime::Linux => assert!(size > 0 && size <= NCBI_BUFSIZ, "{size}"),
+        // macOS: the block size itself (a pipe's is 16,384), `BUFSIZ` (1,024) without one.
+        Runtime::Mac => assert_eq!(
+            size,
+            match stdout_blksize() {
+                Some(blksize) if blksize > 0 => blksize as usize,
+                _ => MAC_BUFSIZ,
+            }
+        ),
+    }
+    assert_eq!(
+        NcbiStdio::cout().cout_block().map(|(block, _)| block),
+        Some(size)
+    );
+    assert_eq!(
+        NcbiStdio::cout(),
+        Runtime::HOST.cout_of(size, NcbiStdio::cout().cout_block().unwrap().1)
+    );
 }
 
 #[test]
@@ -479,4 +500,236 @@ fn the_block_of_a_block_size_is_the_size_below_bufsiz_else_bufsiz() {
     for blksize in [0u64, 8192, 8193, 16384, 4_194_304, u64::MAX] {
         assert_eq!(block_for(blksize), NCBI_BUFSIZ);
     }
+}
+
+#[test]
+fn macos_gives_a_c_stream_its_block_size_uncapped_and_linux_keeps_its_rule() {
+    // macOS (observed: a pipe 16,384, a file 4,096, `/dev/null` 65,536 on arm64 and 131,072 on
+    // x64; `BUFSIZ` is 1,024): no cap; no block size, or none reported, gets `BUFSIZ`.
+    for blksize in [1u64, 1024, 4096, 8192, 16384, 65536, 131_072] {
+        assert_eq!(Runtime::Mac.stdio_block(Some(blksize)), blksize as usize);
+    }
+    assert_eq!(Runtime::Mac.stdio_block(Some(0)), MAC_BUFSIZ);
+    assert_eq!(Runtime::Mac.stdio_block(None), MAC_BUFSIZ);
+    // Linux: `block_for`, and `BUFSIZ` where `fstat` fails.
+    for blksize in [0u64, 1, 1024, 4096, 8191, 8192, 16384, 65536] {
+        assert_eq!(
+            Runtime::Linux.stdio_block(Some(blksize)),
+            block_for(blksize)
+        );
+    }
+    assert_eq!(Runtime::Linux.stdio_block(None), NCBI_BUFSIZ);
+    // The streams: Linux's are the variants of the Linux tables on every block size.
+    assert_eq!(
+        Runtime::Linux.cout_of(4096, true),
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: true
+        }
+    );
+    assert_eq!(Runtime::Linux.file_of(Some(16384)), NcbiStdio::File);
+    assert_eq!(Runtime::Linux.file_of(None), NcbiStdio::File);
+    assert_eq!(
+        Runtime::Mac.cout_of(16384, false),
+        NcbiStdio::MacCout {
+            block: 16384,
+            lines: false
+        }
+    );
+    assert_eq!(
+        Runtime::Mac.file_of(Some(16384)),
+        NcbiStdio::MacFile { block: 16384 }
+    );
+    assert_eq!(
+        Runtime::Mac.file_of(None),
+        NcbiStdio::MacFile { block: MAC_BUFSIZ }
+    );
+}
+
+/// The insertions after which the bytes written grew, and how many had been written then, for
+/// `count` insertions of a line of `len` bytes into a buffer of `stream`.
+fn growths(stream: NcbiStdio, len: usize, count: usize) -> Vec<(usize, u64)> {
+    let mut line = vec![b'a'; len - 1];
+    line.push(b'\n');
+    let mut buffer = NcbiBuffer::new(stream);
+    let mut inserted = 0u64;
+    let mut written = 0u64;
+    let mut grew = Vec::new();
+    for insertion in 1..=count {
+        buffer.sputn(len, &line);
+        inserted += len as u64;
+        let now = inserted - buffer.held() as u64;
+        if now != written {
+            grew.push((insertion, now));
+            written = now;
+        }
+    }
+    grew
+}
+
+#[test]
+fn macos_cout_and_ofstream_write_where_apples_libraries_wrote() {
+    // `macos_flushes.tsv`: `std::cout` (Apple's C `stdout`, `MacCout`) and a `std::ofstream`
+    // (libc++'s file buffer over a C `FILE`, `MacFile`) on a regular file of 4,096-byte blocks.
+    let table = include_str!("../../tests/fixtures/stdio_buffer/macos_flushes.tsv");
+    let mut rows = 0;
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let f: Vec<&str> = line.split('\t').collect();
+        let stream = match f[0] {
+            "cout" => Runtime::Mac.cout_of(Runtime::Mac.stdio_block(Some(4096)), false),
+            "ofstream" => Runtime::Mac.file_of(Some(4096)),
+            other => panic!("stream {other}"),
+        };
+        let len: usize = f[1].parse().unwrap();
+        let want: Vec<(usize, u64)> = f[2]
+            .split(' ')
+            .map(|pair| {
+                let (insertion, size) = pair.split_once(':').unwrap();
+                (insertion.parse().unwrap(), size.parse().unwrap())
+            })
+            .collect();
+        let count = want.last().unwrap().0;
+        assert_eq!(growths(stream, len, count), want, "{line}");
+        rows += 1;
+    }
+    assert_eq!(rows, 6);
+}
+
+#[test]
+fn ncbis_makeprofiledb_keeps_a_blocks_lines_on_a_closed_pipe() {
+    // NCBI makeprofiledb 2.17.0's exclusion lines (70 bytes, no flush) on a closed pipe: the
+    // official builds keep 58 lines in `cout` and 117 in an `ofstream` of `/dev/stdout` on
+    // Linux (a pipe's block is 4,096; the file buffer holds 8,190 bytes), 234 in both on macOS
+    // (a pipe's block is 16,384; line RL4, run 48470506653), and write at the next line, where
+    // the closed pipe ends the run (`tests/makeprofiledb_closed_pipe.rs`).
+    for (stream, kept) in [
+        (
+            Runtime::Linux.cout_of(Runtime::Linux.stdio_block(Some(4096)), false),
+            58,
+        ),
+        (Runtime::Linux.file_of(Some(4096)), 117),
+        (
+            Runtime::Mac.cout_of(Runtime::Mac.stdio_block(Some(16384)), false),
+            234,
+        ),
+        (Runtime::Mac.file_of(Some(16384)), 234),
+    ] {
+        assert_eq!(
+            growths(stream, 70, kept + 1).first().map(|&(at, _)| at),
+            Some(kept + 1),
+            "{stream:?}"
+        );
+    }
+}
+
+/// Buffers of every macOS stream in several states: fresh, after insertions of each size, after
+/// a flush and insertions again.
+fn macos_states() -> Vec<NcbiBuffer> {
+    let mut states = Vec::new();
+    for block in [MAC_BUFSIZ, 4096, 8192, 16384, 65536] {
+        for stream in [
+            Runtime::Mac.cout_of(block, false),
+            Runtime::Mac.file_of(Some(block as u64)),
+        ] {
+            for (first, flush, then) in [
+                (0, false, 0),
+                (1, false, 0),
+                (70, false, 0),
+                (4095, false, 0),
+                (5000, false, 3),
+                (70, true, 0),
+                (70, true, 4096),
+                (70, true, 12289),
+                (70, true, 20000),
+            ] {
+                let mut buffer = NcbiBuffer::new(stream);
+                let mut done = 0;
+                while done < first * 3 {
+                    buffer.sputn(first, b"x");
+                    done += first;
+                }
+                if flush {
+                    buffer.flush();
+                }
+                let mut done = 0;
+                while done < then {
+                    let n = 37.min(then - done);
+                    buffer.sputn(n, b"x");
+                    done += n;
+                }
+                states.push(buffer);
+            }
+        }
+    }
+    states
+}
+
+#[test]
+fn macos_room_is_the_first_insertion_that_writes() {
+    // `room`: an insertion of fewer bytes is held whole; one of `room` bytes writes (the report
+    // stream skips the model below it, `report::ostream`).
+    for buffer in macos_states() {
+        let room = buffer.room();
+        assert!(room > 0, "{buffer:?}");
+        let mut below = buffer;
+        below.sputn(room - 1, b"x");
+        assert_eq!(below.held(), buffer.held() + room - 1, "{buffer:?}");
+        let mut at = buffer;
+        at.sputn(room, b"x");
+        assert!(at.held() < buffer.held() + room, "{buffer:?} room {room}");
+    }
+}
+
+#[test]
+fn macos_bytes_held_by_the_stream_are_the_insertions_that_wrote_nothing() {
+    // `set_held` with more bytes than the buffer holds takes them as insertions that write nothing
+    // (fewer than `room`), however the stream cut them; the file buffer's two buffers then hold
+    // what the insertions left.
+    for buffer in macos_states() {
+        let room = buffer.room();
+        for cut in [1, 2, 70, 4095, 4096] {
+            if cut >= room {
+                continue;
+            }
+            let mut inserted = buffer;
+            let mut left = room - 1;
+            while left > 0 {
+                let n = cut.min(left);
+                inserted.sputn(n, b"x");
+                left -= n;
+            }
+            let mut set = buffer;
+            set.set_held(buffer.held() + room - 1);
+            assert_eq!(set, inserted, "{buffer:?} cut {cut}");
+        }
+    }
+}
+
+#[test]
+fn macos_file_buffer_after_a_flush_writes_a_full_file_block_and_keeps_its_last_put_area() {
+    // After a flush (`sync`), libc++'s file buffer passes its put area and the next byte to the
+    // `FILE` in 4,096-byte `fwrite`s; a `FILE` of 16,384 bytes is full after four, and the fifth
+    // writes the full block and keeps itself (`mac_fwrite`). The write is all but the last 4,096
+    // bytes held: fewer than the insertion that made it.
+    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384)));
+    buffer.sputn(70, b"x");
+    buffer.flush();
+    let mut inserted = 0usize;
+    loop {
+        let before = buffer.held();
+        buffer.sputn(1, b"x");
+        inserted += 1;
+        if buffer.held() != before + 1 {
+            assert_eq!((inserted, before + 1 - buffer.held()), (20480, 16384));
+            assert_eq!(buffer.held(), 4096);
+            break;
+        }
+    }
+    // Before a flush the first byte went alone, so the `FILE`'s blocks end one byte later, at an
+    // insertion: each write is the `FILE`'s block and the bytes held stay fewer than an insertion.
+    let mut buffer = NcbiBuffer::new(Runtime::Mac.file_of(Some(16384)));
+    let grew = growths(buffer.stream(), 1, 40000);
+    assert_eq!(grew[..2], [(16385, 16384), (32769, 32768)]);
+    buffer.sputn(16385, b"x");
+    assert_eq!(buffer.held(), 1);
 }

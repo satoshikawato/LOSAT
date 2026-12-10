@@ -575,31 +575,36 @@ impl SearchPath {
     // rooted one included. The working directory that `GetCwd` reads is the first directory of
     // the path (`from_environment`, `current_dir`; it starts at the root, so `NormalizePath`
     // and the split at the splitter keep a directory of it), so the path's directories are read
-    // only for a relative name, for a rooted one in a working directory that `GetCwd` does not
-    // read, and for the message of a database that is not there.
+    // only for a relative name and for a rooted one in a working directory that `GetCwd` does
+    // not read; a rooted name whose files are not there is in none of them.
     /// `SeqDB_FindBlastDBPath` of the database `dbname` (fixed delimiters) along the search path
     /// that `make` makes (`from_environment` or `current_dir`), made only where the answer
-    /// depends on its directories: the path of the database, or the search path that NCBI's
-    /// not-found message names.
+    /// depends on its directories; `cwd_reads` says whether `CDir::GetCwd` reads the working
+    /// directory (the first directory of that path), asked for a rooted name that is there only.
+    /// The path of the database, else the search path if the lookup made it (`None`: a rooted
+    /// name that is not there), which NCBI's not-found message names.
     pub(crate) fn find_db(
         make: &dyn Fn() -> SearchPath,
-        dbname: &[u8],
+        cwd_reads: &dyn Fn() -> bool,
+        dbname: Vec<u8>,
         seqtype: SeqType,
-    ) -> Result<Vec<u8>, SearchPath> {
-        if is_rooted(dbname) {
-            let base = path_of_bytes(dbname);
-            if !DB_LOOKUP_EXTNS
-                .iter()
-                .any(|ext| exists(&with_extension(&base, seqtype, ext)))
-            {
-                return Err(make());
+    ) -> Result<Vec<u8>, Option<SearchPath>> {
+        if is_rooted(&dbname) {
+            let there = {
+                let base = path_of_bytes(&dbname);
+                DB_LOOKUP_EXTNS
+                    .iter()
+                    .any(|ext| exists(&with_extension(&base, seqtype, ext)))
+            };
+            if !there {
+                return Err(None);
             }
-            if crate::blastinput::ncbi_environment::ncbi_cwd().is_some() {
-                return Ok(dbname.to_vec());
+            if cwd_reads() {
+                return Ok(dbname);
             }
         }
         let search = make();
-        search.resolve_db(dbname, seqtype).ok_or(search)
+        search.resolve_db(&dbname, seqtype).ok_or(Some(search))
     }
 
     /// [`Self::resolve_db`], recording each path that it checks into `record` (once each).
@@ -1570,8 +1575,7 @@ fn not_found(seqtype: SeqType, name: &[u8], search: &SearchPath) -> SeqDbError {
 /// alias file are looked for; `search` makes the search path whose directories `db_base` is looked
 /// for in ([`SearchPath::find_db`], which makes it only where the answer depends on it) and that a
 /// database which is not there names in NCBI's message. The callers read no masks: `MASKLIST` is
-/// passed over
-/// (`AliasTree::gi_masks` is `None`).
+/// passed over (`AliasTree::gi_masks` is `None`).
 pub(super) fn resolve_one_name(
     db_base: &[u8],
     seqtype: SeqType,
@@ -1610,29 +1614,55 @@ pub(super) fn resolve_one_name_as(
     local_copy: LocalCopy<'_>,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
-    let db_base = fix_delimiters(db_base);
-    let shown = fix_delimiters(report_name);
+    resolve_one_found(db_base, report_name, seqtype, local_copy, search)?.map_err(|made| {
+        not_found(
+            seqtype,
+            &fix_delimiters(report_name),
+            &made.unwrap_or_else(search),
+        )
+    })
+}
+
+/// [`resolve_one_name_as`] without NCBI's message of a database that is not there:
+/// `Ok(Err(made))`, `made` the search path if the lookup made it ([`SearchPath::find_db`]).
+fn resolve_one_found(
+    db_base: &[u8],
+    report_name: &[u8],
+    seqtype: SeqType,
+    local_copy: LocalCopy<'_>,
+    search: &dyn Fn() -> SearchPath,
+) -> Result<Result<AliasTree, Option<SearchPath>>, SeqDbError> {
+    // The working directory is read once: the local copy's directory, which also says whether
+    // `GetCwd` reads it when `find_db` asks (a rooted name that is there); without a local copy
+    // in the working directory it is read only then.
+    let cwd =
+        matches!(local_copy, LocalCopy::CurrentDir).then(|| path_bytes(&ncbi_cwd()).into_owned());
+    let cwd_reads = || match &cwd {
+        Some(cwd) => !cwd.is_empty(),
+        None => crate::blastinput::ncbi_environment::ncbi_cwd().is_some(),
+    };
+    let display_dir = host_display_dir(db_base, report_name);
+    let db_base = match SearchPath::find_db(search, &cwd_reads, fix_delimiters(db_base), seqtype) {
+        Ok(found) => found,
+        Err(made) => return Ok(Err(made)),
+    };
     let mut resolver = Resolver {
         seqtype,
         recurse: Vec::new(),
         local_dir: match local_copy {
-            LocalCopy::CurrentDir => Some(path_bytes(&ncbi_cwd()).into_owned()),
+            LocalCopy::CurrentDir => cwd,
             LocalCopy::Dir(dir) => Some(dir.to_vec()),
             LocalCopy::No => None,
         },
         search: None,
         record: None,
-        display_dir: host_display_dir(&db_base, &shown),
+        display_dir,
         written: None,
-    };
-    let db_base = match SearchPath::find_db(search, &db_base, seqtype) {
-        Ok(found) => found,
-        Err(search) => return Err(not_found(seqtype, &shown, &search)),
     };
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
     resolver.expand(&mut root, b"", b"-", std::slice::from_ref(&db_base), true)?;
-    Ok(volumes_in_order(root))
+    Ok(Ok(volumes_in_order(root)))
 }
 
 /// Calls `visit` with the kind of each id list of the alias files of the tree `node`
@@ -1663,7 +1693,8 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 // registry's `[BLAST] BLASTDB`), as `output_db_read_paths` does: `search` makes that path
 // (`SearchPath::from_environment`). In a working directory that `GetCwd` does not read (4095
 // bytes or more) a relative name is found in a directory of `BLASTDB` or the registry's entry,
-// and that database is the one removed.
+// and that database is the one removed. A database that is not there is NCBI's exception, which
+// the caller (`DeleteBlastDb`) ignores: no message is made for it (`resolve_one_found`).
 //
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
@@ -1683,16 +1714,18 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 /// (paths without extension, in NCBI's order) and the paths of the alias
 /// files that name them (`CSeqDB::FindVolumePaths` with `dbname`, `seqtype`, `paths` and
 /// `alias_paths`, with the two differences above), `db_base` found in the directories of the
-/// search path that `search` makes.
+/// search path that `search` makes; `None` where the search path does not hold it.
 pub(crate) fn find_volume_paths(
     db_base: &[u8],
     seqtype: SeqType,
     search: &dyn Fn() -> SearchPath,
-) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), SeqDbError> {
-    let tree = resolve_one_name(db_base, seqtype, LocalCopy::No, search)?;
+) -> Result<Option<(Vec<Vec<u8>>, Vec<Vec<u8>>)>, SeqDbError> {
+    let Ok(tree) = resolve_one_found(db_base, db_base, seqtype, LocalCopy::No, search)? else {
+        return Ok(None);
+    };
     let mut alias_files = std::collections::BTreeSet::new();
     collect_alias_files(&tree.root, &mut alias_files);
-    Ok((tree.volumes, alias_files.into_iter().collect()))
+    Ok(Some((tree.volumes, alias_files.into_iter().collect())))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1594

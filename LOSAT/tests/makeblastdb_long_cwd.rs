@@ -5,7 +5,8 @@
 //! log names `db` and the index file the LMDB file `db.pdb`; the database is built in the working
 //! directory, and the search path that opens it for its metadata has no working directory
 //! (`[::]`), so makeblastdb ends with that database error and exit status 2, without the
-//! metadata file; a name from the root is kept, and that search path does not find it either.
+//! metadata file; a name from the root is kept, and that search path does not find it either,
+//! while one that has the folder of `BLASTDB` does (exit status 0).
 //! With `BLASTDB` naming a folder that holds an old database of the name, the
 //! removal before the build (`DeleteBlastDb` -> `CSeqDB::FindVolumePaths`, along the search path
 //! of the working directory, `BLASTDB` and the registry) finds that database there and removes it,
@@ -200,6 +201,39 @@ fn a_name_from_the_root_is_not_found_in_a_search_path_without_a_directory() {
     assert_eq!(
         db_files(&folder),
         ["db.pdb", "db.phr", "db.pin", "db.pot", "db.psq", "db.ptf", "db.pto"]
+    );
+}
+
+/// The probe's case `absbdb` (2026-12-10, RL4 s50b): the case `absout` with `BLASTDB` naming a
+/// folder. The search path has that folder (`[:<folder>:]`), in which `SeqDB_CombinePath` gives
+/// the name from the root itself (seqdbcommon.cpp:140-181), so makeblastdb 2.17.0 finds the
+/// database, writes its metadata file and ends with exit status 0, nothing on the standard error.
+#[test]
+fn a_name_from_the_root_is_found_in_the_folder_of_blastdb() {
+    let base = temp_base("long-cwd-root-blastdb");
+    let folder = base.0.join("abs");
+    let blastdb = base.0.join("b");
+    for dir in [&folder, &blastdb] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    let name = folder.join("db");
+    let name = name.to_str().unwrap();
+    let (status, stdout, stderr, _run) = run_in_long_cwd(
+        &base.0,
+        &["-in", "in.fa", "-dbtype", "prot", "-out", name],
+        Some(&blastdb),
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (
+            Some(0),
+            STDOUT.replace("New DB name:   db\n", &format!("New DB name:   {name}\n")),
+            String::new()
+        )
+    );
+    assert_eq!(
+        db_files(&folder),
+        ["db.pdb", "db.phr", "db.pin", "db.pjs", "db.pot", "db.psq", "db.ptf", "db.pto"]
     );
 }
 

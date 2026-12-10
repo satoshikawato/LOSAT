@@ -451,7 +451,7 @@ pub(crate) fn delete_blast_db(
     };
     let (db_files, alias_files) =
         match crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search) {
-            Ok(found) => found,
+            Ok(found) => found.unwrap_or_default(),
             Err(SeqDbError::Unsupported { path, message }) => {
                 return Err(WriteDbError::Other(format!(
                     "an existing database is in the way and LOSAT cannot list its files ({}: \

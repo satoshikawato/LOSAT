@@ -2236,7 +2236,8 @@ fn one_name_is_not_a_list() {
             SeqType::Protein,
             &SearchPath::current_dir,
         )
-        .unwrap();
+        .unwrap()
+        .expect("the database is there");
         assert_eq!(
             (volumes, alias_files),
             (vec![path.into_bytes()], Vec::new()),
@@ -2287,7 +2288,8 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         SeqType::Protein,
         &SearchPath::current_dir,
     )
-    .unwrap();
+    .unwrap()
+    .expect("the database is there");
     assert_eq!(
         volumes,
         [path(&sub, "db.00"), path(&sub, "db.01")].map(String::into_bytes)

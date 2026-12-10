@@ -2040,15 +2040,16 @@ impl ReportedHeader {
 /// (`SeqDb::line_read`): the one check of NCBI's two places that drop a sequence without one,
 /// the fetches with `check_oid_exclusion` (`FetchExcluded`) and the Seq-aligns (`SeqAligned`),
 /// with whether NCBI's read of the record there takes a UTF8String for a VisibleString (its
-/// warning, `seqdb::Utf8Reads`). Under a list (`SeqDb::drops_lineless_hits`) each header is
-/// decoded once and kept in the cache; without one the check walks the record to its first
-/// Seq-id at each ask (`seqdb::header::holds_a_seqid`) and keeps nothing. A header that cannot
-/// be read as NCBI's header read adjusts it is not kept in the cache: each place decides what
-/// its error does.
+/// warning, `seqdb::Utf8Reads`). Each sequence's header is read once and its answer kept in the
+/// cache (one small entry per sequence asked about): under a list (`SeqDb::drops_lineless_hits`)
+/// the read decodes the header; without one it walks the record to its first Seq-id
+/// (`seqdb::header::holds_a_seqid`). The answer of a sequence cannot change during a search (the
+/// database's files and rules are fixed), so a kept answer is the one a new read gives (line
+/// PAUD SIS-1: a batch's Seq-aligns ask about the same subjects again and again). A header that
+/// cannot be read as NCBI's header read adjusts it is not kept in the cache: each place decides
+/// what its error does, and the next ask reads it again.
 struct LineCheck<'a> {
     db: &'a SeqDb,
-    /// `SeqDb::drops_lineless_hits`: whether the reads decode the header (and the cache keeps it).
-    filters: bool,
     kept: std::sync::Mutex<std::collections::HashMap<u32, LineRead>>,
 }
 
@@ -2064,18 +2065,13 @@ impl<'a> LineCheck<'a> {
     fn new(db: &'a SeqDb) -> Self {
         LineCheck {
             db,
-            filters: db.drops_lineless_hits(),
             kept: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
-    /// What the read of `ordinal`'s header finds (under a list read at its first check; the lock
-    /// is not held while the header is read and decoded), or the reader's error.
+    /// What the read of `ordinal`'s header finds (read at its first check; the lock is not held
+    /// while the header is read), or the reader's error (not kept: the next check reads again).
     fn read(&self, ordinal: u32) -> Result<LineRead, SeqDbError> {
-        if !self.filters {
-            let (kept, utf8) = self.db.line_read(ordinal)?;
-            return Ok(LineRead { kept, utf8 });
-        }
         let cached = self
             .kept
             .lock()

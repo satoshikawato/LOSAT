@@ -370,7 +370,7 @@ impl FastaOstream {
 /// `Seq-inst.mol` `aa` (`CSeqVector::IsProtein`, `CDeflineGenerator`'s `m_IsAA`, `x_GetBestId`'s
 /// choice of `FastaAARank`); every other molecule, `not-set` and `other` included, is written as a
 /// nucleotide (probes `n_mol_*`).
-const MOL_AA: i64 = 3;
+pub(crate) const MOL_AA: i64 = 3;
 
 /// The key of the `CSeq_id_Handle` of `id` (`None`: a handle of its own, equal to no other), or
 /// the refusal of a `giim` id, whose handle depends on the ids made before it.

@@ -503,6 +503,73 @@ pub(crate) fn weak_match_holds_with(
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:99-103 and 1564-1572
+/// `CSeq_id_Handle::IsBetter`: whether NCBI's scope takes the handle of the id `better` over that
+/// of `other` among the handles that an id finds weakly (`CDataSource_ScopeInfo::x_GetSeqMatch`
+/// skips a handle that the one it holds is better than): both in one tree
+/// (`mask_handle::handle_tree`: GenBank, EMBL and DDBJ share one), and `better` a text Seq-id with
+/// a version where `other` has none or a lower one. Ids of no text tree have no version.
+pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
+    use super::mask_handle::handle_tree;
+    let (Some(text), Some(other_text)) = (better.textseq(), other.textseq()) else {
+        return false;
+    };
+    handle_tree(better) == handle_tree(other)
+        && text
+            .version
+            .is_some_and(|version| other_text.version.is_none_or(|other| version > other))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
+/// The holder that NCBI's scope takes for an id that no Bioseq of a data source holds itself
+/// (`CDataSource_ScopeInfo::x_GetSeqMatch`), of `held`: the distinct handles that the id matches
+/// weakly and a Bioseq of the data source holds, each with its holder (`x_FindBestTSE` of that
+/// handle). The scope walks the handles in their order (`GetMatchingHandles`, a set by
+/// `CSeq_id_Handle::operator<`) and takes each one that the one it took before is not better than
+/// ([`better_handle`]), so a handle better than every other wins in any order. That order is
+/// `mask_handle_order` of the packed values, then the memory address, which no pure function
+/// knows: the handles of one packed value (every unpacked one) are walked in each of their orders,
+/// and `None` where two orders end at two holders (`gb|X.1|` and `tpg|X.2|`, two trees). The one
+/// owner of this choice: the archive's listed record (`report::db_subject::archive_listed`) and
+/// blast_formatter's `-subject` Bioseqs and loaded database sequences (line DBID item s7wk-a11).
+pub(crate) fn weak_match_choice<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Option<T> {
+    use super::mask_handle::{mask_handle_order, mask_handle_packed};
+    let better = |a: usize, b: usize| better_handle(held[a].0, held[b].0);
+    let mut order: Vec<(u64, usize)> = held
+        .iter()
+        .enumerate()
+        .map(|(at, (id, _))| (mask_handle_order(mask_handle_packed(id)), at))
+        .collect();
+    order.sort_unstable();
+    // The handles that the walk may have taken after the groups so far: within a group, of the
+    // handle taken before, the one it is better than every member of stays; else a member better
+    // than every other is taken (the one before is not better than it, as `better_handle` is
+    // transitive), else any member may be (a superset, which refuses at worst).
+    let mut taken: Vec<Option<usize>> = vec![None];
+    for group in order.chunk_by(|a, b| a.0 == b.0) {
+        let members = || group.iter().map(|&(_, at)| at);
+        let best = members().find(|&m| members().all(|o| o == m || better(m, o)));
+        let mut next = Vec::new();
+        for &before in &taken {
+            match (before, best) {
+                (Some(before), _) if members().all(|m| better(before, m)) => {
+                    next.push(Some(before))
+                }
+                (_, Some(best)) => next.push(Some(best)),
+                _ => next.extend(members().map(Some)),
+            }
+        }
+        next.sort_unstable();
+        next.dedup();
+        taken = next;
+    }
+    let mut holders = taken.into_iter().flatten().map(|at| held[at].1);
+    let first = holders.next()?;
+    holders.all(|holder| holder == first).then_some(first)
+}
+
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
 pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
     keys.extend(version_keys(id).map(|(own, _)| own));
@@ -561,8 +628,9 @@ pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
 
 /// What [`ScopeIndex`] finds for an id: one Bioseq (its number), or several, alike (NCBI takes
 /// the better weak match, `IsBetter`, else the later handle, or throws its conflict of TSEs:
-/// `blast_formatter`'s loaded database sequences take NCBI's choice,
-/// `QueryLookups::loaded_sequence`; the other callers refuse them).
+/// `blast_formatter`'s loaded database sequences and `-subject` Bioseqs take NCBI's choice among
+/// weak matches, [`weak_match_choice`], `QueryLookups::loaded_sequence` and `subject_finds`; the
+/// other callers refuse them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Finds {
     One(usize),
@@ -629,7 +697,7 @@ fn found_in(held: impl IntoIterator<Item = Held>) -> Option<Finds> {
 }
 
 /// The own keys of an id (`defline_set::scope_keys`: at most one key, room for two), made once
-/// for each lookup and add of the id that a caller asks ([`ScopeIndex::finds_own`],
+/// for each lookup and add of the id that a caller asks ([`ScopeIndex::finds_itself`],
 /// [`ScopeIndex::finds_first_added_own`], [`ScopeIndex::add_keys`]).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct OwnKeys {
@@ -878,26 +946,30 @@ impl ScopeIndex {
         self.finds_with(id, NameBlockers::Unknown)
     }
 
-    /// `finds` of a lookup whose handles' unpacked accessions are `blockers` (`weak_keys_with`).
+    /// `finds` of a lookup whose handles' unpacked accessions are `blockers` (`weak_keys_with`):
+    /// the Bioseq or Bioseqs of the id itself ([`ScopeIndex::finds_itself`]), else those that it
+    /// matches weakly ([`ScopeIndex::found_weakly`]).
     pub(crate) fn finds_with(&self, id: &ParsedSeqId, blockers: NameBlockers<'_>) -> Option<Finds> {
-        self.finds_own(&OwnKeys::of(id), id, blockers)
-    }
-
-    /// `finds_with` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of `id`).
-    pub(crate) fn finds_own(
-        &self,
-        own: &OwnKeys,
-        id: &ParsedSeqId,
-        blockers: NameBlockers<'_>,
-    ) -> Option<Finds> {
-        self.own_held(own)
-            .found()
+        self.finds_itself(&OwnKeys::of(id))
             .or_else(|| self.found_weakly(id, blockers))
     }
 
-    /// What the ids that `id` matches weakly find (`weak_keys_with`): `finds` where no own key of
-    /// `id` finds a Bioseq. The weak keys are made only there.
-    fn found_weakly(&self, id: &ParsedSeqId, blockers: NameBlockers<'_>) -> Option<Finds> {
+    /// What the own keys `own` of an id find ([`OwnKeys::of`]): the Bioseq or Bioseqs that hold
+    /// the id itself, which `finds` takes before any weak match (`None`: `finds` is
+    /// [`ScopeIndex::found_weakly`]), each key looked up once. `first_holding` is `Some` exactly
+    /// where this is.
+    pub(crate) fn finds_itself(&self, own: &OwnKeys) -> Option<Finds> {
+        self.own_held(own).found()
+    }
+
+    /// What the ids that `id` matches weakly find (`weak_keys_with`, of a lookup whose handles'
+    /// unpacked accessions are `blockers`): `finds_with` where no own key of `id` finds a Bioseq
+    /// ([`ScopeIndex::finds_itself`] is `None`). The weak keys are made only here.
+    pub(crate) fn found_weakly(
+        &self,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
         let mut weak = Vec::new();
         weak_keys_in(id, blockers, self.only_name_trees, &mut weak);
         self.found(&weak)
@@ -1311,21 +1383,28 @@ pub(crate) const UNSURE_FIND: &str = "whose Bioseq NCBI BLAST+'s scope gets for 
 /// else the handles of the rest of the run decide (another database sequence loaded or reported
 /// before, a query read with `-parse_deflines`): `Unsure`, which LOSAT refuses (line RG-KB item
 /// 12i-c: NCBI 2.17.0 gets `lcl|AB12|gb||AB12 ^A pir|AB12` for `pir|AB12` alone, and not where
-/// `gb|AB34|NAMEX` is reported in the same run).
+/// `gb|AB34|NAMEX` is reported in the same run). Where the lookup knows the handles' unpacked
+/// accessions (`blockers`: `NameBlockers::Known`, which hold those of `registered`; line RG-F3
+/// item WKF), they decide that skipped match ([`weak_match_holds_with`]), and nothing is
+/// `Unsure`; the other callers ask with `NameBlockers::Unknown`.
 pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     bioseq: &[ParsedSeqId],
     registered: impl Fn() -> I,
     id: &ParsedSeqId,
+    blockers: NameBlockers<'_>,
 ) -> LoadedFind {
     let mut unsure = false;
     for held in bioseq {
         match scope_find_keys(held, id) {
             KeysFind::None => {}
             KeysFind::Own => return LoadedFind::Found,
-            KeysFind::Weak if weak_match_holds(id, held) => return LoadedFind::Found,
+            KeysFind::Weak if weak_match_holds_with(id, held, blockers) => {
+                return LoadedFind::Found
+            }
             // The keys widen the exact rule of the pair: no match, except NCBI's skipped
             // `eOnlyName` match of a packed `pir` or `prf` accession, which the tree's handles
-            // decide.
+            // decide (known handles have decided it above).
+            KeysFind::Weak if matches!(blockers, NameBlockers::Known(..)) => {}
             KeysFind::Weak => {
                 if let Some(prefix) = skipped_name_prefix(id, held) {
                     let tree = super::mask_handle::handle_tree(held);

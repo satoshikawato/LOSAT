@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 168] = [
+const REFUSED_ROWS: [RefusedRow; 174] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1358,6 +1358,71 @@ const REFUSED_ROWS: [RefusedRow; 168] = [
         ncbi_status: 255,
         ncbi_err: "GetFrame",
         losat_err: "the query frame on the minus strand of a query location of a local or SRA Seq-id",
+    },
+    // One Bioseq the subject of two hits of a query (ids of it that do not match, NCBI's archive of
+    // a search of subject records it takes for one sequence): NCBI's query-anchored rows are per
+    // Bioseq (`CAlnMix`), and after a sort it joins hits whose ids match where they follow each
+    // other; LOSAT's hits stay the runs of the Seq-aligns (line DBID s7wk-a11 fix 3).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "a11_x9_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "a11_x9_0s4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    // Two hits of a query whose subject no sequence holds (the local id `nowhere`, apart in the
+    // archive), which `-sorthits 1` puts next to each other: NCBI joins them in one hit after the
+    // sort, LOSAT's hits stay the runs of the Seq-aligns (line DBID #1936 fix 15, review 15 B1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_db_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "two hits of matching subject ids that the sort",
+    },
+    // A held subject (AB000013) in two hits of a query with only a hit of a subject that no
+    // sequence holds (`nowhere`) between them, at -outfmt 1: NCBI's `CAlnMix` makes one sequence
+    // of both hits, whose first row takes the segment that its sort by length puts first, where
+    // LOSAT's rows are per hit. In nb_aba_x4_1 the later hit's segment is the longer (NCBI shows
+    // its row first; LOSAT's rows differed); in nb_aba_dbctl_1 the two are of one length, where
+    // they agree, refused all the same (line DBID #1936 fix 16, review 16 B1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_dbctl_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_x4_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
+    // A `-subject` Bioseq (gb||LOCUSZ one) shown in the hit of another whose ids match (emb||LOCUSZ
+    // two) and the first of a later hit, at -outfmt 1: NCBI's `CAlnMix` makes one sequence of it
+    // whichever hit shows it, whose first row is its longer segment (the later hit's), where
+    // LOSAT's rows are per hit (line DBID #1936 fix 17, review 17 B1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_jh2_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).

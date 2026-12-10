@@ -8,13 +8,10 @@ fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
 }
 
 /// The file `name` of the test's directory `dir` as NCBI's messages name it
-/// (`canonical_volume_path`): the directory as the database reader names it (`ncbi_dir`: on
-/// Windows as the test made it, a short name such as `RUNNER~1` kept, with no `\\?\` prefix).
+/// (`recorded_volume_path`): the volume's path as the reader recorded it, here as the test made
+/// it (no link followed, no `\\?\` prefix, a short name such as `RUNNER~1` kept).
 fn shown(dir: &Path, name: &str) -> String {
-    crate::utils::test_dir::ncbi_dir(dir)
-        .join(name)
-        .display()
-        .to_string()
+    dir.join(name).display().to_string()
 }
 
 /// The columns `from..to` of the profile `oid`, as a hit of one segment reads them.
@@ -181,6 +178,26 @@ fn a_missing_file_is_ncbis_error() {
             "Cannot memory map RPS-BLAST database file: {}",
             shown(&dir, "cd.wcounts")
         )
+    );
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-261
+#[test]
+fn a_volume_found_in_a_relative_blastdb_keeps_its_relative_name() {
+    // NCBI's search path keeps a relative `BLASTDB` relative, and the reader records the volume
+    // that it finds there so: NCBI's deltablast with `BLASTDB=tests/db_search/delta` and
+    // `-rpsdb prof_rps` names `tests/db_search/delta/prof_rps.wcounts` (the fixture row
+    // `db.dl.rpsonly.bdb.0`), not the path from the root that `canonicalize` gave. Unit tests run
+    // in the package's directory; `prof_rps` has no `.wcounts`.
+    let base = Path::new("tests/db_search/delta/prof_rps");
+    assert!(base.with_extension("rps").is_file(), "run from LOSAT/");
+    let Err(RpsOpenError::Ncbi(text)) = CdProfileFiles::open(base, "DELTABLAST") else {
+        panic!("expected NCBI's error");
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        "Cannot memory map RPS-BLAST database file: tests/db_search/delta/prof_rps.wcounts"
     );
 }
 

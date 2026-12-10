@@ -322,6 +322,15 @@ pub(crate) enum ShownSubjects<'a> {
 }
 
 impl<'a> ShownSubjects<'a> {
+    /// The archive's listing of the run's `-subject` records (`RecordsParsed::with_listing`);
+    /// each its own for a database.
+    pub(crate) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
+        match self {
+            ShownSubjects::Fasta { parsed, .. } => &parsed.listing,
+            ShownSubjects::Database { .. } => crate::report::db_subject::ArchiveListing::own(),
+        }
+    }
+
     /// The Seq-align id of subject `index` (`subjects`, the records of the report's subjects): a
     /// `-subject` record's (`FastaRecord::seq_id`), a reported database sequence's
     /// (`query_anchored::database_seq_id`).
@@ -396,19 +405,13 @@ impl<'a> ShownSubjects<'a> {
 /// by one's ids (`db_subject::refuse_weak_records`), made where `RecordsParsed::of` reads them; the
 /// other formats' refusals come with each batch's reports (`RecordsParsed::refuse_weak_records`).
 pub(crate) fn refuse_archived_records(
-    subjects: &[FastaRecord],
+    listing: &crate::report::db_subject::ArchiveListing,
     options: &ResolvedOptions,
 ) -> Result<()> {
     if i32::from(options.outfmt) != crate::blastinput::app::output_format::ARCHIVE_FORMAT {
         return Ok(());
     }
-    let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
-    crate::report::db_subject::refuse_weak_records(
-        &believed,
-        |_| true,
-        crate::report::db_subject::RecordLookups::Archive,
-        options.app.name(),
-    )
+    listing.check(options.app.name())
 }
 
 /// The records of a subject set whose ids `-parse_deflines` read, by subject index: as subjects
@@ -422,7 +425,10 @@ pub(crate) struct RecordsParsed {
     /// each format's reports are those of its command line's run, `render_queries_with`), for
     /// LOSAT's refusal of the records that NCBI's scope takes for one
     /// (`db_subject::refuse_weak_batches`).
-    hits: std::cell::RefCell<Vec<crate::report::db_subject::RecordHits>>,
+    hits: std::cell::RefCell<crate::report::db_subject::FormatRecordHits>,
+    /// The archive's listing of the run's `-subject` records (`db_subject::archive_listed`),
+    /// made once by the run before its search (`with_listing`).
+    listing: crate::report::db_subject::ArchiveListing,
 }
 
 /// `sseqid`, `sacc` and `saccver` (`None` where the lookup throws, `ParsedSubject::tabular_ids`),
@@ -434,6 +440,20 @@ pub(crate) struct RecordTabularIds {
 }
 
 impl RecordsParsed {
+    /// The archive's listing of the run's `-subject` records (`with_listing`).
+    pub(crate) fn archive_listing(&self) -> &crate::report::db_subject::ArchiveListing {
+        &self.listing
+    }
+
+    /// The records with the run's archive listing `listing` (`ArchiveListing::of_run`).
+    pub(crate) fn with_listing(
+        mut self,
+        listing: crate::report::db_subject::ArchiveListing,
+    ) -> Self {
+        self.listing = listing;
+        self
+    }
+
     /// LOSAT's refusal of the records `subjects` that NCBI's scope takes for one where it looks
     /// them up one by one, in the reports of the format `options` (the run's report `report`,
     /// `LocalReport::report`) of the query batch `batches` (one call of `render_queries_with`),
@@ -453,11 +473,15 @@ impl RecordsParsed {
         let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt)),
             options.tabular_report(),
+            options.report_sort(),
             crate::blastinput::app::Program::Blastx,
         ) else {
             return Ok(());
         };
         let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
+        // The lists in the reports' order (`BatchResults::put_in_report_order`): the reads in
+        // NCBI's order (`db_subject::SeqAlignReads`).
+        debug_assert!(batches.iter().all(|batch| batch.in_report_order));
         let with_hits = || {
             batches
                 .iter()
@@ -466,17 +490,19 @@ impl RecordsParsed {
                 .map(|list| list.oid)
         };
         let mut hits = self.hits.borrow_mut();
-        if hits.len() <= report {
-            hits.resize_with(report + 1, Default::default);
-        }
+        let hits = hits.format(report);
         crate::report::db_subject::refuse_weak_batches(
             &believed,
             lookups,
-            &hits[report],
-            [(prefetch.loads_one_by_one(), with_hits())],
+            &self.listing,
+            hits,
+            [(
+                prefetch.loads_one_by_one(),
+                crate::report::db_subject::SeqAlignReads::of_report(with_hits()),
+            )],
             options.app.name(),
         )?;
-        hits[report].add(with_hits());
+        hits.add(with_hits());
         Ok(())
     }
 
@@ -539,6 +565,7 @@ impl RecordsParsed {
             subjects,
             tabular,
             hits: std::cell::RefCell::default(),
+            listing: crate::report::db_subject::ArchiveListing::default(),
         })
     }
 }

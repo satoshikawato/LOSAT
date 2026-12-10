@@ -48,6 +48,191 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
     assert!(!included(f64::NAN, 0.002));
 }
 
+// Line DBID item s7wk-pscut (probes `blastdb-ids-20261021/R/ad70/pscut/i1/probe/` pscut, psi2off,
+// psi1off, psw2; review 1, `R/ad71/pscutrv1/work/p/` p1, ge8, pw2f): NCBI 2.17.0's scope holds,
+// after a query batch whose prefetch runs, every `-subject` record of its Seq-aligns before
+// psiblast's `-max_target_seqs` cut; after one that reads one by one, the records that the rows of
+// its reports read (none for outfmt 8 or a table of fields that read no subject) and then those
+// that its PSSM reads (a Seq-align below `-inclusion_ethresh`), in their order, each read a lookup
+// that can find another record weakly.
+#[test]
+fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() {
+    use super::super::report_prep::RecordReads;
+    use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
+    let list = |subject: u32, e_value: f64| {
+        let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
+            identity: 0.0,
+            length: 1,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 1,
+            s_start: 1,
+            s_end: 1,
+            e_value,
+            bit_score: 10.0,
+            num_ident: 0,
+            query_frame: 0,
+            query_length: 0,
+            q_idx: 0,
+            s_idx: subject,
+            raw_score: 10,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: 0,
+        });
+        hsp.e_value = e_value;
+        BlastpHspList {
+            oid: subject,
+            query_index: 0,
+            hsps: vec![hsp],
+            best_evalue: e_value,
+        }
+    };
+    // Query 0's batch prefetches: subjects 2 and 0, cut to 2. Query 1's reads one by one: subjects
+    // 1, 0 (both below the inclusion threshold) and 3 (above it), cut to 1.
+    let uncut = || {
+        let hit_list = |lists: Vec<BlastpHspList>| {
+            let mut hit_list = BlastpHitList::new(100);
+            hit_list.hsplist_count = lists.len();
+            hit_list.hsplist_array = lists;
+            Some(hit_list)
+        };
+        vec![
+            hit_list(vec![list(2, 1e-30), list(0, 1e-20)]),
+            hit_list(vec![list(1, 1e-50), list(0, 1e-40), list(3, 1.0)]),
+        ]
+    };
+    let one_by_one = |query: usize| query == 1;
+    let cut = |hit_lists: &mut Vec<Option<BlastpHitList>>| {
+        for hit_list in hit_lists.iter_mut().flatten() {
+            hit_list.prune_by_size(1);
+        }
+    };
+    use crate::report::tabular::SubjectFetch;
+    let reads = |pssm: bool, rows: SubjectFetch| {
+        let mut hit_lists = uncut();
+        let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
+        if pssm {
+            reads.add_pssm_reads(&hit_lists, (0.002, true));
+        }
+        cut(&mut hit_lists);
+        reads.add_report_reads(&hit_lists, one_by_one, [rows]);
+        reads
+    };
+    let all = |reads: &RecordReads,
+               part: fn(&RecordReads, std::ops::Range<usize>) -> Vec<usize>| {
+        [part(reads, 0..1), part(reads, 1..2), part(reads, 0..2)]
+    };
+    let loads = |reads: &RecordReads, queries| reads.format_loads(queries, None).collect();
+    let pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries, false).collect();
+    // What the first format's run holds after the queries (`FormatRecordHits`): its loads and
+    // the PSSM's reads.
+    let held = |reads: &RecordReads, queries: std::ops::Range<usize>| {
+        reads
+            .format_loads(queries.clone(), None)
+            .chain(reads.pssm_reads(queries, false))
+            .collect()
+    };
+    // The prefetch loads the record beyond the cut (pscut); the reports of the batch that reads
+    // one by one read the one that they show, and then the PSSM reads the included ones in their
+    // order, also beyond the cut, not the one above the threshold (psi2off, psw2, p1). The PSSM of
+    // the batch that prefetches reads the records that its prefetch loaded: they add no record to
+    // what the run holds, and the archive's check takes them (line DBID item VUB, z.ps.sp.VU.B.pm).
+    let with_pssm = reads(true, SubjectFetch::Every);
+    assert_eq!(all(&with_pssm, loads), [vec![2, 0], vec![1], vec![2, 0, 1]]);
+    assert_eq!(
+        all(&with_pssm, pssm),
+        [vec![2, 0], vec![1, 0], vec![2, 0, 1, 0]]
+    );
+    // The archive's check takes the reads of a PSSM that reaches a file (`-out_pssm`, the next
+    // round's with the rounds' files); one that reaches only the next round's search, whose
+    // archive NCBI does not write (x.ps.i2.{B,C}: round 1's archive, then exit 3), it leaves out,
+    // while the run holds its reads as before.
+    let archive_pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries, true).collect();
+    assert_eq!(all(&with_pssm, archive_pssm), all(&with_pssm, pssm));
+    let unfiled = {
+        let hit_lists = uncut();
+        let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
+        reads.add_pssm_reads(&hit_lists, (0.002, false));
+        reads
+    };
+    assert_eq!(all(&unfiled, archive_pssm), [vec![], vec![], vec![]]);
+    assert_eq!(all(&unfiled, pssm), all(&with_pssm, pssm));
+    assert_eq!(
+        all(&with_pssm, held),
+        [vec![2, 0, 2, 0], vec![1, 1, 0], vec![2, 0, 1, 2, 0, 1, 0]]
+    );
+    // Without a PSSM, a batch that reads one by one holds what its reports read (psi1off).
+    let without = reads(false, SubjectFetch::Every);
+    assert_eq!(all(&without, held), [vec![2, 0], vec![1], vec![2, 0, 1]]);
+    // Reports that read no subject (outfmt 8, a table of fields that read none): the PSSM's reads
+    // alone (ge8, pw2f); without a PSSM, nothing.
+    let seq_annot = reads(true, SubjectFetch::Never);
+    assert_eq!(all(&seq_annot, loads), [vec![2, 0], vec![], vec![2, 0]]);
+    assert_eq!(
+        all(&seq_annot, held),
+        [vec![2, 0, 2, 0], vec![1, 0], vec![2, 0, 2, 0, 1, 0]]
+    );
+    assert_eq!(
+        all(&reads(false, SubjectFetch::Never), held),
+        [vec![2, 0], vec![], vec![2, 0]]
+    );
+    // A library call that writes several formats reads by each format's rows (review 2 of line
+    // DBID item s7wk-pscut, S3: formats 8, then 6 with `sseqid`); the scope holds the first's.
+    let mut hit_lists = uncut();
+    let mut formats = RecordReads::prefetched(&hit_lists, one_by_one);
+    cut(&mut hit_lists);
+    formats.add_report_reads(
+        &hit_lists,
+        one_by_one,
+        [
+            SubjectFetch::Never,
+            SubjectFetch::Every,
+            SubjectFetch::Never,
+        ],
+    );
+    let of = |rows| {
+        [0..1, 1..2, 0..2].map(|queries| formats.format_loads(queries, rows).collect::<Vec<_>>())
+    };
+    assert_eq!(of(None), [vec![2, 0], vec![], vec![2, 0]]);
+    assert_eq!(of(Some(SubjectFetch::Never)), of(None));
+    assert_eq!(
+        of(Some(SubjectFetch::Every)),
+        [vec![2, 0], vec![1], vec![2, 0, 1]]
+    );
+    assert_eq!(all(&formats, held), [vec![2, 0], vec![], vec![2, 0]]);
+    let later = formats.numbered_from(5);
+    assert_eq!(
+        later
+            .format_loads(1..2, Some(SubjectFetch::Every))
+            .collect::<Vec<_>>(),
+        [6]
+    );
+    // No `-subject` records with parsed ids: none.
+    assert_eq!(all(&RecordReads::default(), held), [vec![], vec![], vec![]]);
+    // Line DBID item s7wk-dl (probes `blastdb-ids-20261021/R/ad71/s7dl/probe/` dlnc0, dlp1): a call
+    // of deltablast's round 1 whose subject set is the run's subject 5 alone reads by the run's
+    // indices, its loads and its PSSM's reads; from 0, the call's own.
+    let later = reads(true, SubjectFetch::Every).numbered_from(5);
+    assert_eq!(all(&later, loads), [vec![7, 5], vec![6], vec![7, 5, 6]]);
+    assert_eq!(
+        all(&later, pssm),
+        [vec![7, 5], vec![6, 5], vec![7, 5, 6, 5]]
+    );
+    assert_eq!(
+        all(&reads(true, SubjectFetch::Every).numbered_from(0), held),
+        all(&with_pssm, held)
+    );
+    // The refusal of the batches that read one by one takes these (`db_subject::
+    // refuse_weak_reads`, tested in `report::db_subject`'s tests): pscut's `gb||LOCUSZ` finds the
+    // prefetched `emb||LOCUSZ` (query 0's subject 0 above) weakly.
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:370-381 (cited at
 // `BlastpReports::held_of`).
 // A deltablast `-show_domain_hits` domain section's XML2 and JSON report is joined by its query's
@@ -58,7 +243,7 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
 #[test]
 fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
     let carries = crate::algorithm::blastp::held_report::HeldCarries::default();
-    let record_hits = std::sync::Mutex::new(crate::report::db_subject::RecordHits::default());
+    let record_hits = super::super::RunRecords::default();
     let section = DomainCall {
         query: 0,
         ordinal: 0,

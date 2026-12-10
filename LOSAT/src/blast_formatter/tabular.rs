@@ -328,7 +328,7 @@ fn check_mixed_alternatives(
         }
     };
     if spec.has(TabularField::QuerySeqId) {
-        let mut seen_queries = vec![false; queries.len() + lookups.rows.len()];
+        let mut seen_queries = vec![false; lookups.entries(queries)];
         for plan in plans {
             for row in &plan.rows {
                 let q_idx = row.query as usize;
@@ -2148,6 +2148,11 @@ impl<'r> QueryLookups<'r> {
         }
     }
 
+    /// How many queries `entry` gives, of the queries `queries`: theirs, then the rows' others.
+    pub(super) fn entries(&self, queries: &[QueryEntry<'_>]) -> usize {
+        queries.len() + self.rows.len()
+    }
+
     /// The query of the index `at` that `ScopeBioseqs::row_query` gives, of the queries
     /// `queries`.
     pub(super) fn entry<'s>(
@@ -2540,6 +2545,33 @@ impl SubjectSource {
             SubjectSource::NoBioseq(subject) => ScopeSequence::Unresolved(
                 FoundKey::of(subject.alignment_id()).expect("an id of `asks_no_server`"),
             ),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/include/objmgr/bioseq_handle.hpp:860-863
+    // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+    /// Whether the Bioseq that NCBI's scope finds for the source is a protein (`IsProtein`: its
+    /// molecule is `aa`, so not for `other` or none), the one owner of a subject row's molecule
+    /// in the reports that read it (`CAlnMixSeq::m_IsAA`): a database's sequence type, a
+    /// `-subject` Bioseq's (`subjects`) or a query Bioseq's (`queries`) `Seq-inst.mol`, which can
+    /// be of another kind than the program's subjects. A query given as a location keeps its
+    /// sequence's kind (`QueryEntry::nucleotide`).
+    pub(super) fn found_protein(
+        &self,
+        subjects: &[Bioseq<'_>],
+        queries: &[QueryEntry<'_>],
+        db: Option<&SeqDb>,
+    ) -> bool {
+        let aa =
+            |bioseq: Bioseq<'_>| bioseq.molecule() == crate::report::archive::read::queries::MOL_AA;
+        match *self {
+            SubjectSource::Database { .. } => {
+                db.expect("a database subject").seqtype() == SeqType::Protein
+            }
+            SubjectSource::Bioseq(at) => aa(subjects[at]),
+            SubjectSource::Query(at) => queries[at].bioseq().map_or(!queries[at].nucleotide, aa),
+            // No Bioseq for the scope to find; left out of the sections (`section_hsps`).
+            SubjectSource::NoBioseq(_) => false,
         }
     }
 

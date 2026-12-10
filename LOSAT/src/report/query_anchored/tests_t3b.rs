@@ -177,7 +177,7 @@ fn section(
     let mut hsps = if translated {
         Hsps::of_translated_subjects()
     } else {
-        Hsps::default()
+        Hsps::of_nucleotides()
     };
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, sframe, btop) in rows {

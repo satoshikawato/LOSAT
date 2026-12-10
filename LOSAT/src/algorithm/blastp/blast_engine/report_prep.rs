@@ -1155,7 +1155,8 @@ pub(super) fn prefetch_reported_subjects(
     // The texts of the loads of a held report that the call makes (`HitLoads::made`), where NCBI
     // makes it; on psiblast's and deltablast's rounds, which hand the run's record of loads from
     // call to call, the loads made at an arrival (not at the epilog) go into the call's note
-    // (`arrived`, `BlastpDatabase::note_call_loads`), up to the `Hit` whose load throws.
+    // (`arrived`, `BlastpDatabase::note_call_loads`), up to the `Hit` whose load throws and fails
+    // the report, without the `Hit`s whose loads throw.
     let mut held_arrivals: Vec<crate::report::blast_xml2::HeldArrival> = Vec::new();
     let mut arrived: Vec<crate::report::db_subject::HeldHit> = Vec::new();
     let mut arrive = |made: &crate::report::db_subject::HeldMade, epilog: bool| -> Result<()> {
@@ -1173,12 +1174,17 @@ pub(super) fn prefetch_reported_subjects(
                 .thrown
                 .map_or(hits.len(), |thrown| thrown.min(hits.len()));
             // A `Hit` that the arrival's scope finds as a query, carried or the call's own, loads
-            // nothing (`CallReads::held_found`).
+            // nothing (`CallReads::held_found`); one whose load throws (`HitLoad::Throws`, a `Hit`
+            // that the `catch` writes) loads nothing either, as the one that fails the report.
             arrived.extend(
                 hits.into_iter()
                     .take(loaded)
                     .enumerate()
-                    .filter(|&(place, _)| !call_reads.finds_held(made, place))
+                    .filter(|&(place, _)| {
+                        !call_reads.finds_held(made, place)
+                            && made.answers.get(place)
+                                != Some(&crate::report::db_subject::HitLoad::Throws)
+                    })
                     .map(|(_, hit)| hit),
             );
         }

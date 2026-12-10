@@ -8937,6 +8937,15 @@ impl AfterThrow {
         )
     }
 
+    /// Whether the throw leaves the report (or the run) at the `Hit` whose load throws, so that
+    /// none of its later `Hit`s loads (`EndsRun`, `EndsReport`); after the others the `catch`
+    /// writes the `Hit` and each later `Hit` loads its own Seq-align id. The one rule of the
+    /// report's walk ([`HitLoads::of_call`]) and of its held reports (`HitLoads::make_held`,
+    /// `HitLoads::hand_held_on`).
+    pub fn ends_report(self) -> bool {
+        matches!(self, AfterThrow::EndsRun | AfterThrow::EndsReport)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1588-1611 (cited at
     // `report::pairwise::HtmlRows::end`)
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3904-3907
@@ -10291,13 +10300,13 @@ pub struct HeldHit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldHitCheck {
     /// Nothing: the load gives the record that the call of the report wrote (the subject's own,
-    /// checked in that call), or a later `Hit` of the report throws and the load finds the
+    /// checked in that call), or a later `Hit`'s throw fails the report and the load finds the
     /// subject.
     Nothing,
     /// The texts of the load, another sequence's blob, whose taxonomy texts can differ from the
     /// subject's (`shared::check_prefetched_parsed`): the record that the call of the report wrote
-    /// is that sequence's (`HeldHit::written`), or a later `Hit` of the report throws (no record
-    /// of the report is written).
+    /// is that sequence's (`HeldHit::written`), or a later `Hit`'s throw fails the report (no
+    /// record of the report is written).
     Texts,
     /// This load checked as a call's own `Hit`s' are (`ParsedSubject::fetched`): the load gives
     /// another sequence than the one whose record the call of the report wrote, or is refused; or
@@ -10309,7 +10318,7 @@ pub enum HeldHitCheck {
 
 impl HeldHit {
     /// What LOSAT checks of the `Hit`'s load `load` where a later call made its report, after
-    /// which a later `Hit` of the report threw or not (`report_fails`).
+    /// which a later `Hit`'s throw failed the report or not (`report_fails`).
     pub fn check_load(&self, load: HitLoad, report_fails: bool) -> HeldHitCheck {
         let Some(subject) = self.subject.as_deref() else {
             return HeldHitCheck::Nothing;
@@ -10368,11 +10377,14 @@ pub enum HeldKey {
 /// A held report that NCBI made in a call's walk ([`HitLoads::made`]): at the arrival of report
 /// `at` of those given (after its batch's prefetch; the number of the reports for the epilog), its
 /// `Hit`s in the order of their loads, what each `Hit`'s load there gave (`answers`, by place, up
-/// to the one that threw; `HitLoad::Loaded` for a `Hit` that no format of the run reads, and for
+/// to the one whose throw fails the report; `HitLoad::Throws` for a `Hit` that the `catch` writes,
+/// the Bioseq's build alone throwing, after which the next `Hit` loads its own Seq-align id;
+/// `HitLoad::Loaded` for a `Hit` that no format of the run reads, and for
 /// one without parsed Seq-ids: the record that the writers write for the `Hit` at the made point,
 /// a `Key`'s and a `Carried` one's alike; empty for a run whose formats refuse a lookup that
 /// throws, whose loads come in any order, `HitLoads::held_unordered`), and the place among them
-/// of the `Hit` whose load threw (`thrown`) and its exception (`exception`): no `Hit` after it is
+/// of the `Hit` whose load threw and failed the report (`thrown`, [`AfterThrow::ends_report`])
+/// and its exception (`exception`): no `Hit` after it is
 /// loaded, and the report fails there (outfmt 15 and 16 leave it out with the exception's post,
 /// 13 and 14 end the run). `made_first`: the walk made it as it entered its first batch, before
 /// that batch's prefetch (`at` 0, [`CallReads::held_made_first`]): the report that a result of
@@ -10865,8 +10877,9 @@ impl HitLoads {
         // The reports given, of which the run reaches those before the first that comes after
         // its end (`reached`).
         let mut given = 0;
-        // The batch whose prefetch ran last (`ScopeWalk::bulk`), by the index of its first report.
-        let mut prefetched = None;
+        // The batch whose prefetch ran last (`ScopeWalk::bulk`), by the index of its first report,
+        // with its end (`batch_end`).
+        let mut prefetched: Option<(usize, usize)> = None;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2399
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
         // The held report's `Hit`s not loaded yet (`CallReads::held`): those that the calls before
@@ -10920,14 +10933,15 @@ impl HitLoads {
                 // ended before.
                 if ended.get() {
                     passed.extend(keys.keys());
-                } else if prefetched.is_none_or(|first| !same_batch(reports, first, report)) {
+                } else if prefetched.is_none_or(|(_, end)| report >= end) {
                     // The batch's other calls' subjects load in the walk's first prefetch, in
                     // one pass with the call's own (`CallReads::batch_pass`).
                     if prefetched.is_none() {
                         loads.batch_pass.clone_from(&call.batch_pass);
                     }
-                    prefetched = Some(report);
-                    let (shown_keys, further) = batch_prefetch_set(reports, report, call);
+                    let end = batch_end(reports, report);
+                    prefetched = Some((report, end));
+                    let (shown_keys, further) = batch_prefetch_set(reports, report..end, call);
                     let subjects: Vec<(usize, &ParsedSubject)> = shown_keys
                         .iter()
                         .chain(&further)
@@ -11004,7 +11018,7 @@ impl HitLoads {
                     // read each other subject with parsed Seq-ids. No writer reads a held
                     // report's `Hit`s in its batch's cache: they are read where it is made
                     // (`make_held`, `hand_held_on`).
-                    let batch = prefetched.map(|first| reports[first].0.batch);
+                    let batch = prefetched.map(|(first, _)| reports[first].0.batch);
                     let cached = !call.held;
                     reserve_keys(
                         if cached { &mut loaded } else { &mut counted },
@@ -11170,7 +11184,7 @@ impl HitLoads {
                 // the run.
                 let ends_run =
                     after == AfterThrow::EndsRun || (run.first_row_ends && range.start == 0);
-                thrown = ends_run || after == AfterThrow::EndsReport;
+                thrown = ends_run || after.ends_report();
                 if thrown {
                     loads.stops_report.insert(first);
                 }
@@ -11586,10 +11600,13 @@ impl HitLoads {
     /// (after its batch's prefetch, `prefetched`; else as the walk enters its batch,
     /// `CallReads::held_made_first`, [`HeldMade::made_first`]; for the number of the reports, the
     /// epilog): each `Hit` loads
-    /// its subject ([`ScopeWalk::load`], in the scope of that arrival) until one throws, which the
-    /// held report's `Hit` of the XML2 and JSON documents does not catch: no `Hit` after it loads,
-    /// and where the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the run
-    /// ends at this arrival, though its batch was prefetched ([`HitLoads::prefetches`]). The report
+    /// its subject ([`ScopeWalk::load`], in the scope of that arrival), each in its own `catch`:
+    /// where only the build of the subject's Bioseq throws (`bioseq_after: WritesHit`), the `Hit`
+    /// writes NCBI's caught form and the next `Hit` loads its own Seq-align id; a lookup's throw,
+    /// which the held report's `Hit` of the XML2 and JSON documents does not catch
+    /// ([`AfterThrow::ends_report`]), fails the report there: no `Hit` after it loads, and where
+    /// the run's formats end it there (`AfterThrow::EndsRun`, outfmt 13 and 14), the run ends at
+    /// this arrival, though its batch was prefetched ([`HitLoads::prefetches`]). The report
     /// is recorded ([`HitLoads::made`]) also where no format reads the subjects (`run` `None`:
     /// nothing throws or gives another sequence).
     fn make_held<'p>(
@@ -11679,9 +11696,16 @@ impl HitLoads {
                 }
                 HeldKey::Carried(carried) => self.carried[carried] = HitLoad::Throws,
             }
+            // Where the `Hit`'s `catch` writes it (the Bioseq's build alone throws,
+            // `bioseq_after: WritesHit`), each later `Hit` loads its own Seq-align id, as in the
+            // report's walk (`HitLoads::of_call`).
+            let (after, _) = run.end(subject.bioseq_load_throws());
+            if !after.ends_report() {
+                continue;
+            }
             thrown = Some(place);
             thrown_exception = Some(exception);
-            if run.after == AfterThrow::EndsRun {
+            if after == AfterThrow::EndsRun {
                 ended.set(true);
                 self.reached.get_or_insert(at);
                 self.ended_at_arrival = prefetched;
@@ -11707,13 +11731,15 @@ impl HitLoads {
     /// report's order (a `Hit` handed on to this call too, `HeldKey::Carried`, whose blob
     /// registers its ids for the later ones), as `HitLoads::make_held` loads them: another
     /// sequence (`HitLoad::Shown`, refused; its holder is the written one, after the loads
-    /// `loaded`), or the exception of a lookup that throws (no holder written), after which the
-    /// report's later `Hit`s load nothing; a `Hit` whose Seq-align id the scope of that arrival
-    /// finds as a query loads nothing (`CallReads::later_found`, where the call knows that scope;
-    /// as `make_held` there), nor a found one (`CallReads::found`) where the later call makes the
-    /// report in the batch's scope (not `CallReads::dropped`), which finds what the batch found.
-    /// The arrival's walk refuses a `Hit` for which it gives another sequence than written and
-    /// fails the report at the first that throws there.
+    /// `loaded`), or the exception of a load that throws (no holder written), after which the
+    /// report's later `Hit`s load nothing where the throw fails the report
+    /// ([`AfterThrow::ends_report`]) and each loads its own Seq-align id where the `Hit`'s `catch`
+    /// writes it (the Bioseq's build alone throws); a `Hit` whose Seq-align id the scope of that
+    /// arrival finds as a query loads nothing (`CallReads::later_found`, where the call knows that
+    /// scope; as `make_held` there), nor a found one (`CallReads::found`) where the later call
+    /// makes the report in the batch's scope (not `CallReads::dropped`), which finds what the batch
+    /// found. The arrival's walk refuses a `Hit` for which it gives another sequence than written
+    /// and fails the report at the first throw that fails it there.
     ///
     /// Returns the call's subjects (with their copies) whose `Hit` that making loads as itself or
     /// as another sequence after NCBI drops the call's batch (`CallReads::making_reads`): read by
@@ -11731,7 +11757,7 @@ impl HitLoads {
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) -> rustc_hash::FxHashSet<usize> {
-        let mut made = run.map(|_| walk.made_later(call.dropped));
+        let mut made = run.map(|run| (run, walk.made_later(call.dropped)));
         let mut reads = rustc_hash::FxHashSet::default();
         let mut thrown = false;
         // A load of a subject here vetoes its `true` (`made_found`, as the walk's end does for
@@ -11757,7 +11783,7 @@ impl HitLoads {
             // The scope of the arrival that makes the report finds a query for the id
             // (`CallReads::later_found`): nothing of it is loaded there, and the report writes
             // that query's record (`held_report::MadeRecord`), whatever the call writes now.
-            let (Some(made), Some(subject)) = (made.as_mut(), subject) else {
+            let (Some((run, made)), Some(subject)) = (made.as_mut(), subject) else {
                 continue;
             };
             if call.later_found(*hit) {
@@ -11777,7 +11803,9 @@ impl HitLoads {
                 HitLoad::Throws => subject.lookup_throws(),
                 _ => None,
             };
-            thrown = exception.is_some();
+            // A `Hit` that the `catch` writes (the Bioseq's build alone throws) leaves the later
+            // `Hit`s to load their own ids, as `make_held` does.
+            thrown = exception.is_some() && run.end(subject.bioseq_load_throws()).0.ends_report();
             if let HeldKey::Key(key) = *hit {
                 if vetoes {
                     for &copy in keys {
@@ -11957,7 +11985,8 @@ impl HitLoads {
     ) {
         let mut subjects: Vec<(usize, &ParsedSubject)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let mut prefetched = None;
+        // The end of the batch whose prefetch ran last (`batch_end`).
+        let mut prefetched_end = None;
         // Every other subject is loaded: those that the scope finds as a query in each report
         // that shows them, which no read of a report and no making of a held report reads
         // (`HitLoads::made_reads`, `HitLoads::held_unordered`), are not (`HitLoads::loaded`).
@@ -11977,9 +12006,10 @@ impl HitLoads {
                         subjects.extend(parsed(key).map(|subject| (key, subject)));
                     }
                 }
-            } else if prefetched.is_none_or(|first| !same_batch(reports, first, report)) {
-                prefetched = Some(report);
-                let (shown_keys, further) = batch_prefetch_set(reports, report, call);
+            } else if prefetched_end.is_none_or(|end| report >= end) {
+                let end = batch_end(reports, report);
+                prefetched_end = Some(end);
+                let (shown_keys, further) = batch_prefetch_set(reports, report..end, call);
                 let batch: Vec<(usize, &ParsedSubject)> = shown_keys
                     .iter()
                     .chain(&further)
@@ -13346,28 +13376,32 @@ fn described_line<'p>(
     Some(display.and_then(|display| walk.display_held(display.as_ref(), holder, line as u32)))
 }
 
-/// Whether the reports `one` and `other` (`other` after `one`) of `reports` are of one query
-/// batch: `other` names no batch (`ReportRead::batch`: the batch of the report before) or the
-/// batch of `one`, as do the reports between.
-fn same_batch(reports: &[(ReportRead, ReportKeys)], one: usize, other: usize) -> bool {
-    let batch = reports[one].0.batch;
-    reports[one + 1..=other]
+/// The end of the query batch of report `first` of `reports`, which the walks enter there: the
+/// first report after it that names a batch other than `first`'s (`ReportRead::batch`; a report
+/// that names none is read in the scope of the report before, so of the same batch; where `first`
+/// names none, any batch named ends it), else the end of `reports`. A later report is of
+/// `first`'s batch, with every report between, exactly where it comes before this end; one pass
+/// over the batch's reports, so the walks over a call's reports stay linear (line PAUD SIS-1: a
+/// test of each report against the batch's first rescanned the reports between, quadratic in a
+/// batch's reports).
+fn batch_end(reports: &[(ReportRead, ReportKeys)], first: usize) -> usize {
+    let batch = reports[first].0.batch;
+    reports[first + 1..]
         .iter()
-        .all(|(read, _)| read.batch.is_none() || read.batch == batch)
+        .position(|(read, _)| read.batch.is_some() && read.batch != batch)
+        .map_or(reports.len(), |at| first + 1 + at)
 }
 
-/// The prefetch set of the batch whose first report is `first` of `reports`: the subjects of its
-/// reports (as a set), and its further subjects that no report of it shows (`call`,
-/// [`CallReads::prefetched`]); not those that the batch's scope finds as a query
-/// ([`CallReads::found`]), whose Seq-align ids the scope resolves before the data loader's
+/// The prefetch set of the batch whose reports are `batch` of `reports` (its first report to its
+/// `batch_end`): the subjects of its reports (as a set), and its further subjects that no report
+/// of it shows (`call`, [`CallReads::prefetched`]); not those that the batch's scope finds as a
+/// query ([`CallReads::found`]), whose Seq-align ids the scope resolves before the data loader's
 /// prefetch, which then neither looks them up nor loads them.
 fn batch_prefetch_set(
     reports: &[(ReportRead, ReportKeys)],
-    first: usize,
+    batch: std::ops::Range<usize>,
     call: &CallReads,
 ) -> (std::collections::HashSet<usize>, Vec<usize>) {
-    let batch =
-        (first..reports.len()).take_while(|&at| at == first || same_batch(reports, first, at));
     let mut shown = std::collections::HashSet::new();
     let mut further = Vec::new();
     let any_found = !call.found.is_empty();

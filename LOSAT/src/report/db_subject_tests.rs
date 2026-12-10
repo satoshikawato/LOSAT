@@ -1989,6 +1989,106 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
     assert_eq!(loads.written.get(&0), Some(&None));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-418
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:459-510
+// Line PS, PS-DLTX-S2: each `Hit` of an XML2 or JSON report loads its own Seq-align id in its own
+// `catch`, the held report's too. Where only the build of a subject's Bioseq throws (its length
+// read after the `catch`), the `Hit` writes NCBI's caught form and the next `Hit` loads (another
+// such subject is caught again: probe `qxb.dualx.15`, Hit 3 written as `{"id": "pdb|1AB1|A"}`); a
+// lookup's throw fails the report and no later `Hit` loads (`AfterThrow::ends_report`). One rule
+// where the call makes the report (`make_held`) and where it hands it on (`hand_held_on`).
+#[test]
+fn a_held_hit_whose_bioseq_build_throws_leaves_the_later_hits_to_load() {
+    let dual = |mol: &str, ordinal: u32| {
+        sequence(
+            vec![pdb_id(mol, Some(321), None), pdb_id(mol, Some(65), None)],
+            ordinal,
+        )
+    };
+    let plain = |accession: &str, ordinal: u32| sequence(vec![gb(accession, 1)], ordinal);
+    let failed = sequence(vec![gb("AAA00002", 1)], 1).found_instead(Some(FoundInstead::Failed(
+        LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO),
+    )));
+    // Outfmt 15 (`FormatThrow::of`): a lookup's throw ends the report, the Bioseq's build's alone
+    // writes the `Hit`.
+    let run = RunThrow {
+        bioseq_after: AfterThrow::WritesHit,
+        ..RunThrow::every_row(AfterThrow::EndsReport)
+    };
+    let caught = vec![dual("1AB1", 0), plain("AAA00001", 1), dual("1AB2", 2)];
+    let failing = vec![dual("1AB1", 0), failed, plain("AAA00003", 2)];
+    assert!(caught[0].bioseq_load_throws() && caught[2].bioseq_load_throws());
+    assert!(!failing[1].bioseq_load_throws() && failing[1].lookup_throws().is_some());
+    let held = CallReads {
+        held: true,
+        epilog: true,
+        ..CallReads::default()
+    };
+    // The query's report, read one by one, is made at the epilog.
+    let made = |parsed: &[ParsedSubject]| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(run),
+            vec![(
+                ReportRead {
+                    one_by_one: true,
+                    batch: Some(0),
+                    prefetch_fails: false,
+                },
+                ReportKeys::Entries(vec![Some(0), Some(1), Some(2)]),
+            )],
+            |key: usize| parsed.get(key),
+            |_: usize, _: usize| 0,
+            (&held, NO_HOLDER_LINES),
+        )
+    };
+    let loads = made(&caught);
+    assert_eq!(
+        loads.made(),
+        &[HeldMade {
+            at: 1,
+            hits: vec![HeldKey::Key(0), HeldKey::Key(1), HeldKey::Key(2)],
+            answers: vec![HitLoad::Throws, HitLoad::Loaded, HitLoad::Throws],
+            thrown: None,
+            exception: None,
+            made_first: false,
+        }]
+    );
+    assert!(loads.thrown(0).is_some() && loads.thrown(2).is_some());
+    assert_eq!(loads.load(2), HitLoad::Throws);
+    assert!(!loads.run_ended() && loads.held_failure().is_none());
+    let loads = made(&failing);
+    assert_eq!(loads.made()[0].thrown, Some(1));
+    assert_eq!(loads.made()[0].exception, failing[1].lookup_throws());
+    assert_eq!(
+        loads.made()[0].answers,
+        vec![HitLoad::Throws, HitLoad::Throws]
+    );
+    assert_eq!(loads.load(2), HitLoad::Unread);
+    // Handed on: the same loads in the later call's walk.
+    let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    let none = rustc_hash::FxHashSet::default();
+    let handed = |parsed: &[ParsedSubject]| {
+        let mut loads = HitLoads::default();
+        let mut pending: Vec<_> = (0..3).map(|key| (HeldKey::Key(key), vec![key])).collect();
+        let mut passed = rustc_hash::FxHashSet::default();
+        loads.hand_held_on(
+            &mut pending,
+            (Some(run), &CallReads::default()),
+            &walk,
+            &|key: usize| parsed.get(key),
+            (&none, &mut passed),
+        );
+        (loads, passed)
+    };
+    let (loads, passed) = handed(&caught);
+    assert!(loads.throws.contains_key(&0) && loads.throws.contains_key(&2));
+    assert!(passed.is_empty());
+    let (loads, passed) = handed(&failing);
+    assert!(loads.throws.contains_key(&0) && loads.throws.contains_key(&1));
+    assert!(!loads.throws.contains_key(&2) && passed.contains(&2));
+}
+
 // Line PS, PS15b-5 (fix 3): psiblast's first round of `-num_iterations 2` hands its held report on
 // to the second round (`HitLoads::hand_held_on`) and makes its bytes as the `Hit`'s load would give
 // them then: where neither the scope's cache nor the loader's registrant gives anything for T's
@@ -2438,7 +2538,7 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
         found.check_load(HitLoad::Loaded, false),
         HeldHitCheck::Fetched(HitLoad::Loaded)
     );
-    // A later `Hit` of the report throws: no record is written; another sequence's blob is
+    // A later `Hit`'s throw fails the report: no record is written; another sequence's blob is
     // checked for its texts.
     assert_eq!(
         hit(Some((h, 1))).check_load(HitLoad::Loaded, true),
@@ -11354,4 +11454,138 @@ fn copies_join_their_rows_in_each_scope() {
     assert_eq!(loads.anchored_row_in(0, 7), None);
     assert_eq!(loads.anchored_row_in(1, 7), Some(Some(6)));
     assert_eq!(loads.scopes_of(5).collect::<Vec<_>>(), [0, 1]);
+}
+
+/// The batch test that the walks made before line PAUD SIS-1 (the oracle of `batch_end`): whether
+/// the reports `one` and `other` (`other` after `one`) of `reports` are of one query batch, the
+/// reports between rescanned at each ask.
+fn same_batch_oracle(reports: &[(ReportRead, ReportKeys)], one: usize, other: usize) -> bool {
+    let batch = reports[one].0.batch;
+    reports[one + 1..=other]
+        .iter()
+        .all(|(read, _)| read.batch.is_none() || read.batch == batch)
+}
+
+/// Reports with the batches `batches`, each read one by one where `one_by_one` says so.
+fn batch_reports(batches: &[Option<usize>], one_by_one: &[bool]) -> Vec<(ReportRead, ReportKeys)> {
+    batches
+        .iter()
+        .zip(one_by_one)
+        .map(|(&batch, &one_by_one)| {
+            (
+                ReportRead {
+                    one_by_one,
+                    batch,
+                    prefetch_fails: false,
+                },
+                ReportKeys::Entries(Vec::new()),
+            )
+        })
+        .collect()
+}
+
+/// Where the walks of `HitLoads::after_in` and `HitLoads::unordered` prefetch (the report, and
+/// the reports of its prefetch set), the run ended from report `ended` on: with the old rescan
+/// (`same_batch_oracle`, `take_while`) and with `batch_end`.
+fn prefetch_points(
+    reports: &[(ReportRead, ReportKeys)],
+    ended: usize,
+) -> (Vec<(usize, Vec<usize>)>, Vec<(usize, Vec<usize>)>) {
+    let mut old = Vec::new();
+    let mut prefetched: Option<usize> = None;
+    for report in 0..reports.len() {
+        if reports[report].0.one_by_one || report >= ended {
+            continue;
+        }
+        if prefetched.is_none_or(|first| !same_batch_oracle(reports, first, report)) {
+            prefetched = Some(report);
+            let set = (report..reports.len())
+                .take_while(|&at| at == report || same_batch_oracle(reports, report, at))
+                .collect();
+            old.push((report, set));
+        }
+    }
+    let mut new = Vec::new();
+    let mut prefetched: Option<(usize, usize)> = None;
+    for report in 0..reports.len() {
+        if reports[report].0.one_by_one || report >= ended {
+            continue;
+        }
+        if prefetched.is_none_or(|(_, end)| report >= end) {
+            let end = batch_end(reports, report);
+            prefetched = Some((report, end));
+            new.push((report, (report..end).collect()));
+        }
+    }
+    (old, new)
+}
+
+// Line PAUD SIS-1: `batch_end` gives, in one pass, what the walks' rescan of the reports between
+// a batch's first report and each later one gave: a later report is of the batch exactly where
+// it comes before the end (a report that names no batch is of the batch before; where the first
+// names none, only reports that name none follow it; a batch that comes back later is another
+// run of reports), and the walks prefetch at the same reports with the same sets, also where
+// reports read one by one (whose test the walks skip) or the run's end come between.
+#[test]
+fn batch_end_gives_what_the_rescan_of_the_reports_between_gave() {
+    let check = |batches: &[Option<usize>], one_by_one: &[bool]| {
+        let reports = batch_reports(batches, one_by_one);
+        for first in 0..reports.len() {
+            let end = batch_end(&reports, first);
+            assert!(first < end && end <= reports.len(), "{batches:?} {first}");
+            for at in first + 1..reports.len() {
+                assert_eq!(
+                    at < end,
+                    same_batch_oracle(&reports, first, at),
+                    "{batches:?} {first} {at}"
+                );
+            }
+            let old: Vec<usize> = (first..reports.len())
+                .take_while(|&at| at == first || same_batch_oracle(&reports, first, at))
+                .collect();
+            assert_eq!(old, (first..end).collect::<Vec<_>>(), "{batches:?} {first}");
+        }
+        for ended in 0..=reports.len() {
+            let (old, new) = prefetch_points(&reports, ended);
+            assert_eq!(old, new, "{batches:?} {one_by_one:?} {ended}");
+        }
+    };
+    let edges: [&[Option<usize>]; 9] = [
+        &[],
+        &[None],
+        &[Some(0)],
+        &[None, None, None],
+        &[None, Some(0), None, Some(0)],
+        &[Some(0), None, None, Some(1), None, Some(0), Some(0)],
+        &[Some(2), Some(2), Some(1), Some(1), Some(2), None],
+        &[Some(0), Some(1), Some(0), Some(1)],
+        &[Some(3), None, Some(3), None, Some(4), None, None, Some(3)],
+    ];
+    for batches in edges {
+        check(batches, &vec![false; batches.len()]);
+        // Every other report read one by one, from the first or the second.
+        for phase in 0..2 {
+            let one_by_one: Vec<bool> = (0..batches.len()).map(|at| at % 2 == phase).collect();
+            check(batches, &one_by_one);
+        }
+    }
+    // Random runs: xorshift64, a fixed seed.
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..2000 {
+        let len = (next() % 20) as usize;
+        let batches: Vec<Option<usize>> = (0..len)
+            .map(|_| match next() % 6 {
+                0 | 1 => None,
+                n => Some((n - 2) as usize),
+            })
+            .collect();
+        let one_by_one: Vec<bool> = (0..len).map(|_| next() % 4 == 0).collect();
+        check(&batches, &one_by_one);
+    }
 }

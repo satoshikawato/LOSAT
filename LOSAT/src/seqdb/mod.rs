@@ -2874,7 +2874,7 @@ impl SeqDb {
         let lmdb_files = if version5 {
             let counts: Vec<i32> = headers
                 .iter()
-                .map(|header| header.num_oids as i32)
+                .map(index::VolumeHeader::ncbi_num_oids)
                 .collect();
             let ranges = VolumeRange::partition(&counts).map_err(|at| {
                 map_error(SeqDbError::Unsupported {

@@ -2687,13 +2687,21 @@ fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
 }
 
 /// A small program of the system that, run with these arguments and given these bytes on its
-/// standard input, writes `running` on its standard output (it writes what it reads) and then waits
-/// until its standard input closes. A copy of it is the running executable of
+/// standard input, writes `running` on its standard output and then waits until its standard input
+/// closes. A copy of it is the running executable of
 /// [`a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says`]: a small one, as
-/// the `-logfile` check reads that file as the alias file where its open to write fails.
+/// the `-logfile` check reads that file as the alias file where its open to write fails. It is the
+/// system's shell, not `/bin/cat`: Ubuntu 26.04's `/bin/cat` is the uutils coreutils 0.10
+/// multi-call program, which takes its tool from the name of its executable file and ends with
+/// status 1 ("Security violation: Requested utility `made` does not match executable name") when
+/// run as a copy named `made.nal`, whatever `argv[0]` says; a shell runs the same under any name.
 #[cfg(not(windows))]
 fn small_waiting_program() -> (PathBuf, &'static [&'static str], &'static [u8]) {
-    (PathBuf::from("/bin/cat"), &[], b"running\n")
+    (
+        PathBuf::from("/bin/sh"),
+        &["-c", "echo running; read line"],
+        b"",
+    )
 }
 
 /// [`small_waiting_program`] on Windows: `find /v ""` writes every line of its standard input
@@ -2761,16 +2769,7 @@ fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
     // unchanged.
     assert!(refused(), "{}", image.display());
     assert!(unchanged(), "{}", image.display());
-    // The copy starts under the program's own file name (`arg0`): a multi-call program (Ubuntu
-    // 26.04's /bin/cat is uutils coreutils, one binary that picks its tool by `argv[0]`) run as
-    // `made.nal` would not know which tool it is and exit at once.
-    let mut command = Command::new(&image);
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::arg0(
-        &mut command,
-        program.file_name().expect("the program has a file name"),
-    );
-    let mut running = command
+    let mut running = Command::new(&image)
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

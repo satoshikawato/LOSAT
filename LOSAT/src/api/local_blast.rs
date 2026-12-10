@@ -950,6 +950,11 @@ pub struct ReportOutputs<'a> {
 }
 
 impl<'a> ReportOutputs<'a> {
+    /// Whether a format of the outputs is the BLAST archive (outfmt 11).
+    pub(crate) fn writes_archive(&self) -> bool {
+        self.formats.iter().any(FormatOutput::is_archive)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452 (cited at
     // `FormatOutput::writes_query_warnings`): a structured report returns before the warnings.
     /// Whether the first format writes the queries' result warnings with its reports (a call

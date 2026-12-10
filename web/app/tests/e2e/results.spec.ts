@@ -1972,6 +1972,21 @@ async function openRepeats(page: Page, subjects = 1): Promise<void> {
 
 /** Where an element's top is in the window. */
 const topIn = async (locator: Locator): Promise<number> => (await locator.boundingBox())!.y;
+/**
+ * Where an element's top is drawn in the window: at the px nearest its top in the layout (a device px, at the scale these
+ * tests run at). A change above the plot by a fraction of a px leaves it up to a px from its place in the layout, drawn
+ * where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each change's fraction was added
+ * to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
+ */
+const drawnTop = async (locator: Locator): Promise<number> => Math.round(await topIn(locator));
+/**
+ * Scrolls the page so that `locator`'s top is `y` in the window, to a whole px, which every browser draws at the px nearest
+ * the layout (Firefox goes to a fraction of a px too, where it drew a canvas a px off).
+ */
+const scrollTopTo = (locator: Locator, y: number): Promise<void> =>
+  locator.evaluate((element, y) => {
+    window.scrollTo({ top: Math.round(window.scrollY + element.getBoundingClientRect().top - y), behavior: 'instant' });
+  }, y);
 
 test('the dot plot stays under the pointer while a Range above it is read', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
@@ -1982,19 +1997,19 @@ test('the dot plot stays under the pointer while a Range above it is read', asyn
   await expect(last).toHaveAttribute('data-state', 'pending');
   await reads.hold();
   // The last Range, not read yet, at the window's top, and the plot under it, under the pointer.
-  await rangeBlocks(page).last().evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 20));
+  await scrollTopTo(rangeBlocks(page).last(), 20);
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
   const plot = (await canvas.boundingBox())!;
   expect(plot.y).toBeLessThan(page.viewportSize()!.height - 80);
   await page.mouse.move(plot.x + plot.width / 2, plot.y + 40);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const before = await topIn(canvas);
+  const before = await drawnTop(canvas);
   await expect(last).toHaveAttribute('data-state', 'pending');
   expect(await reads.release()).toBeGreaterThan(0);
   await expect(last).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  expect(Math.abs((await topIn(canvas)) - before)).toBeLessThanOrEqual(1);
+  expect(await drawnTop(canvas)).toBe(before);
 });
 
 test('the dot plot stays where it is as a subject chosen in it brings its heading and alignment', async ({ page }) => {
@@ -2005,12 +2020,12 @@ test('the dot plot stays where it is as a subject chosen in it brings its headin
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
   await reads.hold();
-  await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 300));
+  await scrollTopTo(canvas, 300);
   const select = page.getByTestId('dotplot-subject');
   const far = (await select.locator('option').last().getAttribute('value'))!;
   await select.focus();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const before = await topIn(canvas);
+  const before = await drawnTop(canvas);
   await select.selectOption(far);
   await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', far);
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'loading');
@@ -2018,7 +2033,7 @@ test('the dot plot stays where it is as a subject chosen in it brings its headin
   await expect(page.getByTestId('detail-heading')).toBeVisible();
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  expect(Math.abs((await topIn(canvas)) - before)).toBeLessThanOrEqual(1);
+  expect(await drawnTop(canvas)).toBe(before);
 });
 
 test('the dot plot: "Show alignment" while the HSP is read keeps the Range jumped to at the top', async ({ page }) => {
@@ -2062,14 +2077,17 @@ test('the dot plot stays where it is as n or p chooses an HSP, whose alignment i
   await show(page, 'dotplot');
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
-  await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 300));
+  await scrollTopTo(canvas, 300);
   await canvas.focus();
   const detail = page.getByTestId('hsp-detail');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // Where it was drawn before the first key: each key keeps it there. Measured again before each key, a plot that went a
+  // px down at each would pass (review r1 of #2013, M2).
+  const before = await drawnTop(canvas);
   // p: the last HSP, not read yet; p: the one before it, maybe read with the last's neighbours; n: the last again, read.
   for (const [key, unread] of [['p', true], ['p', false], ['n', false]] as const) {
     await reads.hold();
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const [before, selected] = [await topIn(canvas), (await canvas.getAttribute('data-selected'))!];
+    const selected = (await canvas.getAttribute('data-selected'))!;
     await page.keyboard.press(key);
     await expect(canvas).not.toHaveAttribute('data-selected', selected);
     const chosen = (await canvas.getAttribute('data-selected'))!;
@@ -2078,7 +2096,7 @@ test('the dot plot stays where it is as n or p chooses an HSP, whose alignment i
     await reads.release();
     await expect(detail).toHaveAttribute('data-state', 'ready');
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    expect(Math.abs((await topIn(canvas)) - before), `${key}: the plot moved`).toBeLessThanOrEqual(1);
+    expect(await drawnTop(canvas), `${key}: the plot moved`).toBe(before);
   }
 });
 

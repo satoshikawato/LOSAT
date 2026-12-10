@@ -1,6 +1,7 @@
 //! The paths in NCBI's messages as NCBI's code writes them on Windows, for the tests that compare
 //! LOSAT with NCBI's bytes frozen on Linux (the `blastdbcmd_*.rs` tests, `masker_fixtures.rs`,
-//! the makembindex tests), and the directories those tests run in.
+//! the makembindex tests), the line ends of the text files its code writes there
+//! (`text_file_as_on_linux`), and the directories those tests run in.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -140,6 +141,57 @@ pub(crate) fn blastdbcmd_bytes_on_platform(text: &[u8], roots: &[&str], words: &
         _ => text,
     }
     .into_bytes()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
+/// `bytes`, a text file that NCBI's code writes through a stream in text mode (an alias file:
+/// `std::ofstream` without `ios::binary`), as NCBI's Linux build writes it: on Windows, whose C
+/// runtime writes each `\n` of such a stream as `\r\n`, each `\r\n` as `\n`; none there for a
+/// file with a `\n` that no `\r` comes before (not what NCBI's code writes on Windows). Off
+/// Windows the bytes as they are.
+pub(crate) fn text_file_as_on_linux(bytes: &[u8]) -> Option<Vec<u8>> {
+    if cfg!(windows) {
+        text_mode_file_as_written(bytes)
+    } else {
+        Some(bytes.to_vec())
+    }
+}
+
+/// What a test puts in front of a text file whose lines do not end as NCBI's text mode ends them
+/// on Windows (`text_file_as_on_linux` gave none), so that its digest is none of NCBI's.
+pub(crate) const NOT_NCBIS_WINDOWS_LINE_ENDS: &[u8] =
+    b"(no line ends as NCBI writes them on Windows)\n";
+
+/// The bytes written to a stream in Windows text mode that made the file `bytes`: each `\r\n`
+/// as `\n`; none when a `\n` of the file has no `\r` before it.
+fn text_mode_file_as_written(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for (at, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'\n' if at == 0 || bytes[at - 1] != b'\r' => return None,
+            b'\r' if bytes.get(at + 1) == Some(&b'\n') => {}
+            _ => out.push(byte),
+        }
+    }
+    Some(out)
+}
+
+#[test]
+fn a_text_file_of_windows_text_mode_is_given_back_as_written() {
+    assert_eq!(
+        text_mode_file_as_written(b"#\r\nTITLE a\rb\r\r\nDBLIST \"x\" \r\n"),
+        Some(b"#\nTITLE a\rb\r\nDBLIST \"x\" \n".to_vec())
+    );
+    assert_eq!(text_mode_file_as_written(b"DBLIST x\n"), None);
+    assert_eq!(text_mode_file_as_written(b"#\r\nDBLIST x\n"), None);
+    assert_eq!(text_mode_file_as_written(b""), Some(Vec::new()));
+    let lf = b"#\nDBLIST x\n";
+    let expected = if cfg!(windows) {
+        None
+    } else {
+        Some(lf.to_vec())
+    };
+    assert_eq!(text_file_as_on_linux(lf), expected);
 }
 
 #[test]

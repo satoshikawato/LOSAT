@@ -9,6 +9,7 @@ use crate::utils::os_bytes::path_from_bytes;
 use crate::utils::same_file::{created_file_name, same_file_target};
 
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::PathBuf;
 
 use super::SeqType;
@@ -127,7 +128,9 @@ fn find_files(
 // A database goes when its quoted name holds a name of a `DBLIST` line of an alias file of
 // the list anywhere: `"db/p5"` of blastdb_aliastool takes `"db/p5"` and not `db/p5n` (the
 // quotes anchor it), `n5` of a hand-written list takes `n5`, `n55` and `n5x` (probes L03,
-// J162, J167 of line BDC). Only spaces part the names; a `\r` stays on the last.
+// J162, J167 of line BDC). Only spaces part the names; a `\r` stays on the last. The file is
+// NCBI's `CNcbiIfstream` in text mode (`files::open_text_file`): on Windows a `\r\n` is read as
+// `\n` (an alias file that LOSAT or NCBI writes there ends its lines so).
 /// `-remove_redundant_dbs`: drops from `dbs` every database an alias file of `dbs` names; the
 /// alias files that it opens to read go to `reads`. A file `created` is an empty file.
 fn remove_alias_components(dbs: &mut Vec<FoundDb>, created: &[PathBuf], reads: &mut Vec<Vec<u8>>) {
@@ -156,9 +159,13 @@ fn remove_alias_components(dbs: &mut Vec<FoundDb>, created: &[PathBuf], reads: &
         if !is_file {
             continue;
         }
-        let Ok(text) = std::fs::read(path_from_bytes(path.as_slice())) else {
+        let mut text = Vec::new();
+        let read =
+            crate::ncbi_app::files::open_text_file(path_from_bytes(path.as_slice()).as_os_str())
+                .and_then(|mut file| file.read_to_end(&mut text));
+        if read.is_err() {
             continue;
-        };
+        }
         for line in text.split(|&b| b == b'\n') {
             if !line.starts_with(b"DBLIST") {
                 continue;

@@ -3015,7 +3015,10 @@ fn macos_file_buffer_in_a_report_stream_writes_what_its_buffer_wrote() {
                 let landed = inserted.len() - buffer.held();
                 let at = format!("{stream:?} round {round} op {i} (held {before} before)");
                 assert_eq!(device.len(), landed, "{at}: bytes written");
-                assert!(device == inserted[..landed], "{at}: the bytes inserted first");
+                assert!(
+                    device == inserted[..landed],
+                    "{at}: the bytes inserted first"
+                );
                 assert_eq!(lock(&calls).len(), writes, "{at}: writes");
             }
         }

@@ -123,7 +123,10 @@ pub fn block_for(blksize: u64) -> usize {
     }
 }
 
-/// The `st_blksize` of the file `file` (`None` where `fstat` fails or the target has none).
+/// The `st_blksize` of the file `file` (`None` where `fstat` fails or the target has none). Read
+/// for standard output (`stdout_blksize`, a target with `fstat`) and for macOS's file buffer
+/// (`NcbiStdio::of_file`): a build for any other target has no use of it.
+#[cfg(any(unix, test))]
 #[cfg_attr(not(unix), allow(unused_variables))]
 fn blksize_of(file: &std::fs::File) -> Option<u64> {
     #[cfg(unix)]

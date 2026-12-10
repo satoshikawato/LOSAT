@@ -95,6 +95,9 @@ CALL_MNEMONICS = frozenset({"call", "callq", "jmp", "jmpq", "bl", "b"})
 RIP_COMMENT_RE = re.compile(r"#\s*([0-9a-f]+)\b")
 SYMBOL_RE = re.compile(r"^([0-9a-f]+)\s.*\sF\s.*\s(?:\.hidden\s+)?fma$")
 RELATIVE_RE = re.compile(r"^([0-9a-f]+)\s+R_X86_64_RELATIVE\s+\*ABS\*\+0x([0-9a-f]+)$")
+# `objdump -h`: `23 .got  00000a58  00000000007a1f68  00000000007a1f68  007a0f68  2**3` (index, name,
+# size, VMA, LMA, file offset, alignment).
+SECTION_RE = re.compile(r"^\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+2\*\*\d+$")
 
 
 RAW_STRING_RE = re.compile(r'(?<![A-Za-z0-9_])b?r(#*)"')
@@ -200,8 +203,8 @@ class FunctionCounts:
 def count_fma(lines: Iterable[str], arch: str, fma_slots: frozenset[int] = frozenset()) -> dict[str, FunctionCounts]:
     """FMA instructions and references to `fma` per function of `objdump -d` text.
 
-    `fma_slots` are the addresses of the GOT slots that hold the address of `fma` (x86-64 PIE
-    binaries call it through one: `mov slot(%rip),%r14` ... `call *%r14`).
+    `fma_slots` are the addresses of the GOT slots that hold the address of `fma` (x86-64 binaries
+    call it through one: `mov slot(%rip),%r14` ... `call *%r14`; `fma_got_slots`).
     """
     fma_re = ARM_FMA_RE if arch == "aarch64" else X86_FMA_RE
     counts: dict[str, FunctionCounts] = {}
@@ -228,18 +231,42 @@ def count_fma(lines: Iterable[str], arch: str, fma_slots: frozenset[int] = froze
     return counts
 
 
+def slots_by_relocation(relocs: str, addresses: set[int]) -> set[int]:
+    """Slots that an R_X86_64_RELATIVE relocation (`objdump -R`) fills with one of `addresses`: a PIE."""
+    return {
+        int(m.group(1), 16)
+        for m in map(RELATIVE_RE.match, relocs.splitlines())
+        if m and int(m.group(2), 16) in addresses
+    }
+
+
+def slots_by_contents(vma: int, data: bytes, addresses: set[int]) -> set[int]:
+    """8-byte slots of a GOT at `vma` whose contents in the file are one of `addresses`: a non-PIE
+    executable (Linux, `LOSAT/build.rs`), where the linker writes the addresses and no relocation
+    names the slot."""
+    return {
+        vma + i
+        for i in range(0, len(data) - len(data) % 8, 8)
+        if int.from_bytes(data[i:i + 8], "little") in addresses
+    }
+
+
 def fma_got_slots(binary: Path, objdump: str) -> frozenset[int]:
-    """GOT slots whose dynamic relocation stores the address of the binary's own `fma`."""
+    """GOT slots that hold the address of the binary's own `fma`: in a PIE, the slots its dynamic
+    relocations fill with that address; in a non-PIE executable, the slots that hold it in the file."""
     symbols = subprocess.run([objdump, "-t", str(binary)], check=True, capture_output=True, text=True).stdout
     addresses = {int(m.group(1), 16) for m in map(SYMBOL_RE.match, symbols.splitlines()) if m}
     if not addresses:
         return frozenset()
     relocs = subprocess.run([objdump, "-R", str(binary)], capture_output=True, text=True).stdout
-    return frozenset(
-        int(m.group(1), 16)
-        for m in map(RELATIVE_RE.match, relocs.splitlines())
-        if m and int(m.group(2), 16) in addresses
-    )
+    slots = slots_by_relocation(relocs, addresses)
+    headers = subprocess.run([objdump, "-h", str(binary)], check=True, capture_output=True, text=True).stdout
+    with binary.open("rb") as image:
+        for m in map(SECTION_RE.match, headers.splitlines()):
+            if m and m.group(1) == ".got":
+                image.seek(int(m.group(4), 16))
+                slots |= slots_by_contents(int(m.group(3), 16), image.read(int(m.group(2), 16)), addresses)
+    return frozenset(slots)
 
 
 def binary_arch(binary: Path, objdump: str) -> str:

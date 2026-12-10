@@ -93,6 +93,8 @@ mod library_html_posts;
 mod library_out_taxdb;
 #[path = "../library_strategy.rs"]
 mod library_strategy;
+#[path = "../linux_link_mode.rs"]
+mod linux_link_mode;
 #[path = "../llvm_profile.rs"]
 mod llvm_profile;
 #[path = "../logfile_self_ref.rs"]

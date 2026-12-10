@@ -508,7 +508,7 @@ def _scan_manifest(manifest: Path, root: Path) -> list[Finding]:
 def _is_reviewed_wasi_crt(path: Path, root: Path) -> bool:
     return path.is_file() and _relative(path, root) == "LOSAT/build.rs" and hashlib.sha256(
         path.read_text(encoding="utf-8").encode("utf-8")
-    ).hexdigest() == "8c4040a56422cb6ad580ea29d84b9993852896fe3534153fb8c825a86db1dc51"
+    ).hexdigest() == "925760801c521efcf56cd90953b61e97681c83e51fc15c5cbd54fafbb9dcff8a"
 
 
 def _scan_build_scripts(root: Path) -> list[Finding]:
@@ -527,7 +527,9 @@ def _scan_build_scripts(root: Path) -> list[Finding]:
         # link its bundled reactor CRT, with no NCBI or algorithm dependency; and
         # the argument tables of `ncbi_app::args`, written in Rust from the
         # embedded `-xmlhelp` XML (`build/ncbi_args.rs`, std only, no native code); and two
-        # cfgs read from Cargo's environment (`losat_wasi_threads`, `losat_web_abi_v1`).
+        # cfgs read from Cargo's environment (`losat_wasi_threads`, `losat_web_abi_v1`); and the
+        # non-PIE link of the Linux glibc executable (`cargo:rustc-link-arg-bins=-no-pie`, a linker
+        # flag, no native code).
         # Pin the complete normalized source; every modification requires review.
         reviewed_wasi_crt = _is_reviewed_wasi_crt(path, root)
         if not reviewed_wasi_crt:

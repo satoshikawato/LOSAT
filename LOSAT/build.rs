@@ -32,6 +32,27 @@ fn main() {
     {
         println!("cargo:rustc-cfg=losat_web_abi_v1");
     }
+    // No NCBI counterpart (link mode of the executable, as NCBI BLAST+ 2.17.0's own Linux
+    // binaries, which are ET_EXEC): the `losat` executable of a Linux glibc target links
+    // non-PIE. Rust links a PIE by default, so every pointer in a static (panic locations,
+    // `&str`s, vtables: some 25,000 in 0.2.0) is an R_*_RELATIVE relocation that the dynamic
+    // loader applies at every start, which writes the RELRO pages (about 460 KiB, then private
+    // memory of the run) and reads .rela.dyn (about 0.6 MiB). Non-PIE, the linker writes those
+    // addresses into the file: no relocation, RELRO stays clean file pages. The objects are
+    // compiled as before (position-independent), so the machine code and the output do not
+    // change; the main image loses address randomisation (shared libraries, heap, stack and
+    // mmap stay randomised). Executables only (`-bins`): the cdylib of LOSAT Web and pylosat,
+    // the tests and the Wasm builds link as before; so does a static (`crt-static`) build, which
+    // rustc links as a static PIE. One owner of the rule; `tests/linux_link_mode.rs` checks the
+    // built `losat`. Owner-delegated, 2026-12-10.
+    let crt_static = env::var("CARGO_CFG_TARGET_FEATURE")
+        .is_ok_and(|features| features.split(',').any(|feature| feature == "crt-static"));
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")
+        && !crt_static
+    {
+        println!("cargo:rustc-link-arg-bins=-no-pie");
+    }
     if target != "wasm32-wasip1" && target != "wasm32-wasip1-threads" {
         return;
     }

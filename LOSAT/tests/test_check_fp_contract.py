@@ -186,6 +186,27 @@ class BinaryCountTests(unittest.TestCase):
         self.assertEqual((library.instructions, library.refs), (1, 0))
         self.assertEqual(fp.judge(counts), [])
 
+    def test_got_slot_of_a_pie_by_its_relocation(self) -> None:
+        relocs = (
+            "000000000079ee68 R_X86_64_RELATIVE  *ABS*+0x000000000076d350\n"
+            "000000000079ee70 R_X86_64_RELATIVE  *ABS*+0x0000000000135b80\n"
+        )
+        self.assertEqual(fp.slots_by_relocation(relocs, {0x76D350}), {0x79EE68})
+
+    def test_got_slot_of_a_non_pie_by_its_contents(self) -> None:
+        # A non-PIE executable (LOSAT/build.rs on Linux): no relocation names the slot; the linker
+        # wrote fma's address into it.
+        got = (0x135B80).to_bytes(8, "little") + (0x76D350).to_bytes(8, "little") + b"\0" * 4
+        self.assertEqual(fp.slots_by_contents(0x79EE60, got, {0x76D350}), {0x79EE68})
+        self.assertEqual(fp.slots_by_relocation("", {0x76D350}), set())
+
+    def test_section_header_line(self) -> None:
+        line = " 23 .got          00000a58  00000000007a1f68  00000000007a1f68  007a0f68  2**3"
+        m = fp.SECTION_RE.match(line)
+        self.assertIsNotNone(m)
+        assert m is not None
+        self.assertEqual(m.group(1, 2, 3, 4), (".got", "00000a58", "00000000007a1f68", "007a0f68"))
+
     def test_a_reference_to_fma_outside_the_sites_fails(self) -> None:
         dump = BASELINE_DUMP.replace("losat::stats::spouge::erf_impl_ncbi", "losat::stats::karlin::lambda")
         errors = fp.judge(fp.count_fma(dump.splitlines(), "x86_64", frozenset({0x79EE68})))

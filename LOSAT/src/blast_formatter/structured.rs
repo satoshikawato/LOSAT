@@ -62,7 +62,6 @@ use crate::report::blast_xml::{
 };
 use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
 use crate::report::blast_xml2::{Xml2Run, Xml2Target, Xml2Writer};
-use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_warnings::{HitPosts, PartCarry};
@@ -545,20 +544,21 @@ fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Query ID and generated title for XML5 / XML2 (`GenerateDefline` + `GetSeqIdString`).
+/// Query ID and generated title for XML5 / XML2 (`GenerateDefline` of the whole query Bioseq,
+/// `tabular::bioseq_titles`, + `GetSeqIdString`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-596
-fn xml_query_identity(bioseq: Bioseq<'_>, protein: bool) -> Result<(Vec<u8>, Vec<u8>)> {
-    let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-    let title_raw = bioseq.title().unwrap_or_default();
-    let facts = bioseq_facts(&ids);
-    match generate_bioseq_defline(title_raw, protein, false, &facts) {
+fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
+    let ids: Vec<_> = bioseq.ids().cloned().collect();
+    let titles = super::tabular::bioseq_titles(bioseq, &ids)
+        .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
+    match titles.into_title(false) {
         Ok(defline) => {
             if defline.reads_past_end {
                 return Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd
                     .error(PROGRAM, "a query title"));
             }
-            Ok((seq_id_string(bioseq.ids()).into_bytes(), defline.text))
+            Ok((seq_id_string(&ids).into_bytes(), defline.text))
         }
         Err(_) => {
             let mut fallback = Vec::new();
@@ -591,7 +591,7 @@ fn located_identity<'q>(query: &'q QueryEntry<'_>, protein: bool) -> Result<Quer
         fasta_id
     };
     if let Some(bioseq) = query.bioseq() {
-        let (id, title) = xml_query_identity(bioseq, protein)?;
+        let (id, title) = xml_query_identity(bioseq)?;
         let best = bioseq.best_id();
         return Ok((id, title, fasta_of(best), best));
     }
@@ -1169,9 +1169,17 @@ impl Document {
         // `GetPsiNumberOfIterations` check per object (matches `blast_formatter.cpp:458-462`).
         psi_round(args.iteration, sets.len())?;
 
-        // Build `SubjectNames` (and XML2 taxonomy notes if needed) for every referenced subject.
+        // Build `SubjectNames` (and XML2 taxonomy notes if needed) for every referenced subject;
+        // a `Hit` is written of each subject of a group.
+        let mut written = vec![false; subjects.sources.len()];
+        for group in query_groups.iter().flatten() {
+            if let Some(hit) = written.get_mut(group.subject) {
+                *hit = true;
+            }
+        }
         let (mut subject_names, mut subject_lengths, taxdb_notes) = build_subject_names(
             &subjects.sources,
+            &written,
             &scope,
             inputs.database.map(|(_, db)| db),
             inputs.taxdb,
@@ -1909,6 +1917,7 @@ fn convert_masks(masks: &[MaskRange<'_>]) -> Vec<QueryMask> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:355-430
 fn build_subject_names(
     sources: &[SubjectSource],
+    written: &[bool],
     scope: &ScopeBioseqs<'_, '_>,
     db: Option<&SeqDb>,
     taxdb: &TaxdbRun,
@@ -1984,13 +1993,13 @@ fn build_subject_names(
             }
             SubjectSource::Bioseq(index) => {
                 let bioseq = scope.subjects[*index];
-                let (names, len) = bioseq_subject_names(bioseq, protein)?;
+                let (names, len) = bioseq_subject_names(bioseq, protein, written[idx])?;
                 names_out.push(names);
                 lengths_out.push(len);
             }
             SubjectSource::Query(index) => {
                 let bioseq = query_bioseq(&scope.queries[*index]);
-                let (names, len) = bioseq_subject_names(bioseq, protein)?;
+                let (names, len) = bioseq_subject_names(bioseq, protein, written[idx])?;
                 names_out.push(names);
                 lengths_out.push(len);
             }
@@ -2007,14 +2016,28 @@ fn build_subject_names(
     Ok((names_out, lengths_out, taxdb_notes))
 }
 
-/// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq.
+/// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq. Its titles
+/// (`tabular::bioseq_titles`) are made where the report writes a `Hit` of the subject
+/// (`written`), whose title NCBI makes there, and a title that LOSAT does not make is refused
+/// there; the names of a subject without a `Hit` are never read, and are not made.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
-fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNames, SubjectPos)> {
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264
+fn bioseq_subject_names(
+    bioseq: Bioseq<'_>,
+    protein: bool,
+    written: bool,
+) -> Result<(SubjectNames, SubjectPos)> {
+    let len = bioseq.length().unwrap_or(0);
+    if !written {
+        return Ok((SubjectNames::of_unloaded(Vec::new()), len));
+    }
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     let title = bioseq.title().unwrap_or_default();
-    let len = bioseq.length().unwrap_or(0);
+    let titles = super::tabular::bioseq_titles(bioseq, &ids)
+        .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-    let mut names = SubjectNames::of_believed(&believed, title, protein)
+    let mut names = SubjectNames::of_bioseq(&believed, title, Some(titles), protein)
         .map_err(|r| r.error(PROGRAM, "a subject title"))?;
     // A Bioseq without Blast-def-line-set (including a local-id self-hit query in a `-db`
     // archive) emits its own `HitDescr` with no `<accession>` when its best id is local.

@@ -10,7 +10,9 @@ fn title_before_decoding_of(
     ids: &BioseqFacts,
 ) -> Vec<u8> {
     let inp = ids.to_defline_input(title, protein, leave_prefix_suffix);
-    build_main_title_before_decoding(&inp, None).0.into_owned()
+    build_main_title_before_decoding(&inp, None)
+        .text
+        .into_owned()
 }
 
 fn source_title(protein: bool, ids: &BioseqFacts) -> Vec<u8> {
@@ -1108,4 +1110,168 @@ fn every_tpa_prefix_starts_with_m_t_or_u() {
             "{prefix}"
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
+// `generate_defline_titles` makes in one pass the titles that `generate_defline_core` makes with
+// the flags 0 and with `fLeavePrefixSuffix`, whatever the input's own flag: of a protein whose
+// organism suffix the flags 0 adjust (with `, partial` of a partial one, or without its
+// organelle), of a title whose TPA prefix they remove (of a protein too), of one they add the MAG
+// prefix or a suffix to, of a plain title and of one in no encoding that `CUtf8::GuessEncoding`
+// recognises.
+#[test]
+fn the_titles_of_one_pass_are_those_of_each_flag() {
+    use super::flags::{mol_info, DeflineInput};
+    let protein = DeflineInput {
+        is_aa: true,
+        has_source: true,
+        taxname: b"Homo sapiens",
+        main_title: b"kinase [Homo sapiens].",
+        ..DeflineInput::default()
+    };
+    let nucleotide = |main_title: &'static [u8]| DeflineInput {
+        is_na: true,
+        main_title,
+        ..DeflineInput::default()
+    };
+    let cases = [
+        protein.clone(),
+        DeflineInput {
+            main_title: b"kinase [Homo sapiens]",
+            ..protein.clone()
+        },
+        DeflineInput {
+            main_title: b"kinase",
+            ..protein.clone()
+        },
+        DeflineInput {
+            mi_completeness: mol_info::COMPLETENESS_PARTIAL,
+            main_title: b"kinase [Homo sapiens]",
+            ..protein.clone()
+        },
+        DeflineInput {
+            main_title: b"kinase (mitochondrion) [Homo sapiens]",
+            ..protein
+        },
+        DeflineInput {
+            is_aa: true,
+            main_title: b"TPA: abc",
+            ..DeflineInput::default()
+        },
+        nucleotide(b"TPA: abc"),
+        DeflineInput {
+            mi_tech: mol_info::TECH_EST,
+            ..nucleotide(b"abc")
+        },
+        DeflineInput {
+            metagenome_source: b"x",
+            ..nucleotide(b"abc")
+        },
+        nucleotide(b"abc"),
+        nucleotide(b"id \x81 &amp;"),
+    ];
+    let mut shared = [0; 2];
+    for inp in cases {
+        let [heading, description] = [false, true].map(|leave_prefix_suffix| {
+            let inp = DeflineInput {
+                leave_prefix_suffix,
+                ..inp.clone()
+            };
+            generate_defline_core(&inp, None)
+        });
+        let titles = BioseqTitles::new(heading.clone(), description.clone());
+        // One text where both flags give the same title, two where they differ.
+        let text =
+            |title: &Result<Defline, UnknownEncoding>| title.as_ref().map_or(0, |d| d.text.len());
+        let own = if heading == description {
+            0
+        } else {
+            text(&description)
+        };
+        assert_eq!(titles.packed.len(), text(&heading) + own + LENGTH + 1);
+        shared[usize::from(heading == description)] += 1;
+        for (leave_prefix_suffix, made) in [(false, &heading), (true, &description)] {
+            assert_eq!(&titles.get(leave_prefix_suffix), made);
+            assert_eq!(&titles.clone().into_title(leave_prefix_suffix), made);
+        }
+        for leave_prefix_suffix in [false, true] {
+            let inp = DeflineInput {
+                leave_prefix_suffix,
+                ..inp.clone()
+            };
+            assert_eq!(
+                generate_defline_titles(&inp),
+                titles,
+                "{:?}",
+                String::from_utf8_lossy(inp.main_title)
+            );
+        }
+    }
+    // Both kinds: equal flags (no affix) and unequal ones (TPA, protein suffix, affixes).
+    assert!(shared.iter().all(|&count| count > 0), "{shared:?}");
+}
+
+#[test]
+fn bioseq_titles_keep_each_flags_title() {
+    let made = |text: &[u8], reads_past_end| {
+        Ok(Defline {
+            text: text.to_vec(),
+            reads_past_end,
+        })
+    };
+    let cases = [
+        (made(b"a", true), Err(UnknownEncoding)),
+        (Err(UnknownEncoding), made(b"b", false)),
+        (made(b"x", false), made(b"x", true)),
+        (made(b"TPA: x", false), made(b"x", false)),
+        (made(b"", false), made(b"", false)),
+        (Err(UnknownEncoding), Err(UnknownEncoding)),
+    ];
+    for (heading, description) in cases {
+        let titles = BioseqTitles::new(heading.clone(), description.clone());
+        for (leave_prefix_suffix, title) in [(false, &heading), (true, &description)] {
+            assert_eq!(&titles.get(leave_prefix_suffix), title);
+            assert_eq!(&titles.clone().into_title(leave_prefix_suffix), title);
+            let borrowed = titles.title(leave_prefix_suffix).map(|title| Defline {
+                text: title.text.to_vec(),
+                reads_past_end: title.reads_past_end,
+            });
+            assert_eq!(&borrowed, title);
+        }
+        let past_end = [&heading, &description]
+            .into_iter()
+            .any(|title| title.as_ref().is_ok_and(|title| title.reads_past_end));
+        assert_eq!(titles.reads_past_end(), past_end);
+    }
+}
+
+// A title moved out of `BioseqTitles` (the XML query and subject names, kept for the run) holds
+// none of the other flag's bytes: where both titles are stored, its allocation is the title's
+// alone; where both flags share the text, the move keeps the allocation (no copy, no realloc).
+#[test]
+fn a_moved_title_holds_no_byte_of_the_other() {
+    let made = |text: &[u8]| {
+        Ok(Defline {
+            text: text.to_vec(),
+            reads_past_end: false,
+        })
+    };
+    for (heading, description) in [
+        (made(b"MAG: p1 subject one"), made(b"p1 subject one")),
+        (made(b"x"), made(b"TPA: x")),
+        (made(b"a"), made(b"")),
+    ] {
+        let titles = BioseqTitles::new(heading.clone(), description.clone());
+        for (leave_prefix_suffix, title) in [(false, &heading), (true, &description)] {
+            let moved = titles.clone().into_title(leave_prefix_suffix);
+            assert_eq!(&moved, title);
+            let moved = moved.unwrap().text;
+            assert_eq!(moved.capacity(), moved.len(), "{moved:?}");
+        }
+    }
+    let shared = made(b"s1 subject one");
+    let moved = BioseqTitles::new(shared.clone(), shared.clone()).into_title(true);
+    assert_eq!(moved, shared);
+    let moved = moved.unwrap().text;
+    assert_eq!(moved.capacity(), moved.len() + LENGTH + 1);
 }

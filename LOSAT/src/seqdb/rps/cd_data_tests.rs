@@ -7,6 +7,13 @@ fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
     ))
 }
 
+/// The file `name` of the test's directory `dir` as NCBI's messages name it
+/// (`recorded_volume_path`): the volume's path as the reader recorded it, here as the test made
+/// it (no link followed, no `\\?\` prefix, a short name such as `RUNNER~1` kept).
+fn shown(dir: &Path, name: &str) -> String {
+    dir.join(name).display().to_string()
+}
+
 /// The columns `from..to` of the profile `oid`, as a hit of one segment reads them.
 fn columns(
     files: &CdProfileFiles,
@@ -154,18 +161,44 @@ fn a_missing_file_is_ncbis_error() {
     let Err(RpsOpenError::Ncbi(text)) = CdProfileFiles::open(&base, "DELTABLAST") else {
         panic!("expected NCBI's error");
     };
-    let text = String::from_utf8_lossy(&text);
-    assert!(
-        text.starts_with("Cannot memory map RPS-BLAST database file: ")
-            && text.ends_with("/cd.obsr"),
-        "{text}"
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        format!(
+            "Cannot memory map RPS-BLAST database file: {}",
+            shown(&dir, "cd.obsr")
+        )
     );
     std::fs::remove_file(dir.join("cd.wcounts")).unwrap();
     let Err(RpsOpenError::Ncbi(text)) = CdProfileFiles::open(&base, "DELTABLAST") else {
         panic!("expected NCBI's error");
     };
-    let text = String::from_utf8_lossy(&text);
-    assert!(text.ends_with("/cd.wcounts"), "{text}");
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        format!(
+            "Cannot memory map RPS-BLAST database file: {}",
+            shown(&dir, "cd.wcounts")
+        )
+    );
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-261
+#[test]
+fn a_volume_found_in_a_relative_blastdb_keeps_its_relative_name() {
+    // NCBI's search path keeps a relative `BLASTDB` relative, and the reader records the volume
+    // that it finds there so: NCBI's deltablast with `BLASTDB=tests/db_search/delta` and
+    // `-rpsdb prof_rps` names `tests/db_search/delta/prof_rps.wcounts` (the fixture row
+    // `db.dl.rpsonly.bdb.0`), not the path from the root that `canonicalize` gave. Unit tests run
+    // in the package's directory; `prof_rps` has no `.wcounts`.
+    let base = Path::new("tests/db_search/delta/prof_rps");
+    assert!(base.with_extension("rps").is_file(), "run from LOSAT/");
+    let Err(RpsOpenError::Ncbi(text)) = CdProfileFiles::open(base, "DELTABLAST") else {
+        panic!("expected NCBI's error");
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        "Cannot memory map RPS-BLAST database file: tests/db_search/delta/prof_rps.wcounts"
+    );
 }
 
 #[test]
@@ -176,13 +209,12 @@ fn a_wrong_magic_number_is_ncbis_error() {
     let Err(RpsOpenError::Ncbi(text)) = CdProfileFiles::open(&base, "DELTABLAST") else {
         panic!("expected NCBI's error");
     };
-    let text = String::from_utf8_lossy(&text);
-    assert!(
-        text.starts_with("RPS BLAST profile file (")
-            && text.ends_with(
-                "/cd.wcounts) is either corrupt or constructed for an incompatible architecture"
-            ),
-        "{text}"
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        format!(
+            "RPS BLAST profile file ({}) is either corrupt or constructed for an incompatible architecture",
+            shown(&dir, "cd.wcounts")
+        )
     );
 }
 

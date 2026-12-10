@@ -169,8 +169,9 @@ fn a_text_reader_reads_the_text_mode_of_its_platform() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
 // A program's own `CNcbiIfstream` read to its end (`.aux`, an alias file of
 // `-remove_redundant_dbs`, blastdbcheck's alias files): the text mode of each platform is the
-// stream's (`TextMode`), and the file's whole text is what the stream reads of it on the host; a
-// directory and a missing file are errors.
+// stream's (`TextMode`), and the file's whole text is what the stream reads of it on the host. A
+// missing file does not open (an error); a directory opens off Windows, and its first read fails:
+// no text (on Windows it does not open).
 #[test]
 fn a_text_file_read_whole_is_what_its_stream_reads() {
     use LineEnds::{Darwin, Unix, Windows};
@@ -197,7 +198,12 @@ fn a_text_file_read_whole_is_what_its_stream_reads() {
     std::fs::write(&path, bytes).unwrap();
     let expected: &[u8] = if cfg!(windows) { b"DBLIST a\nb" } else { bytes };
     assert_eq!(read_text_file(&path).unwrap(), expected);
-    assert!(read_text_file(&*tmp).is_err());
+    let directory = read_text_file(&*tmp);
+    if cfg!(windows) {
+        assert!(directory.is_err(), "{directory:?}");
+    } else {
+        assert_eq!(directory.unwrap(), b"");
+    }
     assert!(read_text_file(tmp.join("none")).is_err());
 }
 

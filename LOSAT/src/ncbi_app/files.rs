@@ -295,12 +295,63 @@ pub(crate) fn open_text_file(path: &OsStr) -> std::io::Result<Box<dyn Read>> {
     Ok(Box::new(TextReader::new(File::open(path)?, LineEnds::HOST)))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+// A `CNcbiIfstream` that opened ends at a failed read, without an exception: the reads that come
+// after it give nothing. On Linux a directory opens (its `bad()`/`fail()` stay clear) and its
+// first read fails with `EISDIR`, so it reads as an empty file (probe aux-dir of line RL4,
+// 2026-12-10: NCBI BLAST+ 2.17.0's rpsblast and rpstblastn on a `.aux` that is a directory write
+// the bytes they write on an empty `.aux`); on Windows a directory does not open.
 /// The whole text of the file `path` as a program's own `CNcbiIfstream` of `path` reads it
-/// (`open_text_file` read to its end): the file's bytes as `std::fs::read` reads them (its calls,
-/// one buffer of the file's size), then on Windows the text mode (`LineEnds::text_mode_read`).
-/// `Err` when it does not open or a read fails (on Linux a directory opens, and its read fails).
+/// (`open_text_file` read to its end): `Err` when it does not open; else the bytes read before
+/// the end or a failed read (a directory that opens: none), then on Windows the text mode
+/// (`LineEnds::text_mode_read`). The calls on a regular file are `std::fs::read`'s: its open,
+/// its `metadata`, one read into a buffer of the file's size and one of 32 bytes that finds the
+/// end.
 pub(crate) fn read_text_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
-    std::fs::read(path).map(|bytes| LineEnds::HOST.text_mode_read(bytes))
+    let mut file = File::open(path)?;
+    let mut bytes = Vec::new();
+    if let Ok(meta) = file.metadata() {
+        // `std::fs::read`'s allocation; one that fails is not an error here (a stream's buffer is
+        // not the file's size): the reads then grow `bytes`.
+        let _ = bytes.try_reserve_exact(usize::try_from(meta.len()).unwrap_or(usize::MAX));
+    }
+    read_until_end_or_failure(&mut file, &mut bytes);
+    Ok(LineEnds::HOST.text_mode_read(bytes))
+}
+
+/// Appends to `bytes` what `file` reads until its end or a failed read (`Interrupted` is read
+/// again), as `std::io::default_read_to_end` with the size hint of `std::fs::read` reads: into
+/// the room of `bytes`, and when it is full a read of 32 bytes that finds the end or makes room.
+fn read_until_end_or_failure(file: &mut File, bytes: &mut Vec<u8>) {
+    loop {
+        if bytes.len() == bytes.capacity() {
+            let mut probe = [0u8; 32];
+            match file.read(&mut probe) {
+                Ok(0) => return,
+                Ok(read) => bytes.extend_from_slice(&probe[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+            continue;
+        }
+        let start = bytes.len();
+        bytes.resize(bytes.capacity(), 0);
+        match file.read(&mut bytes[start..]) {
+            Ok(read) => {
+                bytes.truncate(start + read);
+                if read == 0 {
+                    return;
+                }
+            }
+            Err(error) => {
+                bytes.truncate(start);
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// The bytes of the input file `value` of the argument `name` (`AsInputFile`, `-` is `stdin`)

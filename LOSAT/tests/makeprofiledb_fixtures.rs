@@ -1136,3 +1136,51 @@ fn rpsblast_on_losat_databases_gives_ncbis_bytes() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+// Probe aux-dir of line RL4 (2026-12-10): NCBI rpsblast 2.17.0 on Linux, `-query q3.faa -db db
+// -outfmt 6` on row O00's database whose `db.aux` is a directory, exits 3 with no standard
+// output and writes on standard error what it writes for an empty `db.aux`: `BLAST engine
+// error: ` and `Error: Unknown error code -1 ` once per query (3), then a newline. Its stream
+// opens the directory and its first read fails; on Windows a directory does not open.
+/// An `.aux` that is a directory is read as NCBI's stream reads it: off Windows as an empty
+/// `.aux` (NCBI's bytes), on Windows as a missing one.
+#[test]
+fn rpsblast_reads_an_aux_that_is_a_directory_as_ncbis_stream_does() {
+    let (_, words) = cases().into_iter().find(|(name, _)| name == "O00").unwrap();
+    let dir = scratch("rps-aux-dir");
+    let (_, err, status, _) = run(&dir, &words);
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
+    fs::copy(fixtures().join("rps/q3.faa"), dir.join("q3.faa")).unwrap();
+    let rpsblast = || {
+        let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+            .args(["rpsblast", "-query", "q3.faa", "-db", "db", "-outfmt", "6"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (output.stdout, output.stderr, output.status.code())
+    };
+    let aux = dir.join("db.aux");
+    fs::remove_file(&aux).unwrap();
+    fs::create_dir(&aux).unwrap();
+    let directory = rpsblast();
+    fs::remove_dir(&aux).unwrap();
+    if !cfg!(windows) {
+        fs::write(&aux, b"").unwrap();
+        let ncbi = format!(
+            "BLAST engine error: {}\n",
+            "Error: Unknown error code -1 ".repeat(3)
+        );
+        assert_eq!(
+            (directory.0.as_slice(), directory.2),
+            (b"".as_slice(), Some(3))
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&directory.1),
+            String::from_utf8_lossy(&losat::wording::losat_bytes(ncbi.as_bytes()))
+        );
+    }
+    assert_eq!(directory, rpsblast());
+    let _ = fs::remove_dir_all(&dir);
+}

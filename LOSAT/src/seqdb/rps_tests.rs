@@ -297,6 +297,54 @@ fn ncbis_errors_come_in_ncbis_file_order() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+/// An `.aux` that is a directory: off Windows its stream opens and its first read fails, so it is
+/// an `.aux` of no token, after which `.loo` and `.rps` open (no matrix; probe aux-dir of line
+/// RL4, 2026-12-10: NCBI BLAST+ 2.17.0 on Linux writes for it what it writes for an empty
+/// `.aux`); on Windows it does not open (NCBI's error, before `.loo`).
+#[test]
+fn an_aux_that_is_a_directory_has_no_token_where_a_directory_opens() {
+    let dir = scratch("aux-dir");
+    let base = write_volume(&dir, 28, AUX);
+    std::fs::remove_file(base.with_extension("aux")).unwrap();
+    std::fs::create_dir(base.with_extension("aux")).unwrap();
+    let shown = base.display().to_string();
+    let open = || {
+        RpsVolumeFiles::open_for_in_pool(
+            &base,
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        )
+        .err()
+    };
+    let ncbi = |message: String| {
+        Some(RpsVolumeFault::Files(RpsOpenError::Ncbi(
+            message.into_bytes(),
+        )))
+    };
+    let aux_error = ncbi(format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux"));
+    if cfg!(windows) {
+        assert_eq!(open(), aux_error);
+    } else {
+        assert_eq!(open(), Some(RpsVolumeFault::NoMatrix));
+    }
+    std::fs::remove_file(base.with_extension("loo")).unwrap();
+    if cfg!(windows) {
+        assert_eq!(open(), aux_error);
+    } else {
+        assert_eq!(
+            open(),
+            ncbi(format!(
+                "Cannot memory map RPS-BLAST database file: {shown}.loo"
+            ))
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:380-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529
 #[test]

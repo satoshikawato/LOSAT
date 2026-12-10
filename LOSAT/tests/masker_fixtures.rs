@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 174] = [
+const REFUSED_ROWS: [RefusedRow; 179] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1378,6 +1378,33 @@ const REFUSED_ROWS: [RefusedRow; 174] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits",
+    },
+    // The rows of #1987 (D63) whose one subject Bioseq is in two hits under `-sorthits 1` (and
+    // `-sorthsps 1`): NCBI writes them (exit status 0, its bytes stay in `ncbi/`), LOSAT refuses
+    // them since #1936's `refuse_bioseq_in_hits`; D63-sh1 lifts it with NCBI's join (WQA DECISIONS 204).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pw0_l2_s3split_sh1_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pw0_l4_reg_s3split_sh1_nd0_html",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pw0_r4_hsp_sh1_hs1_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
     },
     // Two hits of a query whose subject no sequence holds (the local id `nowhere`, apart in the
     // archive), which `-sorthits 1` puts next to each other: NCBI joins them in one hit after the
@@ -2020,6 +2047,28 @@ const REFUSED_ROWS: [RefusedRow; 174] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_d43_ev1st_s3_sh1_nd3",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // A `seq_` score that does not read in the first Seq-align of a hit that `-sorthits 3` compares,
+    // with `-num_descriptions 0` (line WQA D64): NCBI sorts without the description table and ends
+    // with an invalid archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d64_ev1st_s1_sh3_nd0",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
+    },
+    // A score without an id in the only Seq-align of an archive, whose subject no sequence holds,
+    // under `-sorthits 1` with the description table (line WQA D63 review r5m L1): NCBI's table
+    // reads it and ends with an invalid archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_r5_noid1_sh1",
         kind: "NotCovered",
         ncbi_status: 1,
         ncbi_err: "Invalid input format for BLAST Archive.",

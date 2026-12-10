@@ -98,7 +98,7 @@ fn x_whole_pages(base: *const u8, bytes: usize) -> Option<(*mut std::ffi::c_void
 /// No NCBI counterpart: asks the system to fault the pages that lie whole inside the `bytes` bytes
 /// at `base`, part of a block glibc maps (`x_is_mapped`; the caller checks), one by one and not as
 /// transparent huge pages of 2 MiB; elsewhere nothing is asked. Where the kernel gives anonymous
-/// mappings huge pages by default (`/sys/kernel/mm/transparent_hugepage/enabled` "[always]":
+/// mappings huge pages by default (`/sys/kernel/mm/transparent_hugepage/enabled` `[always]`:
 /// WSL2's kernel, the RHEL family's default), the first write in a 2 MiB page of a mapped block
 /// faults all of it, so a block written only in part holds up to 2 MiB that nothing uses
 /// (TBLASTX's record blocks, `x_clut_direct.rs` `x_no_huge_pages`; the unused tails of its lookup

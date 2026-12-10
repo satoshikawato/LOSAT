@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "pdbdual2x",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pdbdual2x",
+  "number-of-letters": 1050,
+  "number-of-sequences": 5,
+  "last-updated": "2026-12-09T14:39:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1908,
+  "bytes-to-cache": 1168,
+  "files": [
+    "pdbdual2x.phr",
+    "pdbdual2x.pin",
+    "pdbdual2x.pog",
+    "pdbdual2x.psd",
+    "pdbdual2x.psi",
+    "pdbdual2x.psq"
+  ]
+}

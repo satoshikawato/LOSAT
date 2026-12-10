@@ -76,6 +76,7 @@ pub(crate) fn ncbi_lmdb_line(name: &str, length: u64) -> Option<String> {
 /// NCBI's of `length` bytes frozen on Linux, by whole pages of the host's size in place of the
 /// length and digest (`ncbi_lmdb_line` against `losat_lmdb_line`): `Err` of the difference where
 /// they differ; `None` where the file keeps its exact check (as for `ncbi_lmdb_line`).
+#[cfg(unix)]
 pub(crate) fn lmdb_pages_check(
     name: &str,
     length: u64,

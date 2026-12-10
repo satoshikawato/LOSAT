@@ -23,6 +23,7 @@ import re
 import statistics
 import sys
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 MODES_ORDER = [
@@ -619,11 +620,8 @@ def _parse_silva_state(silva_state: Path) -> tuple[int, str, int, int]:
     return n1_rows, n1_sha, ov_both, ov_ncbi
 
 
-def build_vs_heuristics_silva(silva_tsv: Path, silva_state: Path, losat_commit: str) -> list[dict[str, object]]:
-    """Parse bench-silva-20261031/logs_ws/summary_timed.tsv and check hashes against NCBI / STATE.md."""
-    amp1e4_n1_rows, amp1e4_n1_sha, ov_both, ov_ncbi = _parse_silva_state(silva_state)
-    ov_pct = round(100.0 * ov_both / ov_ncbi)
-
+def _read_silva_timed(silva_tsv: Path) -> dict[tuple[str, str], list[tuple[float, float, float, int, str]]]:
+    """bench-silva-20261031 summary_timed.tsv -> (case, arm) -> [(wall_s, max RSS MiB, RssAnon MiB, rows, sha16)]."""
     grouped: dict[tuple[str, str], list[tuple[float, float, float, int, str]]] = defaultdict(list)
     for ln in silva_tsv.read_text(encoding="utf-8").splitlines():
         if not ln.strip():
@@ -639,6 +637,15 @@ def build_vs_heuristics_silva(silva_tsv: Path, silva_state: Path, losat_commit: 
             int(p[10]),           # rows
             p[11].strip(),        # sha16
         ))
+    return grouped
+
+
+def build_vs_heuristics_silva(silva_tsv: Path, silva_state: Path, losat_commit: str) -> list[dict[str, object]]:
+    """Parse bench-silva-20261031/logs_ws/summary_timed.tsv and check hashes against NCBI / STATE.md."""
+    amp1e4_n1_rows, amp1e4_n1_sha, ov_both, ov_ncbi = _parse_silva_state(silva_state)
+    ov_pct = round(100.0 * ov_both / ov_ncbi)
+
+    grouped = _read_silva_timed(silva_tsv)
 
     order = [
         ("reads1e6", "1M shotgun reads (megablast)", ("losat", "ncbi")),
@@ -753,8 +760,23 @@ V22_MODE_GROUP = {spec[3]: spec[0] for spec in MODES_ORDER}
 V22_SUITE_A_CASE = {spec[3]: f"A_{spec[1]}" for spec in MODES_ORDER}
 STANDARD_GRID_MODE = {spec[1]: spec[3] for spec in MODES_ORDER}
 D3_THREADS = (1, 2, 4, 8, 16)
-DIST_EXCLUDED_SUITES = frozenset({"suite_d3", "suite_g1_wasm", "suite_c"})
+# Tier 1 search suites that feed search_cases.tsv and its views, in the runner's catalog order (bench_v2/scripts/
+# run_tier1_bench.py build_catalog); the order also breaks ties between cases that ran the same experiment (Fig 7).
+TIER1_SEARCH_SUITES = (
+    "suite_a", "suite_b1", "suite_b2", "suite_b3", "suite_d1_n", "suite_d1_p", "suite_d1_t", "suite_d1_sub_rpr",
+    "suite_d1_sub_ur50", "suite_d2", "suite_d3", "suite_d4_dist", "suite_d5_id",
+)
+SUITE_RANK = {s: i for i, s in enumerate(TIER1_SEARCH_SUITES)}
+DIST_EXCLUDED_SUITES = frozenset({"suite_d3"})
 ARMS = ("ncbi", "losat")
+# Suites F2 (UniRef50 vs DIAMOND/MMseqs2) and F4 (SILVA 144) feed vs_heuristics_uniref50.tsv / vs_heuristics_silva.tsv
+# instead of search_cases; suite -> accepted arm ids (F2 heuristic arm ids = run_tier1_bench.py F2_HEURISTIC_ARMS).
+F2_HEURISTIC_ARMS = (
+    "dmnd_def", "dmnd_ms", "dmnd_us", "mmseqs_s57_noidx", "mmseqs_s75_noidx", "mmseqs_s57_idx", "mmseqs_s75_idx",
+)
+HEURISTIC_SUITE_ARMS: dict[str, tuple[str, ...]] = {"suite_f2": (*ARMS, *F2_HEURISTIC_ARMS), "suite_f4": (*ARMS, "vsearch")}
+# Suite C utility rows (form utility) are skipped; any other suite (G1 Wasm, G2 v0.1.0) is refused.
+TIER1_SKIPPED_SUITES = frozenset({"suite_c"})
 
 # Spec v2.2 case catalog (bench_v2/scripts/run_tier1_bench.py build_catalog) for v2.0-format Tier 1 rows, which carry
 # no query/DB columns: case -> (mode, query asset, target asset, query_len_class, lineage); assets are MANIFEST.tsv
@@ -809,10 +831,12 @@ CASE_META: dict[str, tuple[str, str, str, str, str]] = {
     "D2_bp_10k": ("blastp", "hsap_p10k", "db_swissprot", "protein", "Metazoa"),
 }
 
-# MAN Decision 25 (v2.1) changed these cases' inputs, so their v2.0-format rows take no catalog metadata.
-DECISION25_CASES = frozenset({
+# MAN Decision 25 (v2.1) changed these cases' inputs, and Decision 29 (2026-11-24) moved the D2_bp points from
+# q100/q1000 to nested prefixes of hsap_p10k, so their v2.0-format rows take no catalog metadata.
+V20_INPUTS_CHANGED = frozenset({
     "A_bn", "A_bns", "A_bp", "A_bpff", "A_bx", "A_tbx", "B2_bns_mt", "B2_bp_mt",
     "B3_ont_rpr_mb", "B3_ont_rpr_dc", "B3_hifi_rpr_mb", "B3_hifi_cnt_mb",
+    "D2_bp_100", "D2_bp_1k", "D2_bp_10k",
 })
 
 # Fig 3 named-DB points (never joined by a line): case -> display label.
@@ -860,6 +884,11 @@ SUBSET_FAMILIES: dict[str, tuple[str, str]] = {
     "ur50": ("UniRef50", "db_uniref50"),
 }
 SCOP_TOOL_ORDER = ("NCBI BLAST+", "LOSAT", "DIAMOND", "MMseqs2")
+# Every Spec v2.2 table this script can write; a build removes the ones it does not write from --out (stale tables).
+V22_TABLE_NAMES = (
+    "search_cases", "identity_sweep", "db_subsets", "named_dbs", "query_volume", "thread_scaling", "whole_tool",
+    "scop_auc1",
+)
 SCOP_SHA256 = "85ec793791a78c0d6ffc2dbfcfbbed46962f1c37b540be1e2588d52f2fd2b820"
 
 TIER1_COLUMNS = (
@@ -887,7 +916,8 @@ SEARCH_CASE_FIELDS = [
     "query_len_class", "query_seqs", "db_bytes", "db_residues", "hit_density", "lineage", "meta_source",
     "ncbi_status", "losat_status", "ncbi_rounds", "losat_rounds", "ncbi_wall_s", "losat_wall_s",
     "ncbi_rss_mib", "losat_rss_mib", "ncbi_anon_mib", "losat_anon_mib", "ncbi_file_mib", "losat_file_mib",
-    "ncbi_tree_rss_mib", "losat_tree_rss_mib", "ncbi_out_rows", "losat_out_rows", "same_output", "speedup",
+    "ncbi_tree_rss_mib", "losat_tree_rss_mib", "ncbi_out_rows", "losat_out_rows", "ncbi_sha16", "losat_sha16",
+    "same_output", "speedup",
     "mem_share_pct", "suite_a_rep", "dist_eligible", "dist_note", "source", "build", "note",
 ]
 IDENTITY_SWEEP_FIELDS = ["mode", "case", "identity_pct", "query_seqs", "db_name", "db_bytes", *VIEW_FIELDS]
@@ -898,7 +928,7 @@ DB_SUBSET_FIELDS = [
 NAMED_DB_FIELDS = ["case", "label", "mode", "db_name", "db_bytes", "anchor", *VIEW_FIELDS]
 QUERY_VOLUME_FIELDS = ["series", "series_label", "mode", "case", "n_queries", "db_name", "db_bytes", *VIEW_FIELDS]
 THREAD_SCALING_FIELDS = [
-    "series_id", "series_source", "mode", "case", "series_complete", "preferred_series", *VIEW_FIELDS,
+    "series_id", "series_source", "run_set", "mode", "case", "series_complete", "preferred_series", *VIEW_FIELDS,
 ]
 WHOLE_TOOL_FIELDS = [
     "case", "tool", "dataset_kind", "program", "threads", "rounds", "ncbi_status", "losat_status",
@@ -918,14 +948,18 @@ SCOP_FIELDS = [
 ]
 
 _TIMEOUT_NOTE_RE = re.compile(r"timeout_(\d+)s")
+_CAP_NOTE_RE = re.compile(r"did_not_finish_under_(\d+)GiB")
 _ABS_PATH_RE = re.compile(r"/[^\s'\"|,;:()]+")
 
 
 def classify_status(rc: int, note: str) -> str:
+    """Status of one run. A memory-cap hit is known only from the runner's note did_not_finish_under_<N>GiB; rc 137
+    without it (external SIGKILL, kernel OOM killer) is fail_137."""
     if rc == 0:
         return "ok"
-    if "did_not_finish_under" in note or rc == 137:
-        return "cap_64g"
+    m = _CAP_NOTE_RE.search(note)
+    if m:
+        return f"cap_{m.group(1)}g"
     m = _TIMEOUT_NOTE_RE.search(note)
     if m:
         return f"timeout_{m.group(1)}s"
@@ -995,15 +1029,15 @@ def read_checked_tsv(path: Path, required: tuple[str, ...]) -> list[dict[str, st
 
 def aggregate_arm(rows: list[dict[str, str]], fields: tuple[str, ...], ctx: str) -> dict[str, object]:
     """One arm of one case: warm-up (round 0) ignored; ok only if every counted round has rc 0; medians of the ok
-    rounds, else of the failing rounds."""
+    rounds, else of the failing rounds whose status is the reported one (the first failing round's)."""
     counted = sorted((r for r in rows if _int_field(r, "round", ctx) != 0), key=lambda r: _int_field(r, "round", ctx))
     if not counted:
         sys.exit(f"only warm-up rows for {ctx}")
-    failing = [r for r in counted if _int_field(r, "rc", ctx) != 0]
+    failing = [(r, classify_status(_int_field(r, "rc", ctx), r.get("note") or "")) for r in counted
+               if _int_field(r, "rc", ctx) != 0]
     if failing:
-        first = failing[0]
-        status = classify_status(_int_field(first, "rc", ctx), first.get("note") or "")
-        used = failing
+        status = failing[0][1]
+        used = [r for r, st in failing if st == status]
     else:
         status, used = "ok", counted
     values: dict[str, float | None] = {}
@@ -1052,14 +1086,57 @@ def case_meta(case: str) -> tuple[str, str, str, str, str] | None:
     return None
 
 
-def is_decision25_case(case: str) -> bool:
-    return case in DECISION25_CASES or (case.startswith("D3_") and "A_" + case[3:] in DECISION25_CASES)
+def v20_inputs_changed(case: str) -> bool:
+    return case in V20_INPUTS_CHANGED or (case.startswith("D3_") and "A_" + case[3:] in V20_INPUTS_CHANGED)
 
 
-def load_tier1(specs: list[tuple[str, Path]]) -> tuple[dict[tuple[str, int, int, str], tuple[str, Path, list[dict[str, str]]]], int]:
-    """Tier 1 rows (Spec v2.0 and v2.2 runner format) keyed (case, threads, mt_mode, cache); earlier files win."""
-    keyed: dict[tuple[str, int, int, str], tuple[str, Path, list[dict[str, str]]]] = {}
+Tier1Keyed = dict[tuple[str, int, int, str], tuple[str, Path, list[dict[str, str]]]]
+
+
+def _tier1_key(r: dict[str, str], ctx: str) -> tuple[str, int, int, str]:
+    return (r["case"].strip(), _int_field(r, "threads", ctx), _int_field(r, "mt_mode", ctx), r["cache"].strip())
+
+
+def resolve_retries(
+    rows: list[dict[str, str]], key_of: Callable[[dict[str, str], str], tuple[object, ...]], path: Path, what: str,
+) -> list[dict[str, str]]:
+    """One row per (case, arm, round) key of one TSV. The runners' --resume measures a failed row again and appends
+    the new row, so a later row replaces an earlier row whose rc is not 0 (the kept row counts the rows it replaced in
+    `_retries`); a row for a key whose earlier row has rc 0 exits."""
+    out: dict[tuple[object, ...], dict[str, str]] = {}
+    for r in rows:
+        ctx = f"{path} case {r['case']}"
+        k = key_of(r, ctx)
+        prev = out.get(k)
+        if prev is not None:
+            if _int_field(prev, "rc", ctx) == 0:
+                sys.exit(f"duplicate {what} row {k} in {path}: an earlier row for it has rc 0")
+            r["_retries"] = str(int(prev.get("_retries", "0")) + 1)
+        out[k] = r
+    return list(out.values())
+
+
+def retry_notes(rows: list[dict[str, str]]) -> list[str]:
+    """Note tokens retried_<arm>_r<round>_x<n> for counted rows (round != 0, like the rest of the note) that replaced
+    n failed rows of their key (resolve_retries)."""
+    return sorted(f"retried_{r['arm'].strip()}_r{r['round'].strip()}_x{r['_retries']}" for r in rows
+                  if r.get("_retries") and int(r["round"]) != 0)
+
+
+def load_tier1(specs: list[tuple[str, Path]]) -> tuple[Tier1Keyed, int, dict[str, Tier1Keyed]]:
+    """Tier 1 rows (Spec v2.0 and v2.2 runner format) keyed (case, threads, mt_mode, cache); earlier files win.
+
+    Returns the search rows (suites TIER1_SEARCH_SUITES), the number of skipped utility rows, and per heuristic suite
+    (suite_f2, suite_f4) its rows keyed the same way. F2/F4 rows whose note starts with idx_check_failed (an MMseqs2
+    run whose log contradicts its index mode, measured again on --resume) are dropped before the duplicate check;
+    within one file a later row for a (case key, arm, round) replaces an earlier failed row (resolve_retries).
+    Exits when a case's ok arm has a different output hash in a v2.0 file than in a v2.2 file at the same key (its
+    inputs changed between the runner versions; such cases belong in V20_INPUTS_CHANGED)."""
+    keyed: Tier1Keyed = {}
+    heur: dict[str, Tier1Keyed] = {s: {} for s in HEURISTIC_SUITE_ARMS}
     skipped_utility = 0
+    # (case key, arm) -> runner format -> sha16 of the ok counted rounds in files of that format
+    ok_shas: dict[tuple[tuple[str, int, int, str], str], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for label, path in specs:
         rows = read_checked_tsv(path, TIER1_COLUMNS)
         is_v22 = "mode" in rows[0]
@@ -1067,39 +1144,66 @@ def load_tier1(specs: list[tuple[str, Path]]) -> tuple[dict[tuple[str, int, int,
             missing = [c for c in TIER1_V22_COLUMNS if c not in rows[0]]
             if missing:
                 sys.exit(f"missing v2.2 column(s) {missing} in {path}")
+        fmt = "v22" if is_v22 else "v20"
         groups: dict[tuple[str, int, int, str], list[dict[str, str]]] = defaultdict(list)
-        seen: set[tuple[object, ...]] = set()
+        hgroups: dict[str, dict[tuple[str, int, int, str], list[dict[str, str]]]] = {s: defaultdict(list) for s in heur}
+        kept: list[dict[str, str]] = []
         for r in rows:
-            if r["form"].strip() == "utility":
+            suite = r["suite"].strip()
+            ctx = f"{path} case {r['case']}"
+            if suite in heur:
+                if (r.get("note") or "").startswith("idx_check_failed"):
+                    continue
+                accepted = HEURISTIC_SUITE_ARMS[suite]
+            elif r["form"].strip() == "utility":
+                if suite not in TIER1_SKIPPED_SUITES:
+                    sys.exit(f"utility row of suite {suite!r} in {ctx}")
                 skipped_utility += 1
                 continue
+            elif suite in SUITE_RANK:
+                accepted = ARMS
+            else:
+                sys.exit(f"suite {suite!r} in {ctx} feeds no snapshot table (search suites: {', '.join(TIER1_SEARCH_SUITES)}; "
+                         f"heuristic suites: {', '.join(heur)})")
+            if r["arm"].strip() not in accepted:
+                sys.exit(f"unknown arm {r['arm'].strip()!r} for {suite} in {ctx}")
+            kept.append(r)
+        for r in resolve_retries(kept, lambda r, c: (*_tier1_key(r, c), r["arm"].strip(), _int_field(r, "round", c)),
+                                 path, "Tier 1"):
+            suite = r["suite"].strip()
             ctx = f"{path} case {r['case']}"
-            key = (r["case"].strip(), _int_field(r, "threads", ctx), _int_field(r, "mt_mode", ctx), r["cache"].strip())
-            arm = r["arm"].strip()
-            if arm not in ARMS:
-                sys.exit(f"unknown arm {arm!r} in {ctx}")
-            rk = (*key, arm, _int_field(r, "round", ctx))
-            if rk in seen:
-                sys.exit(f"duplicate Tier 1 row {rk} in {path}")
-            seen.add(rk)
+            key = _tier1_key(r, ctx)
+            if suite in heur:
+                hgroups[suite][key].append(r)
+                continue
             groups[key].append(r)
+            if _int_field(r, "round", ctx) != 0 and _int_field(r, "rc", ctx) == 0 and hashed_sha16(r):
+                ok_shas[(key, r["arm"].strip())][fmt].add(hashed_sha16(r))
         for key, grp in groups.items():
             if key not in keyed:
                 keyed[key] = (label, path, grp)
-    return keyed, skipped_utility
+        for suite, sg in hgroups.items():
+            for key, grp in sg.items():
+                heur[suite].setdefault(key, (label, path, grp))
+    for (key, arm), by_fmt in sorted(ok_shas.items()):
+        if len(by_fmt) == 2 and by_fmt["v20"] != by_fmt["v22"] and not v20_inputs_changed(key[0]):
+            sys.exit(f"{key} {arm}: ok output sha16 {sorted(by_fmt['v20'])} in v2.0 rows but {sorted(by_fmt['v22'])} in "
+                     f"v2.2 rows; the case's inputs changed (add it to V20_INPUTS_CHANGED with the decision that changed it)")
+    return keyed, skipped_utility, heur
 
 
-def _same_output(arms: dict[str, dict[str, object]], ctx: str) -> str:
-    if any(arms[a]["status"] != "ok" for a in ARMS):
-        return ""
-    shas = [require_single_sha16([row_sha16(r) for r in arms[a]["rows"]], f"{ctx} {a}") for a in ARMS]
-    return "yes" if shas[0] == shas[1] else "no"
+def hashed_sha16(row: dict[str, str]) -> str:
+    """sha16 of a run's output; the runner writes 0 when it hashed nothing (handled like a missing hash)."""
+    sha = row_sha16(row)
+    return "" if sha == "0" else sha
 
 
-def build_search_cases(
-    tier1: dict[tuple[str, int, int, str], tuple[str, Path, list[dict[str, str]]]],
-    manifest: dict[str, dict[str, str]],
-) -> list[dict[str, object]]:
+def arm_sha16(agg: dict[str, object], ctx: str) -> str:
+    """The one output hash of an ok arm's counted rounds (exits when it is missing, unhashed or differs)."""
+    return require_single_sha16([hashed_sha16(r) for r in agg["rows"]], f"{ctx} (sha16 0 = output not hashed)")
+
+
+def build_search_cases(tier1: Tier1Keyed, manifest: dict[str, dict[str, str]]) -> list[dict[str, object]]:
     db_by_bytes = _manifest_db_by_bytes(manifest)
     out: list[dict[str, object]] = []
     for key, (label, path, rows) in tier1.items():
@@ -1127,7 +1231,7 @@ def build_search_cases(
                     sys.exit(f"{ctx}: (mode, query_seqs, db_bytes) {(mode, qseqs, db_bytes)} != catalog/MANIFEST {exp}")
         elif cm is None:
             sys.exit(f"{ctx}: v2.0-format row of a case without catalog metadata (add it to CASE_META)")
-        elif is_decision25_case(case):
+        elif v20_inputs_changed(case):
             mode, qlen, lineage, qseqs, db_bytes, db_res, db_name = cm[0], "", "", None, None, None, ""
             meta_source = "none_v20_inputs"
         else:
@@ -1161,8 +1265,9 @@ def build_search_cases(
             rec[f"{a}_file_mib"] = _fmt(_mib(v["rss_file_kb"]), 2)
             rec[f"{a}_tree_rss_mib"] = _fmt(_mib(v["tree_rss_peak_kb"]), 2)
             rec[f"{a}_out_rows"] = "" if v["rows"] is None else _fmt(v["rows"], 0 if float(v["rows"]).is_integer() else 1)
+            rec[f"{a}_sha16"] = arm_sha16(agg, f"{ctx} {a}") if agg and agg["status"] == "ok" else ""
         both_ok = all(rec[f"{a}_status"] == "ok" for a in ARMS)
-        rec["same_output"] = _same_output(arms, ctx) if both_ok else ""
+        rec["same_output"] = ("yes" if rec["ncbi_sha16"] == rec["losat_sha16"] else "no") if both_ok else ""
         rec["speedup"] = _fmt(_ratio(vals["ncbi"]["wall_s"], vals["losat"]["wall_s"]), 4) if both_ok else ""
         share = _ratio(vals["losat"]["maxrss_kb"], vals["ncbi"]["maxrss_kb"])
         rec["mem_share_pct"] = _fmt(None if share is None else 100.0 * share, 4) if both_ok else ""
@@ -1171,7 +1276,9 @@ def build_search_cases(
         rec["hit_density"] = _fmt(dens, 4)
         rec["suite_a_rep"] = "yes" if case == V22_SUITE_A_CASE[mode] else "no"
         rec["source"], rec["build"] = path.stem, label
-        rec["note"] = ";".join(sorted({short_note(r.get("note") or "") for r in rows if (r.get("note") or "").strip()}))
+        counted = [r for r in rows if _int_field(r, "round", ctx) != 0]
+        rec["note"] = ";".join([*sorted({short_note(r.get("note") or "") for r in counted if (r.get("note") or "").strip()}),
+                                *retry_notes(rows)])
         out.append(rec)
     _mark_dist_eligible(out)
     order = {m: i for i, m in enumerate(V22_MODE_ORDER)}
@@ -1179,8 +1286,14 @@ def build_search_cases(
     return out
 
 
+def _experiment_id(r: dict[str, object]) -> tuple[object, ...]:
+    return (r["mode"], r["form"], r["query_seqs"], r["db_bytes"], int(r["threads"]), r["ncbi_sha16"], r["losat_sha16"])
+
+
 def _mark_dist_eligible(rows: list[dict[str, object]]) -> None:
-    """Fig 7: per case, the warm mt_mode 0 row with both arms ok whose threads are closest to 16."""
+    """Fig 7: per case, the warm mt_mode 0 row with both arms ok whose threads are closest to 16; then one row per
+    experiment (cases that ran the same mode, form, query, DB and threads with the same outputs): the Suite A
+    representative, else the first case in suite order; the others get dist_note same_experiment_as_<case>."""
     best: dict[str, dict[str, object]] = {}
     for r in rows:
         if r["cache"] != "warm":
@@ -1203,6 +1316,16 @@ def _mark_dist_eligible(rows: list[dict[str, object]]) -> None:
     for r in rows:
         if r["dist_note"] == "" and best.get(str(r["case"])) is not r:
             r["dist_note"] = "not_closest_to_16t"
+    same: dict[tuple[object, ...], list[dict[str, object]]] = defaultdict(list)
+    for r in rows:
+        if r["dist_note"] == "":
+            same[_experiment_id(r)].append(r)
+    for grp in same.values():
+        keep = min(grp, key=lambda r: (r["suite_a_rep"] != "yes", SUITE_RANK[str(r["suite"])], str(r["case"])))
+        for r in grp:
+            if r is not keep:
+                r["dist_note"] = f"same_experiment_as_{keep['case']}"
+    for r in rows:
         r["dist_eligible"] = "yes" if r["dist_note"] == "" else "no"
 
 
@@ -1257,6 +1380,7 @@ def build_db_subsets(
         out.append(_view(r, family=family, family_label=flabel, mode=r["mode"], case=case, frac_label=frac_lbl,
                          frac=repr(1 / den) if den != 1 else "1", frac_display=f"1/{den}", seqs=seqs, residues=res,
                          disk_bytes=disk))
+    _exit_on_duplicate_points(out, ("family", "mode", "frac_label", "cache"), "db_subsets")
     out.sort(key=lambda v: (str(v["family"]), str(v["mode"]), int(v["disk_bytes"]), int(v["threads"]), str(v["cache"])))
     return out
 
@@ -1280,49 +1404,90 @@ def build_named_dbs(cases: list[dict[str, object]], anchors: list[dict[str, obje
     return out
 
 
+def _exit_on_duplicate_points(rows: list[dict[str, object]], key: tuple[str, ...], table: str) -> None:
+    """One point per key: the renderer joins a series over these keys only, so two thread counts (or two cases at one
+    x value) would be drawn as one line."""
+    seen: dict[tuple[object, ...], dict[str, object]] = {}
+    for r in rows:
+        k = tuple(r[f] for f in key)
+        if k in seen:
+            sys.exit(f"{table}: two points for {dict(zip(key, k))}: {seen[k]['case']} at {seen[k]['threads']} threads "
+                     f"and {r['case']} at {r['threads']} threads")
+        seen[k] = r
+
+
 def build_query_volume(cases: list[dict[str, object]]) -> list[dict[str, object]]:
+    """D2 rows; v2.0 rows of cases whose inputs changed later (meta_source none_v20_inputs) are left out."""
     out = []
     for r in cases:
         m = re.fullmatch(r"(D2_(?:mb|bp))_\w+", str(r["case"]))
-        if m:
+        if m and r["meta_source"] != "none_v20_inputs":
             if r["query_seqs"] == "":
                 sys.exit(f"{r['case']}: no query_seqs for the query-volume view")
             out.append(_view(r, series=m.group(1), series_label=QUERY_VOLUME_SERIES[m.group(1)], mode=r["mode"],
                              case=r["case"], n_queries=r["query_seqs"], db_name=r["db_name"], db_bytes=r["db_bytes"]))
+    _exit_on_duplicate_points(out, ("series", "n_queries", "cache"), "query_volume")
     out.sort(key=lambda v: (str(v["series"]), int(v["n_queries"]), int(v["threads"]), str(v["cache"])))
     return out
 
 
-def build_thread_scaling(cases: list[dict[str, object]], grid: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Tier 1 series (D3 + the mode's Suite A rows; D3 wins at equal threads) then the dev standard grid series."""
-    series: list[tuple[str, str, list[dict[str, object]]]] = []
-    d3_cases = {str(r["case"]) for r in cases if str(r["case"]).startswith("D3_")}
-    d3_modes = sorted({str(r["mode"]) for r in cases if r["case"] in d3_cases}, key=V22_MODE_ORDER.index)
-    for mode in d3_modes:
-        pts: dict[int, dict[str, object]] = {}
+def tier1_run_set(r: dict[str, object]) -> str:
+    """Run set of a Tier 1 row: runner version (v2.2 rows carry their own metadata, meta_source row) and build label."""
+    return f"{'tier1_v22' if r['meta_source'] == 'row' else 'tier1_v20'}@{r['build']}"
+
+
+def build_thread_scaling(
+    cases: list[dict[str, object]], grid: list[dict[str, object]], source_order: list[str],
+) -> list[dict[str, object]]:
+    """Thread series, each from one run set (one harness and one build), so that no step comes from mixing runs.
+
+    tier1: per D3 case and run set, the D3 rows plus the rows of its Suite A case (a D3 row wins at equal threads);
+    v2.0 rows of cases whose inputs changed are left out, and the points must share mode, query_seqs and db_bytes.
+    standard_grid: the committed dev scaling runs per run set (`run_set` of the grid rows). A series is complete with
+    both arms ok at every one of D3_THREADS; the first complete series per mode (tier1 before standard_grid; within
+    tier1 the run set of the earliest --tier1 file) is preferred."""
+    src_rank = {stem: i for i, stem in enumerate(source_order)}
+    t1: list[tuple[tuple[object, ...], str, str, list[dict[str, object]]]] = []
+    for d3 in sorted({str(r["case"]) for r in cases if str(r["case"]).startswith("D3_")}):
+        family = (d3, "A_" + d3[3:])
+        groups: dict[str, dict[int, dict[str, object]]] = defaultdict(dict)
         for r in cases:
-            case = str(r["case"])
-            if r["mode"] != mode or r["cache"] != "warm" or r["mt_mode"] != 0:
+            if (r["case"] not in family or r["cache"] != "warm" or r["mt_mode"] != 0
+                    or r["meta_source"] == "none_v20_inputs"):
                 continue
-            if case in d3_cases or (case.startswith("A_") and f"D3_{case[2:]}" in d3_cases):
-                th = int(r["threads"])
-                if th not in pts or case in d3_cases:
-                    pts[th] = r
-        series.append(("tier1", mode, [pts[t] for t in sorted(pts)]))
+            pts = groups[tier1_run_set(r)]
+            th = int(r["threads"])
+            if th not in pts or r["case"] == d3:
+                pts[th] = r
+        for rs, pts in groups.items():
+            rows = [pts[t] for t in sorted(pts)]
+            ident = {(str(p["mode"]), str(p["query_seqs"]), str(p["db_bytes"])) for p in rows}
+            if len(ident) != 1:
+                sys.exit(f"thread series {d3} ({rs}): points differ in (mode, query_seqs, db_bytes): {sorted(ident)}")
+            mode = str(rows[0]["mode"])
+            rank = (V22_MODE_ORDER.index(mode), d3, min(src_rank[str(p["source"])] for p in rows), rs)
+            t1.append((rank, f"tier1:{d3}:{rs}", rs, rows))
+    series: list[tuple[str, str, str, str, list[dict[str, object]]]] = [
+        ("tier1", str(rows[0]["mode"]), sid, rs, rows) for _rank, sid, rs, rows in sorted(t1, key=lambda x: x[0])
+    ]
     for mode in V22_MODE_ORDER:
-        g = sorted((x for x in grid if x["mode"] == mode), key=lambda x: int(x["threads"]))
-        if g:
-            series.append(("standard_grid", mode, g))
+        by_rs: dict[str, list[dict[str, object]]] = defaultdict(list)
+        for x in grid:
+            if x["mode"] == mode:
+                by_rs[str(x["run_set"])].append(x)
+        for rs, g in sorted(by_rs.items(), key=lambda kv: min(int(x["threads"]) for x in kv[1])):
+            g.sort(key=lambda x: int(x["threads"]))
+            series.append(("standard_grid", mode, f"standard_grid:{g[0]['case']}:{rs}", rs, g))
     out = []
     preferred: set[str] = set()
-    for src, mode, pts in series:
+    for src, mode, sid, rs, pts in series:
         ok_threads = {int(p["threads"]) for p in pts if p["ncbi_status"] == "ok" and p["losat_status"] == "ok"}
         complete = all(t in ok_threads for t in D3_THREADS)
         pref = complete and mode not in preferred
         if pref:
             preferred.add(mode)
         for p in pts:
-            out.append(_view(p, series_id=f"{src}:{mode}", series_source=src, mode=mode, case=p["case"],
+            out.append(_view(p, series_id=sid, series_source=src, run_set=rs, mode=mode, case=p["case"],
                              series_complete="yes" if complete else "no", preferred_series="yes" if pref else "no"))
     return out
 
@@ -1331,16 +1496,14 @@ def build_whole_tool(specs: list[tuple[str, Path]]) -> list[dict[str, object]]:
     by_case: dict[str, tuple[str, Path, list[dict[str, str]]]] = {}
     for label, path in specs:
         groups: dict[str, list[dict[str, str]]] = defaultdict(list)
-        seen: set[tuple[str, str, int]] = set()
-        for r in read_checked_tsv(path, SUITE_E_COLUMNS):
+        raw = read_checked_tsv(path, SUITE_E_COLUMNS)
+        for r in raw:
+            if r["arm"].strip() not in ARMS:
+                sys.exit(f"unknown arm {r['arm'].strip()!r} in {path} case {r['case']}")
+        for r in resolve_retries(raw, lambda r, c: (r["case"].strip(), r["arm"].strip(), _int_field(r, "round", c)),
+                                 path, "Suite E"):
             ctx = f"{path} case {r['case']}"
             arm = r["arm"].strip()
-            if arm not in ARMS:
-                sys.exit(f"unknown arm {arm!r} in {ctx}")
-            rk = (r["case"].strip(), arm, _int_field(r, "round", ctx))
-            if rk in seen:
-                sys.exit(f"duplicate Suite E row {rk} in {path}")
-            seen.add(rk)
             wall = _float_or_none(r["tool_wall_s"], "tool_wall_s", ctx)
             union = _float_or_none(r["blast_union_s"], "blast_union_s", ctx)
             if wall is not None and union is not None and union > wall:
@@ -1415,8 +1578,10 @@ def build_whole_tool(specs: list[tuple[str, Path]]) -> list[dict[str, object]]:
             if st[a] not in ("ok", "not_run"):
                 texts = sorted({short_note(r.get("note") or "") for r in arms[a]["rows"]} - {""})
                 notes.append(f"{a}: " + (texts[0] if texts else st[a]))
+        notes.extend(retry_notes(rows))
         rec["note"] = "; ".join(notes)
         out.append(rec)
+    out.sort(key=lambda r: str(r["case"]))
     return out
 
 
@@ -1428,7 +1593,7 @@ def scop_setting_label(mode: str) -> str:
 def build_scop_auc1(path: Path) -> list[dict[str, object]]:
     rows = read_checked_tsv(path, (
         "tool", "version", "mode", "threads", "query_set", "n_queries", "round", "AUC1", "wall_s", "maxrss_kb",
-        "rss_anon_kb", "losat_eq_ncbi", "build_sha", "timing", "s_per_query",
+        "rss_anon_kb", "losat_eq_ncbi", "build_sha", "timing", "s_per_query", "rc",
     ))
     cand = [
         r for r in rows
@@ -1457,6 +1622,10 @@ def build_scop_auc1(path: Path) -> list[dict[str, object]]:
             sys.exit(f"s_per_query {r['s_per_query']} != wall_s/n_queries {val:.7f} for {r['tool']} {r['mode']}")
         return val
 
+    used = [base, *plotted.values(), *(s10k[k] for k, r in plotted.items() if r["query_set"] != "S10000" and k in s10k)]
+    for r in used:
+        if _int_field(r, "rc", str(path)) != 0:
+            sys.exit(f"SCOPe row {r['tool']} {r['mode']} {r['query_set']} has rc {r['rc']} in {path}")
     base_spq = spq(base)
     losat_builds = sorted({r["version"] for r in cand if r["tool"] == "LOSAT"})
     build = ",".join(losat_builds)
@@ -1489,6 +1658,298 @@ def build_scop_auc1(path: Path) -> list[dict[str, object]]:
         })
         out.append(rec)
     return out
+
+
+# Spec v2.2 Suite F2 / F4 rows (run_tier1_bench.py suite_f2 / suite_f4, passed with --tier1) -> the two heuristics
+# tables, in the 10-14 / 10-31 tables' columns plus status, rounds/runs, source and note.
+NCBI_VERSION = "2.17.0"
+VSEARCH_1031_VERSION = "2.32.0"  # vsearch of the 2026-10-31 SILVA run (bench-silva-20261031 STATE.md)
+F2_CASE_RE = re.compile(r"F2_ur50_(q\d+)(_fast)?")
+# arm_id, tool, mode, indexed, runner case suffix ("" = the -task blastp case), runner arm, exact_ncbi_parity
+F2_TABLE_ARMS: tuple[tuple[str, str, str, str, str, str, str], ...] = (
+    ("losat_bp", "LOSAT", "blastp", "no", "", "losat", "yes"),
+    ("losat_fast", "LOSAT", "blastp-fast", "no", "_fast", "losat", "yes_fast"),
+    ("ncbi_def", "NCBI BLAST+", "blastp", "no", "", "ncbi", "baseline"),
+    ("ncbi_fast", "NCBI BLAST+", "blastp-fast", "no", "_fast", "ncbi", "baseline_fast"),
+    ("dmnd_def", "DIAMOND", "default", "no", "", "dmnd_def", "no"),
+    ("dmnd_ms", "DIAMOND", "--more-sensitive", "no", "", "dmnd_ms", "no"),
+    ("dmnd_us", "DIAMOND", "--ultra-sensitive", "no", "", "dmnd_us", "no"),
+    ("mmseqs_s57_noidx", "MMseqs2", "-s 5.7 (no index)", "no", "", "mmseqs_s57_noidx", "no"),
+    ("mmseqs_s75_noidx", "MMseqs2", "-s 7.5 (no index)", "no", "", "mmseqs_s75_noidx", "no"),
+    ("mmseqs_s57_idx", "MMseqs2", "-s 5.7 (precomputed index)", "yes", "", "mmseqs_s57_idx", "no"),
+    ("mmseqs_s75_idx", "MMseqs2", "-s 7.5 (precomputed index)", "yes", "", "mmseqs_s75_idx", "no"),
+)
+F2_VALUE_FIELDS = ("wall_s", "maxrss_kb", "rss_anon_kb", "agreement_uncapped", "agreement_best_hit")
+F4_CASES = (
+    ("F4_silva_reads1e6", "reads1e6", "1M shotgun reads (megablast)"),
+    ("F4_silva_amp1e3", "amp1e3", "1,000 amplicons (QIIME 2)"),
+    ("F4_silva_amp1e4", "amp1e4", "10,000 amplicons (QIIME 2)"),
+)
+F4_TOOLS = {"losat": "LOSAT", "ncbi": "NCBI BLAST+", "vsearch": "vsearch"}
+F4_VALUE_FIELDS = ("wall_s", "maxrss_kb", "rss_anon_kb", "rows", "agreement_all")
+# the version number in a binary's version line: 2.17.0 (blastp: 2.17.0+), 2.2.9 (diamond version 2.2.9),
+# 20.ae60e (MMseqs2), 2.32.0 (vsearch v2.32.0_linux_x86_64)
+_VERSION_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z.])v?(\d+\.[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)")
+
+
+def tool_version(rows: list[dict[str, str]], tool: str, fallback: str | None, ctx: str) -> str:
+    """One tool's version in a table, from the runner's tool_version column (the binary's own version line); exits
+    unless the rows give exactly one. Rows from TSVs without the column (older runners) take `fallback`, the version
+    this script already states elsewhere (NCBI BLAST+ 2.17.0); without one the table would carry no version: exit."""
+    with_col = [r for r in rows if "tool_version" in r]
+    if not with_col:
+        if fallback is None:
+            sys.exit(f"{ctx}: the {tool} rows come from TSVs without a tool_version column, and nothing else gives "
+                     f"their version")
+        return fallback
+    if len(with_col) != len(rows):
+        sys.exit(f"{ctx}: {tool} rows mix TSVs with and without a tool_version column")
+    vers: set[str] = set()
+    for r in with_col:
+        raw = r["tool_version"].strip()
+        m = _VERSION_TOKEN_RE.search(raw)
+        if not raw or raw.startswith("unknown") or not m:
+            sys.exit(f"{ctx}: no version number in {tool} tool_version {raw!r} ({r['case']} {r['arm']} r{r['round']})")
+        vers.add(m.group(1))
+    if len(vers) != 1:
+        sys.exit(f"{ctx}: {tool} rows give versions {sorted(vers)}; one version per tool and table")
+    return vers.pop()
+
+
+def _arm_note(rows: list[dict[str, str]], ctx: str, extra: tuple[str, ...] = ()) -> str:
+    """Notes of an arm's counted rounds other than ok, its retries, and `extra`."""
+    counted = {short_note(r.get("note") or "") for r in rows if _int_field(r, "round", ctx) != 0}
+    return ";".join([*sorted(counted - {"", "ok"}), *retry_notes(rows), *extra])
+
+
+def _heuristic_cases(rows: Tier1Keyed) -> dict[str, list[tuple[tuple[str, int, int, str], str, Path, list[dict[str, str]]]]]:
+    by_case: dict[str, list[tuple[tuple[str, int, int, str], str, Path, list[dict[str, str]]]]] = defaultdict(list)
+    for key, (label, path, grp) in rows.items():
+        by_case[key[0]].append((key, label, path, grp))
+    for entries in by_case.values():
+        entries.sort(key=lambda e: (e[0][1], e[0][2], e[0][3]))
+    return by_case
+
+
+def _add_source(sources: list[tuple[str, Path]], label: str, path: Path) -> None:
+    if (label, path) not in sources:
+        sources.append((label, path))
+
+
+def build_vs_heuristics_uniref50_v22(f2: Tier1Keyed) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """vs_heuristics_uniref50.tsv from v2.2 Suite F2 rows: per query set, LOSAT and NCBI blastp / blastp-fast from
+    F2_ur50_q<N> / F2_ur50_q<N>_fast and the DIAMOND/MMseqs2 arms of F2_ur50_q<N>. Medians of the counted rounds
+    (aggregate_arm); recall_* = the runner's agreement_* with NCBI -task blastp. LOSAT and NCBI must be ok with
+    LOSAT's output = NCBI's; a failed heuristic arm stays as a row with its status and no recall."""
+    by_case = _heuristic_cases(f2)
+    for case, entries in sorted(by_case.items()):
+        if not F2_CASE_RE.fullmatch(case):
+            sys.exit(f"unknown Suite F2 case {case!r} in {entries[0][2]}")
+        if len(entries) != 1:
+            sys.exit(f"Suite F2 case {case} has rows at {len(entries)} (threads, mt_mode, cache) keys "
+                     f"{[e[0][1:] for e in entries]}; the table takes one")
+    qsets = sorted({m.group(1) for m in map(F2_CASE_RE.fullmatch, by_case) if m}, key=lambda q: int(q[1:]))
+    out: list[dict[str, object]] = []
+    sources: list[tuple[str, Path]] = []
+    tool_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
+    built: list[tuple[str, tuple[str, str, str, str, str, str, str], dict[str, object], list[dict[str, str]], tuple[str, int, int, str], str, Path, str]] = []
+    for q in qsets:
+        aggs: dict[str, tuple[dict[str, object], str]] = {}
+        for spec in F2_TABLE_ARMS:
+            arm_id, tool, _mode, _idx, suffix, arm, _par = spec
+            case = f"F2_ur50_{q}{suffix}"
+            if case not in by_case:
+                sys.exit(f"no Suite F2 rows for {case} (the {q} {arm_id} row of vs_heuristics_uniref50)")
+            key, label, path, rows = by_case[case][0]
+            arm_rows = [r for r in rows if r["arm"].strip() == arm]
+            if not arm_rows:
+                sys.exit(f"no {arm} rows for {case} in {path} (the {q} {arm_id} row of vs_heuristics_uniref50)")
+            ctx = f"{path} {key} {arm}"
+            agg = aggregate_arm(arm_rows, F2_VALUE_FIELDS, ctx)
+            aggs[arm_id] = (agg, ctx)
+            tool_rows[tool].extend(arm_rows)
+            _add_source(sources, label, path)
+            built.append((q, spec, agg, arm_rows, key, label, path, ctx))
+        for lo, nc in (("losat_bp", "ncbi_def"), ("losat_fast", "ncbi_fast")):
+            for a in (lo, nc):
+                if aggs[a][0]["status"] != "ok":
+                    sys.exit(f"UniRef50 {q} {a}: status {aggs[a][0]['status']} ({aggs[a][1]}); the LOSAT and NCBI arms "
+                             f"must be ok (exact-parity column; Fig 4 b's memory share is of NCBI blastp's)")
+            lo_sha, nc_sha = arm_sha16(aggs[lo][0], aggs[lo][1]), arm_sha16(aggs[nc][0], aggs[nc][1])
+            if lo_sha != nc_sha:
+                sys.exit(f"UniRef50 parity mismatch for {q}: {lo} {lo_sha} vs {nc} {nc_sha}")
+    versions = {"NCBI BLAST+": tool_version(tool_rows["NCBI BLAST+"], "NCBI BLAST+", NCBI_VERSION, "vs_heuristics_uniref50"),
+                "DIAMOND": tool_version(tool_rows["DIAMOND"], "DIAMOND", None, "vs_heuristics_uniref50"),
+                "MMseqs2": tool_version(tool_rows["MMseqs2"], "MMseqs2", None, "vs_heuristics_uniref50")}
+    if versions["NCBI BLAST+"] != NCBI_VERSION:
+        sys.exit(f"vs_heuristics_uniref50: NCBI BLAST+ rows give version {versions['NCBI BLAST+']}, but the snapshot "
+                 f"states NCBI BLAST+ {NCBI_VERSION} (metadata.json ncbi_version)")
+    for q, (arm_id, tool, mode, indexed, _sfx, _arm, parity), agg, arm_rows, key, label, path, ctx in built:
+        v = agg["values"]
+        ok = agg["status"] == "ok"
+        if ok and (v["agreement_uncapped"] is None or v["agreement_best_hit"] is None):
+            sys.exit(f"{ctx}: ok arm without agreement_uncapped / agreement_best_hit (no NCBI reference when it ran?)")
+        out.append({
+            "query_set": q,
+            "arm_id": arm_id,
+            "tool": tool,
+            "mode": mode,
+            "indexed": indexed,
+            "threads": key[1],
+            "wall_s": "" if v["wall_s"] is None else round(v["wall_s"], 2),
+            "max_rss_gib": "" if v["maxrss_kb"] is None else round(v["maxrss_kb"] / (1024.0 * 1024.0), 3),
+            "rss_anon_gib": "" if v["rss_anon_kb"] is None else round(v["rss_anon_kb"] / (1024.0 * 1024.0), 3),
+            "recall_uncapped": round(v["agreement_uncapped"], 4) if ok else "",
+            "recall_best_hit": round(v["agreement_best_hit"], 4) if ok else "",
+            "exact_ncbi_parity": parity,
+            "build_note": f"LOSAT {label}" if tool == "LOSAT" else f"{tool} {versions[tool]}",
+            "status": agg["status"],
+            "rounds": agg["rounds"],
+            "source": path.stem,
+            "note": _arm_note(arm_rows, ctx),
+        })
+    losat_builds = list(dict.fromkeys(str(r["build_note"]).removeprefix("LOSAT ") for r in out if r["tool"] == "LOSAT"))
+    return out, {"versions": versions, "losat_builds": losat_builds, "sources": sources}
+
+
+def build_vs_heuristics_silva_v22(
+    f4: Tier1Keyed, silva_tsv: Path, silva_state: Path,
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """vs_heuristics_silva.tsv from v2.2 Suite F4 rows: per case the key with the most threads; a 1-thread key is
+    the NCBI 1-thread reference (amp1e4: else the 2026-10-31 STATE.md one). LOSAT and NCBI must be ok; LOSAT = NCBI
+    gives same/baseline, else LOSAT = the NCBI 1-thread reference gives same_as_ncbi_n1/mt_drifts_*, else exit.
+    vsearch: its own arm (overlap = agreement_all), else amp1e3's row of the 2026-10-31 run with a note, valid only
+    while NCBI amp1e3 gives that run's output."""
+    by_case = _heuristic_cases(f4)
+    known = {rc for rc, _cid, _lbl in F4_CASES}
+    for case in sorted(by_case):
+        if case not in known:
+            sys.exit(f"unknown Suite F4 case {case!r} in {by_case[case][0][2]}")
+    old = _read_silva_timed(silva_tsv)
+    n1_rows_state, n1_sha_state, ov_both, ov_ncbi = _parse_silva_state(silva_state)
+    src_1031 = "bench-silva-20261031"
+    out: list[dict[str, object]] = []
+    sources: list[tuple[str, Path]] = []
+    tool_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
+    pending: list[tuple[dict[str, object], str, str]] = []  # (row, tool, label) whose build_note needs the version
+    for rcase, cid, clabel in F4_CASES:
+        entries = by_case.get(rcase, [])
+        if not entries:
+            sys.exit(f"no Suite F4 rows for {rcase} (the {cid} rows of vs_heuristics_silva)")
+        top_th = entries[-1][0][1]
+        top = [e for e in entries if e[0][1] == top_th]
+        ref = [e for e in entries if e[0][1] == 1 and top_th != 1]
+        if len(top) != 1 or len(top) + len(ref) != len(entries):
+            sys.exit(f"Suite F4 {rcase}: keys {[e[0][1:] for e in entries]}; expected one key at the most threads "
+                     f"and at most one 1-thread key (the NCBI 1-thread reference)")
+        key, label, path, rows = top[0]
+        _add_source(sources, label, path)
+        aggs: dict[str, tuple[dict[str, object], list[dict[str, str]], str]] = {}
+        for arm in F4_TOOLS:
+            arm_rows = [r for r in rows if r["arm"].strip() == arm]
+            if arm_rows:
+                ctx = f"{path} {key} {arm}"
+                aggs[arm] = (aggregate_arm(arm_rows, F4_VALUE_FIELDS, ctx), arm_rows, ctx)
+        for arm in ARMS:
+            if arm not in aggs or aggs[arm][0]["status"] != "ok":
+                st = aggs[arm][0]["status"] if arm in aggs else "not_run"
+                sys.exit(f"SILVA {rcase} {arm} at {top_th} threads: status {st}; LOSAT and NCBI must be ok")
+        sha = {a: arm_sha16(aggs[a][0], aggs[a][2]) for a in ARMS}
+        nrows = {a: int(aggs[a][0]["values"]["rows"]) for a in ARMS}
+        ref_sha: str | None = None
+        ref_rows: int | None = None
+        ref_from = ""
+        if ref:
+            rkey, rlabel, rpath, rrows = ref[0]
+            r_aggs = {a: aggregate_arm([r for r in rrows if r["arm"].strip() == a], ("rows",), f"{rpath} {rkey} {a}")
+                      for a in ARMS if any(r["arm"].strip() == a for r in rrows)}
+            if "ncbi" in r_aggs and r_aggs["ncbi"]["status"] == "ok":
+                ref_sha = arm_sha16(r_aggs["ncbi"], f"{rpath} {rkey} ncbi")
+                ref_rows = int(r_aggs["ncbi"]["values"]["rows"])
+                ref_from = f"{rpath.stem}_1t"
+                _add_source(sources, rlabel, rpath)
+                if "losat" in r_aggs and r_aggs["losat"]["status"] == "ok":
+                    lo1 = arm_sha16(r_aggs["losat"], f"{rpath} {rkey} losat")
+                    if lo1 != ref_sha:
+                        sys.exit(f"SILVA {rcase} at 1 thread: LOSAT {lo1} differs from NCBI {ref_sha} ({rpath})")
+        if ref_sha is None and cid == "amp1e4":
+            ref_sha, ref_rows, ref_from = n1_sha_state, n1_rows_state, "20261031_state"
+            _add_source(sources, src_1031, silva_state)
+        if sha["losat"] == sha["ncbi"] and nrows["losat"] == nrows["ncbi"]:
+            parity = {"losat": "same", "ncbi": "baseline"}
+            extra: dict[str, tuple[str, ...]] = {"losat": (), "ncbi": ()}
+        elif ref_sha is not None and sha["losat"] == ref_sha and nrows["losat"] == ref_rows:
+            drift = nrows["ncbi"] - int(ref_rows or 0)
+            parity = {"losat": "same_as_ncbi_n1", "ncbi": f"mt_drifts_{abs(drift)}_rows" if drift else "mt_drifts_sha"}
+            extra = {"losat": (f"ncbi_n1_reference={ref_from}",), "ncbi": ()}
+        else:
+            sys.exit(f"SILVA {rcase}: LOSAT {sha['losat']} ({nrows['losat']} rows) differs from NCBI {sha['ncbi']} "
+                     f"({nrows['ncbi']} rows) at {top_th} threads and from the NCBI 1-thread reference "
+                     f"{ref_sha} ({ref_rows} rows; {ref_from or 'none'})")
+        if "vsearch" in aggs:
+            vagg, vrows, vctx = aggs["vsearch"]
+            if vagg["status"] == "ok":
+                ov = vagg["values"]["agreement_all"]
+                if ov is None:
+                    sys.exit(f"{vctx}: ok vsearch arm without agreement_all (its overlap with NCBI's pairs)")
+                parity["vsearch"] = f"heuristic_{round(100.0 * ov)}pct_overlap"
+                sha["vsearch"] = arm_sha16(vagg, vctx)
+            else:
+                parity["vsearch"], sha["vsearch"] = "", ""
+            extra["vsearch"] = ()
+        for arm in F4_TOOLS:
+            if arm not in aggs:
+                continue
+            agg, arm_rows, ctx = aggs[arm]
+            v = agg["values"]
+            tool_rows[F4_TOOLS[arm]].extend(arm_rows)
+            row: dict[str, object] = {
+                "case": cid, "label": clabel, "arm": arm, "tool": F4_TOOLS[arm], "threads": key[1],
+                "runs": agg["rounds"],
+                "wall_s": "" if v["wall_s"] is None else round(v["wall_s"], 2),
+                "max_rss_mib": "" if v["maxrss_kb"] is None else round(v["maxrss_kb"] / 1024.0, 2),
+                "rss_anon_mib": "" if v["rss_anon_kb"] is None else round(v["rss_anon_kb"] / 1024.0, 2),
+                "rows": "" if v["rows"] is None else int(v["rows"]),
+                "sha16": sha[arm], "parity": parity[arm], "build_note": "",
+                "status": agg["status"], "source": path.stem, "note": _arm_note(arm_rows, ctx, extra[arm]),
+            }
+            out.append(row)
+            pending.append((row, F4_TOOLS[arm], label))
+        if cid == "amp1e3" and "vsearch" not in aggs:
+            # no vsearch arm in the v2.2 rows: the 2026-10-31 run's vsearch row, which describes NCBI's output only
+            # while NCBI amp1e3 gives that run's output (the overlap counts in STATE.md are against it)
+            old_nc = require_single_sha16([x[4] for x in old.get(("amp1e3", "ncbi"), [])], f"SILVA 10-31 amp1e3 ncbi ({silva_tsv})")
+            if sha["ncbi"] != old_nc:
+                sys.exit(f"SILVA amp1e3: v2.2 NCBI output {sha['ncbi']} differs from the 2026-10-31 run's {old_nc}, so "
+                         f"that run's vsearch row and overlap would describe other hits; measure the vsearch arm")
+            recs = old.get(("amp1e3", "vsearch"), [])
+            if not recs:
+                sys.exit(f"missing SILVA case amp1e3 arm vsearch in {silva_tsv}")
+            rows_set = {x[3] for x in recs}
+            if len(rows_set) != 1:
+                sys.exit(f"SILVA amp1e3 vsearch row count varies across rounds: {sorted(rows_set)}")
+            out.append({
+                "case": cid, "label": clabel, "arm": "vsearch", "tool": "vsearch", "threads": 16, "runs": len(recs),
+                "wall_s": round(statistics.mean(x[0] for x in recs), 2),
+                "max_rss_mib": round(statistics.mean(x[1] for x in recs), 2),
+                "rss_anon_mib": round(statistics.mean(x[2] for x in recs), 2),
+                "rows": recs[0][3], "sha16": require_single_sha16([x[4] for x in recs], "SILVA 10-31 amp1e3 vsearch"),
+                "parity": f"heuristic_{round(100.0 * ov_both / ov_ncbi)}pct_overlap",
+                "build_note": f"vsearch {VSEARCH_1031_VERSION}", "status": "ok", "source": silva_tsv.stem,
+                "note": "kept_from_20261031_silva_run(no_v22_vsearch_arm;16_threads)",
+            })
+            _add_source(sources, src_1031, silva_tsv)
+            _add_source(sources, src_1031, silva_state)
+    versions = {"NCBI BLAST+": tool_version(tool_rows["NCBI BLAST+"], "NCBI BLAST+", NCBI_VERSION, "vs_heuristics_silva")}
+    if versions["NCBI BLAST+"] != NCBI_VERSION:
+        sys.exit(f"vs_heuristics_silva: NCBI BLAST+ rows give version {versions['NCBI BLAST+']}, but the snapshot "
+                 f"states NCBI BLAST+ {NCBI_VERSION} (metadata.json ncbi_version)")
+    versions["vsearch"] = (tool_version(tool_rows["vsearch"], "vsearch", None, "vs_heuristics_silva")
+                           if tool_rows["vsearch"] else VSEARCH_1031_VERSION)
+    for row, tool, label in pending:
+        row["build_note"] = f"LOSAT {label}" if tool == "LOSAT" else f"{tool} {versions[tool]}"
+    losat_builds = list(dict.fromkeys(label for _row, tool, label in pending if tool == "LOSAT"))
+    return out, {"versions": versions, "losat_builds": losat_builds, "sources": sources}
 
 
 def main() -> int:
@@ -1546,6 +2007,14 @@ def main() -> int:
         scop_sha = sha256_file(args.scop_tsv)
         if scop_sha != args.scop_sha256:
             sys.exit(f"sha256 of {args.scop_tsv} is {scop_sha}, expected {args.scop_sha256}")
+    tier1: Tier1Keyed = {}
+    heur_v22: dict[str, Tier1Keyed] = {s: {} for s in HEURISTIC_SUITE_ARMS}
+    skipped_utility = 0
+    if tier1_specs:
+        tier1, skipped_utility, heur_v22 = load_tier1(tier1_specs)
+    # Spec v2.2 Suite F2 / F4 rows, when given, replace the 2026-10-14 UniRef50 summaries (not read then) and the
+    # 2026-10-31 SILVA timings (still read: vsearch fallback, NCBI 1-thread reference, overlap; see the builders).
+    f2_v22, f4_v22 = heur_v22["suite_f2"], heur_v22["suite_f4"]
 
     dt_source_paths = [args.toolmt, *(args.dt_dir / f"{tag}.tsv" for tag in DT_TAGS)]
     j_n16_path = args.j2_dir / "n16/runs.tsv"
@@ -1557,12 +2026,14 @@ def main() -> int:
     ext_bp_path = args.ext_dir / "bp_db_parity.tsv"
     dt_sha_paths = [args.dt_dir / f"{tag}_sha.txt" for tag in DT_TAGS]
     heur_paths = [
-        args.ur50_main,
-        args.ur50_losat,
-        args.ur50_mmseqs_noidx,
-        args.ur50_mmseqs_idx,
-        args.ur50_recall_q100,
-        args.ur50_recall_q1000,
+        *([] if f2_v22 else [
+            args.ur50_main,
+            args.ur50_losat,
+            args.ur50_mmseqs_noidx,
+            args.ur50_mmseqs_idx,
+            args.ur50_recall_q100,
+            args.ur50_recall_q1000,
+        ]),
         args.silva_tsv,
         args.silva_state,
     ]
@@ -1585,11 +2056,19 @@ def main() -> int:
     toolmt_list = json.loads(args.toolmt.read_text(encoding="utf-8"))
     dt_rows = build_downstream_tools(toolmt_list, args.dt_dir)
     large_rows = build_large_workflows(toolmt_list)
-    ur50_rows = build_vs_heuristics_uniref50(
-        args.ur50_main, args.ur50_losat, args.ur50_mmseqs_noidx, args.ur50_mmseqs_idx,
-        args.ur50_recall_q100, args.ur50_recall_q1000, args.uniref50_losat_commit,
-    )
-    silva_rows = build_vs_heuristics_silva(args.silva_tsv, args.silva_state, args.silva_losat_commit)
+    f2_info: dict[str, object] = {}
+    f4_info: dict[str, object] = {}
+    if f2_v22:
+        ur50_rows, f2_info = build_vs_heuristics_uniref50_v22(f2_v22)
+    else:
+        ur50_rows = build_vs_heuristics_uniref50(
+            args.ur50_main, args.ur50_losat, args.ur50_mmseqs_noidx, args.ur50_mmseqs_idx,
+            args.ur50_recall_q100, args.ur50_recall_q1000, args.uniref50_losat_commit,
+        )
+    if f4_v22:
+        silva_rows, f4_info = build_vs_heuristics_silva_v22(f4_v22, args.silva_tsv, args.silva_state)
+    else:
+        silva_rows = build_vs_heuristics_silva(args.silva_tsv, args.silva_state, args.silva_losat_commit)
 
     def _to_run_record(row: dict[str, str]) -> RunRecord:
         return (float(row["wall_s"]), int(row["maxrss_kb"]) / 1024.0, row_sha16(row))
@@ -1702,10 +2181,14 @@ def main() -> int:
             "runs": len(lo),
         })
 
+    # (panel, case, x_value) -> unrounded (LOSAT, NCBI) MiB of each scaling.tsv row, for the v2.2 views' mem_share_pct
+    sc_raw_mib: dict[tuple[str, str, object], tuple[float, float]] = {}
+
     def _scaling_row(
         panel: str, cid: str, x_val: object, x_lbl: str, cache: str,
         lo_w: float, nc_w: float, sp: float, lo_m: float, nc_m: float,
     ) -> dict[str, object]:
+        sc_raw_mib[(panel, cid, x_val)] = (lo_m, nc_m)
         return {
             "panel": panel, "case": cid, "x_value": x_val, "x_label": x_lbl, "cache": cache,
             "losat_wall_s": round(lo_w, 3), "ncbi_wall_s": round(nc_w, 3),
@@ -1723,11 +2206,14 @@ def main() -> int:
         return _scaling_row(panel, cid, x_val, x_lbl, "warm", lo_w, nc_w, nc_w / lo_w, lo_m, nc_m)
 
     sc_rows = []
+    # run set of each threads-panel point: J2 1-thread perf stat runs, bench-v020-ext 2/4/8 threads, J2 16 threads
+    grid_run_set: dict[tuple[str, int], str] = {}
     for cid in ("bn", "bp", "tbn"):
         for th in (1, 2, 4, 8, 16):
             lo = j_n1[(cid, "cp")] if th == 1 else (j_n16[(cid, "cp")] if th == 16 else ext_n1[(cid, th, "cp")])
             nc = j_n1[(cid, "ncbi")] if th == 1 else (j_n16[(cid, "ncbi")] if th == 16 else ext_n1[(cid, th, "ncbi")])
             sc_rows.append(_median_scaling_row("threads", cid, th, str(th), lo, nc))
+            grid_run_set[(cid, th)] = f"{'j2_n1_perfstat' if th == 1 else 'j2_n16' if th == 16 else 'ext_n1'}@{args.losat_commit}"
     for cid, qn in (("m2_1e4", 10000), ("m2_1e5", 100000), ("m2_1e6", 1000000)):
         sc_rows.append(
             _median_scaling_row("query_size", cid, qn, f"{qn:,}", ext_n1[(cid, 16, "cp")], ext_n1[(cid, 16, "ncbi")])
@@ -1739,7 +2225,20 @@ def main() -> int:
     def _db_mb(inp_key: str) -> float:
         return round(parse_disk_bytes(inputs_ext, inp_key) / 1e6, 4)
 
+    def _std_view(sc_row: dict[str, object], build: str, **head: object) -> dict[str, object]:
+        """A committed standard run (one scaling.tsv row) as a v2.2 VIEW row; mem_share_pct from the unrounded MiB."""
+        lo_m, nc_m = sc_raw_mib[(str(sc_row["panel"]), str(sc_row["case"]), sc_row["x_value"])]
+        return {
+            **head, "cache": sc_row["cache"], "ncbi_status": "ok", "losat_status": "ok",
+            "ncbi_wall_s": sc_row["ncbi_wall_s"], "losat_wall_s": sc_row["losat_wall_s"],
+            "ncbi_rss_mib": sc_row["ncbi_rss_mib"], "losat_rss_mib": sc_row["losat_rss_mib"],
+            "ncbi_anon_mib": "", "losat_anon_mib": "", "same_output": "", "speedup": sc_row["speedup"],
+            "mem_share_pct": f"{100.0 * lo_m / nc_m:.4f}", "source": "standard_grid", "build": build,
+        }
+
     db_size_anchors: list[dict[str, object]] = []
+    # anchor case -> the committed inputs it was built from (v22_sources of named_dbs.tsv)
+    anchor_inputs: dict[str, list[Path]] = {}
     for cid, inp_key, tm_key, cache, named_case in DB_SIZE_SCALING_CASES:
         if tm_key is None:
             sc_row = _median_scaling_row(
@@ -1747,6 +2246,7 @@ def main() -> int:
                 ext_n1[(cid, 16, "cp")], ext_n1[(cid, 16, "ncbi")],
             )
             anchor_threads, anchor_build = 16, args.losat_commit
+            anchor_inputs[named_case] = [ext_n1_path, ext_inputs_path]
         else:
             if tm_key not in tm_by_case:
                 sys.exit(f"missing toolmt entry for {tm_key}")
@@ -1757,57 +2257,53 @@ def main() -> int:
                 float(r["losat_rss_mib"]), float(r["ncbi_rss_mib"]),
             )
             anchor_threads, anchor_build = int(r["threads"]), str(r["build"])
+            anchor_inputs[named_case] = [args.toolmt, ext_inputs_path]
         sc_rows.append(sc_row)
-        db_size_anchors.append({
-            "case": named_case, "mode": "megablast", "db_bytes": parse_disk_bytes(inputs_ext, inp_key),
-            "threads": anchor_threads, "cache": sc_row["cache"], "ncbi_status": "ok", "losat_status": "ok",
-            "ncbi_wall_s": sc_row["ncbi_wall_s"], "losat_wall_s": sc_row["losat_wall_s"],
-            "ncbi_rss_mib": sc_row["ncbi_rss_mib"], "losat_rss_mib": sc_row["losat_rss_mib"],
-            "ncbi_anon_mib": "", "losat_anon_mib": "", "same_output": "", "speedup": sc_row["speedup"],
-            "mem_share_pct": f"{100.0 * float(sc_row['losat_rss_mib']) / float(sc_row['ncbi_rss_mib']):.4f}",
-            "source": "standard_grid", "build": anchor_build,
-        })
+        db_size_anchors.append(_std_view(sc_row, anchor_build, case=named_case, mode="megablast",
+                                         db_bytes=parse_disk_bytes(inputs_ext, inp_key), threads=anchor_threads))
 
     v22_tables: dict[str, tuple[list[str], list[dict[str, object]]]] = {}
     v22_sources: dict[str, list[dict[str, str]]] = {}
     v22_counts: list[str] = []
-    if tier1_specs:
+    def _src(paths: list[Path], build: str) -> list[dict[str, str]]:
+        return [{"input": sanitize_input_key(p, base), "build": build} for p in paths]
+
+    if tier1:
         manifest = load_manifest(args.manifest)
-        tier1, skipped_utility = load_tier1(tier1_specs)
         cases = build_search_cases(tier1, manifest)
         grid = [
-            {
-                "mode": STANDARD_GRID_MODE[str(r["case"])], "case": r["case"], "threads": int(r["x_value"]),
-                "cache": r["cache"], "ncbi_status": "ok", "losat_status": "ok",
-                "ncbi_wall_s": r["ncbi_wall_s"], "losat_wall_s": r["losat_wall_s"],
-                "ncbi_rss_mib": r["ncbi_rss_mib"], "losat_rss_mib": r["losat_rss_mib"],
-                "ncbi_anon_mib": "", "losat_anon_mib": "", "same_output": "", "speedup": r["speedup"],
-                "mem_share_pct": f"{100.0 * float(r['losat_rss_mib']) / float(r['ncbi_rss_mib']):.4f}",
-                "source": "standard_grid", "build": args.losat_commit,
-            }
+            _std_view(r, args.losat_commit, mode=STANDARD_GRID_MODE[str(r["case"])], case=r["case"],
+                      threads=int(r["x_value"]), run_set=grid_run_set[(str(r["case"]), int(r["x_value"]))])
             for r in sc_rows if r["panel"] == "threads"
         ]
         named = build_named_dbs(cases, db_size_anchors)
-        t1_src = [{"input": sanitize_input_key(p, base), "build": label} for label, p in tier1_specs]
-        man_src = {"input": sanitize_input_key(args.manifest, base), "build": "assets"}
-        sub_src = [{"input": sanitize_input_key(p, base), "build": "assets"} for p in args.subset_builds]
-        anchor_src = [
-            {"input": "scaling.tsv", "build": b}
-            for b in sorted({str(r["build"]) for r in named if r["anchor"] == "yes"})
-        ]
+        t1_used = {(label, path) for label, path, _rows in tier1.values()}
+        t1_src = [s for (label, p) in tier1_specs if (label, p) in t1_used for s in _src([p], label)]
+        man_src = _src([args.manifest], "assets")
+        sub_src = _src(args.subset_builds, "assets")
+        anchor_src = sorted(
+            {(s["input"], s["build"]) for a in named if a["anchor"] == "yes"
+             for s in _src(anchor_inputs[str(a["case"])], str(a["build"]))}
+        )
+        grid_src = _src([*j_n1_paths, j_n16_path, ext_n1_path], args.losat_commit)
         for name, fields, rows, srcs in (
-            ("search_cases", SEARCH_CASE_FIELDS, cases, [*t1_src, man_src]),
-            ("identity_sweep", IDENTITY_SWEEP_FIELDS, build_identity_sweep(cases), [*t1_src, man_src]),
+            ("search_cases", SEARCH_CASE_FIELDS, cases, [*t1_src, *man_src]),
+            ("identity_sweep", IDENTITY_SWEEP_FIELDS, build_identity_sweep(cases), [*t1_src, *man_src]),
             ("db_subsets", DB_SUBSET_FIELDS,
-             build_db_subsets(cases, load_subset_builds(args.subset_builds), manifest), [*t1_src, *sub_src, man_src]),
-            ("named_dbs", NAMED_DB_FIELDS, named, [*t1_src, man_src, *anchor_src]),
-            ("query_volume", QUERY_VOLUME_FIELDS, build_query_volume(cases), [*t1_src, man_src]),
-            ("thread_scaling", THREAD_SCALING_FIELDS, build_thread_scaling(cases, grid),
-             [*t1_src, man_src, {"input": "scaling.tsv", "build": args.losat_commit}]),
+             build_db_subsets(cases, load_subset_builds(args.subset_builds), manifest), [*t1_src, *sub_src, *man_src]),
+            ("named_dbs", NAMED_DB_FIELDS, named,
+             [*t1_src, *man_src, *({"input": i, "build": b} for i, b in anchor_src)]),
+            ("query_volume", QUERY_VOLUME_FIELDS, build_query_volume(cases), [*t1_src, *man_src]),
+            ("thread_scaling", THREAD_SCALING_FIELDS,
+             build_thread_scaling(cases, grid, [p.stem for _label, p in tier1_specs]), [*t1_src, *man_src, *grid_src]),
         ):
             v22_tables[name] = (fields, rows)
             v22_sources[f"{name}.tsv"] = srcs
+    if tier1_specs:
         v22_counts.append(f"tier1_utility_rows_skipped={skipped_utility}")
+    for table, info in (("vs_heuristics_uniref50.tsv", f2_info), ("vs_heuristics_silva.tsv", f4_info)):
+        if info:
+            v22_sources[table] = [*(s for label, p in info["sources"] for s in _src([p], label))]
     if suite_e_specs:
         v22_tables["whole_tool"] = (WHOLE_TOOL_FIELDS, build_whole_tool(suite_e_specs))
         v22_sources["whole_tool.tsv"] = [{"input": sanitize_input_key(p, base), "build": lb} for lb, p in suite_e_specs]
@@ -1835,11 +2331,11 @@ def main() -> int:
     meta: dict[str, object] = {
         "losat_version": args.losat_version,
         "losat_commit": args.losat_commit,
-        "ncbi_version": "2.17.0",
+        "ncbi_version": NCBI_VERSION,
         "rpsbproc_version": "0.5.1",
         "diamond_version": "2.2.8",
         "mmseqs2_version": "18.8cc5c",
-        "vsearch_version": "2.32.0",
+        "vsearch_version": VSEARCH_1031_VERSION,
         "uniref50_losat_commit": args.uniref50_losat_commit,
         "silva_losat_commit": args.silva_losat_commit,
         "wasm_commit": ",".join(wasm_commits),
@@ -1854,6 +2350,14 @@ def main() -> int:
         "bp_db_parity": bp_par,
         "input_checksums": input_checksums,
     })
+    # v2.2 Suite F2 / F4 tables: the versions and LOSAT builds their rows were measured with
+    if f2_info:
+        meta["diamond_version"] = f2_info["versions"]["DIAMOND"]
+        meta["mmseqs2_version"] = f2_info["versions"]["MMseqs2"]
+        meta["uniref50_losat_commit"] = ",".join(f2_info["losat_builds"])
+    if f4_info:
+        meta["vsearch_version"] = f4_info["versions"]["vsearch"]
+        meta["silva_losat_commit"] = ",".join(f4_info["losat_builds"])
     if v22_sources:
         meta["v22_sources"] = v22_sources
     if args.provisional_label is not None:
@@ -1883,6 +2387,11 @@ def main() -> int:
     write_tsv(args.out / "webassembly.tsv", list(wasm_rows[0].keys()), wasm_rows)
     in_fields = ["source", "case", "role", "file", "sequences", "residues", "disk_bytes", "sha256", "db_name"]
     write_tsv(args.out / "inputs.tsv", in_fields, in_rows)
+    for name in V22_TABLE_NAMES:
+        stale = args.out / f"{name}.tsv"
+        if name not in v22_tables and stale.exists():
+            stale.unlink()
+            print(f"Removed {stale} (an earlier build's table; this build has no input for it)")
     for name, (fields, rows) in v22_tables.items():
         write_tsv(args.out / f"{name}.tsv", fields, rows)
     (args.out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")

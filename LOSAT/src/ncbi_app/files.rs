@@ -67,9 +67,12 @@ impl LineEnds {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1310
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
     // NCBI's own file streams opened without `ios::binary` (`std::ofstream`, `CNcbiOfstream`:
     // the alias files of writedb.cpp:374, 412, 457, 573 and 594, writedb_impl.cpp:430 and
-    // blastdb_aliastool.cpp:531) are in the C runtime's text mode, which on Windows (MSVC, the
+    // blastdb_aliastool.cpp:531, makeblastdb's metadata file and makeprofiledb's `.aux`;
+    // `crate::writedb::ofstream::TextOfStream`) are in the C runtime's text mode, which on Windows (MSVC, the
     // official build) writes each `\n` of the stream as `\r\n`; elsewhere the file holds the
     // bytes written. The output of an `eOutputFile` argument is not written through this
     // (`OutputFile`: LOSAT's programs write their bytes as they are on every platform).
@@ -87,6 +90,19 @@ impl LineEnds {
             out.push(byte);
         }
         Cow::Owned(out)
+    }
+
+    /// What a stream opened in text mode on this platform reads of a file of `bytes` (`TextMode`):
+    /// on Windows each `\r\n` as `\n` and nothing from the first Ctrl-Z; elsewhere `bytes`.
+    pub(crate) fn text_mode_read(self, bytes: Vec<u8>) -> Vec<u8> {
+        if self != LineEnds::Windows {
+            return bytes;
+        }
+        let mut text = TextMode::new(self);
+        let mut out = Vec::with_capacity(bytes.len());
+        text.push(&bytes, &mut out);
+        text.finish(&mut out);
+        out
     }
 }
 
@@ -276,6 +292,14 @@ pub(crate) fn open_input_file<'a>(
 /// directory opens, and its reads fail).
 pub(crate) fn open_text_file(path: &OsStr) -> std::io::Result<Box<dyn Read>> {
     Ok(Box::new(TextReader::new(File::open(path)?, LineEnds::HOST)))
+}
+
+/// The whole text of the file `path` as a program's own `CNcbiIfstream` of `path` reads it
+/// (`open_text_file` read to its end): the file's bytes as `std::fs::read` reads them (its calls,
+/// one buffer of the file's size), then on Windows the text mode (`LineEnds::text_mode_read`).
+/// `Err` when it does not open or a read fails (on Linux a directory opens, and its read fails).
+pub(crate) fn read_text_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
+    std::fs::read(path).map(|bytes| LineEnds::HOST.text_mode_read(bytes))
 }
 
 /// The bytes of the input file `value` of the argument `name` (`AsInputFile`, `-` is `stdin`)

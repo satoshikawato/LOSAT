@@ -49,11 +49,49 @@ fn the_aux_text_is_read_as_the_streams_do() {
     assert_eq!(aux.matrix, "BLOSUM62");
     assert_eq!((aux.gap_open, aux.gap_extend, aux.scale), (11, 1, 100.0));
     assert_eq!(aux.karlin_k, vec![0.041, 0.039]);
-    // Any white space separates the tokens.
+    // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.
     assert_eq!(parse_aux(&AUX.replace('\n', " \t")).unwrap(), aux);
+    assert_eq!(parse_aux(&AUX.replace('\n', "\x0b\x0c\r")).unwrap(), aux);
     // A pair without its K, and a token of the wrong kind.
     assert!(parse_aux(&format!("{AUX}7\n")).is_none());
     assert!(parse_aux(&AUX.replace("\n11\n", "\neleven\n")).is_none());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191
+// `CNcbiIfstream auxfile(...)` opens `.aux` in the C runtime's text mode: on Windows (MSVC, the
+// official build) each `\r\n` is read as `\n` and the stream ends at a Ctrl-Z; elsewhere the
+// stream reads the file's bytes. `>>` skips any white space of the C locale.
+/// The `.aux` that makeprofiledb writes on Windows (`\r\n`) reads as the one it writes on Linux,
+/// on every platform; one whose separators are only `\v` too; the bytes after a Ctrl-Z are not
+/// read on Windows only (elsewhere they are a token that is not a length: refused).
+#[test]
+fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
+    let dir = scratch("aux-text");
+    let aux = |text: &str| {
+        let base = write_volume(&dir, 28, text);
+        RpsVolumeFiles::open(&base, &[3, 2]).map(|files| files.aux.clone())
+    };
+    let linux = aux(AUX).unwrap();
+    assert_eq!(aux(&AUX.replace('\n', "\r\n")), Ok(linux.clone()));
+    assert_eq!(aux(&AUX.replace('\n', "\x0b")), Ok(linux.clone()));
+    let ended = aux(&format!("{AUX}\x1ajunk\n"));
+    if cfg!(windows) {
+        assert_eq!(ended, Ok(linux));
+    } else {
+        assert!(matches!(ended, Err(RpsOpenError::Refused(_))), "{ended:?}");
+    }
+    // Only white space (`\v` among it): no matrix.
+    assert!(matches!(
+        RpsVolumeFiles::open_for_in_pool(
+            &write_volume(&dir, 28, " \x0b\r\n"),
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        ),
+        Err(RpsVolumeFault::NoMatrix)
+    ));
 }
 
 #[test]

@@ -144,11 +144,11 @@ pub(crate) fn blastdbcmd_bytes_on_platform(text: &[u8], roots: &[&str], words: &
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
-/// `bytes`, a text file that NCBI's code writes through a stream in text mode (an alias file:
-/// `std::ofstream` without `ios::binary`), as NCBI's Linux build writes it: on Windows, whose C
-/// runtime writes each `\n` of such a stream as `\r\n`, each `\r\n` as `\n`; none there for a
-/// file with a `\n` that no `\r` comes before (not what NCBI's code writes on Windows). Off
-/// Windows the bytes as they are.
+/// `bytes`, a text file that NCBI's code writes through a stream in text mode (`std::ofstream`
+/// without `ios::binary`: an alias file, makeblastdb's metadata file, makeprofiledb's `.aux`), as
+/// NCBI's Linux build writes it: on Windows, whose C runtime writes each `\n` of such a stream as
+/// `\r\n`, each `\r\n` as `\n`; none there for a file with a `\n` that no `\r` comes before (not
+/// what NCBI's code writes on Windows). Off Windows the bytes as they are.
 pub(crate) fn text_file_as_on_linux(bytes: &[u8]) -> Option<Vec<u8>> {
     if cfg!(windows) {
         text_mode_file_as_written(bytes)

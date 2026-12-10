@@ -70,6 +70,15 @@
 //!
 //! `close(2)` is reported on Unix (rustix's `try_close`); other targets close by dropping the
 //! file and never see a close error.
+//!
+//! # Text mode
+//!
+//! A few files are written through a stream opened without `ios::binary` (makeblastdb's
+//! metadata file and alias file, makeprofiledb's `.aux`): the C runtime's text mode, which on
+//! Windows writes each `\n` of the stream as `\r\n` and elsewhere the bytes as they are
+//! (`LineEnds::text_file_bytes`). Such a stream ([`TextOfStream`]) hands its file buffer the
+//! bytes of the file ([`TextBuf`]): off Windows the very bytes and calls of a binary stream, so
+//! the rules above hold for it unchanged.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, IoSlice, Seek, SeekFrom, Write};
@@ -77,6 +86,7 @@ use std::ops::BitOr;
 use std::path::Path;
 
 use crate::cli::{NcbiBuffer, NcbiStdio};
+use crate::ncbi_app::files::LineEnds;
 use crate::report::run_files::OpenedFile;
 
 /// `BUFSIZ` of the Linux x64 build: the file buffer's size. Its put area is one byte shorter,
@@ -381,6 +391,92 @@ impl<F: RawFile> Drop for FileBuf<F> {
     }
 }
 
+/// A stream buffer on a file (`FileBuf`, or a `TextBuf` over one): what the file stream's own
+/// functions (`seekp`, `close`, its end) ask of it.
+pub(crate) trait FileStreamBuf: StreamBuf {
+    /// Whether the buffer has a file.
+    fn is_open(&self) -> bool;
+    /// `seekpos`: `sync`, then `lseek` to `pos`.
+    fn seek(&mut self, pos: u64) -> bool;
+    /// `close`: `sync`, then the file is closed whatever `sync` did.
+    fn close(&mut self) -> bool;
+}
+
+impl<F: RawFile> FileStreamBuf for FileBuf<F> {
+    fn is_open(&self) -> bool {
+        self.file.is_some()
+    }
+    fn seek(&mut self, pos: u64) -> bool {
+        FileBuf::seek(self, pos)
+    }
+    fn close(&mut self) -> bool {
+        FileBuf::close(self)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1310
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+// makeblastdb's metadata file (`ofstream out(metadata_filename.c_str())`), makeprofiledb's
+// `.aux` (`aux_file.open(aux_str.c_str())`) and the alias file of `x_MakeAlias` are opened
+// without `ios::binary`. On Windows (MSVC, the official build) the C runtime writes each `\n` of
+// such a stream as `\r\n` when its buffer goes to the file; the calls on the file there are not
+// modeled (see the module's text), so the conversion is made before the buffer.
+/// The buffer `B` of a stream opened in text mode: what each output function writes, as the text
+/// mode of `line_ends` puts it in the file (`LineEnds::text_file_bytes`: off Windows the bytes as
+/// they are, so `B` gets the calls of a binary stream).
+pub(crate) struct TextBuf<B> {
+    line_ends: LineEnds,
+    buf: B,
+}
+
+impl<B: StreamBuf> StreamBuf for TextBuf<B> {
+    fn put_bytes(&mut self, data: &[u8]) -> bool {
+        self.buf.put_bytes(&self.line_ends.text_file_bytes(data))
+    }
+    fn put_byte(&mut self, byte: u8) -> bool {
+        let one = [byte];
+        match &*self.line_ends.text_file_bytes(&one) {
+            [byte] => self.buf.put_byte(*byte),
+            bytes => self.buf.put_bytes(bytes),
+        }
+    }
+    fn sync(&mut self) -> bool {
+        self.buf.sync()
+    }
+    fn closed_pipe(&self) -> bool {
+        self.buf.closed_pipe()
+    }
+}
+
+impl<B: FileStreamBuf> FileStreamBuf for TextBuf<B> {
+    fn is_open(&self) -> bool {
+        self.buf.is_open()
+    }
+    fn seek(&mut self, pos: u64) -> bool {
+        self.buf.seek(pos)
+    }
+    fn close(&mut self) -> bool {
+        self.buf.close()
+    }
+}
+
+/// A file stream opened in text mode (`std::ofstream`, `CNcbiOfstream` without `ios::binary`).
+pub(crate) type TextOfStream = BasicStream<TextBuf<FileBuf<OpenedFile>>>;
+
+impl<F: RawFile> BasicStream<TextBuf<FileBuf<F>>> {
+    /// `ofstream(path)` in text mode, whose file gets the line ends `line_ends` (the platform's:
+    /// `super::Platform::text_line_ends`, `LineEnds::HOST`): the file created or truncated; a
+    /// failure leaves the stream failed.
+    pub(crate) fn create_text(path: &Path, line_ends: LineEnds) -> Self {
+        let BasicStream { state, buf } = Stream::<F>::create(path);
+        BasicStream {
+            state,
+            buf: TextBuf { line_ends, buf },
+        }
+    }
+}
+
 /// Whether the command line's run has met a closed pipe where SIGPIPE ends NCBI's process
 /// ([`end_at_closed_pipe`]).
 static ENDED_AT_CLOSED_PIPE: std::sync::atomic::AtomicBool =
@@ -571,7 +667,7 @@ impl<B: StreamBuf> BasicStream<B> {
     }
 }
 
-impl<F: RawFile> Stream<F> {
+impl<B: FileStreamBuf> BasicStream<B> {
     /// `seekp` to `pos`.
     pub(crate) fn seekp(&mut self, pos: u64) {
         if self.bad() {
@@ -600,11 +696,11 @@ impl<F: RawFile> Stream<F> {
     /// open was noted, `open_with`), nor one after the run met a closed pipe
     /// ([`ended_at_closed_pipe`]: the destructor writes nothing).
     pub(crate) fn end_failed(mut self) -> bool {
-        if self.buf.file.is_none() || ended_at_closed_pipe() {
+        if !self.buf.is_open() || ended_at_closed_pipe() {
             return false;
         }
         self.close();
-        self.fail() && !self.buf.closed_pipe
+        self.fail() && !self.buf.closed_pipe()
     }
 }
 
@@ -621,3 +717,7 @@ impl<F: RawFile> std::fmt::Debug for Stream<F> {
 #[cfg(test)]
 #[path = "ofstream_fixture_tests.rs"]
 mod fixture_tests;
+
+#[cfg(test)]
+#[path = "ofstream_tests.rs"]
+mod tests;

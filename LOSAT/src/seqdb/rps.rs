@@ -147,11 +147,18 @@ pub(crate) struct RpsAux {
     pub(crate) karlin_k: Vec<f64>,
 }
 
+/// The tokens of the `.aux` text as the C++ stream's `>>` separates them: by the white space of
+/// the C locale (`isspace`, `\v` included, which `split_ascii_whitespace` does not take).
+fn aux_tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_ascii() && crate::ncbi_str::is_space(c as u8))
+        .filter(|token| !token.is_empty())
+}
+
 /// Reads the `.aux` text: the tokens separated by any white space, as the C++ stream's `>>`
 /// reads them. `None` when a token is not of its kind or a pair is incomplete (NCBI's stream
 /// then fails and leaves its values at 0).
 pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
-    let mut tokens = text.split_ascii_whitespace();
+    let mut tokens = aux_tokens(text);
     let matrix = tokens.next()?.to_string();
     let gap_open = tokens.next()?.parse::<i32>().ok()?;
     let gap_extend = tokens.next()?.parse::<i32>().ok()?;
@@ -665,7 +672,10 @@ impl RpsVolumeFiles {
             path.push(extension);
             PathBuf::from(path)
         };
-        let aux_text = std::fs::read(with(".aux"))
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
+        // `CNcbiIfstream auxfile(file2open.c_str())`: the text mode of the platform (on Windows
+        // each `\r\n` read as `\n`, and nothing after a Ctrl-Z; elsewhere the file's bytes).
+        let aux_text = crate::ncbi_app::files::read_text_file(with(".aux"))
             .map_err(|_| RpsOpenError::Ncbi(aux_open_message(&shown())))?;
         let map = |extension: &str| {
             MappedFile::open(&with(extension))
@@ -705,7 +715,7 @@ impl RpsVolumeFiles {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
         // An `.aux` of no token leaves the matrix name empty (the stream fails without throwing):
         // the files open, and the batch's score blocks fail (`RpsVolumeFault::NoMatrix`).
-        if aux_text.is_some_and(|text| text.split_ascii_whitespace().next().is_none()) {
+        if aux_text.is_some_and(|text| aux_tokens(text).next().is_none()) {
             return Err(RpsVolumeFault::NoMatrix);
         }
         let aux = aux_text

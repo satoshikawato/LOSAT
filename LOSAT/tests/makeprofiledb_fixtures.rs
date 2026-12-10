@@ -109,6 +109,7 @@ fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:3979-4003 (mdb_env_map)
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:438-448
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
 /// The bytes `bytes` of the file `name` that a run wrote, as LOSAT writes them on Linux, the
 /// platform of NCBI's frozen files. On Windows LOSAT writes what NCBI's code writes there
 /// (`writedb::platform`; not checked against a makeprofiledb.exe): an LMDB file (`.pdb`, `.ptf`)
@@ -117,15 +118,16 @@ fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 /// last `\`. The bytes are read back to Linux's after the check that the file is as long as the
 /// map of its newer meta page: the file ends after that meta page's last page, and the map size
 /// of both meta pages is Linux's (700000000 bytes for `.pdb`, 300000000 for `.ptf`); the LMDB name
-/// is the database's name after its last `/`. The alias file (`.pal`) is written through NCBI's
-/// `ofstream` in text mode, whose lines end in `\r\n` on Windows: they end in `\n` again here
+/// is the database's name after its last `/`. The alias file (`.pal`) and `.aux` are written
+/// through NCBI's `ofstream` in text mode (makeprofiledb.cpp:743 opens `.aux` without
+/// `ios::binary`), whose lines end in `\r\n` on Windows: they end in `\n` again here
 /// (`text_file_as_on_linux`), and a file with a line that does not end so gets
 /// `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
 fn as_on_linux(name: &str, bytes: Vec<u8>) -> Vec<u8> {
     if !cfg!(windows) {
         return bytes;
     }
-    if name.ends_with(".pal") {
+    if name.ends_with(".pal") || name.ends_with(".aux") {
         return text_file_as_on_linux(&bytes)
             .unwrap_or_else(|| [NOT_NCBIS_WINDOWS_LINE_ENDS, &bytes].concat());
     }

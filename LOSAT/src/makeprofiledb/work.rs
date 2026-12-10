@@ -949,7 +949,11 @@ fn make_vol(
             ))
         })?,
     };
-    let mut rps = rps_files::open_volume(&db_name, smps.len(), volume_params)?;
+    // The platform whose makeprofiledb the volume's files follow: the line ends of `.aux` and
+    // the files of the database's writer.
+    let platform = Platform::host();
+    let mut rps =
+        rps_files::open_volume(&db_name, smps.len(), volume_params, platform.text_line_ends)?;
     built.vol_names.push(db_name.clone());
     let mut delta =
         (params.op_mode == OpMode::Delta).then(|| delta::new_volume(&db_name, smps.len()));
@@ -972,7 +976,7 @@ fn make_vol(
         now.index_date().as_bytes(),
         MAX_FILE_SIZE,
         params.db_ver,
-        Platform::host(),
+        platform,
         indices,
     );
     output_db.set_diag_prefix(None);

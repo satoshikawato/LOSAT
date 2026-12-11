@@ -99,6 +99,8 @@ mod llvm_profile;
 mod lmdb_pages;
 #[path = "../logfile_self_ref.rs"]
 mod logfile_self_ref;
+#[path = "../mac_file_buffer.rs"]
+mod mac_file_buffer;
 #[path = "../makeblastdb_closed_pipe.rs"]
 mod makeblastdb_closed_pipe;
 #[path = "../makeblastdb_failed_index.rs"]

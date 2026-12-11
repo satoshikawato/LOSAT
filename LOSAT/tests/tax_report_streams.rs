@@ -33,7 +33,7 @@ use std::process::{Command, Stdio};
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// The taxonomy database's text of B's lookup (`offset_last_past_end`).
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const OFFSET_ERROR: &str = "Error: [blastp] Error: Offset error at end of taxdb file.\n";
 
 /// A case: its name, whether the second query (else the first) has the title, the title's
@@ -233,6 +233,31 @@ fn ncbi_fixture(name: &str) -> Vec<u8> {
     losat::wording::losat_output_bytes(&fixture(name)).into_owned()
 }
 
+/// NCBI's bytes of the `-out /dev/stdout` fixture `name` (`ncbi_fixture`, NCBI's run on Linux) on
+/// this host, whose texts on standard error are `error`. NCBI's macOS build: the `-out` file's
+/// buffer (libc++'s over a C `FILE` of the pipe's `st_blksize`, 16,384 bytes) writes nothing before
+/// the report's 16,385th byte (`mac_file_buffer`), which these reports (8,712 to 8,718 bytes) do
+/// not reach, so every text on standard error comes first, in its order, and the report at the
+/// exit.
+#[cfg(unix)]
+fn ncbi_out_fixture(name: &str, error: &str) -> Vec<u8> {
+    let linux = ncbi_fixture(name);
+    if !cfg!(target_os = "macos") {
+        return linux;
+    }
+    let linux = String::from_utf8(linux).unwrap();
+    let report = linux.replace(error, "");
+    let blksize = crate::mac_file_buffer::pipe_blksize();
+    assert_eq!(
+        crate::mac_file_buffer::written(report.len(), blksize),
+        0,
+        "{name}: the report reaches a write of the -out buffer on a pipe of {blksize}-byte blocks"
+    );
+    [error.repeat(linux.matches(error).count()), report]
+        .concat()
+        .into_bytes()
+}
+
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
         manifest()
@@ -243,7 +268,8 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 /// `-out /dev/stdout` with standard error in the same pipe: the `-out` file's buffer is not
-/// written before a write to standard error (`cerr` is tied to `cout` only).
+/// written before a write to standard error (`cerr` is tied to `cout` only), so the texts come
+/// where its writes leave them (`ncbi_out_fixture`).
 #[cfg(unix)]
 #[test]
 fn the_out_files_buffer_writes_at_the_end_of_ncbis_insertions() {
@@ -254,7 +280,7 @@ fn the_out_files_buffer_writes_at_the_end_of_ncbis_insertions() {
             std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(exit, Some(0), "{}", case.name);
             assert!(
-                bytes == ncbi_fixture(&format!("{}.out.txt", case.name)),
+                bytes == ncbi_out_fixture(&format!("{}.out.txt", case.name), OFFSET_ERROR),
                 "{} at {threads} threads:\n{}",
                 case.name,
                 String::from_utf8_lossy(&bytes)
@@ -358,7 +384,8 @@ fn a_query_without_warnings_leaves_standard_output_held() {
 /// probe_strategy_stdout.sh`), the `length` case of blastx (q2's title of 7,441 bytes): with
 /// `-out /dev/stdout` the first three texts come before the report, which the file's buffer still
 /// holds, and the fourth inside q2's `Length=`; on standard output each comes after the report
-/// written before it (the tie). 9,002 bytes, exit 0 both.
+/// written before it (the tie). 9,002 bytes, exit 0 both. (NCBI's macOS build: `-out` as
+/// `ncbi_out_fixture` says, all five texts before the report.)
 #[cfg(unix)]
 #[test]
 fn a_blastx_strategy_report_is_written_where_ncbis_buffer_writes_it() {
@@ -383,8 +410,12 @@ fn a_blastx_strategy_report_is_written_where_ncbis_buffer_writes_it() {
             let (bytes, exit) = merged(run);
             std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(exit, Some(0), "{name}");
+            let want = match options.is_empty() {
+                true => ncbi_fixture(name),
+                false => ncbi_out_fixture(name, &OFFSET_ERROR.replace("blastp", "blastx")),
+            };
             assert!(
-                bytes == ncbi_fixture(name),
+                bytes == want,
                 "{name} at {threads} threads:\n{}",
                 String::from_utf8_lossy(&bytes)
             );

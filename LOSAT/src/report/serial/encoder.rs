@@ -456,7 +456,7 @@ pub trait Encoder {
     fn end_document(&mut self);
     /// `BeginClass`: a SEQUENCE value of the ASN.1 type `type_name` starts (only the XML
     /// stream reads the name: it writes `<Type>` and `<Type_member>` tags).
-    fn begin_sequence(&mut self, type_name: &str);
+    fn begin_sequence(&mut self, type_name: &'static str);
     /// `EndClass`.
     fn end_sequence(&mut self);
     /// `BeginNamedType` (`CObjectOStream::WriteNamedType`): a value of the named ASN.1 type
@@ -473,7 +473,7 @@ pub trait Encoder {
     /// `EndNamedType`.
     fn end_named(&mut self) {}
     /// `BeginClassMember` of an `id`: member `name` (position `tag`) of the current SEQUENCE.
-    fn member(&mut self, name: &str, tag: u8);
+    fn member(&mut self, name: &'static str, tag: u8);
     /// `EndClassMember`.
     fn end_member(&mut self);
     /// `BeginContainer`: a SEQUENCE OF (`set` false) or SET OF (`set` true) value starts.
@@ -485,7 +485,7 @@ pub trait Encoder {
     /// `BeginChoice` and `BeginChoiceVariant` of an `id`: a CHOICE value of the ASN.1 type
     /// `type_name` with variant `name` (position `tag`). Only the XML stream reads the type
     /// name (in its standard-XML mode it writes `<Type>` and the variant as a member).
-    fn variant(&mut self, type_name: &str, name: &str, tag: u8);
+    fn variant(&mut self, type_name: &'static str, name: &'static str, tag: u8);
     /// `EndChoiceVariant` and `EndChoice`.
     fn end_variant(&mut self);
     /// `WriteInt4`.
@@ -657,8 +657,13 @@ pub trait Encoder {
     /// a list of string elements and `end_variant`; the XML stream in its standard-XML mode
     /// writes the type's tag around one member tag for each string, with no list around
     /// them (`<Target><subjects>a</subjects><subjects>b</subjects></Target>`).
-    fn variant_string_list<I>(&mut self, type_name: &str, name: &str, tag: u8, items: I)
-    where
+    fn variant_string_list<I>(
+        &mut self,
+        type_name: &'static str,
+        name: &'static str,
+        tag: u8,
+        items: I,
+    ) where
         I: IntoIterator,
         I::Item: AsRef<[u8]>,
     {
@@ -708,19 +713,26 @@ pub(crate) fn drop_front(out: &mut Vec<u8>, origin: usize, start: &mut usize, co
     }
 }
 
-/// A frame of NCBI's object stack that `GetStackTraceASN` reads.
+/// A frame of NCBI's object stack that `GetStackTraceASN` reads. The names of the frames that
+/// `Traced` pushes are the writers' constants, which it keeps without a copy (`Encoder::member`,
+/// `Encoder::variant`, `Encoder::begin_sequence`, `Encoder::begin_named`).
 #[derive(Clone, Copy, Debug)]
 enum Frame {
-    /// A member (or, in the JSON stream's stack rebuilt from its bytes, a choice variant:
-    /// `json::WrittenScan`; the trace and the frame names show both alike): `.name`, its name
-    /// `ObjectStack::names[from..to]`.
+    /// A member: `.name`.
+    Member(&'static str),
+    /// A member of NCBI's JSON stream rebuilt from its bytes (`json::WrittenScan`), whose name is
+    /// `ObjectStack::names[from..to]`; the trace and the frame names show it as a `Member` (the
+    /// scan does not tell a choice variant from a member).
     Named { from: usize, to: usize },
-    /// A SEQUENCE value of the type `names[from..to]` (`begin_sequence`, `eFrameClass`): nothing in
-    /// the trace.
-    Class { from: usize, to: usize },
-    /// A CHOICE value of the type `names[from..name]` and its variant `names[name..to]`
-    /// (`variant`, `eFrameChoice` and `eFrameChoiceVariant`): `.name`.
-    Variant { from: usize, name: usize, to: usize },
+    /// A SEQUENCE value of the type named (`begin_sequence`, `eFrameClass`): nothing in the
+    /// trace.
+    Class(&'static str),
+    /// A CHOICE value of the type `choice` and its variant `name` (`variant`, `eFrameChoice` and
+    /// `eFrameChoiceVariant`): `.name`.
+    Variant {
+        choice: &'static str,
+        name: &'static str,
+    },
     /// A container: nothing.
     List,
     /// A container element: `.E`, unless `shown` is false (an element of a named type in
@@ -733,7 +745,7 @@ enum Frame {
 }
 
 /// NCBI's object stack of a document (`CObjectStack`): the root's type and the frames open, the
-/// names of the members and variants in one buffer. `Traced` keeps it for the documents that it
+/// names of the members that the JSON stream's scan read from its bytes in one buffer. `Traced` keeps it for the documents that it
 /// follows; NCBI's JSON stream (`json::JsonEncoder`) rebuilds it from its bytes at its throw at a
 /// NaN or an infinity (`json::JsonThrow`), which any real of any document can meet.
 #[derive(Clone, Debug, Default)]
@@ -750,7 +762,7 @@ impl ObjectStack {
         self.root.push_str(type_name);
     }
 
-    /// A member entered (`Frame::Named`).
+    /// A member that NCBI's JSON stream wrote, named in its bytes (`Frame::Named`).
     pub(crate) fn push_named(&mut self, name: &str) {
         let from = self.names.len();
         self.names.push_str(name);
@@ -760,27 +772,22 @@ impl ObjectStack {
         });
     }
 
+    /// The member `name` entered (`Frame::Member`).
+    #[inline(always)]
+    fn push_member(&mut self, name: &'static str) {
+        self.frames.push(Frame::Member(name));
+    }
+
     /// A SEQUENCE value of the type `type_name` entered (`Frame::Class`).
-    fn push_class(&mut self, type_name: &str) {
-        let from = self.names.len();
-        self.names.push_str(type_name);
-        self.frames.push(Frame::Class {
-            from,
-            to: self.names.len(),
-        });
+    #[inline(always)]
+    fn push_class(&mut self, type_name: &'static str) {
+        self.frames.push(Frame::Class(type_name));
     }
 
     /// The variant `name` of a CHOICE value of the type `choice` entered (`Frame::Variant`).
-    fn push_variant(&mut self, choice: &str, name: &str) {
-        let from = self.names.len();
-        self.names.push_str(choice);
-        let name_from = self.names.len();
-        self.names.push_str(name);
-        self.frames.push(Frame::Variant {
-            from,
-            name: name_from,
-            to: self.names.len(),
-        });
+    #[inline(always)]
+    fn push_variant(&mut self, choice: &'static str, name: &'static str) {
+        self.frames.push(Frame::Variant { choice, name });
     }
 
     /// A container entered.
@@ -808,10 +815,7 @@ impl ObjectStack {
 
     /// The innermost frame left.
     pub(crate) fn pop(&mut self) {
-        if let Some(
-            Frame::Named { from, .. } | Frame::Class { from, .. } | Frame::Variant { from, .. },
-        ) = self.frames.pop()
-        {
+        if let Some(Frame::Named { from, .. }) = self.frames.pop() {
             self.names.truncate(from);
         }
     }
@@ -833,14 +837,13 @@ impl ObjectStack {
         object_stack_trace(
             &self.root,
             self.frames.iter().filter_map(|frame| match *frame {
-                Frame::Named { from, to } | Frame::Variant { name: from, to, .. } => {
-                    Some(StackStep::Member(&self.names[from..to]))
-                }
+                Frame::Member(name) | Frame::Variant { name, .. } => Some(StackStep::Member(name)),
+                Frame::Named { from, to } => Some(StackStep::Member(&self.names[from..to])),
                 Frame::Element { shown: true } => Some(StackStep::Element),
                 Frame::Element { shown: false }
                 | Frame::List
                 | Frame::Type(_)
-                | Frame::Class { .. } => None,
+                | Frame::Class(_) => None,
             }),
         )
     }
@@ -856,10 +859,15 @@ impl ObjectStack {
         use super::object_frame::{frame_name, FrameKind};
         std::iter::once(frame_name(FrameKind::Named, Some(&self.root), None))
             .chain(self.frames.iter().filter_map(|frame| match *frame {
-                Frame::Named { from, to } | Frame::Variant { name: from, to, .. } => Some(
-                    frame_name(FrameKind::ClassMember, None, Some(&self.names[from..to])),
-                ),
-                Frame::Class { .. } => None,
+                Frame::Member(name) | Frame::Variant { name, .. } => {
+                    Some(frame_name(FrameKind::ClassMember, None, Some(name)))
+                }
+                Frame::Named { from, to } => Some(frame_name(
+                    FrameKind::ClassMember,
+                    None,
+                    Some(&self.names[from..to]),
+                )),
+                Frame::Class(_) => None,
                 Frame::List => (!xml).then(|| frame_name(FrameKind::Array, None, None)),
                 Frame::Element { shown } => {
                     (!xml || shown).then(|| frame_name(FrameKind::ArrayElement, None, None))
@@ -895,20 +903,14 @@ impl ObjectStack {
         let names = self.names.as_str();
         for frame in self.frames.iter().rev() {
             error = match *frame {
+                Frame::Member(name) => through(error, FrameKind::ClassMember, None, Some(name))?,
                 Frame::Named { from, to } => {
                     through(error, FrameKind::ClassMember, None, Some(&names[from..to]))?
                 }
-                Frame::Class { from, to } => {
-                    through(error, FrameKind::Class, Some(&names[from..to]), None)?
-                }
-                Frame::Variant { from, name, to } => {
-                    let error = through(
-                        error,
-                        FrameKind::ChoiceVariant,
-                        None,
-                        Some(&names[name..to]),
-                    )?;
-                    through(error, FrameKind::Choice, Some(&names[from..name]), None)?
+                Frame::Class(type_name) => through(error, FrameKind::Class, Some(type_name), None)?,
+                Frame::Variant { choice, name } => {
+                    let error = through(error, FrameKind::ChoiceVariant, None, Some(name))?;
+                    through(error, FrameKind::Choice, Some(choice), None)?
                 }
                 Frame::List => through(error, FrameKind::Array, Some(""), None)?,
                 Frame::Element { .. } => through(error, FrameKind::ArrayElement, Some(""), None)?,
@@ -1503,7 +1505,7 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
     fn end_document(&mut self) {
         self.call(Piece::End, |inner| inner.end_document());
     }
-    fn begin_sequence(&mut self, type_name: &str) {
+    fn begin_sequence(&mut self, type_name: &'static str) {
         self.name_element(type_name);
         self.stack.push_class(type_name);
         self.call(Piece::Markup, |inner| inner.begin_sequence(type_name));
@@ -1521,8 +1523,8 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
         self.call(Piece::Markup, |inner| inner.end_named());
         self.stack.pop();
     }
-    fn member(&mut self, name: &str, tag: u8) {
-        self.stack.push_named(name);
+    fn member(&mut self, name: &'static str, tag: u8) {
+        self.stack.push_member(name);
         self.call(Piece::Markup, |inner| inner.member(name, tag));
     }
     fn end_member(&mut self) {
@@ -1542,7 +1544,7 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
         self.stack.pop();
         self.call(Piece::Markup, |inner| inner.end_list());
     }
-    fn variant(&mut self, type_name: &str, name: &str, tag: u8) {
+    fn variant(&mut self, type_name: &'static str, name: &'static str, tag: u8) {
         self.name_element(type_name);
         self.stack.push_variant(type_name, name);
         self.call(Piece::Markup, |inner| inner.variant(type_name, name, tag));

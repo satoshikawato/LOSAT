@@ -4,9 +4,10 @@ title: LOSAT
 type: software
 version: 0.2.0
 abstract: >-
-  LOSAT (LOcal Sequence Alignment Tool) is a pure-Rust re-implementation of the
-  NCBI BLAST+ command-line suite, Rust and Python libraries, and WebAssembly
-  engine designed for output parity with NCBI BLAST+ 2.17.0 at lower memory use.
+  LOSAT (LOcal Sequence Alignment Tool) is a pure-Rust reimplementation of the
+  local search programs and database tools of NCBI BLAST+, as a command-line
+  executable, Rust and Python libraries, and a WebAssembly engine, designed for
+  output parity with NCBI BLAST+ 2.17.0 at lower memory use.
 authors:
   - given-names: Satoshi
     family-names: Kawato

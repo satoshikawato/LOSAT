@@ -12,7 +12,7 @@ runs its searches through this package.
 
 The two builds speak the same ABI (ABI v2 at version 18, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory). It writes outfmt 0, 6 and 7 byte for byte
-as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, and it also writes an HSP record for each hit. This holds for a host that
+as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
 
 The package is not published on npm. Build it from the [LOSAT repository](https://github.com/satoshikawato/LOSAT):
@@ -190,7 +190,7 @@ read it. A database is never copied whole into memory or into the browser's stor
 BLASTN's `-filtering_db` (a database of repeats that masks the query) runs the same way, with `-db` or
 with a `-subject`: give the run the repeat database's files (every file of that database, as for `-db`)
 in `EngineRunRequest.files` under the name of the option's value, and the engine searches it for repeats
-as the command line does. LOSAT Web's browser form also runs `-filtering_db` from a local nucleotide database folder.
+as the command line does. LOSAT Web's browser form runs it, as it runs `-db`, from a local database folder that the user picks.
 
 The limits are the browser's: a search must fit in WebAssembly's 4 GiB of memory, and a browser keeps
 no access to the user's files across a reload, so the user gives them again. `-remote` and

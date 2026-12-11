@@ -1,1 +1,1 @@
-- docs: update WebAssembly and `web/packages/losat/README.md` format/database capabilities (`psiblast`, `-outfmt` `5` and `8`–`18`/`20`, browser `-db` and `-filtering_db`), update `LICENSE` copyright range to `2025-2026`, and add CFF 1.2.0 software metadata to `CITATION.cff`.
+- docs: update WebAssembly and `web/packages/losat/README.md` format/database capabilities (`psiblast`, `-outfmt` `1`–`5`, `8`–`18` and `20`, browser `-db` and `-filtering_db`), update `LICENSE` copyright range to `2025-2026`, and add CFF 1.2.0 software metadata to `CITATION.cff`.

@@ -478,7 +478,7 @@ impl ReadAt for CyclicVirtualSrc {
             return Ok(());
         }
         buf.fill(0);
-        if offset % 512 == 0 && buf.len() >= 4 {
+        if offset.is_multiple_of(512) && buf.len() >= 4 {
             buf[..4].copy_from_slice(&self.cycle_pgno.to_be_bytes());
         }
         Ok(())

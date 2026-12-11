@@ -484,7 +484,8 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
     // an absolute name gives that name, so a relative `-out` is looked for in the current
     // directory only: a database of the same name under `BLASTDB` or the registry's directory is
     // not read (makeblastdb 2.17.0, probe of 2026-12-08, line WQA-LOG: `-out nr -logfile
-    // $BLASTDB/nr.pin` appends the log to that file and ends with exit status 0).
+    // $BLASTDB/nr.pin` appends the log to that file and ends with exit status 0). A name that
+    // `CreateAbsolutePath` refuses (Windows: `C:db`) ends the build before its first file.
     if let Some(seqtype) = inputs.dbtype {
         let target = out_val.as_deref().or(last_in.as_deref()).map(os_str_bytes);
         if let Some(dbname) = target {
@@ -497,10 +498,9 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
                 && !dbname.contains(&b' ')
                 && !same_as_blastdb_in
             {
-                inputs.output_dbs.push((
-                    crate::writedb::build_db::create_absolute_path(&dbname),
-                    seqtype,
-                ));
+                if let Ok(name) = crate::writedb::build_db::create_absolute_path(&dbname) {
+                    inputs.output_dbs.push((name, seqtype));
+                }
             }
         }
     }
@@ -1572,7 +1572,7 @@ fn matches_mb_index(
                 .iter()
                 .find(|(name, _)| *name == db.as_os_str())
                 .map_or(&[][..], |(_, volumes)| volumes.as_slice());
-            matches_new_style_index(candidates, volumes, search_path)
+            matches_new_style_index(candidates, volumes, search_path, files::LineEnds::HOST)
                 || matches_old_style_index(candidates, db, search_path)
         }),
     }
@@ -1585,21 +1585,25 @@ fn matches_mb_index(
 /// index volume that the loader reads. The names are a superset where the loader stops before it
 /// reads them: it compares the volume's number of sequences with the super header's first, which
 /// needs the volume's own index file, and the check does not read it; and the old-style names of
-/// the `-db` value that [`matches_mb_index`] adds are read only after the new style fails.
+/// the `-db` value that [`matches_mb_index`] adds are read only after the new style fails. The
+/// super headers are read in the text mode of `text_mode` (`LineEnds::HOST` in a run).
 fn matches_new_style_index(
     candidates: &[LogTarget],
     volumes: &[Vec<u8>],
     search_path: &SearchPath,
+    text_mode: files::LineEnds,
 ) -> bool {
     for volume in volumes {
-        let (shd, header) = volume_super_header(volume);
+        let (shd, header) = volume_super_header(volume, text_mode);
         if matches_bytes_path(candidates, &shd) {
             return true;
         }
-        let Some(header) = header else {
+        // A number of index volumes that the read leaves partly unset (Windows only) is refused
+        // before the loader looks for any (PD-LOSAT-NCBI-DEFECTS #2047).
+        let Some(num_vol) = header.and_then(|header| header.num_vol) else {
             continue;
         };
-        for name in index_volume_names(volume, &header) {
+        for name in index_volume_names(volume, num_vol) {
             let resolved = search_path.resolve_file(&name);
             if matches_bytes_path(candidates, resolved.as_deref().unwrap_or(&name)) {
                 return true;

@@ -24,7 +24,7 @@ pub use reader::ArgvError;
 
 // NCBI's buffers of a report stream (`NcbiStdio`, `NcbiBuffer`).
 mod stdio_buffer;
-pub use stdio_buffer::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
+pub use stdio_buffer::{largest_block, NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
 
 // The process's standard output and standard error with no buffer of Rust's, under the command
 // line's writers.
@@ -493,11 +493,13 @@ pub(crate) fn run_refusal(program: &str, name: &str) -> String {
 /// (`blastn -out -version` prints the version) but not as the value of `-logfile` or
 /// `-conffile`, and also when other arguments are invalid; the first one is printed.
 /// `-version` prints the two lines that the flags `fVersionInfo` and `fPackageShort` select: the
-/// program name and version, then the package. NCBI's second line names its own package and build
-/// date; LOSAT's names LOSAT and the BLAST+ release its output follows. The full versions are
-/// NCBI's forms with LOSAT's values (`ncbi_version::print`, line RG item E3). `makeblastdb` prints
-/// `makeblastdb`, as NCBI's program does. `main` prints the text on stdout and exits 0, before any
-/// argument is parsed. The top level's `losat --version` is not read here (`top_level`).
+/// program name and version, then the package. LOSAT's first line is NCBI's, then LOSAT's name
+/// and version (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`). NCBI's second line names its own
+/// package and build date; LOSAT's names LOSAT and the BLAST+ release its output follows. The
+/// full versions are NCBI's forms with LOSAT's values (`ncbi_version::print`, line RG item E3).
+/// `makeblastdb` prints `makeblastdb`, as NCBI's program does. `main` prints the text on stdout
+/// and exits 0, before any argument is parsed. The top level's `losat --version` is not read here
+/// (`top_level`).
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977
 pub fn ncbi_version_request<I, S>(argv: I) -> Option<String>
@@ -507,16 +509,16 @@ where
 {
     let tokens: Vec<OsString> = argv.into_iter().map(Into::into).collect();
     // A program's name (`is_program`).
-    let name = tokens.get(1)?.to_str().filter(|word| is_program(word))?;
+    let tool = tokens.get(1)?.to_str().and_then(reader::tool)?;
     // NCBI's reading of the words before the arguments (`ncbi_environment::preparse`): not
     // after `--`, nor as the value of `-logfile` or `-conffile` (`blastn -logfile -version`
     // logs to the file `-version`).
     match crate::blastinput::ncbi_environment::preparse(&tokens[2..]) {
         crate::blastinput::ncbi_environment::Preparsed::Version(request) => {
-            // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
-            // Every program prints LOSAT's version (NCBI's rpsbproc its own 0.5.1, the BLAST+
-            // programs 2.17.0+; the Owner 2026-11-21 「Q1=B」).
-            Some(crate::ncbi_version::print(request, name))
+            // NCBI's first line, then LOSAT's name and version (`blastn: 2.17.0+ compatible
+            // (LOSAT 0.2.0)`, `rpsbproc: 0.5.1 compatible (LOSAT 0.2.0)`; `Tool::ncbi_version`,
+            // the Owner 2026-12-10 「Q-VERLINE=A」).
+            Some(crate::ncbi_version::print(request, tool))
         }
         _ => None,
     }

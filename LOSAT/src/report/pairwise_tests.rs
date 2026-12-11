@@ -2520,7 +2520,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
         blastp_report_group(
             view.report_sort(sort),
             0,
-            &rows,
+            (&rows, &[]),
             &titles,
             section_joins(parsed),
         )
@@ -2537,7 +2537,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             sort,
             num_alignments,
             0,
-            &rows,
+            (&rows, &[]),
             &titles,
             (parsed, FoundRecords::default()),
         )
@@ -2547,6 +2547,44 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
     assert!(!frees(1, &apart[..]));
     assert!(frees(2, &apart[..]));
     assert!(!frees(0, &joined[..]));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1595
+// Line WQA D64: the group that the query-anchored refusals model (`section_aborts`,
+// `blastp_section_frees`, `refuse_other_row_section`) is sorted as the writer's: under
+// `-sorthits 3` by the `seq_percent_identity` of each compared hit's first Seq-align where an
+// archive's carry it, by the computed identities where none does.
+#[test]
+fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares() {
+    let hit = |s_idx: u32| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start: 1,
+            q_end: 30,
+            s_start: 1,
+            s_end: 30,
+            length: 30,
+            raw_score: 100,
+            bit_score: 100.0,
+            e_value: 0.01,
+            ..make_hit()
+        })
+    };
+    let rows = [hit(0), hit(1), hit(2)];
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(3),
+        hsps: None,
+    };
+    let order = |seq: &[(u32, [f64; 2])]| {
+        blastp_report_group(sort, 0, (&rows, seq), &titles, |_, _| false)
+            .expect("hits")
+            .aligned(3)
+            .to_vec()
+    };
+    let seq = [(0, [-1.0, 10.0]), (1, [-1.0, 50.0]), (2, [-1.0, 90.0])];
+    assert_eq!(order(&seq), [2, 1, 0]);
+    assert_eq!(order(&[]), [0, 1, 2]);
 }
 
 // Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
@@ -2614,7 +2652,8 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
     };
     let sort = crate::report::hit_sort::ReportSort::default();
     let frees = |found: FoundRecords<'_>| {
-        blastp_section_frees(view, sort, 2, 0, &rows, &titles, (&parsed, found)).expect("a merge")
+        blastp_section_frees(view, sort, 2, 0, (&rows, &[]), &titles, (&parsed, found))
+            .expect("a merge")
     };
     let found = [((0, 1), query)];
     assert!(frees(FoundRecords::new(&found)));
@@ -2622,6 +2661,115 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
     // Another query's found record leaves query 0's section as its own records give it.
     let other = [((1, 1), Arc::clone(&found[0].1))];
     assert!(!frees(FoundRecords::new(&other)));
+}
+
+// Line DBID-HLB hlb-pb2 (review rv2 P-B2 of PR #1992): BLASTN's query-anchored section, which its
+// writer (`BlastnSections::alignments`) and the model asked before the reports
+// (`report_write::refuse_anchored_reports`) both make with `blastn_section_hsps`, reads the
+// records that the query's report writes in its subjects' places (`FoundRecords`), as BLASTP's
+// (P-B1). A subject whose own record NCBI's scope finds no Bioseq for, but whose Bioseq the
+// query's scope finds as the query (case (b), the found query's record in its place), is in the
+// section as the query's own Bioseq: with two pieces of the self diagonal the merge leaves out
+// that Bioseq's rows and NCBI aborts (`section_aborts`, the shape of
+// `query_anchored::tests::the_query_s_own_bioseq_without_a_start_is_where_ncbi_aborts`). With the
+// subject's own record (no found records, as BLASTN read before the fix) the section skips it
+// (showalign.cpp's `catch`): no HSP and no abort, while NCBI writes its rows.
+#[test]
+fn blastn_sections_read_the_found_record_in_a_subjects_place() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.scope_finds_none());
+    let query = record(ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AB000002".to_vec()),
+        version: Some(1),
+        ..TextseqId::default()
+    }));
+    assert!(!query.scope_finds_none());
+    let parsed = [Some(unserved)];
+    // Two pieces of the self diagonal of subject 0: query 1-30 (the better, added first) and
+    // query 111-150.
+    let hit = |(start, end): (usize, usize), raw_score: i32| {
+        PairwiseHit::from(Hit {
+            q_start: start,
+            q_end: end,
+            s_start: start,
+            s_end: end,
+            length: end + 1 - start,
+            raw_score,
+            bit_score: f64::from(raw_score),
+            e_value: 1.0 / f64::from(raw_score),
+            ..make_hit()
+        })
+    };
+    let rows = [hit((1, 30), 300), hit((111, 150), 200)];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..])];
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    // The subject is the query's own Bioseq where its found record is the query's (as
+    // `anchored::AnchoredSequences::subject_is_query` and the model's `Rows::found_at` say).
+    let is_query = |s_idx: u32| s_idx == 0;
+    let section = |found: FoundRecords<'_>| {
+        let group = blastp_report_group(
+            view.report_sort(sort),
+            0,
+            (&rows, &[]),
+            &titles,
+            section_joins(&parsed),
+        )
+        .expect("hits");
+        blastn_section_hsps(1, &group, (&parsed, found, None), is_query, |_| {
+            crate::report::query_anchored::SeqKey::Query
+        })
+    };
+    let aborts = |found: FoundRecords<'_>| {
+        section_aborts(
+            view,
+            sort,
+            1,
+            0,
+            (&rows, &[]),
+            &titles,
+            &parsed,
+            is_query,
+            |group| {
+                blastn_section_hsps(1, group, (&parsed, found, None), is_query, |_| {
+                    crate::report::query_anchored::SeqKey::Query
+                })
+            },
+        )
+        .expect("a merge")
+    };
+    let found = [((0, 0), query)];
+    assert!(!section(FoundRecords::new(&found)).is_empty());
+    assert!(aborts(FoundRecords::new(&found)));
+    assert!(section(FoundRecords::default()).is_empty());
+    assert!(!aborts(FoundRecords::default()));
+    // Another query's found record leaves query 0's section as its own records give it.
+    let other = [((1, 0), Arc::clone(&found[0].1))];
+    assert!(section(FoundRecords::new(&other)).is_empty());
 }
 
 #[test]

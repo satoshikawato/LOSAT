@@ -6,7 +6,8 @@ use std::io::Write;
 use std::path::Path;
 
 use super::build_db::VOLUME_EXTENSIONS;
-use super::ofstream::{BasicStream, IoState, OfStream, StreamBuf};
+use super::ofstream::{BasicStream, FileStreamBuf, IoState, StreamBuf, TextOfStream};
+use crate::ncbi_app::files::LineEnds;
 use crate::report::ostream::StreamEnd;
 
 /// `CBlast_db_metadata` (`c++/src/objects/blastdb/blastdb.asn:79-97`) as makeblastdb fills it.
@@ -202,8 +203,10 @@ impl DbMetadata {
 
 /// `GetName` of a `CDirEntry` of `path`: the part after the last path separator.
 fn file_name(path: &[u8]) -> &[u8] {
-    let is_separator = |c: &u8| *c == b'/' || (cfg!(windows) && (*c == b'\\' || *c == b':'));
-    match path.iter().rposition(is_separator) {
+    match path
+        .iter()
+        .rposition(|&c| crate::blastinput::ncbi_environment::PathRules::HOST.is_separator(c))
+    {
         Some(at) => &path[at + 1..],
         None => path,
     }
@@ -223,9 +226,10 @@ fn file_length(path: impl AsRef<Path>) -> Option<i64> {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1610-1702
 // `volumes` and `alias_files` are `FindVolumePaths` of `paths` and `alias` with the last argument
 // true: each path once. `user_path` is the `-metadata_output_prefix` of makeblastdb and of
-// blastdbcmd (`metadata_user_path`). makeblastdb's `lmdbs` is the one LMDB file of the version 5
-// database it wrote, `<db>.pdb`; blastdbcmd's are the LMDB files of the database's volumes
-// (`GetLMDBFileNames`, one per `CSeqDBLMDBEntry`). The `GetDir` of `file` followed by its `GetBase`
+// blastdbcmd (`metadata_user_path`). `lmdbs` are the LMDB files of the database's volumes where
+// the reader opened them (`GetLMDBFileNames`, one per `CSeqDBLMDBEntry`): blastdbcmd's
+// `SeqDb::lmdb_file_names`, makeblastdb's `LocatedDatabase::lmdb_files` of its final opening,
+// which need not be the `<db>.pdb` it wrote. The `GetDir` of `file` followed by its `GetBase`
 // is the LMDB file's path without its extension. A file the earlier database of the same name left
 // (a `<db>.pjs` that the removal of a database of several volumes does not take) is listed and
 // counted as NCBI lists it.
@@ -240,7 +244,7 @@ pub(crate) fn db_files_metadata(
     is_protein: bool,
     user_path: &[u8],
 ) -> (i64, i64, Vec<Vec<u8>>) {
-    use crate::utils::os_bytes::{path_bytes, path_from_bytes, path_of_bytes};
+    use crate::utils::os_bytes::{path_bytes, path_of_bytes};
     let mut db_files = Vec::new();
     let mut disk_bytes = 0i64;
     let mut cached_bytes = 0i64;
@@ -251,10 +255,21 @@ pub(crate) fn db_files_metadata(
             disk_bytes += length;
         }
     }
-    let mol = if is_protein { 'p' } else { 'n' };
+    let mol = if is_protein { b'p' } else { b'n' };
+    // Each file's path is `<base>.<mol><ext>`, made in one buffer: the base and `.<mol>` once,
+    // then each extension in turn.
+    let mut file = Vec::new();
+    let start_file = |file: &mut Vec<u8>, base: &[u8]| {
+        file.clear();
+        file.extend_from_slice(base);
+        file.extend_from_slice(&[b'.', mol]);
+        file.len()
+    };
     for path in volumes {
+        let stem = start_file(&mut file, path);
         for ext in VOLUME_EXTENSIONS {
-            let file = [path.as_slice(), format!(".{mol}{ext}").as_bytes()].concat();
+            file.truncate(stem);
+            file.extend_from_slice(ext.as_bytes());
             if let Some(length) = file_length(path_of_bytes(&file)) {
                 db_files.push(listed(&file));
                 disk_bytes += length;
@@ -273,10 +288,12 @@ pub(crate) fn db_files_metadata(
                 .iter()
                 .rposition(|&b| b == b'.')
                 .map_or(&lmdb[..], |dot| &lmdb[..dot]);
+            let stem = start_file(&mut file, base);
             for ext in ["os", "ot", "tf", "to"] {
-                let file = [base, format!(".{mol}{ext}").as_bytes()].concat();
-                if let Some(length) = file_length(path_from_bytes(file.as_slice())) {
-                    db_files.push(listed(&file[..]));
+                file.truncate(stem);
+                file.extend_from_slice(ext.as_bytes());
+                if let Some(length) = file_length(path_of_bytes(&file)) {
+                    db_files.push(listed(&file));
                     disk_bytes += length;
                 }
             }
@@ -398,6 +415,10 @@ impl<'a, B: StreamBuf> OStreamBuffer<'a, B> {
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:921-948
     // `BiggerBufferSize` doubles (strbuffer.cpp:48-52).
+    // Out of line: it writes the buffer to the stream once per 4,096 bytes, and inlined into the
+    // byte-by-byte `put_char` it would keep that out of `write_json_string` (a call per byte).
+    #[cold]
+    #[inline(never)]
     fn do_reserve(&mut self, count: usize) -> Result<usize, IoException> {
         self.flush_buffer(false)?;
         let need_size = self.current + count;
@@ -690,6 +711,8 @@ const SERIAL_IO_ERROR: &str = "CSerialException::eIoError";
 // `SeqDB_GetMetadataFileExtension` gives "pjs" or "njs". The `ofstream` and the serializer
 // are those of makeblastdb (`super::ofstream`, `OStreamBuffer`): a file that cannot be opened
 // or written is not refused, and the serializer reports what it finds when it is destroyed.
+// The `ofstream` is opened without `ios::binary`, in text mode (`TextOfStream`): on Windows each
+// line of the file ends in `\r\n`.
 // The serializer's buffer holds 4096 bytes and is written when a call does not fit: a file of
 // at most 4096 bytes reaches the stream at `json_out->Flush()`, a larger one first in parts of
 // up to 4096 bytes during `WriteObject`. An exception (`CIOException`) leaves the block, the
@@ -698,26 +721,29 @@ const SERIAL_IO_ERROR: &str = "CSerialException::eIoError";
 // device) ends makeblastdb with exit status 6, `eWrite` (a write of the buffer failed: a file
 // that cannot be opened, or a full device past the stream's buffer) without a message, exit
 // status 0, which LOSAT ends as a failed write (`write_metadata`).
-/// Writes the metadata file `<db>.pjs` / `<db>.njs`, with the serializer's diagnostics to
+/// Writes the metadata file `<db>.pjs` / `<db>.njs`, whose lines end in `line_ends` (the
+/// platform's text mode, `super::Platform::text_line_ends`), with the serializer's diagnostics to
 /// `err`; `Err(message)` for the `eFlush` exception that ends makeblastdb ("BLAST failed to
 /// write output: message"), otherwise how the file's writes ended (`write_metadata`), its close
-/// included (`OfStream::end_failed`).
+/// included (`BasicStream::end_failed`).
 pub(crate) fn write_metadata_file(
     new_db: &[u8],
     is_protein: bool,
     metadata: &DbMetadata,
+    line_ends: LineEnds,
     err: &mut dyn Write,
 ) -> Result<StreamEnd, &'static str> {
     let extension: &[u8] = if is_protein { b".pjs" } else { b".njs" };
     let name = [new_db, extension].concat();
-    let mut out = OfStream::create(&crate::utils::os_bytes::path_of_bytes(&name));
+    let path = crate::utils::os_bytes::path_of_bytes(&name);
+    let mut out = TextOfStream::create_text(&path, line_ends);
     let end = write_metadata(&mut out, metadata, "makeblastdb", err)?;
     Ok(ended_file(end, out))
 }
 
-/// `end` of the writes of the file stream `out`, then its close (`OfStream::end_failed`): `Failed`
-/// where the close failed.
-pub(crate) fn ended_file(end: StreamEnd, out: OfStream) -> StreamEnd {
+/// `end` of the writes of the file stream `out`, then its close (`BasicStream::end_failed`):
+/// `Failed` where the close failed.
+pub(crate) fn ended_file<B: FileStreamBuf>(end: StreamEnd, out: BasicStream<B>) -> StreamEnd {
     match out.end_failed() {
         true => end.and(StreamEnd::Failed),
         false => end,

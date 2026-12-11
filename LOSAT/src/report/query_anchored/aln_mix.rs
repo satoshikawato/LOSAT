@@ -37,26 +37,25 @@
 //! A query whose Bioseq is not a protein (line PS, PS15b-2 fix 1): the PSSM query of the molecule
 //! `other` of psiblast, whose Dense-segs are those of a protein query and protein subjects, is a
 //! nucleotide sequence to the mix (`m_IsAA` is `IsProtein`), so its rows have the width 3 and the
-//! subjects' 1 (`super::Hsps::mix_widths`): each match goes to the query's row of its start
-//! modulo 3 (`x_SetSeqFrame`), where it covers three positions for each of its letters. Two
-//! matches of one HSP whose spans meet on such a row put the HSP's subject row twice on a
-//! segment (`X_MERGE_START_ITERATOR`), and segments shared by HSPs on two such rows can follow
-//! each other in two orders (`BUILD_INFINITE_LOOP`): `MixError::NcbiThrows`. A match of the
-//! query's letters alone (a gap in the subject) whose start modulo 3 is a frame where no match of
-//! two rows opened a row of the query opens a row whose first match has no second row, and NCBI
-//! writes through that null row (`MixError::NcbiNullSecondRow`). The matches of two rows come
-//! first (`SortByScore`), so where one of them throws, that exception is NCBI's end; `Build`
-//! comes after `x_Merge`, and where a segment's start on a row lies behind that row's walk at its
-//! end, NCBI reads past the end of the row's starts (`MixError::NcbiReadsPastEnd`); a match whose
-//! walk on its query row finds the next start before its own position takes a length below zero
-//! (`MixError::NcbiWrapsLength`). `super::write_unreadable_section` reproduces `NcbiThrows`
-//! (`NcbiException::into_io_error`, exit 255) and refuses the undefined-behavior, crash, freed,
-//! and length-wrap ends. A blast_formatter archive's query row of the other molecule than its
-//! subjects (line RG-F3 item L2Q: a nucleotide query row of a BLASTP section, its rows of the
-//! width 3 and the subjects' 1; a protein query row of a BLASTN section, its rows of the width 1
-//! and the subjects' 3) mixes the widths in the same way and reaches the same ends, where one
-//! row's letters stand alone (a gap in the other row); `super::refuse_other_row_merge` refuses
-//! them before the object's first byte.
+//! subjects' 1 (`Mix::merge`): each match goes to the query's row of its start modulo 3
+//! (`x_SetSeqFrame`), where it covers three positions for each of its letters. Two matches of one
+//! HSP whose spans meet on such a row put the HSP's subject row twice on a segment
+//! (`X_MERGE_START_ITERATOR`), and segments shared by HSPs on two such rows can follow each other
+//! in two orders (`BUILD_INFINITE_LOOP`): `MixError::NcbiThrows`. A match of the query's letters
+//! alone (a gap in the subject) whose start modulo 3 is a frame where no match of two rows opened a
+//! row of the query opens a row whose first match has no second row, and NCBI writes through that
+//! null row (`MixError::NcbiNullSecondRow`). The matches of two rows come first (`SortByScore`), so
+//! where one of them throws, that exception is NCBI's end; `Build` comes after `x_Merge`, and where
+//! a segment's start on a row lies behind that row's walk at its end, NCBI reads past the end of
+//! the row's starts (`MixError::NcbiReadsPastEnd`); a match whose walk on its query row finds the
+//! next start before its own position takes a length below zero (`MixError::NcbiWrapsLength`).
+//! `super::write_unreadable_section` reproduces `NcbiThrows` (`NcbiException::into_io_error`, exit
+//! 255) and refuses the undefined-behavior, crash, freed, and length-wrap ends. A blast_formatter
+//! archive's query row of the other molecule than its subjects (a nucleotide query row of a BLASTP
+//! section, its rows of the width 3 and the subjects' 1; a protein query row of a BLASTN section,
+//! its rows of the width 1 and the subjects' 3) mixes the widths in the same way and reaches the
+//! same ends, where one row's letters stand alone (a gap in the other row);
+//! `super::refuse_other_row_merge` refuses them before the object's first byte.
 //!
 //! Strands and widths (lines RG T3b and T3c). A row's strand is set where it gets its first start.
 //! The query's (the refseq of the first pass) is plus with `fPreserveRows`
@@ -218,7 +217,7 @@ pub(crate) enum MixError {
     /// NCBI writes through a null pointer: the first match placed on a row has no second row, and
     /// `x_Merge` stores the match's Dense-seg into that row's `m_DsIdx` (`fQuerySeqMergeOnly`,
     /// `Mix::place`), so official NCBI BLAST+ 2.17.0 ends with SIGSEGV. Only a section that mixes
-    /// the widths gets there (`super::Hsps::mix_widths`: a PSSM query of the molecule `other`, an
+    /// the widths gets there (`Mix::merge`: a PSSM query of the molecule `other`, an
     /// archive's query row of the other molecule, module doc): a match of one row's letters alone
     /// (a gap in the other row) whose start modulo 3 on the row of the width 3 is a frame where no
     /// match of two rows opened a row, so `x_SetSeqFrame` gives it a new row (module doc).
@@ -258,6 +257,9 @@ struct MixSeq {
     positive_strand: bool,
     /// `m_Width`: 3 for a nucleotide sequence translated against proteins, else 1.
     width: u32,
+    /// `m_IsAA`: whether the sequence's Bioseq is a protein (`Mix::identify`); false for the
+    /// query's `m_AnotherRow` and the rows that `x_Merge` makes.
+    is_aa: bool,
     /// `m_StrandScore`: the lengths of the sequence's matches added so far, negative on the minus
     /// strand (`Mix::add`).
     strand_score: i64,
@@ -314,11 +316,13 @@ impl MixSeq {
     fn new(key: SeqKey) -> Self {
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:353-375 (`CAlnMixSeq()`:
         // `m_DsCnt`, `m_StrandScore`, `m_ExtraRow`, `m_DsIdx` and `m_ChildIdx` start at 0,
-        // `m_SeqIdx`, `m_RowIdx` and `m_Frame` at -1, `m_PositiveStrand` as true, `m_Width` at 1)
+        // `m_SeqIdx`, `m_RowIdx` and `m_Frame` at -1, `m_PositiveStrand` as true, `m_Width` at 1,
+        // `m_IsAA` as false)
         Self {
             key,
             positive_strand: true,
             width: 1,
+            is_aa: false,
             strand_score: 0,
             frame: -1,
             ds_cnt: 0,
@@ -385,8 +389,14 @@ struct Mix {
     rows: Vec<SeqIx>,
     /// `m_Segments` (`Build`).
     segments: Vec<SegIx>,
-    /// The widths of the rows (`super::Hsps::mix_widths`).
-    widths: super::MixWidths,
+    /// The widths of the query's and of the subjects' rows in the HSPs' Dense-segs, which `Add`
+    /// gives the sequences (`m_Width`) before `x_Merge` (`Mix::merge`).
+    query_width: u32,
+    subject_width: u32,
+    /// `m_ContainsAA` and `m_ContainsNA`: whether a sequence that `Mix::identify` added is a
+    /// protein, and whether one is not.
+    contains_aa: bool,
+    contains_na: bool,
     /// `m_AlnMixMatches->m_AddFlags`: the flags of the last `Add`, which the merge reads (all the
     /// Dense-segs of a frame group are added with one flag).
     add_flags: AddFlags,
@@ -510,10 +520,18 @@ impl Mix {
     /// `x_IdentifyAlnMixSeq`: the sequence of `key`'s Bioseq, added to `m_Seqs` when new. A
     /// subject that is the query's own Bioseq (`query_bioseq`) is the query's sequence; every
     /// other key is a Bioseq of its own (the caller gives one key per Bioseq, `super::SeqKey`).
-    /// A new sequence shows the key that found it first (its `m_SeqId`).
+    /// A new sequence shows the key that found it first (its `m_SeqId`), and its Bioseq is a
+    /// protein where `is_aa` (`m_IsAA`, which also sets `m_ContainsAA` or `m_ContainsNA`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
-    fn identify(&mut self, key: SeqKey) -> SeqIx {
+    /// NCBI reference (598d8ae6): c++/include/objmgr/bioseq_handle.hpp:860-863
+    /// NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+    /// `m_IsAA` is `IsProtein`, whether the Bioseq's molecule is `aa`: the molecule of the Bioseq
+    /// that NCBI's scope finds for the Seq-id (`super::Hsp::query_protein`,
+    /// `super::Hsp::subject_protein`), the program's but where `blast_formatter`'s scope finds
+    /// another (a PSSM query of the molecule `other`, a database's or a query's Bioseq of the
+    /// other kind).
+    fn identify(&mut self, key: SeqKey, is_aa: bool) -> SeqIx {
         let bioseq = match (key, self.query_bioseq) {
             (SeqKey::Subject(subject), Some(own)) if subject == own => SeqKey::Query,
             _ => key,
@@ -525,7 +543,23 @@ impl Mix {
         let seq = self.seqs.len() - 1;
         self.by_key.insert(bioseq, seq);
         self.order.push(seq);
+        self.seqs[seq].is_aa = is_aa;
+        if is_aa {
+            self.contains_aa = true;
+        } else {
+            self.contains_na = true;
+        }
         seq
+    }
+
+    /// Whether `x_Merge` sets the sequences' widths and `x_CreateDenseg` the merged Dense-seg's:
+    /// where the mix holds proteins and other sequences (`m_ContainsAA` and `m_ContainsNA`), or
+    /// the HSPs were added with `fForceTranslation`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1230-1238
+    fn sets_widths(&self) -> bool {
+        (self.contains_aa && self.contains_na) || self.add_flags == AddFlags::ForceTranslation
     }
 
     /// The `fPreserveRows` part of `CAlnMixSequences::Add`: the row of `seq`'s chain
@@ -651,25 +685,39 @@ impl Mix {
         self.ds_cnt += 1;
         self.add_flags = flags;
         let mut ds_seq = [0; 2];
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:357-376
+        // (Each row's Bioseq gives the `m_IsAA` of the sequence that `identify` adds for it; an
+        // `m_AnotherRow` (`preserved_row`) is a `CAlnMixSeq()`, whose `m_IsAA` is false, and adds
+        // to neither `m_ContainsAA` nor `m_ContainsNA`.)
+        let proteins = [hsp.query_protein, hsp.subject_protein];
         for (row, key) in [hsp.query, SeqKey::Subject(hsp.subject)]
             .into_iter()
             .enumerate()
         {
-            let mut seq = self.identify(key);
-            if preserve_rows {
-                seq = self.preserved_row(seq, row as i32, key);
-            }
+            let seq = self.identify(key, proteins[row]);
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:168-170
             // (The widths of `CreateDensegFromStdseg`'s Dense-seg of a TBLASTN or BLASTX HSP: 1 for
             // the protein row, 3 for the nucleotide row; of a TBLASTX HSP none, which
             // `x_ExtendDSWithWidths` sets to 3 for `fForceTranslation`, its lengths in residues;
             // `x_Merge` sets the same, alnmerger.cpp:138-145: 1 where `m_IsAA` is set, else 3. A Dense-seg of
-            // two untranslated rows has none: 1. The width goes to the row that holds the
-            // Dense-seg's row: a row of the query's own Bioseq of the other Dense-seg row is a
-            // BLASTN or BLASTP subject's, of the width 1 as the query's.)
+            // two untranslated rows has none: 1. The width goes to the sequence of the row's
+            // Bioseq, below.)
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:132-143
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:198-220
-            self.seqs[seq].width = self.widths.of(row, key);
+            let width = if row == 0 {
+                self.query_width
+            } else {
+                self.subject_width
+            };
+            self.seqs[seq].width = width;
+            // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:173-202
+            // (The width goes to the Bioseq's own sequence before `fPreserveRows` walks to the row
+            // of the Dense-seg's row index; a new `m_AnotherRow` takes that sequence's width.)
+            let seq = if preserve_rows {
+                self.preserved_row(seq, row as i32, key)
+            } else {
+                seq
+            };
             self.seqs[seq].ds_cnt += 1;
             ds_seq[row] = seq;
         }
@@ -789,10 +837,12 @@ impl Mix {
     /// survive (`MixError::NcbiAborts`, raised by `fill_unaligned_regions`). A first match
     /// without a second row has NCBI write through a null `seq2` (`MixError::NcbiNullSecondRow`):
     /// the matches of one row come after those of two (score 0, `SortByScore`) and every row of a
-    /// later pass has the starts of its Dense-seg's matches with the query, so only a query read
-    /// at the width 3 whose letters are a protein's makes one: its match of the query's letters
-    /// alone opens a row of its own where no match of two rows has the frame of its start (each
-    /// segment of a translated row has its HSP's frame).
+    /// later pass has the starts of its Dense-seg's matches with the query. So a query read at the
+    /// width 3 whose letters are a protein's makes one: its match of the query's letters alone
+    /// opens a row of its own where no match of two rows has the frame of its start (each segment
+    /// of a translated row has its HSP's frame). A match of the query's own Bioseq alone that
+    /// comes to a row left without a start also gets here (`kb12h_tn_a700_db_1`); `merge_stop`
+    /// maps that to `MergeStop::Aborts`, as NCBI's SIGSEGV ends the section.
     fn place(
         &mut self,
         seq1: SeqIx,
@@ -1007,6 +1057,15 @@ impl Mix {
         }
         for (seq_idx, &seq) in self.order.iter().enumerate() {
             self.seqs[seq].seq_idx = seq_idx as i32;
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
+        // Where the mix holds proteins and other sequences (or the HSPs were added with
+        // `fForceTranslation`) each sequence's rows take the width 1 of a protein or 3; else the
+        // Dense-segs' widths stay.
+        if self.sets_widths() {
+            for &seq in &self.order {
+                self.seqs[seq].width = if self.seqs[seq].is_aa { 1 } else { 3 };
+            }
         }
         let Some(&first_seq) = self.order.first().filter(|_| !order.is_empty()) else {
             // (Every HSP of a section has a segment.)
@@ -1642,10 +1701,11 @@ impl Mix {
             .iter()
             .map(|&row| self.seqs[self.rows[row]].positive_strand)
             .collect();
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1230-1238
         // (A query whose Bioseq is not a protein with nucleotide subjects, TBLASTN's of the
         // molecule `other`, has no widths in NCBI's Dense-seg, which holds nucleotides only: its
         // section reads nothing of the merged Dense-seg, `super::write_unreadable_section`.)
-        let widths: Vec<u32> = if self.widths.set {
+        let widths: Vec<u32> = if self.sets_widths() {
             keep.iter()
                 .map(|&row| self.seqs[self.rows[row]].width)
                 .collect()
@@ -1683,9 +1743,6 @@ impl Mix {
 /// `fQuerySeqMergeOnly` and `fFillUnalignedRegions`, and `GetDenseg`; `None` when every `Add` threw
 /// (`hasAln` is false: no merge, and `GetDenseg` throws for the group).
 pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixError> {
-    // The rows' widths as `x_Merge` sets them (`Hsps::mix_widths`; the same as the Dense-segs'
-    // but for the query rows of another molecule than the program's).
-    let widths = hsps.mix_widths(group);
     let mut mix = Mix {
         seqs: Vec::new(),
         order: Vec::new(),
@@ -1697,7 +1754,10 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         extra_rows: Vec::new(),
         rows: Vec::new(),
         segments: Vec::new(),
-        widths,
+        query_width: hsps.query_width,
+        subject_width: hsps.subject_width,
+        contains_aa: false,
+        contains_na: false,
         add_flags: AddFlags::PreserveRows,
         query_bioseq: hsps.query_bioseq,
         single_refseq: true,

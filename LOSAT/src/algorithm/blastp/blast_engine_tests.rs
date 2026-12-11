@@ -2926,6 +2926,7 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
             BlastpSubjectSource::Database(database),
             &outputs,
             10000,
+            false,
         )
         .map(|(_, blocks, _)| blocks.len())
     };
@@ -3243,6 +3244,80 @@ fn test_x_word_blocks_close_on_the_words_of_a_lowered_threshold() {
         })
         .expect("pool");
     }
+}
+
+// No NCBI counterpart: chooses LOSAT's blocks. EXPERIMENT (LOSAT_X_BPQBLOCK), line RG item
+// X-bxmem-r: whether the plan's one block of letters is split on its words
+// (`x_aa_one_block_splits`) is, for the standard table (words of 3 and of 4), whether
+// `x_word_blocks` closes that block in more than one, with batches of one query each, on one
+// thread and on three; a plan of one batch never splits. The compressed table's one block of
+// letters is never split there (blastp-fast at its threshold and at a lowered one): its blocks
+// are closed in their build by the block search (`x_batch_blocks`), with no count before.
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn test_x_aa_one_block_splits_where_the_word_blocks_split() {
+    let records = x_block_test_records(&[1000usize; 12]);
+    let input = seq_range::QueryInput::whole(&records);
+    let mut args = make_blastp_args();
+    args.task = "blastp-fast".to_string();
+    let fast = args.resolve().expect("resolved blastp-fast args");
+    assert_eq!(
+        fast.lookup_table_type,
+        BlastpLookupTableType::CompressedAaLookupTable
+    );
+    let mut low = fast.clone();
+    low.threshold = 11.0;
+    let standard = make_blastp_args().resolve().expect("resolved blastp args");
+    assert_eq!(
+        standard.lookup_table_type,
+        BlastpLookupTableType::AaLookupTable
+    );
+    let mut four = standard.clone();
+    four.word_size = 4;
+    let whole = [0..records.len()];
+    let mut splits = Vec::new();
+    for (name, args) in [
+        ("blastp-fast", &fast),
+        ("blastp-fast at 11", &low),
+        ("blastp", &standard),
+        ("blastp word size 4", &four),
+    ] {
+        for batch_size in [1u32, 1_000_000] {
+            let batches = input.batches(batch_size);
+            let what = format!("{name}, {} batches", batches.len());
+            assert_eq!(batches.len() == 1, batch_size > 1, "{what}");
+            let split = x_aa_one_block_splits(args, &records, &batches);
+            for threads in [1, 3] {
+                let (blocks, _) =
+                    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+                        Ok(x_word_blocks(
+                            args, &records, &input, batch_size, &whole, pool,
+                        ))
+                    })
+                    .expect("pool")
+                    .expect("blocks");
+                let standard = args.lookup_table_type == BlastpLookupTableType::AaLookupTable;
+                assert_eq!(
+                    split,
+                    standard && blocks.len() > 1,
+                    "{what}, {threads} threads: {blocks:?}"
+                );
+            }
+            if batches.len() == 1 {
+                assert!(!split, "{what}: one batch splits");
+            }
+            splits.push((name, split));
+        }
+    }
+    let split: Vec<&str> = splits
+        .iter()
+        .filter(|&&(_, split)| split)
+        .map(|&(name, _)| name)
+        .collect();
+    assert_eq!(split, ["blastp word size 4"], "{splits:?}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215

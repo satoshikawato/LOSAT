@@ -4,8 +4,6 @@
 //! the size limit, and closing renames a single volume or writes the alias
 //! file of several.
 
-use std::collections::BTreeSet;
-
 use super::bioseq::Bioseq;
 use super::column::{unsupported_late_column, BlobPair, ColumnDates, ColumnMeta};
 use super::convert::{
@@ -22,7 +20,7 @@ use super::lmdb::{
     lmdb_file_name, lmdb_map_size_from_env, LmdbEnvSettings, WriteDbLmdb, WriteDbTaxId,
 };
 use super::mask_data::{MaskWriter, MaskedRanges};
-use super::ofstream::{OfStream, StreamBuf};
+use super::ofstream::{StreamBuf, TextOfStream};
 use super::platform::Platform;
 pub use super::volume::Indices;
 use super::volume::{IndexScratch, Volume};
@@ -35,6 +33,8 @@ use crate::seqid::{DeflineSet, ParsedSeqId};
 /// `-hash_index`.
 pub struct WriteDb {
     dbname: Vec<u8>,
+    /// The name the LMDB name of the index files is cut from (`set_index_base_name`).
+    lmdb_base: Vec<u8>,
     protein: bool,
     title: Vec<u8>,
     date: Vec<u8>,
@@ -88,8 +88,6 @@ pub struct WriteDb {
     /// `m_TaxIds` of the sequence published last: the taxids of its definition lines,
     /// ascending, each once.
     tax_ids: Vec<i32>,
-    /// Every taxid given to `m_Taxdb` (version 5): `GetDBTaxIds` of the new database.
-    db_tax_ids: BTreeSet<i32>,
     /// Version 5 with `-parse_seqids`: whether a sequence gave `m_Lmdbdb` keys, and the first
     /// sequence after such a one whose ids were all GIs (its OID and the FASTA form of its
     /// first id), until a sequence with keys follows.
@@ -264,6 +262,7 @@ impl WriteDb {
     ) -> Self {
         Self {
             dbname: dbname.to_vec(),
+            lmdb_base: dbname.to_vec(),
             protein,
             title: title.to_vec(),
             date: date.to_vec(),
@@ -288,7 +287,6 @@ impl WriteDb {
             pending_pig: 0,
             ids: Vec::new(),
             tax_ids: Vec::new(),
-            db_tax_ids: BTreeSet::new(),
             lmdb_had_keys: false,
             gi_only_after_keys: None,
             gi_only_between_keys: None,
@@ -390,11 +388,6 @@ impl WriteDb {
     /// publication (`cook_header`) with this taxid (`FixTaxId`).
     pub fn set_taxid(&mut self, taxid: i32) {
         self.pending_taxid = taxid;
-    }
-
-    /// The taxids of the database (version 5; `GetDBTaxIds` of the new database), each once.
-    pub fn db_tax_ids(&self) -> &BTreeSet<i32> {
-        &self.db_tax_ids
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:158-180
@@ -750,6 +743,7 @@ impl WriteDb {
                 .collect::<Result<Vec<_>, _>>()?;
             self.volumes.push(Volume::create(
                 &self.dbname,
+                &self.lmdb_base,
                 self.protein,
                 &self.title,
                 &self.date,
@@ -867,11 +861,6 @@ impl WriteDb {
                 }
             }
             taxdb.insert_entries(&self.tax_ids, self.lmdb_oid);
-            if self.tax_ids.is_empty() {
-                self.db_tax_ids.insert(0);
-            } else {
-                self.db_tax_ids.extend(self.tax_ids.iter().copied());
-            }
             self.lmdb_oid += 1;
         }
         Ok(())
@@ -1250,6 +1239,17 @@ impl WriteDb {
         self.column_dates.set_fallback(date);
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:438-448
+    // No NCBI counterpart for a name apart from the files' (line NP WW4i, 2026-11-28): NCBI's
+    // files are where its name says, LOSAT Web's database in a folder of the host's
+    // (`report::run_files::OpenFiles::place`).
+    /// The name the index files' LMDB name is cut from (`x_MakeLmdbName` of `m_BaseName`), where
+    /// the files are made under another path: `name`, NCBI's name of the database
+    /// (`m_OutputDbName`), in place of the path the writer was made with.
+    pub fn set_index_base_name(&mut self, name: &[u8]) {
+        self.lmdb_base = name.to_vec();
+    }
+
     fn alias_name(&self) -> Vec<u8> {
         let extension: &[u8] = if self.protein { b".pal" } else { b".nal" };
         [self.dbname.as_slice(), extension].concat()
@@ -1271,7 +1271,8 @@ impl WriteDb {
     // the build goes on as a build of several volumes does (approved exception 25 of
     // PD-LOSAT-NCBI-DEFECTS, the Owner's decision of 2026-11-20; NCBI BLAST+ 2.17.0 reads such a
     // database: `docs/evidence/gi_mask_single_volume/`). `MASKLIST` names the GI masks that got
-    // GIs, each followed by a space.
+    // GIs, each followed by a space. NCBI's `ofstream` is in text mode: on Windows each line
+    // ends in `\r\n` (`Platform::text_line_ends`).
     /// `x_MakeAlias`: the alias file of a database of several volumes, or of a database with GI
     /// masks.
     fn make_alias(&self) {
@@ -1291,22 +1292,30 @@ impl WriteDb {
             masklist.extend_from_slice(name);
             masklist.push(b' ');
         }
-        let mut alias =
-            OfStream::create(&crate::utils::os_bytes::path_of_bytes(&self.alias_name()));
-        alias.insert(b"#\n# Alias file created: ");
-        alias.insert(&self.date);
-        alias.insert(b"\n#\n");
-        alias.insert(b"TITLE ");
-        alias.insert(&self.title);
-        alias.insert(b"\n");
-        alias.insert(b"DBLIST ");
-        alias.insert(&dblist);
-        alias.insert(b"\n");
+        let mut alias = TextOfStream::create_text(
+            &crate::utils::os_bytes::path_of_bytes(&self.alias_name()),
+            self.platform.text_line_ends,
+        );
+        let mut insert = |text: &[u8]| alias.insert(text);
+        insert(b"#\n# Alias file created: ");
+        insert(&self.date);
+        insert(b"\n#\n");
+        insert(b"TITLE ");
+        insert(&self.title);
+        insert(b"\n");
+        insert(b"DBLIST ");
+        insert(&dblist);
+        insert(b"\n");
         if !masklist.is_empty() {
-            alias.insert(b"MASKLIST ");
-            alias.insert(&masklist);
-            alias.insert(b"\n");
+            insert(b"MASKLIST ");
+            insert(&masklist);
+            insert(b"\n");
         }
+    }
+
+    /// The platform whose makeblastdb the files follow.
+    pub(crate) fn platform(&self) -> Platform {
+        self.platform
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1655-1674
@@ -1493,8 +1502,10 @@ fn union_of_tax_ids(deflines: &[crate::seqid::BlastDefline]) -> Vec<i32> {
 
 /// `GetName` of a `CDirEntry` of `path`: the part after the last path separator.
 fn file_name(path: &[u8]) -> &[u8] {
-    let is_separator = |c: &u8| *c == b'/' || (cfg!(windows) && (*c == b'\\' || *c == b':'));
-    match path.iter().rposition(is_separator) {
+    match path
+        .iter()
+        .rposition(|&c| crate::blastinput::ncbi_environment::PathRules::HOST.is_separator(c))
+    {
         Some(at) => &path[at + 1..],
         None => path,
     }

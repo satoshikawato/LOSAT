@@ -1,7 +1,8 @@
 //! The directory of the tests' temporary files, the number in their names, the guard that removes
 //! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
-//! (`d4_with_utf8_title`), and the name NCBI's database reader gives such a directory
-//! (`ncbi_dir`).
+//! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`),
+//! and a path of NCBI's text from Linux as NCBI's code writes it on the platform
+//! (`ncbi_platform_path`).
 //!
 //! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
@@ -61,7 +62,11 @@ pub(crate) struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     pub(crate) fn new(name: &str) -> Self {
-        let dir = temp_dir().join(name);
+        Self::made(temp_dir().join(name))
+    }
+
+    /// The directory `dir`, made empty.
+    fn made(dir: std::path::PathBuf) -> Self {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -69,12 +74,24 @@ impl TempDir {
 
     /// A directory of its own for each call of the process: `losat-<stem>-<process>-<number>`.
     pub(crate) fn unique(stem: &str) -> Self {
+        Self::new(&Self::unique_name(stem))
+    }
+
+    /// [`Self::unique`] in the directory `parent` in place of the temporary one (a test whose
+    /// paths must be on the disk of the working directory, Windows's other drive than the
+    /// temporary directory's on GitHub's runners).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn unique_in(parent: &std::path::Path, stem: &str) -> Self {
+        Self::made(parent.join(Self::unique_name(stem)))
+    }
+
+    fn unique_name(stem: &str) -> String {
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        Self::new(&format!(
+        format!(
             "losat-{stem}-{}-{}",
             process_id(),
             COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ))
+        )
     }
 }
 
@@ -145,4 +162,18 @@ pub(crate) fn ncbi_dir(dir: &std::path::Path) -> std::path::PathBuf {
     } else {
         dir.to_path_buf()
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:95-114
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:430-436
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
+// NCBI's code joins the parts of a path with the platform's separator (`DIR_SEPARATOR`, returned
+// by `CDirEntry::GetPathSeparator`; `AddTrailingPathSeparator`, `ConcatPath`, `NormalizePath`),
+// and its database reader writes every separator of a database's name as that separator
+// (`SeqDB_ConvertOSPath`): `\` on Windows, `/` elsewhere.
+/// `path`, a path of NCBI's text from Linux or the part of a path that NCBI's code joins, written
+/// with `/`, as NCBI's code writes it on this platform: every `/` is `\` on Windows; unchanged
+/// elsewhere. A part that NCBI's code writes as it was given (a name as typed) is not passed.
+pub(crate) fn ncbi_platform_path(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }

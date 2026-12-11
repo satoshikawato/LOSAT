@@ -11,6 +11,25 @@ fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask")
 }
 
+/// `path` (a test's directory with `/` and a name after it) as the database lookups give their
+/// paths, every separator NCBI's of the platform (`SeqDB_ConvertOSPath`, `super::fix_delimiters`;
+/// `ncbi_platform_path`).
+fn os_path(path: &[u8]) -> Vec<u8> {
+    crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(path).unwrap()).into_bytes()
+}
+
+/// The start of the paths that the database lookups give for the files in `dir`: `dir` and the
+/// separator after it (`os_path`).
+fn dir_prefix(dir: &std::path::Path) -> String {
+    crate::utils::test_dir::ncbi_platform_path(&format!("{}/", dir.display()))
+}
+
+/// The last component of a path that the database lookups give (`os_path`).
+fn file_name(path: &str) -> &str {
+    let separator = crate::utils::test_dir::ncbi_platform_path("/");
+    path.rsplit(separator.as_str()).next().unwrap_or(path)
+}
+
 fn open(name: &str, seqtype: SeqType) -> Result<SeqDb, SeqDbError> {
     SeqDb::open(fixtures().join(name).to_str().unwrap(), seqtype)
 }
@@ -382,9 +401,9 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
             None
         ),
         vec![
-            b"sub dir/index.alx".to_vec(),
-            b"sub dir/x1.nal".to_vec(),
-            b"sub dir/x1.nin".to_vec(),
+            os_path(b"sub dir/index.alx"),
+            os_path(b"sub dir/x1.nal"),
+            os_path(b"sub dir/x1.nin"),
         ]
     );
     let qdir = crate::utils::test_dir::TempDir::unique("losat-d19b-quoted");
@@ -609,7 +628,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     let name = [base, b"/v"].concat();
     let search = DbUse::of_program("blastn");
     let split = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
-    let nni = [base, b"/v.nni"].concat();
+    let nni = os_path(&[base, b"/v.nni"].concat());
     assert!(
         matches!(
             split.pending.as_slice(),
@@ -642,7 +661,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     for log in [None, Some(b"v.nni".as_slice()), Some(b"v.nnd".as_slice())] {
         let got = files(log);
         assert!(
-            got.contains(&nni) && got.contains(&[base, b"/v.nnd"].concat()),
+            got.contains(&nni) && got.contains(&os_path(&[base, b"/v.nnd"].concat())),
             "{log:?}: {got:?}"
         );
     }
@@ -681,7 +700,7 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
             database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
                 .into_iter()
                 .map(|file| String::from_utf8(file).unwrap())
-                .filter_map(|file| file.rsplit('/').next().map(str::to_owned))
+                .map(|file| file_name(&file).to_owned())
                 .filter(|file| matches!(&file[3..], "nsi" | "nsd" | "nni" | "nnd"))
                 .collect();
         got.sort();
@@ -752,7 +771,7 @@ fn database_files_follow_what_the_run_asks_for() {
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
-                file.strip_prefix(&format!("{}/", dir.display()))
+                file.strip_prefix(&dir_prefix(&dir))
                     .map_or(file.clone(), str::to_string)
             })
             .collect()
@@ -1001,10 +1020,7 @@ fn version_5_volumes_look_string_ids_up_in_lmdb() {
         database_lookup_files(&name, SeqType::Nucleotide, Some(base), db_use, None)
             .iter()
             .map(|file| String::from_utf8_lossy(file).into_owned())
-            .filter_map(|file| {
-                file.strip_prefix(&format!("{}/", dir.display()))
-                    .map(str::to_string)
-            })
+            .filter_map(|file| file.strip_prefix(&dir_prefix(&dir)).map(str::to_string))
             .collect()
     };
     let with = |option: &str| {
@@ -1077,7 +1093,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
-                file.strip_prefix(&format!("{}/", dir.display()))
+                file.strip_prefix(&dir_prefix(&dir))
                     .map_or(file.clone(), str::to_string)
             })
             .collect()
@@ -1808,5 +1824,45 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
             "{alias}"
         );
         assert!(search.take_cerr().is_empty(), "{alias}: once per build");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:62-73
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
+/// The LMDB file of a volume is NCBI's `SeqDB_CombinePath` of the volume's directory and the name
+/// its index holds, with the host's separator only. NCBI BLAST+ 2.17.0 on Linux (probes c4-c8 of
+/// line RL4 item c6-win-lmdbopen, 2026-12-10): a volume in the root directory (`-db /p5`, and
+/// makeblastdb `-out /m5`) names `p5.pdb` (`m5.pdb`) of the current directory.
+#[test]
+fn the_lmdb_name_is_joined_to_the_volume_s_directory_as_ncbi_joins_it() {
+    let cases: &[(&[u8], &[u8], &[u8])] = if cfg!(windows) {
+        &[
+            // makeblastdb `-out /x/db`: the name starts with `/`, which Windows does not root.
+            (b"C:\\w\\x\\db", b"/x/db.pdb", b"C:\\w\\x\\/x/db.pdb"),
+            (b"C:\\w\\x\\db", b"db.pdb", b"C:\\w\\x\\db.pdb"),
+            (b"C:\\w\\x\\db", b"D:\\y\\z.pdb", b"D:\\y\\z.pdb"),
+            (b"C:\\w\\x\\db", b"\\y\\z.pdb", b"\\y\\z.pdb"),
+            (b"db", b"db.pdb", b"db.pdb"),
+        ]
+    } else {
+        &[
+            (b"/x/db", b"db.pdb", b"/x/db.pdb"),
+            // A volume in the root directory (probes c6 and c8).
+            (b"/p5", b"p5.pdb", b"p5.pdb"),
+            (b"db", b"db.pdb", b"db.pdb"),
+            // A rooted name (probe c4) and one with a directory part (probe c5).
+            (b"/x/db", b"/y/z.pdb", b"/y/z.pdb"),
+            (b"/x/db", b"s/z.pdb", b"/x/s/z.pdb"),
+        ]
+    };
+    for &(volume, name, path) in cases {
+        assert_eq!(
+            super::lmdb_path(volume, name),
+            path,
+            "{} {}",
+            String::from_utf8_lossy(volume),
+            String::from_utf8_lossy(name)
+        );
     }
 }

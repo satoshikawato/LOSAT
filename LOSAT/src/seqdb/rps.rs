@@ -147,10 +147,29 @@ pub(crate) struct RpsAux {
     pub(crate) karlin_k: Vec<f64>,
 }
 
+/// The `.aux` text with the white space of the C locale (`isspace`, which the C++ stream's `>>`
+/// skips) made that of `split_ascii_whitespace`, which takes all of it but `\v`: the text
+/// itself when it holds no `\v` (one scan), else a copy with each `\v` a space.
+fn aux_spaced(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.as_bytes().contains(&b'\x0b') {
+        std::borrow::Cow::Owned(text.replace('\x0b', " "))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
 /// Reads the `.aux` text: the tokens separated by any white space, as the C++ stream's `>>`
-/// reads them. `None` when a token is not of its kind or a pair is incomplete (NCBI's stream
-/// then fails and leaves its values at 0).
+/// reads them. `None` when a token of the header is not of its kind or the header is short (NCBI's
+/// stream then fails and leaves its values unset). The pairs (length, K) that follow are read as
+/// NCBI's loop reads them while its stream has not failed: up to the end of the text or the first
+/// token that does not read (a length that is not a number, a K that is not a number, a last
+/// length without its K), where the stream fails and NCBI goes on with the pairs read; only the K
+/// of the profiles the database has are used. Not yet as NCBI: a token of a number followed by
+/// other bytes (`7.5` as a length, `0.05x`), of which NCBI's `>>` reads the number and leaves the
+/// rest for the next read, does not read here.
 pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
+    let text = aux_spaced(text);
     let mut tokens = text.split_ascii_whitespace();
     let matrix = tokens.next()?.to_string();
     let gap_open = tokens.next()?.parse::<i32>().ok()?;
@@ -163,9 +182,10 @@ pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     }
     let scale = tokens.next()?.parse::<f64>().ok()?;
     let mut karlin_k = Vec::new();
-    while let Some(length) = tokens.next() {
-        length.parse::<i32>().ok()?;
-        let k = tokens.next()?.parse::<f64>().ok()?;
+    while let (Some(Ok(_)), Some(Ok(k))) = (
+        tokens.next().map(str::parse::<i32>),
+        tokens.next().map(str::parse::<f64>),
+    ) {
         karlin_k.push(k);
     }
     Some(RpsAux {
@@ -177,19 +197,55 @@ pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     })
 }
 
-/// The path that NCBI's errors name: the volume's directory made absolute, with links and `..`
-/// resolved (`CSeqDB::FindVolumePaths`), and the volume's name without extension, as the
-/// system's bytes (NCBI's `std::string`).
-pub(crate) fn canonical_volume_path(base: &Path) -> Vec<u8> {
-    let name = base.file_name().map(PathBuf::from).unwrap_or_default();
-    let dir = match base.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let path = std::fs::canonicalize(&dir)
-        .map(|dir| dir.join(&name))
-        .unwrap_or_else(|_| base.to_path_buf());
-    crate::utils::os_bytes::path_bytes(&path).into_owned()
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:251-335
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:928-946
+// `CBlastRPSInfo::x_Init` names a volume's files by the first path of `CSeqDB::FindVolumePaths`
+// of the name that the search opens (`CLocalRPSBlast::Run`). The search of a database of one
+// volume opens its `-db` value, which the reader resolved once: the path is the volume's as the
+// reader recorded it (`alias::Resolver::normal_name`, `SeqDb::open_tree`: the directory where the
+// search path found it, normalised with its links followed, so that a volume found in a
+// relative `BLASTDB` keeps a relative name, `dbs/cdd`). The search of each volume of several
+// opens that recorded path, which `FindVolumePaths` resolves again: the search path's first
+// directory is the current one, absolute, where the recorded path is found, so the path is the
+// current directory joined to it with its directory normalised (`..` removed, links followed;
+// `NormalizePath` reads links on Unix only): `/work/dbs/cdd`. The `.freq` error alone names the
+// opened name itself (`RpsVolumeFiles::open_freq`).
+/// The volume `base` (a path without extension) as the database reader recorded it, as the
+/// system's bytes (NCBI's `std::string`): the volume's key in the run's set-up
+/// (`RpsVolumeSetup`; the reader records each volume once) and, where NCBI's search opens each
+/// volume by it, the name of the `.freq` error.
+pub(crate) fn recorded_volume_path(base: &Path) -> Vec<u8> {
+    crate::utils::os_bytes::path_bytes(base).into_owned()
+}
+
+/// Which path NCBI's errors of a volume's files (`.aux`, `.loo`, `.rps`) name: the first of
+/// `FindVolumePaths` of the name that NCBI's search opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VolumeNamed {
+    /// The volume's path as the reader recorded it: the volume of a database of one volume,
+    /// which the search opens by the `-db` value.
+    AsRecorded,
+    /// That path found again from the current directory (`alias::written_identity`): a volume
+    /// of a database of several, which the search opens by its recorded path.
+    FoundAgain,
+}
+
+impl VolumeNamed {
+    /// The path that NCBI's errors of the files of the volume `base` name, as the system's
+    /// bytes, without extension.
+    pub(crate) fn path(self, base: &Path) -> Vec<u8> {
+        let recorded = recorded_volume_path(base);
+        match self {
+            Self::AsRecorded => recorded,
+            Self::FoundAgain => {
+                super::alias::written_identity(&recorded, &SearchPath::current_dir())
+            }
+        }
+    }
 }
 
 /// A file read at offsets (`.freq`, `.wcounts` and `.obsr`, and the `.loo` file's check): the file
@@ -548,12 +604,13 @@ impl RpsVolumeFiles {
     /// rpsblast's `open_for_in_pool` with an `.aux` without a token as a refusal (the tests' files).
     #[cfg(test)]
     pub(crate) fn open(base: &Path, lengths: &[u32]) -> Result<Self, RpsOpenError> {
-        Self::open_for_in_pool(base, lengths, "RPSBLAST", None, false).map_err(|fault| match fault {
-            RpsVolumeFault::Files(error) => error,
-            RpsVolumeFault::NoMatrix => RpsOpenError::Refused(
-                "a profile database whose .aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K) is not supported by LOSAT's RPSBLAST".to_string(),
-            ),
-        })
+        Self::open_for_in_pool(base, VolumeNamed::AsRecorded, lengths, "RPSBLAST", None, false)
+            .map_err(|fault| match fault {
+                RpsVolumeFault::Files(error) => error,
+                RpsVolumeFault::NoMatrix => RpsOpenError::Refused(
+                    "a profile database whose .aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K) is not supported by LOSAT's RPSBLAST".to_string(),
+                ),
+            })
     }
 
     /// Opens the RPS files of the volume `base` (its path without extension) whose sequence part
@@ -567,8 +624,10 @@ impl RpsVolumeFiles {
     /// (The `.rps` file's check, rps_aux.cpp:338-348, is the same.)
     /// `program` is the name in LOSAT's refusals; an `.aux` without a token is
     /// `RpsVolumeFault::NoMatrix`, NCBI's engine error of each query (review A of PS12a, N2).
+    /// NCBI's errors of the files name the volume as `named` says.
     pub(crate) fn open_for_in_pool(
         base: &Path,
+        named: VolumeNamed,
         lengths: &[u32],
         program: &str,
         pool: Option<&crate::utils::threading::SearchPool<'_>>,
@@ -576,6 +635,7 @@ impl RpsVolumeFiles {
     ) -> Result<Self, RpsVolumeFault> {
         Self::open_checking(
             base,
+            named,
             lengths,
             program,
             true,
@@ -592,17 +652,19 @@ impl RpsVolumeFiles {
     /// groups of buckets (`is_regrouped`), so they are regrouped again.
     pub(crate) fn open_checked(
         base: &Path,
+        named: VolumeNamed,
         lengths: &[u32],
         program: &str,
         regroup: bool,
     ) -> Result<Self, RpsVolumeFault> {
-        Self::open_checking(base, lengths, program, false, regroup, None, false)
+        Self::open_checking(base, named, lengths, program, false, regroup, None, false)
     }
 
     /// `open_for`, the table's hits checked (`check_cells`) when `check_hits`; the cells regrouped
     /// (`regroup_cells`) when the check finds them not grouped, or when `regroup`.
     fn open_checking(
         base: &Path,
+        named: VolumeNamed,
         lengths: &[u32],
         program: &str,
         check_hits: bool,
@@ -616,20 +678,26 @@ impl RpsVolumeFiles {
             ))
             .into());
         }
-        let shown = canonical_volume_path(base);
+        // The name of NCBI's errors, made only for an error.
+        let shown = || named.path(base);
         let with = |extension: &str| {
             let mut path = base.as_os_str().to_os_string();
             path.push(extension);
             PathBuf::from(path)
         };
-        let aux_text = std::fs::read(with(".aux"))
-            .map_err(|_| RpsOpenError::Ncbi(aux_open_message(&shown)))?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
+        // opens `.aux` as an input file stream given only its name: the text mode of the platform
+        // (on Windows each `\r\n` read as `\n`, and nothing after a Ctrl-Z; elsewhere the file's
+        // bytes). Only a stream that does not open is this error: a directory, which opens on
+        // Linux and whose read fails, is an `.aux` of no token (`files::read_text_file`).
+        let aux_text = crate::ncbi_app::files::read_text_file(with(".aux"))
+            .map_err(|_| RpsOpenError::Ncbi(aux_open_message(&shown())))?;
         let map = |extension: &str| {
             MappedFile::open(&with(extension))
-                .map_err(|_| RpsOpenError::Ncbi(mmap_fail_message(&shown, extension)))
+                .map_err(|_| RpsOpenError::Ncbi(mmap_fail_message(&shown(), extension)))
         };
         let magic_error =
-            |extension: &str| RpsOpenError::Ncbi(magic_error_message(&shown, extension, false));
+            |extension: &str| RpsOpenError::Ncbi(magic_error_message(&shown(), extension, false));
         let empty = |extension: &str| {
             RpsOpenError::Refused(format!(
                 "a profile database whose {extension} file is shorter than its header (NCBI BLAST+ reads past it) is not supported by LOSAT's {program}"
@@ -662,7 +730,7 @@ impl RpsVolumeFiles {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
         // An `.aux` of no token leaves the matrix name empty (the stream fails without throwing):
         // the files open, and the batch's score blocks fail (`RpsVolumeFault::NoMatrix`).
-        if aux_text.is_some_and(|text| text.split_ascii_whitespace().next().is_none()) {
+        if aux_text.is_some_and(|text| text.bytes().all(crate::ncbi_str::is_space)) {
             return Err(RpsVolumeFault::NoMatrix);
         }
         let aux = aux_text
@@ -791,7 +859,7 @@ impl RpsVolumeFiles {
         program: &str,
         database_name: Option<&[u8]>,
     ) -> Result<(), RpsOpenError> {
-        let shown = database_name.map_or_else(|| canonical_volume_path(base), <[u8]>::to_vec);
+        let shown = database_name.map_or_else(|| recorded_volume_path(base), <[u8]>::to_vec);
         let missing = || RpsOpenError::Ncbi(freq_ratios_missing_message(&shown));
         let mut path = base.as_os_str().to_os_string();
         path.push(".freq");

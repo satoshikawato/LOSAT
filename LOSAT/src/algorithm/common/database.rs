@@ -2040,15 +2040,16 @@ impl ReportedHeader {
 /// (`SeqDb::line_read`): the one check of NCBI's two places that drop a sequence without one,
 /// the fetches with `check_oid_exclusion` (`FetchExcluded`) and the Seq-aligns (`SeqAligned`),
 /// with whether NCBI's read of the record there takes a UTF8String for a VisibleString (its
-/// warning, `seqdb::Utf8Reads`). Under a list (`SeqDb::drops_lineless_hits`) each header is
-/// decoded once and kept in the cache; without one the check walks the record to its first
-/// Seq-id at each ask (`seqdb::header::holds_a_seqid`) and keeps nothing. A header that cannot
-/// be read as NCBI's header read adjusts it is not kept in the cache: each place decides what
-/// its error does.
+/// warning, `seqdb::Utf8Reads`). Each sequence's header is read once and its answer kept in the
+/// cache (one small entry per sequence asked about): under a list (`SeqDb::drops_lineless_hits`)
+/// the read decodes the header; without one it walks the record to its first Seq-id
+/// (`seqdb::header::holds_a_seqid`). The answer of a sequence cannot change during a search (the
+/// database's files and rules are fixed), so a kept answer is the one a new read gives (line
+/// PAUD SIS-1: a batch's Seq-aligns ask about the same subjects again and again). A header that
+/// cannot be read as NCBI's header read adjusts it is not kept in the cache: each place decides
+/// what its error does, and the next ask reads it again.
 struct LineCheck<'a> {
     db: &'a SeqDb,
-    /// `SeqDb::drops_lineless_hits`: whether the reads decode the header (and the cache keeps it).
-    filters: bool,
     kept: std::sync::Mutex<std::collections::HashMap<u32, LineRead>>,
 }
 
@@ -2064,18 +2065,13 @@ impl<'a> LineCheck<'a> {
     fn new(db: &'a SeqDb) -> Self {
         LineCheck {
             db,
-            filters: db.drops_lineless_hits(),
             kept: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
-    /// What the read of `ordinal`'s header finds (under a list read at its first check; the lock
-    /// is not held while the header is read and decoded), or the reader's error.
+    /// What the read of `ordinal`'s header finds (read at its first check; the lock is not held
+    /// while the header is read), or the reader's error (not kept: the next check reads again).
     fn read(&self, ordinal: u32) -> Result<LineRead, SeqDbError> {
-        if !self.filters {
-            let (kept, utf8) = self.db.line_read(ordinal)?;
-            return Ok(LineRead { kept, utf8 });
-        }
         let cached = self
             .kept
             .lock()
@@ -3045,6 +3041,13 @@ impl PrefetchFormat {
     pub(crate) fn batch_prefetches(self, seq_aligns: usize) -> bool {
         self.runs_at(prefetch_seqs_limit(), seq_aligns)
     }
+
+    /// Whether the prefetch of each query batch of a run of this format runs where that of a run
+    /// of `other` runs, at the limit `limit`: the formats differ only in whether the application
+    /// reads the Seq-aligns at all (`reads_at`); the count of a batch decides the same for both.
+    pub(crate) fn batches_as(self, other: PrefetchFormat, limit: Option<i32>) -> bool {
+        self.reads_at(limit) == other.reads_at(limit)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753 (cited at
@@ -3543,6 +3546,66 @@ impl BatchPrefetch {
             .into_iter()
             .flatten()
             .any(crate::report::db_subject::ParsedSubject::prefetch_fails)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
+// `prefetch_may_be_off`)
+/// The batches of each format of a call that writes several (a library call,
+/// `api::local_blast`), as each format's own command line's run prefetches them: the call's
+/// batches (its first format's, [`BatchPrefetch`]), or, for a later format whose prefetch reads
+/// where the first's does not or the reverse ([`PrefetchFormat::batches_as`]: an archive after
+/// outfmt 6, which NCBI writes in place of the prefetch, outfmt 6 after an archive, psiblast's
+/// outfmt 8, 9 and 11 below `PRE_FETCH_SEQS_LIMIT=2147483647`), the one other answer of
+/// `s_PreFetchSeqs`. The one owner of a later format's batches for the refusal of the records that
+/// NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`, of blastn,
+/// tblastn and tblastx; blastp's, psiblast's and deltablast's `FormatReads`). Line DBID item
+/// s7wk-a11, review 3 of the s7dl merge, S1: the archive's batches had taken outfmt 6's prefetch
+/// and were refused.
+#[derive(Debug, Default)]
+pub(crate) struct FormatBatches {
+    /// The batches of the formats that read by the other answer.
+    other: Option<BatchPrefetch>,
+    /// Whether each of the call's formats, by its index, reads by `other`.
+    by_other: Vec<bool>,
+}
+
+impl FormatBatches {
+    /// The batches of the call's prefetch formats `formats` (in order) at the call's limit `limit`
+    /// ([`BatchPrefetch::limit`]): where a later format answers otherwise than the first, those
+    /// that `batches_of` makes for it.
+    pub(crate) fn of(
+        formats: &[PrefetchFormat],
+        limit: Option<i32>,
+        batches_of: impl FnOnce(PrefetchFormat) -> BatchPrefetch,
+    ) -> Self {
+        let by_other: Vec<bool> = formats
+            .iter()
+            .map(|format| !format.batches_as(formats[0], limit))
+            .collect();
+        let other = by_other
+            .iter()
+            .position(|&other| other)
+            .map(|index| batches_of(formats[index]));
+        FormatBatches { other, by_other }
+    }
+
+    /// The batches of the other answer, `None` where every format reads as the first.
+    pub(crate) fn other(&self) -> Option<&BatchPrefetch> {
+        self.other.as_ref()
+    }
+
+    /// Whether the call's format `index` reads by the other answer ([`FormatBatches::other`]).
+    pub(crate) fn by_other(&self, index: usize) -> bool {
+        self.other.is_some() && self.by_other.get(index) == Some(&true)
+    }
+
+    /// The batches of the call's format `index`: the call's `call`, or the other answer's.
+    pub(crate) fn format<'a>(&'a self, index: usize, call: &'a BatchPrefetch) -> &'a BatchPrefetch {
+        match &self.other {
+            Some(other) if self.by_other(index) => other,
+            _ => call,
+        }
     }
 }
 
@@ -14150,7 +14213,12 @@ fn kept_bioseq(
     ScopeBioseq {
         blob: Some(other),
         bioseq: kept.map_or(LoadedFind::NotFound, |line| {
-            crate::seqid::relation::loaded_find(&set.deflines[line].ids, || set.ids(), id)
+            crate::seqid::relation::loaded_find(
+                &set.deflines[line].ids,
+                || set.ids(),
+                id,
+                crate::seqid::relation::NameBlockers::Unknown,
+            )
         }),
         throws: kept.is_none(),
     }

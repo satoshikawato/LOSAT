@@ -39,6 +39,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::{empty_home, registry_value, SYSTEM_WIDE_REGISTRY};
+
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 /// Proteins with a GI, a trace id and an accession (the probe's `RICH_P`).
 const RICH_P: &str = ">gi|1001|ref|NP_000001.1| alpha\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n>gnl|ti|12345 trace one\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNA\n>sp|P55555|CCC_HUMAN Gamma\nMSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSERSQPRGRRQPIPKARR\n";
@@ -323,11 +326,11 @@ fn run(case_name: &str, kind: Kind, setup: Setup) -> Outcome {
         Setup::None => {}
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command.current_dir(&tmp.0);
+    // `$HOME/.ncbirc` is read like the one of the current directory: it would change the
+    // search path that the messages name.
+    empty_home(&mut command, &tmp.0);
     command
-        .current_dir(&tmp.0)
-        // `$HOME/.ncbirc` is read like the one of the current directory: it would change the
-        // search path that the messages name.
-        .env("HOME", &tmp.0)
         .arg("makeblastdb")
         .args(["-in", "in.fa"])
         .args(&args)
@@ -516,9 +519,9 @@ fn makeblastdb_makes_the_search_path_of_its_input_after_it_removes_the_old_datab
         }
         std::fs::write(tmp.0.join("in.fa"), RICH_P).unwrap();
         let mut input = Command::new(env!("CARGO_BIN_EXE_losat"));
+        input.current_dir(&tmp.0);
+        empty_home(&mut input, &tmp.0);
         input
-            .current_dir(&tmp.0)
-            .env("HOME", &tmp.0)
             .arg("makeblastdb")
             .args(["-in", "in.fa", "-dbtype", "prot", "-out"])
             .arg(tmp.0.join("src").join("indb"));
@@ -528,9 +531,9 @@ fn makeblastdb_makes_the_search_path_of_its_input_after_it_removes_the_old_datab
         std::os::unix::fs::symlink(tmp.0.join("src"), tmp.0.join("w").join("out.pos")).unwrap();
 
         let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command.current_dir(tmp.0.join("cwd"));
+        empty_home(&mut command, &tmp.0);
         command
-            .current_dir(tmp.0.join("cwd"))
-            .env("HOME", &tmp.0)
             .arg("makeblastdb")
             .args(["-input_type", "blastdb", "-in", "indb"])
             .args(["-dbtype", "prot", "-title", "t", "-out"])
@@ -585,9 +588,9 @@ fn makeblastdb_reads_no_database_of_a_relative_out_s_name_on_the_search_path() {
         // `nrv`.
         let volume = if log_name == "nr.pal" { "nrv" } else { "nr" };
         let mut build = Command::new(env!("CARGO_BIN_EXE_losat"));
+        build.current_dir(&tmp.0);
+        empty_home(&mut build, &tmp.0);
         build
-            .current_dir(&tmp.0)
-            .env("HOME", &tmp.0)
             .arg("makeblastdb")
             .args(["-in", "in.fa", "-dbtype", "prot", "-out"])
             .arg(db.join(volume));
@@ -600,9 +603,9 @@ fn makeblastdb_reads_no_database_of_a_relative_out_s_name_on_the_search_path() {
         let before = std::fs::read(db.join(log_name)).unwrap();
 
         let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command.current_dir(&c);
+        empty_home(&mut command, &tmp.0);
         command
-            .current_dir(&c)
-            .env("HOME", &tmp.0)
             .arg("makeblastdb")
             .arg("-in")
             .arg(tmp.0.join("in.fa"))
@@ -610,8 +613,8 @@ fn makeblastdb_reads_no_database_of_a_relative_out_s_name_on_the_search_path() {
             .arg(db.join(log_name));
         without_run_variables(&mut command);
         if registry {
-            let ncbirc = format!("[BLAST]\nBLASTDB={}\n", db.display());
-            std::fs::write(c.join(".ncbirc"), ncbirc).unwrap();
+            let ncbirc = format!("[BLAST]\nBLASTDB={}\n", registry_value(&db));
+            std::fs::write(c.join(SYSTEM_WIDE_REGISTRY), ncbirc).unwrap();
         } else {
             command.env("BLASTDB", &db);
         }

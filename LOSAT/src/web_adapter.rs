@@ -918,7 +918,7 @@ pub use crate::report::PairwiseHit;
 // the adapter's tests compare the engine's messages with NCBI's texts through it (AGENTS.md
 // rule 8).
 pub use crate::wording::{
-    losat_bytes, losat_output_bytes, losat_text, LOSAT_VERSION, REPORT_VERSION,
+    losat_bytes, losat_output_bytes, losat_text, LOSAT_VERSION, REPORT_VERSION, VERSION_LINE_SUFFIX,
 };
 
 // The output formats of the application layer (`blastinput/app.rs`, NCBI's CFormattingArgs):
@@ -944,8 +944,11 @@ pub use crate::config::ScoringMatrix;
 // needs its options (`-parse_deflines`: the ids of the deflines, read in one scope of ids for the
 // query and the subjects) are read together, by the reading of the library API's `read_inputs`.
 // A query is read as the command line's query batches read it (`read_query_records`): the records
-// before the reader's error, and the error, which the run meets in its batch.
-pub use crate::api::input::{parse_deflines_of, read_query_records, read_search_inputs};
+// before the reader's error, and the error, which the run meets in its batch. What the run writes
+// of the records (`RecordFiles`: the BLAST archive, the search strategy) sets what its reader keeps.
+pub use crate::api::input::{
+    parse_deflines_of, read_query_records, read_search_inputs, RecordFiles,
+};
 pub use crate::blastinput::fasta_reader::{
     read_all, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig, RecordSource,
 };

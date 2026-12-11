@@ -56,9 +56,13 @@ pub(super) fn alias_file_test(
     };
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:724-780
     // NCBI's `CStreamLineReader` over the file (its end-of-line style learnt from the first line):
-    // a line first, then the loop goes on while the reader is not at its end. A file whose bytes
-    // cannot be read gives one empty line, which the test skips.
-    let bytes = std::fs::read(path_from_bytes(file.path)).unwrap_or_default();
+    // a line first, then the loop goes on while the reader is not at its end. A file that does
+    // not open, or whose first read fails, gives one empty line, which the test skips; a later
+    // read that fails ends the lines. The file is a `CNcbiIfstream` (blastdbcheck.cpp:724) in
+    // text mode (`files::read_text_file`): on Windows a `\r\n` is read as `\n` and nothing from
+    // a Ctrl-Z.
+    let bytes =
+        crate::ncbi_app::files::read_text_file(path_from_bytes(file.path)).unwrap_or_default();
     let mut reader = LineReader::new(FastaStream::from_bytes(&bytes));
     loop {
         faults += keyword_line(log, &prefix, &file.dir, reader.next_line(), &mut values)?;

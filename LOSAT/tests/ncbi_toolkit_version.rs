@@ -7,9 +7,11 @@
 //! release's binary):
 //! the application prints the first version word before `--` (in an option's value too, before
 //! the configuration is loaded and the arguments are read) and exits 0. The forms are NCBI's, the
-//! values LOSAT's (`ncbi_version::print`, RG DECISIONS E3-1; the Owner, 2026-11-21): LOSAT's first line
-//! (`blastn: LOSAT 0.2.0`; NCBI's is `blastn: 2.17.0+`, the same in both builds), LOSAT's package, and none of the lines that NCBI's build writes about
-//! itself (they differ between NCBI's two builds).
+//! values LOSAT's (`ncbi_version::print`, RG DECISIONS E3-1; the Owner, 2026-11-21): NCBI's first
+//! line (`blastn: 2.17.0+`, the same in both builds), then LOSAT's name and version
+//! (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`; the Owner, 2026-12-10 「Q-VERLINE=A」), LOSAT's
+//! package, and none of the lines that NCBI's build writes about itself (they differ between
+//! NCBI's two builds).
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:980-985 (cited at `ncbi_version::print`)
 
@@ -18,6 +20,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -35,10 +40,9 @@ fn scratch(name: &str) -> PathBuf {
 /// its standard output on `stdout`.
 fn run_to(dir: &Path, program: &str, words: &[&str], stdout: Stdio) -> Output {
     let mut command = Command::new(BIN);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .env("BLAST_USAGE_REPORT", "false")
         .current_dir(dir)
         .arg(program)
@@ -57,10 +61,11 @@ fn run_in(dir: &Path, program: &str, words: &[&str]) -> Output {
     run_to(dir, program, words, Stdio::piped())
 }
 
-/// The programs (the first line of the `-version-full` of each is `<program>: LOSAT <version>`:
-/// NCBI's is `<program>: 2.17.0+` (rpsbproc
-/// `0.5.1`, the maskers `1.0.0`, makembindex `2.17.0`), probes `vf`, and its XML and JSON
-/// `version_info` have NCBI's numbers; LOSAT's have LOSAT's), and an option of each that takes a value.
+/// The programs (the first line of the `-version-full` of each is NCBI's, `<program>: 2.17.0+`
+/// (rpsbproc `0.5.1`, the maskers `1.0.0`, makembindex `2.17.0`; probes `vf`,
+/// `entry_names::ncbi_first_line`), then LOSAT's name and version; NCBI's XML and JSON
+/// `version_info` have NCBI's numbers, LOSAT's have LOSAT's), and an option of each that takes a
+/// value.
 const PROGRAMS: [(&str, &str); 20] = [
     ("blastn", "-out"),
     ("blastp", "-out"),
@@ -147,7 +152,11 @@ fn components(program: &str) -> (String, String, String) {
 
 /// What LOSAT's `word` prints for `program` (RG DECISIONS E3-1).
 fn expected(program: &str, word: &str) -> String {
-    let version = concat!("LOSAT ", env!("CARGO_PKG_VERSION"));
+    let first = format!(
+        "{}{}",
+        crate::entry_names::ncbi_first_line(program),
+        losat::wording::VERSION_LINE_SUFFIX
+    );
     let package = format!(
         " Package: LOSAT {}, output compatible with blast 2.17.0\n",
         env!("CARGO_PKG_VERSION")
@@ -160,11 +169,9 @@ fn expected(program: &str, word: &str) -> String {
     let (losat_xml, losat_json) = losat_numbers();
     let (component_text, component_xml, component_json) = components(program);
     match word {
-        "-version" => format!("{program}: {version}\n{package}"),
+        "-version" => format!("{first}\n{package}"),
         "-version-full" => {
-            format!(
-                "{program}: {version}\n{package} Package-Config:  \n GI-64bit:  TRUE\n{component_text}"
-            )
+            format!("{first}\n{package} Package-Config:  \n GI-64bit:  TRUE\n{component_text}")
         }
         "-version-full-xml" => format!(
             "<?xml version=\"1.0\"?>\n<ncbi_version xmlns=\"ncbi:version\"\n  \
@@ -251,13 +258,13 @@ fn the_full_versions_come_before_the_configuration() {
         // A malformed `<program>.ini` and `.ncbirc` are not read (probes `vf_ini_bad`,
         // `vf_ncbirc_bad`); a `-logfile` file is made, empty (`vf_log`, `log_vf`).
         fs::write(dir.join(format!("{program}.ini")), "[x\n").unwrap();
-        fs::write(dir.join(".ncbirc"), "[x\n").unwrap();
+        fs::write(dir.join(SYSTEM_WIDE_REGISTRY), "[x\n").unwrap();
         let output = run_in(&dir, program, &["-version-full"]);
         assert_eq!(output.status.code(), Some(0), "{program}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), text, "{program}");
         assert!(output.stderr.is_empty(), "{program}");
         fs::remove_file(dir.join(format!("{program}.ini"))).unwrap();
-        fs::remove_file(dir.join(".ncbirc")).unwrap();
+        fs::remove_file(dir.join(SYSTEM_WIDE_REGISTRY)).unwrap();
         for words in [
             &["-version-full", "-logfile", "log.txt"][..],
             &["-logfile", "log.txt", "-version-full"],
@@ -308,10 +315,9 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
     let example = crate::library_examples::example_binary("library_command_line");
     let library = |program: &str, words: &[&str]| {
         let mut command = Command::new(&example);
+        command.env_clear().env("PATH", "/usr/bin:/bin");
+        empty_home(&mut command, "/nonexistent");
         command
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", "/nonexistent")
             .env("BLAST_USAGE_REPORT", "false")
             .current_dir(&dir)
             .arg(program)

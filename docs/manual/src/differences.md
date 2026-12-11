@@ -10,7 +10,6 @@ The differences you are most likely to meet in everyday use:
 - [`-db` output is the same at every `-num_threads`](#-db-output-does-not-depend-on--num_threads), and [`-subject` searches use the threads you ask for](#threads-with--subject).
 - [`tblastx` on large genome pairs and all search programs at very small `-evalue` keep finite cutoffs](#cutoff-quotients-past-the-range-of-a-double) where NCBI BLAST+ overflows a double (in `tblastx`, running out of memory or time; in `blastn`, extending every seed).
 - [A `-query`, `-subject` or `makeblastdb -in` file named `.gz`, `.bz2` or `.zst` is read through its decompressor](#compressed--query--subject-and--in).
-- [On macOS, the last digit of a full-precision E value can differ by 1](#last-digit-of-a-full-precision-value-on-macos).
 - [SAM output (`-outfmt 17`) records LOSAT's command line](#sam-output-the-cl-tag).
 - [The version line and the error prefixes name LOSAT](#the-version-line-and-the-error-prefixes-name-losat), where NCBI writes its own version and `BLAST`.
 - [`rpsbproc` keeps hits that tie in E-value and bit score in their input order](#rpsbproc-hits-that-tie); NCBI's order of them can differ.
@@ -238,16 +237,9 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 
 ## Platforms
 
-### Last digit of a full-precision value on macOS
-
-- **What you see.** The last (15th) digit of a value printed with all its digits can differ by 1 from the Linux and Windows value.
-- **When.** macOS: the E value in `-outfmt 11` and `-outfmt 8` (tabular output is not affected). Values rounded to 6 digits (XML, JSON) or printed with 2 or 3 digits (tabular) are not affected in practice. The WASI modules and the Web engine give the Linux value.
-- **Why.** The platform's maths library differs by 1 ULP. NCBI BLAST+ on macOS is expected to show the same (not tested).
-- **Record.** [The decision record on the last digit of full-precision values](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-PLATFORM-LIBM.md).
-
 ### NCBI's own builds differ across platforms
 
-- **What you see.** If you compare LOSAT with NCBI's own binary on Windows, macOS or Linux aarch64, NCBI's output may differ from its Linux x86_64 output within bounds recorded in the decision. LOSAT's tests compare its output on every platform with the Linux x86_64 bytes: on the release test set it is the same, apart from the macOS last digit above.
+- **What you see.** If you compare LOSAT with NCBI's own binary on Windows, macOS or Linux aarch64, NCBI's output may differ from its Linux x86_64 output within bounds recorded in the decision. LOSAT's tests compare its output on every platform with the Linux x86_64 bytes: on the release test set it is the same on every supported platform, macOS included.
 - **Record.** [The decision record on differences between NCBI builds](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-NCBI-PLATFORM-VARIANCE.md).
 
 ## Command line and files
@@ -279,13 +271,14 @@ These cases are about what the program prints around the search, not the search 
 
 ### Version text
 
-- **What you see.** `-version` writes `blastn: LOSAT 0.2.0` and a `Package:` line that names LOSAT (`Package: LOSAT 0.2.0, output compatible with blast 2.17.0`). `-version-full`, `-version-full-xml` and `-version-full-json` give NCBI's forms with LOSAT's version and package; the lines in which NCBI's build describes itself (configuration, build signature, dates, revisions) are not written.
+- **What you see.** `-version` writes `blastn: 2.17.0+ compatible (LOSAT 0.2.0)` (where NCBI writes `blastn: 2.17.0+`) and a `Package:` line that names LOSAT (`Package: LOSAT 0.2.0, output compatible with blast 2.17.0`). `-version-full`, `-version-full-xml` and `-version-full-json` give NCBI's forms with LOSAT's version and package (`-version-full` starts with the same two lines); the lines in which NCBI's build describes itself (configuration, build signature, dates, revisions) are not written.
 
 ### The version line and the error prefixes name LOSAT
 
-- **What you see.** Where NCBI writes its own version, LOSAT writes its own name and version, and where NCBI starts an error with `BLAST`, LOSAT starts it with `LOSAT`.
+- **What you see.** Where NCBI writes its own version, LOSAT writes its own name and version (on the first line of `-version`, after NCBI's version), and where NCBI starts an error with `BLAST`, LOSAT starts it with `LOSAT`.
   - After a program's name, `BLASTP (LOSAT 0.2.0)` where NCBI writes `BLASTP 2.17.0+`: in the first line of `-outfmt 0`, in the `# BLASTP (LOSAT 0.2.0)` line of `-outfmt 7`, in `<BlastOutput_version>` of `-outfmt 5`, in the `"version"` of `-outfmt 13` and `15`, in the `<version>` of `-outfmt 14` and `16`, and in the description line of `-xmlhelp` and of the `-h`, `-help` and `-help-full` texts of every BLAST search program (`Protein-Protein BLAST (LOSAT 0.2.0)`), which the usage of an argument error repeats.
-  - On its own, `LOSAT 0.2.0` where NCBI writes `2.17.0+`: in the `ident` of an `-outfmt 11` archive and of `-export_search_strategy`, in the `VN:` of the `@PG` line of `-outfmt 17`, in the first line of `-version` (`blastn: LOSAT 0.2.0`; also `dustmasker`, `segmasker`, `rpsbproc` and `cleanup-blastdb-volumes.py`, where NCBI writes its own versions 1.0.0, 0.5.1 and 1.0), and in `BLAST database client, version LOSAT 0.2.0` of `blastdbcmd -help` and `Application to create BLAST databases, version LOSAT 0.2.0` of `makeblastdb -help` (and the `version LOSAT 0.2.0` line of `makeprofiledb -help`). The banner that `rpsbproc` writes on the standard error reads `Post-RPSBLAST Processing Utility (LOSAT 0.2.0)`.
+  - On its own, `LOSAT 0.2.0` where NCBI writes `2.17.0+`: in the `ident` of an `-outfmt 11` archive and of `-export_search_strategy`, in the `VN:` of the `@PG` line of `-outfmt 17`, and in `BLAST database client, version LOSAT 0.2.0` of `blastdbcmd -help` and `Application to create BLAST databases, version LOSAT 0.2.0` of `makeblastdb -help` (and the `version LOSAT 0.2.0` line of `makeprofiledb -help`). The banner that `rpsbproc` writes on the standard error reads `Post-RPSBLAST Processing Utility (LOSAT 0.2.0)`.
+  - In the first line of `-version` (and `-version-full`), NCBI's own first line followed by `compatible (LOSAT 0.2.0)`: `blastn: 2.17.0+ compatible (LOSAT 0.2.0)` where NCBI writes `blastn: 2.17.0+` (and likewise for the other BLAST+ programs; `1.0.0 compatible (LOSAT 0.2.0)` for `dustmasker`, `segmasker` and `windowmasker`, `0.5.1 compatible (LOSAT 0.2.0)` for `rpsbproc`, `2.17.0 compatible (LOSAT 0.2.0)` without `+` for `makembindex`, and `cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)` for `cleanup-blastdb-volumes.py -version`).
   - As a number, `0.2.0` in the program's `<version>` of `-xmlhelp`, where NCBI writes `2.17.0` (`1.0.0` for `dustmasker` and `segmasker`, `0.5.1` for `rpsbproc`).
   - The error prefixes are `LOSAT query/options error:`, `LOSAT engine error:`, `LOSAT database error:`, `LOSAT database creation error:`, `LOSAT options error:` and `LOSAT query error:`, where NCBI writes `BLAST query/options error:`, `BLAST engine error:`, `BLAST Database error:`, `BLAST Database creation error:`, `BLAST options error:` and `BLAST query error:`.
 - **When.** In every run that writes one of these lines or errors. Every other byte is NCBI's: `-outfmt 6` and `10` (they have no such line), `8`, `9` and `12`, the output of `dustmasker`, `segmasker` and `convert2blastmask`, what `blastdbcmd` retrieves, the files of `makeblastdb`, the `Reference:` lines, `# BLAST processed N queries`, and the structure of the XML and JSON documents (DOCTYPE, namespaces, schema locations, element names). The messages after the prefix, NCBI's diagnostic codes and the exit statuses are unchanged.
@@ -368,7 +361,7 @@ Record: [The decision record on blastdbcmd output that NCBI gets wrong](https://
 
 ### `cleanup-blastdb-volumes.py`
 
-- **Version line.** `-version` writes `cleanup-blastdb-volumes.py LOSAT 0.2.0` where NCBI BLAST+ 2.17.0 writes `cleanup-blastdb-volumes.py 1.0`.
+- **Version line.** `-version` writes `cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)` where NCBI BLAST+ 2.17.0 writes `cleanup-blastdb-volumes.py 1.0`.
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 14.
 
 ## The library

@@ -738,15 +738,20 @@ impl StrategyExport {
         }
         // A refused file gets no request (`check_report_stream`, `write_with`).
         let sink: Box<dyn StrategySink> = match file.target {
-            StrategyTarget::Disk(file) => Box::new(StrategyStream::new(
-                Box::new(file),
-                inputs.kind.application(),
-            )),
+            StrategyTarget::Disk(file) => {
+                let stdio = crate::cli::NcbiStdio::of_file(&file);
+                Box::new(StrategyStream::new(
+                    Box::new(file),
+                    stdio,
+                    inputs.kind.application(),
+                ))
+            }
             StrategyTarget::StandardOutput => {
                 Box::new(CoutStrategy::new(inputs.kind.application()))
             }
             StrategyTarget::Received(file) => Box::new(ReceivedFile(Some(StrategyStream::new(
                 Box::new(file),
+                crate::cli::NcbiStdio::receiver(),
                 inputs.kind.application(),
             )))),
             StrategyTarget::None => Box::new(NoSink),

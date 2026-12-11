@@ -15,7 +15,9 @@ use std::process::{Command, Output, Stdio};
 use crate::library_examples::example_binary;
 
 mod temp_support;
-use temp_support::TempFile;
+use temp_support::{empty_home, TempFile};
+#[cfg(unix)]
+use temp_support::{registry_value, SYSTEM_WIDE_REGISTRY};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 const INPUTS: &str = "tests/fasta/outfmt11";
@@ -58,9 +60,8 @@ fn run_in(
     // The worker log of this run (one thread: the probe writes none): removed with the run, kept
     // when the test panics.
     let log = TempFile::keep_on_failure("losat_ncbi_lookup_paths_worker", "worker.log");
+    empty_home(&mut command, &home);
     command
-        .env("HOME", &home)
-        .env("APPDATA", &home)
         .env("LOSAT_BLASTX_WORKER_LOG", &log)
         .envs(envs.iter().copied())
         .current_dir(dir)
@@ -343,7 +344,7 @@ fn registry_files_are_looked_for_where_ncbi_looks() {
         }
     };
     // The link's directory is searched regardless of `BLAST_USAGE_REPORT`.
-    let in_shim = shim.join(".ncbirc");
+    let in_shim = shim.join(SYSTEM_WIDE_REGISTRY);
     fs::write(&in_shim, malformed).unwrap();
     let plain = run_in(blastn, &args, &dir, &[("PATH", &path)], b"");
     assert!(reported(&plain, &in_shim), "{plain:?}");
@@ -369,10 +370,10 @@ fn registry_files_are_looked_for_where_ncbi_looks() {
     }
     fs::remove_file(&ini).unwrap();
     // The working directory, and an empty NCBI_CONFIG_PATH.
-    let in_cwd = dir.join(".ncbirc");
+    let in_cwd = dir.join(SYSTEM_WIDE_REGISTRY);
     fs::write(&in_cwd, malformed).unwrap();
     let cwd = run_in(blastn, &args, &dir, &[("PATH", &path)], b"");
-    assert!(reported(&cwd, Path::new(".ncbirc")), "{cwd:?}");
+    assert!(reported(&cwd, Path::new(SYSTEM_WIDE_REGISTRY)), "{cwd:?}");
     let none = run_in(
         blastn,
         &args,
@@ -407,10 +408,6 @@ fn ini_report() -> String {
     temp_support::expected_losat_text("Error: (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\n".to_string())
 }
 
-/// The name of the system-wide registry file on Unix (Windows names it `ncbi.ini`).
-#[cfg(unix)]
-const NCBIRC: &str = ".ncbirc";
-
 // NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:1650-1663 and
 // c++/src/corelib/ncbiapp.cpp:669-674 (cited at `ncbi_environment::ApplicationStart`).
 // Without `CBlastUsageReport` (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15),
@@ -440,10 +437,13 @@ fn a_malformed_registry_file_is_reported_as_ncbi_reports_it() {
     let reference = run_in(losat, &args, &dir, &[("BLASTDB", &databases)], b"");
     assert_eq!(reference.status.code(), Some(0), "{reference:?}");
     assert!(!reference.stdout.is_empty() && reference.stderr.is_empty());
-    let ncbirc = dir.join(NCBIRC);
+    let ncbirc = dir.join(SYSTEM_WIDE_REGISTRY);
     fs::write(
         &ncbirc,
-        format!("[BLAST]\nBLASTDB={databases}\ngarbage\nBLASTDB=/nowhere\n"),
+        format!(
+            "[BLAST]\nBLASTDB={}\ngarbage\nBLASTDB=/nowhere\n",
+            registry_value(Path::new(&databases))
+        ),
     )
     .unwrap();
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -466,9 +466,9 @@ fn a_malformed_registry_file_is_reported_as_ncbi_reports_it() {
     let version = run_in(losat, &["blastn", "-version"], &dir, &[], b"");
     assert!(version.stderr.is_empty(), "{version:?}");
     assert!(text(&version.stdout).starts_with(concat!(
-        "blastn: LOSAT ",
+        "blastn: 2.17.0+ compatible (LOSAT ",
         env!("CARGO_PKG_VERSION"),
-        "\n"
+        ")\n"
     )));
     assert_eq!(version.status.code(), Some(0));
     let help = run_in(losat, &["blastn", "-h"], &dir, &[], b"");
@@ -517,8 +517,11 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
         content
     };
     fs::write(
-        dir.join(NCBIRC),
-        format!("[BLAST]\nBLASTDB={databases}\ngarbage\n"),
+        dir.join(SYSTEM_WIDE_REGISTRY),
+        format!(
+            "[BLAST]\nBLASTDB={}\ngarbage\n",
+            registry_value(Path::new(&databases))
+        ),
     )
     .unwrap();
     let info = ["blastdbcmd", "-info", "-db", "arch_snucl"];
@@ -561,7 +564,7 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
     assert!(failed.stderr.is_empty(), "{failed:?}");
     fs::remove_file(&ini).unwrap();
     // makeblastdb: the log of `-logfile` gets the configuration message first, then the build's lines.
-    fs::write(dir.join(NCBIRC), "garbage\n").unwrap();
+    fs::write(dir.join(SYSTEM_WIDE_REGISTRY), "garbage\n").unwrap();
     let fasta = input("arch_s.fna");
     let build = run_in(
         losat,
@@ -598,13 +601,13 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
     );
     assert!(version.stderr.is_empty(), "{version:?}");
     assert!(text(&version.stdout).starts_with(concat!(
-        "makeblastdb: LOSAT ",
+        "makeblastdb: 2.17.0+ compatible (LOSAT ",
         env!("CARGO_PKG_VERSION"),
-        "\n"
+        ")\n"
     )));
     assert!(log.is_file());
     assert_eq!(logged(), "");
-    fs::remove_file(dir.join(NCBIRC)).unwrap();
+    fs::remove_file(dir.join(SYSTEM_WIDE_REGISTRY)).unwrap();
     // Without a message, `-version` still makes the file.
     let version = run_in(
         losat,
@@ -619,7 +622,7 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
     // A search program answers `-version` after the file is made too (empty, since `.ncbirc` is
     // not read before `-version`).
     assert!(!log.exists());
-    fs::write(dir.join(NCBIRC), "garbage\n").unwrap();
+    fs::write(dir.join(SYSTEM_WIDE_REGISTRY), "garbage\n").unwrap();
     let version = run_in(
         losat,
         &["blastn", "-version", "-logfile", "log.txt"],
@@ -629,9 +632,9 @@ fn the_registry_messages_go_to_the_log_of_blastdbcmd_and_makeblastdb() {
     );
     assert!(version.stderr.is_empty(), "{version:?}");
     assert!(text(&version.stdout).starts_with(concat!(
-        "blastn: LOSAT ",
+        "blastn: 2.17.0+ compatible (LOSAT ",
         env!("CARGO_PKG_VERSION"),
-        "\n"
+        ")\n"
     )));
     assert!(log.is_file());
     assert_eq!(logged(), "");
@@ -657,7 +660,7 @@ fn a_malformed_ini_with_a_logfile_is_replayed_where_ncbi_replays_it() {
     };
     // NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
     let section = temp_support::expected_losat_text("Error: (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eSection) Invalid registry section (']' is missing): `[x' (m_Pos = 1)\n".to_string());
-    fs::write(dir.join(NCBIRC), "garbage\n").unwrap();
+    fs::write(dir.join(SYSTEM_WIDE_REGISTRY), "garbage\n").unwrap();
     for program in [
         "blastn", "blastp", "blastx", "tblastn", "psiblast", "tblastx",
     ] {
@@ -750,7 +753,7 @@ fn the_words_before_the_arguments_are_read_as_ncbi_reads_them() {
         assert!(!ok.stdout.is_empty());
         assert!(ok.stderr.is_empty(), "{ok:?}");
     }
-    fs::write(dir.join(NCBIRC), "garbage\n").unwrap();
+    fs::write(dir.join(SYSTEM_WIDE_REGISTRY), "garbage\n").unwrap();
     let logged = run_in(losat, &["blastn", "-logfile", "-version"], &dir, &[], b"");
     assert!(logged.stdout.is_empty(), "{logged:?}");
     assert_ne!(logged.status.code(), Some(0));

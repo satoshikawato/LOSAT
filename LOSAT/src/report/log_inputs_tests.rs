@@ -23,6 +23,13 @@ fn check_disk_logfile<S: AsRef<OsStr>>(
     .map(|_| ())
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:753-780
+/// `path` as the value of a registry file names it: the reader takes every value's escapes
+/// (`NStr::ParseEscapes`; `ncbi_registry`), so each `\` of a path (Windows) is written `\\`.
+fn registry_value(path: &std::path::Path) -> String {
+    path.to_str().unwrap().replace('\\', "\\\\")
+}
+
 fn fresh_dir(tag: &str) -> PathBuf {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-log-inputs-{tag}-{}",
@@ -401,7 +408,11 @@ fn detects_database_component_files() {
 
     // Registry [BLAST] BLASTDB resolves bare database names and aliases.
     let conf = dir.join("blastdb.ini");
-    std::fs::write(&conf, format!("[BLAST]\nBLASTDB={}\n", dir.display())).unwrap();
+    std::fs::write(
+        &conf,
+        format!("[BLAST]\nBLASTDB={}\n", registry_value(&dir)),
+    )
+    .unwrap();
     let reg_words: Vec<OsString> = vec![
         "-conffile".into(),
         conf.as_os_str().to_os_string(),
@@ -502,7 +513,11 @@ fn oidlist_fallback_is_refused_only_where_the_run_reads_it() {
     )
     .unwrap();
     let conf = dir.join("blastdb.ini");
-    std::fs::write(&conf, format!("[BLAST]\nBLASTDB={}\n", vol_dir.display())).unwrap();
+    std::fs::write(
+        &conf,
+        format!("[BLAST]\nBLASTDB={}\n", registry_value(&vol_dir)),
+    )
+    .unwrap();
     let words = db_words(&alias_dir.join("m"), &["-conffile", conf.to_str().unwrap()]);
     let primary = alias_dir.join("o.msk");
     let fallback = vol_dir.join("o.msk");
@@ -685,7 +700,10 @@ fn new_style_index_volumes_are_refused_only_where_the_run_reads_them() {
             num_seq: 1,
             num_vol: 3
         }
-        .save(shd.as_os_str().as_encoded_bytes()),
+        .save(
+            shd.as_os_str().as_encoded_bytes(),
+            crate::ncbi_app::files::LineEnds::HOST
+        ),
         crate::report::ostream::StreamEnd::Written
     );
     std::fs::write(dir.join("v1.00.idx"), b"x").unwrap();
@@ -2267,5 +2285,41 @@ fn a_gi_file_out_that_cannot_be_made_reads_no_gi_file_in() {
         );
     }
     assert!(!dir.join("o.bgl").exists(), "the check made -gi_file_out");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// PD-LOSAT-NCBI-DEFECTS #2047: a super header whose number of index volumes NCBI's text-mode read
+// leaves partly unset (on Windows a Ctrl-Z, 26 index volumes) is refused before the loader looks
+// for any index volume: only the super header is read; elsewhere its index volumes are.
+#[test]
+fn a_super_header_cut_by_the_text_read_names_no_index_volume_that_is_read() {
+    let dir = fresh_dir("2047-shd-text");
+    let words: Vec<u8> = [0u32, 1, 1, 26]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    std::fs::write(dir.join("v.shd"), words).unwrap();
+    std::fs::write(dir.join("v.00.idx"), b"x").unwrap();
+    let volumes = [crate::utils::os_bytes::path_bytes(&dir.join("v")).into_owned()];
+    let search_path = SearchPath::new(&dir, None, None);
+    let shd = [LogTarget::new(dir.join("v.shd"))];
+    let idx = [LogTarget::new(dir.join("v.00.idx"))];
+    for text_mode in [
+        files::LineEnds::Unix,
+        files::LineEnds::Darwin,
+        files::LineEnds::Windows,
+    ] {
+        assert!(matches_new_style_index(
+            &shd,
+            &volumes,
+            &search_path,
+            text_mode
+        ));
+        assert_eq!(
+            matches_new_style_index(&idx, &volumes, &search_path, text_mode),
+            text_mode != files::LineEnds::Windows,
+            "{text_mode:?}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

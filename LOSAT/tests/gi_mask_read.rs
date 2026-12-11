@@ -36,6 +36,9 @@ use std::time::SystemTime;
 
 use crate::makembindex_fixtures::fnv1a64;
 
+mod temp_support;
+use temp_support::empty_home;
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/gi_mask_read")
 }
@@ -207,10 +210,10 @@ fn is_makembindex(case: &Case) -> bool {
 fn run(root: &Path, case: &Case, extra: &[&str]) -> Output {
     let r = root.to_str().unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command.current_dir(root.join(&case.cwd));
+    // `$HOME/.ncbirc` is read like the one of the current directory.
+    empty_home(&mut command, root);
     command
-        .current_dir(root.join(&case.cwd))
-        // `$HOME/.ncbirc` is read like the one of the current directory.
-        .env("HOME", root)
         .args(case.words.iter().map(|word| word.replace("{R}", r)))
         .args(extra);
     for (name, _) in std::env::vars_os() {
@@ -381,9 +384,10 @@ fn readers_give_ncbi_s_output_on_losat_s_databases() {
         for input in fields[2].split(' ') {
             std::fs::copy(inputs.join(input), dir.join(input)).unwrap();
         }
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-            .current_dir(&dir)
-            .env("HOME", &dir)
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command.current_dir(&dir);
+        empty_home(&mut command, &dir);
+        let output = command
             .env_remove("BLASTDB")
             .arg("makeblastdb")
             .args(&fields[3..])

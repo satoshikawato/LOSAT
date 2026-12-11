@@ -25,6 +25,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::empty_home;
+
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fasta")
@@ -405,10 +408,10 @@ fn row_run(
         Some(path) => ["-subject", path],
         None => ["-db", row.db.as_str()],
     };
-    let output = losat_command()
+    let mut command = losat_command();
+    empty_home(&mut command, root);
+    let output = command
         .current_dir(root)
-        .env("HOME", root)
-        .env("USERPROFILE", root)
         .env_remove("BLASTDB")
         .envs(row_env.iter().filter_map(|word| word.split_once('=')))
         .envs(env.iter().copied())

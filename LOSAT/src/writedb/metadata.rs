@@ -6,7 +6,8 @@ use std::io::Write;
 use std::path::Path;
 
 use super::build_db::VOLUME_EXTENSIONS;
-use super::ofstream::{BasicStream, IoState, OfStream, StreamBuf};
+use super::ofstream::{BasicStream, FileStreamBuf, IoState, StreamBuf, TextOfStream};
+use crate::ncbi_app::files::LineEnds;
 use crate::report::ostream::StreamEnd;
 
 /// `CBlast_db_metadata` (`c++/src/objects/blastdb/blastdb.asn:79-97`) as makeblastdb fills it.
@@ -202,8 +203,10 @@ impl DbMetadata {
 
 /// `GetName` of a `CDirEntry` of `path`: the part after the last path separator.
 fn file_name(path: &[u8]) -> &[u8] {
-    let is_separator = |c: &u8| *c == b'/' || (cfg!(windows) && (*c == b'\\' || *c == b':'));
-    match path.iter().rposition(is_separator) {
+    match path
+        .iter()
+        .rposition(|&c| crate::blastinput::ncbi_environment::PathRules::HOST.is_separator(c))
+    {
         Some(at) => &path[at + 1..],
         None => path,
     }
@@ -704,6 +707,8 @@ const SERIAL_IO_ERROR: &str = "CSerialException::eIoError";
 // `SeqDB_GetMetadataFileExtension` gives "pjs" or "njs". The `ofstream` and the serializer
 // are those of makeblastdb (`super::ofstream`, `OStreamBuffer`): a file that cannot be opened
 // or written is not refused, and the serializer reports what it finds when it is destroyed.
+// The `ofstream` is opened without `ios::binary`, in text mode (`TextOfStream`): on Windows each
+// line of the file ends in `\r\n`.
 // The serializer's buffer holds 4096 bytes and is written when a call does not fit: a file of
 // at most 4096 bytes reaches the stream at `json_out->Flush()`, a larger one first in parts of
 // up to 4096 bytes during `WriteObject`. An exception (`CIOException`) leaves the block, the
@@ -712,26 +717,29 @@ const SERIAL_IO_ERROR: &str = "CSerialException::eIoError";
 // device) ends makeblastdb with exit status 6, `eWrite` (a write of the buffer failed: a file
 // that cannot be opened, or a full device past the stream's buffer) without a message, exit
 // status 0, which LOSAT ends as a failed write (`write_metadata`).
-/// Writes the metadata file `<db>.pjs` / `<db>.njs`, with the serializer's diagnostics to
+/// Writes the metadata file `<db>.pjs` / `<db>.njs`, whose lines end in `line_ends` (the
+/// platform's text mode, `super::Platform::text_line_ends`), with the serializer's diagnostics to
 /// `err`; `Err(message)` for the `eFlush` exception that ends makeblastdb ("BLAST failed to
 /// write output: message"), otherwise how the file's writes ended (`write_metadata`), its close
-/// included (`OfStream::end_failed`).
+/// included (`BasicStream::end_failed`).
 pub(crate) fn write_metadata_file(
     new_db: &[u8],
     is_protein: bool,
     metadata: &DbMetadata,
+    line_ends: LineEnds,
     err: &mut dyn Write,
 ) -> Result<StreamEnd, &'static str> {
     let extension: &[u8] = if is_protein { b".pjs" } else { b".njs" };
     let name = [new_db, extension].concat();
-    let mut out = OfStream::create(&crate::utils::os_bytes::path_of_bytes(&name));
+    let path = crate::utils::os_bytes::path_of_bytes(&name);
+    let mut out = TextOfStream::create_text(&path, line_ends);
     let end = write_metadata(&mut out, metadata, "makeblastdb", err)?;
     Ok(ended_file(end, out))
 }
 
-/// `end` of the writes of the file stream `out`, then its close (`OfStream::end_failed`): `Failed`
-/// where the close failed.
-pub(crate) fn ended_file(end: StreamEnd, out: OfStream) -> StreamEnd {
+/// `end` of the writes of the file stream `out`, then its close (`BasicStream::end_failed`):
+/// `Failed` where the close failed.
+pub(crate) fn ended_file<B: FileStreamBuf>(end: StreamEnd, out: BasicStream<B>) -> StreamEnd {
     match out.end_failed() {
         true => end.and(StreamEnd::Failed),
         false => end,

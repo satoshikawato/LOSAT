@@ -484,7 +484,8 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
     // an absolute name gives that name, so a relative `-out` is looked for in the current
     // directory only: a database of the same name under `BLASTDB` or the registry's directory is
     // not read (makeblastdb 2.17.0, probe of 2026-12-08, line WQA-LOG: `-out nr -logfile
-    // $BLASTDB/nr.pin` appends the log to that file and ends with exit status 0).
+    // $BLASTDB/nr.pin` appends the log to that file and ends with exit status 0). A name that
+    // `CreateAbsolutePath` refuses (Windows: `C:db`) ends the build before its first file.
     if let Some(seqtype) = inputs.dbtype {
         let target = out_val.as_deref().or(last_in.as_deref()).map(os_str_bytes);
         if let Some(dbname) = target {
@@ -497,10 +498,9 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
                 && !dbname.contains(&b' ')
                 && !same_as_blastdb_in
             {
-                inputs.output_dbs.push((
-                    crate::writedb::build_db::create_absolute_path(&dbname),
-                    seqtype,
-                ));
+                if let Ok(name) = crate::writedb::build_db::create_absolute_path(&dbname) {
+                    inputs.output_dbs.push((name, seqtype));
+                }
             }
         }
     }

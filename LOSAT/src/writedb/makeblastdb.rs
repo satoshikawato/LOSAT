@@ -904,6 +904,7 @@ fn build_database_with_log(
             trace: false,
         },
         files.clone(),
+        registry_blastdb,
     )?;
     if let Some(cout) = cout {
         db.set_cout(cout);
@@ -1446,12 +1447,13 @@ fn open_new_database(
     let new_db = db.database_path();
     let output_dbname = db.output_dbname();
     let seqtype = seq_type(is_protein);
-    // `CSeqDB` names its search path in the message of a database that is not there: the
-    // current directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` (`registry_blastdb`,
-    // of the application settings that the callers of `run_in` read before the build: the
-    // command line through `run_with`, the library's `run_makeblastdb` and LOSAT Web through
-    // `api::tools::makeblastdb_call`). Only that message names it (only the new database's own
-    // path is looked for), so the path is made on that error alone.
+    // `CSeqDB` finds the new database along its search path and names that path in the message
+    // of a database that is not there: the current directory, `BLASTDB` and the registry entry
+    // `[BLAST] BLASTDB` (`registry_blastdb`, of the application settings that the callers of
+    // `run_in` read before the build: the command line through `run_with`, the library's
+    // `run_makeblastdb` and LOSAT Web through `api::tools::makeblastdb_call`). The path is made
+    // only where the answer depends on it (`SearchPath::find_db`): the name is not rooted, the
+    // working directory is not read, or the database is not there.
     let search = || SearchPath::from_environment(registry_blastdb);
     let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, &search) {
         Ok(located) => located,
@@ -1524,7 +1526,8 @@ fn open_new_database(
         bytes_to_cache,
         files,
     };
-    match write_metadata_file(new_db, is_protein, &metadata, err) {
+    let line_ends = db.platform().text_line_ends;
+    match write_metadata_file(new_db, is_protein, &metadata, line_ends, err) {
         Err(message) => Err(MakedbError::Output(message)),
         // A write that failed otherwise (NCBI's `eWrite`, exit status 0) is the run's failed
         // write, which its end reports (`finish`).

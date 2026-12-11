@@ -20,7 +20,7 @@ use super::lmdb::{
     lmdb_file_name, lmdb_map_size_from_env, LmdbEnvSettings, WriteDbLmdb, WriteDbTaxId,
 };
 use super::mask_data::{MaskWriter, MaskedRanges};
-use super::ofstream::{OfStream, StreamBuf};
+use super::ofstream::{StreamBuf, TextOfStream};
 use super::platform::Platform;
 pub use super::volume::Indices;
 use super::volume::{IndexScratch, Volume};
@@ -33,6 +33,8 @@ use crate::seqid::{DeflineSet, ParsedSeqId};
 /// `-hash_index`.
 pub struct WriteDb {
     dbname: Vec<u8>,
+    /// The name the LMDB name of the index files is cut from (`set_index_base_name`).
+    lmdb_base: Vec<u8>,
     protein: bool,
     title: Vec<u8>,
     date: Vec<u8>,
@@ -260,6 +262,7 @@ impl WriteDb {
     ) -> Self {
         Self {
             dbname: dbname.to_vec(),
+            lmdb_base: dbname.to_vec(),
             protein,
             title: title.to_vec(),
             date: date.to_vec(),
@@ -740,6 +743,7 @@ impl WriteDb {
                 .collect::<Result<Vec<_>, _>>()?;
             self.volumes.push(Volume::create(
                 &self.dbname,
+                &self.lmdb_base,
                 self.protein,
                 &self.title,
                 &self.date,
@@ -1235,6 +1239,17 @@ impl WriteDb {
         self.column_dates.set_fallback(date);
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:438-448
+    // No NCBI counterpart for a name apart from the files' (line NP WW4i, 2026-11-28): NCBI's
+    // files are where its name says, LOSAT Web's database in a folder of the host's
+    // (`report::run_files::OpenFiles::place`).
+    /// The name the index files' LMDB name is cut from (`x_MakeLmdbName` of `m_BaseName`), where
+    /// the files are made under another path: `name`, NCBI's name of the database
+    /// (`m_OutputDbName`), in place of the path the writer was made with.
+    pub fn set_index_base_name(&mut self, name: &[u8]) {
+        self.lmdb_base = name.to_vec();
+    }
+
     fn alias_name(&self) -> Vec<u8> {
         let extension: &[u8] = if self.protein { b".pal" } else { b".nal" };
         [self.dbname.as_slice(), extension].concat()
@@ -1277,10 +1292,11 @@ impl WriteDb {
             masklist.extend_from_slice(name);
             masklist.push(b' ');
         }
-        let mut alias =
-            OfStream::create(&crate::utils::os_bytes::path_of_bytes(&self.alias_name()));
-        let line_ends = self.platform.text_line_ends;
-        let mut insert = |text: &[u8]| alias.insert(&line_ends.text_file_bytes(text));
+        let mut alias = TextOfStream::create_text(
+            &crate::utils::os_bytes::path_of_bytes(&self.alias_name()),
+            self.platform.text_line_ends,
+        );
+        let mut insert = |text: &[u8]| alias.insert(text);
         insert(b"#\n# Alias file created: ");
         insert(&self.date);
         insert(b"\n#\n");
@@ -1295,6 +1311,11 @@ impl WriteDb {
             insert(&masklist);
             insert(b"\n");
         }
+    }
+
+    /// The platform whose makeblastdb the files follow.
+    pub(crate) fn platform(&self) -> Platform {
+        self.platform
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1655-1674
@@ -1481,8 +1502,10 @@ fn union_of_tax_ids(deflines: &[crate::seqid::BlastDefline]) -> Vec<i32> {
 
 /// `GetName` of a `CDirEntry` of `path`: the part after the last path separator.
 fn file_name(path: &[u8]) -> &[u8] {
-    let is_separator = |c: &u8| *c == b'/' || (cfg!(windows) && (*c == b'\\' || *c == b':'));
-    match path.iter().rposition(is_separator) {
+    match path
+        .iter()
+        .rposition(|&c| crate::blastinput::ncbi_environment::PathRules::HOST.is_separator(c))
+    {
         Some(at) => &path[at + 1..],
         None => path,
     }

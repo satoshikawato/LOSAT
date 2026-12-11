@@ -20,20 +20,26 @@ fn the_request_is_the_whole_word() {
 
 // NCBI BLAST+ 2.17.0 (the x64-linux release) `blastn -version-full`, with LOSAT's version and
 // package and without the lines of NCBI's build (line RG item E3, `E/e1/ncbi/blastn.vfull.out`).
+// The first line is NCBI's, then LOSAT's name and version (the Owner 2026-12-10 「Q-VERLINE=A」),
+// in `-version` and `-version-full` alike.
 #[test]
 fn the_full_version_is_ncbi_s_form_with_losat_s_values() {
+    let blastn = crate::cli::reader::tool("blastn").unwrap();
     let package = format!(
         " Package: LOSAT {}, output compatible with blast 2.17.0\n",
         env!("CARGO_PKG_VERSION")
     );
-    let losat = format!("LOSAT {}", env!("CARGO_PKG_VERSION"));
-    assert_eq!(
-        print(VersionRequest::Version, "blastn"),
-        format!("blastn: {losat}\n{package}")
+    let line = format!(
+        "blastn: 2.17.0+ compatible (LOSAT {})\n",
+        env!("CARGO_PKG_VERSION")
     );
     assert_eq!(
-        print(VersionRequest::Full, "blastn"),
-        format!("blastn: {losat}\n{package} Package-Config:  \n GI-64bit:  TRUE\n")
+        print(VersionRequest::Version, blastn),
+        format!("{line}{package}")
+    );
+    assert_eq!(
+        print(VersionRequest::Full, blastn),
+        format!("{line}{package} Package-Config:  \n GI-64bit:  TRUE\n")
     );
     let pre = env!("CARGO_PKG_VERSION_PRE");
     let (xml_name, json_name) = if pre.is_empty() {
@@ -47,7 +53,10 @@ fn the_full_version_is_ncbi_s_form_with_losat_s_values() {
         env!("CARGO_PKG_VERSION_PATCH"),
     );
     assert_eq!(
-        print(VersionRequest::FullXml, "rpsbproc"),
+        print(
+            VersionRequest::FullXml,
+            crate::cli::reader::tool("rpsbproc").unwrap()
+        ),
         format!(
             "<?xml version=\"1.0\"?>
 <ncbi_version xmlns=\"ncbi:version\"
@@ -68,7 +77,7 @@ fn the_full_version_is_ncbi_s_form_with_losat_s_values() {
         )
     );
     assert_eq!(
-        print(VersionRequest::FullJson, "dustmasker"),
+        print(VersionRequest::FullJson, &crate::dustmasker::TOOL),
         format!(
             "{{
   \"ncbi_version\": {{

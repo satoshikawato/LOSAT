@@ -1,4 +1,5 @@
 use super::*;
+use crate::ncbi_app::files::LineEnds;
 
 /// A temporary directory of this test (tests of one binary run in parallel).
 fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
@@ -49,11 +50,76 @@ fn the_aux_text_is_read_as_the_streams_do() {
     assert_eq!(aux.matrix, "BLOSUM62");
     assert_eq!((aux.gap_open, aux.gap_extend, aux.scale), (11, 1, 100.0));
     assert_eq!(aux.karlin_k, vec![0.041, 0.039]);
-    // Any white space separates the tokens.
+    // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.
     assert_eq!(parse_aux(&AUX.replace('\n', " \t")).unwrap(), aux);
-    // A pair without its K, and a token of the wrong kind.
-    assert!(parse_aux(&format!("{AUX}7\n")).is_none());
+    assert_eq!(parse_aux(&AUX.replace('\n', "\x0b\x0c\r")).unwrap(), aux);
+    // The pairs are read as NCBI's loop reads them while its stream has not failed: up to the
+    // first token that does not read (a last length without its K, a length or a K that is not a
+    // number), the pairs read stay.
+    for tail in ["7\n", "junk\n", "7\nK\n", "7\n1.5\nmore\n"] {
+        let kept = parse_aux(&format!("{AUX}{tail}")).unwrap();
+        assert_eq!(kept.karlin_k[..2], aux.karlin_k[..], "{tail:?}");
+        assert_eq!(
+            kept.karlin_k.len(),
+            2 + usize::from(tail.starts_with("7\n1.5"))
+        );
+    }
+    // A token of the header of the wrong kind, or a header that is not complete: no values.
     assert!(parse_aux(&AUX.replace("\n11\n", "\neleven\n")).is_none());
+    assert!(parse_aux("BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n").is_none());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191
+// The input file stream made for `.aux`, given only its name, opens it in the C runtime's text
+// mode: on Windows (MSVC, the official build) each `\r\n` is read as `\n` and the stream ends at
+// a Ctrl-Z; elsewhere the stream reads the file's bytes. `>>` skips any white space of the C
+// locale.
+/// The `.aux` that makeprofiledb writes on Windows (`\r\n`) reads as the one it writes on Linux,
+/// on every platform; one whose separators are only `\v` too; the bytes from a Ctrl-Z on are not
+/// read on Windows only (elsewhere the byte is part of the token it is in).
+#[test]
+fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
+    let dir = scratch("aux-text");
+    let aux = |text: &str| {
+        let base = write_volume(&dir, 28, text);
+        RpsVolumeFiles::open(&base, &[3, 2]).map(|files| files.aux.clone())
+    };
+    let linux = aux(AUX).unwrap();
+    assert_eq!(aux(&AUX.replace('\n', "\r\n")), Ok(linux.clone()));
+    assert_eq!(aux(&AUX.replace('\n', "\x0b")), Ok(linux.clone()));
+    // Windows' stream ends at the first Ctrl-Z; elsewhere the byte is read as any byte that is
+    // not white space. A Ctrl-Z behind the matrix name: on Windows the text ends there, so the
+    // header is not complete (no values); elsewhere it is the last byte of the name, which `>>`
+    // of a string reads up to the white space after it, and the rest of the file reads as before.
+    let cut = AUX.replacen("BLOSUM62\n", "BLOSUM62\x1a\n", 1);
+    let read_as = |line_ends: LineEnds| {
+        let text = line_ends.text_mode_read(cut.clone().into_bytes());
+        parse_aux(&String::from_utf8(text).unwrap())
+    };
+    assert_eq!(read_as(LineEnds::Windows), None);
+    let named = RpsAux {
+        matrix: "BLOSUM62\x1a".to_string(),
+        ..linux.clone()
+    };
+    assert_eq!(read_as(LineEnds::Unix), Some(named.clone()));
+    assert_eq!(read_as(LineEnds::Darwin), Some(named));
+    // The file's stream of this platform reads it as that platform's text mode does.
+    let path = dir.join("cut.aux");
+    std::fs::write(&path, &cut).unwrap();
+    let read = crate::ncbi_app::files::read_text_file(&path).unwrap();
+    assert_eq!(read, LineEnds::HOST.text_mode_read(cut.into_bytes()));
+    // Only white space (`\v` among it): no matrix.
+    assert!(matches!(
+        RpsVolumeFiles::open_for_in_pool(
+            &write_volume(&dir, 28, " \x0b\r\n"),
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        ),
+        Err(RpsVolumeFault::NoMatrix)
+    ));
 }
 
 #[test]
@@ -256,6 +322,54 @@ fn ncbis_errors_come_in_ncbis_file_order() {
             format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux").into_bytes()
         ))
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+/// An `.aux` that is a directory: off Windows its stream opens and its first read fails, so it is
+/// an `.aux` of no token, after which `.loo` and `.rps` open (no matrix; probe aux-dir of line
+/// RL4, 2026-12-10: NCBI BLAST+ 2.17.0 on Linux writes for it what it writes for an empty
+/// `.aux`); on Windows it does not open (NCBI's error, before `.loo`).
+#[test]
+fn an_aux_that_is_a_directory_has_no_token_where_a_directory_opens() {
+    let dir = scratch("aux-dir");
+    let base = write_volume(&dir, 28, AUX);
+    std::fs::remove_file(base.with_extension("aux")).unwrap();
+    std::fs::create_dir(base.with_extension("aux")).unwrap();
+    let shown = base.display().to_string();
+    let open = || {
+        RpsVolumeFiles::open_for_in_pool(
+            &base,
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        )
+        .err()
+    };
+    let ncbi = |message: String| {
+        Some(RpsVolumeFault::Files(RpsOpenError::Ncbi(
+            message.into_bytes(),
+        )))
+    };
+    let aux_error = ncbi(format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux"));
+    if cfg!(windows) {
+        assert_eq!(open(), aux_error);
+    } else {
+        assert_eq!(open(), Some(RpsVolumeFault::NoMatrix));
+    }
+    std::fs::remove_file(base.with_extension("loo")).unwrap();
+    if cfg!(windows) {
+        assert_eq!(open(), aux_error);
+    } else {
+        assert_eq!(
+            open(),
+            ncbi(format!(
+                "Cannot memory map RPS-BLAST database file: {shown}.loo"
+            ))
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:380-399

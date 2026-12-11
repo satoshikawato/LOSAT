@@ -30,6 +30,7 @@ use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
     read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
     QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
+    TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -146,15 +147,14 @@ fn refused(what: &str) -> anyhow::Error {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
-/// Refuses a subject Bioseq shown as a record whose protein title of punctuation NCBI's
-/// `x_CleanAndCompress` reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0).
-pub(crate) fn check_bioseq_record_title(title: &[u8], protein: bool) -> Result<()> {
-    let reads_past_end = protein
-        && [false, true].into_iter().any(|leave_prefix| {
-            crate::report::defline::generate_defline(title, true, leave_prefix)
-                .is_ok_and(|defline| defline.reads_past_end)
-        });
-    if reads_past_end {
+/// Refuses a subject Bioseq shown as a record, of a protein (`protein`), whose generated title
+/// (`titles`, `tabular::bioseq_titles`) is one of punctuation that NCBI's `x_CleanAndCompress`
+/// reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0).
+pub(crate) fn check_bioseq_record_title(
+    titles: &crate::report::defline::BioseqTitles,
+    protein: bool,
+) -> Result<()> {
+    if protein && titles.reads_past_end() {
         return Err(refused(concat!(
             "a subject Bioseq with a title ",
             crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0"),
@@ -636,7 +636,8 @@ struct SourceShown {
 /// subjects that their reports show, and the refusals of the subjects' description lines and of
 /// the hits' writer groups. `shows` is the database, whether the subjects are protein, whether
 /// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
-/// TBLASTX and `-num_descriptions` (`described_sources`).
+/// TBLASTX and `-num_descriptions` (`described_sources`); `psi_task` whether every hit counts as
+/// shown (`refuse_shown_titles`).
 fn shown_sources(
     planned: &[PlannedQuery<'_>],
     subjects: &mut Subjects<'_>,
@@ -644,6 +645,7 @@ fn shown_sources(
     inputs: &ObjectInputs<'_>,
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
     table: (ReportSort, bool, usize),
+    psi_task: bool,
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let mut records = BioseqRecords::of(
@@ -653,6 +655,7 @@ fn shown_sources(
         inputs.database.is_some(),
         false,
         inputs.formats(),
+        TitlesRead::Shown(&shown_subjects(planned, subjects.sources.len(), psi_task)),
     )?;
     let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
     for at in 0..subjects.sources.len() {
@@ -669,6 +672,7 @@ fn shown_sources(
             show_gis,
         )?);
     }
+    refuse_shown_titles(planned, &records.title_refusals, psi_task)?;
     // Every subject of a query may print a description line: checked once per subject source.
     let sources = &subjects.sources;
     refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
@@ -1416,6 +1420,7 @@ pub(super) fn print_object(
                     translated == Some(Translated::Tblastx),
                     num_descriptions,
                 ),
+                psi_task,
             )?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
             // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
@@ -1923,6 +1928,62 @@ fn identify_row_sequences(
             })
             .collect();
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+/// The subjects, by subject index of the object's `sources` sources, whose titles the report may
+/// read: those of the hits that it shows (`refuse_shown_titles`, `every_hit` as there) and the
+/// `-subject` Bioseqs shown in a hit that are not its first Seq-align's (`PlannedQuery::runs` past
+/// `hits`). NCBI makes no title of the others (`BioseqRecords::of`).
+fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool) -> Vec<bool> {
+    let mut shown = vec![false; sources];
+    for pq in planned {
+        let reported = if every_hit {
+            pq.hits
+        } else {
+            pq.hits.min(pq.unread_from)
+        };
+        for &at in pq.runs[..reported].iter().chain(&pq.runs[pq.hits..]) {
+            shown[at as usize] = true;
+        }
+    }
+    shown
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+/// The first hit, in the report's order, of a Bioseq whose titles LOSAT does not make
+/// (`refusals`, `BioseqRecords::title_refusals`) among the hits that the report shows, refused:
+/// NCBI makes a subject's title for its description line (a hit among a query's first
+/// `-num_descriptions`) and its alignment heading (among the first `-num_alignments`), so a hit
+/// past both (`PlannedQuery::unread_from`) is not refused. Under a sort, and in a PSI-BLAST
+/// report (`every_hit`), every hit counts as shown: LOSAT does not know before the writer which
+/// hits those are. The walk is over the refused Bioseqs: none where LOSAT makes every title.
+fn refuse_shown_titles(
+    planned: &[PlannedQuery<'_>],
+    refusals: &[super::tabular::TitleRefusal],
+    every_hit: bool,
+) -> Result<()> {
+    for pq in planned {
+        let reported = if every_hit {
+            pq.hits
+        } else {
+            pq.hits.min(pq.unread_from)
+        };
+        let shown = &pq.runs[..reported];
+        if let Some((_, what)) = refusals
+            .iter()
+            .filter_map(|refusal| {
+                let first = shown.iter().position(|&at| at as usize == refusal.at)?;
+                Some((first, refusal.what))
+            })
+            .min_by_key(|&(first, _)| first)
+        {
+            return Err(refused(&format!("a subject Bioseq {what}")));
+        }
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
@@ -4888,6 +4949,8 @@ fn source_shown(
         }
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
             let title = records.records[at].title.as_slice();
+            // A title that LOSAT does not make (none) is refused for a subject that the report
+            // shows (`refuse_shown_titles`), not for every subject that the object aligns.
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:891-905
             // A Bioseq of one local id (whose tabular rows show it as a record,
             // `BioseqRecords::ids`) shows the id before its title in the description line and
@@ -4912,18 +4975,27 @@ fn source_shown(
                         bioseq.ids().cloned().collect(),
                         crate::report::archive::bioseq::SeqLocStrand::Unknown,
                     );
-                    Arc::new(ParsedSubject::of_record(&ids, title).showing_gis(show_gis))
+                    let subject = ParsedSubject::of_record(&ids, title).showing_gis(show_gis);
+                    // The subject takes the titles from the records (`titles_of`).
+                    Arc::new(match records.titles[at].take() {
+                        Some(titles) => subject.with_bioseq_titles(titles),
+                        None => subject,
+                    })
                 }
             };
-            match subject.shown_as_record() {
-                false => crate::report::db_subject::check_pairwise_records(
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
+            // Only the titles that LOSAT made are judged: a subject that the report does not show
+            // has none (`BioseqRecords::of`'s `read`), as NCBI makes no title of it, and its
+            // title descriptor (the stand-in of `ParsedSubject::bioseq_title`) is not its title.
+            match (subject.shown_as_record(), subject.bioseq_titles()) {
+                (false, Some(_)) => crate::report::db_subject::check_pairwise_records(
                     std::slice::from_ref(&Some(Arc::clone(&subject))),
                     protein,
                     PROGRAM,
                 )?,
-                true => {
-                    check_bioseq_record_title(title, protein)?;
-                }
+                (true, Some(titles)) => check_bioseq_record_title(titles, protein)?,
+                (_, None) => {}
             }
             Ok(SourceShown {
                 title: Arc::from(title),
@@ -4940,7 +5012,8 @@ fn source_shown(
 /// The database sequence `subject` as the description table shows it: where the second lookup of
 /// its display id finds a query of the request (`ScopeBioseqs::display_holding`: the scope holds
 /// the queries before the database), the line has the sequence's display id and that query's
-/// title, made by the rules of the query's molecule (`QueryEntry::nucleotide`; every program
+/// title (`GenerateDefline` of the whole query Bioseq, `tabular::bioseq_titles`, as a record
+/// subject's), made by the rules of the query's molecule (`QueryEntry::nucleotide`; every program
 /// that this format writes searches a database of its query's molecule, a tblastn or blastx query
 /// is not of the database's; `ParsedSubject::set_described_as`), and the heading, `Length=` and rows
 /// stay the sequence's.
@@ -4954,11 +5027,15 @@ fn described_by_query(
         Some(Finds::One(query)) => {
             let query = &scope.queries[query];
             let bioseq = query.bioseq().expect("a query Bioseq");
+            let ids: Vec<_> = bioseq.ids().cloned().collect();
+            let titles = super::tabular::bioseq_titles(bioseq, &ids)
+                .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
             let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-                bioseq.ids().cloned().collect(),
+                ids,
                 crate::report::archive::bioseq::SeqLocStrand::Unknown,
             );
-            let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default());
+            let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default())
+                .with_bioseq_titles(titles);
             Arc::make_mut(subject).set_described_as(Arc::new(record), !query.nucleotide);
             Ok(())
         }

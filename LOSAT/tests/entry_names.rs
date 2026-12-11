@@ -73,6 +73,24 @@ const PROGRAMS: [&str; 22] = [
     "blast_formatter",
 ];
 
+/// The first line of NCBI's `<name> -version` (NCBI BLAST+ 2.17.0's programs, RpsbProc 0.5.1):
+/// the BLAST+ release `2.17.0+` for most programs, the program's own version for the maskers
+/// (`1.0.0`), rpsbproc (`0.5.1`) and makembindex (`2.17.0`), and the Python script's argparse
+/// form `%(prog)s 1.0` (no colon). LOSAT's first line is this, then LOSAT's name and version
+/// (`losat::wording::VERSION_LINE_SUFFIX`).
+pub(crate) fn ncbi_first_line(name: &str) -> String {
+    let version = match name {
+        "dustmasker" | "segmasker" | "windowmasker" => "1.0.0",
+        // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
+        "rpsbproc" => "0.5.1",
+        "makembindex" => "2.17.0",
+        // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:40,152-153
+        "cleanup-blastdb-volumes.py" => return format!("{name} 1.0"),
+        _ => "2.17.0+",
+    };
+    format!("{name}: {version}")
+}
+
 /// The program names that `losat --install-shims` listed on standard output (one path per
 /// line): the file names without the executable suffix. The list must hold `PROGRAMS`.
 fn installed_names(installed: &Output) -> Vec<String> {
@@ -102,17 +120,24 @@ fn a_shim_prints_what_the_subcommand_prints() {
     let installed = install(&dir);
     assert!(installed.status.success(), "{installed:?}");
     for name in installed_names(&installed).iter().map(String::as_str) {
-        // `blastn -version` is what tools read the version from (`blastn: LOSAT 0.2.0`, where NCBI's
-        // is `blastn: 2.17.0+`; rpsbproc and the maskers write LOSAT's too, where NCBI's are
-        // `rpsbproc: 0.5.1`, `dustmasker: 1.0.0`, `segmasker: 1.0.0`, `windowmasker: 1.0.0`,
-        // `makembindex: 2.17.0`).
+        // `blastn -version` is what tools read BLAST's version from (ABRicate, Prokka): its first
+        // line is NCBI's, then LOSAT's name and version (`blastn: 2.17.0+ compatible (LOSAT
+        // 0.2.0)`; the Owner 2026-12-10 「Q-VERLINE=A」).
         let version = run(shim(&dir, name), &["-version"]);
         assert!(version.status.success(), "{name}: {version:?}");
-        let first_line = if name == "cleanup-blastdb-volumes.py" {
-            format!("{name} LOSAT {}\n", env!("CARGO_PKG_VERSION"))
-        } else {
-            format!("{name}: LOSAT {}\n", env!("CARGO_PKG_VERSION"))
-        };
+        let first_line = format!(
+            "{} compatible (LOSAT {})\n",
+            ncbi_first_line(name),
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(
+            first_line,
+            format!(
+                "{}{}\n",
+                ncbi_first_line(name),
+                losat::wording::VERSION_LINE_SUFFIX
+            )
+        );
         assert!(
             version.stdout.starts_with(first_line.as_bytes()),
             "{name}: {version:?}"
@@ -230,9 +255,14 @@ fn installing_twice_is_fine_and_another_file_is_left_alone() {
     assert!(replaced.status.success(), "{replaced:?}");
     let version = run(shim(&moved, "blastx"), &["-version"]);
     assert!(
-        version
-            .stdout
-            .starts_with(concat!("blastx: LOSAT ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()),
+        version.stdout.starts_with(
+            concat!(
+                "blastx: 2.17.0+ compatible (LOSAT ",
+                env!("CARGO_PKG_VERSION"),
+                ")\n"
+            )
+            .as_bytes()
+        ),
         "{version:?}"
     );
     let help = run(losat(), &["-h"]);
@@ -255,9 +285,14 @@ fn the_default_directory_is_the_executables_and_the_links_are_relative() {
     assert!(installed.status.success(), "{installed:?}");
     let version = run(shim(&dir, "blastn"), &["-version"]);
     assert!(
-        version
-            .stdout
-            .starts_with(concat!("blastn: LOSAT ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()),
+        version.stdout.starts_with(
+            concat!(
+                "blastn: 2.17.0+ compatible (LOSAT ",
+                env!("CARGO_PKG_VERSION"),
+                ")\n"
+            )
+            .as_bytes()
+        ),
         "{version:?}"
     );
     #[cfg(unix)]

@@ -615,8 +615,30 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         self.txnid
     }
 
+    /// Page visit budget for one lookup or scan: one visit per page of the file. Every live branch,
+    /// leaf, sub-database and overflow page of a database occupies a distinct page in the file, so
+    /// any operation that visits more pages than the file holds has hit a cycle or shared-page DAG.
+    #[inline]
+    fn page_budget(&self) -> usize {
+        usize::try_from(self.npages).unwrap_or(usize::MAX)
+    }
+
+    #[inline]
+    fn spend_pages(budget: &mut usize, pages: usize) -> Result<(), ReadError> {
+        if *budget < pages {
+            *budget = 0;
+            return Err(
+                "LMDB: tree visits more pages than the database has (MDB_CORRUPTED)"
+                    .to_string()
+                    .into(),
+            );
+        }
+        *budget -= pages;
+        Ok(())
+    }
+
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5465-5479
-    fn page(&self, pgno: u64) -> Result<Page, ReadError> {
+    fn page(&self, pgno: u64, budget: &mut usize) -> Result<Page, ReadError> {
         if pgno >= self.npages {
             return Err(format!(
                 "LMDB: page {pgno} not found (the database has {} pages) (MDB_PAGE_NOTFOUND)",
@@ -624,6 +646,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
             )
             .into());
         }
+        Self::spend_pages(budget, 1)?;
         if let Some(buf) = self.cache.borrow().get(&pgno) {
             return Page::new(Rc::clone(buf));
         }
@@ -640,8 +663,8 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
 
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5484-5562
     /// Leaf page whose key range covers `key` (`None` for an empty tree).
-    fn leaf_for(&self, db: &Db, key: &[u8]) -> Result<Option<Page>, ReadError> {
-        self.descend(db, key, |_, _| {})
+    fn leaf_for(&self, db: &Db, key: &[u8], budget: &mut usize) -> Result<Option<Page>, ReadError> {
+        self.descend(db, key, budget, |_, _| {})
     }
 
     /// `leaf_for`, handing each branch page on the way down to `on_branch` with the index of
@@ -650,12 +673,13 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         &self,
         db: &Db,
         key: &[u8],
+        budget: &mut usize,
         mut on_branch: impl FnMut(Page, usize),
     ) -> Result<Option<Page>, ReadError> {
         if db.root == P_INVALID {
             return Ok(None);
         }
-        let mut page = self.page(db.root)?;
+        let mut page = self.page(db.root, budget)?;
         for _ in 0..=MAX_DEPTH {
             if page.flags & P_BRANCH != 0 {
                 if page.n == 0 {
@@ -676,7 +700,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
                 }
                 let child = page.node(i)?.child;
                 on_branch(page, i);
-                page = self.page(child)?;
+                page = self.page(child, budget)?;
             } else if page.flags & P_LEAF != 0 && page.flags & P_LEAF2 == 0 {
                 return Ok(Some(page));
             } else {
@@ -694,11 +718,16 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:6032-6047
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:6148-6153
     /// `mdb_cursor_set` in mode `MDB_SET`: leaf page and node of an exact key match.
-    fn find(&self, db: &Db, key: &[u8]) -> Result<Option<(Page, Node)>, ReadError> {
+    fn find(
+        &self,
+        db: &Db,
+        key: &[u8],
+        budget: &mut usize,
+    ) -> Result<Option<(Page, Node)>, ReadError> {
         if key.is_empty() {
             return Err(bad_valsize().into());
         }
-        let Some(leaf) = self.leaf_for(db, key)? else {
+        let Some(leaf) = self.leaf_for(db, key, budget)? else {
             return Ok(None);
         };
         let (i, exact) = leaf.node_search(key, db.flags)?;
@@ -719,8 +748,9 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         if key.is_empty() {
             return Err(bad_valsize().into());
         }
+        let mut budget = self.page_budget();
         let mut path = Vec::new();
-        let Some(leaf) = self.descend(db, key, |page, i| path.push((page, i)))? else {
+        let Some(leaf) = self.descend(db, key, &mut budget, |page, i| path.push((page, i)))? else {
             return Ok(None);
         };
         let (i, _) = leaf.node_search(key, db.flags)?;
@@ -731,13 +761,13 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
             if i + 1 >= branch.n {
                 continue;
             }
-            let mut page = self.page(branch.node(i + 1)?.child)?;
+            let mut page = self.page(branch.node(i + 1)?.child, &mut budget)?;
             for _ in path.len()..=MAX_DEPTH {
                 if page.flags & P_BRANCH != 0 {
                     if page.n == 0 {
                         return Err("LMDB: empty branch page (MDB_CORRUPTED)".to_string().into());
                     }
-                    page = self.page(page.node(0)?.child)?;
+                    page = self.page(page.node(0)?.child, &mut budget)?;
                 } else if page.flags & P_LEAF != 0 && page.flags & P_LEAF2 == 0 {
                     if page.n == 0 {
                         return Err("LMDB: empty leaf page past the root (MDB_CORRUPTED)"
@@ -774,7 +804,8 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         if self.main.flags & (MDB_DUPSORT | MDB_INTEGERKEY) != 0 {
             return Ok(None);
         }
-        let Some((page, node)) = self.find(&self.main, name)? else {
+        let mut budget = self.page_budget();
+        let Some((page, node)) = self.find(&self.main, name, &mut budget)? else {
             return Ok(None);
         };
         // Make sure this is actually a database.
@@ -790,13 +821,21 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
 
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5755-5779
     /// Data of a node: inline, or read from the overflow pages for `F_BIGDATA`.
-    fn node_value(&self, page: &Page, node: &Node) -> Result<Vec<u8>, ReadError> {
+    fn node_value(
+        &self,
+        page: &Page,
+        node: &Node,
+        budget: &mut usize,
+    ) -> Result<Vec<u8>, ReadError> {
         if node.flags & F_BIGDATA == 0 {
             return Ok(page.data(node).to_vec());
         }
         let pgno = rd_u64(page.data(node), 0)?;
         if pgno >= self.npages {
             return Err(format!("LMDB: overflow page {pgno} not found (MDB_PAGE_NOTFOUND)").into());
+        }
+        if *budget == 0 {
+            Self::spend_pages(budget, 1)?;
         }
         let mut hdr = [0u8; PAGEHDRSZ];
         let base = pgno * self.psize as u64;
@@ -818,6 +857,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
             )
             .into());
         }
+        Self::spend_pages(budget, usize::try_from(pages.max(1)).unwrap_or(usize::MAX))?;
         let mut v = vec![0u8; node.dsize];
         self.src.read_exact_at(&mut v, base + PAGEHDRSZ as u64)?;
         Ok(v)
@@ -825,9 +865,15 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
 
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:7531-7571
     /// Shape of the values of one leaf node of `db`.
-    fn node_dups(&self, db: &Db, page: &Page, node: &Node) -> Result<Dups, ReadError> {
+    fn node_dups(
+        &self,
+        db: &Db,
+        page: &Page,
+        node: &Node,
+        budget: &mut usize,
+    ) -> Result<Dups, ReadError> {
         if node.flags & F_DUPDATA == 0 {
-            return Ok(Dups::One(self.node_value(page, node)?));
+            return Ok(Dups::One(self.node_value(page, node, budget)?));
         }
         if db.flags & MDB_DUPSORT == 0 || node.flags & F_BIGDATA != 0 {
             return Err("LMDB: duplicate node in a database without MDB_DUPSORT, or with overflow data (MDB_CORRUPTED)".to_string().into());
@@ -844,7 +890,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
 
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:6260-6269
     /// First value in the order of the duplicates (`mdb_cursor_first` of the sub-cursor).
-    fn first_dup(&self, dups: &Dups) -> Result<Vec<u8>, ReadError> {
+    fn first_dup(&self, dups: &Dups, budget: &mut usize) -> Result<Vec<u8>, ReadError> {
         match dups {
             Dups::One(v) => Ok(v.clone()),
             Dups::SubPage(p) => {
@@ -861,11 +907,11 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
                         .to_string()
                         .into());
                 }
-                let mut page = self.page(sub.root)?;
+                let mut page = self.page(sub.root, budget)?;
                 for _ in 0..=MAX_DEPTH {
                     if page.flags & P_BRANCH != 0 {
                         let child = page.node(0)?.child;
-                        page = self.page(child)?;
+                        page = self.page(child, budget)?;
                     } else if page.flags & P_LEAF != 0 {
                         if page.n == 0 {
                             return Err(
@@ -895,6 +941,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
     fn each_dup(
         &self,
         dups: &Dups,
+        budget: &mut usize,
         f: &mut dyn FnMut(&[u8]) -> Result<(), ReadError>,
     ) -> Result<(), ReadError> {
         match dups {
@@ -909,7 +956,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
                 if sub.root == P_INVALID {
                     return Ok(());
                 }
-                self.walk_leaves(sub.root, &mut |leaf: &Page| {
+                self.walk_leaves(sub.root, budget, &mut |leaf: &Page, _budget: &mut usize| {
                     for i in 0..leaf.n {
                         f(leaf.dup_item(i)?)?;
                     }
@@ -921,38 +968,30 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
 
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5810-5857
     /// Leaf pages of the tree under `root` in key order (the page sequence of
-    /// `mdb_cursor_first` + `mdb_cursor_sibling`). A tree that visits more pages than the
-    /// database has is a cycle.
+    /// `mdb_cursor_first` + `mdb_cursor_sibling`). A traversal that visits more pages than the
+    /// database has is a cycle or a shared-page DAG.
     fn walk_leaves(
         &self,
         root: u64,
-        f: &mut dyn FnMut(&Page) -> Result<(), ReadError>,
+        budget: &mut usize,
+        f: &mut dyn FnMut(&Page, &mut usize) -> Result<(), ReadError>,
     ) -> Result<(), ReadError> {
-        let mut budget = self.npages;
-        self.walk_rec(root, 0, &mut budget, f)
+        self.walk_rec(root, 0, budget, f)
     }
 
     fn walk_rec(
         &self,
         pgno: u64,
         depth: usize,
-        budget: &mut u64,
-        f: &mut dyn FnMut(&Page) -> Result<(), ReadError>,
+        budget: &mut usize,
+        f: &mut dyn FnMut(&Page, &mut usize) -> Result<(), ReadError>,
     ) -> Result<(), ReadError> {
         if depth > MAX_DEPTH {
             return Err("LMDB: tree is deeper than 32 levels (MDB_CORRUPTED)"
                 .to_string()
                 .into());
         }
-        if *budget == 0 {
-            return Err(
-                "LMDB: tree visits more pages than the database has (MDB_CORRUPTED)"
-                    .to_string()
-                    .into(),
-            );
-        }
-        *budget -= 1;
-        let page = self.page(pgno)?;
+        let page = self.page(pgno, budget)?;
         if page.flags & P_BRANCH != 0 {
             for i in 0..page.n {
                 let child = page.node(i)?.child;
@@ -960,7 +999,7 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
             }
             Ok(())
         } else if page.flags & P_LEAF != 0 {
-            f(&page)
+            f(&page, budget)
         } else {
             Err(format!(
                 "LMDB: page {pgno} has flags {:#x}, expected branch or leaf (MDB_CORRUPTED)",
@@ -974,11 +1013,12 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
     /// `MDB_SET` + `MDB_GET_CURRENT`: the first duplicate of `key` (the only value of a plain
     /// key). Works for sub-page and sub-database keys. `Ok(None)`: no such key.
     pub fn first_value(&self, db: &Db, key: &[u8]) -> Result<Option<Vec<u8>>, ReadError> {
-        let Some((page, node)) = self.find(db, key)? else {
+        let mut budget = self.page_budget();
+        let Some((page, node)) = self.find(db, key, &mut budget)? else {
             return Ok(None);
         };
-        let dups = self.node_dups(db, &page, &node)?;
-        Ok(Some(self.first_dup(&dups)?))
+        let dups = self.node_dups(db, &page, &node, &mut budget)?;
+        Ok(Some(self.first_dup(&dups, &mut budget)?))
     }
 
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5860-5896
@@ -986,12 +1026,13 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
     /// LMDB order (for `MDB_DUPFIXED` without `MDB_INTEGERDUP`: `memcmp` of the value bytes).
     /// Empty when the key is absent.
     pub fn values(&self, db: &Db, key: &[u8]) -> Result<Vec<Vec<u8>>, ReadError> {
-        let Some((page, node)) = self.find(db, key)? else {
+        let mut budget = self.page_budget();
+        let Some((page, node)) = self.find(db, key, &mut budget)? else {
             return Ok(Vec::new());
         };
-        let dups = self.node_dups(db, &page, &node)?;
+        let dups = self.node_dups(db, &page, &node, &mut budget)?;
         let mut out = Vec::new();
-        self.each_dup(&dups, &mut |v| {
+        self.each_dup(&dups, &mut budget, &mut |v| {
             out.push(v.to_vec());
             Ok(())
         })?;
@@ -1009,20 +1050,25 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         if db.root == P_INVALID {
             return Ok(());
         }
-        self.walk_leaves(db.root, &mut |leaf: &Page| {
-            if leaf.flags & P_LEAF2 != 0 {
-                return Err("LMDB: LEAF2 page in a main tree (MDB_CORRUPTED)"
-                    .to_string()
-                    .into());
-            }
-            for i in 0..leaf.n {
-                let node = leaf.node(i)?;
-                let key = leaf.key(&node);
-                let dups = self.node_dups(db, leaf, &node)?;
-                self.each_dup(&dups, &mut |v| f(key, v))?;
-            }
-            Ok(())
-        })
+        let mut budget = self.page_budget();
+        self.walk_leaves(
+            db.root,
+            &mut budget,
+            &mut |leaf: &Page, budget: &mut usize| {
+                if leaf.flags & P_LEAF2 != 0 {
+                    return Err("LMDB: LEAF2 page in a main tree (MDB_CORRUPTED)"
+                        .to_string()
+                        .into());
+                }
+                for i in 0..leaf.n {
+                    let node = leaf.node(i)?;
+                    let key = leaf.key(&node);
+                    let dups = self.node_dups(db, leaf, &node, budget)?;
+                    self.each_dup(&dups, budget, &mut |v| f(key, v))?;
+                }
+                Ok(())
+            },
+        )
     }
 }
 

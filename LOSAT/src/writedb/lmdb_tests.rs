@@ -710,6 +710,97 @@ fn zero_entries_per_transaction_is_refused() {
     assert!(write(&c, &dir).is_err());
 }
 
+#[test]
+fn sparse_and_out_of_range_oids_do_not_allocate_unbounded_offset_tables() {
+    let dir = TempDir::unique("lmdb-sparse-oids");
+    let platform = LmdbPlatform::LINUX_X86_64;
+    let settings = LmdbEnvSettings::default();
+    let assert_asc_err = |label: &str, err: crate::writedb::WriteDbError| {
+        assert_eq!(
+            err.to_string(),
+            "Error: Input id list not in ascending oid order",
+            "{label}"
+        );
+    };
+    let assert_max_oids = |label: &str, err: crate::writedb::WriteDbError| {
+        assert!(
+            err.to_string()
+                .contains("holds at most 2147483648 sequences"),
+            "{label}: {err}"
+        );
+    };
+
+    // Sparse gap in WriteDbLmdb (even when volume counts claim a huge OID total).
+    let pdb = dir.join("gap.pdb");
+    let mut lmdb = WriteDbLmdb::new(&pdb, LINUX.default_lmdb_map_size, &platform, &settings)
+        .expect("open gap.pdb");
+    lmdb.insert_entry(b"NP_000001.1", 0, true).unwrap();
+    lmdb.insert_entry(b"NP_000002.1", 500_000_000, true)
+        .unwrap();
+    lmdb.insert_volumes_info(&[b"gap"], &[500_000_001]).unwrap();
+    assert_asc_err("gap", lmdb.close().unwrap_err());
+    assert!(!dir.join("gap.pos").exists());
+
+    // Sparse single leading OID in WriteDbLmdb without preceding OIDs.
+    let pdb_lead = dir.join("lead_sparse.pdb");
+    let mut lmdb = WriteDbLmdb::new(&pdb_lead, LINUX.default_lmdb_map_size, &platform, &settings)
+        .expect("open lead_sparse.pdb");
+    lmdb.insert_entry(b"NP_000001.1", 500_000_000, true)
+        .unwrap();
+    assert_asc_err("lead_sparse", lmdb.close().unwrap_err());
+    assert!(!dir.join("lead_sparse.pos").exists());
+
+    // Out-of-range Int4 OID (2^31 and u32::MAX) in WriteDbLmdb and WriteDbTaxId.
+    for (idx, bad_oid) in [1u32 << 31, u32::MAX].into_iter().enumerate() {
+        let pdb_hi = dir.join(format!("hi{idx}.pdb"));
+        let mut lmdb = WriteDbLmdb::new(&pdb_hi, LINUX.default_lmdb_map_size, &platform, &settings)
+            .expect("open hi.pdb");
+        lmdb.insert_entry(b"NP_000001.1", bad_oid, true).unwrap();
+        assert_max_oids("lmdb_hi", lmdb.close().unwrap_err());
+
+        let ptf_hi = dir.join(format!("hi{idx}.ptf"));
+        let mut tax =
+            WriteDbTaxId::new(&ptf_hi, LINUX.default_taxid_map_size, &platform, &settings)
+                .expect("open hi.ptf");
+        tax.insert_entries(&[9606], bad_oid);
+        assert_max_oids("tax_hi", tax.close().unwrap_err());
+    }
+
+    // Sparse gap, sparse start and descending OIDs in WriteDbTaxId.
+    for (idx, seq) in [
+        &[(9606i32, 0u32), (9606, 500_000_000)][..],
+        &[(9606, 500_000_000)][..],
+        &[(9606, 0), (9606, 1), (9606, 0)][..],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ptf = dir.join(format!("tax_bad{idx}.ptf"));
+        let mut tax = WriteDbTaxId::new(&ptf, LINUX.default_taxid_map_size, &platform, &settings)
+            .expect("open tax_bad.ptf");
+        for &(tid, oid) in seq {
+            tax.insert_entries(&[tid], oid);
+        }
+        assert_asc_err("tax_bad", tax.close().unwrap_err());
+    }
+
+    // Leading GI-only OIDs (empty key entries before the first keyed OID) remain accepted.
+    let lead_gi = Content {
+        dbtype: 'p',
+        volumes: vec![("db".to_string(), 3)],
+        oids: vec![
+            (Vec::new(), vec![0]),
+            (text_id("NP_000002", 1), vec![9606]),
+            (Vec::new(), vec![0]),
+        ],
+        ..Default::default()
+    };
+    let lead_dir = TempDir::unique("lmdb-lead-gi-ok");
+    write(&lead_gi, &lead_dir).unwrap();
+    assert!(lead_dir.join("db.pos").exists());
+    assert!(lead_dir.join("db.pot").exists());
+}
+
 // ---- the gate of the makedb-v5 line (scripts/s1_gate.py) -----------------------------------
 
 /// Parse a manifest of `s1_gate.py`: the content and the oracle files (extension, path).

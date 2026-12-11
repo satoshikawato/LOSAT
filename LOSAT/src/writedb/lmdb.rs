@@ -298,6 +298,39 @@ fn acc2oid_put_error(func: &'static str, code: i32, key: &[u8]) -> WriteDbError 
     ))
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdbcommon.hpp:58
+/// Maximum number of OIDs in a version 5 database: an OID is a signed 32-bit integer in NCBI's
+/// writer and LMDB tables (`writer::insert_lmdb_entries`).
+const MAX_V5_OIDS: u64 = 1 << 31;
+
+fn max_v5_oids_error() -> WriteDbError {
+    WriteDbError::Other(format!(
+        "a version 5 database holds at most {MAX_V5_OIDS} sequences (an OID is an Int4)"
+    ))
+}
+
+fn oid_order_error() -> WriteDbError {
+    WriteDbError::Lmdb("Input id list not in ascending oid order".to_string())
+}
+
+/// Fallible allocation of the per-OID offset buffer of `.pos` or `.pot` after `total_num_oids`
+/// has been checked against the OIDs of the build.
+fn alloc_oid_offsets(total_num_oids: u64) -> Result<Vec<u32>, WriteDbError> {
+    if total_num_oids > MAX_V5_OIDS {
+        return Err(max_v5_oids_error());
+    }
+    let alloc_err = || {
+        WriteDbError::Other(format!(
+            "LMDB lookup writer: cannot allocate {total_num_oids} OID offsets"
+        ))
+    };
+    let len = usize::try_from(total_num_oids).map_err(|_| alloc_err())?;
+    let mut offsets = Vec::new();
+    offsets.try_reserve_exact(len).map_err(|_| alloc_err())?;
+    offsets.resize(len, 0);
+    Ok(offsets)
+}
+
 /// `CWriteDB_LMDB`: the `.pdb`/`.ndb` file and the `.pos`/`.nos` file of a database.
 pub(crate) struct WriteDbLmdb {
     db: PathBuf,
@@ -305,6 +338,10 @@ pub(crate) struct WriteDbLmdb {
     max_entry_per_txn: u32,
     total_ids_length: usize,
     settings: LmdbEnvSettings,
+    /// Contiguous OIDs from 0 handed to `insert_entries` (including GI-only sequences).
+    seen_oids: u64,
+    /// Total OIDs declared across volumes by `insert_volumes_info`.
+    volume_oids: u64,
     /// The bytes of the ids of `list`.
     ids: Vec<u8>,
     /// `m_list`.
@@ -333,6 +370,8 @@ impl WriteDbLmdb {
             max_entry_per_txn,
             total_ids_length: 0,
             settings: settings.clone(),
+            seen_oids: 0,
+            volume_oids: 0,
             ids: Vec::new(),
             list: Vec::new(),
             scratch: Vec::new(),
@@ -350,6 +389,9 @@ impl WriteDbLmdb {
         oid: u32,
         save_to_oid_list: bool,
     ) -> Result<(), WriteDbError> {
+        if u64::from(oid) == self.seen_oids {
+            self.seen_oids += 1;
+        }
         let off = self.ids.len();
         self.ids.extend_from_slice(id);
         self.push(off, id.len(), oid, false, save_to_oid_list)
@@ -376,6 +418,9 @@ impl WriteDbLmdb {
         seqids: &[ParsedSeqId],
         oid: u32,
     ) -> Result<usize, WriteDbError> {
+        if u64::from(oid) == self.seen_oids {
+            self.seen_oids += 1;
+        }
         let before = self.list.len();
         for seqid in seqids {
             self.insert_seq_id(seqid, oid)?;
@@ -462,7 +507,9 @@ impl WriteDbLmdb {
         self.increase_env_map_size_volumes(vol_names)?;
         self.env.txn_begin().map_err(lmdb_error)?;
         let r = self.insert_volumes_info0(vol_names, vol_num_oids);
-        if r.is_err() {
+        if r.is_ok() {
+            self.volume_oids = vol_num_oids.iter().map(|&n| u64::from(n)).sum();
+        } else {
             self.env.txn_abort();
         }
         r
@@ -638,10 +685,29 @@ impl WriteDbLmdb {
         if self.list.is_empty() {
             return Ok(());
         }
-        let total_num_oids = self.list.last().unwrap().oid() as u64 + 1;
+        if self
+            .list
+            .iter()
+            .any(|kv| u64::from(kv.oid()) >= MAX_V5_OIDS)
+        {
+            return Err(max_v5_oids_error());
+        }
+        let has_oid_gap = self
+            .list
+            .windows(2)
+            .any(|w| w[1].oid() != w[0].oid() && w[0].oid().checked_add(1) != Some(w[1].oid()));
+        let total_num_oids = u64::from(self.list.last().unwrap().oid()) + 1;
+        let max_known_oids = if has_oid_gap {
+            self.seen_oids.max(self.list.len() as u64)
+        } else {
+            self.seen_oids.max(self.volume_oids)
+        };
+        if total_num_oids > max_known_oids {
+            return Err(oid_order_error());
+        }
+        let mut offsets = alloc_oid_offsets(total_num_oids)?;
         let filename = lmdb_file_name(&self.db, "os");
         let mut os = OfStream::create(&filename);
-        let mut offsets: Vec<u32> = vec![0; total_num_oids as usize];
         os.write(&total_num_oids.to_le_bytes());
         for _ in 0..total_num_oids {
             os.write(&0u64.to_le_bytes());
@@ -658,10 +724,8 @@ impl WriteDbLmdb {
                 kv.oid()
             };
             if i > 0 && kv.oid() != prev_oid {
-                if kv.oid().wrapping_sub(prev_oid) != 1 {
-                    return Err(WriteDbError::Lmdb(
-                        "Input id list not in ascending oid order".to_string(),
-                    ));
+                if prev_oid.checked_add(1) != Some(kv.oid()) {
+                    return Err(oid_order_error());
                 }
                 offsets[count] = self.write_ids(&mut os, &mut tmp_ids, &mut id);
                 count += 1;
@@ -769,10 +833,20 @@ impl WriteDbTaxId {
         if self.taxid2oid.is_empty() {
             return Err(WriteDbError::Lmdb("No tax info for any oid".to_string()));
         }
-        let total_num_oids = self.taxid2oid.last().unwrap().1 as u64 + 1;
+        if self
+            .taxid2oid
+            .iter()
+            .any(|&(_, oid)| u64::from(oid) >= MAX_V5_OIDS)
+        {
+            return Err(max_v5_oids_error());
+        }
+        let total_num_oids = u64::from(self.taxid2oid.last().unwrap().1) + 1;
+        if self.taxid2oid[0].1 != 0 || total_num_oids > self.taxid2oid.len() as u64 {
+            return Err(oid_order_error());
+        }
+        let mut offsets = alloc_oid_offsets(total_num_oids)?;
         let filename = lmdb_file_name(&self.db, "ot");
         let mut os = OfStream::create(&filename);
-        let mut offsets: Vec<u32> = vec![0; total_num_oids as usize];
         os.write(&total_num_oids.to_le_bytes());
         for _ in 0..total_num_oids {
             os.write(&0u64.to_le_bytes());
@@ -783,10 +857,8 @@ impl WriteDbTaxId {
         for i in 0..self.taxid2oid.len() {
             let (_, oid) = self.taxid2oid[i];
             if i > 0 && oid != self.taxid2oid[i - 1].1 {
-                if oid.wrapping_sub(self.taxid2oid[i - 1].1) != 1 {
-                    return Err(WriteDbError::Lmdb(
-                        "Input id list not in ascending oid order".to_string(),
-                    ));
+                if self.taxid2oid[i - 1].1.checked_add(1) != Some(oid) {
+                    return Err(oid_order_error());
                 }
                 for &(t, _) in &self.taxid2oid[start..i] {
                     os.write(&t.to_le_bytes());

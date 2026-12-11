@@ -162,6 +162,13 @@ pub(crate) fn text_file_as_on_linux(bytes: &[u8]) -> Option<Vec<u8>> {
 pub(crate) const NOT_NCBIS_WINDOWS_LINE_ENDS: &[u8] =
     b"(no line ends as NCBI writes them on Windows)\n";
 
+/// `bytes`, a text file that NCBI's code writes through a stream in text mode, as NCBI's Linux
+/// build writes it (`text_file_as_on_linux`), or, where its lines do not end as NCBI's text mode
+/// ends them on Windows, `bytes` with `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
+pub(crate) fn text_file_as_on_linux_or_marked(bytes: &[u8]) -> Vec<u8> {
+    text_file_as_on_linux(bytes).unwrap_or_else(|| [NOT_NCBIS_WINDOWS_LINE_ENDS, bytes].concat())
+}
+
 /// The bytes written to a stream in Windows text mode that made the file `bytes`: each `\r\n`
 /// as `\n`; none when a `\n` of the file has no `\r` before it.
 fn text_mode_file_as_written(bytes: &[u8]) -> Option<Vec<u8>> {

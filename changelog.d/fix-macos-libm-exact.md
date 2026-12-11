@@ -1,0 +1,1 @@
+- stats, docs: require 0-ULP double equality in `spouge_tests.rs` and exact archive bytes in `outfmt11_blastx.rs` on macOS as on Linux and Windows, and retire the macOS clause of `PD-LOSAT-PLATFORM-LIBM` across the user manual and v0.2.0 release records.

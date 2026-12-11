@@ -304,7 +304,18 @@ pub(crate) fn open_input_file<'a>(
 /// stream): read in the text mode of LOSAT's platform; `Err` when it does not open (on Linux a
 /// directory opens, and its reads fail).
 pub(crate) fn open_text_file(path: &OsStr) -> std::io::Result<Box<dyn Read>> {
-    Ok(Box::new(TextReader::new(File::open(path)?, LineEnds::HOST)))
+    Ok(Box::new(text_mode_reader(
+        File::open(path)?,
+        LineEnds::HOST,
+    )))
+}
+
+/// The bytes `source` as a stream opened without `ios::binary` on `platform` reads them
+/// (`TextMode`): `open_text_file` on LOSAT's platform; the tests of a reader read another
+/// platform's text with it. A reader of its own type, not boxed: elsewhere than on Windows it
+/// hands on the reads of `source` (the readers of `dbindex` read through it with no allocation).
+pub(crate) fn text_mode_reader<R: Read>(source: R, platform: LineEnds) -> impl Read {
+    TextReader::new(source, platform)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188

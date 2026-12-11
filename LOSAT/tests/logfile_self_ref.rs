@@ -18,7 +18,7 @@ use std::time::SystemTime;
 use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
 
 mod temp_support;
-use temp_support::SYSTEM_WIDE_REGISTRY;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -41,8 +41,8 @@ fn run_in(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
         .env_remove("NCBI_DONT_USE_NCBIRC")
         .env_remove("NCBI_DONT_USE_LOCAL_CONFIG")
         .env_remove("BLAST_USAGE_REPORT")
-        .env_remove("BLASTDB")
-        .env("HOME", dir);
+        .env_remove("BLASTDB");
+    empty_home(&mut cmd, dir);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -1311,9 +1311,9 @@ fn a_logfile_naming_what_an_imported_strategy_reads_is_refused() {
             "stdin.log",
         ])
         .env_remove("BLASTDB")
-        .env_remove("BLAST_USAGE_REPORT")
-        .env("HOME", &dir)
-        .stdin(fs::File::open(dir.join("blastp.db.ss")).unwrap());
+        .env_remove("BLAST_USAGE_REPORT");
+    empty_home(&mut cmd, &dir);
+    cmd.stdin(fs::File::open(dir.join("blastp.db.ss")).unwrap());
     let piped = cmd.output().unwrap();
     assert_eq!(
         piped.status.code(),
@@ -1630,9 +1630,9 @@ fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
         ])
         .env_remove("NCBI_CONFIG_PATH")
         .env_remove("BLAST_USAGE_REPORT")
-        .env_remove("BLASTDB")
-        .env("HOME", &dir)
-        .stdin(Stdio::piped())
+        .env_remove("BLASTDB");
+    empty_home(&mut cmd, &dir);
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();

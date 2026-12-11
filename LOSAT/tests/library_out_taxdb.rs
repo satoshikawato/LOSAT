@@ -20,6 +20,9 @@ use std::process::{Command, Output};
 
 use crate::library_examples::example_binary;
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// Each program's query, subject, and a subject whose reader warns (`w2 hyphens`).
@@ -91,10 +94,9 @@ fn run_binary_in(
     envs: &[(&str, OsString)],
 ) -> Output {
     let mut command = Command::new(binary);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .envs(envs.iter().map(|(name, value)| (name, value)))
         .current_dir(dir)
         .args(words)
@@ -326,10 +328,9 @@ fn run_multi_format_child(case: &str, taxdb_variant: &str, extra_envs: &[(&str, 
         .join("tests/seqdb/taxdb")
         .join(taxdb_variant);
     let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
-        .env("BLASTDB", &taxdb)
+    cmd.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut cmd, "/nonexistent");
+    cmd.env("BLASTDB", &taxdb)
         .env(MULTI_FORMAT_CHILD, case)
         .current_dir(&dir)
         .args([

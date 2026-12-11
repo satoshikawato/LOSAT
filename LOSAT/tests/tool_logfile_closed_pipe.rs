@@ -41,7 +41,7 @@ use crate::closed_pipe::closed_pipe;
 use crate::lmdb_pages::{is_lmdb, lmdb_pages_check};
 
 mod temp_support;
-use temp_support::{unique_dir, SYSTEM_WIDE_REGISTRY};
+use temp_support::{empty_home, unique_dir, SYSTEM_WIDE_REGISTRY};
 
 /// Which stream `-logfile` names, the one that is the closed pipe.
 #[derive(Clone, Copy, Debug)]
@@ -1002,15 +1002,15 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
         };
         let before = left(&dir);
         let mut run = Command::new(env!("CARGO_BIN_EXE_losat"));
-        run.current_dir(&dir)
-            .arg(case.program)
+        run.current_dir(&dir);
+        empty_home(&mut run, home.path());
+        run.arg(case.program)
             .args(case.words.iter().map(|word| word.replace("{F}", &fixtures)))
             .args(match case.log {
                 Log::Stdout => ["-logfile", "/dev/stdout"].as_slice(),
                 Log::Stderr => ["-logfile", "/dev/stderr"].as_slice(),
                 Log::Cerr => [].as_slice(),
             })
-            .env("HOME", home.path())
             .env("NCBI_CONFIG_PATH", home.path())
             .env("LC_ALL", "C")
             .env("TZ", "UTC")

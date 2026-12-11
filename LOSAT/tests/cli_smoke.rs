@@ -6,6 +6,8 @@ use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod temp_support;
+#[cfg(target_os = "linux")]
+use temp_support::empty_home;
 use temp_support::TempPath;
 
 /// The files `<base>.<extension>` of a database that `makeblastdb` wrote, removed when dropped
@@ -1304,9 +1306,9 @@ fn a_failed_write_of_blastdbcheck_s_report_ends_with_status_6() {
     let database = fixtures.join("blastdb_aliastool/in/p5");
     let run = |words: &[&str], device: Option<FailingDevice>| {
         let mut command = clean_losat_command();
+        command.current_dir(work.path());
+        empty_home(&mut command, work.path());
         command
-            .current_dir(work.path())
-            .env("HOME", work.path())
             .env("NCBI_CONFIG_PATH", work.path())
             .env_remove("BLASTDB")
             .args(["blastdbcheck", "-db"])
@@ -1420,8 +1422,9 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
             .args(words.split(' ').map(word))
             .arg("-out")
             .arg(out)
-            .args(["-logfile", logfile])
-            .env("HOME", &home)
+            .args(["-logfile", logfile]);
+        empty_home(&mut command, &home);
+        command
             .env("NCBI_CONFIG_PATH", &home)
             .env_remove("BLASTDB")
             .current_dir(env!("CARGO_TARGET_TMPDIR"));
@@ -1533,7 +1536,9 @@ fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
     let log = TempPath::new(temp_path("search_logfile_silent_control", "log"));
     let run = |rc: bool, logfile: &std::path::Path| {
         let home = config.join(if rc { "malformed" } else { "plain" });
-        clean_losat_command()
+        let mut command = clean_losat_command();
+        empty_home(&mut command, &home);
+        command
             .arg("psiblast")
             .arg("-in_pssm")
             .arg(&*cut)
@@ -1543,7 +1548,6 @@ fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
             .arg(&*out)
             .arg("-logfile")
             .arg(logfile)
-            .env("HOME", &home)
             .env("NCBI_CONFIG_PATH", &home)
             .env_remove("BLASTDB")
             .current_dir(env!("CARGO_TARGET_TMPDIR"))

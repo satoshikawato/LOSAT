@@ -48,6 +48,9 @@ use std::process::Command;
 
 use crate::ncbi_windows_paths::text_file_as_on_linux;
 
+mod temp_support;
+use temp_support::empty_home;
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/gi_mask")
 }
@@ -330,12 +333,10 @@ fn metadata_sizes(dir: &Path) -> HashMap<String, u64> {
 
 fn run(case_dir: &Path, words: &[String]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
-        .current_dir(case_dir)
-        // `$HOME/.ncbirc` is read like the one of the current directory.
-        .env("HOME", case_dir)
-        .arg("makeblastdb")
-        .args(words);
+    command.current_dir(case_dir);
+    // `$HOME/.ncbirc` is read like the one of the current directory.
+    empty_home(&mut command, case_dir);
+    command.arg("makeblastdb").args(words);
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy().into_owned();
         if name.starts_with("LOSAT_")
@@ -546,9 +547,10 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
 /// `losat <command>` in `dir` (`command`: the program and its words, separated by single spaces),
 /// with the environment of `run`: exit status, standard output and error.
 fn losat(dir: &Path, command: &str) -> (i32, String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(dir)
-        .env("HOME", dir)
+    let mut losat = Command::new(env!("CARGO_BIN_EXE_losat"));
+    losat.current_dir(dir);
+    empty_home(&mut losat, dir);
+    let output = losat
         .env_remove("BLASTDB")
         .args(command.split(' '))
         .output()

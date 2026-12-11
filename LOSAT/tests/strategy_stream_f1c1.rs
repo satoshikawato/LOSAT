@@ -53,6 +53,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 mod temp_support;
+#[cfg(target_os = "linux")]
+use temp_support::empty_home;
 use temp_support::NULL_DEVICE;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -736,7 +738,7 @@ mod ncbi_frozen {
         cmd.current_dir(if e9 { dir.clone() } else { engine() })
             .stdin(Stdio::null());
         clean_env(&mut cmd);
-        cmd.env("HOME", &dir);
+        empty_home(&mut cmd, &dir);
         for (k, v) in &case.env {
             let val = if let Some(spec) = v.strip_prefix("{rps:").and_then(|s| s.strip_suffix('}'))
             {

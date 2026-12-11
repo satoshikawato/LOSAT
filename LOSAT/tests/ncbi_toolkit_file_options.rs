@@ -20,7 +20,7 @@ use std::process::{Command, Output};
 use crate::library_examples::example_binary;
 
 mod temp_support;
-use temp_support::SYSTEM_WIDE_REGISTRY;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -58,10 +58,9 @@ fn library_in(dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
 /// `run_in` of `binary` (the command line, or the library's example).
 fn run_binary_in(binary: &Path, dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut command = Command::new(binary);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .envs(envs.iter().copied())
         .current_dir(dir)
         .args(words)
@@ -379,10 +378,9 @@ fn a_conffile_name_that_is_not_utf8_aborts_with_its_bytes() {
     for (program, input) in searches {
         for joined in [false, true] {
             let mut command = Command::new(BIN);
+            command.env_clear().env("PATH", "/usr/bin:/bin");
+            empty_home(&mut command, "/nonexistent");
             command
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("HOME", "/nonexistent")
                 .current_dir(&dir)
                 .arg(program)
                 .args(input)

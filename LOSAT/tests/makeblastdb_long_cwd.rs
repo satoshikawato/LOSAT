@@ -22,6 +22,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::empty_home;
+
 /// The log on the standard output, the time and the seconds masked.
 const STDOUT: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 2 sequences in <S> seconds.\n\n\n";
 
@@ -80,10 +83,8 @@ fn losat(home: &Path) -> Command {
             command.env_remove(name);
         }
     }
-    command
-        .env_remove("BLASTDB")
-        .env_remove("NCBI")
-        .env("HOME", home);
+    command.env_remove("BLASTDB").env_remove("NCBI");
+    empty_home(&mut command, home);
     command
 }
 

@@ -41,7 +41,7 @@ use std::process::{Command, Output, Stdio};
 use crate::closed_pipe::closed_pipe;
 
 mod temp_support;
-use temp_support::unique_dir;
+use temp_support::{empty_home, unique_dir};
 
 /// LOSAT's text of a failed write (`cli::NativeError::write_failure`), also that of a closed
 /// pipe (the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
@@ -53,11 +53,9 @@ fn fixtures_in() -> PathBuf {
 
 fn run_makeprofiledb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
-    cmd.current_dir(dir)
-        .arg("makeprofiledb")
-        .args(words)
-        .env("HOME", dir)
-        .env("BLAST_USAGE_REPORT", "false")
+    cmd.current_dir(dir).arg("makeprofiledb").args(words);
+    empty_home(&mut cmd, dir);
+    cmd.env("BLAST_USAGE_REPORT", "false")
         .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
         .env_remove("BLASTDB")
         .env_remove("NCBI_CONFIG_PATH")
@@ -567,11 +565,9 @@ fn run_makeprofiledb_combined(dir: &Path, words: &[&str]) -> (Option<i32>, Vec<u
     let both = fs::File::create(&both_path).unwrap();
     let both_err = both.try_clone().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
-    cmd.current_dir(dir)
-        .arg("makeprofiledb")
-        .args(words)
-        .env("HOME", dir)
-        .env("TZ", "UTC")
+    cmd.current_dir(dir).arg("makeprofiledb").args(words);
+    empty_home(&mut cmd, dir);
+    cmd.env("TZ", "UTC")
         .env("BLAST_USAGE_REPORT", "false")
         .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
         .env_remove("BLASTDB")

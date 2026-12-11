@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 mod temp_support;
-use temp_support::SYSTEM_WIDE_REGISTRY;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -40,10 +40,9 @@ fn scratch(name: &str) -> PathBuf {
 /// its standard output on `stdout`.
 fn run_to(dir: &Path, program: &str, words: &[&str], stdout: Stdio) -> Output {
     let mut command = Command::new(BIN);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .env("BLAST_USAGE_REPORT", "false")
         .current_dir(dir)
         .arg(program)
@@ -316,10 +315,9 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
     let example = crate::library_examples::example_binary("library_command_line");
     let library = |program: &str, words: &[&str]| {
         let mut command = Command::new(&example);
+        command.env_clear().env("PATH", "/usr/bin:/bin");
+        empty_home(&mut command, "/nonexistent");
         command
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", "/nonexistent")
             .env("BLAST_USAGE_REPORT", "false")
             .current_dir(&dir)
             .arg(program)

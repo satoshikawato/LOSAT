@@ -147,22 +147,15 @@ pub(crate) struct RpsAux {
     pub(crate) karlin_k: Vec<f64>,
 }
 
-/// The tokens of the `.aux` text as the C++ stream's `>>` separates them: by the white space of
-/// the C locale (`isspace`, `\v` included, which `split_ascii_whitespace` does not take). Each
-/// token is cut at white space, which is ASCII, so it is a slice of `text` at character
-/// boundaries; the scan is one comparison per byte.
-fn aux_tokens(text: &str) -> impl Iterator<Item = &str> {
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    std::iter::from_fn(move || {
-        let start = at + bytes[at..].iter().position(|&b| !crate::ncbi_str::is_space(b))?;
-        let end = bytes[start..]
-            .iter()
-            .position(|&b| crate::ncbi_str::is_space(b))
-            .map_or(bytes.len(), |len| start + len);
-        at = end;
-        Some(&text[start..end])
-    })
+/// The `.aux` text with the white space of the C locale (`isspace`, which the C++ stream's `>>`
+/// skips) made that of `split_ascii_whitespace`, which takes all of it but `\v`: the text
+/// itself when it holds no `\v` (one scan), else a copy with each `\v` a space.
+fn aux_spaced(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.as_bytes().contains(&b'\x0b') {
+        std::borrow::Cow::Owned(text.replace('\x0b', " "))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
@@ -174,7 +167,8 @@ fn aux_tokens(text: &str) -> impl Iterator<Item = &str> {
 /// the stream fails and NCBI goes on with the pairs read; only the K of the profiles the
 /// database has are used.
 pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
-    let mut tokens = aux_tokens(text);
+    let text = aux_spaced(text);
+    let mut tokens = text.split_ascii_whitespace();
     let matrix = tokens.next()?.to_string();
     let gap_open = tokens.next()?.parse::<i32>().ok()?;
     let gap_extend = tokens.next()?.parse::<i32>().ok()?;
@@ -734,7 +728,7 @@ impl RpsVolumeFiles {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
         // An `.aux` of no token leaves the matrix name empty (the stream fails without throwing):
         // the files open, and the batch's score blocks fail (`RpsVolumeFault::NoMatrix`).
-        if aux_text.is_some_and(|text| aux_tokens(text).next().is_none()) {
+        if aux_text.is_some_and(|text| text.bytes().all(crate::ncbi_str::is_space)) {
             return Err(RpsVolumeFault::NoMatrix);
         }
         let aux = aux_text

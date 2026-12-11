@@ -25,6 +25,7 @@ use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::core::blast_util::BLASTAA_SIZE;
 use crate::ncbi_app::files::LineEnds;
 use crate::seqdb::rps::{RPS_BACKBONE_SIZE, RPS_HITS_PER_CELL, RPS_MAGIC_NUM_28, RPS_WORDSIZE};
+use crate::utils::decimal::push_decimal;
 use crate::utils::os_bytes::path_of_bytes;
 use crate::writedb::ofstream::{
     ended_at_closed_pipe, BasicStream, FileStreamBuf, OfStream, StreamBuf, TextOfStream,
@@ -291,6 +292,12 @@ pub(super) fn c_scientific(value: f64) -> String {
     format!("{mantissa}e{sign}{:02}", exponent.unsigned_abs())
 }
 
+/// A line of `.aux` as NCBI inserts it: the value, then a newline, each a write of its own.
+fn aux_line(aux: &mut TextOfStream, value: &[u8]) {
+    aux.write(value);
+    aux.write(b"\n");
+}
+
 impl RpsVolume {
     /// Whether the first profile has made the table (`lookup` is not null).
     pub(super) fn has_lookup(&self) -> bool {
@@ -315,26 +322,27 @@ impl RpsVolume {
         }
         self.threshold = word_threshold(option)?;
         self.lookup = Some(ThinBackbone::new(RPS_WORDSIZE));
-        let lines = [
-            self.params.matrix.clone(),
-            self.params.gap_open.to_string().into_bytes(),
-            self.params.gap_extend.to_string().into_bytes(),
-            c_scientific(0.0).into_bytes(),
-            c_scientific(0.0).into_bytes(),
-            b"0".to_vec(),
-            b"0".to_vec(),
-            format!("{:.6}", f64::from(self.params.scale_factor)).into_bytes(),
+        let zero = c_scientific(0.0);
+        let mut gaps = Vec::new();
+        push_decimal(&mut gaps, self.params.gap_open.into());
+        let gap_open_end = gaps.len();
+        push_decimal(&mut gaps, self.params.gap_extend.into());
+        let (gap_open, gap_extend) = gaps.split_at(gap_open_end);
+        let scale = format!("{:.6}", f64::from(self.params.scale_factor));
+        let lines: [&[u8]; 8] = [
+            &self.params.matrix,
+            gap_open,
+            gap_extend,
+            zero.as_bytes(),
+            zero.as_bytes(),
+            b"0",
+            b"0",
+            scale.as_bytes(),
         ];
-        for line in &lines {
-            self.aux_line(line);
+        for line in lines {
+            aux_line(&mut self.aux, line);
         }
         self.check()
-    }
-
-    /// A line of `.aux` as NCBI inserts it: the value, then a newline, each a write of its own.
-    fn aux_line(&mut self, value: &[u8]) {
-        self.aux.write(value);
-        self.aux.write(b"\n");
     }
 
     /// `Err(RpsError::Io)` naming the first file whose stream failed (a write, a seek or the
@@ -416,8 +424,10 @@ impl RpsVolume {
         bytes.clear();
         freq_rows(profile, &mut bytes)?;
         self.freq.add(&bytes, self.curr_seq_offset);
-        self.aux_line(seq_size.to_string().as_bytes());
-        self.aux_line(c_scientific(profile.kappa).as_bytes());
+        bytes.clear();
+        push_decimal(&mut bytes, seq_size as i64);
+        aux_line(&mut self.aux, &bytes);
+        aux_line(&mut self.aux, c_scientific(profile.kappa).as_bytes());
         self.curr_seq_offset = next_offset;
         self.check()
     }

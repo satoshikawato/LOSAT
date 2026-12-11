@@ -78,19 +78,15 @@ impl LineEnds {
     // through this (`OutputFile`: LOSAT's programs write their bytes as they are on every
     // platform).
     /// The bytes that NCBI's file stream opened in text mode on this platform writes to its file
-    /// for `text`: on Windows each `\n` as `\r\n`, elsewhere `text` as it is.
+    /// for `text`: on Windows each `\n` as `\r\n`, elsewhere `text` as it is. Inline: off Windows
+    /// a text stream's write (`crate::writedb::ofstream::TextBuf`) is then a binary stream's
+    /// write after one comparison.
+    #[inline]
     pub(crate) fn text_file_bytes(self, text: &[u8]) -> Cow<'_, [u8]> {
-        if self != LineEnds::Windows || !text.contains(&b'\n') {
+        if self != LineEnds::Windows {
             return Cow::Borrowed(text);
         }
-        let mut out = Vec::with_capacity(text.len() * 2);
-        for &byte in text {
-            if byte == b'\n' {
-                out.push(b'\r');
-            }
-            out.push(byte);
-        }
-        Cow::Owned(out)
+        crlf_text(text)
     }
 
     /// What a stream opened in text mode on this platform reads of a file of `bytes` (`TextMode`):
@@ -105,6 +101,22 @@ impl LineEnds {
         text.finish(&mut out);
         out
     }
+}
+
+/// `text` as the text mode of Windows writes it (`LineEnds::text_file_bytes`): each `\n` as
+/// `\r\n`.
+fn crlf_text(text: &[u8]) -> Cow<'_, [u8]> {
+    if !text.contains(&b'\n') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = Vec::with_capacity(text.len() * 2);
+    for &byte in text {
+        if byte == b'\n' {
+            out.push(b'\r');
+        }
+        out.push(byte);
+    }
+    Cow::Owned(out)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:580-585

@@ -58,7 +58,10 @@ fn the_aux_text_is_read_as_the_streams_do() {
     for tail in ["7\n", "junk\n", "7\nK\n", "7\n1.5\nmore\n"] {
         let kept = parse_aux(&format!("{AUX}{tail}")).unwrap();
         assert_eq!(kept.karlin_k[..2], aux.karlin_k[..], "{tail:?}");
-        assert_eq!(kept.karlin_k.len(), 2 + usize::from(tail.starts_with("7\n1.5")));
+        assert_eq!(
+            kept.karlin_k.len(),
+            2 + usize::from(tail.starts_with("7\n1.5"))
+        );
     }
     // A token of the header of the wrong kind, or a header that is not complete: no values.
     assert!(parse_aux(&AUX.replace("\n11\n", "\neleven\n")).is_none());
@@ -72,7 +75,7 @@ fn the_aux_text_is_read_as_the_streams_do() {
 // locale.
 /// The `.aux` that makeprofiledb writes on Windows (`\r\n`) reads as the one it writes on Linux,
 /// on every platform; one whose separators are only `\v` too; the bytes from a Ctrl-Z on are not
-/// read on Windows only (elsewhere the byte is part of a token).
+/// read on Windows only (elsewhere the byte is part of the token it is in).
 #[test]
 fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
     let dir = scratch("aux-text");
@@ -83,17 +86,22 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
     let linux = aux(AUX).unwrap();
     assert_eq!(aux(&AUX.replace('\n', "\r\n")), Ok(linux.clone()));
     assert_eq!(aux(&AUX.replace('\n', "\x0b")), Ok(linux.clone()));
-    // Windows' stream ends at the first Ctrl-Z, elsewhere the byte is part of a token. A Ctrl-Z
-    // behind the K of the first pair: that K is read as the last one on Windows, and is not a
-    // number elsewhere (the pairs end before it).
-    let cut = AUX.replace("4.1e-02\n", "4.1e-02\x1a\n");
+    // Windows' stream ends at the first Ctrl-Z; elsewhere the byte is read as any byte that is
+    // not white space. A Ctrl-Z behind the matrix name: on Windows the text ends there, so the
+    // header is not complete (no values); elsewhere it is the last byte of the name, which `>>`
+    // of a string reads up to the white space after it, and the rest of the file reads as before.
+    let cut = AUX.replacen("BLOSUM62\n", "BLOSUM62\x1a\n", 1);
     let read_as = |line_ends: LineEnds| {
         let text = line_ends.text_mode_read(cut.clone().into_bytes());
-        parse_aux(&String::from_utf8(text).unwrap()).unwrap().karlin_k
+        parse_aux(&String::from_utf8(text).unwrap())
     };
-    assert_eq!(read_as(LineEnds::Windows), [0.041]);
-    assert_eq!(read_as(LineEnds::Unix), [] as [f64; 0]);
-    assert_eq!(read_as(LineEnds::Darwin), [] as [f64; 0]);
+    assert_eq!(read_as(LineEnds::Windows), None);
+    let named = RpsAux {
+        matrix: "BLOSUM62\x1a".to_string(),
+        ..linux.clone()
+    };
+    assert_eq!(read_as(LineEnds::Unix), Some(named.clone()));
+    assert_eq!(read_as(LineEnds::Darwin), Some(named));
     // The file's stream of this platform reads it as that platform's text mode does.
     let path = dir.join("cut.aux");
     std::fs::write(&path, &cut).unwrap();

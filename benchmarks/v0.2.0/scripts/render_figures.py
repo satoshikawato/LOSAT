@@ -1136,13 +1136,28 @@ def _seg_box_dist(p: tuple[float, float], q: tuple[float, float], bb: object) ->
     return min(_point_box_dist(*p, bb), _point_box_dist(*q, bb), *(to_seg(x, y) for x in (bb.x0, bb.x1) for y in (bb.y0, bb.y1)))
 
 
+def _seg_seg_dist(p: tuple[float, float], q: tuple[float, float], r: tuple[float, float], s: tuple[float, float]) -> float:
+    """Distance between segments p-q and r-s (display coords; 0 when they cross or touch): when apart, the nearest pair
+    has an end of one of them."""
+    if _segs_cross(p, q, r, s):
+        return 0.0
+
+    def to_seg(c: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        n2 = dx * dx + dy * dy
+        t = 0.0 if n2 == 0 else min(1.0, max(0.0, ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / n2))
+        return math.hypot(c[0] - a[0] - t * dx, c[1] - a[1] - t * dy)
+
+    return min(to_seg(p, r, s), to_seg(q, r, s), to_seg(r, p, q), to_seg(s, p, q))
+
+
 def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object]) -> None:
     """The one placer for data labels inside an axes (Fig 3 a-d, Fig 4 a, Fig 4 b memory, Fig 4 c). Call once the
     axes' limits and fixed texts are final. Items (text, spots, text style, own points) are placed one by one, the item
     with the fewest free spots among the fixed obstacles first (list order among equals). A spot is free when the text
     box is inside the axes and 1.5 pt clear of every line (data or reference line, or an arrow drawn between two data
     points), marker and text (fixed, or a label placed before; 6 pt from markers when the label has a leader, so it is
-    not read as their label), the leader (a segment) 1.5 pt clear of every text, crossing no leader placed before and
+    not read as their label), the leader (a segment) 1.5 pt clear of every text and of every leader placed before and
     clear of every marker but its own; and the label reads as the label of its own points. The data elements are the line
     segments, markers and arrows between two data points (an annotation without text) drawn in data coordinates (not
     gridlines or reference lines); a label's own ones are drawn only for its own points: a segment's two ends, a
@@ -1246,9 +1261,9 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
         mp = pad if lead is None else far  # a label away from its point keeps off other points' markers
         yield from (bb.x0 - r - mp < qx < bb.x1 + r + mp and bb.y0 - r - mp < qy < bb.y1 + r + mp for qx, qy, r in dots)
         yield from (bb.overlaps(o.padded(pad)) for o in boxes)
-        if lead is not None:  # a leader passes no text, crosses no leader placed before and passes no marker but its own
+        if lead is not None:  # a leader keeps pad off every text and every leader placed before, and passes no marker but its own
             yield from (_seg_hits_box(lead[0], lead[1], o.padded(pad)) for o in boxes)
-            yield from (_segs_cross(lead[0], lead[1], p, q) for p, q in leads)
+            yield from (_seg_seg_dist(lead[0], lead[1], p, q) < pad for p, q in leads)
             lx, ly = lead[2]
             yield from (_seg_hits_box(lead[0], lead[1], mtransforms.Bbox.from_extents(qx - r - pad, qy - r - pad, qx + r + pad, qy + r + pad))
                         for qx, qy, r in dots if math.hypot(qx - lx, qy - ly) > r)
@@ -2353,11 +2368,13 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ax.scatter(xs, [y0, yn, yl], marker=mk, s=[48, 42, 62], color=col, edgecolors=theme["surface"], linewidths=0.8, zorder=5)
             ax.text(-0.07, 10.0 ** yp_l, f"{lbl[r['mode_label']]}\n{fmt_fn(y0)}", ha="right", va="center", fontsize=7.4, fontweight="semibold", color=col)
             ratio_lbl = fmt_frac(y0 / yl, True) if is_mem else fmt_fold(y0 / yl, True)
+            # The leader ends at its label's left middle (relpos), not at the text centre: every anchor is at x = 2.0 and
+            # every label starts at x = 2.14, so each leader stays left of every label, whatever spread_labels moves.
             ax.annotate(
                 f"{lbl[r['mode_label']]}: {fmt_fn(yl)} ({ratio_lbl})",
                 xy=(2.0, yl), xytext=(2.14, 10.0 ** yp_r), ha="left", va="center",
                 fontsize=7.4, fontweight="bold", color=col,
-                arrowprops=dict(arrowstyle="-", color=col, alpha=0.45, lw=0.8, shrinkA=2, shrinkB=4),
+                arrowprops=dict(arrowstyle="-", color=col, alpha=0.45, lw=0.8, shrinkA=2, shrinkB=4, relpos=(0.0, 0.5)),
             )
 
         ax.set_yscale("log"); ax.set_xlim(-0.62, 3.05); ax.set_ylim(y_lo, y_hi)

@@ -14,6 +14,7 @@ pub(crate) mod stream;
 pub(crate) mod volume;
 
 use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
+use crate::ncbi_app::files::LineEnds;
 
 /// The name in LOSAT's refusals.
 pub(crate) const PROGRAM: &str = "MAKEMBINDEX";
@@ -65,6 +66,13 @@ pub(crate) struct Options {
     pub(crate) max_index_size: u64,
     /// `stat_file_name`; `None` for the empty name.
     pub(crate) stat_file_name: Option<Vec<u8>>,
+    /// Not NCBI's option: the text mode of NCBI's streams opened without `ios::binary` on the
+    /// platform (`LineEnds::text_file_bytes`), which write the `-stat` file, `<volume>.map` and
+    /// the super header `<volume>.shd` (`LineEnds::HOST`; a test sets another platform's).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1409-1414
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1749-1751
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:245
+    pub(crate) text_line_ends: LineEnds,
 }
 
 impl Options {
@@ -82,6 +90,7 @@ impl Options {
             chunk_overlap: DBSEQ_CHUNK_OVERLAP as u64,
             max_index_size: 1536,
             stat_file_name: None,
+            text_line_ends: LineEnds::HOST,
         }
     }
 }

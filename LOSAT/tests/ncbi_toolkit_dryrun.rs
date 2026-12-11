@@ -22,6 +22,9 @@ use std::process::{Command, Output};
 
 use crate::library_examples::example_binary;
 
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 fn scratch(name: &str) -> PathBuf {
@@ -65,10 +68,9 @@ fn in_library(program: &str) -> bool {
 /// `run_in` of `binary` (the command line, or the library's example).
 fn run_binary_in(binary: &Path, dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut command = Command::new(binary);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .envs(envs.iter().copied())
         .current_dir(dir)
         .args(words)
@@ -275,7 +277,7 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
             ("", &[("OBJECTS_PACK_TEXTID", "0")]),
         ] {
             if !registry.is_empty() {
-                fs::write(dir.join(".ncbirc"), registry).unwrap();
+                fs::write(dir.join(SYSTEM_WIDE_REGISTRY), registry).unwrap();
             }
             let plain = run_in(&dir, &words_of(program, words, &["-out", "o"], false), envs);
             let dry = run_in(&dir, &words_of(program, words, &["-dryrun"], false), envs);
@@ -315,7 +317,7 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
                     "{program} {registry:?} {envs:?}: the library"
                 );
             }
-            let _ = fs::remove_file(dir.join(".ncbirc"));
+            let _ = fs::remove_file(dir.join(SYSTEM_WIDE_REGISTRY));
             let _ = fs::remove_file(dir.join("o"));
         }
     }

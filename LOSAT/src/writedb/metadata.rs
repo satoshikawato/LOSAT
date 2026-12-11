@@ -415,6 +415,10 @@ impl<'a, B: StreamBuf> OStreamBuffer<'a, B> {
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:921-948
     // `BiggerBufferSize` doubles (strbuffer.cpp:48-52).
+    // Out of line: it writes the buffer to the stream once per 4,096 bytes, and inlined into the
+    // byte-by-byte `put_char` it would keep that out of `write_json_string` (a call per byte).
+    #[cold]
+    #[inline(never)]
     fn do_reserve(&mut self, count: usize) -> Result<usize, IoException> {
         self.flush_buffer(false)?;
         let need_size = self.current + count;

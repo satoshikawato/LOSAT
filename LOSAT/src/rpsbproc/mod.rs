@@ -914,7 +914,10 @@ fn run_ready(args: &RpsbprocArgs, ready: Ready, diag: Diagnostics) -> Outcome {
     }
     // `Ready` has the `-o` file when the run names one (`init` failed otherwise).
     let stream = match out {
-        Some(file) => crate::report::ostream::ReportStream::tool_file(Box::new(file), "rpsbproc"),
+        Some(file) => {
+            let stdio = crate::cli::NcbiStdio::of_file(&file);
+            crate::report::ostream::ReportStream::tool_file(Box::new(file), stdio, "rpsbproc")
+        }
         None => crate::report::ostream::ReportStream::tool_standard_output("rpsbproc"),
     };
     let mut report = Report::new(stream, args.quiet, diag);

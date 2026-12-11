@@ -94,6 +94,7 @@ fn section(
 ) -> String {
     let mut hsps = Hsps::of_translated_nucleotides();
     hsps.set_query_bioseq(own);
+    hsps.set_query_length(probe.query.0.len());
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, sframe, btop) in rows {
         let hit = hit(
@@ -1339,6 +1340,7 @@ fn thrown(
 ) -> NcbiException {
     let mut hsps = Hsps::of_translated_nucleotides();
     hsps.set_query_bioseq(own);
+    hsps.set_query_length(probe.query.0.len());
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, sframe, btop) in rows {
         let hit = hit(

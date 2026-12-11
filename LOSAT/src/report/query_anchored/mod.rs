@@ -165,6 +165,11 @@ pub(crate) struct Hsps {
     /// Whether the query's Bioseq is a protein (`IsProtein`, `CAlnMixSeq::m_IsAA`): the
     /// program's query's. A query row of `other_queries` has its own (`Hsps::hsp`).
     query_protein: bool,
+    /// The length of the query's record (`GetBioseqLength` of the query's Bioseq) in a section of
+    /// a translated query (`set_query_length`), of which `s_GetFrame` takes the frame of a
+    /// minus-strand query row (`prepare_rows`); 0 in the other sections, whose query rows are
+    /// not of width 3 on the minus strand.
+    query_length: usize,
     /// Whether the subjects' Bioseqs are proteins as the program's are: each HSP's
     /// `Hsp::subject_protein` unless NCBI's scope finds another's (`subject_proteins`).
     subject_protein: bool,
@@ -195,6 +200,7 @@ impl Default for Hsps {
             subject_width: 1,
             translate_nuc_to_nuc: false,
             query_protein: true,
+            query_length: 0,
             subject_protein: true,
             subject_proteins: Vec::new(),
             other_queries: Vec::new(),
@@ -295,6 +301,12 @@ impl Hsps {
     /// Marks subject `subject` as the query's own Bioseq (`query_bioseq`).
     pub(crate) fn set_query_bioseq(&mut self, subject: u32) {
         self.query_bioseq = Some(subject);
+    }
+
+    /// Sets the length of the translated query's record (`query_length`): the one that its HSPs'
+    /// rows are made in (`seqalign::translated_row_segments`).
+    pub(crate) fn set_query_length(&mut self, length: usize) {
+        self.query_length = length;
     }
 
     /// Marks the query's Bioseq as not a protein (`other_queries`): a PSSM query of the molecule
@@ -1340,8 +1352,8 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
         // A row that `x_PrepareRowData` cannot translate (`aln_vec::UnknownGeneticCode`) throws
         // inside the `try` of the group, after its heading and before any line of it: NCBI
         // writes nothing more of the group. The query's row of width 3 in the merged map takes
-        // the frame of its positions, the group's on the minus strand (`prepare_rows`).
-        let rows = match prepare_rows(&map, line_length, K_GROUP_FRAMES[*group], sequences) {
+        // the frame of its positions (`prepare_rows`).
+        let rows = match prepare_rows(&map, line_length, hsps.query_length, sequences) {
             Err(error)
                 if aln_vec::UnknownGeneticCode::is(&error)
                     || aln_vec::TranslateNaToAa::is(&error) =>
@@ -1527,9 +1539,6 @@ impl std::fmt::Display for UnreadableMergeRefusal {
 
 impl std::error::Error for UnreadableMergeRefusal {}
 
-/// The query's frame of each frame group (`k_FrameConversion` as numbers).
-const K_GROUP_FRAMES: [i8; K_NUM_FRAME] = [1, 2, 3, -1, -2, -3];
-
 /// How NCBI BLAST+'s merge of a query-anchored section stops before the section's first byte,
 /// where the report ends (`merge_stop`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1677,12 +1686,13 @@ struct RowData {
 /// of the group starts in it), and in the first group also where that position is a BLASTX HSP's of
 /// length 0 of another frame (`HspStrands::no_widths`) or the BLASTP section's. A merge with
 /// `fPreserveRows` puts its first row on the plus strand; only one with `fForceTranslation`
-/// (BLASTX's minus frames, TBLASTX) can put it on the minus strand, whose frame `s_GetFrame` takes
-/// of its last position and the record's length: there the row takes the group's frame
-/// (`group_frame`), which is that one wherever the row's HSPs are of the group's frame (every HSP
-/// but one whose query row starts with a gap, `HspStrands::master_frame`). The subjects' masks have
-/// none (`Mask`), so `x_OutputSeq` (where `locFrame` equals `frame`) shows none on a subject's row
-/// of width 3 (TBLASTN's, TBLASTX's).
+/// (BLASTX's minus frames, TBLASTX) can put it on the minus strand, where it is the frame of its
+/// last position (`GetSeqStop`) counted from the end of the query's record (`query_length`,
+/// `Hsps::set_query_length`): that of the HSP whose query row ends the row, also where it is not
+/// the group's (an HSP whose query row starts with a gap is in the group of the record's length,
+/// `HspStrands::master_frame`; `query_row_frame`). The subjects' masks have none (`Mask`), so
+/// `x_OutputSeq` (where `locFrame` equals `frame`) shows none on a subject's row of width 3
+/// (TBLASTN's, TBLASTX's).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:483-489
 /// (`m_PositiveStrand` of the first row: `aln_mix::Mix::place`.)
@@ -1695,7 +1705,7 @@ struct RowData {
 fn prepare_rows(
     map: &AlnMap<'_>,
     line_length: usize,
-    group_frame: i8,
+    query_length: usize,
     sequences: &dyn Sequences,
 ) -> io::Result<RowData> {
     let num_rows = map.num_rows();
@@ -1747,14 +1757,27 @@ fn prepare_rows(
             Some(0)
         } else if row != 0 {
             None
-        } else if map.is_positive_strand(0) {
-            Some((map.seq_start(0) % 3) as i8 + 1)
         } else {
-            Some(group_frame)
+            Some(query_row_frame(map, query_length))
         };
         data.masked.push(frame.map(|frame| (index, frame)));
     }
     Ok(data)
+}
+
+/// `s_GetFrame` of the query's row (row 0) of width 3 in the merged map `map`, of a query whose
+/// record has `query_length` letters: on the plus strand the frame of its first position
+/// (`GetSeqStart`), on the minus strand that of its last position (`GetSeqStop`) counted from the
+/// record's end, `-((length - stop - 1) % 3 + 1)` (a signed remainder, as NCBI's `int`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422
+fn query_row_frame(map: &AlnMap<'_>, query_length: usize) -> i8 {
+    if map.is_positive_strand(0) {
+        (map.seq_start(0) % 3) as i8 + 1
+    } else {
+        let from_end = query_length as i64 - map.seq_stop(0) as i64 - 1;
+        -((from_end % 3) as i8 + 1)
+    }
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4291-4338

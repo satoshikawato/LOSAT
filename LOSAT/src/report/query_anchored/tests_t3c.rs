@@ -109,6 +109,7 @@ fn section(
     } else {
         Hsps::of_translated_query()
     };
+    hsps.set_query_length(probe.query.len());
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, sframe, btop) in rows {
         let hit = hit(

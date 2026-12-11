@@ -12,6 +12,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const P0: &str = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
 const P1: &str = "MKVLAAGIVGLLLAAQPAMAWSHPQFEKGGSGGSAWSHPQFEK";
 
@@ -31,9 +34,9 @@ fn losat(dir: &Path, args: &[&str]) -> Output {
             command.env_remove(&name);
         }
     }
+    command.env("NCBI_CONFIG_PATH", dir);
+    empty_home(&mut command, dir);
     command
-        .env("NCBI_CONFIG_PATH", dir)
-        .env("HOME", dir)
         .env("TZ", "UTC")
         .env("LC_ALL", "C")
         .env("BLAST_USAGE_REPORT", "false")

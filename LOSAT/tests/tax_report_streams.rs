@@ -30,6 +30,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// The taxonomy database's text of B's lookup (`offset_last_past_end`).
@@ -147,7 +150,7 @@ fn losat(program: &str, dir: &Path, threads: &str) -> Command {
     // `prlimit --fsize` limits every file the run writes, and the caller's log may already be
     // past the room.
     command.env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
-    command.env("HOME", dir).env("USERPROFILE", dir);
+    empty_home(&mut command, dir);
     command
 }
 

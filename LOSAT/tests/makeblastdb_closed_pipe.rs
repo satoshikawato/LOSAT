@@ -27,6 +27,9 @@ use crate::closed_pipe::closed_pipe;
 use crate::lmdb_pages::lmdb_pages_check;
 use crate::mac_file_buffer::{ncbi_file_on_this_host, MacFile};
 
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROT: &str = ">sp|P12345|AAA_HUMAN Alpha protein\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n";
@@ -69,9 +72,9 @@ fn makeblastdb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
 /// `stderr`.
 fn makeblastdb_with(dir: &Path, words: &[&str], stdout: Stdio, stderr: Stdio) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command.current_dir(dir);
+    empty_home(&mut command, dir);
     command
-        .current_dir(dir)
-        .env("HOME", dir)
         .arg("makeblastdb")
         .args(words)
         .stdin(Stdio::null())
@@ -251,9 +254,9 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
     ] {
         let dir = TempDir::new(name);
         let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command.current_dir(&dir.0);
+        empty_home(&mut command, &dir.0);
         command
-            .current_dir(&dir.0)
-            .env("HOME", &dir.0)
             .arg("makeblastdb")
             .args(["-in", "-", "-out", "p/d", "-title", "t"])
             .args(words)
@@ -572,8 +575,9 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
             .arg("makeblastdb")
             .args(row.words)
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", dir)
+            .env("PATH", "/usr/bin:/bin");
+        empty_home(&mut command, dir);
+        command
             .env("TZ", "UTC")
             .env("LC_ALL", "C")
             .env("NCBI_CONFIG_PATH", dir)
@@ -587,7 +591,11 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
             command.env("LLVM_PROFILE_FILE", profile);
         }
         if matches!(row.setting, Setting::Ncbirc | Setting::NcbircReport) {
-            std::fs::write(dir.join(".ncbirc"), "[BLAST]\nBLASTDB=db\ngarbage\n").unwrap();
+            std::fs::write(
+                dir.join(SYSTEM_WIDE_REGISTRY),
+                "[BLAST]\nBLASTDB=db\ngarbage\n",
+            )
+            .unwrap();
         }
         if !matches!(row.setting, Setting::NcbircReport) {
             command.env("BLAST_USAGE_REPORT", "false");
@@ -612,7 +620,7 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
         }
         let mut made = Vec::new();
         files_under(dir, dir, &mut made);
-        made.retain(|(name, _)| !inputs.contains(name) && name != ".ncbirc");
+        made.retain(|(name, _)| !inputs.contains(name) && name != SYSTEM_WIDE_REGISTRY);
         made.sort();
         let names_made: Vec<&str> = made.iter().map(|(name, _)| name.as_str()).collect();
         let names_want: Vec<&str> = row.files.iter().map(|(name, _, _)| *name).collect();

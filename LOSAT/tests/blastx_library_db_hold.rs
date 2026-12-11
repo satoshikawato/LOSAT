@@ -20,6 +20,9 @@ use std::process::Command;
 
 use crate::library_examples::example_binary;
 
+mod temp_support;
+use temp_support::empty_home;
+
 fn engine() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
@@ -47,7 +50,7 @@ fn clear_environment(command: &mut Command, home: &Path) {
             command.env_remove(name);
         }
     }
-    command.env("HOME", home).env("USERPROFILE", home);
+    empty_home(command, home);
 }
 
 /// A temporary directory of this test, removed at its end.

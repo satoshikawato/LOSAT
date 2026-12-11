@@ -1,0 +1,31 @@
+name: Auto-merge trigger
+
+# Unprivileged pull_request signal for .github/workflows/auto-merge.yml.
+#
+# GitHub blocks pull_request_target by default in public repositories since 2026-12-02, while a
+# pull_request workflow executes the YAML from the pull request's merge commit. Keeping the
+# pull_request listener in this zero-permission, secret-free workflow and moving token access into
+# auto-merge.yml (on: workflow_run, which GitHub always executes from main's copy on refs/heads/main)
+# prevents a pull request branch that edits .github/workflows/ from reading privileged secrets.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  trigger:
+    name: signal ready pull request
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !(github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.base.ref == 'main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Signal ready pull request
+        run: echo "Signalling auto-merge check for pull request #$PR_NUMBER."

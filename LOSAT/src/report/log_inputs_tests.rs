@@ -1577,8 +1577,6 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
             filtering_dbs: &[dir.join("f").to_str().unwrap()],
             strategy: None,
         },
-        "0",
-        false,
     );
     let has = |name: &str| {
         read.iter()
@@ -1670,6 +1668,42 @@ fn strategy_and_archive_databases_are_refused() {
     }
     for name in ["a.asn", "bn.nin", "bn.nsq", "bn.nni"] {
         assert!(web_reads(&pairwise, name), "Web {name}");
+    }
+    // So does every other report that shows the subjects (WQA DECISIONS 186, the native open
+    // trace of a blastn archive): XML, the tabular ones, JSON and XML2 to a file, SAM and the
+    // organism report.
+    let with_out = |mut words: Vec<OsString>, out: &str| {
+        words.extend(["-out".into(), dir.join(out).into_os_string()]);
+        words
+    };
+    for outfmt in [
+        "5", "6", "7", "10", "13", "14", "15", "16", "17", "18", "20",
+    ] {
+        let shown = with_out(formatter(outfmt), "report");
+        for name in ["bn.nin", "bn.nsq", "bn.nhr", "bn.nni"] {
+            assert!(
+                refused("blast_formatter", &shown, &dir.join(name)),
+                "{outfmt} {name}"
+            );
+            assert!(web_reads(&shown, name), "Web {outfmt} {name}");
+        }
+    }
+    // JSON and XML2 on the standard output end with NCBI's error after the database opens.
+    for outfmt in ["13", "14"] {
+        let stdout = formatter(outfmt);
+        let mut dash = formatter(outfmt);
+        dash.extend(["-out".into(), "-".into()]);
+        for words in [&stdout, &dash] {
+            assert!(refused("blast_formatter", words, &dir.join("bn.nin")));
+            assert!(web_reads(words, "bn.nin"));
+            for name in ["bn.nsq", "bn.nhr", "bn.nni"] {
+                assert!(
+                    !refused("blast_formatter", words, &dir.join(name)),
+                    "{outfmt} {name}"
+                );
+                assert!(!web_reads(words, name), "Web {outfmt} {name}");
+            }
+        }
     }
     // The Seq-align report opens the database without its sequences.
     let seqalign = formatter("8");
@@ -2283,4 +2317,74 @@ fn a_gi_file_out_that_cannot_be_made_reads_no_gi_file_in() {
     }
     assert!(!dir.join("o.bgl").exists(), "the check made -gi_file_out");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D35 (WQA DECISIONS 62, 186), as the native open trace shows it: blast_formatter's
+// reports of a database object look the database's subjects up in the taxonomy name database,
+// its formats 8, 9, 11 and 12 do not, and its report of a `-subject` object looks every taxid up for
+// the plural names; LOSAT Web's list (`tool_database_files`) reads the same use as the command
+// line (`db_use`). `taxdb.bti` is listed where the run looks for it, found or not.
+#[test]
+fn blast_formatter_looks_for_the_taxonomy_names_where_its_report_prints_them() {
+    let db = [(b"protdb/tfp".to_vec(), SeqType::Protein)];
+    let has_index = |files: &[Vec<u8>]| files.iter().any(|file| file.ends_with(b"taxdb.bti"));
+    for (fmt, database, every_taxid) in [
+        ("0", true, false),
+        ("4", true, false),
+        ("5", true, false),
+        ("6", true, false),
+        ("7", true, false),
+        ("10", true, false),
+        ("6 std sscinames", true, true),
+        // JSON and XML2 on the standard output: NCBI's error after the database opens.
+        ("13", false, false),
+        ("14", false, false),
+        ("15", true, false),
+        ("16", true, false),
+        ("17", true, false),
+        ("18", true, false),
+        ("20", true, false),
+        ("8", false, false),
+        ("9", false, false),
+        ("11", false, false),
+        ("12", false, false),
+    ] {
+        let words = ["-archive", "a.asn", "-outfmt", fmt];
+        let run_use = db_use("blast_formatter", &words);
+        assert_eq!(run_use.database_looks_for_taxonomy(), database, "{fmt}");
+        assert_eq!(run_use.reads_taxonomy_names(false), every_taxid, "{fmt}");
+        let with_db = tool_database_files("blast_formatter", &words, &db, run_use);
+        assert_eq!(
+            has_index(&with_db),
+            database || every_taxid,
+            "{fmt}, a database"
+        );
+        let without = tool_database_files("blast_formatter", &words, &[], run_use);
+        assert_eq!(has_index(&without), every_taxid, "{fmt}, no database");
+    }
+    // The default format is the pairwise report.
+    assert!(db_use("blast_formatter", &["-archive", "a.asn"]).database_looks_for_taxonomy());
+    // JSON and XML2 to a file read the subjects.
+    for fmt in ["13", "14"] {
+        let words = ["-archive", "a.asn", "-outfmt", fmt, "-out", "x"];
+        assert!(
+            db_use("blast_formatter", &words).database_looks_for_taxonomy(),
+            "{fmt}"
+        );
+    }
+}
+
+// Line WQA D35: deltablast's domain database (`-rpsdb`) is not a database whose subjects are
+// looked up in the taxonomy name database (the native open trace of `-subject ... -outfmt 6`
+// touches no taxonomy file); its `-db` is, and its reports that look every taxid up are.
+#[test]
+fn deltablast_s_domain_database_looks_for_no_taxonomy_names() {
+    assert!(!DbUse::CDD_DELTA_SEARCH.database_looks_for_taxonomy());
+    assert!(DbUse::of_program("deltablast").database_looks_for_taxonomy());
+    let subject = ["-subject", "s.faa", "-rpsdb", "cdd"];
+    for (fmt, every_taxid) in [("6", false), ("18", true), ("6 std sscinames", true)] {
+        let words = [&subject[..], &["-outfmt", fmt]].concat();
+        let run_use = db_use("deltablast", &words);
+        assert_eq!(run_use.reads_taxonomy_names(false), every_taxid, "{fmt}");
+    }
 }

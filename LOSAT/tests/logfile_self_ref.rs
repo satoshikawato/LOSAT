@@ -954,6 +954,415 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// Line WQA D35 (WQA DECISIONS 62): the taxonomy files that a run looks for along its search path
+// (the working directory first, then `BLASTDB`) are files it reads, as the native open trace shows
+// them: `taxdb.bti` up to the first found and the `taxdb.btd` beside it, for every search of a
+// database whatever its format and for a `-subject` search whose report looks every taxid up;
+// `taxonomy4blast.sqlite3` likewise for a taxonomy filter that is widened. A `-logfile` of such a
+// name would be found by the run in place of the user's file (the names of outfmt 18 lost), so it
+// is refused, before the file is made; a name that the run does not look at is the run's log.
+#[test]
+fn taxonomy_files_that_the_run_looks_for_are_refused() {
+    let dir = fresh_dir("d35-taxonomy");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let folder = dir.join("protdb");
+    fs::create_dir_all(&folder).unwrap();
+    for entry in fs::read_dir(tests.join("db_search/taxfilter")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        if name.starts_with("tfp.") || name == "taxonomy4blast.sqlite3" {
+            fs::copy(&path, folder.join(&name)).unwrap();
+        }
+    }
+    for name in ["taxdb.bti", "taxdb.btd"] {
+        fs::copy(tests.join("seqdb/taxdb/good").join(name), folder.join(name)).unwrap();
+    }
+    fs::copy(tests.join("db_search/taxfilter/q.faa"), dir.join("q.faa")).unwrap();
+    let blastdb = [("BLASTDB", "protdb")];
+    let search = |extra: &[&str], log: &str| -> Vec<String> {
+        let mut args: Vec<String> = ["blastp", "-query", "q.faa", "-num_threads", "1"]
+            .iter()
+            .map(|word| word.to_string())
+            .collect();
+        args.extend(extra.iter().map(|word| word.to_string()));
+        args.extend(["-logfile".to_string(), log.to_string()]);
+        args
+    };
+    let refused = |args: &[String], made: &str, label: &str| {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = run_in(&dir, &words, &blastdb);
+        assert_refused_and_unchanged(&out, &[], label);
+        assert!(!dir.join(made).exists(), "{label}: {made} was made");
+    };
+    let runs = |args: &[String], made: &str, label: &str| -> Vec<u8> {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = run_in(&dir, &words, &blastdb);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+        let _ = fs::remove_file(dir.join(made));
+        out.stdout
+    };
+    let db = ["-db", "protdb/tfp"];
+    // A search of a database: every format looks for `taxdb.bti` in the working directory first.
+    for fmt in [
+        "0",
+        "6",
+        "7",
+        "6 qseqid evalue",
+        "8",
+        "11",
+        "18",
+        "6 std sscinames",
+    ] {
+        let args = search(&[&db[..], &["-outfmt", fmt]].concat(), "taxdb.bti");
+        refused(&args, "taxdb.bti", &format!("-db outfmt {fmt}: taxdb.bti"));
+    }
+    // The data file beside the index found in `BLASTDB`, and the user's own files there.
+    for name in ["protdb/taxdb.btd", "protdb/taxdb.bti"] {
+        let before = snapshot(&dir.join(name));
+        let args = search(&[&db[..], &["-outfmt", "6"]].concat(), name);
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = run_in(&dir, &words, &blastdb);
+        assert_refused_and_unchanged(&out, &[(&dir.join(name), &before)], name);
+    }
+    // `taxdb.btd` in the working directory is not looked at (the index is found in `BLASTDB`).
+    runs(
+        &search(&[&db[..], &["-outfmt", "6"]].concat(), "taxdb.btd"),
+        "taxdb.btd",
+        "-db taxdb.btd",
+    );
+    // A widened taxonomy filter looks for `taxonomy4blast.sqlite3` the same way.
+    let taxids = [&db[..], &["-outfmt", "6", "-taxids", "9606"]].concat();
+    refused(
+        &search(&taxids, "taxonomy4blast.sqlite3"),
+        "taxonomy4blast.sqlite3",
+        "-taxids: taxonomy4blast.sqlite3",
+    );
+    let kept = [&taxids[..], &["-no_taxid_expansion"]].concat();
+    runs(
+        &search(&kept, "taxonomy4blast.sqlite3"),
+        "taxonomy4blast.sqlite3",
+        "-no_taxid_expansion: taxonomy4blast.sqlite3",
+    );
+    runs(
+        &search(
+            &[&db[..], &["-outfmt", "6"]].concat(),
+            "taxonomy4blast.sqlite3",
+        ),
+        "taxonomy4blast.sqlite3",
+        "no taxonomy filter: taxonomy4blast.sqlite3",
+    );
+    // A `-subject` search looks for `taxdb.bti` only for a report that looks every taxid up; the
+    // others run with that log and write the bytes they write with another.
+    let subject = ["-subject", "q.faa"];
+    for fmt in ["18", "6 std sscinames"] {
+        let args = search(&[&subject[..], &["-outfmt", fmt]].concat(), "taxdb.bti");
+        refused(
+            &args,
+            "taxdb.bti",
+            &format!("-subject outfmt {fmt}: taxdb.bti"),
+        );
+    }
+    for fmt in ["6", "0", "6 std ssciname staxids"] {
+        let format = [&subject[..], &["-outfmt", fmt]].concat();
+        let with_bti = runs(&search(&format, "taxdb.bti"), "taxdb.bti", fmt);
+        let with_log = runs(&search(&format, "run.log"), "run.log", fmt);
+        assert_eq!(with_bti, with_log, "-subject outfmt {fmt}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Line WQA D35 on D26's databases (WQA DECISIONS 62, 63): the taxonomy name database is looked
+// for where reading a database looks its subjects up, as the native open trace shows it: the
+// database of an imported strategy (a strategy of `-subject` records only with a report that
+// looks every taxid up), blast_formatter's database objects in the reports that it writes (not in
+// the formats 8, 9, 11 and 12) and its `-subject` objects with the plural names, deltablast's
+// `-db` but not its domain database (`-rpsdb`).
+#[test]
+fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
+    let dir = fresh_dir("d35-taxonomy-reported");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let folder = dir.join("protdb");
+    fs::create_dir_all(&folder).unwrap();
+    let copy_from = |from: &Path, keep: &dyn Fn(&str) -> bool| {
+        for entry in fs::read_dir(from).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            if keep(&name) {
+                fs::copy(&path, folder.join(&name)).unwrap();
+            }
+        }
+    };
+    copy_from(&tests.join("db_search/taxfilter"), &|name| {
+        name.starts_with("tfp.")
+    });
+    copy_from(&tests.join("db_search/delta"), &|name| {
+        name.starts_with("dbs.") || name.starts_with("deltatest.")
+    });
+    for name in ["taxdb.bti", "taxdb.btd"] {
+        fs::copy(tests.join("seqdb/taxdb/good").join(name), folder.join(name)).unwrap();
+    }
+    fs::copy(tests.join("db_search/taxfilter/q.faa"), dir.join("q.faa")).unwrap();
+    for name in ["q_serpin.faa", "subj_serpin.faa"] {
+        fs::copy(tests.join("db_search/delta").join(name), dir.join(name)).unwrap();
+    }
+    let blastdb = [("BLASTDB", "protdb")];
+    let run = |args: &[&str]| run_in(&dir, args, &blastdb);
+    let made = |args: &[&str], label: &str| {
+        let out = run(args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+    };
+    let blastp_db = ["blastp", "-query", "q.faa", "-db", "protdb/tfp"];
+    let blastp_subject = ["blastp", "-query", "q.faa", "-subject", "q.faa"];
+    made(
+        &[&blastp_db[..], &["-outfmt", "11", "-out", "db.asn"]].concat(),
+        "db archive",
+    );
+    made(
+        &[&blastp_subject[..], &["-outfmt", "11", "-out", "sub.asn"]].concat(),
+        "subject archive",
+    );
+    made(
+        &[&blastp_db[..], &["-export_search_strategy", "db.str"]].concat(),
+        "db strategy",
+    );
+    made(
+        &[&blastp_subject[..], &["-export_search_strategy", "sub.str"]].concat(),
+        "subject strategy",
+    );
+    let with_log = |args: &[&str], log: &str| -> Vec<String> {
+        args.iter()
+            .copied()
+            .chain(["-logfile", log])
+            .map(str::to_string)
+            .collect()
+    };
+    let refused = |args: &[&str], label: &str| {
+        let words = with_log(args, "taxdb.bti");
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert_refused_and_unchanged(&run(&words), &[], label);
+        assert!(
+            !dir.join("taxdb.bti").exists(),
+            "{label}: taxdb.bti was made"
+        );
+    };
+    // The run is the same with the log `taxdb.bti` as with another name.
+    let runs = |args: &[&str], label: &str| {
+        let mut outs = Vec::new();
+        for log in ["taxdb.bti", "run.log"] {
+            let words = with_log(args, log);
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let out = run(&words);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{label} -logfile {log}: {stderr}"
+            );
+            let _ = fs::remove_file(dir.join(log));
+            outs.push(out.stdout);
+        }
+        assert_eq!(outs[0], outs[1], "{label}");
+    };
+    // Every report of a database object but 8, 9, 11 and 12 (WQA DECISIONS 186).
+    for (archive, fmt, refuses) in [
+        ("db.asn", "0", true),
+        ("db.asn", "5", true),
+        ("db.asn", "6", true),
+        ("db.asn", "7", true),
+        ("db.asn", "6 std sscinames", true),
+        ("db.asn", "13", true),
+        ("db.asn", "14", true),
+        ("db.asn", "15", true),
+        ("db.asn", "16", true),
+        ("db.asn", "18", true),
+        ("db.asn", "8", false),
+        ("db.asn", "11", false),
+        ("db.asn", "12", false),
+        ("sub.asn", "6 std sscinames", true),
+        ("sub.asn", "0", false),
+        ("sub.asn", "6", false),
+        ("sub.asn", "11", false),
+    ] {
+        let mut args = vec!["blast_formatter", "-archive", archive, "-outfmt", fmt];
+        // JSON and XML2 (13, 14) write their reports beside the `-out` file.
+        if matches!(fmt, "13" | "14") {
+            args.extend(["-out", "multi"]);
+        }
+        let label = format!("blast_formatter {archive} outfmt {fmt}");
+        if refuses {
+            refused(&args, &label);
+        } else {
+            runs(&args, &label);
+        }
+    }
+    for (strategy, fmt, refuses) in [
+        ("db.str", "6", true),
+        ("sub.str", "18", true),
+        ("sub.str", "6", false),
+    ] {
+        let args = [
+            "blastp",
+            "-import_search_strategy",
+            strategy,
+            "-outfmt",
+            fmt,
+        ];
+        let label = format!("-import_search_strategy {strategy} outfmt {fmt}");
+        if refuses {
+            refused(&args, &label);
+        } else {
+            runs(&args, &label);
+        }
+    }
+    let delta = [
+        "deltablast",
+        "-query",
+        "q_serpin.faa",
+        "-rpsdb",
+        "protdb/deltatest",
+    ];
+    refused(
+        &[&delta[..], &["-db", "protdb/dbs", "-outfmt", "6"]].concat(),
+        "deltablast -db",
+    );
+    let delta_subject = [&delta[..], &["-subject", "subj_serpin.faa"]].concat();
+    refused(
+        &[&delta_subject[..], &["-outfmt", "18"]].concat(),
+        "deltablast -subject outfmt 18",
+    );
+    runs(
+        &[&delta_subject[..], &["-outfmt", "6"]].concat(),
+        "deltablast -subject outfmt 6",
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Line WQA D35 (WQA DECISIONS 62, the native open trace): a run looks for
+// `taxonomy4blast.sqlite3` only to widen the taxonomy filter of its own options. The taxids of an
+// imported strategy, of an archive and of an alias file's `TAXIDLIST` are kept as they are, so
+// `-logfile taxonomy4blast.sqlite3` runs there and writes the bytes it writes with another name;
+// `blastdbcmd` looks the file up for its `-taxids` only.
+#[test]
+fn taxonomy_tree_is_looked_for_only_for_the_run_s_own_taxonomy_filter() {
+    let dir = fresh_dir("d35-taxonomy-tree");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let taxfilter = tests.join("db_search/taxfilter");
+    let folder = dir.join("protdb");
+    fs::create_dir_all(&folder).unwrap();
+    for entry in fs::read_dir(&taxfilter).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        if name.starts_with("tfp.") || name == "taxonomy4blast.sqlite3" {
+            fs::copy(&path, folder.join(&name)).unwrap();
+        }
+    }
+    for name in ["taxdb.bti", "taxdb.btd"] {
+        fs::copy(tests.join("seqdb/taxdb/good").join(name), folder.join(name)).unwrap();
+    }
+    fs::copy(taxfilter.join("q.faa"), dir.join("q.faa")).unwrap();
+    fs::write(folder.join("tl.txt"), b"9606\n").unwrap();
+    fs::write(
+        folder.join("tfpx.pal"),
+        b"TITLE tfpx\nDBLIST tfp\nTAXIDLIST tl.txt\n",
+    )
+    .unwrap();
+    let blastdb = [("BLASTDB", "protdb")];
+    let run = |args: &[&str]| run_in(&dir, args, &blastdb);
+    let taxids = [
+        "blastp",
+        "-query",
+        "q.faa",
+        "-db",
+        "protdb/tfp",
+        "-taxids",
+        "9606",
+    ];
+    for (args, label) in [
+        (
+            [&taxids[..], &["-outfmt", "11", "-out", "tx.asn"]].concat(),
+            "archive",
+        ),
+        (
+            [&taxids[..], &["-export_search_strategy", "tx.str"]].concat(),
+            "strategy",
+        ),
+    ] {
+        let out = run(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+    }
+    let with_log = |args: &[&str], log: &str| -> Vec<String> {
+        args.iter()
+            .copied()
+            .chain(["-logfile", log])
+            .map(str::to_string)
+            .collect()
+    };
+    let tree = "taxonomy4blast.sqlite3";
+    let refused = |args: &[&str], label: &str| {
+        let words = with_log(args, tree);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert_refused_and_unchanged(&run(&words), &[], label);
+        assert!(!dir.join(tree).exists(), "{label}: {tree} was made");
+    };
+    let runs = |args: &[&str], label: &str| {
+        let mut outs = Vec::new();
+        for log in [tree, "run.log"] {
+            let words = with_log(args, log);
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let out = run(&words);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{label} -logfile {log}: {stderr}"
+            );
+            let _ = fs::remove_file(dir.join(log));
+            outs.push(out.stdout);
+        }
+        assert!(!outs[0].is_empty(), "{label}: no output");
+        assert_eq!(outs[0], outs[1], "{label}");
+    };
+    refused(&[&taxids[..], &["-outfmt", "6"]].concat(), "-taxids");
+    refused(
+        &["blastdbcmd", "-db", "protdb/tfp", "-taxids", "9606"],
+        "blastdbcmd -taxids",
+    );
+    runs(
+        &[
+            "blastp",
+            "-import_search_strategy",
+            "tx.str",
+            "-outfmt",
+            "6",
+        ],
+        "strategy with taxids",
+    );
+    runs(
+        &["blast_formatter", "-archive", "tx.asn", "-outfmt", "6"],
+        "archive with taxids",
+    );
+    runs(
+        &[
+            "blastp",
+            "-query",
+            "q.faa",
+            "-db",
+            "protdb/tfpx",
+            "-outfmt",
+            "6",
+        ],
+        "alias TAXIDLIST",
+    );
+    runs(
+        &["blastdbcmd", "-db", "protdb/tfp", "-entry", "all"],
+        "blastdbcmd -entry all",
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // Line WQA D26 item 7 (D19b review follow-up): the entries that `windowmasker -mk_counts
 // -fa_list true` reads from its list file are inputs of the run, as the list file is.
 #[test]

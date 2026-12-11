@@ -465,12 +465,15 @@ pub fn record_files(words: &[&str]) -> losat::web_adapter::RecordFiles {
 }
 
 /// Makes the process's environment the one that the host gives at this call (WASI's
-/// `environ_get`), at the start of each run (`losat_web2_run` and `losat_web2_tool`): the host may
-/// change `TZ` between runs, and a run reads it at its start, as a command line started then
-/// reads its environment (docs/web/abi_v2.md §3; line NP WW4b1 R2, finding 5, 2026-11-28). The C
-/// library reads WASI's environment once per instance, at its first use; this reads it again, and
-/// what the instance's threads read is this environment (one per instance). Variables that the
-/// host no longer gives are removed. Nothing on other targets, whose environment is the process's.
+/// `environ_get`), at the start of each call that takes an argv (`call_argv` in `lib.rs`: the
+/// `start`, `validate`, `register_inputs`, `run` and `tool` of a run): the host may change `TZ` and
+/// `BLASTDB` between runs, and a run reads them at its start, as a command line started then
+/// reads its environment (docs/web/abi_v2.md §3; line NP WW4b1 R2, finding 5, 2026-11-28; every
+/// call of the run, line WQA D35, 2026-11-30, so that `validate` finds the files along the run's
+/// search path that the run finds). The C library reads WASI's environment once per instance, at
+/// its first use; this reads it again, and what the instance's threads read is this environment
+/// (one per instance). Variables that the host no longer gives are removed. Nothing on other
+/// targets, whose environment is the process's.
 pub fn read_host_environment() {
     #[cfg(target_os = "wasi")]
     {
@@ -699,8 +702,9 @@ struct SearchRunFiles {
 ///   `-ipglist`, `-negative_ipglist`, `-seqidlist`, `-negative_seqidlist`, `-taxidlist`,
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
-///   databases that the import's arguments name) and taxonomy lookup files, kept apart from
-///   `registered` so a missing file does not make its parent folders present.
+///   databases that the import's arguments name) and the taxonomy files that the search looks
+///   for (line WQA D35: for a search of a database, or one whose report looks every taxid up),
+///   kept apart from `registered` so a missing file does not make its parent folders present.
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the
 /// import keeps of the argv (`losat::web_adapter::strategy_run_reads`: not BLASTN's
@@ -753,9 +757,6 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
     let mut read_always: Vec<Vec<u8>> = Vec::new();
     let mut dbs: Vec<String> = Vec::new();
     let mut filtering_dbs: Vec<String> = Vec::new();
-    let mut outfmt: Option<String> = None;
-    let mut has_taxids = false;
-    let mut no_taxid_expansion = false;
     let mut strategy: Option<String> = None;
     let mut override_subject = false;
     let is_blastn = program == Program::Blastn;
@@ -771,10 +772,6 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
         strategy.is_none() || strategy_run_reads(program.name(), name, override_subject)
     };
     scan_program_argv(program_name, arguments, |name, value| {
-        if name == "no_taxid_expansion" && value.is_none() {
-            no_taxid_expansion = true;
-            return;
-        }
         let Some(value) = value else {
             return;
         };
@@ -786,16 +783,8 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
             "window_masker_taxid" if is_blastn => push_taxid(&mut registered, value),
             "db" => dbs.push(value.to_string()),
             "filtering_db" if is_blastn && read => filtering_dbs.push(value.to_string()),
-            "outfmt" => outfmt = Some(value.to_string()),
-            "taxids" | "negative_taxids" if read => has_taxids = true,
-            "taxidlist" | "negative_taxidlist" if read => {
-                has_taxids = true;
-                if !value.is_empty() {
-                    list_files.push(value.as_bytes().to_vec());
-                }
-            }
             "gilist" | "negative_gilist" | "ipglist" | "negative_ipglist" | "seqidlist"
-            | "negative_seqidlist"
+            | "negative_seqidlist" | "taxidlist" | "negative_taxidlist"
                 if read =>
             {
                 if !value.is_empty() {
@@ -851,8 +840,6 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
             filtering_dbs: &filtering_db_refs,
             strategy: reads.as_ref(),
         },
-        outfmt.as_deref().unwrap_or("0"),
-        has_taxids && !no_taxid_expansion,
     ));
     SearchRunFiles { registered, read }
 }

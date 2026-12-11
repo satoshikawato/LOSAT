@@ -131,6 +131,20 @@ pub(crate) fn check_in(
 pub(crate) use archive::{archive_databases, ArchiveDatabases};
 pub(crate) use formatting::{formats_before_database, reads_subject_sequences};
 
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs::db_use`, line WQA D35, WQA
+// DECISIONS 62) reads what the run's formats look up in the taxonomy name database, as the native
+// open trace shows it.
+/// Whether blast_formatter's `-outfmt` `value` makes its report look every taxid of a `-subject`
+/// search object up in NCBI's taxonomy name database (`TabularSpec::looks_up_every_taxid`: the
+/// plural names). The reports that read a database's subjects look their names up as they read
+/// them (`seqdb::DbUse` of [`reads_subject_sequences`]).
+pub(crate) fn outfmt_looks_up_every_taxid(value: &[u8]) -> bool {
+    crate::blastinput::app::parse_formatting_string(value).is_ok_and(|choice| {
+        crate::report::tabular::TabularSpec::of_formatter(&choice)
+            .is_some_and(|spec| spec.looks_up_every_taxid())
+    })
+}
+
 // No NCBI counterpart: LOSAT Web checks `-logfile` against the input names the run opens for
 // reading, so a `-logfile` naming `-archive` (even when missing) or a file of a database that the
 // archive names is refused instead of creating the file before the run reads it. `-out` is

@@ -105,32 +105,19 @@ pub use crate::report::log_inputs::SearchDatabases;
 /// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
 /// with `arguments` ([`SearchDatabases`]: `-db` and the strategy's database with the run's use,
 /// BLASTN's `-filtering_db` and a strategy's repeat filter database with the reads of their
-/// sequences alone, `DbUse::SEQUENCES`: the repeat search looks up no Seq-id of its hits),
-/// plus the taxonomy lookup files (`seqdb::taxdb::lookup_files_for_use`) when `outfmt` consults
-/// `taxdb` (`algorithm::common::database::outfmt_taxdb_use`) and `taxonomy4blast.sqlite3` when
-/// `expands_taxids` is true and a taxonomy file exists on the search path (line WQA D19b, D26).
-/// The databases of an imported strategy are opened as the type of its program's subjects (line
-/// RG-F item F2f).
+/// sequences alone, `DbUse::SEQUENCES`: the repeat search looks up no Seq-id of its hits;
+/// `report::log_inputs::db_use`), and the taxonomy files that the search looks for along the
+/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` and the `taxdb.btd` beside it for a
+/// search of a database or one whose report looks every taxid up, `taxonomy4blast.sqlite3` for a
+/// taxonomy filter that is widened), as the command line's refusal of `-logfile` reads them (lines
+/// WQA D19b, D26, D35). The databases of an imported strategy are opened as the type of its
+/// program's subjects (line RG-F item F2f).
 pub fn search_database_read_files(
     program: crate::api::Program,
     arguments: &[&str],
     registry: &dyn RegistryFiles,
     databases: SearchDatabases<'_>,
-    outfmt: &str,
-    expands_taxids: bool,
 ) -> Vec<Vec<u8>> {
-    use crate::algorithm::common::database::{
-        outfmt_prefetches_taxdb, outfmt_taxdb_use, OutfmtTaxdbUse,
-    };
-    use crate::report::archive::options::RequestKind;
-    let request_kind = match program {
-        crate::api::Program::Blastp => RequestKind::Blastp,
-        crate::api::Program::Blastn => RequestKind::Blastn,
-        crate::api::Program::Blastx => RequestKind::Blastx,
-        crate::api::Program::Tblastn => RequestKind::Tblastn,
-        crate::api::Program::Tblastx => RequestKind::Tblastx,
-        crate::api::Program::Psiblast => RequestKind::Psiblast,
-    };
     let SearchDatabases {
         dbs,
         filtering_dbs,
@@ -138,15 +125,24 @@ pub fn search_database_read_files(
     } = databases;
     let strategy_db = strategy.and_then(|reads| reads.database.as_deref());
     let strategy_filtering_db = strategy.and_then(|reads| reads.filtering_db.as_deref());
-    let has_db = !dbs.is_empty() || strategy_db.is_some();
-    let taxdb_use = outfmt_taxdb_use(outfmt, request_kind, has_db);
-    if !has_db
-        && filtering_dbs.is_empty()
-        && strategy_filtering_db.is_none()
-        && taxdb_use == OutfmtTaxdbUse::None
-    {
+    let mut db_use = crate::report::log_inputs::db_use(program.name(), arguments);
+    if strategy.is_some() {
+        db_use.note_option("import_search_strategy", None);
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
+    // The repeat search runs CLocalBlast directly for mask coordinates without formatting hits or
+    // looking up subject Seq-ids in ISAMs. It opens `-filtering_db` (and a strategy's repeat
+    // filter database) with the reads of their sequences alone: the options that filter or mask a
+    // database are `-db`'s (`log_inputs::NamedDatabase`).
+    let filtering_use = crate::seqdb::DbUse::SEQUENCES;
+    let searches_db = !dbs.is_empty() || strategy_db.is_some();
+    let filters_db = !filtering_dbs.is_empty() || strategy_filtering_db.is_some();
+    if !searches_db && !filters_db && !db_use.reads_taxonomy_names(false) {
         return Vec::new();
     }
+    let reads_database = (searches_db && db_use.database_looks_for_taxonomy())
+        || (filters_db && filtering_use.database_looks_for_taxonomy());
     let blastdb = crate::blastinput::ncbi_environment::ApplicationStart::with_files(
         program.name(),
         arguments,
@@ -171,10 +167,6 @@ pub fn search_database_read_files(
             | crate::api::Program::Tblastx,
         ) => crate::seqdb::SeqType::Nucleotide,
     };
-    let mut db_use = crate::report::log_inputs::db_use(program.name(), arguments);
-    if strategy.is_some() {
-        db_use.note_option("import_search_strategy", None);
-    }
     let mut out = Vec::new();
     let log = crate::blastinput::ncbi_environment::log_file(arguments)
         .map(std::ffi::OsStr::as_encoded_bytes);
@@ -194,24 +186,11 @@ pub fn search_database_read_files(
     for db in dbs.iter().copied().chain(strategy_db) {
         push_db(&mut out, db, seqtype, db_use);
     }
-    let prefetches = has_db && outfmt_prefetches_taxdb(outfmt);
-    out.extend(crate::seqdb::taxdb::lookup_files_for_use(
+    out.extend(crate::seqdb::taxdb::lookup_files(
         blastdb.as_deref(),
-        taxdb_use,
-        prefetches,
+        db_use,
+        reads_database,
     ));
-    if has_db && expands_taxids {
-        let tax_file = crate::blastinput::db_filter::TAXONOMY_FILE.as_bytes();
-        let search = crate::seqdb::SearchPath::from_environment(blastdb.as_deref());
-        if search.resolve_file(tax_file).is_some() {
-            out.push(tax_file.to_vec());
-        }
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
-    // The repeat search runs CLocalBlast directly for mask coordinates without formatting hits or
-    // looking up subject Seq-ids in ISAMs.
-    let filtering_use = crate::seqdb::DbUse::SEQUENCES;
     for fdb in filtering_dbs.iter().copied().chain(strategy_filtering_db) {
         push_db(
             &mut out,

@@ -154,20 +154,32 @@ thread_local! {
 // No NCBI counterpart: the words of the offset at `start` in the waves after wave 0 (`others`, the
 // last letters after wave 0's), counted without writing them; 0 without `others`.
 #[inline]
-fn x_later_waves_words(
+fn x_offset_words(
     words: &XWords<'_>,
     start: &XWordStart,
     word: &[u8],
-    others: Option<&std::ops::Range<u32>>,
+    scratch: &mut XWordsScratch,
 ) -> usize {
-    let Some(others) = others else {
-        return 0;
-    };
-    let mut count = XCountSink(0);
-    words.for_each_word_from(start, word, others, &mut count);
+    let n = words.words_from(start, word, scratch);
+    if x_proto_wcheck() {
+        let mut count = XCountSink(0);
+        words.for_each_word_from(start, word, &(0..words.alphabet as u32), &mut count);
+        assert_eq!(
+            n, count.0,
+            "PROTO D5B2: words_from != walk at offset {}",
+            start.offset
+        );
+    }
     #[cfg(test)]
-    X_LATER_WAVES_COUNTED.with(|counted| counted.set(counted.get() + count.0));
-    count.0
+    X_LATER_WAVES_COUNTED.with(|counted| counted.set(counted.get() + n));
+    n
+}
+
+// PROTOTYPE (D5B2): LOSAT_PROTO_WCHECK=1 checks every count against the walk.
+fn x_proto_wcheck() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOSAT_PROTO_WCHECK").is_some())
 }
 
 // No NCBI counterpart: the cut of a block with waves (word sizes 6 and 7). Returns `k_most` and
@@ -309,7 +321,8 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
             let worker = slot.record_mut();
             let before_run = worker.targets.len();
             let mut local_starts = Vec::new();
-            let mut later = 0usize;
+            let mut counted = 0usize;
+            let mut scratch = XWordsScratch::default();
             let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
                 worker,
                 prior_appends,
@@ -325,7 +338,9 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
                             return true;
                         };
                         local_starts.push(start);
-                        later += x_later_waves_words(words, &start, word, others);
+                        if others.is_some() {
+                            counted += x_offset_words(words, &start, word, &mut scratch);
+                        }
                         state.record_offset(offset, |targets| {
                             words.for_each_word_from(&start, word, wave_letters, targets);
                         })
@@ -339,7 +354,7 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
             }
             let added = state.worker.targets.len() - before_run;
             batch_added.fetch_add(added, Ordering::Relaxed);
-            batch_later.fetch_add(later, Ordering::Relaxed);
+            batch_later.fetch_add(counted, Ordering::Relaxed);
             state.finish(run_slots[idx], wave_buckets);
             local_starts
         },
@@ -347,7 +362,11 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
     let added = batch_added.into_inner();
     (
         added,
-        added + batch_later.into_inner(),
+        if others.is_some() {
+            batch_later.into_inner()
+        } else {
+            added
+        },
         stopped.load(Ordering::Relaxed),
         run_starts,
     )
@@ -570,11 +589,12 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
             let mut run_appends = 0usize;
             let mut reported = 0usize;
             let mut stop_at: Option<(usize, i32)> = None;
+            let mut scratch = XWordsScratch::default();
 
             for (seg_idx, &segment) in batch_cuts[part].iter().enumerate() {
                 let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
                     let before = worker.record.targets.len();
-                    let mut later = 0;
+                    let mut counted = None;
                     if WAVED {
                         let Some(start) = words.word_start(word, offset) else {
                             return true;
@@ -586,7 +606,9 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
                             wave_letters,
                             &mut worker.record.targets,
                         );
-                        later = x_later_waves_words(words, &start, word, others);
+                        if others.is_some() {
+                            counted = Some(x_offset_words(words, &start, word, &mut scratch));
+                        }
                     } else {
                         words.for_each_word(word, &mut worker.record.targets);
                     }
@@ -594,7 +616,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
                     if appends != 0 {
                         worker.record.per_offset.push((offset, appends as u32));
                     }
-                    run_appends += appends + later;
+                    run_appends += counted.unwrap_or(appends);
                     if run_appends > budget {
                         stop_at = Some((seg_idx, offset));
                         return false;
@@ -839,11 +861,15 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         let mut carried_words = 0usize;
         for ((slot, piece), cursors) in slotted_pieces.into_iter().zip(piece_cursors) {
             carried_appends += piece.targets.len();
-            carried_words += piece.targets.len();
-            for start in &piece.word_starts {
-                let off = start.offset as usize;
-                carried_words +=
-                    x_later_waves_words(words, start, &query[off..off + word_size], b0_others);
+            if b0_others.is_some() {
+                let mut scratch = XWordsScratch::default();
+                for start in &piece.word_starts {
+                    let off = start.offset as usize;
+                    carried_words +=
+                        x_offset_words(words, start, &query[off..off + word_size], &mut scratch);
+                }
+            } else {
+                carried_words += piece.targets.len();
             }
             if WAVED {
                 all_word_starts[slot] = piece.word_starts;
@@ -1256,7 +1282,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
 ) -> (Option<XFlatBuild>, usize, usize, Option<XBlockCarry<BLOCK>>) {
     let backbone_size = header.backbone_size;
     let wave0 = x_bucket_wave(0, wave_letters, header);
-    let later_letters = x_later_letters(header, &wave0);
+    let _later_letters = x_later_letters(header, &wave0);
     if res.too_large {
         return (
             Some(XFlatBuild::TooLarge),
@@ -1443,17 +1469,18 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
             }
             slot = runs_end;
         }
-        if let (Some((slots, records)), Some(run_starts)) = (last, word_starts.as_deref()) {
-            let later: usize = run_starts[slots]
+        if let (Some((slots, _records)), Some(run_starts)) = (last, word_starts.as_deref()) {
+            let mut scratch = XWordsScratch::default();
+            let all: usize = run_starts[slots]
                 .iter()
                 .flatten()
                 .map(|start| {
                     let off = start.offset as usize;
                     let word = &query[off..off + word_size];
-                    x_later_waves_words(words, start, word, Some(&later_letters))
+                    x_offset_words(words, start, word, &mut scratch)
                 })
                 .sum();
-            max_batch_words = max_batch_words.max(records + later);
+            max_batch_words = max_batch_words.max(all);
         }
         drop(word_starts);
         return (

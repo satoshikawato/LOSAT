@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::lmdb_pages::{host_lmdb_page, losat_lmdb_line, ncbi_lmdb_line, recorded_page_size};
-use crate::ncbi_windows_paths::{text_file_as_on_linux, NOT_NCBIS_WINDOWS_LINE_ENDS};
+use crate::ncbi_windows_paths::text_file_as_on_linux_or_marked;
 
 /// `tests/fixtures/makeprofiledb`.
 fn fixtures() -> PathBuf {
@@ -110,6 +110,7 @@ fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:3979-4003 (mdb_env_map)
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:438-448
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
 /// The bytes `bytes` of the file `name` that a run wrote, as LOSAT writes them on Linux, the
 /// platform of NCBI's frozen files. On Windows LOSAT writes what NCBI's code writes there
 /// (`writedb::platform`; not checked against a makeprofiledb.exe): an LMDB file (`.pdb`, `.ptf`)
@@ -118,17 +119,17 @@ fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 /// last `\`. The bytes are read back to Linux's after the check that the file is as long as the
 /// map of its newer meta page: the file ends after that meta page's last page, and the map size
 /// of both meta pages is Linux's (700000000 bytes for `.pdb`, 300000000 for `.ptf`); the LMDB name
-/// is the database's name after its last `/`. The alias file (`.pal`) is written through NCBI's
-/// `ofstream` in text mode, whose lines end in `\r\n` on Windows: they end in `\n` again here
-/// (`text_file_as_on_linux`), and a file with a line that does not end so gets
-/// `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
+/// is the database's name after its last `/`. The alias file (`.pal`) and `.aux` are written
+/// through NCBI's `ofstream` in text mode (makeprofiledb.cpp:743 opens `.aux` without
+/// `ios::binary`), whose lines end in `\r\n` on Windows: they end in `\n` again here, and a file
+/// with a line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front
+/// (`text_file_as_on_linux_or_marked`).
 fn as_on_linux(name: &str, bytes: Vec<u8>) -> Vec<u8> {
     if !cfg!(windows) {
         return bytes;
     }
-    if name.ends_with(".pal") {
-        return text_file_as_on_linux(&bytes)
-            .unwrap_or_else(|| [NOT_NCBIS_WINDOWS_LINE_ENDS, &bytes].concat());
+    if name.ends_with(".pal") || name.ends_with(".aux") {
+        return text_file_as_on_linux_or_marked(&bytes);
     }
     if name.ends_with(".pin") {
         let int4 = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
@@ -1141,6 +1142,54 @@ fn rpsblast_on_losat_databases_gives_ncbis_bytes() {
         }
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+// Probe aux-dir of line RL4 (2026-12-10): NCBI rpsblast 2.17.0 on Linux, `-query q3.faa -db db
+// -outfmt 6` on row O00's database whose `db.aux` is a directory, exits 3 with no standard
+// output and writes on standard error what it writes for an empty `db.aux`: `BLAST engine
+// error: ` and `Error: Unknown error code -1 ` once per query (3), then a newline. Its stream
+// opens the directory and its first read fails; on Windows a directory does not open.
+/// An `.aux` that is a directory is read as NCBI's stream reads it: off Windows as an empty
+/// `.aux` (NCBI's bytes), on Windows as a missing one.
+#[test]
+fn rpsblast_reads_an_aux_that_is_a_directory_as_ncbis_stream_does() {
+    let (_, words) = cases().into_iter().find(|(name, _)| name == "O00").unwrap();
+    let dir = scratch("rps-aux-dir");
+    let (_, err, status, _) = run(&dir, &words);
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
+    fs::copy(fixtures().join("rps/q3.faa"), dir.join("q3.faa")).unwrap();
+    let rpsblast = || {
+        let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+            .args(["rpsblast", "-query", "q3.faa", "-db", "db", "-outfmt", "6"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (output.stdout, output.stderr, output.status.code())
+    };
+    let aux = dir.join("db.aux");
+    fs::remove_file(&aux).unwrap();
+    fs::create_dir(&aux).unwrap();
+    let directory = rpsblast();
+    fs::remove_dir(&aux).unwrap();
+    if !cfg!(windows) {
+        fs::write(&aux, b"").unwrap();
+        let ncbi = format!(
+            "BLAST engine error: {}\n",
+            "Error: Unknown error code -1 ".repeat(3)
+        );
+        assert_eq!(
+            (directory.0.as_slice(), directory.2),
+            (b"".as_slice(), Some(3))
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&directory.1),
+            String::from_utf8_lossy(&losat::wording::losat_bytes(ncbi.as_bytes()))
+        );
+    }
+    assert_eq!(directory, rpsblast());
+    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-713,1331-1333

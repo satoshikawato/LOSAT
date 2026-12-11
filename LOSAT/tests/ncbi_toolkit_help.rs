@@ -15,6 +15,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 fn scratch(name: &str) -> PathBuf {
@@ -28,10 +31,9 @@ fn scratch(name: &str) -> PathBuf {
 /// `losat <program> <words>` in `dir` with an environment of NCBI's probes (`env -i PATH HOME`).
 fn run_in(dir: &Path, program: &str, words: &[&str]) -> Output {
     let mut command = Command::new(BIN);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    empty_home(&mut command, "/nonexistent");
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/nonexistent")
         .env("BLAST_USAGE_REPORT", "false")
         .current_dir(dir)
         .arg(program)

@@ -18,12 +18,6 @@ fn os_path(path: &[u8]) -> Vec<u8> {
     crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(path).unwrap()).into_bytes()
 }
 
-/// The start of the paths that the database lookups give for the files in `dir`: `dir` and the
-/// separator after it (`os_path`).
-fn dir_prefix(dir: &std::path::Path) -> String {
-    crate::utils::test_dir::ncbi_platform_path(&format!("{}/", dir.display()))
-}
-
 /// The last component of a path that the database lookups give (`os_path`).
 fn file_name(path: &str) -> &str {
     let separator = crate::utils::test_dir::ncbi_platform_path("/");
@@ -438,10 +432,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         DbUse::of_program("blastn"),
         None,
     );
-    let has = |list: &[Vec<u8>], path: &std::path::Path| {
-        let want = path.as_os_str().as_encoded_bytes();
-        list.iter().any(|p| p.as_slice() == want)
-    };
+    let has = crate::utils::test_dir::lists_file;
     assert!(has(&got, &dir.join("a.nal")));
     assert!(has(&got, &dir.join("b.nal")));
     assert!(has(&got, &dir.join("v1.nal")));
@@ -568,10 +559,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
         DbUse::TOOL,
         None,
     );
-    let has = |path: &std::path::Path| {
-        let want = path.as_os_str().as_encoded_bytes();
-        got.iter().any(|p| p.as_slice() == want)
-    };
+    let has = |path: &std::path::Path| crate::utils::test_dir::lists_file(&got, path);
     for file in [
         dir.join("m.nal"),
         dir.join("o.msk"),
@@ -592,9 +580,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
     // (`windowmasker -out` counts only the former).
     let split = super::database_files(m_bytes, SeqType::Nucleotide, Some(vols_bytes), DbUse::TOOL);
     let within = |files: &[Vec<u8>], path: std::path::PathBuf| {
-        files
-            .iter()
-            .any(|p| p.as_slice() == path.as_os_str().as_encoded_bytes())
+        crate::utils::test_dir::lists_file(files, &path)
     };
     for file in [dir.join("m.nal"), dir.join("o.msk"), dir.join("index.alx")] {
         assert!(within(&split.looked_up, file.clone()), "{}", file.display());
@@ -641,9 +627,10 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
         database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
     };
     let other_dir = [base, b"/o/v.nnd"].concat();
+    let has = crate::utils::test_dir::lists_file;
     for log in [None, Some(b"v.nsi".as_slice()), Some(other_dir.as_slice())] {
         let got = files(log);
-        assert!(!got.contains(&nni), "{log:?}: {got:?}");
+        assert!(!has(&got, &dir.join("v.nni")), "{log:?}: {got:?}");
         assert!(!got.iter().any(|file| file.ends_with(b"v.nnd")), "{got:?}");
     }
     for log in [nni.as_slice(), b"v.nni", b"o/v.nni"] {
@@ -657,11 +644,15 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     // where the headers do not read (every kind held).
     std::fs::write(dir.join("v.nni"), b"x").unwrap();
     let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
-    assert!(complete.found.contains(&nni), "{:?}", complete.found);
+    assert!(
+        has(&complete.found, &dir.join("v.nni")),
+        "{:?}",
+        complete.found
+    );
     for log in [None, Some(b"v.nni".as_slice()), Some(b"v.nnd".as_slice())] {
         let got = files(log);
         assert!(
-            got.contains(&nni) && got.contains(&os_path(&[base, b"/v.nnd"].concat())),
+            has(&got, &dir.join("v.nni")) && has(&got, &dir.join("v.nnd")),
             "{log:?}: {got:?}"
         );
     }
@@ -771,7 +762,7 @@ fn database_files_follow_what_the_run_asks_for() {
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
-                file.strip_prefix(&dir_prefix(&dir))
+                crate::utils::test_dir::name_in_dir(&file, &dir)
                     .map_or(file.clone(), str::to_string)
             })
             .collect()
@@ -1020,7 +1011,7 @@ fn version_5_volumes_look_string_ids_up_in_lmdb() {
         database_lookup_files(&name, SeqType::Nucleotide, Some(base), db_use, None)
             .iter()
             .map(|file| String::from_utf8_lossy(file).into_owned())
-            .filter_map(|file| file.strip_prefix(&dir_prefix(&dir)).map(str::to_string))
+            .filter_map(|file| crate::utils::test_dir::name_in_dir(&file, &dir).map(str::to_string))
             .collect()
     };
     let with = |option: &str| {
@@ -1093,7 +1084,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
-                file.strip_prefix(&dir_prefix(&dir))
+                crate::utils::test_dir::name_in_dir(&file, &dir)
                     .map_or(file.clone(), str::to_string)
             })
             .collect()
@@ -1722,7 +1713,12 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
 
 // Line WQA D26, review r6 L2: the `-logfile` check asks whether the run's write of its alias
 // file succeeds (`run_creates`): an existing regular file is opened to write as the run opens it,
-// on every system (WASI's `Permissions::readonly` is always false), and is left unchanged.
+// on every system (WASI's `Permissions::readonly` is always false), and is left unchanged. #2036:
+// on macOS a file that the file system keeps compressed is not opened, as the open would
+// decompress it with a new modification time (probe run 48708324566 on macOS 15).
+// Review r7 L1's running executable, which needs a process that this test starts, is checked in
+// `tests/logfile_self_ref.rs`
+// (`a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says`).
 #[test]
 fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
@@ -1744,6 +1740,7 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     permissions.set_readonly(true);
     std::fs::set_permissions(&read_only, permissions.clone()).unwrap();
     let before = std::fs::metadata(&read_only).unwrap().modified().unwrap();
+    let writable_before = std::fs::metadata(&writable).unwrap().modified().unwrap();
     assert!(super::run_creates(&writable));
     assert!(super::run_creates(&dir.join("new.nal")));
     assert_eq!(super::run_creates(&read_only), root);
@@ -1752,6 +1749,10 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     assert_eq!(
         std::fs::metadata(&read_only).unwrap().modified().unwrap(),
         before
+    );
+    assert_eq!(
+        std::fs::metadata(&writable).unwrap().modified().unwrap(),
+        writable_before
     );
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
@@ -1766,6 +1767,34 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         assert_eq!(super::run_creates(&closed.join("new.nal")), root);
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    // macOS: `fs::copy` of the system's shell keeps its compression and its modification time
+    // (`fcopyfile` with `COPYFILE_ALL`). The check asks the system whether the process may write
+    // it, writable by its mode and not, and leaves its flags and modification time as they are.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        use std::os::unix::fs::PermissionsExt;
+        let compressed = dir.join("compressed.nal");
+        std::fs::copy("/bin/sh", &compressed).unwrap();
+        let state = || {
+            let meta = std::fs::metadata(&compressed).unwrap();
+            (meta.st_flags(), meta.modified().unwrap(), meta.len())
+        };
+        let before = state();
+        assert_ne!(
+            before.0 & super::UF_COMPRESSED,
+            0,
+            "{}: the copy of /bin/sh is not compressed (flags {:#x})",
+            compressed.display(),
+            before.0
+        );
+        assert!(super::run_creates(&compressed));
+        assert_eq!(state(), before, "{}", compressed.display());
+        std::fs::set_permissions(&compressed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let before = state();
+        assert_eq!(super::run_creates(&compressed), root);
+        assert_eq!(state(), before, "{}", compressed.display());
+    }
     // A pipe is not opened here (the open would wait for a reader): the system is asked.
     #[cfg(target_os = "linux")]
     {
@@ -1773,13 +1802,6 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
         rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
         assert!(super::run_creates(&fifo));
-    }
-    // Review r7 L1: a file that the process may write by its mode, which the system does not let
-    // it open to write: the running executable (Linux: `ETXTBSY`, where access(2) says yes). The
-    // open with no write leaves it unchanged.
-    if let Ok(exe) = std::env::current_exe() {
-        let opens = std::fs::OpenOptions::new().write(true).open(&exe).is_ok();
-        assert_eq!(super::run_creates(&exe), opens, "{}", exe.display());
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

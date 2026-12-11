@@ -556,7 +556,11 @@ fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() 
             OptionsHandle::default(),
         );
         let export = StrategyExport::new(
-            Box::new(StrategyStream::new(Box::new(Full), "tblastn")),
+            Box::new(StrategyStream::new(
+                Box::new(Full),
+                crate::cli::NcbiStdio::File,
+                "tblastn",
+            )),
             &OptionInputs::new(
                 crate::report::archive::options::RequestKind::PsiTblastn,
                 "tblastn",

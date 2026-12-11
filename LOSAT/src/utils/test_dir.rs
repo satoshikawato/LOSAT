@@ -1,8 +1,8 @@
 //! The directory of the tests' temporary files, the number in their names, the guard that removes
 //! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
-//! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`),
-//! and a path of NCBI's text from Linux as NCBI's code writes it on the platform
-//! (`ncbi_platform_path`).
+//! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`)
+//! and its files (`ncbi_path`, `lists_file`, `name_in_dir`), and a path of NCBI's text from Linux
+//! as NCBI's code writes it on the platform (`ncbi_platform_path`).
 //!
 //! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
@@ -162,6 +162,39 @@ pub(crate) fn ncbi_dir(dir: &std::path::Path) -> std::path::PathBuf {
     } else {
         dir.to_path_buf()
     }
+}
+
+/// The file `path` as NCBI's database reader names it: its directory as [`ncbi_dir`] gives it
+/// (the path as it is where it names no directory, or a directory that does not exist).
+pub(crate) fn ncbi_path(path: &std::path::Path) -> std::path::PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) if dir.is_dir() => ncbi_dir(dir).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Whether `list` (paths as bytes: LOSAT's lists of the files that a run looks up or reads, for
+/// the refusal of a `-logfile` that names one and for LOSAT Web's reads) holds the file `path` by
+/// either of its names: as the test names it, or as the database reader names it ([`ncbi_path`]),
+/// which differ only where its directory lies under a symbolic link (macOS's temporary directory).
+/// Which name a list holds is not output: the refusals compare files by their identity
+/// (`utils::same_file`), and LOSAT Web reads them by name from file systems without links.
+pub(crate) fn lists_file(list: &[Vec<u8>], path: &std::path::Path) -> bool {
+    let names = [path.to_path_buf(), ncbi_path(path)];
+    list.iter().any(|file| {
+        names
+            .iter()
+            .any(|name| file.as_slice() == name.as_os_str().as_encoded_bytes())
+    })
+}
+
+/// `file` (a path of such a list, as text) without the directory `dir` and the separator after it
+/// (as NCBI's code writes them on the platform, [`ncbi_platform_path`]) before it, by either of the
+/// directory's names (as [`lists_file`] reads them); `None` for a file outside `dir`.
+pub(crate) fn name_in_dir<'a>(file: &'a str, dir: &std::path::Path) -> Option<&'a str> {
+    [dir.to_path_buf(), ncbi_dir(dir)]
+        .iter()
+        .find_map(|dir| file.strip_prefix(&ncbi_platform_path(&format!("{}/", dir.display()))))
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:95-114

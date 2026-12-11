@@ -17,10 +17,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::ncbi_windows_paths::{
-    canonical, ncbi_paths_on_windows, text_file_as_on_linux, NOT_NCBIS_WINDOWS_LINE_ENDS,
+    canonical, ncbi_paths_on_windows, text_file_as_on_linux_or_marked, NOT_NCBIS_WINDOWS_LINE_ENDS,
 };
 
 mod temp_support;
+use temp_support::empty_home;
 mod windows_text_mode_support;
 use windows_text_mode_support::windows_text_mode;
 
@@ -104,11 +105,9 @@ fn command(binary: &Path, dir: &Path) -> Command {
             command.env_remove(&name);
         }
     }
-    command
-        .env("NCBI_CONFIG_PATH", dir)
-        .env("HOME", dir)
-        .env("TZ", "UTC")
-        .current_dir(dir);
+    command.env("NCBI_CONFIG_PATH", dir);
+    empty_home(&mut command, dir);
+    command.env("TZ", "UTC").current_dir(dir);
     command
 }
 
@@ -223,20 +222,19 @@ fn run(dir: &Path, words: &[String]) -> Run {
 /// (`alias_without_title_directories`, `seqid_list_without_title_directories`), and so are the
 /// bytes off Windows and a file whose title no such path gives. NCBI writes an alias file (`.pal`,
 /// `.nal`, and `-vdblist`'s `.pvl`, `.nvl`) through an `ofstream` in text mode, whose lines end
-/// in `\r\n` on Windows: they end in `\n` again here (`text_file_as_on_linux`), before the title,
-/// and an alias file with a line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
+/// in `\r\n` on Windows: they end in `\n` again here, before the title, and an alias file with a
+/// line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front
+/// (`text_file_as_on_linux_or_marked`), which the title's step keeps.
 fn as_on_linux(path: &str, bytes: &[u8], words: &[String]) -> Vec<u8> {
     let alias = [".pal", ".nal", ".pvl", ".nvl"]
         .iter()
         .any(|extension| path.ends_with(extension));
     let lines;
-    let bytes = match alias.then(|| text_file_as_on_linux(bytes)) {
-        None => bytes,
-        Some(Some(text)) => {
-            lines = text;
-            lines.as_slice()
-        }
-        Some(None) => return [NOT_NCBIS_WINDOWS_LINE_ENDS, bytes].concat(),
+    let bytes = if alias {
+        lines = text_file_as_on_linux_or_marked(bytes);
+        lines.as_slice()
+    } else {
+        bytes
     };
     let value = |option: &str| {
         words
@@ -500,13 +498,11 @@ fn darwin_pairs_name_the_lines_macos_reads() {
     }
 }
 
-/// `as_on_linux`'s parts, on every platform, on files of NCBI's shapes: the title that NCBI's
-/// build for Windows takes from a path given with `/` (`in/pvm`, `in/ids.txt`) is given back as
-/// its Linux build writes it (`in/ids.bsl` is NCBI's list of `-seqid_file_in in/ids.txt`); the
-/// Linux title is not NCBI's on Windows (none, so `as_on_linux` marks the file); and a file with
-/// no title, the alias file of a volume of `-oid_masks` and the empty list of a failed
-/// conversion, is as it is.
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
+/// `as_on_linux`'s line ends, on every platform: an alias file (`.pal`, `.nal`, `.pvl`, `.nvl`)
+/// whose lines end as NCBI's text-mode stream ends them on this platform (`\r\n` on Windows) is
+/// given back with the Linux build's `\n`; one with the other line ends is marked on Windows and
+/// is as it is elsewhere; a file that is not an alias file is as it is.
 #[test]
 fn only_alias_line_ends_as_ncbi_writes_them_are_given_back_or_marked() {
     let lf =
@@ -540,6 +536,12 @@ fn only_alias_line_ends_as_ncbi_writes_them_are_given_back_or_marked() {
     assert_eq!(as_on_linux("db.out", &crlf, &[]), crlf);
 }
 
+/// `as_on_linux`'s parts, on every platform, on files of NCBI's shapes: the title that NCBI's
+/// build for Windows takes from a path given with `/` (`in/pvm`, `in/ids.txt`) is given back as
+/// its Linux build writes it (`in/ids.bsl` is NCBI's list of `-seqid_file_in in/ids.txt`); the
+/// Linux title is not NCBI's on Windows (none, so `as_on_linux` marks the file); and a file with
+/// no title, the alias file of a volume of `-oid_masks` and the empty list of a failed
+/// conversion, is as it is.
 #[test]
 fn only_a_title_taken_from_a_path_is_given_back_or_marked() {
     let volume = b"DBLIST pvm.00\nOIDLIST pvm.00.pxm\nOID_MASK_TYPE 1\n".as_slice();

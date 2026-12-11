@@ -46,7 +46,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::ncbi_windows_paths::text_file_as_on_linux;
+mod temp_support;
+use temp_support::empty_home;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/gi_mask")
@@ -330,12 +331,10 @@ fn metadata_sizes(dir: &Path) -> HashMap<String, u64> {
 
 fn run(case_dir: &Path, words: &[String]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
-        .current_dir(case_dir)
-        // `$HOME/.ncbirc` is read like the one of the current directory.
-        .env("HOME", case_dir)
-        .arg("makeblastdb")
-        .args(words);
+    command.current_dir(case_dir);
+    // `$HOME/.ncbirc` is read like the one of the current directory.
+    empty_home(&mut command, case_dir);
+    command.arg("makeblastdb").args(words);
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy().into_owned();
         if name.starts_with("LOSAT_")
@@ -546,9 +545,10 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
 /// `losat <command>` in `dir` (`command`: the program and its words, separated by single spaces),
 /// with the environment of `run`: exit status, standard output and error.
 fn losat(dir: &Path, command: &str) -> (i32, String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(dir)
-        .env("HOME", dir)
+    let mut losat = Command::new(env!("CARGO_BIN_EXE_losat"));
+    losat.current_dir(dir);
+    empty_home(&mut losat, dir);
+    let output = losat
         .env_remove("BLASTDB")
         .args(command.split(' '))
         .output()
@@ -563,8 +563,7 @@ fn losat(dir: &Path, command: &str) -> (i32, String, String) {
 /// The database of one volume that `losat makeblastdb -gi_mask` writes opens (its alias file
 /// names the volume by its file name, PD-LOSAT-NCBI-DEFECTS approved exception 25), and LOSAT's
 /// readers read its GI masks (line NP item M4c-2; `gi_mask_read.rs` compares their output with
-/// NCBI's on the same database). The alias file's lines end as NCBI's `ofstream` in text mode
-/// ends them on the platform (`\r\n` on Windows, `text_file_as_on_linux`).
+/// NCBI's on the same database).
 #[test]
 fn readers_read_the_gi_masks_of_a_single_volume_database() {
     let inputs = fixtures().join("in");
@@ -578,10 +577,7 @@ fn readers_read_the_gi_masks_of_a_single_volume_database() {
          -mask_data dust_nucl.asnb -gi_mask -gi_mask_name gm1",
     );
     assert_eq!((build.0, build.2.as_str()), (0, ""), "{build:?}");
-    let written = std::fs::read(tmp.0.join("db.nal")).unwrap();
-    let alias = text_file_as_on_linux(&written)
-        .map(|text| String::from_utf8(text).unwrap())
-        .unwrap_or_else(|| panic!("line ends of db.nal: {written:?}"));
+    let alias = std::fs::read_to_string(tmp.0.join("db.nal")).unwrap();
     assert!(alias.ends_with("\nDBLIST db\nMASKLIST gm1 \n"), "{alias:?}");
     assert!(tmp.0.join("db.njs").is_file());
     let info = losat(&tmp.0, "blastdbcmd -db db -info");

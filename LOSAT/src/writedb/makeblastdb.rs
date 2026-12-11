@@ -1526,7 +1526,8 @@ fn open_new_database(
         bytes_to_cache,
         files,
     };
-    match write_metadata_file(new_db, is_protein, &metadata, err) {
+    let line_ends = db.platform().text_line_ends;
+    match write_metadata_file(new_db, is_protein, &metadata, line_ends, err) {
         Err(message) => Err(MakedbError::Output(message)),
         // A write that failed otherwise (NCBI's `eWrite`, exit status 0) is the run's failed
         // write, which its end reports (`finish`).

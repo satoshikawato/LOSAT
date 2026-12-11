@@ -761,6 +761,11 @@ impl<'a> BuildDatabase<'a> {
         &self.output_dbname
     }
 
+    /// The platform whose makeblastdb the files follow (the database writer's).
+    pub(crate) fn platform(&self) -> Platform {
+        self.output_db.platform()
+    }
+
     /// The run's files (`OpenFiles`), which note a failed write of an output of the build.
     pub(crate) fn files(&self) -> &OpenFiles {
         &self.files

@@ -144,11 +144,11 @@ pub(crate) fn blastdbcmd_bytes_on_platform(text: &[u8], roots: &[&str], words: &
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
-/// `bytes`, a text file that NCBI's code writes through a stream in text mode (an alias file:
-/// `std::ofstream` without `ios::binary`), as NCBI's Linux build writes it: on Windows, whose C
-/// runtime writes each `\n` of such a stream as `\r\n`, each `\r\n` as `\n`; none there for a
-/// file with a `\n` that no `\r` comes before (not what NCBI's code writes on Windows). Off
-/// Windows the bytes as they are.
+/// `bytes`, a text file that NCBI's code writes through a stream in text mode (`std::ofstream`
+/// without `ios::binary`: an alias file, makeblastdb's metadata file, makeprofiledb's `.aux`), as
+/// NCBI's Linux build writes it: on Windows, whose C runtime writes each `\n` of such a stream as
+/// `\r\n`, each `\r\n` as `\n`; none there for a file with a `\n` that no `\r` comes before (not
+/// what NCBI's code writes on Windows). Off Windows the bytes as they are.
 pub(crate) fn text_file_as_on_linux(bytes: &[u8]) -> Option<Vec<u8>> {
     if cfg!(windows) {
         text_mode_file_as_written(bytes)
@@ -161,6 +161,13 @@ pub(crate) fn text_file_as_on_linux(bytes: &[u8]) -> Option<Vec<u8>> {
 /// on Windows (`text_file_as_on_linux` gave none), so that its digest is none of NCBI's.
 pub(crate) const NOT_NCBIS_WINDOWS_LINE_ENDS: &[u8] =
     b"(no line ends as NCBI writes them on Windows)\n";
+
+/// `bytes`, a text file that NCBI's code writes through a stream in text mode, as NCBI's Linux
+/// build writes it (`text_file_as_on_linux`), or, where its lines do not end as NCBI's text mode
+/// ends them on Windows, `bytes` with `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
+pub(crate) fn text_file_as_on_linux_or_marked(bytes: &[u8]) -> Vec<u8> {
+    text_file_as_on_linux(bytes).unwrap_or_else(|| [NOT_NCBIS_WINDOWS_LINE_ENDS, bytes].concat())
+}
 
 /// The bytes written to a stream in Windows text mode that made the file `bytes`: each `\r\n`
 /// as `\n`; none when a `\n` of the file has no `\r` before it.

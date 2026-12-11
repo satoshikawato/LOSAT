@@ -3130,7 +3130,12 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
 // No NCBI counterpart: pins that `x_bp_buckets_in_pool` builds multi-block tables via the 4 B
 // record fill and reuses kept `XRecord` buffers via `XSegmentPool` across blocks: the second build
 // takes the buffers the first kept (a build that made its own would leave only new addresses in the
-// pool, made while the kept ones were still held there) and keeps them again.
+// pool, made while the kept ones were still held there) and keeps them again. As built and as with
+// an allocator other than 64-bit glibc's (`X_TEST_UNMAPPED`: macOS's, Windows'), where a record's
+// first block grows from the caller's count (`x_mapped_record_entries` 0): a worker of the second
+// build that records more than the buffer it took holds (the split of the runs between the workers
+// changes from build to build) grows it, and the allocator may move it, so each kept buffer is
+// followed through the moves of its growth (`X_FIRST_BLOCK_MOVES`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -3145,64 +3150,88 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
     else {
         panic!("serial flat table expected");
     };
-    let seg_pool = XSegmentPool::default();
-    let spare = XFlatSpare::default();
-    let args = XFlatArgs {
-        mode: XLkpFlat::On,
-        spare: Some(&spare),
-        segments: Some(&seg_pool),
-        ..XFlatArgs::default()
-    };
-    crate::utils::threading::with_search_pool(2, "blastp", |pool| {
-        let Some(Some(XFlatBuild::Table(first))) = x_bp_buckets_in_pool(
-            ScoringMatrix::Blosum62,
-            5,
-            1100,
-            &query,
-            &segments,
-            pool,
-            args,
-        ) else {
-            panic!("first block should build via 4 B record fill");
+    for unmapped in [false, true] {
+        // On this thread, the pool's slot zero (`with_search_pool`), where the builds count their
+        // records' first room (`x_buckets_one_wave`).
+        let _unmapped = XRefusingHere::new(usize::MAX, unmapped);
+        let seg_pool = XSegmentPool::default();
+        let spare = XFlatSpare::default();
+        let args = XFlatArgs {
+            mode: XLkpFlat::On,
+            spare: Some(&spare),
+            segments: Some(&seg_pool),
+            ..XFlatArgs::default()
         };
-        x_assert_same_flat_tables(&first, &want);
-        let kept = || -> Vec<usize> {
-            let kept = seg_pool.records.lock().unwrap();
-            kept.iter().map(|(seg, _)| seg.as_ptr() as usize).collect()
-        };
-        let kept_after_first = kept();
-        assert!(
-            !kept_after_first.is_empty(),
-            "the block should keep its record buffers: {kept_after_first:?}"
-        );
-        let first_starts = first.starts.as_ptr() as usize;
-        let first_hits = first.hits.as_ptr() as usize;
-        spare.give(first, None);
-        let Some(Some(XFlatBuild::Table(second))) = x_bp_buckets_in_pool(
-            ScoringMatrix::Blosum62,
-            5,
-            1100,
-            &query,
-            &segments,
-            pool,
-            args,
-        ) else {
-            panic!("second block should build via 4 B record fill");
-        };
-        x_assert_same_flat_tables(&second, &want);
-        assert_eq!(second.starts.as_ptr() as usize, first_starts);
-        assert_eq!(second.hits.as_ptr() as usize, first_hits);
-        let kept_after_second = kept();
-        assert!(
-            kept_after_first
+        crate::utils::threading::with_search_pool(2, "blastp", |pool| {
+            let Some(Some(XFlatBuild::Table(first))) = x_bp_buckets_in_pool(
+                ScoringMatrix::Blosum62,
+                5,
+                1100,
+                &query,
+                &segments,
+                pool,
+                args,
+            ) else {
+                panic!("unmapped {unmapped}: first block should build via 4 B record fill");
+            };
+            x_assert_same_flat_tables(&first, &want);
+            let kept = || -> Vec<(usize, usize)> {
+                let kept = seg_pool.records.lock().unwrap();
+                kept.iter()
+                    .map(|(seg, _)| (seg.as_ptr() as usize, seg.capacity()))
+                    .collect()
+            };
+            let (kept_after_first, rooms): (Vec<usize>, Vec<usize>) = kept().into_iter().unzip();
+            assert!(
+                !kept_after_first.is_empty(),
+                "unmapped {unmapped}: the block should keep its record buffers: \
+                 {kept_after_first:?}"
+            );
+            assert!(
+                !unmapped || rooms.iter().all(|&room| room < X_RECORD_BLOCK),
+                "as with another allocator, a record's first block grows from the caller's \
+                 count, not a whole block: {rooms:?}"
+            );
+            let first_starts = first.starts.as_ptr() as usize;
+            let first_hits = first.hits.as_ptr() as usize;
+            spare.give(first, None);
+            *x_lock(&X_FIRST_BLOCK_MOVES) = Some(Vec::new());
+            let second = x_bp_buckets_in_pool(
+                ScoringMatrix::Blosum62,
+                5,
+                1100,
+                &query,
+                &segments,
+                pool,
+                args,
+            );
+            let moves = x_lock(&X_FIRST_BLOCK_MOVES).take().unwrap_or_default();
+            let Some(Some(XFlatBuild::Table(second))) = second else {
+                panic!("unmapped {unmapped}: second block should build via 4 B record fill");
+            };
+            x_assert_same_flat_tables(&second, &want);
+            assert_eq!(second.starts.as_ptr() as usize, first_starts);
+            assert_eq!(second.hits.as_ptr() as usize, first_hits);
+            let kept_after_second: Vec<usize> = kept().into_iter().map(|(at, _)| at).collect();
+            // Each kept buffer where its growth in the second build left it, its moves in order.
+            let moved: Vec<usize> = kept_after_first
                 .iter()
-                .all(|at| kept_after_second.contains(at)),
-            "the second build should take the kept record buffers and keep them again: \
-             {kept_after_first:?} -> {kept_after_second:?}"
-        );
-        Ok(())
-    })
-    .expect("test pool");
+                .map(|&at| {
+                    moves
+                        .iter()
+                        .fold(at, |at, &(from, to)| if from == at { to } else { at })
+                })
+                .collect();
+            assert!(
+                moved.iter().all(|at| kept_after_second.contains(at)),
+                "unmapped {unmapped}: the second build should take the kept record buffers and \
+                 keep them again: {kept_after_first:?} (moved to {moved:?}) -> \
+                 {kept_after_second:?}"
+            );
+            Ok(())
+        })
+        .expect("test pool");
+    }
 }
 
 // No NCBI counterpart: pins `XSegmentPool::keep_records` (3a R5, keep bound; RG-X 3a hs16): every

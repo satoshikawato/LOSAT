@@ -2693,6 +2693,40 @@ thread_local! {
     static X_RECORD_BLOCKS_FREED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// No NCBI counterpart: a test's log of the moves (address from, to) of records' first blocks as
+// they grow (`XRecord::grow`), in the order they were made, on every thread, while a test holds it
+// (`Some`), so that a test can follow a kept first block (`XSegmentPool::keep_records`) through the
+// moves of its growth. A first block grows from the caller's count, and its allocator may move it,
+// where no whole block is mapped first (`x_mapped_record_entries` 0: every allocator but 64-bit
+// glibc's, `X_TEST_UNMAPPED`).
+#[cfg(test)]
+static X_FIRST_BLOCK_MOVES: Mutex<Option<Vec<(usize, usize)>>> = Mutex::new(None);
+
+// No NCBI counterpart: a growth of a record's first block that `X_FIRST_BLOCK_MOVES` logs.
+/// The log, locked from before the growth to after its entry (so that a block the allocator places
+/// later where this one was logs its moves after this one's), and the block's address before it.
+#[cfg(test)]
+struct XFirstMove(
+    std::sync::MutexGuard<'static, Option<Vec<(usize, usize)>>>,
+    usize,
+);
+
+#[cfg(test)]
+impl XFirstMove {
+    fn start(first: &[u32]) -> Self {
+        Self(x_lock(&X_FIRST_BLOCK_MOVES), first.as_ptr() as usize)
+    }
+
+    /// Logs the move, if the block moved and a test holds the log.
+    fn end(self, first: &[u32]) {
+        let Self(mut log, from) = self;
+        let to = first.as_ptr() as usize;
+        if let Some(moves) = log.as_mut().filter(|_| to != from) {
+            moves.push((from, to));
+        }
+    }
+}
+
 // No NCBI counterpart: a test's log of the page ranges (address from, to) returned to the system
 // (`x_release_raw`), on the thread that returned them, so that a test can pin that each record page
 // goes back once, after all its entries are read.
@@ -2869,7 +2903,11 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         let len = self.last.len();
         if self.full.is_empty() && len + n <= BLOCK {
             let grown = (2 * self.last.capacity()).max(len + n).max(8).min(BLOCK);
+            #[cfg(test)]
+            let moving = XFirstMove::start(&self.last);
             x_try_reserve_exact(&mut self.last, grown - len)?;
+            #[cfg(test)]
+            moving.end(&self.last);
             x_no_huge_pages(&self.last);
             return Ok(());
         }

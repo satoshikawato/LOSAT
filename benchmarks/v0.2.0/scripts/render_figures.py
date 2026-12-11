@@ -1142,8 +1142,8 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
     with the fewest free spots among the fixed obstacles first (list order among equals). A spot is free when the text
     box is inside the axes and 1.5 pt clear of every line (data or reference line, or an arrow drawn between two data
     points), marker and text (fixed, or a label placed before; 6 pt from markers when the label has a leader, so it is
-    not read as their label), the box around the label and its leader line clear of every text, the leader clear of
-    every marker but its own; and the label reads as the label of its own points. The data elements are the line
+    not read as their label), the leader (a segment) 1.5 pt clear of every text, crossing no leader placed before and
+    clear of every marker but its own; and the label reads as the label of its own points. The data elements are the line
     segments, markers and arrows between two data points (an annotation without text) drawn in data coordinates (not
     gridlines or reference lines); a label's own ones are drawn only for its own points: a segment's two ends, a
     marker's centre, the point an arrow points at, each the same data point as one of its own or drawn within
@@ -1153,13 +1153,14 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
     leader crosses the fewest data lines that are not its own (no leader crosses none), the first among equals. When
     none of its spots is free, or every free one's leader crosses another series' line, it adds leader spots farther
     out around its leader anchors (ring_spots up to FAR_REACH steps) and chooses again among all; with still no free
-    spot it takes the spot inside the axes with the fewest contacts (the first among equals). A placed label and its
-    leader are obstacles for the next ones."""
+    spot it takes the spot inside the axes with the fewest contacts (the first among equals). A placed label is an
+    obstacle for the next ones as its text box and its leader segment (a line)."""
     rend = ax.figure.canvas.get_renderer()
     pt = ax.figure.dpi / 72.0
     pad = 1.5 * pt  # clearance
     far = 6.0 * pt  # clearance of a leader label from markers and other series, so it is not read as their label
     segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    leads: list[tuple[tuple[float, float], tuple[float, float]]] = []  # leaders of the labels placed before
     dots: list[tuple[float, float, float]] = []  # marker centre and radius, display px
     # Data elements: (the points it is drawn for, each in data coordinates and display px; its vertices as drawn, display
     # px; marker radius px): a line segment (two vertices, drawn for both, radius 0), a marker (one vertex), or an arrow
@@ -1213,8 +1214,8 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
 
         return {k for k, (vs, _ds, _r) in enumerate(data) if all(at(v, d) for v, d in vs)}
 
-    def geom(spot: Spot, w: float, h: float) -> tuple[object, object, object, bool]:
-        """(text box, box around text and leader, leader or None, inside the axes) of a spot. The leader is (start,
+    def geom(spot: Spot, w: float, h: float) -> tuple[object, object, bool]:
+        """(text box, leader or None, inside the axes) of a spot. The leader is (start,
         text centre, anchor): drawn from LEADER_SHRINK_PT off the anchor, as the annotation arrow is (it ends at the
         text's edge, so the start-centre segment holds it)."""
         xy, (dx, dy), ha, va, leader = spot
@@ -1225,8 +1226,7 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
             cx, cy = (bb.x0 + bb.x1) / 2.0, (bb.y0 + bb.y1) / 2.0
             f = min(1.0, LEADER_SHRINK_PT * pt / max(math.hypot(cx - ax_x, cy - ax_y), 1e-9))
             lead = ((ax_x + (cx - ax_x) * f, ax_y + (cy - ax_y) * f), (cx, cy), (ax_x, ax_y))
-        full = bb if lead is None else mtransforms.Bbox.union([bb, mtransforms.Bbox(lead[:2])])
-        return bb, full, lead, ax_bb.x0 <= bb.x0 and bb.x1 <= ax_bb.x1 and ax_bb.y0 <= bb.y0 and bb.y1 <= ax_bb.y1
+        return bb, lead, ax_bb.x0 <= bb.x0 and bb.x1 <= ax_bb.x1 and ax_bb.y0 <= bb.y0 and bb.y1 <= ax_bb.y1
 
     def reads_own(bb: object, lead: object, own: set[int]) -> bool:
         """Whether a label at box bb reads as its own points' label (see the docstring above)."""
@@ -1239,22 +1239,24 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
                 d_other = min(d_other, d)
         return d_other >= far if lead is not None else d_other >= 2.0 * d_own
 
-    def contacts(g: tuple[object, object, object, bool], own: set[int]) -> Iterator[bool]:
-        bb, full, lead, _inside = g
+    def contacts(g: tuple[object, object, bool], own: set[int]) -> Iterator[bool]:
+        bb, lead, _inside = g
         pb = bb.padded(pad)
         yield from (_seg_hits_box(p, q, pb) for p, q in segs)
         mp = pad if lead is None else far  # a label away from its point keeps off other points' markers
         yield from (bb.x0 - r - mp < qx < bb.x1 + r + mp and bb.y0 - r - mp < qy < bb.y1 + r + mp for qx, qy, r in dots)
-        yield from (full.overlaps(o.padded(pad)) for o in boxes)
-        if lead is not None:  # a leader passes no marker but its own
+        yield from (bb.overlaps(o.padded(pad)) for o in boxes)
+        if lead is not None:  # a leader passes no text, crosses no leader placed before and passes no marker but its own
+            yield from (_seg_hits_box(lead[0], lead[1], o.padded(pad)) for o in boxes)
+            yield from (_segs_cross(lead[0], lead[1], p, q) for p, q in leads)
             lx, ly = lead[2]
             yield from (_seg_hits_box(lead[0], lead[1], mtransforms.Bbox.from_extents(qx - r - pad, qy - r - pad, qx + r + pad, qy + r + pad))
                         for qx, qy, r in dots if math.hypot(qx - lx, qy - ly) > r)
         yield not reads_own(bb, lead, own)
 
-    def crossings(g: tuple[object, object, object, bool], own: set[int]) -> int:
+    def crossings(g: tuple[object, object, bool], own: set[int]) -> int:
         """Data lines (segments) that are not the label's own and that its leader crosses (0 without a leader)."""
-        lead = g[2]
+        lead = g[1]
         return 0 if lead is None else sum(1 for k, (_vs, ds, _r) in enumerate(data)
                                           if len(ds) == 2 and k not in own and _segs_cross(lead[0], lead[1], ds[0], ds[1]))
 
@@ -1267,12 +1269,12 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
         geoms.append([geom(s, size.width, size.height) for s in spots])
         owns.append(owners(own))
     # The label with the fewest free spots among the fixed obstacles goes first (list order among equals).
-    n_free = [sum(1 for g in gs if g[3] and not any(contacts(g, ow))) for gs, ow in zip(geoms, owns)]
+    n_free = [sum(1 for g in gs if g[2] and not any(contacts(g, ow))) for gs, ow in zip(geoms, owns)]
     for i in sorted(range(len(items)), key=lambda i: (n_free[i], i)):
         txt, spots, style, _own = items[i]
 
         def pick() -> tuple[int | None, int]:  # (free spot with the fewest crossings, the first among equals; its crossings)
-            free = [(crossings(g, owns[i]), k) for k, g in enumerate(geoms[i]) if g[3] and not any(contacts(g, owns[i]))]
+            free = [(crossings(g, owns[i]), k) for k, g in enumerate(geoms[i]) if g[2] and not any(contacts(g, owns[i]))]
             return (min(free)[1], min(free)[0]) if free else (None, 0)
 
         k, n_cross = pick()
@@ -1284,14 +1286,15 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
             geoms[i] += [geom(s, *sizes[i]) for s in more]
             k, n_cross = pick()
         if k is None:
-            k = min(range(len(spots)), key=lambda k: (not geoms[i][k][3], sum(contacts(geoms[i][k], owns[i])), k))
+            k = min(range(len(spots)), key=lambda k: (not geoms[i][k][2], sum(contacts(geoms[i][k], owns[i])), k))
         xy, off, ha, va, leader = spots[k]
-        _bb, full, lead, _inside = geoms[i][k]
+        bb, lead, _inside = geoms[i][k]
         arrow = dict(arrowstyle="-", color=theme["hairline"], lw=0.6, shrinkA=1, shrinkB=LEADER_SHRINK_PT) if leader else None
         ax.annotate(txt, xy=xy, xytext=off, textcoords="offset points", ha=ha, va=va, arrowprops=arrow, **style)
-        boxes.append(full)
+        boxes.append(bb)
         if lead is not None:
             segs.append(lead[:2])
+            leads.append(lead[:2])
 
 
 def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]]], fam_label: dict[tuple[str, str], str],

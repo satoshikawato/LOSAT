@@ -1021,10 +1021,13 @@ BLAST+.
      and `-xmlhelp` texts (`Protein-Protein BLAST (LOSAT 0.2.0)`); the program's name stays first,
      so a reader that takes the first word as the program (Biopython's outfmt 7 reader) still reads
      it. Alone: `LOSAT 0.2.0` where NCBI writes `2.17.0+` alone: an archive's (outfmt 11) and a
-     search strategy's `ident`, SAM's `@PG VN:`, the first line of `-version`
-     (`blastn: LOSAT 0.2.0`; dustmasker, segmasker, rpsbproc and `cleanup-blastdb-volumes.py` too, where NCBI's state their own
-     `1.0.0`, `0.5.1` and `1.0`) and the program's version in `-version-full-xml` and `-version-full-json`,
-     blastdbcmd's `version LOSAT 0.2.0`. rpsbproc's banner reads
+     search strategy's `ident`, SAM's `@PG VN:`, the program's version in `-version-full-xml` and
+     `-version-full-json`, blastdbcmd's `version LOSAT 0.2.0`. The first line of `-version` (and of
+     `-version-full`) keeps NCBI's and adds ` compatible (LOSAT 0.2.0)`
+     (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`; `1.0.0` for dustmasker, segmasker and
+     windowmasker, `0.5.1` for rpsbproc, `2.17.0` for makembindex,
+     `cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)`; the Owner 2026-12-10
+     「Q-VERLINE=A」, PD-LOSAT-CLI-NONSEARCH-DIFFERENCES #2043). rpsbproc's banner reads
      `Post-RPSBLAST Processing Utility (LOSAT 0.2.0)` (NCBI's `v0.5.1`). The program's `<version>`
      in `-xmlhelp` holds LOSAT's version number, `0.2.0`, as `-version-full-xml`'s numbers do
      (NCBI's `2.17.0`; dustmasker's and segmasker's `1.0.0`, rpsbproc's `0.5.1`).
@@ -1043,13 +1046,13 @@ BLAST+.
      (`output compatible with blast 2.17.0`, `NCBI BLAST+ 2.17.0 aborts`), NCBI's diagnostic codes,
      message bodies (also `BLAST failed to write output`, `BLAST ran out of memory`) and exit
      statuses, and every other byte of the outputs.
-   One producer: `LOSAT/src/wording.rs` (`LOSAT_VERSION`, `REPORT_VERSION`, `ERROR_PREFIXES`); NCBI's
-   frozen `-help` and `-xmlhelp` texts are printed through its mapping. The comparisons with
-   NCBI's freezes apply the same mapping to the freeze (`losat_output_bytes`; AGENTS.md rule 8;
-   `python3 -I LOSAT/tests/losat_wording.py map-output <file>` for an ad-hoc comparison).
-   Release-notes sentence: Outputs name LOSAT and its version where NCBI BLAST+ names its own
-   (`BLASTP (LOSAT 0.2.0)` in place of `BLASTP 2.17.0+`, `-version` prints `blastn: LOSAT 0.2.0`),
-   and error messages start with `LOSAT engine error:` and the other `LOSAT ... error:` prefixes in
+   One producer: `LOSAT/src/wording.rs` (`LOSAT_VERSION`, `REPORT_VERSION`, `VERSION_LINE_SUFFIX`,
+   `ERROR_PREFIXES`); NCBI's frozen `-help` and `-xmlhelp` texts are printed through its mapping.
+   The comparisons with NCBI's freezes apply the same mapping to the freeze (`losat_output_bytes`;
+   AGENTS.md rule 8; `python3 -I LOSAT/tests/losat_wording.py map-output <file>` for an ad-hoc
+   comparison). Release-notes sentence: Outputs name LOSAT and its version where NCBI BLAST+ names
+   its own (`BLASTP (LOSAT 0.2.0)` in place of `BLASTP 2.17.0+`, `-version` prints
+   `blastn: 2.17.0+ compatible (LOSAT 0.2.0)`), and error messages start with `LOSAT engine error:` and the other `LOSAT ... error:` prefixes in
    place of NCBI's `BLAST ... error:`; every other byte of the search results is unchanged.
 
 13. **SAM `@PG CL:`** (version 1.23, 2026-11-20, Owner-delegated, recording the decision of

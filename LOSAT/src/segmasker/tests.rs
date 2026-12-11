@@ -27,7 +27,8 @@ fn the_version_is_losat_s() {
         (
             0,
             format!(
-                "segmasker: LOSAT {}\n Package: LOSAT {}, output compatible with blast {}\n",
+                "segmasker: 1.0.0 compatible (LOSAT {})\n Package: LOSAT {}, output compatible with \
+                 blast {}\n",
                 env!("CARGO_PKG_VERSION"),
                 env!("CARGO_PKG_VERSION"),
                 crate::NCBI_BLAST_RELEASE
@@ -183,7 +184,7 @@ fn the_full_versions_are_segmasker_s() {
     ] {
         assert_eq!(
             run_words(&["-out", word], b""),
-            (0, print(request, "segmasker"), String::new()),
+            (0, print(request, &TOOL), String::new()),
             "{word}"
         );
     }

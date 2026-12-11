@@ -7,9 +7,11 @@
 //! release's binary):
 //! the application prints the first version word before `--` (in an option's value too, before
 //! the configuration is loaded and the arguments are read) and exits 0. The forms are NCBI's, the
-//! values LOSAT's (`ncbi_version::print`, RG DECISIONS E3-1; the Owner, 2026-11-21): LOSAT's first line
-//! (`blastn: LOSAT 0.2.0`; NCBI's is `blastn: 2.17.0+`, the same in both builds), LOSAT's package, and none of the lines that NCBI's build writes about
-//! itself (they differ between NCBI's two builds).
+//! values LOSAT's (`ncbi_version::print`, RG DECISIONS E3-1; the Owner, 2026-11-21): NCBI's first
+//! line (`blastn: 2.17.0+`, the same in both builds), then LOSAT's name and version
+//! (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`; the Owner, 2026-12-10 「Q-VERLINE=A」), LOSAT's
+//! package, and none of the lines that NCBI's build writes about itself (they differ between
+//! NCBI's two builds).
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:980-985 (cited at `ncbi_version::print`)
 
@@ -57,10 +59,11 @@ fn run_in(dir: &Path, program: &str, words: &[&str]) -> Output {
     run_to(dir, program, words, Stdio::piped())
 }
 
-/// The programs (the first line of the `-version-full` of each is `<program>: LOSAT <version>`:
-/// NCBI's is `<program>: 2.17.0+` (rpsbproc
-/// `0.5.1`, the maskers `1.0.0`, makembindex `2.17.0`), probes `vf`, and its XML and JSON
-/// `version_info` have NCBI's numbers; LOSAT's have LOSAT's), and an option of each that takes a value.
+/// The programs (the first line of the `-version-full` of each is NCBI's, `<program>: 2.17.0+`
+/// (rpsbproc `0.5.1`, the maskers `1.0.0`, makembindex `2.17.0`; probes `vf`,
+/// `entry_names::ncbi_first_line`), then LOSAT's name and version; NCBI's XML and JSON
+/// `version_info` have NCBI's numbers, LOSAT's have LOSAT's), and an option of each that takes a
+/// value.
 const PROGRAMS: [(&str, &str); 20] = [
     ("blastn", "-out"),
     ("blastp", "-out"),
@@ -147,7 +150,11 @@ fn components(program: &str) -> (String, String, String) {
 
 /// What LOSAT's `word` prints for `program` (RG DECISIONS E3-1).
 fn expected(program: &str, word: &str) -> String {
-    let version = concat!("LOSAT ", env!("CARGO_PKG_VERSION"));
+    let first = format!(
+        "{}{}",
+        crate::entry_names::ncbi_first_line(program),
+        losat::wording::VERSION_LINE_SUFFIX
+    );
     let package = format!(
         " Package: LOSAT {}, output compatible with blast 2.17.0\n",
         env!("CARGO_PKG_VERSION")
@@ -160,11 +167,9 @@ fn expected(program: &str, word: &str) -> String {
     let (losat_xml, losat_json) = losat_numbers();
     let (component_text, component_xml, component_json) = components(program);
     match word {
-        "-version" => format!("{program}: {version}\n{package}"),
+        "-version" => format!("{first}\n{package}"),
         "-version-full" => {
-            format!(
-                "{program}: {version}\n{package} Package-Config:  \n GI-64bit:  TRUE\n{component_text}"
-            )
+            format!("{first}\n{package} Package-Config:  \n GI-64bit:  TRUE\n{component_text}")
         }
         "-version-full-xml" => format!(
             "<?xml version=\"1.0\"?>\n<ncbi_version xmlns=\"ncbi:version\"\n  \

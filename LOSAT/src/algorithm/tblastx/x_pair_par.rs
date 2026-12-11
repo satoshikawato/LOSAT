@@ -231,6 +231,7 @@ use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
 use crate::utils::x_mapped::X_MAPPED_BYTES;
+use crate::utils::x_regions::XRegions;
 use std::sync::OnceLock;
 
 // Diagnostic (LOSAT_TIMING, LOSAT_X_STATS): what the scan of a unit records besides its init
@@ -1269,9 +1270,8 @@ fn lut_wide_groups(
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> Option<Vec<XGroup>> {
     let locations = q.x_group_locations(starts)?;
-    let mapped = locations.len() <= X_MAX_GROUPS;
     Some(
-        q.x_build_tables_wide(&locations, pool, mapped)
+        q.x_build_tables_wide(&locations, pool, &XRegions::new())
             .into_iter()
             .map(XGroup::from_direct)
             .collect(),
@@ -1310,8 +1310,10 @@ fn lut_direct_tables(
     on_pool: bool,
 ) -> Vec<XGroup> {
     let to_group = XGroup::from_direct;
-    // A cut group's slices are many tables (x_tbx_qslice.rs), each a region of address space.
-    let mapped = locations.len() <= X_MAX_GROUPS;
+    // The batch's backbones and overflow arrays, carved from regions of their own and returned
+    // together at the seed release, wherever the thread timing put blocks around them
+    // (utils/x_regions.rs).
+    let regions = XRegions::new();
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1320,14 +1322,14 @@ fn lut_direct_tables(
         return pool.install(|| {
             locations
                 .par_iter()
-                .map(|group_locations| to_group(q.x_build_group(group_locations, mapped)))
+                .map(|group_locations| to_group(q.x_build_group(group_locations, &regions)))
                 .collect()
         });
     }
     let _ = (pool, on_pool);
     locations
         .iter()
-        .map(|group_locations| to_group(q.x_build_group(group_locations, mapped)))
+        .map(|group_locations| to_group(q.x_build_group(group_locations, &regions)))
         .collect()
 }
 
@@ -3661,8 +3663,8 @@ fn build_tables(lookup: &BlastAaLookupTable, bounds: &[i32]) -> Vec<XGroup> {
         .into_iter()
         .map(|b| {
             let lookup = BlastAaLookupTable {
-                backbone: b.backbone,
-                overflow: b.overflow,
+                backbone: b.backbone.into(),
+                overflow: b.overflow.into(),
                 pv: b.pv,
                 frame_bases: lookup.frame_bases.clone(),
                 num_contexts: lookup.num_contexts,

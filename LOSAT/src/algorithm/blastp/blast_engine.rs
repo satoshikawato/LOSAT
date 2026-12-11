@@ -11346,8 +11346,8 @@ fn x_blocks_contexts(
 /// preliminary stage in blocks (`x_blocks_contexts`).
 fn empty_aa_lookup(word_size: usize) -> BlastpRuntimeLookup {
     BlastpRuntimeLookup::Aa(crate::algorithm::tblastx::lookup::BlastAaLookupTable {
-        backbone: Vec::new(),
-        overflow: Vec::new(),
+        backbone: Vec::new().into(),
+        overflow: Vec::new().into(),
         pv: Vec::new(),
         frame_bases: Vec::new(),
         num_contexts: 0,

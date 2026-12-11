@@ -2,9 +2,9 @@
 
 > ユーザー向けの利用手順は [ユーザーマニュアル（Using LOSAT as a library）](manual/src/library.md) を参照してください。
 >
-> **現行ステータス（`v0.2.0`）：** §14〜§17 の公開準備（crate 名 `losat` への改名、内部モジュールの `pub(crate)` 化、公開面検査、npm パッケージ `losat`）は `dev` に統合済みであり、`losat` `v0.2.0` は `crates.io` 公開ワークフロー（[`.github/workflows/publish-crate.yml`](../.github/workflows/publish-crate.yml)、[`RELEASE.md`](../RELEASE.md) §Publish、[`docs/release/v0.2.0.md`](release/v0.2.0.md)）向けにパッケージ化済みです（§0・§1 の初期調査メモおよび当初の crates.io 非公開方針を更新）。現在の `losat::api` 公開面の権威（authoritative surface）は [`LOSAT/tests/public_api.txt`](../LOSAT/tests/public_api.txt) です。
+> **現行ステータス（`v0.2.0`）：** §14・§15 の公開準備（crate 名 `losat` への改名、内部モジュールの `pub(crate)` 化、公開面検査、npm パッケージ `losat`）は `dev` に統合済みであり、`losat` `v0.2.0` は `crates.io` 公開ワークフロー（[`.github/workflows/publish-crate.yml`](../.github/workflows/publish-crate.yml)、[`RELEASE.md`](../RELEASE.md) §Publish、[`docs/release/v0.2.0.md`](release/v0.2.0.md)）向けにパッケージ化済みです（§0・§1 の初期調査メモおよび当初の crates.io 非公開方針を更新）。現在の `losat::api` 公開面の権威（authoritative surface）は [`LOSAT/tests/public_api.txt`](../LOSAT/tests/public_api.txt) です。
 
-状態：**LIB-1 は `dev` に入った（#845）。段階 1（公開面を固める）は `dev` に入った（#846）。段階 2（結果と実行制御）と段階 3（`pylosat`）は `dev` に入った（#851）。§13（全機能をライブラリに）も `dev` に入り（#852、#859、#860、#861）、今の段は §14（公開の準備）で、公開はその後（保守者の決定、2026-11-05、2026-11-06）。** 設計メモは LIB-0（2026-10-31、保守者「OK」）。v0.2.0 自体は crates.io に出さない（release の決定 5、2026-10-25；その後 `v0.2.0` から `crates.io` 公開対象に変更、上掲ステータス注記参照）。LIB-1 で決めたことは §9、順番の変更と段階 1 で決めたことは §10、段階 2 は §11、段階 3 は §12、全機能の段は §13、公開の準備は §14。
+状態：**LIB-1 は `dev` に入った（#845）。段階 1（公開面を固める）は `dev` に入った（#846）。段階 2（結果と実行制御）と段階 3（`pylosat`）は `dev` に入った（#851）。§13（全機能をライブラリに）も `dev` に入り（#852、#859、#860、#861）、今の段は §14（公開の準備）で、公開はその後（保守者の決定、2026-11-05、2026-11-06）。** 設計メモは LIB-0（2026-10-31、保守者「OK」）。v0.2.0 自体は crates.io に出さない（release の決定 5、2026-10-25；その後 `v0.2.0` から `crates.io` 公開対象に変更（保守者の決定、2026-11-20、[`OWNER_DECISIONS.md`](decisions/OWNER_DECISIONS.md)）、上掲ステータス注記参照）。LIB-1 で決めたことは §9、順番の変更と段階 1 で決めたことは §10、段階 2 は §11、段階 3 は §12、全機能の段は §13、公開の準備は §14。
 
 | 項目 | 内容 |
 |---|---|

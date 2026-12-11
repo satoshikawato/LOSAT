@@ -60,7 +60,8 @@ function formatGib(value: number): string {
 }
 
 /**
- * The cells of the waits of the threaded module (the shared-memory guard,
+ * Byte offsets from `cellsBase` (or low-memory addresses when `__losat_wasm_guard_cells` is not
+ * exported) of the wait cells of the threaded module (the shared-memory guard,
  * LOSAT/tests/wasi_shared_memory.js: WAITS_ENDING, WAIT_TABLE, WAIT_SLOTS). A wait records its
  * address plus 1 in the table while it waits (0 is a free cell); once WAITS_ENDING is set, waits wait in slices with a
  * call of the host between them. WebKit (JavaScriptCore, webkit-2311) never ends a worker
@@ -81,8 +82,7 @@ const END_WAITS_MS = 1_000;
  * table is empty: a woken thread waits again, now in slices, and its worker ends in the host call
  * between two of them. A thread that took its cell but has not begun its wait is woken by a later
  * round. It stops early only when nothing changed in the table and no thread was woken for
- * `deadlineMs` (a cell that stays set without a waiter, after an overflow of the main thread's
- * stack into the cells). The web build serves the threaded module only with the guard's waits
+ * `deadlineMs` (a cell that stays set without a waiter). The web build serves the threaded module only with the guard's waits
  * (web/app/build/reactors.ts); a memory whose buffer is not shared or too small for the cells is left as
  * it is.
  */

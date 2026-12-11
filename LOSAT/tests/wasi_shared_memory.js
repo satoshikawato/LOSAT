@@ -57,14 +57,15 @@
 // When the host ends the memory's workers (the memory keeper, ThreadHost.terminate: endWaits in
 // web/packages/losat/src/infra/reactor/shared-memory.ts) it sets WAITS_ENDING and notifies every recorded address,
 // again each millisecond, until the table is empty (or nothing changed in it and no notify woke a
-// thread for a second: a cell that stays set without a waiter, after an overflow of the main thread's
-// stack into these cells). From then on, and while the table is full, the helper waits in slices of
+// thread for a second: a cell that stays set without a waiter). From then on, and while the table is full, the helper waits in slices of
 // at most WAIT_SLICE_NS and calls the module's import wasi_snapshot_preview1.sched_yield between them;
 // the browser ends the worker in that call. The helper re-reads WAITS_ENDING after it recorded its
 // address, so a notify that comes before its wait is repeated by the host (it notifies until the table
 // is empty). Before it records the address it loads from it, which traps as the wait would (bounds,
-// alignment), so no address stays recorded after a trap. A cell taken after a trap cannot happen; the
-// cells, like GROWN_PAGES, are reached by the main thread's stack only at the end of an overflow. The helper returns what the instruction
+// alignment), so no address stays recorded after a trap. A cell taken after a trap cannot happen; in
+// real `wasm32-wasip1-threads` builds (`__losat_wasm_guard_cells`), the cells and GROWN_PAGES sit at
+// offsets from `cells_base` in `.bss` above `--stack-first`'s `[0..1 MiB)` main-thread stack (only
+// synthetic 1-page fixtures without the export fall back to low addresses below 1024). The helper returns what the instruction
 // returns (0 woken, 1 not equal, 2 timed out; the host's notify is a wake that the guest's futexes
 // treat as spurious), and waits at least a finite timeout in full. A module that does not import
 // sched_yield (the hosts' test fixtures) has no host function to call, and its wait helpers are the
@@ -87,6 +88,9 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 
 const GUARD_SECTION = "losat.shared_memory_guard";
+// Stays at 4 with optional `cells_base`: modules without `__losat_wasm_guard_cells` produce the
+// identical v4 record and helpers, `verifyGuarded` checks helper bodies against `m.cellsBase`, and
+// `wasi_thread_host.js` keys `LOSAT_WASI_GUARD_CACHE` by the SHA-256 of this script.
 const GUARD_VERSION = 4;
 // The longest slice of a wait once the host ends the workers, in nanoseconds: how long such a
 // worker may still hold the shared memory.
@@ -100,10 +104,12 @@ const WAIT_SLOTS = 128;
 // the waits of a thread pool are at addresses a cache line or more apart (rayon's sleep states), which
 // the low bits would map to a few cells.
 const FIBONACCI = 0x9e3779b1;
-// Address of the largest memory size, in pages, that a thread of the guest grew the memory to
-// (0 = none yet). WAITS_ENDING and WAIT_TABLE lie below 1024 too. Addresses below 1024 are unused (wasm-ld's default global base) or, with
-// --stack-first as rustc links this target, the last bytes of the main thread's stack, reached
-// only at the end of an overflow (docs/evidence/wasm_oob_20261101/). A wrong value here costs
+// Byte offset from `cells_base` (or low-memory address when `__losat_wasm_guard_cells` is not
+// exported) of the largest memory size, in pages, that a thread of the guest grew the memory to
+// (0 = none yet). Real `wasm32-wasip1-threads` builds export `__losat_wasm_guard_cells`, placing
+// GROWN_PAGES (+16), WAITS_ENDING (+20) and WAIT_TABLE (+64..+576) in `.bss` above
+// `--stack-first`'s `[0..1 MiB)` main-thread stack; synthetic 1-page fixtures without the export
+// fall back to addresses below 1024 (wasm-ld's default global base). A wrong value here costs
 // one more memory.grow(0), or leaves the bound check of the helpers as the only refresh.
 const GROWN_PAGES = 16;
 // Optional exported global of a `.bss` reservation of GUARD_CELLS_BYTES (64-byte aligned, >= 1024)
@@ -498,19 +504,20 @@ function layout(bytes) {
   if (memories !== 1 || sections.some((s) => s.id === 5)) {
     throw new Error("expected exactly one imported shared wasm32 memory");
   }
-  const definedGlobals = [];
   const globalsSection = sections.find((s) => s.id === 6);
-  if (globalsSection) {
+  const parseDefinedGlobal = (targetIndex) => {
+    if (!globalsSection || targetIndex < 0) return undefined;
     const gr = new Reader(globalsSection.bytes);
     const globalCount = gr.uint();
-    for (let i = 0; i < globalCount; i += 1) {
+    if (targetIndex >= globalCount) return undefined;
+    for (let i = 0; i <= targetIndex; i += 1) {
       const valtype = gr.byte();
       const mutability = gr.byte();
       const constI32 = gr.constExpr();
-      definedGlobals.push({ valtype, mutability, constI32 });
+      if (i === targetIndex) return { valtype, mutability, constI32 };
     }
-    gr.end();
-  }
+    return undefined;
+  };
   let cellsBase = 0;
   const exportsSection = sections.find((s) => s.id === 7);
   if (exportsSection) {
@@ -521,7 +528,7 @@ function layout(bytes) {
       const kind = er.byte();
       const index = er.uint();
       if (name !== GUARD_CELLS_EXPORT) continue;
-      const g = kind === 3 && index >= importedGlobals ? definedGlobals[index - importedGlobals] : undefined;
+      const g = kind === 3 && index >= importedGlobals ? parseDefinedGlobal(index - importedGlobals) : undefined;
       if (!g || g.valtype !== 0x7f || g.mutability !== 0 || g.constI32 === null
           || g.constI32 < 1024 || (g.constI32 & 63) !== 0
           || g.constI32 + GUARD_CELLS_BYTES > initialMemoryPages * 65536) {

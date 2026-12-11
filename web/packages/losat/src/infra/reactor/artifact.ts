@@ -141,8 +141,8 @@ export function inspectReactor(bytes: Uint8Array): ReactorArtifact {
   const functionImports = new Set<string>();
   const exports = new Set<string>();
   let importedGlobals = 0;
-  const definedGlobals: { readonly valtype: number; readonly mutability: number; readonly constI32: number | undefined }[] = [];
-  let exportedGuardGlobal: number | undefined;
+  let globalsSlice: Uint8Array | undefined;
+  let exportedGuardGlobal: { readonly kind: number; readonly index: number } | undefined;
   let imported: MemoryLimits | undefined;
   let own: MemoryLimits | undefined;
   while (!reader.done) {
@@ -177,13 +177,8 @@ export function inspectReactor(bytes: Uint8Array): ReactorArtifact {
       if (count !== 1) throw new Error('the engine module must define one memory');
       own = reader.limits();
     } else if (id === 6) {
-      const count = reader.u32();
-      for (let i = 0; i < count; i++) {
-        const valtype = reader.byte();
-        const mutability = reader.byte();
-        const constI32 = reader.constExpr();
-        definedGlobals.push({ valtype, mutability, constI32 });
-      }
+      if (end > bytes.length) throw new Error('the engine module is truncated');
+      globalsSlice = bytes.subarray(reader.position, end);
     } else if (id === 7) {
       const count = reader.u32();
       for (let i = 0; i < count; i++) {
@@ -191,7 +186,7 @@ export function inspectReactor(bytes: Uint8Array): ReactorArtifact {
         exports.add(name);
         const kind = reader.byte();
         const index = reader.u32();
-        if (name === GUARD_CELLS_EXPORT && kind === 3) exportedGuardGlobal = index;
+        if (name === GUARD_CELLS_EXPORT) exportedGuardGlobal = { kind, index };
       }
     }
     reader.position = end;
@@ -206,7 +201,20 @@ export function inspectReactor(bytes: Uint8Array): ReactorArtifact {
     if (!exports.has('wasi_thread_start')) throw new Error('the threaded engine module lacks wasi_thread_start');
     let guardCellsBase: number | undefined;
     if (exportedGuardGlobal !== undefined) {
-      const g = exportedGuardGlobal >= importedGlobals ? definedGlobals[exportedGuardGlobal - importedGlobals] : undefined;
+      let g: { readonly valtype: number; readonly mutability: number; readonly constI32: number | undefined } | undefined;
+      if (exportedGuardGlobal.kind === 3 && exportedGuardGlobal.index >= importedGlobals && globalsSlice !== undefined) {
+        const targetIndex = exportedGuardGlobal.index - importedGlobals;
+        const gr = new Reader(globalsSlice);
+        const count = gr.u32();
+        if (targetIndex < count) {
+          for (let i = 0; i <= targetIndex; i++) {
+            const valtype = gr.byte();
+            const mutability = gr.byte();
+            const constI32 = gr.constExpr();
+            if (i === targetIndex) g = { valtype, mutability, constI32 };
+          }
+        }
+      }
       if (
         g === undefined ||
         g.valtype !== 0x7f ||

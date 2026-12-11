@@ -795,4 +795,16 @@ test("exported __losat_wasm_guard_cells relocates GROWN_PAGES, WAITS_ENDING and 
   // Misaligned or below-1024 export is rejected at guard time.
   assert.throws(() => guardSharedMemory(bssModule(512, 20)), /invalid __losat_wasm_guard_cells export/);
   assert.throws(() => guardSharedMemory(bssModule(BSS_BASE + 4, 20)), /invalid __losat_wasm_guard_cells export/);
+  // Extended-const global initializers (such as i32.add) are not parsed unless __losat_wasm_guard_cells names them.
+  const extendedConstNoExport = Buffer.from([
+    0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, vector([[0x60, 1, I32, 1, I32]])),
+    ...section(2, vector([[...name("env"), ...name("memory"), 2, 3, 1, 4]])),
+    ...section(3, vector([[0]])),
+    ...section(6, vector([[I32, 0, 0x41, 1, 0x41, 2, 0x6a, 0x0b]])),
+    ...section(7, vector([[...name("grow"), 0, 0]])),
+    ...section(10, vector([body([0x20, 0, 0x40, 0])])),
+  ]);
+  assert.ok(WebAssembly.validate(extendedConstNoExport));
+  assert.equal(guardSharedMemory(extendedConstNoExport).record.grow, 1);
 });

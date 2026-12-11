@@ -148,10 +148,11 @@ mod record;
 pub mod web_adapter;
 
 // Dedicated 576-byte `.bss` reservation for the WASI and browser shared-memory guard
-// (`LOSAT/tests/wasi_shared_memory.js`, `web/packages/losat/src/infra/reactor/shared-memory.ts`).
-// Placing `GROWN_PAGES` (+16), `WAITS_ENDING` (+20) and `WAIT_TABLE` (+64..+576) in `.bss` keeps
-// them above `--stack-first`'s `[0..1 MiB)` main-thread stack on `wasm32-wasip1-threads`.
-#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+// (`LOSAT/tests/wasi_shared_memory.js`, `web/packages/losat/src/infra/reactor/shared-memory.ts`),
+// gated on `feature = "wasm-threads"` (`target_feature = "atomics"` is omitted from `cfg` on
+// stable Rust). Placing `GROWN_PAGES` (+16), `WAITS_ENDING` (+20) and `WAIT_TABLE` (+64..+576) in
+// `.bss` keeps them above `--stack-first`'s `[0..1 MiB)` main-thread stack on threaded Wasm builds.
+#[cfg(all(target_arch = "wasm32", feature = "wasm-threads"))]
 mod wasm_guard_cells {
     use core::sync::atomic::AtomicU32;
 

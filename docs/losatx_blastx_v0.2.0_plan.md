@@ -1,6 +1,6 @@
 # LOSATX（BLASTX）v0.2.0 総合実装・互換性検証計画
 
-作成日: 2026-09-26。状態: **計画。実装・認証は未実施**。
+作成日: 2026-09-26。状態: **`v0.2.0` 向けに `LOSAT`（`dev`）で実装済み**（`losat blastx`：`-task blastx` / `blastx-fast`、`-subject` および `-db`、`-outfmt` 0〜16・18・20、ライブラリ `losat::api` および LOSAT Web ABI v2 対応；現行仕様は [ユーザーマニュアル（`blastx`）](manual/src/programs/blastx.md) および [`docs/release/v0.2.0.md`](release/v0.2.0.md) を参照。以下の本文は 2026-09-26 時点の初期実装計画記録として保持する）。
 
 **実装ブランチ: `feature/losatx-blastx-v0.2.0`。** 2026-09-26 に取得した
 TLOSAN 実装後の `origin/feature/tlosan-tblastn-v0.2.0` の `2976bd5f427cc5448315b6605ab85ee0787545a5` を基点とする。

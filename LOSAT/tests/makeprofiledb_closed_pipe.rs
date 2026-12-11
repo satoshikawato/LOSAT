@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use crate::closed_pipe::closed_pipe;
+use crate::mac_file_buffer::{self, ncbi_file_on_this_host, pipe_blksize, MacFile};
 
 mod temp_support;
 use temp_support::unique_dir;
@@ -352,11 +353,11 @@ fn delta_buffered_exclusion_completes_on_closed_stdout_pipe() {
 /// (8192), and the file buffer holds 8,190 bytes (an 8,191-byte put area). macOS (Apple's C
 /// library and libc++): `stdout`'s buffer is the block size, with no cap, and so is that of the
 /// C `FILE` under libc++'s file buffer, whose 4,096-byte `fwrite`s (the first byte alone, then a
-/// full put area and one byte) fill it before it writes (probe of line RL4, run 48470506653:
-/// 234 lines of 70 bytes kept by all three on a pipe of 16,384-byte blocks).
+/// full put area and one byte) fill it before it writes (`mac_file_buffer::kept`; probe of line
+/// RL4, run 48470506653: 234 lines of 70 bytes kept by all three on a pipe of 16,384-byte blocks).
 fn ncbi_kept_on_a_pipe(blksize: usize) -> (usize, usize) {
     if cfg!(target_os = "macos") {
-        (blksize, blksize)
+        (blksize, mac_file_buffer::kept(blksize))
     } else {
         (blksize.min(8192), 8190)
     }
@@ -414,14 +415,6 @@ fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
             "{label} ({excluded_count} lines): {files:?}"
         );
     }
-}
-
-/// The `st_blksize` of a pipe of this host (Linux 4,096, macOS 16,384).
-fn pipe_blksize() -> usize {
-    use std::os::unix::fs::MetadataExt;
-    let (_reader, writer) = std::io::pipe().expect("make a pipe");
-    let file = fs::File::from(std::os::fd::OwnedFd::from(writer));
-    file.metadata().expect("fstat of a pipe").blksize() as usize
 }
 
 /// Overwriting an existing delta DB with an exclusion list on a closed stdout pipe: the
@@ -1164,6 +1157,25 @@ const STOPS: &[Stop] = &[
     },
 ];
 
+/// The files of `STOPS` that NCBI's macOS build leaves otherwise than its Linux build
+/// (`mac_file_buffer::ncbi_file_on_this_host`). Every other file of `STOPS` is the same on both:
+/// complete, written at each profile (the RPS files), holding fewer than 4,097 bytes (nothing
+/// written on either), or `d_tie_bighdr`'s header of 8,416 bytes (8,192 written on both).
+/// `r_n4_aux`: NCBI ends in `AddSequence` of `c2`, at the `ib=` line of `d2_n4_more2`, whose
+/// sequence it had not written, so the volume's header and sequence files had the 600 profiles of
+/// `c1` (their offsets at OID 600 in a complete build's `.pin`: 388,072 and 13,801 bytes) and
+/// `.aux` its 8 lines and the 2 lines of each of the 601 profiles before `c2` (9,670 bytes; NCBI's
+/// Linux build wrote 386,778, 8,211 and 8,198 of them). On a file of 4,096-byte blocks: 385,024,
+/// 12,288 and 8,192 bytes, the first of NCBI's files, those of its Linux build up to their sizes
+/// and past them for `.psq` its first NUL and `c1`'s 23 bytes (22 letters and a NUL) each time.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:957-964,1436,1478-1479
+const MAC_FILES: &[MacFile] = &[
+    ("r_n4_aux", "db.00.phr", 388_072, 0x6859_c4f8_19a3_6fe7),
+    ("r_n4_aux", "db.00.psq", 13_801, 0xe8fa_66f8_8625_4a11),
+    ("r_n4_aux", "db.aux", 9670, 0x8cbc_0940_d81e_2e41),
+];
+
 /// Each run that ends at a closed standard output leaves the files NCBI's process ended by
 /// SIGPIPE leaves, byte for byte: the RPS files hold the rows of the profiles added and every
 /// offset but the last one's, `.aux` and the volume's files what their buffers wrote, the
@@ -1221,9 +1233,10 @@ fn a_closed_pipe_leaves_ncbis_bytes_where_the_run_ends() {
                 || name.ends_with(".ptf")
                 || (name.ends_with(".pin") && size > 0);
             if !by_name {
+                let path = dir.path().join(name);
                 assert_eq!(
                     (bytes.len() as u64, fnv1a64(&bytes)),
-                    (size, hash),
+                    ncbi_file_on_this_host(MAC_FILES, stop.name, name, &path, (size, hash)),
                     "{case}: {name}"
                 );
             }

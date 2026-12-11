@@ -25,6 +25,7 @@ use std::time::SystemTime;
 
 use crate::closed_pipe::closed_pipe;
 use crate::lmdb_pages::lmdb_pages_check;
+use crate::mac_file_buffer::{ncbi_file_on_this_host, MacFile};
 
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
@@ -627,6 +628,7 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
                 }
                 continue;
             }
+            let (size, hash) = ncbi_file_on_this_host(MAC_FILES, label, name, path, (size, hash));
             let got = match (size, hash) {
                 (0, 0) => (0, 0),
                 (_, 0) => (bytes.len() as u64, 0),
@@ -639,6 +641,21 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The files of `ROWS` that NCBI's macOS build leaves otherwise than its Linux build
+/// (`mac_file_buffer::ncbi_file_on_this_host`): 4,096 bytes written on a file of 4,096-byte
+/// blocks, all of which NCBI's Linux build holds (below 8,191). `utf8_late_*`: NCBI ends
+/// at the post of the late title (record 6, protein record 5), before `AddSequence` publishes the
+/// record before it, so the volume's sequence file has its first byte (NUL) and records 1-4 (1,601
+/// bytes each, 6,405 in all) or protein records 1-3 (2,001 bytes each, 6,004); the 4,096 bytes are
+/// those of the `utf8_vol` rows' three volumes (one record each, after their NUL), and of
+/// `utf8_vol_p`'s first volume (two records) with the third protein record's first 93 letters.
+const MAC_FILES: &[MacFile] = &[
+    ("utf8_late_n", "d.00.nsq", 6405, 0x3240_51d0_fcc6_901c),
+    ("utf8_late_n_ps", "d.00.nsq", 6405, 0x3240_51d0_fcc6_901c),
+    ("utf8_late_p", "d.00.psq", 6004, 0xe8b7_6664_106f_e12e),
+    ("utf8_late_p_v4", "d.00.psq", 6004, 0xe8b7_6664_106f_e12e),
+];
 
 const ROWS: &[Row] = &[
     Row {

@@ -13,7 +13,6 @@ use std::sync::Mutex;
 
 use losat::web_adapter::Compression;
 use losat_web_adapter::emit::{CHUNK, EMITTED, STREAM_INFLATED, STREAM_RESPONSE};
-use losat_web_adapter::inflate::ZSTD_MAX_WINDOW_SIZE;
 use losat_web_adapter::{
     losat_web2_inflate_begin, losat_web2_inflate_chunk, losat_web2_inflate_end,
     losat_web2_last_error_len, losat_web2_last_error_ptr,
@@ -293,10 +292,13 @@ fn damaged_files_fail_with_the_command_line_sentence() {
     }
 }
 
+// ruzstd 0.9.1: src/decoding/frame_decoder.rs:25, 136-145
 #[test]
 fn zstd_window_size_is_bounded_at_128_mib() {
     let _turn = turn();
-    assert_eq!(ZSTD_MAX_WINDOW_SIZE, 128 * 1024 * 1024);
+    // Engine ZstdFrames delegates to ruzstd's default 128 MiB window limit and rejects larger
+    // frame headers with the command line's sentence before allocating decoder scratch buffers.
+    const ZSTD_MAX_WINDOW_SIZE: u64 = 128 * 1024 * 1024;
 
     // Valid multi-segment frame at window log 27 (Window_Descriptor 0x88 = 128 MiB).
     let payload = b">r1\nACGTACGT\n";

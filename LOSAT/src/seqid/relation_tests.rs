@@ -135,8 +135,9 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
     assert!(both.spells(&reported("lcl|Query_1", None)));
 }
 
-/// The lookup of `ScopeBioseqs::queries_holding` in a data source of the Bioseqs `added` (one id
-/// each, added in order): the keys, and where they find several, the Bioseqs' handles.
+/// The lookup of the one rule of Bioseqs added one by one ([`ScopeIndex::finds_added`]) in a
+/// data source of the Bioseqs `added` (one id each, added in order): the keys, and where they
+/// find several, the Bioseqs' handles.
 fn first_added(added: &[ParsedSeqId], text: &str) -> Option<Finds> {
     first_added_id(added, &id(text))
 }
@@ -147,15 +148,62 @@ fn first_added_id(added: &[ParsedSeqId], sought: &ParsedSeqId) -> Option<Finds> 
     for (item, each) in added.iter().enumerate() {
         index.add(item, each);
     }
-    let ids_of = |item: usize| [&added[item]];
-    match index.finds_first_added(sought, NameBlockers::Unknown) {
-        Some(Finds::Several) => AddedHandles::new(added.iter().enumerate(), ids_of).finds(
-            sought,
-            NameBlockers::Unknown,
-            ids_of,
-        ),
-        found => found,
+    index.finds_added(
+        (&OwnKeys::of(sought), sought),
+        NameBlockers::Unknown,
+        &std::cell::OnceCell::new(),
+        || added.iter().enumerate(),
+        |item: usize| [&added[item]],
+    )
+}
+
+// Item b5-2 of line RG-KB (probe `m53/b5`, NCBI BLAST+ 2.17.0 blastp, rc 0 at 1 and 4 threads,
+// 2026-12-08): a query file that repeats a local id finds the first record added. The one rule's
+// handles are made once, by the first lookup whose keys find several, and kept for the next.
+#[test]
+fn finds_added_takes_the_first_record_of_a_repeated_id_and_keeps_its_handles() {
+    let added = [
+        "lcl|kco1",
+        "lcl|kcb1",
+        "lcl|kco1",
+        "gb|AB000011.1|",
+        "gb|AB000011.2|",
+    ]
+    .map(id);
+    let mut index = ScopeIndex::default();
+    for (item, each) in added.iter().enumerate() {
+        index.add(item, each);
     }
+    let handles = std::cell::OnceCell::new();
+    let made = std::cell::Cell::new(0);
+    let find = |text: &str| {
+        let sought = id(text);
+        index.finds_added(
+            (&OwnKeys::of(&sought), &sought),
+            NameBlockers::Unknown,
+            &handles,
+            || {
+                made.set(made.get() + 1);
+                added.iter().enumerate()
+            },
+            |item: usize| [&added[item]],
+        )
+    };
+    // One Bioseq of the keys: no handles are made.
+    assert_eq!(find("lcl|kcb1"), Some(Finds::One(1)));
+    assert_eq!(find("lcl|nothere"), None);
+    assert_eq!(made.get(), 0);
+    // The repeated local id: the first record added (the keys alone find several).
+    assert_eq!(index.finds(&id("lcl|kco1")), Some(Finds::Several));
+    assert_eq!(find("lcl|kco1"), Some(Finds::One(0)));
+    assert_eq!(find("gb|AB000011.1|"), Some(Finds::One(3)));
+    assert_eq!(made.get(), 0);
+    // Keys that find several (the versions that an id without one matches weakly): the handles
+    // are made once, by this lookup, then kept; the latest version's first Bioseq.
+    assert_eq!(find("gb|AB000011|"), Some(Finds::One(4)));
+    assert_eq!(made.get(), 1);
+    assert_eq!(find("gb|AB000011|"), Some(Finds::One(4)));
+    assert_eq!(made.get(), 1);
 }
 
 // Item L2Q of line RG-F3 (2026-12-05; NCBI BLAST+ 2.17.0 blast_formatter of edge archives
@@ -222,6 +270,41 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
     // A version is better than none.
     let versions = ["gb|AB000011|NAMEQ", "gb|AB000011.1|"].map(id);
     assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
+}
+
+// Review rv_b57 LOW-2 of line RG-KB item b5-2 (2026-12-09): a `pir` or `prf` accession alone that
+// packs finds an id of that name alone only where the name's tree holds no unpacked accession of
+// its prefix, which the search programs' lookups do not know (`NameBlockers::Unknown`). Such a
+// handle may be in NCBI's set of matching handles: the choice is left open (`Several`, refused)
+// unless a handle that surely matches is better than it, and every other.
+#[test]
+fn finds_added_leaves_the_choice_open_where_a_name_may_match() {
+    let unknown = NameBlockers::Unknown;
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("pir||AB12"), unknown),
+        None
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|ABXY|"), &id("pir||ABXY"), unknown),
+        Some(true)
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("gb|AB12.1|"), unknown),
+        Some(true)
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("pir||AB13"), unknown),
+        Some(false)
+    );
+    // `pir||AB12` may match `pir|AB12|`, and `gb|AB12.1|` does, in another tree: if NCBI's set
+    // holds both, neither is better, and its order follows the records' addresses.
+    let other_tree = ["pir||AB12", "gb|AB12.1|"].map(id);
+    assert_eq!(first_added(&other_tree, "pir|AB12|"), Some(Finds::Several));
+    let other_tree = ["gb|AB12.1|", "pir||AB12"].map(id);
+    assert_eq!(first_added(&other_tree, "pir|AB12|"), Some(Finds::Several));
+    // A name that does not pack matches surely: two trees, neither better.
+    let not_packed = ["pir||ABXY", "gb|ABXY.1|"].map(id);
+    assert_eq!(first_added(&not_packed, "pir|ABXY|"), Some(Finds::Several));
 }
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and

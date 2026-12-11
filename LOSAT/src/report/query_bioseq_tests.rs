@@ -101,7 +101,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     let queries = [
         (believed("lcl|qd1"), &b"query disp"[..], 120),
         (believed("lcl|qd2"), &b"query two"[..], 90),
-        (believed("lcl|qd2"), &b"query two again"[..], 90),
+        (believed("lcl|qd2"), &b"query two again"[..], 95),
         (believed("gb|AAQ00001.1|"), &b"query own"[..], 179),
     ];
     let span = (0..usize::MAX, 0..usize::MAX);
@@ -134,18 +134,21 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(from.shown_query(1, 4).is_none());
     assert!(seen.described_query(1, 4).is_none());
     assert!(seen.of(0, 4).is_none());
-    // Several queries hold the display id: not noted (the description table refuses it).
+    // Several queries hold the display id (item b5-2 of line RG-KB, probe `m53/b5` sevd): the
+    // first record added, as NCBI's scope finds it (the description writes its title).
     let several = subject("gi|780|lcl|qd2");
-    assert!(seen
-        .note_described(
-            (0, 5),
-            (&several, several.reported_keys()),
-            span.clone(),
-            (records(&queries), &no_skipped),
-            true,
-        )
-        .is_err());
-    assert!(seen.described_query(0, 5).is_none());
+    seen.note_described(
+        (0, 5),
+        (&several, several.reported_keys()),
+        span.clone(),
+        (records(&queries), &no_skipped),
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        seen.described_query(0, 5).map(FoundBioseq::length),
+        Some(90)
+    );
     // The display id is the Seq-align id: no second lookup.
     let own = subject("lcl|qd1");
     assert!(own.display_other_id().is_none());
@@ -199,24 +202,24 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
     ];
     let skipped = |first: usize| {
         if first != 0 {
-            return Vec::new();
+            return SpanSkipped::default();
         }
-        skipped_records
+        let records = skipped_records
             .iter()
             .enumerate()
-            .map(|(n, (believed, title, length))| {
-                (
-                    n + 1,
-                    QueryRecordRef {
-                        believed: Some(believed),
-                        local_id: "",
-                        title,
-                        length: *length,
-                        letters: &[],
-                    },
-                )
+            .map(|(n, (believed, title, length))| SkippedRecord {
+                number: n + 1,
+                after: 1,
+                record: QueryRecordRef {
+                    believed: Some(believed),
+                    local_id: "",
+                    title,
+                    length: *length,
+                    letters: &[],
+                },
             })
-            .collect()
+            .collect();
+        SpanSkipped { records, covers: 1 }
     };
     let span = (0..usize::MAX, 0..usize::MAX);
     let disp = subject("gi|91008|lcl|kcd8");
@@ -283,6 +286,194 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         Err(NotNoted::NoHolder)
     );
     assert!(!unheld.describes_any());
+}
+
+/// Item b5-2 of line RG-KB: a display id that a skipped record and a searched query of the span
+/// both hold (a query file that repeats the id, searched with `-query_loc`) names the record that
+/// comes first in the input, as NCBI's reader adds every record to its scope in the input's order
+/// (`SkippedRecord::after`): the skipped record where it comes first, else the searched query; no
+/// searched query past the batch whose skipped records the span's holders hold
+/// (`SpanSkipped::covers`, line RG-KB item b-6b-L2), where the refusal stays.
+#[test]
+fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched() {
+    let queries = [(believed("lcl|kcd8"), &b"q disp searched"[..], 160)];
+    let skipped_believed = believed("lcl|kcd8");
+    let skipped_believed = &skipped_believed;
+    let skipped_after = |after: usize, covers: usize| {
+        move |first: usize| {
+            if first != 0 {
+                return SpanSkipped::default();
+            }
+            let records = vec![SkippedRecord {
+                number: after,
+                after,
+                record: QueryRecordRef {
+                    believed: Some(skipped_believed),
+                    local_id: "",
+                    title: b"SKIPPED short rec",
+                    length: 5,
+                    letters: &[],
+                },
+            }];
+            SpanSkipped { records, covers }
+        }
+    };
+    let disp = subject("gi|91008|lcl|kcd8");
+    let described = |after: usize, covers: usize| {
+        let mut seen = FoundShown::default();
+        seen.note_described(
+            (0, 4),
+            (&disp, disp.reported_keys()),
+            (0..usize::MAX, 0..usize::MAX),
+            (records(&queries), &skipped_after(after, covers)),
+            false,
+        )
+        .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
+    };
+    // The skipped record comes first (before the searched query): its Bioseq.
+    assert_eq!(described(0, 1), Ok(Some(5)));
+    assert_eq!(described(0, 0), Ok(Some(5)));
+    // The searched query comes first: its Bioseq, where the skipped records of its batch are given.
+    assert_eq!(described(1, 1), Ok(Some(160)));
+    assert_eq!(described(1, 0), Err(NotNoted::NoHolder));
+}
+
+/// Review rv_b57 LOW-1 of line RG-KB item b5-2: a display id that one searched query of the span
+/// holds names it only where it comes before the end of the batch whose skipped records the span's
+/// holders hold (`SpanSkipped::covers`), as for the first added of several
+/// (`SpanHolders::found_holder`): past it, a skipped record of a later batch that the holders do
+/// not hold may hold the id and come first in NCBI's scope, and the refusal stays.
+#[test]
+fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder() {
+    let queries = [(believed("lcl|kcd8"), &b"q disp searched"[..], 160)];
+    let skipped_believed = believed("lcl|kcd7");
+    let skipped_believed = &skipped_believed;
+    let skipped = |covers: usize| {
+        move |first: usize| {
+            if first != 0 {
+                return SpanSkipped::default();
+            }
+            let records = vec![SkippedRecord {
+                number: 0,
+                after: 0,
+                record: QueryRecordRef {
+                    believed: Some(skipped_believed),
+                    local_id: "",
+                    title: b"SKIPPED other id",
+                    length: 5,
+                    letters: &[],
+                },
+            }];
+            SpanSkipped { records, covers }
+        }
+    };
+    let disp = subject("gi|91008|lcl|kcd8");
+    let described = |covers: usize| {
+        let mut seen = FoundShown::default();
+        seen.note_described(
+            (0, 4),
+            (&disp, disp.reported_keys()),
+            (0..usize::MAX, 0..usize::MAX),
+            (records(&queries), &skipped(covers)),
+            false,
+        )
+        .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
+    };
+    assert_eq!(described(1), Ok(Some(160)));
+    assert_eq!(described(0), Err(NotNoted::NoHolder));
+    // A run that skips no record (`no_skipped`): no bound.
+    let mut seen = FoundShown::default();
+    seen.note_described(
+        (0, 4),
+        (&disp, disp.reported_keys()),
+        (0..usize::MAX, 0..usize::MAX),
+        (records(&queries), &no_skipped),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        seen.described_query(0, 4).map(FoundBioseq::length),
+        Some(160)
+    );
+}
+
+/// Review rv2_b59 LOW-A of line RG-KB item b5-2: a run whose `-query_loc` range skips none of its
+/// input records has no skipped record in any span's scope (`span_skipped`, `no_skipped`), so a
+/// display id that a later batch's searched query holds names it in outfmt 5's scope of the run,
+/// as NCBI's scope finds it; where the range skips a record of the run, the bound of the batch whose
+/// skipped records the holders hold stays (`SpanSkipped::covers`), as do the records it gives.
+#[test]
+fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
+    let queries = [
+        (believed("lcl|kcd7"), &b"q batch one"[..], 120),
+        (believed("lcl|kcd8"), &b"q batch two"[..], 160),
+    ];
+    fn title(record: &(BelievedIds, &'static [u8], usize)) -> QueryRecordRef<'_> {
+        QueryRecordRef {
+            believed: Some(&record.0),
+            local_id: "",
+            title: record.1,
+            length: record.2,
+            letters: &[],
+        }
+    }
+    // The batch of the span's first searched query: the first input record, searched.
+    let skipped = |run_skipped: &'static [bool]| {
+        let queries = &queries;
+        move |first: usize| {
+            let batch = (first == 0).then(|| {
+                run_skipped[..1]
+                    .iter()
+                    .zip(queries)
+                    .enumerate()
+                    .map(|(number, (&skip, record))| (number, skip, record))
+            });
+            span_skipped(Some(run_skipped), batch, 1, title)
+        }
+    };
+    let none: &'static [bool] = &[false, false];
+    assert_eq!(skipped(none)(0).covers, usize::MAX);
+    assert_eq!(skipped(none)(1).covers, usize::MAX);
+    assert!(skipped(none)(0).records.is_empty());
+    // A record skipped in the second batch: the first batch's bound, none of its records skipped.
+    let later: &'static [bool] = &[false, true];
+    assert_eq!(skipped(later)(0).covers, 1);
+    assert!(skipped(later)(0).records.is_empty());
+    assert_eq!(skipped(later)(1).covers, 0);
+    // A record skipped in the first batch: given with the searched queries read before it.
+    let first_skipped = skipped(&[true, false])(0);
+    assert_eq!(first_skipped.covers, 1);
+    assert_eq!(
+        first_skipped
+            .records
+            .iter()
+            .map(|skipped| (skipped.number, skipped.after, skipped.record.length))
+            .collect::<Vec<_>>(),
+        [(0, 0, 120)]
+    );
+    // A caller that does not hold every record's flag: the bound stays.
+    let unknown = span_skipped(
+        None,
+        None::<std::iter::Empty<(usize, bool, usize)>>,
+        0,
+        |_| title(&queries[0]),
+    );
+    assert_eq!(unknown.covers, 0);
+    // The second batch's searched query holds the display id, in outfmt 5's scope of the run.
+    let disp = subject("gi|91008|lcl|kcd8");
+    let described = |run_skipped: &'static [bool]| {
+        let mut seen = FoundShown::default();
+        seen.note_described(
+            (1, 4),
+            (&disp, disp.reported_keys()),
+            (0..usize::MAX, 0..usize::MAX),
+            (records(&queries), &skipped(run_skipped)),
+            false,
+        )
+        .map(|()| seen.described_query(1, 4).map(FoundBioseq::length))
+    };
+    assert_eq!(described(none), Ok(Some(160)));
+    assert_eq!(described(later), Err(NotNoted::NoHolder));
 }
 
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
@@ -374,15 +565,38 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
     ];
     let key = keys("gb|AAQ00001.1|");
     let mut seen = FoundShown::default();
-    // Two queries of the span hold the id.
+    // Two queries of the span hold the id (a query file that repeats it; item b5-2 of line
+    // RG-KB): the first added, as NCBI's scope finds it.
     assert_eq!(
         seen.note(
-            0,
+            1,
             1,
             (&key, &id("gb|AAQ00001.1|")),
             0..usize::MAX,
             0..usize::MAX,
             records(&twice),
+            true
+        ),
+        Ok(())
+    );
+    assert_eq!(seen.of(1, 1).map(FoundBioseq::length), Some(10));
+    // Two queries whose handles are alike for the id (neither holds its own handle, both of its
+    // version): NCBI's pick follows the addresses of their records, and LOSAT keeps its refusal.
+    let alike = [
+        (believed("gb|AB000011.1|NAMEQ"), &b"one"[..], 10),
+        (believed("gb|AB000011.1|"), &b"again"[..], 12),
+    ];
+    let other = id("gb|AB000011.1|OTHER");
+    let other_keys = crate::seqid::relation::ReportedKeys::of(&other, None);
+    let mut seen = FoundShown::default();
+    assert_eq!(
+        seen.note(
+            0,
+            1,
+            (&other_keys, &other),
+            0..usize::MAX,
+            0..usize::MAX,
+            records(&alike),
             true
         ),
         Err(NotNoted::NoHolder)
@@ -478,7 +692,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     let queries = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
         (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
+        (believed("gb|AAQ00002.2|"), &b"three"[..], 4),
         (believed("gb||NAMEA_HUMAN"), &b"four"[..], 3),
         (believed("pir||AB12"), &b"five"[..], 3),
     ];
@@ -516,10 +730,8 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         )
         .map_err(|refusal| refusal.to_string())
     };
-    for weak in ["gb|AAQ00002|", "pir|AB12|"] {
-        let refusal = checked(weak).unwrap_err();
-        assert!(refusal.contains("can match weakly"), "{weak}: {refusal}");
-    }
+    let refusal = checked("pir|AB12|").unwrap_err();
+    assert!(refusal.contains("can match weakly"), "{refusal}");
     // NCBI's scope does not find `gb||NAMEA_HUMAN` for a name with a release (`sp|` sets one;
     // NCBI 2.17.0 psiblast on the fixture `xt/x7/x72a/b1row` loads that subject; decision
     // XT-X7-2a1-11): no refusal.
@@ -528,6 +740,22 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     assert_eq!(checked("gb|AAQ00001|"), Ok(()));
     assert_eq!(checked("gb|AAQ00001.1|"), Ok(()));
     assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(3));
+    // Two versions that the id matches weakly (`Found::Several`; item b5-2 of line RG-KB): the
+    // scope finds the later version's record (`QueryIndex::first_added`, the better weak
+    // handle), which the reports write.
+    let mut versions = FoundShown::default();
+    check(
+        &mut versions,
+        &db_record(&[("gb|AAQ00002|", "subject", None)]),
+        oid,
+        (0, 1),
+        &hsps,
+        &BatchQueries::Shown(&scopes),
+        &run,
+        "BLASTP",
+    )
+    .unwrap();
+    assert_eq!(versions.of(0, 1).map(FoundBioseq::length), Some(4));
     // The words of several queries found by the id itself and found weakly.
     let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
     let words = |found| {
@@ -809,8 +1037,8 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
         first_rows_throw(&weak, [(0, 9, true, 1, 301)]),
         Some((0, 9))
     );
-    // Several (two versions held, `Found::Several`: not noted, `check` refuses it first): never
-    // asked here.
+    // Several (two versions held, `Found::Several`): the scope finds the later version's record
+    // (`QueryIndex::first_added`, the better weak handle), whose letters end past the HSP.
     let several = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 300),
         (believed("gb|AAQ00001.2|"), &b"two"[..], 300),
@@ -828,9 +1056,12 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
             records(&several),
             false,
         ),
-        Err(NotNoted::NoHolder)
+        Ok(())
     );
-    assert_eq!(first_rows_throw(&unsure, [(0, 9, true, 1, 301)]), None);
+    assert_eq!(
+        first_rows_throw(&unsure, [(0, 9, true, 1, 301)]),
+        Some((0, 9))
+    );
     // Generated id: `Query_1`'s record of 5 letters, found for the sequence 3.
     let make = || index_of_generated_ids(["Query_1"]);
     let records = |item: usize| {
@@ -1816,9 +2047,10 @@ fn a_later_batchs_query_is_found_but_not_noted_for_the_prefetch() {
 // `CallReads::found`: `FoundFrom::hides_ordinal`), so the walk loads nothing of it and its rows,
 // the found query's, look no taxid up (`HitLoads::loaded`, `HitLoads::loaded_in`). One that the
 // scope finds only weakly (an accession without the version that the query has, NCBI's weak
-// match too; a name with the release of `sp|` for one without, LOSAT's weak keys alone), that
-// several queries hold, or that a later batch's query holds (outfmt 5) is not noted: the walk
-// loads it, and its rows look its taxid up.
+// match too; a name with the release of `sp|` for one without, LOSAT's weak keys alone), or
+// that a later batch's query holds (outfmt 5) is not noted: the walk loads it, and its rows look
+// its taxid up. One that several queries hold is noted with the first added (item b5-2 of line
+// RG-KB).
 #[test]
 fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
@@ -1875,14 +2107,14 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
             &queries[..],
             false,
         ),
-        ("several", "gb|AAQ00001.1|", &twice[..], false),
+        ("several", "gb|AAQ00001.1|", &twice[..], true),
         ("later", "lcl|Query_3", &queries[..], false),
     ] {
         let (seen, subject, noted) = note(reported, holders);
         assert_eq!(noted, found, "{case}");
         let seen = seen.numbered_from(0);
         // Review 1, N5: the batch's prefetch hides only a noted find (`finds_in`,
-        // `PrefetchQueries::finds`), not a weak, several or later one.
+        // `PrefetchQueries::finds`), not a weak or later one.
         assert_eq!(seen.narrow(0..1).finds_in_batch(1), found, "{case}");
         let none = crate::seqid::relation::QueryIndex::default;
         let prefetch = crate::algorithm::common::database::PrefetchQueries::new(0, Some(0), &none);
@@ -2508,7 +2740,8 @@ fn the_check_of_a_generated_find() {
 
 /// Line RG item X7-2b (decision XT-X7-2g): a sequence whose id the one query of the span holds
 /// weakly (`gb|AAQ00001|` finds the query `gb|AAQ00001.1|`, `relation::weak_keys`) is noted with
-/// that query's Bioseq, as one found by its own id; several stay refused.
+/// that query's Bioseq, as one found by its own id; of several, the better weak handle's first
+/// added (item b5-2 of line RG-KB).
 #[test]
 fn a_query_found_weakly_is_noted() {
     let reported = believed("gb|AAQ00001|").ids[0].clone();
@@ -2528,14 +2761,15 @@ fn a_query_found_weakly_is_noted() {
     let mut seen = FoundShown::default();
     assert_eq!(note(&one, &mut seen), Ok(()));
     assert_eq!(seen.of(0, 1).unwrap().length(), 10);
-    // Two versions of the accession: the scope's answer is not determined, LOSAT refuses.
+    // Two versions of the accession (`Found::Several`; item b5-2 of line RG-KB): the scope finds
+    // the later version's record (`QueryIndex::first_added`, the better weak handle).
     let two = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
         (believed("gb|AAQ00001.2|"), &b"two"[..], 12),
     ];
     let mut seen = FoundShown::default();
-    assert_eq!(note(&two, &mut seen), Err(NotNoted::NoHolder));
-    assert!(seen.of(0, 1).is_none());
+    assert_eq!(note(&two, &mut seen), Ok(()));
+    assert_eq!(seen.of(0, 1).unwrap().length(), 12);
     // By the name: NCBI takes the query `sp||NAMEW` for `sp|P00041.1|NAMEW` (the release of both),
     // not `gb||NAMEA_HUMAN` for `sp|P0C000|NAMEA_HUMAN`, which the weak keys also find (superset
     // only: LOSAT keeps its refusal, decision XT-X7-2b-2).
@@ -3381,9 +3615,9 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         move |h: usize| all(h).filter(|_| h < end)
     };
     let weak = |text: &str| crate::seqid::relation::ReportedKeys::of(&id(text), None);
-    let mut holders = SpanHolders::from(0, &no_skipped);
+    let mut holders = SpanHolders::from(0);
     // The first batch (query 0): its own id and the weak form of it; the second query not yet.
-    let read = holders.read(0..usize::MAX, &upto(1));
+    let read = holders.read(0..usize::MAX, (&upto(1), &no_skipped));
     assert_eq!(read.next, 1);
     assert_eq!(
         read.index.found(&keys("gb|AAQ00001.1|")),
@@ -3401,7 +3635,7 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
     );
     assert_eq!(read.index.found(&keys("gb|AAQ00002.1|")), None);
     // The second batch's call reads on from the second query, the first is not read again.
-    let read = holders.read(0..usize::MAX, &upto(2));
+    let read = holders.read(0..usize::MAX, (&upto(2), &no_skipped));
     assert_eq!(read.next, 2);
     assert_eq!(
         read.index.found(&keys("gb|AAQ00002.1|")),
@@ -3418,7 +3652,7 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         })
     );
     // A third batch adds a second holder of the first id: Several, own and weak.
-    let read = holders.read(0..usize::MAX, &upto(3));
+    let read = holders.read(0..usize::MAX, (&upto(3), &no_skipped));
     assert_eq!(read.next, 3);
     assert_eq!(
         read.index.found(&keys("gb|AAQ00001.1|")),
@@ -3435,17 +3669,19 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
             weak: false
         })
     );
-    // A span that starts at a later query reads from there: the first two are no holders.
-    let mut later = SpanHolders::from(2, &no_skipped);
-    let read = later.read(2..usize::MAX, &upto(3));
+    // A span that starts at a later query reads from there: the first two are no holders. The
+    // index numbers the span's records by place (the third query's is 0).
+    let mut later = SpanHolders::from(2);
+    let read = later.read(2..usize::MAX, (&upto(3), &no_skipped));
     assert_eq!(read.next, 3);
     assert_eq!(
         read.index.found(&keys("gb|AAQ00001.1|")),
         Some(Found::Query {
-            item: 2,
+            item: 0,
             weak: false
         })
     );
+    assert_eq!(read.holder(0), 2);
     assert_eq!(read.index.found(&keys("gb|AAQ00002.1|")), None);
 }
 

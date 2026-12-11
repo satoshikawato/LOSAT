@@ -1,0 +1,39 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/kb12c/kcp"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "kco1",
+          "query_title": "q own_lcl pos1",
+          "query_len": 160,
+          "hits": [
+          ],
+          "stat": {
+            "db_num": 20,
+            "db_len": 3200,
+            "hsp_len": 0,
+            "eff_space": 0,
+            "kappa": -1,
+            "lambda": -1,
+            "entropy": -1
+          },
+          "message": "kco1 q own_lcl pos1:  kco1 q own_lcl pos1: CSeqVector_CI: cannot locate segment at 160  No hits found"
+        }
+      }
+    }
+  }
+}

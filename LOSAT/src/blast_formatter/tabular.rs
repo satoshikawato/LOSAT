@@ -1294,9 +1294,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         // these finds (`NameBlockers::Unknown` at any moment): each id is one of the query
         // Bioseq's own, whose exact handle the query data source holds (the Bioseq, or an earlier
         // one equal to it), and `x_GetSeqMatch` takes the exact handle before any weak match
-        // (`ScopeIndex::finds_first_added_own` keeps the first Bioseq of the id's own key, which
-        // holds that handle, and `AddedHandles::finds` its holder): the moment of NCBI's lookup
-        // (after the prefetch) decides nothing here.
+        // (`ScopeIndex::finds_added` keeps the first Bioseq of the id's own key, which holds that
+        // handle, and where its keys find several, that handle's holder): the moment of NCBI's
+        // lookup (after the prefetch) decides nothing here.
         let found = |asked: Option<(&ParsedSeqId, OwnKeys)>| {
             asked.map_or(NO_BIOSEQ, |(id, own)| {
                 match scope.queries_holding_keys(&own, id, NameBlockers::Unknown) {
@@ -1382,13 +1382,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.handles.as_ref().map(|held| held.borrow().now())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
     /// The query Bioseq or Bioseqs of the request (`query_ids`) that NCBI's scope finds for `id`
     /// (none for a query location that the database holds, which only the database's loader
-    /// gives, or that no place holds), as `x_GetSeqMatch` finds it: the first added of those
-    /// that hold `id`'s own handle, else of the handles that `id` matches weakly the better one's
-    /// first added (`ScopeIndex::finds_first_added`, and where its keys find several,
-    /// `AddedHandles::finds`); several where two handles are alike.
+    /// gives, or that no place holds), by the one rule of Bioseqs added one by one
+    /// (`ScopeIndex::finds_added`: the first added of those that hold `id`'s own handle, else of
+    /// the handles that `id` matches weakly the better one's first added); several where two
+    /// handles are alike.
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.queries_holding_at(id, None)
     }
@@ -1415,15 +1414,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
-        match self.query_ids.finds_first_added_own(own, id, blockers) {
-            Some(Finds::Several) => self
-                .added_handles
-                .get_or_init(|| {
-                    AddedHandles::new(self.query_bioseq_ids(), |at| self.query_ids_of(at))
-                })
-                .finds(id, blockers, |at| self.query_ids_of(at)),
-            found => found,
-        }
+        self.query_ids.finds_added(
+            (own, id),
+            blockers,
+            &self.added_handles,
+            || self.query_bioseq_ids(),
+            |at| self.query_ids_of(at),
+        )
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -1462,7 +1459,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The one query Bioseq of the request that NCBI's scope finds for `id` (`queries_holding`):
     /// the first added of those that hold it, an earlier one equal to it where it repeats one
-    /// (`add_query_bioseq`); `None` where none or several (`ScopeIndex::finds_first_added`) do.
+    /// (`add_query_bioseq`); `None` where none or several (`ScopeIndex::finds_added`) do.
     #[cfg(test)]
     pub(super) fn query_bioseq_of(&self, id: &ParsedSeqId) -> Option<usize> {
         match self.queries_holding(id)? {

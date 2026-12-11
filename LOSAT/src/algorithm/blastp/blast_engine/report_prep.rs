@@ -260,32 +260,46 @@ impl<'a> BatchScopes<'a> {
     /// The input records that the `-query_loc` range skips in NCBI's scope of the batch whose
     /// searched queries hold `first` (the call's numbering, `None` before the call's first query;
     /// psiblast's and deltablast's rounds: the round's batch whatever `first`; `batch_input`),
-    /// each with its number in the run's records, in their order: NCBI's reader
-    /// adds them to the batch's scope, and a description line's lookup by a display id finds them
-    /// (line RG item X7-3 b-6b, `query_bioseq::SeenRun::skipped`). The skip is the one that
-    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm` or without a
-    /// range.
+    /// each with its number in the run's records and the number of the batch's searched queries
+    /// before it, in their order: NCBI's reader adds them to the batch's scope in the input's
+    /// order, and a description line's lookup by a display id finds them (line RG item X7-3 b-6b,
+    /// `query_bioseq::SeenRun::skipped`), the first added of several records that hold an id too
+    /// (item b5-2 of line RG-KB), and how many searched queries from `first` the batch holds
+    /// (`SpanSkipped::covers`). The skip is the one that
+    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm`, without a
+    /// range, or where the range skips no record of the run (`query_bioseq::span_skipped`).
     pub(super) fn skipped_records(
         self,
         first: Option<usize>,
-    ) -> Vec<(usize, crate::report::query_bioseq::QueryRecordRef<'a>)> {
+    ) -> crate::report::query_bioseq::SpanSkipped<'a> {
         if self.args.query_range.is_none() || self.in_pssm().is_some() {
-            return Vec::new();
+            return crate::report::query_bioseq::no_skipped(0);
         }
-        let (records, batch, skipped) =
-            self.batch_input(|batches| first.and_then(|first| Self::batch_holding(batches, first)));
-        let (Some(records), Some(skipped)) =
-            (records.get(batch.clone()), skipped.get(batch.clone()))
-        else {
-            return Vec::new();
+        let holding = first.and_then(|first| Self::batch_holding(self.query_batches, first));
+        let (records, batch, skipped) = self.batch_input(|_| holding);
+        // The searched queries from `first` that the batch holds (psiblast's and deltablast's
+        // rounds: the round's one batch, all of them).
+        let covers = match (self.reports.scope_records, holding, first) {
+            (Some(_), _, _) => usize::MAX,
+            (None, Some(holding), Some(first)) => holding.searched.end - first,
+            _ => 0,
         };
-        records
-            .iter()
-            .zip(skipped)
-            .zip(batch)
-            .filter(|((_, &skip), _)| skip)
-            .map(|((record, _), n)| (n, crate::report::query_bioseq::QueryRecordRef::of(record)))
-            .collect()
+        // `skipped` holds the flag of every record of the run (`batch_input`).
+        let batch_records = records
+            .get(batch.clone())
+            .zip(skipped.get(batch.clone()))
+            .map(|(records, batch_skipped)| {
+                batch
+                    .zip(batch_skipped)
+                    .zip(records)
+                    .map(|((number, &skip), record)| (number, skip, record))
+            });
+        crate::report::query_bioseq::span_skipped(
+            Some(skipped),
+            batch_records,
+            covers,
+            crate::report::query_bioseq::QueryRecordRef::of,
+        )
     }
 
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
@@ -328,6 +342,7 @@ impl<'a> BatchScopes<'a> {
             batch,
             records: batch.map(|batch| self.scope_records(&batch.searched, true)),
             index: std::cell::OnceCell::new(),
+            handles: std::cell::OnceCell::new(),
         }
     }
 
@@ -354,6 +369,7 @@ impl<'a> BatchScopes<'a> {
             batch: None,
             records: Some(records),
             index: std::cell::OnceCell::new(),
+            handles: std::cell::OnceCell::new(),
         })
     }
 }
@@ -366,13 +382,15 @@ impl<'a> BatchScopes<'a> {
 /// call's batch of that query (an arrival's), whose records the found query's record is
 /// (`BatchScopes::found_record`); `records`: the query records of the batch's numbered scope
 /// (`BatchScopes::records_scope`; `None`: the call does not have that batch), whose index
-/// (`index`) is made at the first `Hit` that asks it, once for all the `Hit`s.
+/// (`index`) is made at the first `Hit` that asks it, once for all the `Hit`s, and the handles of
+/// their ids (`handles`) at the first `Hit` whose keys find several of them (`lookup`).
 pub(super) struct MakingScope<'a> {
     scopes: BatchScopes<'a>,
     query: usize,
     batch: Option<&'a RangedBatch>,
     records: Option<&'a [FastaRecord]>,
     index: std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
+    handles: std::cell::OnceCell<crate::seqid::relation::AddedHandles>,
 }
 
 impl<'a> MakingScope<'a> {
@@ -381,8 +399,9 @@ impl<'a> MakingScope<'a> {
     /// Seq-align id of a `Hit`'s subject `subject` (a `Hit` that the calls before handed on, or
     /// one of the call's own reports), and asks for the `Hit`'s Bioseq: the scope's one lookup
     /// (`lookup`), the query that the batch's numbered scope finds (`BatchScopes::found_record`).
-    /// `None`: no query is found; `Some(None)`: several queries of the batch, or none that the
-    /// numbered scope names.
+    /// `None`: no query is found; `Some(None)`: several queries of the batch where the rule of the
+    /// first added does not determine one (`narrow_to_first_added`, `AddedHandles::finds`), or none
+    /// that the numbered scope names.
     pub(super) fn arrival_found(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
@@ -401,8 +420,10 @@ impl<'a> MakingScope<'a> {
     /// the ids of the scope of the run's searched query `query` (`QueryFinds::found`, own and weak
     /// keys), the query that the numbered scope (`numbered`) finds; else by a generated id of the
     /// numbered scope (`GeneratedQueries::found_by`). `None`: no query is found (nor any without
-    /// `records` and `-parse_deflines`); `Some(None)`: several queries, or none that the numbered
-    /// scope names.
+    /// `records` and `-parse_deflines`); `Some(None)`: none that the numbered scope names. Where
+    /// the numbered scope's keys find several records (a query file that repeats an id), the
+    /// first added as NCBI's scope finds it (`QueryIndex::first_added`; decision XT-X7-2g,
+    /// settled by item b5-2 of line RG-KB), `Found::Several` where two handles are alike.
     pub(super) fn lookup(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
@@ -411,10 +432,13 @@ impl<'a> MakingScope<'a> {
             Some(scopes) => {
                 let keys = subject.reported_keys();
                 scopes.run().of_query(self.query).found(keys)?;
-                Some(
-                    self.records
-                        .and_then(|records| self.numbered(records).found(keys)),
-                )
+                Some(self.records.and_then(|records| {
+                    self.narrow_to_first_added(
+                        records,
+                        subject,
+                        self.numbered(records).found(keys)?,
+                    )
+                }))
             }
             None => {
                 let records = self.records?;
@@ -425,6 +449,36 @@ impl<'a> MakingScope<'a> {
                 .map(Some)
             }
         }
+    }
+
+    /// `found`, what the numbered scope of `records` finds for the Seq-align id of `subject`, with
+    /// several records narrowed to the one that NCBI's scope adds first (`lookup`): its reader adds
+    /// the batch's records (`records`, in their order) one by one.
+    fn narrow_to_first_added(
+        &self,
+        records: &'a [FastaRecord],
+        subject: &crate::report::db_subject::ParsedSubject,
+        found: crate::seqid::relation::Found,
+    ) -> Option<crate::seqid::relation::Found> {
+        use crate::seqid::relation::Found;
+        let Found::Several { weak } = found else {
+            return Some(found);
+        };
+        let ids_of = |item: usize| {
+            records
+                .get(item)
+                .and_then(FastaRecord::believed)
+                .into_iter()
+                .flat_map(|believed| &believed.ids)
+        };
+        let id = subject.alignment_id();
+        let item = self.numbered(records).first_added(
+            (&crate::seqid::relation::OwnKeys::of(id), id),
+            &self.handles,
+            || (0..records.len()).flat_map(move |item| ids_of(item).map(move |id| (item, id))),
+            ids_of,
+        );
+        Some(item.map_or(found, |item| Found::Query { item, weak }))
     }
 
     /// The index of the batch's numbered scope of `records` (`BatchScopes::records_scope`), made

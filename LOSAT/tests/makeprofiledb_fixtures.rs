@@ -1192,3 +1192,59 @@ fn rpsblast_reads_an_aux_that_is_a_directory_as_ncbis_stream_does() {
     assert_eq!(directory, rpsblast());
     let _ = fs::remove_dir_all(&dir);
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-713,1331-1333
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+/// makeprofiledb removes the old database of its `-out` name as `DeleteBlastDb` finds it: along
+/// the search path of the working directory, `BLASTDB` and the registry (`CSeqDB::FindVolumePaths`
+/// through `GenerateSearchPath`). The name stays relative, so with no database of the name in the
+/// working directory the one in `BLASTDB`'s folder is removed: makeprofiledb 2.17.0 (probe of
+/// 2026-12-10, RL4 s46, a version 4 protein database `db` in the folder) logs the removal, exits
+/// with status 0, and leaves no file of `db` in the folder.
+#[test]
+fn makeprofiledb_removes_the_database_its_name_finds_along_blastdb() {
+    let dir = reset_fixture_dir("blastdb-removal");
+    let blastdb = dir.join("b");
+    fs::create_dir(&blastdb).unwrap();
+    let old = command(Path::new(env!("CARGO_BIN_EXE_losat")), &blastdb)
+        .args(["makeblastdb", "-in"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/prot.faa"))
+        .args(["-dbtype", "prot", "-blastdb_version", "4", "-out", "db"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(old.status.code(), Some(0), "{old:?}");
+    let db_files = |dir: &Path| -> Vec<String> {
+        let mut files: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("db."))
+            .collect();
+        files.sort();
+        files
+    };
+    assert_eq!(db_files(&blastdb), ["db.phr", "db.pin", "db.pjs", "db.psq"]);
+    fs::write(dir.join("in/l_blastdb.lst"), b"in/pc.smp\n").unwrap();
+    let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+        .env("BLASTDB", &blastdb)
+        .args(["makeprofiledb", "-in", "in/l_blastdb.lst", "-out", "db"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        ),
+        (
+            Some(0),
+            "Deleted existing BLAST database with identical name.\n".to_string(),
+            String::new()
+        )
+    );
+    assert_eq!(db_files(&blastdb), Vec::<String>::new());
+    assert!(dir.join("db.rps").exists());
+    let _ = fs::remove_dir_all(&dir);
+}

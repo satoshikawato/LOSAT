@@ -37,10 +37,9 @@ use crate::ncbi_str::{string_to_int8, string_to_uint, string_to_uint8};
 /// top node) or one alias file.
 #[derive(Debug, Default)]
 pub(super) struct AliasNode {
-    /// The key / value lines of the alias file (`m_Values`, `read_values`), a
-    /// repeated key once with its last value; empty for the top node, whose
-    /// only value is the `DBLIST` of the names it was given.
-    pub values: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The values of the alias file (`m_Values`, `read_values`), the last value of a repeated
+    /// key; empty for the top node, whose only value is the `DBLIST` of the names it was given.
+    pub values: AliasValues,
     /// `FIRST_OID` / `LAST_OID` of the alias file as `ComputeMasks` reads them
     /// (`compute_masks`); `None` before it ran and for a node without them.
     pub range: Option<OidRange>,
@@ -74,11 +73,8 @@ pub(super) struct AliasNode {
 impl AliasNode {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1578-1583
     /// The value of `key` in the alias file of this node (`find` of `key` in `m_Values`).
-    pub fn value(&self, key: &str) -> Option<&[u8]> {
-        self.values
-            .iter()
-            .find(|(name, _)| name == key.as_bytes())
-            .map(|(_, value)| value.as_slice())
+    pub fn value(&self, key: AliasKey) -> Option<&[u8]> {
+        self.values.get(key)
     }
 }
 
@@ -134,7 +130,13 @@ pub(super) struct AliasTree {
 }
 
 /// The alias keys whose value is a path (`compute_masks`).
-const PATH_KEYS: [&str; 5] = ["OIDLIST", "GILIST", "TILIST", "SEQIDLIST", "TAXIDLIST"];
+const PATH_KEYS: [AliasKey; 5] = [
+    AliasKey::OidList,
+    AliasKey::GiList,
+    AliasKey::TiList,
+    AliasKey::SeqIdList,
+    AliasKey::TaxIdList,
+];
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:232-262
 /// Extensions that `s_SeqDB_DBExists` (`SearchPath::find`) checks for a database name, in NCBI's
@@ -212,16 +214,7 @@ pub(super) fn combine_path(one: &[u8], two: &[u8]) -> Vec<u8> {
     if two.is_empty() {
         return one.to_vec();
     }
-    let mut only_two = one.is_empty() || two.first() == Some(&SEPARATOR);
-    if SEPARATOR == b'\\'
-        && two.len() > 3
-        && two[0].is_ascii_alphabetic()
-        && two[1] == b':'
-        && two[2] == b'\\'
-    {
-        only_two = true;
-    }
-    if only_two {
+    if one.is_empty() || is_rooted(two) {
         return two.to_vec();
     }
     let mut out = one.to_vec();
@@ -245,6 +238,17 @@ pub(super) fn combine_path(one: &[u8], two: &[u8]) -> Vec<u8> {
 /// extension, as bytes) names, where NCBI's reader opens it when it opens the database.
 pub(crate) fn lmdb_path(volume: &[u8], lmdb_name: &[u8]) -> Vec<u8> {
     combine_path(dir_name(volume), lmdb_name)
+}
+
+/// `SeqDB_CombinePath` (cited above) takes `two` alone, whatever `one` is: a path that starts
+/// with the separator, or on Windows one that starts with a disk and more (`C:\x`).
+fn is_rooted(two: &[u8]) -> bool {
+    two.first() == Some(&SEPARATOR)
+        || (SEPARATOR == b'\\'
+            && two.len() > 3
+            && two[0].is_ascii_alphabetic()
+            && two[1] == b':'
+            && two[2] == b'\\')
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:465-472
@@ -431,6 +435,14 @@ pub struct SearchPath {
     path: Vec<u8>,
 }
 
+/// The working directory as `CDir::GetCwd` gives it: empty where it cannot be read, also for one
+/// of 4095 bytes or more (`blastinput::ncbi_environment::ncbi_cwd`).
+fn ncbi_cwd() -> PathBuf {
+    crate::blastinput::ncbi_environment::ncbi_cwd()
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
 impl SearchPath {
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
     // `env.Get` gives the empty string for a variable that is not set
@@ -462,15 +474,14 @@ impl SearchPath {
     /// string when it cannot be read, as `CDir::GetCwd` gives), its
     /// environment variable `BLASTDB`, and `registry` as in [`Self::new`].
     pub fn from_environment(registry: Option<&[u8]>) -> Self {
-        let cwd = std::env::current_dir().unwrap_or_default();
         let blastdb = std::env::var_os("BLASTDB");
-        Self::new(&cwd, blastdb.as_deref(), registry)
+        Self::new(&ncbi_cwd(), blastdb.as_deref(), registry)
     }
 
     /// The search path that holds the current directory only (`SeqDb::open`: `BLASTDB` and
     /// the registry are not consulted).
     pub(crate) fn current_dir() -> Self {
-        Self::new(&std::env::current_dir().unwrap_or_default(), None, None)
+        Self::new(&ncbi_cwd(), None, None)
     }
 
     /// The string NCBI names in its "No alias or index file found" message:
@@ -554,6 +565,50 @@ impl SearchPath {
         self.find(dbname, Some(seqtype))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:249-275
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-392
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
+    // `x_ResolveNames` finds the name in the directories of the search path
+    // (`SeqDB_FindBlastDBPath`): a relative name is joined with each in turn, while
+    // `SeqDB_CombinePath` gives a rooted name (`is_rooted`) itself in each of them, so a rooted
+    // name is found where its alias or index file is, if the search path has a directory. A
+    // search path without one (`[::]`: a working directory that `CDir::GetCwd` does not read, of
+    // 4095 bytes or more, and neither `BLASTDB` nor the registry's entry) finds no name, a
+    // rooted one included. The working directory that `GetCwd` reads is the first directory of
+    // the path (`from_environment`, `current_dir`; it starts at the root, so `NormalizePath`
+    // and the split at the splitter keep a directory of it), so the path's directories are read
+    // only for a relative name and for a rooted one in a working directory that `GetCwd` does
+    // not read; a rooted name whose files are not there is in none of them.
+    /// `SeqDB_FindBlastDBPath` of the database `dbname` (fixed delimiters) along the search path
+    /// that `make` makes (`from_environment` or `current_dir`), made only where the answer
+    /// depends on its directories; `cwd_reads` says whether `CDir::GetCwd` reads the working
+    /// directory (the first directory of that path), asked for a rooted name that is there only.
+    /// The path of the database, else the search path if the lookup made it (`None`: a rooted
+    /// name that is not there), which NCBI's not-found message names.
+    pub(crate) fn find_db(
+        make: &dyn Fn() -> SearchPath,
+        cwd_reads: &dyn Fn() -> bool,
+        dbname: Vec<u8>,
+        seqtype: SeqType,
+    ) -> Result<Vec<u8>, Option<SearchPath>> {
+        if is_rooted(&dbname) {
+            let there = {
+                let base = path_of_bytes(&dbname);
+                DB_LOOKUP_EXTNS
+                    .iter()
+                    .any(|ext| exists(&with_extension(&base, seqtype, ext)))
+            };
+            if !there {
+                return Err(None);
+            }
+            if cwd_reads() {
+                return Ok(dbname);
+            }
+        }
+        let search = make();
+        search.resolve_db(&dbname, seqtype).ok_or(Some(search))
+    }
+
     /// [`Self::resolve_db`], recording each path that it checks into `record` (once each).
     pub(crate) fn resolve_db_recording(
         &self,
@@ -624,49 +679,150 @@ pub(crate) fn report_names(dbname: &[u8]) -> Vec<Vec<u8>> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:689-710
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:406-436
-// `SEQDB_ISEOL` of `x` is true for a newline or a carriage return (seqdbgeneral.hpp:192). A
-// key that appears again replaces the earlier value (seqdbalias.cpp:446-449).
-/// The key / value lines of an alias file, in file order.
-fn read_values(bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut values: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-    let ep = bytes.len();
+// `SEQDB_ISEOL` of `x` is true for a newline or a carriage return (seqdbgeneral.hpp:192).
+/// Reads the key / value lines of the alias file `text` as NCBI reads them: makes the tabs of each
+/// value spaces, and gives `line` the bytes and the start and end of the key and of the value of
+/// each line that has a key, in the order of the file.
+fn alias_lines(text: &mut [u8], mut line: impl FnMut(&[u8], [usize; 4])) {
+    let ep = text.len();
     let mut p = 0;
     while p < ep {
-        while p < ep && bytes[p] == b' ' {
+        while p < ep && text[p] == b' ' {
             p += 1;
         }
         let mut eolp = p;
-        while eolp < ep && bytes[eolp] != b'\n' && bytes[eolp] != b'\r' {
+        while eolp < ep && text[eolp] != b'\n' && text[eolp] != b'\r' {
             eolp += 1;
         }
-        if eolp != p && bytes[p] != b'#' {
-            let line = &bytes[p..eolp];
-            let mut spacep = 0;
-            while spacep < line.len() && line[spacep] != b' ' && line[spacep] != b'\t' {
+        if eolp != p && text[p] != b'#' {
+            let mut spacep = p;
+            while spacep < eolp && text[spacep] != b' ' && text[spacep] != b'\t' {
                 spacep += 1;
             }
-            let name = &line[..spacep];
-            while spacep < line.len() && (line[spacep] == b' ' || line[spacep] == b'\t') {
+            let name_end = spacep;
+            while spacep < eolp && (text[spacep] == b' ' || text[spacep] == b'\t') {
                 spacep += 1;
             }
-            let mut end = line.len();
-            while spacep < end && (line[end - 1] == b' ' || line[end - 1] == b'\t') {
+            let mut end = eolp;
+            while spacep < end && (text[end - 1] == b' ' || text[end - 1] == b'\t') {
                 end -= 1;
             }
-            let value: Vec<u8> = line[spacep..end]
-                .iter()
-                .map(|&c| if c == b'\t' { b' ' } else { c })
-                .collect();
-            if !name.is_empty() {
-                match values.iter_mut().find(|(key, _)| key == name) {
-                    Some(entry) => entry.1 = value,
-                    None => values.push((name.to_vec(), value)),
+            for byte in &mut text[spacep..end] {
+                if *byte == b'\t' {
+                    *byte = b' ';
                 }
+            }
+            if name_end != p {
+                line(text, [p, name_end, spacep, end]);
             }
         }
         p = eolp + 1;
     }
-    values
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:446-449
+// A key that appears again replaces the earlier value: NCBI swaps the value into the map's entry
+// of the name, a map's lookup per line. LOSAT looks up only the keys of `AliasKey`, so it keeps
+// the place of the last value of each of them, a slot a key, made at the first of them: a line
+// costs one match of its key, a file of many lines (a large file that is not an alias file, many
+// lines of distinct first words) is read in time that grows with its size, not with the square of
+// its lines, and a lookup is one index.
+/// The values of the alias file `text` (`m_Values`).
+fn read_values(mut text: Vec<u8>) -> AliasValues {
+    let mut values: Option<Box<AliasSlots>> = None;
+    alias_lines(&mut text, |bytes, [key, key_end, start, end]| {
+        if let Some(key) = AliasKey::of(&bytes[key..key_end]) {
+            values.get_or_insert_with(Box::default)[key as usize] = Some((start, end));
+        }
+    });
+    AliasValues { text, values }
+}
+
+/// The start and end of the last value of each `AliasKey` in the bytes of an alias file.
+type AliasSlots = [Option<(usize, usize)>; AliasKey::COUNT];
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:938
+/// The keys of an alias file that LOSAT reads. NCBI keeps every key of the file in `m_Values` and
+/// finds these there by their names; no other key is looked up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AliasKey {
+    DbList,
+    Title,
+    MaskList,
+    NSeq,
+    Length,
+    MinSeqLength,
+    StatsNSeq,
+    StatsTotLen,
+    FirstOid,
+    LastOid,
+    OidList,
+    OidMaskType,
+    MembBit,
+    GiList,
+    TiList,
+    SeqIdList,
+    TaxIdList,
+}
+
+impl AliasKey {
+    /// The number of keys.
+    const COUNT: usize = AliasKey::TaxIdList as usize + 1;
+
+    /// The key whose name in an alias file is `name`, its bytes compared as NCBI's map compares
+    /// them (all of them, case kept); `None` for a name that LOSAT does not look up.
+    fn of(name: &[u8]) -> Option<AliasKey> {
+        Some(match name {
+            b"DBLIST" => AliasKey::DbList,
+            b"TITLE" => AliasKey::Title,
+            b"MASKLIST" => AliasKey::MaskList,
+            b"NSEQ" => AliasKey::NSeq,
+            b"LENGTH" => AliasKey::Length,
+            b"MIN_SEQ_LENGTH" => AliasKey::MinSeqLength,
+            b"STATS_NSEQ" => AliasKey::StatsNSeq,
+            b"STATS_TOTLEN" => AliasKey::StatsTotLen,
+            b"FIRST_OID" => AliasKey::FirstOid,
+            b"LAST_OID" => AliasKey::LastOid,
+            b"OIDLIST" => AliasKey::OidList,
+            b"OID_MASK_TYPE" => AliasKey::OidMaskType,
+            b"MEMB_BIT" => AliasKey::MembBit,
+            b"GILIST" => AliasKey::GiList,
+            b"TILIST" => AliasKey::TiList,
+            b"SEQIDLIST" => AliasKey::SeqIdList,
+            b"TAXIDLIST" => AliasKey::TaxIdList,
+            _ => return None,
+        })
+    }
+
+    /// The key of the ID list of `kind`.
+    fn of_list(kind: IdListKind) -> AliasKey {
+        match kind {
+            IdListKind::Gi => AliasKey::GiList,
+            IdListKind::Ti => AliasKey::TiList,
+            IdListKind::Si => AliasKey::SeqIdList,
+            IdListKind::TaxId => AliasKey::TaxIdList,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:430
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.hpp:938
+/// The values of an alias file as NCBI's reader keeps them (`m_Values`, a
+/// `map<string, string>`), for the keys that LOSAT reads: the bytes of the file, the tabs of its
+/// values made spaces, and for each `AliasKey` the start and end of its last value in them
+/// (`None`: a file without any of them, and the top node).
+#[derive(Debug, Default)]
+pub(super) struct AliasValues {
+    text: Vec<u8>,
+    values: Option<Box<AliasSlots>>,
+}
+
+impl AliasValues {
+    /// The value of the key `key` (`find` of `key` in `m_Values`).
+    fn get(&self, key: AliasKey) -> Option<&[u8]> {
+        let (start, end) = self.values.as_ref()?[key as usize]?;
+        Some(&self.text[start..end])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:117-139
@@ -686,7 +842,7 @@ fn gi_mask_list(root: &AliasNode, names: usize) -> Option<Vec<Vec<u8>>> {
     if names != 1 {
         return None;
     }
-    let value = subnode.value("MASKLIST")?;
+    let value = subnode.value(AliasKey::MaskList)?;
     Some(
         split_quoted(value, false)
             .into_iter()
@@ -1006,12 +1162,8 @@ impl Resolver<'_, '_> {
                 false,
             ),
         };
-        let values = read_values(&bytes);
-        let dblist = values
-            .iter()
-            .find(|(key, _)| key == b"DBLIST")
-            .map(|(_, value)| value.as_slice())
-            .unwrap_or(&[]);
+        let values = read_values(bytes);
+        let dblist = values.get(AliasKey::DbList).unwrap_or(&[]);
         let entries: Vec<Vec<u8>> = split_quoted(dblist, false)
             .into_iter()
             .map(fix_delimiters)
@@ -1519,10 +1671,11 @@ fn not_found(seqtype: SeqType, name: &[u8], search: &SearchPath) -> SeqDbError {
 /// Resolves the one database `db_base` (a path without extension, taken as
 /// it is): an alias file when `db_base.{p|n}al` exists, else the single
 /// volume `db_base.{p|n}in`. `local_copy` says where the volumes named in an
-/// alias file are looked for; `search` makes the search path that a database which is not there
-/// names in NCBI's message, called on that error only (the files are looked for at `db_base`
-/// only, so the path serves nothing else). The callers read no masks: `MASKLIST` is passed over
-/// (`AliasTree::gi_masks` is `None`).
+/// alias file are looked for; `search` makes the search path whose directories `db_base` is looked
+/// for in ([`SearchPath::find_db`], which makes it only where the answer depends on it) and that a
+/// database which is not there names in NCBI's message. The callers read no masks: `MASKLIST` is
+/// passed over (`AliasTree::gi_masks` is `None`).
+#[cfg(test)]
 pub(super) fn resolve_one_name(
     db_base: &[u8],
     seqtype: SeqType,
@@ -1551,7 +1704,7 @@ pub(super) fn host_display_dir(host_base: &[u8], report_base: &[u8]) -> Option<(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-97
-/// Same as [`resolve_one_name`], but reports `report_name` (and rewrites the host folder prefix to
+/// Same as `resolve_one_name` (the tests' entry), but reports `report_name` (and rewrites the host folder prefix to
 /// `report_name`'s folder in every diagnostic emitted while walking the alias tree) when files are
 /// located at a host-placed path (`db_base`) different from NCBI's database name.
 pub(super) fn resolve_one_name_as(
@@ -1561,30 +1714,55 @@ pub(super) fn resolve_one_name_as(
     local_copy: LocalCopy<'_>,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
-    let db_base = fix_delimiters(db_base);
-    let shown = fix_delimiters(report_name);
+    resolve_one_found(db_base, report_name, seqtype, local_copy, search)?.map_err(|made| {
+        not_found(
+            seqtype,
+            &fix_delimiters(report_name),
+            &made.unwrap_or_else(search),
+        )
+    })
+}
+
+/// [`resolve_one_name_as`] without NCBI's message of a database that is not there:
+/// `Ok(Err(made))`, `made` the search path if the lookup made it ([`SearchPath::find_db`]).
+fn resolve_one_found(
+    db_base: &[u8],
+    report_name: &[u8],
+    seqtype: SeqType,
+    local_copy: LocalCopy<'_>,
+    search: &dyn Fn() -> SearchPath,
+) -> Result<Result<AliasTree, Option<SearchPath>>, SeqDbError> {
+    // The working directory is read once: the local copy's directory, which also says whether
+    // `GetCwd` reads it when `find_db` asks (a rooted name that is there); without a local copy
+    // in the working directory it is read only then.
+    let cwd =
+        matches!(local_copy, LocalCopy::CurrentDir).then(|| path_bytes(&ncbi_cwd()).into_owned());
+    let cwd_reads = || match &cwd {
+        Some(cwd) => !cwd.is_empty(),
+        None => crate::blastinput::ncbi_environment::ncbi_cwd().is_some(),
+    };
+    let display_dir = host_display_dir(db_base, report_name);
+    let db_base = match SearchPath::find_db(search, &cwd_reads, fix_delimiters(db_base), seqtype) {
+        Ok(found) => found,
+        Err(made) => return Ok(Err(made)),
+    };
     let mut resolver = Resolver {
         seqtype,
         recurse: Vec::new(),
         local_dir: match local_copy {
-            LocalCopy::CurrentDir => std::env::current_dir()
-                .ok()
-                .map(|cwd| path_bytes(&cwd).into_owned()),
+            LocalCopy::CurrentDir => cwd,
             LocalCopy::Dir(dir) => Some(dir.to_vec()),
             LocalCopy::No => None,
         },
         search: None,
         record: None,
-        display_dir: host_display_dir(&db_base, &shown),
+        display_dir,
         written: None,
     };
-    if !exists(&resolver.alias_path(&db_base)) && !exists(&resolver.index_path(&db_base)) {
-        return Err(not_found(seqtype, &shown, &search()));
-    }
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
     resolver.expand(&mut root, b"", b"-", std::slice::from_ref(&db_base), true)?;
-    Ok(volumes_in_order(root))
+    Ok(Ok(volumes_in_order(root)))
 }
 
 /// Calls `visit` with the kind of each id list of the alias files of the tree `node`
@@ -1609,6 +1787,15 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1517-1532
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+// `CSeqDBImpl::FindVolumePaths` resolves the name along the search path of the atlas it makes
+// (`GenerateSearchPath`: the working directory as `CDir::GetCwd` reads it, `BLASTDB`, the
+// registry's `[BLAST] BLASTDB`), as `output_db_read_paths` does: `search` makes that path
+// (`SearchPath::from_environment`). In a working directory that `GetCwd` does not read (4095
+// bytes or more) a relative name is found in a directory of `BLASTDB` or the registry's entry,
+// and that database is the one removed. A database that is not there is NCBI's exception, which
+// the caller (`DeleteBlastDb`) ignores: no message is made for it (`resolve_one_found`).
+//
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
 // two points:
@@ -1626,15 +1813,19 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 /// The files of the one database `db_base` for its removal: its volumes
 /// (paths without extension, in NCBI's order) and the paths of the alias
 /// files that name them (`CSeqDB::FindVolumePaths` with `dbname`, `seqtype`, `paths` and
-/// `alias_paths`, with the two differences above).
+/// `alias_paths`, with the two differences above), `db_base` found in the directories of the
+/// search path that `search` makes; `None` where the search path does not hold it.
 pub(crate) fn find_volume_paths(
     db_base: &[u8],
     seqtype: SeqType,
-) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), SeqDbError> {
-    let tree = resolve_one_name(db_base, seqtype, LocalCopy::No, &SearchPath::current_dir)?;
+    search: &dyn Fn() -> SearchPath,
+) -> Result<Option<(Vec<Vec<u8>>, Vec<Vec<u8>>)>, SeqDbError> {
+    let Ok(tree) = resolve_one_found(db_base, db_base, seqtype, LocalCopy::No, search)? else {
+        return Ok(None);
+    };
     let mut alias_files = std::collections::BTreeSet::new();
     collect_alias_files(&tree.root, &mut alias_files);
-    Ok((tree.volumes, alias_files.into_iter().collect()))
+    Ok(Some((tree.volumes, alias_files.into_iter().collect())))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1594
@@ -1668,7 +1859,7 @@ pub(super) fn walk_title(
     volume_title: &dyn Fn(&[u8]) -> Option<Vec<u8>>,
     title: &mut Vec<u8>,
 ) {
-    if let Some(value) = node.value("TITLE") {
+    if let Some(value) = node.value(AliasKey::Title) {
         join_delim(title, value);
         return;
     }
@@ -1698,7 +1889,7 @@ enum Reached<'a> {
 /// leaves NCBI's.
 fn walk_nodes<'a>(
     node: &'a AliasNode,
-    key: &str,
+    key: AliasKey,
     visit: &mut dyn FnMut(Reached<'a>) -> Result<(), NcbiException>,
 ) -> Result<(), NcbiException> {
     if let Some(value) = node.value(key) {
@@ -1789,7 +1980,7 @@ impl AliasTotals {
 /// `STATS_TOTLEN`: `StringToUInt8`; `MIN_SEQ_LENGTH`: `StringToUInt`, read as an `int`).
 pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)) -> AliasTotals {
     let mut nseq: i64 = 0;
-    let nseq = walk_nodes(root, "NSEQ", &mut |reached| {
+    let nseq = walk_nodes(root, AliasKey::NSeq, &mut |reached| {
         let add = match reached {
             Reached::Value(value) => string_to_int8(value, 0)?,
             Reached::Volume(path) => i64::from(volume(path).0),
@@ -1799,7 +1990,7 @@ pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)
     })
     .map(|()| nseq);
     let mut length: u64 = 0;
-    let length = walk_nodes(root, "LENGTH", &mut |reached| {
+    let length = walk_nodes(root, AliasKey::Length, &mut |reached| {
         let add = match reached {
             Reached::Value(value) => string_to_uint8(value)?,
             Reached::Volume(path) => volume(path).1,
@@ -1809,7 +2000,7 @@ pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)
     })
     .map(|()| length);
     let mut min = i32::MAX;
-    let min_seq_length = walk_nodes(root, "MIN_SEQ_LENGTH", &mut |reached| {
+    let min_seq_length = walk_nodes(root, AliasKey::MinSeqLength, &mut |reached| {
         // `new_min` (an `int`) is set from `NStr::StringToUInt` of `value`: a value of 2^31 or more
         // is a negative `int`.
         let new_min = match reached {
@@ -1821,7 +2012,7 @@ pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)
     })
     .map(|()| min);
     let mut stats_nseq: i64 = 0;
-    let stats_nseq = walk_nodes(root, "STATS_NSEQ", &mut |reached| {
+    let stats_nseq = walk_nodes(root, AliasKey::StatsNSeq, &mut |reached| {
         if let Reached::Value(value) = reached {
             stats_nseq = stats_nseq.wrapping_add(string_to_int8(value, 0)?);
         }
@@ -1829,7 +2020,7 @@ pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)
     })
     .map(|()| stats_nseq);
     let mut stats_totlen: u64 = 0;
-    let stats_totlen = walk_nodes(root, "STATS_TOTLEN", &mut |reached| {
+    let stats_totlen = walk_nodes(root, AliasKey::StatsTotLen, &mut |reached| {
         if let Reached::Value(value) = reached {
             stats_totlen = stats_totlen.wrapping_add(string_to_uint8(value)?);
         }
@@ -1881,15 +2072,15 @@ pub(super) fn compute_masks_recording(
     mut record: Option<&mut Vec<Vec<u8>>>,
 ) -> Result<(), SeqDbError> {
     let convert = |value: &[u8]| string_to_uint(value).map_err(SeqDbError::Ncbi);
-    let first_oid = node.value("FIRST_OID").map(convert).transpose()?;
-    let last_oid = node.value("LAST_OID").map(convert).transpose()?;
+    let first_oid = node.value(AliasKey::FirstOid).map(convert).transpose()?;
+    let last_oid = node.value(AliasKey::LastOid).map(convert).transpose()?;
     if first_oid.is_some() || last_oid.is_some() {
         node.range = Some(OidRange {
             first_oid,
             last_oid,
         });
     }
-    if let Some(value) = node.value("OIDLIST") {
+    if let Some(value) = node.value(AliasKey::OidList) {
         let mut path = combine_path(&node.db_path, value);
         if let Some(log) = record.as_deref_mut() {
             push_unique(log, path.clone());
@@ -1904,7 +2095,7 @@ pub(super) fn compute_masks_recording(
         }
         node.oid_list = Some(path);
         node.oid_mask_type = node
-            .value("OID_MASK_TYPE")
+            .value(AliasKey::OidMaskType)
             .map(convert)
             .transpose()?
             .unwrap_or(0);
@@ -1912,9 +2103,9 @@ pub(super) fn compute_masks_recording(
     node.lists.clear();
     for kind in IdListKind::ALL {
         if kind == IdListKind::TaxId {
-            node.memb_bit = node.value("MEMB_BIT").map(convert).transpose()?;
+            node.memb_bit = node.value(AliasKey::MembBit).map(convert).transpose()?;
         }
-        let Some(value) = node.value(kind.key()) else {
+        let Some(value) = node.value(AliasKey::of_list(kind)) else {
             continue;
         };
         if value.contains(&b' ') {
@@ -1977,10 +2168,10 @@ pub(super) fn reads_id_lists(node: &AliasNode, version5: bool) -> bool {
 /// `node` (`NeedTotalsScan`): a node with `GILIST`, `TILIST`, `SEQIDLIST`, `TAXIDLIST` or
 /// `OIDLIST` is reached without passing a node that has both `NSEQ` and `LENGTH`.
 pub(super) fn needs_totals_scan(node: &AliasNode) -> bool {
-    if node.value("NSEQ").is_some() && node.value("LENGTH").is_some() {
+    if node.value(AliasKey::NSeq).is_some() && node.value(AliasKey::Length).is_some() {
         return false;
     }
-    if PATH_KEYS.iter().any(|key| node.value(key).is_some()) {
+    if PATH_KEYS.iter().any(|&key| node.value(key).is_some()) {
         return true;
     }
     node.subnodes.iter().any(needs_totals_scan)
@@ -3918,9 +4109,37 @@ fn join_delim(a: &mut Vec<u8>, b: &[u8]) {
     a.extend_from_slice(b);
 }
 
+/// The key / value pairs of `bytes` read as NCBI reads an alias file (`m_Values`: each key once
+/// with its last value, in the order of the keys' bytes). For each `AliasKey`, `read_values` keeps
+/// the same value, and no other.
 #[cfg(test)]
 pub(super) fn test_read_values(bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    read_values(bytes)
+    let mut pairs = std::collections::BTreeMap::new();
+    alias_lines(&mut bytes.to_vec(), |text, [key, key_end, start, end]| {
+        pairs.insert(text[key..key_end].to_vec(), text[start..end].to_vec());
+    });
+    let values = read_values(bytes.to_vec());
+    let mut found = 0;
+    for (name, value) in &pairs {
+        if let Some(key) = AliasKey::of(name) {
+            assert_eq!(values.get(key), Some(value.as_slice()));
+            found += 1;
+        }
+    }
+    let kept = values
+        .values
+        .as_ref()
+        .map_or(0, |slots| slots.iter().flatten().count());
+    assert_eq!(kept, found);
+    pairs.into_iter().collect()
+}
+
+/// The value of the key named `name` that `read_values` keeps of `bytes`.
+#[cfg(test)]
+pub(super) fn test_read_value(bytes: &[u8], name: &[u8]) -> Option<Vec<u8>> {
+    read_values(bytes.to_vec())
+        .get(AliasKey::of(name)?)
+        .map(<[u8]>::to_vec)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:929-958

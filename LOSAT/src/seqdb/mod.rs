@@ -2820,10 +2820,11 @@ impl SeqDb {
     /// `CSeqDB::GetDBMetaData` reads of the opened database: the title (`GetTitle`: the alias
     /// files' `TITLE`, else the volumes' titles), the date, the volume paths with their totals
     /// and the paths of the alias files (`FindVolumePaths` with `paths`, `alias` and true).
-    /// `search` makes the search path that the message of a database which is not there names,
-    /// called on that error only; only `name` itself is looked for, while `report_name` is the
-    /// database name named in NCBI's not-found diagnostic (NCBI's `m_OutputDbName` when files are
-    /// placed at a host folder).
+    /// `search` makes the search path whose directories `name` is looked for in
+    /// (`alias::resolve_one_name`, made only where the answer depends on it) and that the message
+    /// of a database which is not there names, while `report_name` is the database name named in
+    /// NCBI's not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host
+    /// folder).
     pub(crate) fn locate_one_name_metadata(
         name: &[u8],
         report_name: &[u8],

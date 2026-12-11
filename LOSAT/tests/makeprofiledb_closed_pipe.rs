@@ -1167,9 +1167,15 @@ const STOPS: &[Stop] = &[
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:957-964,1436,1478-1479
 const MAC_FILES: &[MacFile] = &[
-    ("r_n4_aux", "db.00.phr", 388_072, 0x6859_c4f8_19a3_6fe7),
-    ("r_n4_aux", "db.00.psq", 13_801, 0xe8fa_66f8_8625_4a11),
-    ("r_n4_aux", "db.aux", 9670, 0x8cbc_0940_d81e_2e41),
+    (
+        "r_n4_aux",
+        "db.00.phr",
+        388_072,
+        4096,
+        0x6859_c4f8_19a3_6fe7,
+    ),
+    ("r_n4_aux", "db.00.psq", 13_801, 4096, 0xe8fa_66f8_8625_4a11),
+    ("r_n4_aux", "db.aux", 9670, 4096, 0x8cbc_0940_d81e_2e41),
 ];
 
 /// Each run that ends at a closed standard output leaves the files NCBI's process ended by

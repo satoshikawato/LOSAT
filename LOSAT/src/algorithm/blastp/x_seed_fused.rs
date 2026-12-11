@@ -72,7 +72,7 @@
 //! The masked batch: blastx's fused loop (`blastx/x_seed_diag.rs`), with a value of LOSAT_X_BXDIAG or
 //! LOSAT_X_BXDIAGSHADOW where LOSAT_X_BXCROSS's cell test does not run, takes LOSAT_X_BPDEFER's deferred calls with two
 //! changes of the batches
-//! ([`x_cell_avx2_defer_masked`]): a batch of eight computes its lanes' entry coordinates from
+//! (`x_cell_avx2_defer_masked`): a batch of eight computes its lanes' entry coordinates from
 //! scalar loads of its hits instead of taking them out of the hits' register, which starts the
 //! batch's chain of entry loads earlier; and a cell's last batch of fewer than eight hits is one
 //! masked AVX2 batch whose missing lanes repeat the first hit, its candidates packed into the same
@@ -90,7 +90,7 @@
 //! its own, never inlined, and a cell test of its own).
 //!
 //! EXPERIMENT (LOSAT_X_BPMASKED): blastp's fused loop takes the masked batch
-//! ([`x_cell_avx2_defer_masked`], [`XDiagMode::Avx2DeferMasked`]) in place of LOSAT_X_BPDEFER's
+//! (`x_cell_avx2_defer_masked`, `XDiagMode::Avx2DeferMasked`) in place of LOSAT_X_BPDEFER's
 //! deferred calls: the same buffer and calls, with the batches' entry coordinates from scalar loads
 //! of the hits and a cell's last batch of fewer than eight hits as one masked AVX2 batch. Why the
 //! outcome is LOSAT_X_BPDEFER's: the argument of the masked batch above, which rests only on what
@@ -105,29 +105,29 @@
 //! `blastx/x_seed_diag.rs`) keeps the deferred calls ([`x_bp_table_mode`], once per thread and
 //! table).
 //! `LOSAT_X_BPMASKED` is a switch of the strict set: on unless it is `0`; off, blastp's fused loop
-//! takes LOSAT_X_BPDEFER's deferred calls ([`XDiagMode::Avx2Defer`]). It acts only where those
+//! takes LOSAT_X_BPDEFER's deferred calls (`XDiagMode::Avx2Defer`). It acts only where those
 //! run (`LOSAT_X_BPDEFER` with the AVX2 batch, [`x_diag_mode`]; not with
 //! LOSAT_X_BPDIAG=0 or LOSAT_X_BPDIAG_SIMD=0, not in the per-hit loop of a CPU without AVX2), and
 //! never in blastp-fast's loops on the compressed table, which have no AVX2 batches.
 //!
 //! EXPERIMENT (LOSAT_X_BXCROSS, blastx's switch): blastx's fused loop tests
-//! the hits in batches of eight cut across the cells' borders ([`x_scan_cells_avx2_cross`]). The
+//! the hits in batches of eight cut across the cells' borders (`x_scan_cells_avx2_cross`). The
 //! scan's call for a cell only stages its hits (per hit the entry coordinate `(q - s) & mask` and
 //! the subject offset, in two arrays of one allocation: three masked loads of eight lanes copy up
-//! to 24 hits, a loop the rest); when [`X_CROSS_CHUNK`] (1,024) hits are staged, and at the end of
+//! to 24 hits, a loop the rest); when `X_CROSS_CHUNK` (1,024) hits are staged, and at the end of
 //! the subject, the staged stream is cut into windows of eight from its first hit. A window whose
 //! eight hits lie on eight distinct entries is one batch; otherwise (hits of different cells on one
 //! diagonal: the hits of one cell lie on distinct entries, above) it is tested in parts, each part
 //! the hits before the first one that repeats an earlier one's entry of the part, as a batch whose
 //! other lanes repeat the part's first hit. A batch loads its entries, stores their new values (the
-//! lanes of [`x_batch_avx2_at`] with a subject offset per lane) and calls the closure for its
+//! lanes of `x_batch_avx2_at` with a subject offset per lane) and calls the closure for its
 //! candidates in lane order, all before the next batch loads. The fewer than eight hits left at the
 //! end of the subject go one after the other through [`x_test_hit`], each candidate called at once;
 //! those left when a chunk is tested move to the front of the stage, before the hits staged next.
 //! The query offset is not staged: the table has a power of two entries, at least the query's
 //! length plus the window (`blastx/seed.rs`, `Diagonals::new`, NCBI's `diag_array_length`), so
 //! every query offset `q` of the lookup is at most `mask`, and `q = (coord + s) & mask` exactly
-//! ([`x_cross_query`]; checked once per subject scan in [`x_scan_cells_cross`]). Why the outcome
+//! (`x_cross_query`; checked once per subject scan in `x_scan_cells_cross`). Why the outcome
 //! is the per-hit loop's: the staged stream is the scan order, and a hit's test and a candidate's
 //! call read and write only the hit's entry (the closure is handed only that entry; blastx's
 //! closure writes nothing else of the table). In a batch of distinct entries no lane reads an entry
@@ -144,19 +144,19 @@
 //! without either, blastx takes the direct loop, or with a value of LOSAT_X_BXDIAG or
 //! LOSAT_X_BXDIAGSHADOW the masked batch (the per-hit loop without AVX2). blastp's loops never take it: it is not a cell test of
 //! [`XDiagMode`], the choice that blastp's loops share ([`x_scan_two_hit_in_with`]), but blastx's
-//! [`XCellTest::Cross`], which blastx's [`x_scan_two_hit_with`] runs, and every function of it is
+//! `XCellTest::Cross`, which blastx's [`x_scan_two_hit_with`] runs, and every function of it is
 //! its own. The chunk is a constant of each instance; the program runs
 //! the one of 1,024, and the tests also one of 64 (`X_CROSS_TEST_CHUNK`), which drains the stage
 //! every few cells.
 //!
 //! EXPERIMENT (LOSAT_X_BXCROSSDEFER, blastx's switch): LOSAT_X_BXCROSS's drain defers the calls of
 //! each unit (a batch, or a part of a window tested in parts) to the unit that next reads one of
-//! their entries ([`x_cross_drain`] with `DEFER`). A unit's candidate lanes store the marker
-//! ([`X_CROSS_MARKER`], raw `0xFFFF_FFFF`: flag 1, last_hit -1) in place of the entry they read
+//! their entries (`x_cross_drain` with `DEFER`). A unit's candidate lanes store the marker
+//! (`X_CROSS_MARKER`, raw `0xFFFF_FFFF`: flag 1, last_hit -1) in place of the entry they read
 //! and store without it; the entries it read, its first staged hit and its candidate lanes go to
 //! a record past the stage's two arrays (written by every unit without a branch; the count
 //! advances by a unit with candidates). A unit that reads the marker in one of its entries stops
-//! before it stores; the deferred calls are made in order ([`x_cross_flush`]: records in unit
+//! before it stores; the deferred calls are made in order (`x_cross_flush`: records in unit
 //! order, lanes in lane order), each candidate's entry first given back the value its unit read,
 //! and the unit runs again from the drain loop's head, so that none of the batch's values is live
 //! across the calls (a call inside the loop made it spill them: v4-A14 s8 r1). The drain makes the
@@ -176,19 +176,19 @@
 //! `LOSAT_X_BXCROSSDEFER` is a switch of the strict set (since 2026-10-25): on unless it is `0`;
 //! off, each unit's candidates are called before the next unit loads (the instance without
 //! `DEFER`, whose functions are those before the switch). It acts only where LOSAT_X_BXCROSS's
-//! cell test runs, and is a field of blastx's [`XCellTest::Cross`], so blastp's loops keep their
+//! cell test runs, and is a field of blastx's `XCellTest::Cross`, so blastp's loops keep their
 //! code.
 //!
 //! EXPERIMENT (LOSAT_X_BXCROSS128, blastx's switch): LOSAT_X_BXCROSS's batches in 128-bit vectors,
 //! for the targets without its AVX2 kernel: the WebAssembly build (simd128) and x86-64 with SSSE3,
-//! SSE4.1 and POPCNT but without AVX2 ([`XCellTest::Cross128`], [`x_scan_cells_w128_cross`]). Both
-//! kernels run one driver, generic over [`XCrossKernel`]: the scan and its stage (`x_cross_scan!`,
-//! [`x_cross_cell`]), the drain ([`x_cross_drain_with`]) and its batches ([`x_cross_batch`],
-//! [`x_batch_lanes`]); the deferred records ([`x_cross_defer`], [`x_cross_batch_marked`]) are the
+//! SSE4.1 and POPCNT but without AVX2 (`XCellTest::Cross128`, `x_scan_cells_w128_cross`). Both
+//! kernels run one driver, generic over `XCrossKernel`: the scan and its stage (`x_cross_scan!`,
+//! `x_cross_cell`), the drain (`x_cross_drain_with`) and its batches (`x_cross_batch`,
+//! `x_batch_lanes`); the deferred records (`x_cross_defer`, `x_cross_batch_marked`) are the
 //! AVX2 kernel's only. A kernel gives a piece's stage, the conflict test, the test of eight lanes
 //! and its window with a repeated entry, and each kernel's functions are compiled for its
 //! instructions (the trait's notes say why the AVX2 functions keep their instructions). The
-//! 128-bit kernel ([`XCrossW128`], over `utils/xdrop_simd.rs` `arch`, one source for x86-64 SSE
+//! 128-bit kernel (`XCrossW128`, over `utils/xdrop_simd.rs` `arch`, one source for x86-64 SSE
 //! and wasm32 simd128) holds the eight
 //! lanes of a window in two vectors of four. Its conflict test compares each half with itself one
 //! and two lanes round (the six pairs within it) and the low half with the high one zero to three
@@ -198,7 +198,7 @@
 //! staged as six vectors of four lanes (`XHit::x_load24_w128`: `u16` hits by three 16-byte loads,
 //! the reads of the AVX2 stage; `i32` hits by a 16-byte load for each four hits inside the list and
 //! scalar loads for the rest, as SSE and simd128 have no masked load). A window with a repeated entry
-//! is tested hit by hit ([`x_cross_window_w128`]: [`x_cross_hit`], the reference's order) instead of
+//! is tested hit by hit (`x_cross_window_w128`: `x_cross_hit`, the reference's order) instead of
 //! in parts: at the fewest hits per used cell the fused loop takes a fifth of the windows repeat an
 //! entry, and the parts' batches cost the 128-bit kernel more than the eight scalar tests. So the
 //! staged stream, the batches of distinct entries and their calls are the AVX2 kernel's, the
@@ -220,11 +220,11 @@
 //!
 //! EXPERIMENT (LOSAT_X_BPCELL128): LOSAT_X_BPDIAG's batches of eight in 128-bit vectors, for the
 //! targets without AVX2: the WebAssembly build (simd128) and x86-64 with SSSE3, SSE4.1 and POPCNT
-//! but without AVX2, which ran the per-hit loop on every table before ([`XDiagMode::W128`],
-//! [`x_scan_cells_w128`], [`x_cell_w128`]). A cell's hits go in batches of eight, each the test of
-//! eight lanes of LOSAT_X_BXCROSS128's kernel ([`x_batch_lanes`] with [`XCrossW128`], every lane at
-//! the cell's subject offset, so its lane formulas are the AVX2 batch's, [`x_batch_avx2_at`]); a
-//! batch's candidates are called at once, in lane order ([`x_call_candidates`], as [`x_cell_avx2`]
+//! but without AVX2, which ran the per-hit loop on every table before (`XDiagMode::W128`,
+//! `x_scan_cells_w128`, `x_cell_w128`). A cell's hits go in batches of eight, each the test of
+//! eight lanes of LOSAT_X_BXCROSS128's kernel (`x_batch_lanes` with `XCrossW128`, every lane at
+//! the cell's subject offset, so its lane formulas are the AVX2 batch's, `x_batch_avx2_at`); a
+//! batch's candidates are called at once, in lane order ([`x_call_candidates`], as `x_cell_avx2`
 //! calls them); the fewer than eight hits after the last batch are tested one after the other,
 //! with LOSAT_X_BPHITBF's branch-free test where the per-hit loop takes it ([`XHitBf::new`] once
 //! per subject, with LOSAT_X_BPHITBF on) and with [`x_test_hit`] elsewhere. Why the outcome is the
@@ -474,7 +474,7 @@ fn x_bp_table_ratio<K: XCell>(table: &BlastAaLookupTable<K>) -> (u64, bool) {
 // No NCBI counterpart: chooses LOSAT's cell test; every cell test gives the reference's hits and
 // table.
 /// EXPERIMENT (LOSAT_X_BPMASKEDMIN): the cell test for the subjects of `table`: `mode`, but
-/// where the table has fewer hits per used cell than [`x_bp_masked_min`] LOSAT_X_BPDEFER's
+/// where the table has fewer hits per used cell than `x_bp_masked_min` LOSAT_X_BPDEFER's
 /// deferred calls instead of LOSAT_X_BPMASKED's masked batch, and the per-hit loop instead of
 /// LOSAT_X_BPCELL128's 128-bit batches. Counted for the timing line once per table and thread,
 /// and the masked batch's choice marked for `LOSAT_X_REACH`; a table without hits (that of a call
@@ -829,14 +829,14 @@ fn x_diag_mode() -> XDiagMode {
 /// (`blastx/x_seed_diag.rs`): `"per-hit"` or `"scalar"` when asked by name (diagnostics), otherwise
 /// the AVX2 batch where the CPU has AVX2, else the per-hit loop, as LOSAT_X_BPDIAG chooses for
 /// blastp (the scalar batch was slower than the per-hit loop; module header). The AVX2 batch is
-/// [`XCellTest::Cross`] with `cross` (LOSAT_X_BXCROSS) where the CPU also has POPCNT (its calls
-/// deferred with `defer`, LOSAT_X_BXCROSSDEFER), otherwise [`XDiagMode::Avx2DeferMasked`].
+/// `XCellTest::Cross` with `cross` (LOSAT_X_BXCROSS) where the CPU also has POPCNT (its calls
+/// deferred with `defer`, LOSAT_X_BXCROSSDEFER), otherwise `XDiagMode::Avx2DeferMasked`.
 ///
 /// EXPERIMENT (LOSAT_X_BXCROSS128): with `cross` and `cross128` 1 (the switch's value), where
-/// [`XCellTest::Cross`] does not run (no AVX2 or no POPCNT, or another architecture) and the CPU has
-/// what [`x_cross128_available`] asks, the cell test is [`XCellTest::Cross128`] (which does not
-/// defer its calls: `defer` acts on [`XCellTest::Cross`] only); with `cross128` 2 (diagnostic) it
-/// is that in place of [`XCellTest::Cross`] too; with 0 the choice is the one before the switch.
+/// `XCellTest::Cross` does not run (no AVX2 or no POPCNT, or another architecture) and the CPU has
+/// what `x_cross128_available` asks, the cell test is `XCellTest::Cross128` (which does not
+/// defer its calls: `defer` acts on `XCellTest::Cross` only); with `cross128` 2 (diagnostic) it
+/// is that in place of `XCellTest::Cross` too; with 0 the choice is the one before the switch.
 /// The choice for each CPU is [`x_cell_test_on`]'s, with this CPU's instructions.
 pub(crate) fn x_cell_test(requested: &str, cross: bool, defer: bool, cross128: usize) -> XCellTest {
     x_cell_test_on(requested, cross, defer, cross128, XCellCpu::this())
@@ -850,9 +850,9 @@ pub(crate) fn x_cell_test(requested: &str, cross: bool, defer: bool, cross128: u
 struct XCellCpu {
     /// AVX2 (the masked AVX2 batch; x86-64 only).
     avx2: bool,
-    /// AVX2 and POPCNT ([`x_cross_available`]: LOSAT_X_BXCROSS's AVX2 kernel; x86-64 only).
+    /// AVX2 and POPCNT (`x_cross_available`: LOSAT_X_BXCROSS's AVX2 kernel; x86-64 only).
     cross: bool,
-    /// [`x_cross128_available`]: LOSAT_X_BXCROSS128's kernel (x86-64 SSSE3, SSE4.1 and POPCNT;
+    /// `x_cross128_available`: LOSAT_X_BXCROSS128's kernel (x86-64 SSSE3, SSE4.1 and POPCNT;
     /// wasm32 simd128).
     cross128: bool,
 }
@@ -1279,7 +1279,7 @@ fn x_scan_two_hit_hitbf<K: XCell, F>(
 /// (hit by hit; zero for the other cell tests). Nothing is
 /// added to the totals of the `[TIMING] x_bpdiag` line. Branch-free scan (LOSAT_X_BXSCANBF, graduated 2026-10-26 for blastx):
 /// `branch_free` finds the cells with [`x_scan_cells_bf`] (module header). EXPERIMENT
-/// (LOSAT_X_BXCROSS): [`XCellTest::Cross`] runs here ([`x_scan_cells_cross`]); the other cell
+/// (LOSAT_X_BXCROSS): `XCellTest::Cross` runs here (`x_scan_cells_cross`); the other cell
 /// tests run through the choice that blastp's loops share ([`x_scan_two_hit_in_with`]).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-512 (cited at `x_scan_two_hit`)
 #[allow(clippy::too_many_arguments)]

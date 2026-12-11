@@ -92,6 +92,8 @@ pub(crate) fn last_value<'a>(
         .iter()
         .rev()
         .find(|entry| {
+            #[cfg(test)]
+            count_name_comparison();
             entry.section.eq_ignore_ascii_case(section) && entry.name.eq_ignore_ascii_case(name)
         })
         .map(|entry| entry.value.as_slice())
@@ -608,6 +610,8 @@ fn repeated_entries(entries: &[RegistryEntry], lines: &mut [(usize, usize)]) -> 
 /// registry) are together: by name and then section, each by length and then by its bytes
 /// without case (names are ASCII). Its lengths decide most pairs at once.
 fn entry_order(a: &RegistryEntry, b: &RegistryEntry) -> Ordering {
+    #[cfg(test)]
+    count_name_comparison();
     let without_case = |a: &str, b: &str| {
         a.len().cmp(&b.len()).then_with(|| {
             a.bytes()
@@ -616,6 +620,32 @@ fn entry_order(a: &RegistryEntry, b: &RegistryEntry) -> Ordering {
         })
     };
     without_case(&a.name, &b.name).then_with(|| without_case(&a.section, &b.section))
+}
+
+// Test builds only: the comparisons of an entry's section and name, with another entry's
+// (`entry_order`) or with those looked up (`last_value`), on this thread, and the most of them that
+// a test allows there. A test sets the most to see that reading a registry compares each entry
+// with a bounded number of others; the comparison past it panics, so a search per entry fails at
+// once, not after the minutes it takes. (The test for `[NCBI] .Inherits` in `repeated_entries`,
+// once per entry at most, is not counted.)
+#[cfg(test)]
+thread_local! {
+    static NAME_COMPARISONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static NAME_COMPARISONS_ALLOWED: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+}
+
+/// Test builds only: counts one comparison of an entry's section and name (`NAME_COMPARISONS`).
+#[cfg(test)]
+fn count_name_comparison() {
+    let count = NAME_COMPARISONS.with(|count| {
+        count.set(count.get() + 1);
+        count.get()
+    });
+    let allowed = NAME_COMPARISONS_ALLOWED.with(std::cell::Cell::get);
+    assert!(
+        count <= allowed,
+        "{count} comparisons of a section and a name, more than the {allowed} allowed"
+    );
 }
 
 #[cfg(test)]

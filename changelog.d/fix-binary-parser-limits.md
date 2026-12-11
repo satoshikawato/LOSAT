@@ -1,0 +1,1 @@
+- ber, compressed, seqdb: cap accumulated `ReplacedChar` diagnostic snapshot memory per BER header record in `seqid/ber.rs`, pin Zstandard's `128 MiB` maximum frame window size in `blastinput/compressed.rs`, and reject `tax_sqlite.rs` cell payload prefixes above `1 MiB` or cyclic overflow page chains.

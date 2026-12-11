@@ -459,3 +459,69 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         crate::wording::losat_text(&ncbi_step)
     );
 }
+
+struct CyclicVirtualSrc {
+    base: Vec<u8>,
+    virtual_len: u64,
+    cycle_pgno: u32,
+}
+
+impl ReadAt for CyclicVirtualSrc {
+    fn len(&self) -> u64 {
+        self.virtual_len
+    }
+
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), ReadError> {
+        let end = offset as usize + buf.len();
+        if end <= self.base.len() {
+            buf.copy_from_slice(&self.base[offset as usize..end]);
+            return Ok(());
+        }
+        buf.fill(0);
+        if offset.is_multiple_of(512) && buf.len() >= 4 {
+            buf[..4].copy_from_slice(&self.cycle_pgno.to_be_bytes());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn payload_prefix_rejects_oversized_want_and_cyclic_overflow_chains() {
+    let base = load("p512.sqlite3");
+    let src = CyclicVirtualSrc {
+        base,
+        virtual_len: 8 * 1024 * 1024 * 1024,
+        cycle_pgno: 4096,
+    };
+    let mut db = TaxonomySqlite::open(&src).unwrap();
+    db.page_count = 16_777_216;
+
+    let mut page_bytes = vec![0u8; 512];
+    page_bytes[4..8].copy_from_slice(&4096u32.to_be_bytes());
+    let pg = Page {
+        data: Arc::new(page_bytes),
+        kind: 0x0d,
+        ncells: 1,
+        right: 0,
+        ptrs: 8,
+        min_cell: 8,
+    };
+
+    // Requesting > 1 MiB (including values above u32::MAX that would truncate on 32-bit targets)
+    // fails before allocation.
+    let err_huge = db
+        .payload_prefix(&pg, 0, 5_000_000_000, 4, 5_000_000_000)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_huge.contains("cell payload exceeds taxonomy limit"),
+        "{err_huge}"
+    );
+
+    // Cyclic overflow pointer (page 4096 pointing back to page 4096) is rejected on the repeat hop.
+    let err_cycle = db
+        .payload_prefix(&pg, 0, 1024 * 1024, 4, 1024 * 1024)
+        .unwrap_err()
+        .to_string();
+    assert!(err_cycle.contains("overflow chain cyclic"), "{err_cycle}");
+}

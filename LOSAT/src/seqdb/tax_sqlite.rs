@@ -144,6 +144,9 @@ impl QueryReadFailure {
 const INDEX_NAME: &str = "TaxidInfoCompositeIdx_parent";
 /// Longest chain of b-tree levels followed; SQLite's own limit is 20.
 const MAX_DEPTH: u32 = 24;
+/// Largest cell payload prefix materialized for taxonomy DDL or index keys (`1 MiB`, fitting
+/// 32-bit `usize` on `wasm32` and bounding corrupt varint allocations).
+const MAX_PAYLOAD_PREFIX: u64 = 1024 * 1024;
 
 /// One column of a record (SQLite file format, section 2.1 "Record Format").
 #[derive(Debug, Clone, PartialEq)]
@@ -649,6 +652,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         want: u64,
     ) -> Result<Vec<u8>, ReadError> {
         let want = want.min(p);
+        if want > MAX_PAYLOAD_PREFIX {
+            return Err(corrupt("cell payload exceeds taxonomy limit").into());
+        }
         let local_end = (start as u64).saturating_add(local);
         if local_end > self.usable as u64 {
             return Err(corrupt("cell payload past the page").into());
@@ -665,10 +671,14 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         // the number of the first overflow page follows the local bytes
         let mut next = be_uint(&pg.data[local_end..local_end + 4]);
         let chunk = (self.usable - 4) as u64;
+        let mut seen_pages: HashSet<u64> = HashSet::new();
         let mut b4 = [0u8; 4];
         while (out.len() as u64) < want {
             if next == 0 || next > self.page_count {
                 return Err(corrupt("overflow chain ends early").into());
+            }
+            if !seen_pages.insert(next) {
+                return Err(corrupt("overflow chain cyclic").into());
             }
             let at = (next - 1) * self.page_size as u64;
             self.src.read_exact_at(&mut b4, at)?;

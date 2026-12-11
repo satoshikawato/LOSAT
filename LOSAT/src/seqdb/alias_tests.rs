@@ -1713,7 +1713,9 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
 
 // Line WQA D26, review r6 L2: the `-logfile` check asks whether the run's write of its alias
 // file succeeds (`run_creates`): an existing regular file is opened to write as the run opens it,
-// on every system (WASI's `Permissions::readonly` is always false), and is left unchanged.
+// on every system (WASI's `Permissions::readonly` is always false), and is left unchanged. #2036:
+// on macOS a file that the file system keeps compressed is not opened, as the open would
+// decompress it with a new modification time (probe run 48708324566 on macOS 15).
 // Review r7 L1's running executable, which needs a process that this test starts, is checked in
 // `tests/logfile_self_ref.rs`
 // (`a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says`).
@@ -1738,6 +1740,7 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     permissions.set_readonly(true);
     std::fs::set_permissions(&read_only, permissions.clone()).unwrap();
     let before = std::fs::metadata(&read_only).unwrap().modified().unwrap();
+    let writable_before = std::fs::metadata(&writable).unwrap().modified().unwrap();
     assert!(super::run_creates(&writable));
     assert!(super::run_creates(&dir.join("new.nal")));
     assert_eq!(super::run_creates(&read_only), root);
@@ -1746,6 +1749,10 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     assert_eq!(
         std::fs::metadata(&read_only).unwrap().modified().unwrap(),
         before
+    );
+    assert_eq!(
+        std::fs::metadata(&writable).unwrap().modified().unwrap(),
+        writable_before
     );
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
@@ -1759,6 +1766,34 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
         assert_eq!(super::run_creates(&closed.join("new.nal")), root);
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // macOS: `fs::copy` of the system's shell keeps its compression and its modification time
+    // (`fcopyfile` with `COPYFILE_ALL`). The check asks the system whether the process may write
+    // it, writable by its mode and not, and leaves its flags and modification time as they are.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        use std::os::unix::fs::PermissionsExt;
+        let compressed = dir.join("compressed.nal");
+        std::fs::copy("/bin/sh", &compressed).unwrap();
+        let state = || {
+            let meta = std::fs::metadata(&compressed).unwrap();
+            (meta.st_flags(), meta.modified().unwrap(), meta.len())
+        };
+        let before = state();
+        assert_ne!(
+            before.0 & super::UF_COMPRESSED,
+            0,
+            "{}: the copy of /bin/sh is not compressed (flags {:#x})",
+            compressed.display(),
+            before.0
+        );
+        assert!(super::run_creates(&compressed));
+        assert_eq!(state(), before, "{}", compressed.display());
+        std::fs::set_permissions(&compressed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let before = state();
+        assert_eq!(super::run_creates(&compressed), root);
+        assert_eq!(state(), before, "{}", compressed.display());
     }
     // A pipe is not opened here (the open would wait for a reader): the system is asked.
     #[cfg(target_os = "linux")]

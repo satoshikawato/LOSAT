@@ -772,11 +772,13 @@ impl<'a> WrittenAlias<'a> {
 // check (writedb.cpp:374, :612-616); LOSAT's run ignores the failure likewise
 // (`writedb::alias_file`). `File::create` opens an existing file to write it, through its links,
 // and makes a missing one in its folder, also at the target of a link that names no file.
-/// Whether the run's `File::create` of `at` succeeds, without writing anything: an existing file
+/// Whether the run's `File::create` of `at` succeeds, without changing anything: an existing file
 /// that is not a folder and that the process may write, or a new file in a folder that the
 /// process may write. An existing regular file is opened to write here as the run opens it, but
-/// not truncated, which changes nothing in it (on every system: WASI's `Permissions::readonly` is
-/// always false); the other files are asked of the system ([`may_write`]).
+/// not truncated, which changes nothing in it (WASI's `Permissions::readonly` is always false),
+/// but for a file that macOS keeps compressed, which that open would decompress
+/// (`compressed_file_writable`, macOS only); the other files are asked of the system
+/// ([`may_write`]).
 fn run_creates(at: &Path) -> bool {
     let mut at = at.to_path_buf();
     // The kernel follows at most 40 links (`ELOOP`).
@@ -792,7 +794,11 @@ fn run_creates(at: &Path) -> bool {
                 };
             }
             Ok(_) if at.is_file() => {
-                return std::fs::OpenOptions::new().write(true).open(&at).is_ok()
+                #[cfg(target_os = "macos")]
+                if let Some(writable) = compressed_file_writable(&at) {
+                    return writable;
+                }
+                return std::fs::OpenOptions::new().write(true).open(&at).is_ok();
             }
             Ok(_) => return !at.is_dir() && may_write(&at, false),
             Err(_) => {
@@ -804,6 +810,28 @@ fn run_creates(at: &Path) -> bool {
     }
     false
 }
+
+/// Whether the process may open to write the existing file `at` (links followed) where macOS's
+/// file system keeps it compressed (`UF_COMPRESSED`, `<sys/stat.h>`); `None` for any other file.
+/// The open would decompress the file and give it a new modification time (probe run
+/// 48708324566 on macOS 15: a copy of `/bin/sh` that the `-logfile` check of a refused run
+/// opened), so the system is asked instead, with the open's IDs, the effective ones (`faccessat`
+/// with `AT_EACCESS`). Only for these files: the open stays the check of every other file, as
+/// `access(2)` does not tell every refusal of the open (Linux opens an append-only file to write
+/// only with `O_APPEND`, ioctl_iflags(2), which `access` does not check; on NFS and FUSE its answer
+/// can differ from the open's, access(2) NOTES).
+#[cfg(target_os = "macos")]
+fn compressed_file_writable(at: &Path) -> Option<bool> {
+    use rustix::fs::{Access, AtFlags, CWD};
+    use std::os::macos::fs::MetadataExt;
+    let meta = std::fs::metadata(at).ok()?;
+    (meta.st_flags() & UF_COMPRESSED != 0)
+        .then(|| rustix::fs::accessat(CWD, at, Access::WRITE_OK, AtFlags::EACCESS).is_ok())
+}
+
+/// macOS's file flag of a file that the file system keeps compressed (`<sys/stat.h>`).
+#[cfg(target_os = "macos")]
+const UF_COMPRESSED: u32 = 0x20;
 
 /// Whether the process may write the file `path`, which is not a regular file (a pipe would wait
 /// for its reader if it were opened), or make a file in it (a `folder`), as the operating system

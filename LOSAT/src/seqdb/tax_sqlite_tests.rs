@@ -491,13 +491,13 @@ fn payload_prefix_rejects_oversized_want_and_cyclic_overflow_chains() {
     let src = CyclicVirtualSrc {
         base,
         virtual_len: 8 * 1024 * 1024 * 1024,
-        cycle_pgno: 2,
+        cycle_pgno: 4096,
     };
     let mut db = TaxonomySqlite::open(&src).unwrap();
     db.page_count = 16_777_216;
 
     let mut page_bytes = vec![0u8; 512];
-    page_bytes[4..8].copy_from_slice(&2u32.to_be_bytes());
+    page_bytes[4..8].copy_from_slice(&4096u32.to_be_bytes());
     let pg = Page {
         data: Arc::new(page_bytes),
         kind: 0x0d,
@@ -518,13 +518,10 @@ fn payload_prefix_rejects_oversized_want_and_cyclic_overflow_chains() {
         "{err_huge}"
     );
 
-    // Cyclic overflow pointer (page 2 pointing back to page 2) stops at MAX_OVERFLOW_HOPS.
+    // Cyclic overflow pointer (page 4096 pointing back to page 4096) is rejected on the repeat hop.
     let err_cycle = db
         .payload_prefix(&pg, 0, 1024 * 1024, 4, 1024 * 1024)
         .unwrap_err()
         .to_string();
-    assert!(
-        err_cycle.contains("overflow chain cyclic or too long"),
-        "{err_cycle}"
-    );
+    assert!(err_cycle.contains("overflow chain cyclic"), "{err_cycle}");
 }

@@ -147,8 +147,6 @@ const MAX_DEPTH: u32 = 24;
 /// Largest cell payload prefix materialized for taxonomy DDL or index keys (`1 MiB`, fitting
 /// 32-bit `usize` on `wasm32` and bounding corrupt varint allocations).
 const MAX_PAYLOAD_PREFIX: u64 = 1024 * 1024;
-/// Upper bound on overflow page hops for a single cell payload prefix.
-const MAX_OVERFLOW_HOPS: u64 = 4096;
 
 /// One column of a record (SQLite file format, section 2.1 "Record Format").
 #[derive(Debug, Clone, PartialEq)]
@@ -673,17 +671,15 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         // the number of the first overflow page follows the local bytes
         let mut next = be_uint(&pg.data[local_end..local_end + 4]);
         let chunk = (self.usable - 4) as u64;
-        let max_hops = self.page_count.min(MAX_OVERFLOW_HOPS);
-        let mut hops = 0u64;
+        let mut seen_pages: HashSet<u64> = HashSet::new();
         let mut b4 = [0u8; 4];
         while (out.len() as u64) < want {
             if next == 0 || next > self.page_count {
                 return Err(corrupt("overflow chain ends early").into());
             }
-            if hops >= max_hops {
-                return Err(corrupt("overflow chain cyclic or too long").into());
+            if !seen_pages.insert(next) {
+                return Err(corrupt("overflow chain cyclic").into());
             }
-            hops += 1;
             let at = (next - 1) * self.page_size as u64;
             self.src.read_exact_at(&mut b4, at)?;
             let take = (want - out.len() as u64).min(chunk) as usize;

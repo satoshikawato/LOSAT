@@ -2683,8 +2683,8 @@ enum BlockBuffer<'a> {
     /// `DbFile::x_read_range_mapped`'s buffer (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
     /// on 64-bit glibc; a new buffer otherwise).
     Mapped,
-    /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer
-    /// (`File::x_read_range_into`).
+    /// The worker's buffer (`File::x_read_range_into`): the `-db` check of TBLASTN and TBLASTX;
+    /// EXPERIMENT LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED.
     Given(&'a mut Vec<u8>),
 }
 
@@ -3466,6 +3466,20 @@ impl SequenceBlock {
     /// the bytes are kept.
     pub fn x_into_kept(self, kept: &mut Vec<u8>) {
         crate::utils::x_mapped::X_BYTES.x_keep(kept, self.data);
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): gives the bytes of a block of
+    /// `SeqDb::x_read_nucleotide_search_block_into` back to `kept`, the reader's own buffer, when
+    /// the read took them from there (`x_mapped::X_BYTES.x_filled_kept` left `kept` without room),
+    /// so that the reader reads its next block into the same bytes, whatever their size; else the
+    /// block's bytes are its own (a block read by sequence, `read_nucleotide_irregular_block`, or a
+    /// range that `kept` did not hold) and are dropped. Unlike `x_into_kept`, nothing goes to
+    /// `utils::x_mapped::X_BYTES` (the check of TBLASTN's and TBLASTX's `-db`,
+    /// `common::database::x_check_nucleotide_stores`, frees its buffers when it ends).
+    pub(crate) fn x_into_reader(self, kept: &mut Vec<u8>) {
+        if kept.capacity() == 0 {
+            *kept = self.data;
+        }
     }
 
     /// No NCBI counterpart (only where the bytes are kept): the residues of the block's one

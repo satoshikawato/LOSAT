@@ -391,12 +391,13 @@ impl DbFile {
         self.read_range_in(start, end, RangeBuffer::Mapped)
     }
 
-    /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): `read_range` into the buffer that a
-    /// worker keeps from one read to the next, `kept` (taken, its capacity kept when it holds the
+    /// `read_range` into the buffer that a worker keeps from one read to the next (the `-db` check
+    /// of TBLASTN and TBLASTX, `common::database::x_check_nucleotide_stores`; EXPERIMENT
+    /// LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED), `kept` (taken, its capacity kept when it holds the
     /// range; a range of 1 MiB or more that it does not hold goes to a buffer of
     /// `utils::x_mapped::X_BYTES` instead and `kept` stays): `x_mapped::X_BYTES.x_filled_kept`.
-    /// The buffer goes back with `X_BYTES.x_keep`. No NCBI counterpart: only where the bytes are
-    /// kept.
+    /// The buffer goes back with `X_BYTES.x_keep` (`SequenceBlock::x_into_kept`), or to the worker
+    /// alone (`SequenceBlock::x_into_reader`). No NCBI counterpart: only where the bytes are kept.
     pub fn x_read_range_into(
         &self,
         start: u64,

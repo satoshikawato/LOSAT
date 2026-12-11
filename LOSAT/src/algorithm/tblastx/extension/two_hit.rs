@@ -38,9 +38,12 @@ fn extend_left_ungapped_scalar<S: TbxScore>(
     // one past them: LOSAT's `n` is NCBI's `n + 1`, its `k` NCBI's `i` (from the same first
     // letter), its `best_k` NCBI's `best_i` and `n - best_k` NCBI's length.
     let n = q_off.min(s_off);
-    debug_assert!(q_off <= q_seq.len() && s_off <= s_seq.len());
-    // SAFETY: both callers' offsets are at most the word's end in each sequence, where the word
-    // fits (`two_hit_walks`, `one_hit_walks`); the walk reads the `n` letters before them.
+    assert!(
+        q_off <= q_seq.len() && s_off <= s_seq.len(),
+        "left extension offset exceeds sequence slice"
+    );
+    // SAFETY: `assert!` above guarantees `q_off <= q_seq.len()` and `s_off <= s_seq.len()`, and
+    // `n <= q_off` and `n <= s_off`.
     let (q, s) = unsafe {
         (
             q_seq.get_unchecked(q_off - n..q_off),
@@ -97,6 +100,10 @@ unsafe fn extend_left_ungapped_simd128<S: TbxScore>(
 ) -> (i32, usize, Option<i32>) {
     use std::arch::wasm32::*;
 
+    assert!(
+        q_off <= q_seq.len() && s_off <= s_seq.len(),
+        "simd128 left extension offset exceeds sequence slice"
+    );
     let max_left = q_off.min(s_off);
 
     let mut score = initial_score;
@@ -198,6 +205,8 @@ pub(super) fn extend_left_ungapped<S: TbxScore>(
         // The `tblastx-wasm-scalar` feature is diagnostic-only: it keeps this
         // exact scalar NCBI control flow available for native-vs-Wasm parity
         // isolation while leaving production SIMD builds unchanged.
+        // SAFETY: compiled with `target_feature = "simd128"`; `extend_left_ungapped_simd128`
+        // validates `q_off <= q_seq.len()` and `s_off <= s_seq.len()` before pointer arithmetic.
         unsafe {
             extend_left_ungapped_simd128(sc, q_seq, qb, s_seq, q_off, s_off, initial_score, x_drop)
         }
@@ -422,6 +431,9 @@ pub(super) fn extend_right_ungapped<S: TbxScore>(
         // The `tblastx-wasm-scalar` feature is diagnostic-only: it keeps this
         // exact scalar NCBI control flow available for native-vs-Wasm parity
         // isolation while leaving production SIMD builds unchanged.
+        // SAFETY: compiled with `target_feature = "simd128"`; `extend_right_ungapped_simd128`
+        // bounds `n` with `saturating_sub` so pointer loads only run when `q_start + j < q_seq.len()`
+        // and `s_start + j < s_seq.len()`.
         unsafe {
             extend_right_ungapped_simd128(
                 sc,

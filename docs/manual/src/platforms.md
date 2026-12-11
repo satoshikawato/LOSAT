@@ -15,7 +15,7 @@ LOSAT runs as a native program on five platforms, as a WebAssembly (WASI) comman
 | WASI threads (`wasm32-wasip1-threads`) | `LOSAT-0.2.0-wasm32-wasip1-threads.tar.gz` | Supported: tested in CI, outside the release's NCBI parity claim |
 | Web GUI (browser) | not a release file | Preview: outside the release's NCBI parity claim |
 
-On Linux aarch64, 43 cases were compared with NCBI BLAST+ on that platform, and every other case gives the same bytes as Linux x86_64. Windows and macOS are Supported on the same terms, apart from the last-digit case under macOS below.
+On Linux aarch64, 43 cases were compared with NCBI BLAST+ on that platform, and every other case gives the same bytes as Linux x86_64. Windows and macOS are Supported on the same terms.
 
 ## Native platforms
 
@@ -27,7 +27,7 @@ Both Linux files are built for glibc systems and need no other software. [Thread
 
 ### macOS
 
-On macOS, an E value that is printed with full precision (`-outfmt 11` and `-outfmt 8`) can differ from other platforms by 1 in its last (15th) digit. This comes from Apple's maths library, and NCBI BLAST+ on macOS is expected to show the same (not tested). Every other value is the same. The decision is recorded in [the decision record on the last digit of full-precision values](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-PLATFORM-LIBM.md).
+On macOS (arm64 and x86_64), LOSAT computes `exp`, `log`, `log10` and `pow` on its cross-platform floating-point path and writes the same full-precision E values (`-outfmt 11` and `-outfmt 8`) as Linux x86_64 on the release test set ([the retired decision record on the last digit of full-precision values](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-PLATFORM-LIBM.md)).
 
 The macOS binaries are not code-signed or notarized. If macOS stops a downloaded file, see [Troubleshooting](troubleshooting.md).
 
@@ -93,9 +93,9 @@ LOSAT also runs in a web browser; see the dedicated [LOSAT Web (Browser GUI)](we
 **Status: Preview.** It is outside the release's NCBI parity claim.
 
 - **What each run says.** A run is marked "Supported" only when its program, task and options were compared with NCBI BLAST+ on LOSAT's test fixtures, for every output format the run wrote, and its browser runtime was compared with the native engine. Other runs are marked "Not yet supported". The mark is about the build and the options. It is not a comparison of your own inputs with NCBI.
-- **Same engine.** The browser runs the same engine as the command line. It receives the same options and whole FASTA records, and the pairwise text and tabular outputs (`-outfmt 0`, `6` and `7`) are the engine's bytes. You can export the exact input of a run and repeat it with the command line.
+- **Same engine.** The browser runs the same engine as the command line. It receives the same options and whole FASTA records (or local BLAST database folders and run files), writes `-outfmt` `0`, `6` and `7` together with any other CLI format asked for (`5`, `8` to `18`, `20`), and runs tools including `windowmasker`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask` and `blast_formatter`. You can export the exact input of a run and repeat it with the command line.
 - **Application features.** The job queue, sequence extraction, CSV, JSON and report exports, and session files belong to the Web GUI. They are labelled as LOSAT Web formats and are not NCBI output.
-- **No databases.** The Web GUI rejects `-db`; database searches are native only.
+- **Local databases only.** The Web GUI reads local BLAST database folders (`-db`, database masking, filter lists, `taxdb.*`, `taxonomy4blast.sqlite3`) and BLASTN repeat databases (`-filtering_db`) in place from your device; remote NCBI options (`-remote`, `-entrez_query`, `blast_formatter -rid`) are refused.
 - **Your data stays in your browser.** Sequences, headers, file names and results are not sent over the network.
 
 The boundary of the Web GUI is set by [the decision record on the Web GUI boundary](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-WEB-APP-BOUNDARY.md). The same WebAssembly engine powers the browser version of [gbdraw](https://github.com/satoshikawato/gbdraw), a genome diagram tool.

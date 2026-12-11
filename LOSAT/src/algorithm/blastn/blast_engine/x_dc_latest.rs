@@ -142,7 +142,7 @@ pub(super) const AHEAD: usize = 8;
 /// `find`'s place of an entry: a slot of the home bucket (0 to 6), none (`MISS`), or a stash
 /// entry (`STASHED` plus its index).
 pub(super) const MISS: u32 = 7;
-const STASHED: u32 = 8;
+pub(super) const STASHED: u32 = 8;
 
 // No NCBI counterpart: counters of LOSAT_TIMING (the stages folded on the maps, the chunks sent to
 // the chains because their scan ranges step back, the map's growths and its largest size).
@@ -194,6 +194,12 @@ impl Found {
         bucket: 0,
         at: MISS,
     };
+
+    /// Tests: `find` found the entry in the stash.
+    #[cfg(test)]
+    pub(super) fn in_stash(&self) -> bool {
+        self.at >= STASHED
+    }
 }
 
 /// No NCBI counterpart: the latest insert of each diagonal (module comment).
@@ -210,6 +216,33 @@ pub(super) struct DiagLatest {
     /// Debug builds: the last S `put` saw in this stage (the order of (vi)).
     #[cfg(debug_assertions)]
     last_s: i32,
+    /// Tests: where set, what the folds read from the map and put into it, seed by seed (`Event`).
+    #[cfg(test)]
+    pub(super) trace: Option<Vec<Event>>,
+}
+
+/// Tests: one step of a fold on the map (`DiagLatest::trace`), written by the fold of
+/// LOSAT_X_DCLATEST (`x_pair_seed_disc.rs` `Latest`) and by that of LOSAT_X_DCFOLDREG
+/// (`x_dc_fold_reg.rs`), so that their tests compare them seed by seed.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Event {
+    /// The retrieve of the seed at S `s` on `diag`: the level and saved bit it gave the seed (0 and
+    /// false for no entry), and whether the entry was in the stash.
+    Read {
+        diag: i32,
+        s: i32,
+        level: i32,
+        saved: bool,
+        stash: bool,
+    },
+    /// The insert of the seed at S `s`.
+    Put {
+        diag: i32,
+        level: i32,
+        saved: bool,
+        s: i32,
+    },
 }
 
 // A map made without `begin` is a valid empty map of `UNBEGUN_BITS`, not an empty Vec: `find` and
@@ -228,6 +261,8 @@ impl Default for DiagLatest {
             top: i32::MIN,
             #[cfg(debug_assertions)]
             last_s: i32::MIN,
+            #[cfg(test)]
+            trace: None,
         }
     }
 }
@@ -609,7 +644,7 @@ impl DiagLatest {
 impl DiagLatest {
     /// Tests: everything the map holds that a seed's decisions or inserts read (not the debug
     /// order): the buckets' lanes, the stash, the size, `entries` and `top`.
-    pub(super) fn state(&self) -> (Vec<[i32; 16]>, Vec<(i32, i32, bool)>, u32, u32, usize, i32) {
+    pub(super) fn state(&self) -> MapState {
         let buckets = self
             .buckets
             .iter()
@@ -625,7 +660,19 @@ impl DiagLatest {
             self.top,
         )
     }
+
+    /// Tests: `e` into the trace, where the map has one.
+    pub(super) fn note(&mut self, e: Event) {
+        if let Some(trace) = self.trace.as_mut() {
+            trace.push(e);
+        }
+    }
 }
+
+/// Tests: `DiagLatest::state` (the buckets' 16 lanes, the stash's entries, `bits`, `shift`,
+/// `entries`, `top`).
+#[cfg(test)]
+pub(super) type MapState = (Vec<[i32; 16]>, Vec<(i32, i32, bool)>, u32, u32, usize, i32);
 
 /// EXPERIMENT (LOSAT_X_DCFOLDREG): the map during one call of the fold that keeps it in registers
 /// (`x_dc_fold_reg.rs`). What every seed reads or writes is held here, in a local of that fold,
@@ -837,6 +884,12 @@ impl<'a> Hot<'a> {
         self.shift = self.map.shift;
         self.top = self.map.top;
         self.entries = self.map.entries;
+    }
+
+    /// Tests: `e` into the map's trace (`DiagLatest::note`).
+    #[cfg(test)]
+    pub(super) fn note(&mut self, e: Event) {
+        self.map.note(e);
     }
 }
 

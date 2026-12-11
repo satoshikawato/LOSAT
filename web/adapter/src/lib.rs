@@ -17,7 +17,10 @@ pub mod run;
 pub mod scan;
 pub mod store;
 pub mod tool;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod zip;
+#[cfg(target_arch = "wasm32")]
+mod zip;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};

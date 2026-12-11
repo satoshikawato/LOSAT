@@ -996,7 +996,7 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ("ncbi_def",           9.0,  -27.9, "center"),
         ("dmnd_us",           21.8,  -45.7, "center"),
         ("mmseqs_s75_idx",   -41.2,   35.6, "center"),
-        ("losat_fast",        -6.0,   18.0, "right"),
+        ("losat_fast",        -3.0,   20.0, "right"),
         ("mmseqs_s57_idx",   -14.5,  -64.2, "left"),
         ("ncbi_fast",        -25.8, -118.4, "right"),
         ("dmnd_ms",            4.6, -143.2, "center"),
@@ -1338,7 +1338,7 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                 xy=(2.0, yl), xytext=(2.14, r_pos[cid]), ha="left", va="center",
                 fontsize=7.4, fontweight="bold", color=col,
                 # the leader ends at the label's left middle: every label starts right of every anchor, so no leader
-                # can run through a label when spread_labels moves near-equal values apart
+                # can run through a label, whatever the values and the label heights (r_pos)
                 arrowprops=dict(arrowstyle="-", color=col, alpha=0.45, lw=0.8, shrinkA=2, shrinkB=4, relpos=(0.0, 0.5)),
             )
 

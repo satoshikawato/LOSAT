@@ -711,7 +711,7 @@ fn written_finds_follow_each_programs_rule() {
             BlastpApp::Psiblast,
             Some(None),
             false,
-            WrittenFinds::GeneratedOnly,
+            WrittenFinds::All,
         ),
         (
             "psiblast -in_pssm lower case",

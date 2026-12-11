@@ -885,9 +885,7 @@ pub(crate) enum WrittenFinds {
     /// Finds by the query's own, weak and generated ids.
     All,
     /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
-    /// psiblast's PSSM searches (`-in_pssm`, `-in_msa` and the rounds after the first, whose one
-    /// query is the PSSM's, found by its id through the generated path; `Refused` where the PSSM
-    /// query's Bioseq letters are not its record's).
+    /// RPSTBLASTN's (`blastx::report`).
     GeneratedOnly,
     /// Only reports that read no letters of the found query (`tabular_shows`, the organism report
     /// and Seq-annots) write an own or weak find; letter-reading tables and generated-id finds
@@ -903,6 +901,21 @@ pub(crate) enum WrittenFinds {
     /// item). A find by a generated id then takes the comparison of
     /// [`FoundWriters::generated_effect`] (LOSAT's refusal where a report differs).
     Refused,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451
+impl WrittenFinds {
+    /// Whether psiblast's and deltablast's PSSM reads of a reported sequence that the scope of
+    /// the reading query finds as a query take the letters of the found query's Bioseq that
+    /// LOSAT holds (`FoundBioseq::letters`, by `blastp::blast_engine::database::ListedTitles::
+    /// pssm_holds`), as NCBI's read takes them by the Seq-align id: every program's rule but
+    /// [`WrittenFinds::Refused`], whose found Bioseq's letters NCBI holds otherwise than LOSAT's
+    /// found query (a PSSM query in lower case, decision XT-115-6). The one owner for those reads
+    /// and for `check`, which gives no refusal of the PSSM ([`AfterRoundReport`]) where they take
+    /// them.
+    pub(crate) fn pssm_reads_found(self) -> bool {
+        !matches!(self, WrittenFinds::Refused)
+    }
 }
 
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
@@ -1022,15 +1035,11 @@ impl FoundWriters<'_> {
     /// gives [`WrittenFinds::All`] (line RG item X7-3), or every report writes the found query
     /// ([`Self::writes_found`]), in a program
     /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
-    /// letters for a PSSM (`search_reads`) refuses an own-id find at once, where a generated-id
-    /// find writes the round and refuses the next PSSM only where the letters differ over an HSP
-    /// (`check`, [`AfterRoundReport`]): psiblast's and deltablast's own-id check compares no
-    /// found letters over the HSPs (`blastp::blast_engine::resolve_seen_queries`, whose
-    /// `SeenRun::found` is [`NOT_COMPARED`]). The callers add the run's conditions
-    /// (`-query_loc`, the taxonomy database's texts of a load).
+    /// letters for a PSSM (`search_reads`) reads those of the noted find
+    /// ([`WrittenFinds::pssm_reads_found`]), as NCBI's PSSM reads the found query's Bioseq. The
+    /// callers add the run's conditions (`-query_loc`, the taxonomy database's texts of a load).
     pub(crate) fn shows_shown(&self) -> bool {
         matches!(self.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
-            && !self.search_reads.reads()
             && (self.writes_found()
                 || self.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport => true,
@@ -1694,10 +1703,11 @@ pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
 ///   scope's one lookup, `QueryIndex::found`), unless
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
 ///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
-///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence. LOSAT
-///   keeps its refusal where the run loads the sequence (`SeenRun::loads_found`) and its load
-///   posts the warning of a UTF8String header (`ParsedSubject::scope_utf8_read`: NCBI loads
-///   nothing of a sequence that its scope finds as a query), where the id matches a query
+///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence (and
+///   psiblast's and deltablast's next or saved PSSM its letters,
+///   `blastp::blast_engine::database::ListedTitles::pssm_holds`). LOSAT keeps its refusal where
+///   the run loads the sequence and its load writes a text ([`found_load_effect`], as for a
+///   generated id: NCBI loads nothing of a sequence that its scope finds as a query), where the id matches a query
 ///   weakly or is a name-only text id and NCBI's exact rule of the pair does not surely take
 ///   that query (`relation::weak_match_holds`), and where the holder is not one searched query
 ///   of the scope that the caller has,
@@ -1709,8 +1719,10 @@ pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
 ///   sequence (`SeenRun::loads_found`; NCBI loads nothing of it) where it has a taxid and the
 ///   run's loads write the taxonomy database's texts (`SeenRun::load_texts`; probe
 ///   `bp.tax.badmagic` of `x71/fix2/ev2`) or where its load posts the warning of a UTF8String
-///   header; then [`AfterRoundReport`] where only psiblast's next PSSM differs; else nothing
-///   (every report is NCBI's bytes).
+///   header ([`found_load_effect`]); then [`AfterRoundReport`] where only psiblast's next PSSM
+///   differs and that PSSM does not read the found query's letters
+///   ([`WrittenFinds::pssm_reads_found`]: no found Bioseq is kept for it); else nothing (every
+///   report is NCBI's bytes).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check(
     seen: &mut FoundShown,
@@ -1741,28 +1753,18 @@ pub(crate) fn check(
                     "takes that query for it",
                 ));
             };
-            let load_effect = (run.loads_found
-                && run.load_texts
-                && subject.first_source_taxid().is_some())
-            .then_some(LOAD_EFFECT)
-            .or_else(|| {
-                (run.loads_found && subject.scope_utf8_read().is_some())
-                    .then_some("loads nothing of it where LOSAT posts the warning of its header")
-            });
+            let load_effect = found_load_effect(run, subject);
+            // psiblast's and deltablast's next or saved PSSM, made after the round's reports,
+            // reads the letters of the found query's Bioseq where `seen` holds it (X7-2d,
+            // `WrittenFinds::pssm_reads_found`).
+            let pssm_reads_found =
+                writers.finds.pssm_reads_found() && seen.of(query, ordinal).is_some();
             // The reports write the found query's Bioseq (line RG item X7-2b): its round's
-            // reports are NCBI's bytes; psiblast's and deltablast's next or saved PSSM, made
-            // after them, reads its letters (X7-2d).
-            if writers.writes_found() && seen.of(query, ordinal).is_some() {
-                if let Some(effect) = load_effect {
-                    return Err(generated_refusal(subject, oid(), program, effect));
-                }
-                let Some(effect) = writers.search_reads.effect() else {
-                    return Ok(());
-                };
-                return if (run.found)(subject, ordinal, &(hsps.ranges)(), true).aligned {
-                    Ok(())
-                } else {
-                    Err(AfterRoundReport(generated_refusal(subject, oid(), program, effect)).into())
+            // reports are NCBI's bytes, and so is the PSSM.
+            if writers.writes_found() && pssm_reads_found {
+                return match load_effect {
+                    Some(effect) => Err(generated_refusal(subject, oid(), program, effect)),
+                    None => Ok(()),
                 };
             }
             let need_letters = writers.needs_found_letters(hsps.num_ident);
@@ -1784,11 +1786,11 @@ pub(crate) fn check(
             return match (report_effect, effect) {
                 (Some(effect), _) => Err(generated_refusal(subject, oid(), program, effect)),
                 // psiblast's / deltablast's next PSSM, or the one it saves, made after the
-                // round's report.
-                (None, Some(effect)) => {
+                // round's report, of letters that are not the found query's.
+                (None, Some(effect)) if !pssm_reads_found => {
                     Err(AfterRoundReport(generated_refusal(subject, oid(), program, effect)).into())
                 }
-                (None, None) => Ok(()),
+                (None, _) => Ok(()),
             };
         }
     };
@@ -1817,7 +1819,7 @@ pub(crate) fn check(
     };
     if run.shows
         && !matches!(found, crate::seqid::relation::Found::Several { .. })
-        && (!run.loads_found || subject.scope_utf8_read().is_none())
+        && found_load_effect(run, subject).is_none()
         && seen
             .note_found(
                 query,
@@ -1833,6 +1835,26 @@ pub(crate) fn check(
         return Ok(());
     }
     crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, Some(found), program)
+}
+
+/// What NCBI does that LOSAT does not for the reported database sequence `subject`, which the
+/// scope of the reporting query finds as a query, where the run `run` loads it
+/// (`SeenRun::loads_found`: psiblast's and deltablast's next or saved PSSM, whose read LOSAT
+/// still makes after the round's report, X7-2d), of which NCBI loads nothing: the taxonomy
+/// database's texts of a load of a sequence with a taxid (`SeenRun::load_texts`), or the warning
+/// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` where the run
+/// does not load it or its load writes nothing.
+fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&'static str> {
+    if !run.loads_found {
+        return None;
+    }
+    if run.load_texts && subject.first_source_taxid().is_some() {
+        return Some(LOAD_EFFECT);
+    }
+    subject
+        .scope_utf8_read()
+        .is_some()
+        .then_some("loads nothing of it where LOSAT posts the warning of its header")
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513

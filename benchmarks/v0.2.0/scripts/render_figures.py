@@ -1043,10 +1043,12 @@ END_LABEL_SPOTS = (
 )
 # A place_labels spot: (anchor xy in data coordinates, (dx, dy) offset in points, ha, va, leader line to the anchor).
 Spot = tuple[tuple[float, float], tuple[float, float], str, str, bool]
-LabelItem = tuple[str, list[Spot], dict[str, object]]
+# A place_labels item: (text, spots, text style, own points: the data points (data coordinates) the label names).
+LabelItem = tuple[str, list[Spot], dict[str, object], list[tuple[float, float]]]
 
 
 LEADER_SHRINK_PT = 4.0  # a leader line stops this far from its data point
+COINCIDE_PT = 1.0  # a data vertex drawn this close to a label's own point is at that point (place_labels)
 FAR_REACH = 6  # ring_spots reach of the leader spots a label tries when none of its own spots is free
 
 
@@ -1099,37 +1101,86 @@ def _text_box(t: Text, renderer: object) -> object:
     return Text.get_window_extent(t, renderer)
 
 
+def _point_box_dist(x: float, y: float, bb: object) -> float:
+    """Distance from point (x, y) to box bb (display coords; 0 inside)."""
+    return math.hypot(max(bb.x0 - x, 0.0, x - bb.x1), max(bb.y0 - y, 0.0, y - bb.y1))
+
+
+def _seg_box_dist(p: tuple[float, float], q: tuple[float, float], bb: object) -> float:
+    """Distance from segment p-q to box bb (display coords; 0 when they touch): when apart, the nearest pair has an
+    end of the segment or a corner of the box."""
+    if _seg_hits_box(p, q, bb):
+        return 0.0
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    n2 = dx * dx + dy * dy
+
+    def to_seg(x: float, y: float) -> float:
+        t = 0.0 if n2 == 0 else min(1.0, max(0.0, ((x - p[0]) * dx + (y - p[1]) * dy) / n2))
+        return math.hypot(x - p[0] - t * dx, y - p[1] - t * dy)
+
+    return min(_point_box_dist(*p, bb), _point_box_dist(*q, bb), *(to_seg(x, y) for x in (bb.x0, bb.x1) for y in (bb.y0, bb.y1)))
+
+
 def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object]) -> None:
     """The one placer for data labels inside an axes (Fig 3 a-d, Fig 4 b memory, Fig 4 c). Call once the axes' limits
-    and fixed texts are final. Items (text, spots, text style) are placed one by one, the item with the fewest free
-    spots among the fixed obstacles first (list order among equals). Each takes its first free spot: the text box
-    inside the axes and 1.5 pt clear of every line (data or reference line), marker and text (fixed, or a label placed
-    before; 6 pt from markers when the label has a leader, so it is not read as their label), the box around the label
-    and its leader line clear of every text, the leader clear of every marker but its own. With no free spot it tries
-    leader spots farther out around its leader anchors (ring_spots up to FAR_REACH steps), then takes the spot inside
-    the axes with the fewest contacts (the first among equals). A placed label and its leader are obstacles for the
-    next ones."""
+    and fixed texts are final. Items (text, spots, text style, own points) are placed one by one, the item with the
+    fewest free spots among the fixed obstacles first (list order among equals). Each takes its first free spot: the
+    text box inside the axes and 1.5 pt clear of every line (data or reference line), marker and text (fixed, or a label
+    placed before; 6 pt from markers when the label has a leader, so it is not read as their label), the box around
+    the label and its leader line clear of every text, the leader clear of every marker but its own; and the label
+    reads as the label of its own points. The data elements are the line segments and markers drawn in data
+    coordinates (not gridlines or reference lines); a label's own ones have every vertex at one of its own points (the
+    same data point, or drawn within COINCIDE_PT of it: a point of another series drawn there cannot be told apart from
+    it). Without a leader the label's nearest data element is one of its own and every other one is at least twice as
+    far; with a leader (which shows whose it is) every other one is 6 pt away. With no free spot it tries leader spots
+    farther out around its leader anchors (ring_spots up to FAR_REACH steps), then takes the spot inside the axes with
+    the fewest contacts (the first among equals). A placed label and its leader are obstacles for the next ones."""
     rend = ax.figure.canvas.get_renderer()
     pt = ax.figure.dpi / 72.0
     pad = 1.5 * pt  # clearance
-    far = 6.0 * pt  # clearance of a leader label from markers, so it is not read as their label
+    far = 6.0 * pt  # clearance of a leader label from markers and other series, so it is not read as their label
     segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
     dots: list[tuple[float, float, float]] = []  # marker centre and radius, display px
+    # Data elements: (vertices in data coordinates, the same in display px, marker radius px): a line segment (two
+    # vertices, radius 0) or a marker (one vertex).
+    data: list[tuple[list[tuple[float, float]], list[tuple[float, float]], float]] = []
     for ln in ax.lines:  # data lines and reference lines (axvline, axhline), each in its own transform; not gridlines
         if ln.get_gid() == GRID_GID:
             continue
-        xy = [tuple(v) for v in ln.get_transform().transform(list(zip(map(float, ln.get_xdata()), map(float, ln.get_ydata()))))]
+        xd = [(float(x), float(y)) for x, y in zip(ln.get_xdata(), ln.get_ydata())]
+        xy = [tuple(v) for v in ln.get_transform().transform(xd)]
+        is_data = ln.get_transform().contains_branch(ax.transData)
         if ln.get_linestyle() not in ("None", "none", "", " "):
             segs += list(zip(xy[:-1], xy[1:]))
+            if is_data:
+                data += [([a, b], [p, q], 0.0) for a, b, p, q in zip(xd[:-1], xd[1:], xy[:-1], xy[1:])]
         if ln.get_marker() not in (None, "None", "none", "", " "):
             dots += [(px, py, ln.get_markersize() / 2.0 * pt) for px, py in xy]
+            if is_data:
+                data += [([a], [p], ln.get_markersize() / 2.0 * pt) for a, p in zip(xd, xy)]
     for c in ax.collections:
         sizes = [math.sqrt(float(s)) / 2.0 * pt for s in c.get_sizes()] or [3.0 * pt]
         offs = c.get_offset_transform().transform(c.get_offsets())
-        dots += [(float(v[0]), float(v[1]), sizes[i % len(sizes)]) for i, v in enumerate(offs)]
+        cd = [(float(v[0]), float(v[1]), sizes[i % len(sizes)]) for i, v in enumerate(offs)]
+        dots += cd
+        if c.get_offset_transform().contains_branch(ax.transData):
+            data += [([(float(v[0]), float(v[1]))], [(x, y)], r) for v, (x, y, r) in zip(c.get_offsets(), cd)]
     boxes = [_text_box(t, rend) for t in ax.texts if t.get_text()]
     ax_bb = ax.get_window_extent(rend)
     fx, fy = {"left": 0.0, "center": 0.5, "right": 1.0}, {"bottom": 0.0, "center": 0.5, "top": 1.0}
+
+    def same(a: float, b: float) -> bool:
+        return abs(a - b) <= 1e-9 * max(abs(a), abs(b), 1.0)
+
+    def owners(own: list[tuple[float, float]]) -> set[int]:
+        """The data elements with every vertex at one of the points (the same data point, or within COINCIDE_PT)."""
+        own_px = [tuple(v) for v in ax.transData.transform(own)] if own else []
+
+        def at(v: tuple[float, float], d: tuple[float, float]) -> bool:
+            return (any(same(v[0], ox) and same(v[1], oy) for ox, oy in own)
+                    or any(math.hypot(d[0] - ox, d[1] - oy) <= COINCIDE_PT * pt for ox, oy in own_px))
+
+        return {k for k, (vs, ds, _r) in enumerate(data) if all(at(v, d) for v, d in zip(vs, ds))}
 
     def geom(spot: Spot, w: float, h: float) -> tuple[object, object, object, bool]:
         """(text box, box around text and leader, leader or None, inside the axes) of a spot. The leader is (start,
@@ -1146,7 +1197,18 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
         full = bb if lead is None else mtransforms.Bbox.union([bb, mtransforms.Bbox(lead[:2])])
         return bb, full, lead, ax_bb.x0 <= bb.x0 and bb.x1 <= ax_bb.x1 and ax_bb.y0 <= bb.y0 and bb.y1 <= ax_bb.y1
 
-    def contacts(g: tuple[object, object, object, bool]) -> Iterator[bool]:
+    def reads_own(bb: object, lead: object, own: set[int]) -> bool:
+        """Whether a label at box bb reads as its own points' label (see the docstring above)."""
+        d_own = d_other = math.inf
+        for k, (_vs, ds, r) in enumerate(data):
+            d = _seg_box_dist(ds[0], ds[1], bb) if len(ds) == 2 else max(0.0, _point_box_dist(*ds[0], bb) - r)
+            if k in own:
+                d_own = min(d_own, d)
+            else:
+                d_other = min(d_other, d)
+        return d_other >= far if lead is not None else d_other >= 2.0 * d_own
+
+    def contacts(g: tuple[object, object, object, bool], own: set[int]) -> Iterator[bool]:
         bb, full, lead, _inside = g
         pb = bb.padded(pad)
         yield from (_seg_hits_box(p, q, pb) for p, q in segs)
@@ -1157,28 +1219,30 @@ def place_labels(ax: plt.Axes, items: list[LabelItem], theme: dict[str, object])
             lx, ly = lead[2]
             yield from (_seg_hits_box(lead[0], lead[1], mtransforms.Bbox.from_extents(qx - r - pad, qy - r - pad, qx + r + pad, qy + r + pad))
                         for qx, qy, r in dots if math.hypot(qx - lx, qy - ly) > r)
+        yield not reads_own(bb, lead, own)
 
-    geoms, sizes = [], []
-    for txt, spots, style in items:
+    geoms, sizes, owns = [], [], []
+    for txt, spots, style, own in items:
         probe = ax.annotate(txt, xy=spots[0][0], xytext=(0, 0), textcoords="offset points", **style)
         size = _text_box(probe, rend)
         probe.remove()
         sizes.append((size.width, size.height))
         geoms.append([geom(s, size.width, size.height) for s in spots])
+        owns.append(owners(own))
     # The label with the fewest free spots among the fixed obstacles goes first (list order among equals).
-    n_free = [sum(1 for g in gs if g[3] and not any(contacts(g))) for gs in geoms]
+    n_free = [sum(1 for g in gs if g[3] and not any(contacts(g, ow))) for gs, ow in zip(geoms, owns)]
     for i in sorted(range(len(items)), key=lambda i: (n_free[i], i)):
-        txt, spots, style = items[i]
-        k = next((k for k, g in enumerate(geoms[i]) if g[3] and not any(contacts(g))), None)
+        txt, spots, style, _own = items[i]
+        k = next((k for k, g in enumerate(geoms[i]) if g[3] and not any(contacts(g, owns[i]))), None)
         if k is None:  # nothing free near: leader spots farther out around the item's leader anchors
             have = set(spots)
             anchors = list(dict.fromkeys(sp[0] for sp in spots if sp[4]))
             more = [sp for sp in ring_spots(anchors, FAR_REACH) if sp not in have]
             spots = spots + more
             geoms[i] += [geom(s, *sizes[i]) for s in more]
-            k = next((k for k, g in enumerate(geoms[i]) if g[3] and not any(contacts(g))), None)
+            k = next((k for k, g in enumerate(geoms[i]) if g[3] and not any(contacts(g, owns[i]))), None)
         if k is None:
-            k = min(range(len(spots)), key=lambda k: (not geoms[i][k][3], sum(contacts(geoms[i][k])), k))
+            k = min(range(len(spots)), key=lambda k: (not geoms[i][k][3], sum(contacts(geoms[i][k], owns[i])), k))
         xy, off, ha, va, leader = spots[k]
         _bb, full, lead, _inside = geoms[i][k]
         arrow = dict(arrowstyle="-", color=theme["hairline"], lw=0.6, shrinkA=1, shrinkB=LEADER_SHRINK_PT) if leader else None
@@ -1224,6 +1288,9 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
                 if r is not None:
                     mark(int(r["disk_bytes"]), r, arm, key)
         ends.add((int(rs[-1]["disk_bytes"]), mode))
+        # The family's points, both arms (an arm that is not ok at its status marker): own points of its labels.
+        own = [(float(int(r["disk_bytes"])), y) for r in rs for arm, key in (("ncbi", kn), ("losat", kl))
+               if (y := fig3_arm_y(r, arm, key, is_mem)) is not None]
         # Series label: first choice above-left of the BLAST+ line in a, below-right of the LOSAT line in b, at the middle
         # subset, then outward along the line; then the other diagonals on both lines; then leader spots around them.
         arms = (("ncbi", kn), ("losat", kl)) if is_mem else (("losat", kl), ("ncbi", kn))
@@ -1240,13 +1307,13 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
             spots += [(xy, off, ha, va, False) for pts_a in pts_by_arm for xy in pts_a for off, ha, va in diag]
             spots += ring_spots([xy for pts_a in pts_by_arm for xy in pts_a])
             series_items.append((f"{fam_label[(fam, mode)]} ({mode}), nested {rs[0]['frac_display']}\u2013{rs[-1]['frac_display']}",
-                                 spots, dict(fontsize=6.9, fontweight="semibold", color=theme["ink2"])))
+                                 spots, dict(fontsize=6.9, fontweight="semibold", color=theme["ink2"]), own))
         pair = [r for r in rs if both_ok(r)]
         if pair:  # line-end label at the largest subset with both arms ok
             e = pair[-1]
             yn, yl = float(e[kn]), float(e[kl])
             end_items.append((fmt_mem_share(yl, yn, compact=True) if is_mem else fmt_fold(yn / yl),
-                              end_label_spots(float(e["disk_bytes"]), yn, yl), dict(fontsize=7.6, fontweight="bold", color=lo_c, zorder=7)))
+                              end_label_spots(float(e["disk_bytes"]), yn, yl), dict(fontsize=7.6, fontweight="bold", color=lo_c, zorder=7), own))
     groups: dict[int, list[dict[str, str]]] = defaultdict(list)
     for r in pts:
         x = int(r["db_bytes"])
@@ -1273,7 +1340,7 @@ def _fig3_db_panel(ax: plt.Axes, fams: dict[tuple[str, str], list[dict[str, str]
         db_items.append((lbl, [(hi_xy, (0.0, 6.0), "center", "bottom", False), (lo_xy, (0.0, -7.0), "center", "top", False),
                                (lo_xy, (7.0, -1.0), "left", "center", False), (lo_xy, (-7.0, -1.0), "right", "center", False),
                                (hi_xy, (7.0, 0.0), "left", "center", False), (hi_xy, (-7.0, 0.0), "right", "center", False)]
-                         + ring_spots([lo_xy, hi_xy]), dict(fontsize=6.7, color=theme["muted"])))
+                         + ring_spots([lo_xy, hi_xy]), dict(fontsize=6.7, color=theme["muted"]), [(float(x), y) for y in drawn]))
     draw_status_marks(ax, marks, theme)
     ax.set_xscale("log")
     ax.set_xlim(*xlim)
@@ -1339,8 +1406,9 @@ def _fig3_query_panel(fig: plt.Figure, rect_t: list[float], rect_r: list[float],
     if pair:  # line-end label (LOSAT's share) at the largest query count with both arms ok
         r = pair[-1]
         ln, ll = float(r["ncbi_rss_mib"]), float(r["losat_rss_mib"])
+        own = [(float(int(q["n_queries"])), float(q[f"{a}_rss_mib"])) for q in rows for a in ("ncbi", "losat") if q[f"{a}_status"] == "ok"]
         place_labels(ax_r, [(fmt_mem_share(ll, ln, compact=True), end_label_spots(float(r["n_queries"]), ln, ll),
-                             dict(fontsize=7.4, fontweight="bold", color=lo_c))], theme)
+                             dict(fontsize=7.4, fontweight="bold", color=lo_c), own)], theme)
     ax_t.set_ylabel("Wall time (s)", fontsize=7.4, color=theme["ink2"])
     ax_r.set_ylabel("Peak memory", fontsize=7.4, color=theme["ink2"])
     r0 = rows[0]
@@ -1780,7 +1848,7 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             xy = (100.0 * float(rb["max_rss_gib"]) / float(nc_base[q_big]["max_rss_gib"]), yv)
             m_items.append((fmt_mem_share(float(rb["max_rss_gib"]), float(nc_base[q_big]["max_rss_gib"]), compact=True),
                             [(xy, (6.0, 0.0), "left", "center", False), (xy, (-6.0, 0.0), "right", "center", False)] + ring_spots([xy]),
-                            dict(fontsize=6.8, fontweight="bold", color=col)))
+                            dict(fontsize=6.8, fontweight="bold", color=col), [(_share(rb) or xy[0], yv)]))
     lbls = []
     for a in arms:
         r0 = first[a]
@@ -1861,18 +1929,19 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             # Value labels: LOSAT above its marker, BLAST+ below it, any other tool right of it, else below (the row
             # above is LOSAT's); each falls back to its next spots (place_labels) when one leaves the panel or touches a
             # marker, line or label.
-            for v, txt, first, style in (
-                (lo_v, lo_txt, 0, dict(fontsize=6.7, fontweight="bold", color=theme["losat"])),
-                (nc_v, fmt_sec(nc_v) if p_idx == 0 else fmt_mem(nc_v), 1, dict(fontsize=6.6, color=theme["ink2"])),
+            for v, txt, first, style, own in (
+                (lo_v, lo_txt, 0, dict(fontsize=6.7, fontweight="bold", color=theme["losat"]), [(_silva_pos(by_sc[(cid, "losat")], metric), yv)]),
+                (nc_v, fmt_sec(nc_v) if p_idx == 0 else fmt_mem(nc_v), 1, dict(fontsize=6.6, color=theme["ink2"]),
+                 [(_silva_pos(by_sc[(cid, "ncbi")], metric), yv)]),
             ) + tuple((v, fmt_sec(v) if p_idx == 0 else fmt_mem(v), 2,
-                       dict(fontsize=6.6, fontweight="semibold", color=tcol[by_sc[(cid, a)]["tool"]]))
+                       dict(fontsize=6.6, fontweight="semibold", color=tcol[by_sc[(cid, a)]["tool"]]), [(v, yv)])
                       for a in arms_c if a not in ("losat", "ncbi") for v in (_silva_pos(by_sc[(cid, a)], metric),)):
                 # Above / below: centred on the marker, else starting or ending at it.
                 side = {"above": [((v, yv + 0.22), (dx, 0.0), ha, "bottom", False) for dx, ha in ((0.0, "center"), (-3.0, "left"), (3.0, "right"))],
                         "below": [((v, yv - 0.24), (dx, 0.0), ha, "top", False) for dx, ha in ((0.0, "center"), (-3.0, "left"), (3.0, "right"))],
                         "right": [((v, yv), (6.0, 0.0), "left", "center", False)], "left": [((v, yv), (-6.0, 0.0), "right", "center", False)]}
                 order = (("above", "below", "right", "left"), ("below", "above", "right", "left"), ("right", "below", "left", "above"))[first]
-                labels.append((first, (txt, [sp for sd in order for sp in side[sd]] + ring_spots([(v, yv)]), style)))
+                labels.append((first, (txt, [sp for sd in order for sp in side[sd]] + ring_spots([(v, yv)]), style, own)))
         lo_x, hi_x = min(vals_all) / 2.2, max(vals_all) * 3.2
         dec = [10.0 ** k for k in range(0, 7) if lo_x <= 10.0 ** k <= hi_x] if p_idx == 0 else log_ticks_13(lo_x, hi_x, 4, True)[0]
         style_log_x(ax, dec, [fmt_sec(t) if p_idx == 0 else fmt_tick_13(t, True) for t in dec], theme, tick_fs=6.9)
@@ -2214,7 +2283,7 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     for rect, let, title, k0, kn, kl, ylab, fmt_fn, is_mem in (
         ([0.078, 0.160, 0.392, 0.655], "a", f"Wall time, {FIG6_THREADS} threads (log s)", "v010_wall_s", "ncbi_wall_s", "losat_wall_s",
          "\u2190 Faster   Wall time (s)", fmt_sec, False),
-        ([0.556, 0.160, 0.406, 0.655], "b", f"Peak memory, {FIG6_THREADS} threads (log MiB)", "v010_rss_mib", "ncbi_rss_mib", "losat_rss_mib",
+        ([0.556, 0.160, 0.406, 0.655], "b", f"Peak memory, {FIG6_THREADS} threads (log)", "v010_rss_mib", "ncbi_rss_mib", "losat_rss_mib",
          "\u2190 Smaller   Peak memory (max RSS)", fmt_mem, True),
     ):
         ax = fig.add_axes(rect)

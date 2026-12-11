@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::ncbi_windows_paths::{blastdbcmd_bytes_on_platform, canonical};
+use crate::ncbi_windows_paths::{blastdbcmd_bytes_on_platform, canonical, text_file_as_on_linux};
 
 fn tests_dir() -> PathBuf {
     canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"))
@@ -1215,7 +1215,12 @@ fn makeblastdb_metadata_counts_the_lmdb_files_its_opening_found() {
             continue;
         }
         assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
-        let written = fs::read_to_string(&pjs).unwrap();
+        // makeblastdb writes the metadata file through a stream in text mode (`\r\n` on Windows),
+        // `-metadata` its output's bytes as they are.
+        let bytes = fs::read(&pjs).unwrap();
+        let written = text_file_as_on_linux(&bytes)
+            .map(|text| String::from_utf8(text).unwrap())
+            .unwrap_or_else(|| panic!("line ends of m5.pjs: {bytes:?}"));
         assert_eq!(
             (
                 String::from_utf8_lossy(&metadata.0).as_ref(),

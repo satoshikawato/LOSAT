@@ -67,27 +67,56 @@ impl LineEnds {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1310
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:743
     // NCBI's own file streams opened without `ios::binary` (`std::ofstream`, `CNcbiOfstream`:
     // the alias files of writedb.cpp:374, 412, 457, 573 and 594, writedb_impl.cpp:430 and
-    // blastdb_aliastool.cpp:531) are in the C runtime's text mode, which on Windows (MSVC, the
-    // official build) writes each `\n` of the stream as `\r\n`; elsewhere the file holds the
-    // bytes written. The output of an `eOutputFile` argument is not written through this
-    // (`OutputFile`: LOSAT's programs write their bytes as they are on every platform).
+    // blastdb_aliastool.cpp:531, makeblastdb's metadata file and makeprofiledb's `.aux`;
+    // `crate::writedb::ofstream::TextOfStream`) are in the C runtime's text mode, which on
+    // Windows (MSVC, the official build) writes each `\n` of the stream as `\r\n`; elsewhere the
+    // file holds the bytes written. The output of an `eOutputFile` argument is not written
+    // through this (`OutputFile`: LOSAT's programs write their bytes as they are on every
+    // platform).
     /// The bytes that NCBI's file stream opened in text mode on this platform writes to its file
-    /// for `text`: on Windows each `\n` as `\r\n`, elsewhere `text` as it is.
+    /// for `text`: on Windows each `\n` as `\r\n`, elsewhere `text` as it is. Inline: off Windows
+    /// a text stream's write (`crate::writedb::ofstream::TextBuf`) is then a binary stream's
+    /// write after one comparison.
+    #[inline]
     pub(crate) fn text_file_bytes(self, text: &[u8]) -> Cow<'_, [u8]> {
-        if self != LineEnds::Windows || !text.contains(&b'\n') {
+        if self != LineEnds::Windows {
             return Cow::Borrowed(text);
         }
-        let mut out = Vec::with_capacity(text.len() * 2);
-        for &byte in text {
-            if byte == b'\n' {
-                out.push(b'\r');
-            }
-            out.push(byte);
-        }
-        Cow::Owned(out)
+        crlf_text(text)
     }
+
+    /// What a stream opened in text mode on this platform reads of a file of `bytes` (`TextMode`):
+    /// on Windows each `\r\n` as `\n` and nothing from the first Ctrl-Z; elsewhere `bytes`.
+    pub(crate) fn text_mode_read(self, bytes: Vec<u8>) -> Vec<u8> {
+        if self != LineEnds::Windows {
+            return bytes;
+        }
+        let mut text = TextMode::new(self);
+        let mut out = Vec::with_capacity(bytes.len());
+        text.push(&bytes, &mut out);
+        text.finish(&mut out);
+        out
+    }
+}
+
+/// `text` as the text mode of Windows writes it (`LineEnds::text_file_bytes`): each `\n` as
+/// `\r\n`.
+fn crlf_text(text: &[u8]) -> Cow<'_, [u8]> {
+    if !text.contains(&b'\n') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = Vec::with_capacity(text.len() * 2);
+    for &byte in text {
+        if byte == b'\n' {
+            out.push(b'\r');
+        }
+        out.push(byte);
+    }
+    Cow::Owned(out)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:580-585
@@ -276,6 +305,65 @@ pub(crate) fn open_input_file<'a>(
 /// directory opens, and its reads fail).
 pub(crate) fn open_text_file(path: &OsStr) -> std::io::Result<Box<dyn Read>> {
     Ok(Box::new(TextReader::new(File::open(path)?, LineEnds::HOST)))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+// A `CNcbiIfstream` that opened ends at a failed read, without an exception: the reads that come
+// after it give nothing. On Linux a directory opens (its `bad()`/`fail()` stay clear) and its
+// first read fails with `EISDIR`, so it reads as an empty file (probe aux-dir of line RL4,
+// 2026-12-10: NCBI BLAST+ 2.17.0's rpsblast and rpstblastn on a `.aux` that is a directory write
+// the bytes they write on an empty `.aux`); on Windows a directory does not open.
+/// The whole text of the file `path` as a program's own `CNcbiIfstream` of `path` reads it
+/// (`open_text_file` read to its end): `Err` when it does not open; else the bytes read before
+/// the end or a failed read (a directory that opens: none), then on Windows the text mode
+/// (`LineEnds::text_mode_read`). The calls on a regular file are `std::fs::read`'s: its open,
+/// its `metadata`, one read into a buffer of the file's size and one of 32 bytes that finds the
+/// end.
+pub(crate) fn read_text_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let mut bytes = Vec::new();
+    if let Ok(meta) = file.metadata() {
+        // `std::fs::read`'s allocation; one that fails is not an error here (a stream's buffer is
+        // not the file's size): the reads then grow `bytes`.
+        let _ = bytes.try_reserve_exact(usize::try_from(meta.len()).unwrap_or(usize::MAX));
+    }
+    read_until_end_or_failure(&mut file, &mut bytes);
+    Ok(LineEnds::HOST.text_mode_read(bytes))
+}
+
+/// Appends to `bytes` what `file` reads until its end or a failed read (`Interrupted` is read
+/// again), as `std::io::default_read_to_end` with the size hint of `std::fs::read` reads: into
+/// the room of `bytes`, and when it is full a read of 32 bytes that finds the end or makes room.
+fn read_until_end_or_failure(file: &mut File, bytes: &mut Vec<u8>) {
+    loop {
+        if bytes.len() == bytes.capacity() {
+            let mut probe = [0u8; 32];
+            match file.read(&mut probe) {
+                Ok(0) => return,
+                Ok(read) => bytes.extend_from_slice(&probe[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+            continue;
+        }
+        let start = bytes.len();
+        bytes.resize(bytes.capacity(), 0);
+        match file.read(&mut bytes[start..]) {
+            Ok(read) => {
+                bytes.truncate(start + read);
+                if read == 0 {
+                    return;
+                }
+            }
+            Err(error) => {
+                bytes.truncate(start);
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// The bytes of the input file `value` of the argument `name` (`AsInputFile`, `-` is `stdin`)

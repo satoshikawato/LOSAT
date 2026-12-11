@@ -166,6 +166,47 @@ fn a_text_reader_reads_the_text_mode_of_its_platform() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
+// A program's own `CNcbiIfstream` read to its end (`.aux`, an alias file of
+// `-remove_redundant_dbs`, blastdbcheck's alias files): the text mode of each platform is the
+// stream's (`TextMode`), and the file's whole text is what the stream reads of it on the host. A
+// missing file does not open (an error); a directory opens off Windows, and its first read fails:
+// no text (on Windows it does not open).
+#[test]
+fn a_text_file_read_whole_is_what_its_stream_reads() {
+    use LineEnds::{Darwin, Unix, Windows};
+    let inputs: &[&[u8]] = &[
+        b"a\r\nb\r\n",
+        b"a\r\rb\r",
+        b"a\n\x1ab\n",
+        b"x\r",
+        b"\r\x1a\r",
+        b"",
+    ];
+    for &bytes in inputs {
+        for platform in [Unix, Windows, Darwin] {
+            assert_eq!(
+                platform.text_mode_read(bytes.to_vec()),
+                text_mode(bytes, platform, 1),
+                "{bytes:?} {platform:?}"
+            );
+        }
+    }
+    let tmp = crate::utils::test_dir::TempDir::unique("read-text-file");
+    let path = tmp.join("a.pal");
+    let bytes = b"DBLIST a\r\nb\x1ac\n";
+    std::fs::write(&path, bytes).unwrap();
+    let expected: &[u8] = if cfg!(windows) { b"DBLIST a\nb" } else { bytes };
+    assert_eq!(read_text_file(&path).unwrap(), expected);
+    let directory = read_text_file(&*tmp);
+    if cfg!(windows) {
+        assert!(directory.is_err(), "{directory:?}");
+    } else {
+        assert_eq!(directory.unwrap(), b"");
+    }
+    assert!(read_text_file(tmp.join("none")).is_err());
+}
+
 // `cin` is one stream: once it has ended, a second argument `-` reads nothing (NCBI 2.17.0
 // blastdbcmd `-taxidlist - -ipg_batch -`, review of line RG item K1b, F5).
 #[test]

@@ -110,6 +110,10 @@ interface ModuleSpec {
   /** env.memory: [flags, initial, maximum?] with flag bit 0 = has maximum, bit 1 = shared. */
   readonly importedMemory?: readonly number[];
   readonly ownMemory?: readonly number[];
+  /** Raw global entries for section 6, e.g. [0x7f, 0, 0x41, ...sleb, 0x0b]. */
+  readonly globals?: readonly (readonly number[])[];
+  /** Extra raw export entries [nameBytes..., kind, indexBytes...]. */
+  readonly extraExports?: readonly (readonly number[])[];
   /** What every function returns (0 to 63); 0 by default. */
   readonly returns?: number;
 }
@@ -125,16 +129,18 @@ function moduleBytes(spec: ModuleSpec): Uint8Array {
   });
   if (spec.importedMemory !== undefined) imports.push([...name('env'), ...name('memory'), 2, ...spec.importedMemory.flatMap(uleb)]);
   const offset = functionImports.length;
+  const exportEntries = [
+    ...exports.map((e) => (e === 'memory' ? [...name(e), 2, 0] : [...name(e), 0, ...uleb(offset + functions.indexOf(e))])),
+    ...(spec.extraExports ?? []).map((entry) => [...entry]),
+  ];
   return new Uint8Array([
     0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
     ...section(1, [1, 0x60, 0, 1, 0x7f]),
     ...(imports.length > 0 ? section(2, vector(imports)) : []),
     ...section(3, vector(functions.map(() => [0]))),
     ...(spec.ownMemory !== undefined ? section(5, [1, ...spec.ownMemory.flatMap(uleb)]) : []),
-    ...section(
-      7,
-      vector(exports.map((e) => (e === 'memory' ? [...name(e), 2, 0] : [...name(e), 0, ...uleb(offset + functions.indexOf(e))]))),
-    ),
+    ...(spec.globals !== undefined ? section(6, vector(spec.globals.map((g) => [...g]))) : []),
+    ...section(7, vector(exportEntries)),
     ...section(10, vector(functions.map(() => [4, 0, 0x41, spec.returns ?? 0, 0x0b]))),
   ]);
 }
@@ -171,6 +177,37 @@ describe('inspectReactor', () => {
 
   it('rejects bytes that are not a WebAssembly module', () => {
     expect(() => inspectReactor(new TextEncoder().encode('<!doctype html>'))).toThrow('the engine file is not a WebAssembly module');
+  });
+
+  it('reads __losat_wasm_guard_cells on a threaded reactor and leaves serial globals untouched', () => {
+    // Extended-const (i32.const 1; i32.const 2; i32.add; end) in a serial reactor is accepted.
+    const serialExtended = moduleBytes({ ...SERIAL, globals: [[0x7f, 0, 0x41, 1, 0x41, 2, 0x6a, 0x0b]] });
+    expect(WebAssembly.validate(serialExtended as BufferSource)).toBe(true);
+    expect(inspectReactor(serialExtended)).toEqual({ kind: 'serial-reactor', memory: { initial: 17, maximum: 16384, shared: false } });
+    // 1,048,576 (2^20) in signed LEB128 = [0x80, 0x80, 0xc0, 0x00].
+    const guardExport = [...name('__losat_wasm_guard_cells'), 3, 0];
+    const withGuard = moduleBytes({
+      ...THREADED,
+      importedMemory: [3, 20, 16384],
+      globals: [[0x7f, 0, 0x41, 0x80, 0x80, 0xc0, 0x00, 0x0b]],
+      extraExports: [guardExport],
+    });
+    expect(WebAssembly.validate(withGuard as BufferSource)).toBe(true);
+    expect(inspectReactor(withGuard)).toEqual({
+      kind: 'threaded-reactor',
+      memory: { initial: 20, maximum: 16384, shared: true },
+      guardCellsBase: 1_048_576,
+    });
+    // Misaligned (1028 = [0x84, 0x08]) or non-global export is rejected.
+    const misaligned = moduleBytes({
+      ...THREADED,
+      importedMemory: [3, 20, 16384],
+      globals: [[0x7f, 0, 0x41, 0x84, 0x08, 0x0b]],
+      extraExports: [guardExport],
+    });
+    expect(() => inspectReactor(misaligned)).toThrow('the threaded engine module has an invalid __losat_wasm_guard_cells export');
+    const wrongKind = moduleBytes({ ...THREADED, extraExports: [[...name('__losat_wasm_guard_cells'), 0, 0]] });
+    expect(() => inspectReactor(wrongKind)).toThrow('the threaded engine module has an invalid __losat_wasm_guard_cells export');
   });
 });
 
@@ -562,6 +599,7 @@ describe.skipIf(reactors === undefined)('the built reactors', () => {
     expect(inspectReactor(reactors!.serial.bytes).kind).toBe('serial-reactor');
     const threaded = inspectReactor(reactors!.threads.bytes);
     expect(threaded).toMatchObject({ kind: 'threaded-reactor', memory: { shared: true } });
+    expect(threaded.guardCellsBase).toBeGreaterThanOrEqual(1_048_576);
     // The maximum that build_reactors.py recorded: 65,535 pages, or 16,384 in a build from
     // before the 1 GiB limit was lifted (plan DW-28).
     const recorded = JSON.parse(readFileSync(`${reactors!.dir}/artifacts.json`, 'utf8')) as {

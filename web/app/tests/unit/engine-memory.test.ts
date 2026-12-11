@@ -4,14 +4,16 @@
 // With LOSAT_WEB_REACTORS, the serial reactor also runs one search per program with its
 // heap above 2 GiB and gives the bytes of an ordinary instance.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { instantiateSerial } from 'losat';
 import { OUTPUT_FORMATS } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
+import { readReactors, sha256Hex } from '../../../packages/losat/build/reactors';
 import { MemoryKeeper } from '../../../packages/losat/src/infra/engine-worker/memory-keeper';
 import { EngineSignals, SIGNAL_BYTES } from '../../../packages/losat/src/infra/engine-worker/signals';
 import { ReactorAbi, ROLE_QUERY, ROLE_SUBJECT, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
@@ -206,6 +208,102 @@ describe('endWaits', () => {
     const plain = new WebAssembly.Memory({ initial: 1, maximum: 1 });
     endWaits(plain);
     expect(new Int32Array(plain.buffer)[ENDING]).toBe(0);
+  });
+
+  it('operates on relocated .bss guard cells without touching low stack memory [0..1024)', async () => {
+    const bssBase = 1_048_576;
+    const memory = new WebAssembly.Memory({ initial: 20, maximum: 20, shared: true });
+    const view = new Int32Array(memory.buffer);
+    const bssTable = (bssBase + WAIT_TABLE_ADDRESS) / 4;
+    const bssEnding = (bssBase + WAITS_ENDING_ADDRESS) / 4;
+    const worker = new NodeWorker(
+      `const { workerData, parentPort } = require('node:worker_threads');
+       const view = new Int32Array(workerData.buffer);
+       Atomics.store(view, workerData.table + 5, workerData.address + 1);
+       const result = Atomics.wait(view, workerData.address >> 2, 0);
+       Atomics.store(view, workerData.table + 5, 0);
+       parentPort.postMessage(result);`,
+      { eval: true, workerData: { buffer: memory.buffer, table: bssTable, address: 4096 } },
+    );
+    const woken = new Promise((resolve) => worker.once('message', resolve));
+    while (Atomics.load(view, bssTable + 5) === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    endWaits(memory, undefined, bssBase);
+    expect(await woken).toBe('ok');
+    expect(Atomics.load(view, bssEnding)).toBe(1);
+    expect([...new Uint8Array(memory.buffer, 0, 1024)].every((b) => b === 0)).toBe(true);
+    await worker.terminate();
+  });
+});
+
+describe('readReactors', () => {
+  function minimalReactorsDir(cellsBase?: number): string {
+    const uleb = (v: number): number[] => {
+      const out: number[] = [];
+      do {
+        const b = v & 0x7f;
+        v = Math.floor(v / 128);
+        out.push(b | (v ? 0x80 : 0));
+      } while (v);
+      return out;
+    };
+    const sleb = (v: number): number[] => {
+      const out: number[] = [];
+      for (;;) {
+        const b = v & 0x7f;
+        v >>= 7;
+        const done = (v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0);
+        out.push(b | (done ? 0 : 0x80));
+        if (done) return out;
+      }
+    };
+    const str = (s: string) => {
+      const b = [...new TextEncoder().encode(s)];
+      return [...uleb(b.length), ...b];
+    };
+    const sec = (id: number, payload: number[]) => [id, ...uleb(payload.length), ...payload];
+    const serial = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    const exportsList = [[...str('grow'), 0, 1]];
+    if (cellsBase !== undefined) exportsList.push([...str('__losat_wasm_guard_cells'), 3, 0]);
+    const threads = new Uint8Array([
+      0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+      ...sec(1, [2, 0x60, 0, 1, 0x7f, 0x60, 1, 0x7f, 1, 0x7f]),
+      ...sec(2, [
+        2,
+        ...str('env'), ...str('memory'), 2, 3, ...uleb(20), ...uleb(64),
+        ...str('wasi_snapshot_preview1'), ...str('sched_yield'), 0, 0,
+      ]),
+      ...sec(3, [1, 1]),
+      ...(cellsBase === undefined ? [] : sec(6, [1, 0x7f, 0, 0x41, ...sleb(cellsBase), 0x0b])),
+      ...sec(7, [exportsList.length, ...exportsList.flat()]),
+      ...sec(10, [1, 6, 0, 0x20, 0, 0x40, 0, 0x0b]),
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), 'losat-read-reactors-'));
+    writeFileSync(join(dir, 'losat-web-serial.wasm'), serial);
+    writeFileSync(join(dir, 'losat-web-threads.wasm'), threads);
+    writeFileSync(
+      join(dir, 'artifacts.json'),
+      JSON.stringify({ artifacts: { serial: { sha256: sha256Hex(serial) }, threads: { sha256: sha256Hex(threads) } } }),
+    );
+    return dir;
+  }
+
+  it('refuses a threaded reactor without a __losat_wasm_guard_cells reservation at or above 1 MiB', () => {
+    for (const bad of [undefined, 65_536]) {
+      const dir = minimalReactorsDir(bad);
+      try {
+        expect(() => readReactors(dir)).toThrow(/lacks a __losat_wasm_guard_cells reservation at or above 1048576 bytes/);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    const okDir = minimalReactorsDir(1_048_576);
+    try {
+      const built = readReactors(okDir);
+      expect(built.threads.sha256).not.toBe(built.threads.artifactSha256);
+    } finally {
+      rmSync(okDir, { recursive: true, force: true });
+    }
   });
 });
 

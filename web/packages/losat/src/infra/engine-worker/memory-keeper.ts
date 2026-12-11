@@ -36,7 +36,7 @@ export class MemoryKeeper {
       try {
         // The threads that wait in the threaded module wait in slices from now on, so that the
         // browser can end their workers (WebKit, endWaits).
-        endWaits(shared.memory);
+        endWaits(shared.memory, undefined, command.guardCellsBase);
       } catch {
         // As for the grow: the answer comes all the same.
       }

@@ -640,6 +640,9 @@ pub(crate) struct OpenFiles {
     /// The run is the command line's process (`ncbi_app::run`, `of_command_line`): its output
     /// streams are NCBI's and tied to its standard error (`ncbi_app::files::tool_stream`).
     command_line: bool,
+    /// The command line of a run of LOSAT Web (`with_words`), which the run's SAM `@PG` line
+    /// writes (`cmdline_args`); `None` for the command line's process and a library call.
+    line: Option<Arc<[u8]>>,
     /// The run's `-logfile` shares standard output on a `Receiver` (`ToolLog::Stdout`):
     /// `OutputFile::Caller` forwards NCBI's cuts and flushes to the shared buffered stdout stream
     /// so interleaving matches the CLI's `Cout` stream.
@@ -735,6 +738,7 @@ impl OpenFiles {
             },
             streams: Arc::default(),
             command_line: false,
+            line: None,
             tool_log_stdout: false,
         }
     }
@@ -743,6 +747,24 @@ impl OpenFiles {
     /// and its `-out` are NCBI's streams, tied to its standard error (`command_line`).
     pub(crate) fn of_command_line(mut self) -> Self {
         self.command_line = true;
+        self
+    }
+
+    /// The run's files as those of LOSAT Web's run (`ncbi_app::run_in` with a `Receiver`) of
+    /// `program` with `words` (the words after `losat <program>`): the run's command line
+    /// (`cmdline_args`) is `losat`, `program` and each word, each followed by one space, as the
+    /// command line's process writes its own (`cli::command_line_bytes`).
+    pub(crate) fn with_words(mut self, program: &str, words: &[std::ffi::OsString]) -> Self {
+        let mut line = Vec::new();
+        let head = [OsStr::new("losat"), OsStr::new(program)];
+        for word in head
+            .into_iter()
+            .chain(words.iter().map(|word| word.as_os_str()))
+        {
+            line.extend_from_slice(&crate::utils::os_bytes::os_str_bytes(word));
+            line.push(b' ');
+        }
+        self.line = Some(line.into());
         self
     }
 
@@ -773,6 +795,17 @@ impl OpenFiles {
         self.command_line
     }
 
+    /// The run's command line as NCBI's `GetCmdlineArgs` joins it for the `@PG` line of a SAM
+    /// report: the command line's process's arguments (`of_command_line`:
+    /// `cli::command_line_bytes`), the words of LOSAT Web's run (`with_words`), or none (a
+    /// library call, which has no command line).
+    pub(crate) fn cmdline_args(&self) -> Option<Vec<u8>> {
+        if self.command_line {
+            return Some(crate::cli::command_line_bytes());
+        }
+        self.line.as_deref().map(<[u8]>::to_vec)
+    }
+
     /// Whether `-logfile` writes to the run's shared standard output (`with_tool_log_stdout`).
     pub(crate) fn tool_log_stdout(&self) -> bool {
         self.tool_log_stdout
@@ -784,6 +817,7 @@ impl OpenFiles {
             table: None,
             streams: Arc::default(),
             command_line: false,
+            line: None,
             tool_log_stdout: false,
         }
     }

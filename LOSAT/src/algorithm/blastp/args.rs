@@ -1142,7 +1142,18 @@ impl BlastpArgs {
     /// `resolve` without opening `-in_pssm` or `-in_msa` from disk (for web ABI v2's `validate`,
     /// which checks options alone without the run's working directory).
     pub(crate) fn resolve_without_files(&self) -> Result<ResolvedBlastpArgs> {
-        self.check_options_with(false, &mut std::io::sink())
+        self.check_options_with(None, false, &mut std::io::sink(), None)
+    }
+
+    /// `check_options` of the first of the output formats `outfmts` (their numbers) of a
+    /// `run_local` call, which writes the formatting handler's lines of the run
+    /// (`report_counts::HandlerLines`: the archive's own where the archive comes later).
+    pub(crate) fn check_options_for_formats(
+        &self,
+        outfmts: &[i32],
+        diagnostics: &mut dyn std::io::Write,
+    ) -> Result<ResolvedBlastpArgs> {
+        self.check_options_with(Some(outfmts), true, diagnostics, None)
     }
 
     /// NCBI's `CBlastAppArgs::SetOptions` for blastp after the files are opened: the task's
@@ -1154,13 +1165,18 @@ impl BlastpArgs {
         &self,
         diagnostics: &mut dyn std::io::Write,
     ) -> Result<ResolvedBlastpArgs> {
-        self.check_options_with(true, diagnostics)
+        self.check_options_with(None, true, diagnostics, None)
     }
 
+    /// `check_options` of a run of the formats `run_formats` (this format alone when none):
+    /// the formatting handler's lines are written to `diagnostics`, or kept in `kept` for a
+    /// later write (`PhiRounds::handler`).
     fn check_options_with(
         &self,
+        run_formats: Option<&[i32]>,
         read_files: bool,
         diagnostics: &mut dyn std::io::Write,
+        kept: Option<&mut crate::blastinput::report_counts::HandlerLines>,
     ) -> Result<ResolvedBlastpArgs> {
         use crate::blastinput::app::CompositionMode;
         use crate::blastinput::protein_options_check::{
@@ -1300,16 +1316,21 @@ impl BlastpArgs {
             html_formats,
         )?;
         // The hit list size and the counts of the pairwise report
-        // (`blastinput::report_counts`), with the handler's warnings.
-        let (counts, warnings) = crate::blastinput::report_counts::run_report_counts_with(
+        // (`blastinput::report_counts`), with the handler's warnings: this format's, and the
+        // archive's alone where the run has the archive after it (`HandlerLines`).
+        let (counts, lines) = crate::blastinput::report_counts::report_counts_in_run(
             self.app.ncbi_name(),
             &[choice.number],
+            run_formats.unwrap_or(&[choice.number]),
             self.max_target_seqs,
             self.num_descriptions,
             self.num_alignments,
             &self.formatting,
         )?;
-        diagnostics.write_all(&warnings)?;
+        match kept {
+            Some(kept) => *kept = lines,
+            None => lines.write(diagnostics, self.archive.as_ref())?,
+        }
         // An imported strategy's warnings for the options it replaces
         // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
         if let Some(import) = &self.import {
@@ -1741,8 +1762,9 @@ impl BlastpArgs {
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
         // psiblast `-phi_pattern` with rounds (item PS8b): the options of the later rounds.
         if has_phi && resolved.psi_rounds.is_some() {
-            resolved.phi_rounds =
-                Some(std::sync::Arc::new(self.phi_second_set_options(read_files)));
+            resolved.phi_rounds = Some(std::sync::Arc::new(
+                self.phi_second_set_options(run_formats, read_files),
+            ));
         }
         Ok(resolved)
     }
@@ -1759,14 +1781,19 @@ impl BlastpArgs {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2464-2512
     #[cold]
     #[inline(never)]
-    fn phi_second_set_options(&self, read_files: bool) -> PhiRounds {
+    fn phi_second_set_options(&self, run_formats: Option<&[i32]>, read_files: bool) -> PhiRounds {
         let mut psi = self.clone();
         if let Some(pssm) = psi.psiblast_pssm.as_mut() {
             pssm.phi_pattern = None;
         }
+        // The handler's lines of a `SetOptions` that fails before them are none.
+        let mut handler = crate::blastinput::report_counts::HandlerLines {
+            shown: Vec::new(),
+            saved: None,
+        };
         let mut posts = Vec::new();
         let later = psi
-            .check_options_with(read_files, &mut posts)
+            .check_options_with(run_formats, read_files, &mut posts, Some(&mut handler))
             .map(|resolved| PhiLaterOptions {
                 comp_based_stats: resolved.comp_based_stats,
                 identity_cbs_reset: resolved.identity_cbs_reset,
@@ -1779,6 +1806,7 @@ impl BlastpArgs {
             });
         PhiRounds {
             db_handler: self.db_handler_writes.clone(),
+            handler,
             posts,
             later,
         }
@@ -1799,8 +1827,12 @@ pub(crate) struct PhiRounds {
     /// The second `SetOptions`' writes of the database handler (`BlastpArgs::db_handler_writes`),
     /// written first, each as its kind (a post saved in the archive, a standard error line not).
     pub(crate) db_handler: crate::report::archive::DiagnosticWrites,
-    /// The second `SetOptions`' posts of the other handlers (the formatting handler's warnings),
-    /// written after the database handler's.
+    /// The second `SetOptions`' formatting handler's lines, written after the database handler's
+    /// (`HandlerLines::write`: the archive saves its own alone where it comes after the first
+    /// format).
+    pub(crate) handler: crate::blastinput::report_counts::HandlerLines,
+    /// The second `SetOptions`' posts after the formatting handler's (an imported strategy's
+    /// warnings, the PSSM reader's), written after them.
     pub(crate) posts: Vec<u8>,
     /// The PSI-BLAST options of the later rounds, or the second `SetOptions`' error.
     pub(crate) later: std::result::Result<PhiLaterOptions, PhiRoundsError>,

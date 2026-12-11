@@ -1251,7 +1251,8 @@ fn check_ncbi_options(
         outfmts.push(choice.number);
     }
     // The hit list size and the counts of the pairwise report
-    // (`blastinput::report_counts`), with the handler's warnings.
+    // (`blastinput::report_counts`), with the handler's warnings: the diagnostics get the first
+    // format's lines, the run's archive saves those of the archive alone (`HandlerLines`).
     let html = crate::blastinput::app::html_links(
         args.html,
         crate::report::archive::options::RequestKind::from(args.app()),
@@ -1259,7 +1260,7 @@ fn check_ncbi_options(
         args.database_name().as_deref(),
         &outfmts,
     )?;
-    let (counts, warnings) = crate::blastinput::report_counts::run_report_counts_with(
+    let (counts, lines) = crate::blastinput::report_counts::run_report_counts_with(
         args.app().ncbi_name(),
         &outfmts,
         args.max_target_seqs,
@@ -1267,7 +1268,7 @@ fn check_ncbi_options(
         args.num_alignments,
         &args.formatting,
     )?;
-    diagnostics.write_all(&warnings)?;
+    lines.write(&mut *diagnostics, args.archive.as_ref())?;
     // An imported strategy's warnings for the options it replaces
     // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
     if let Some(import) = &args.import {

@@ -769,8 +769,13 @@ impl ArchiveHandle {
     }
 
     /// Writes `text` to `diagnostics` with the handle muted and holding nothing (`at_query`), so
-    /// that the diagnostics stream saves none of it.
-    fn write_unsaved(&self, diagnostics: &mut dyn Write, text: &[u8]) -> std::io::Result<()> {
+    /// that the diagnostics stream saves none of it (also the formatting handler's lines of a
+    /// format other than the archive, `HandlerLines::write`).
+    pub(crate) fn write_unsaved(
+        &self,
+        diagnostics: &mut dyn Write,
+        text: &[u8],
+    ) -> std::io::Result<()> {
         let saving = self.with_state(|state| {
             (
                 std::mem::replace(&mut state.muted, true),

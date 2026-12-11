@@ -6460,15 +6460,27 @@ fn resolve_for_formats(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<ResolvedBlastpArgs> {
     // Each format is checked as the CLI checks its single `-outfmt`; NCBI's warnings of the
-    // option handlers are written once, for the first format.
+    // option handlers are written once, for the first format, and the formatting handler's of
+    // the archive alone are saved in the archive (`HandlerLines`): the first format's check reads
+    // the run's format numbers. `report_formats` read every format before, so none fails here.
+    let choices: Vec<crate::blastinput::app::EarlyFormat> = outputs
+        .formats
+        .iter()
+        .map(|format| {
+            crate::blastinput::app::early_format_choice(
+                format.outfmt,
+                args.export_search_strategy.is_some(),
+            )
+        })
+        .collect::<Result<_>>()?;
+    let run_numbers: Vec<i32> = choices
+        .iter()
+        .filter_map(crate::blastinput::app::EarlyFormat::number)
+        .collect();
     let mut resolved_formats = Vec::with_capacity(outputs.formats.len());
-    for (index, format) in outputs.formats.iter().enumerate() {
+    for (index, (format, choice)) in outputs.formats.iter().zip(&choices).enumerate() {
         let mut requested = args.clone();
         requested.outfmt = crate::utils::os_bytes::os_string_from_bytes(format.outfmt.to_vec());
-        let choice = crate::blastinput::app::early_format_choice(
-            format.outfmt,
-            args.export_search_strategy.is_some(),
-        )?;
         let program = crate::blastinput::app::Program::Blastp;
         let out = format.side_out(args.out.as_deref());
         // A format without a report: NCBI's formatting handler refuses SAM, AIRR and FASTA here;
@@ -6483,7 +6495,7 @@ fn resolve_for_formats(
         // The options handlers of every format (`check_options`, also through `resolve`) make
         // the formatting handler's checks, the custom delimiter's among them.
         resolved_formats.push(if index == 0 {
-            requested.check_options(&mut *outputs.diagnostics)?
+            requested.check_options_for_formats(&run_numbers, &mut *outputs.diagnostics)?
         } else {
             requested.resolve()?
         });
@@ -6528,6 +6540,12 @@ fn resolve_for_formats(
         // The `-html` links belong to the format as well: only the reports of outfmt 0 to 4 read
         // them (`blastinput::app::html_links`), so a run of outfmt 0 and 6 has them for 0 alone.
         options.html = None;
+        // The archive's own handler lines of a `-phi_pattern` search with rounds belong to the
+        // run's formats (the first format's check alone reads them, `HandlerLines::saved`); the
+        // lines written (`shown`) stay compared.
+        if let Some(rounds) = options.phi_rounds.as_mut() {
+            std::sync::Arc::make_mut(rounds).handler.saved = None;
+        }
         format!("{options:?}")
     };
     let mut resolved_formats = resolved_formats.into_iter();

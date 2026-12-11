@@ -85,7 +85,7 @@ fn the_formatting_options_warn_in_ncbis_order() {
         run_report_counts_with("rpsblast", &[7], Some(2), Some(3), None, &all).unwrap();
     assert_eq!(counts.hitlist_size, 2);
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [rpsblast] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output\n\
              Warning: [rpsblast] The parameter -line_length is not applicable for output formats > 4 .\n\
              Warning: [rpsblast] The parameter -sorthits is ignored for output formats > 4.\n\
@@ -96,7 +96,7 @@ fn the_formatting_options_warn_in_ncbis_order() {
     let (_, warnings) =
         run_report_counts_with("rpsblast", &[0], Some(2), None, None, &all).unwrap();
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [rpsblast] Examining 5 or more matches is recommended\n"
     );
     // -sorthsps alone with outfmt 6, and -line_length 1 with outfmt 10.
@@ -146,7 +146,7 @@ fn formats_share_a_run_only_with_one_hit_list_size() {
     // Neither option: format 0 shows 500 and 250, the tabular formats read the hit list.
     let (counts, warnings) = run_report_counts("blastp", &[6, 0], None, None, None).unwrap();
     assert_eq!(counts, ReportCounts::default());
-    assert!(warnings.is_empty());
+    assert!(warnings.shown.is_empty());
     // -num_descriptions 3 -num_alignments 500: one hit list size of 500.
     let (counts, warnings) =
         run_report_counts("blastp", &[6, 0], None, Some(3), Some(500)).unwrap();
@@ -159,13 +159,13 @@ fn formats_share_a_run_only_with_one_hit_list_size() {
         (500, 3, 500)
     );
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [blastp] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output\n"
     );
     let (counts, warnings) = run_report_counts("blastn", &[6, 7], Some(2), None, None).unwrap();
     assert_eq!(counts.hitlist_size, 2);
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [blastn] Examining 5 or more matches is recommended\n"
     );
     assert!(run_report_counts("blastn", &[], None, None, None).is_err());
@@ -221,4 +221,39 @@ fn the_hit_list_size_of_the_options_is_the_start() {
         String::from_utf8(c.posted_warnings(None, 6, false, &FormattingArgs::default())).unwrap(),
         "Warning: Examining 5 or more matches is recommended\n"
     );
+}
+
+// WUX-3 M7: the handler's lines of a run of several formats are the first format's (`shown`),
+// and, with the archive after another first format, those of `-outfmt 11` alone (`saved`); a
+// run without the archive, or with it first, saves what it writes (none).
+#[test]
+fn a_run_with_the_archive_after_another_format_keeps_the_archives_lines() {
+    let line_length = FormattingArgs {
+        line_length: Some(80),
+        ..FormattingArgs::default()
+    };
+    let archive_alone = run_report_counts_with("blastp", &[11], None, None, None, &line_length)
+        .unwrap()
+        .1;
+    assert_eq!(
+        String::from_utf8(archive_alone.shown.clone()).unwrap(),
+        "Warning: [blastp] The parameter -line_length is not applicable for output formats > 4 .\n"
+    );
+    assert!(archive_alone.saved.is_none());
+    let (_, lines) =
+        run_report_counts_with("blastp", &[0, 6, 11], None, None, None, &line_length).unwrap();
+    assert!(lines.shown.is_empty());
+    assert_eq!(lines.saved, Some(archive_alone.shown.clone()));
+    for outfmts in [&[11, 0][..], &[0, 6]] {
+        let (_, lines) =
+            run_report_counts_with("blastp", outfmts, None, None, None, &line_length).unwrap();
+        assert!(lines.saved.is_none(), "{outfmts:?}");
+    }
+    // blastp checks each format alone (`check_options_for_formats`): the counts and the shown
+    // lines of format 0, the archive's of the run.
+    let (counts, lines) =
+        report_counts_in_run("blastp", &[0], &[0, 11], None, None, None, &line_length).unwrap();
+    assert_eq!(counts, ReportCounts::default());
+    assert!(lines.shown.is_empty());
+    assert_eq!(lines.saved, Some(archive_alone.shown));
 }

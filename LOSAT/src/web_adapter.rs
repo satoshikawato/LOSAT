@@ -918,7 +918,7 @@ pub use crate::report::PairwiseHit;
 // the adapter's tests compare the engine's messages with NCBI's texts through it (AGENTS.md
 // rule 8).
 pub use crate::wording::{
-    losat_bytes, losat_output_bytes, losat_text, LOSAT_VERSION, REPORT_VERSION,
+    losat_bytes, losat_output_bytes, losat_text, LOSAT_VERSION, REPORT_VERSION, VERSION_LINE_SUFFIX,
 };
 
 // The output formats of the application layer (`blastinput/app.rs`, NCBI's CFormattingArgs):

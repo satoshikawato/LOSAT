@@ -270,6 +270,77 @@ fn the_platform_reaches_the_index_header_and_the_lmdb_files() {
     assert_eq!((windows[3].len(), windows[4].len()), (500_000, 500_000));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+/// The alias file of several volumes (`x_MakeAlias`) is written through NCBI's `ofstream` in text
+/// mode: with Windows' line ends (`Platform::text_line_ends`) each of its lines ends in `\r\n`
+/// instead of `\n`, on whatever platform the test runs; the volumes are the same files.
+#[test]
+fn the_alias_file_of_several_volumes_ends_its_lines_as_the_platform_s_text_mode() {
+    use crate::ncbi_app::files::LineEnds;
+    let fixtures = seqdb_fixtures();
+    let windows_text = Platform {
+        text_line_ends: LineEnds::Windows,
+        ..LINUX
+    };
+    let mut built = Vec::new();
+    for platform in [LINUX, windows_text] {
+        let tmp = TempDir::unique("writedb-alias-line-ends");
+        let mut db = WriteDb::new(
+            base_in(&tmp, "mv").as_bytes(),
+            true,
+            b"protein in volumes",
+            b"Oct 12, 2026  9:00 PM",
+            300,
+            DbVersion::V4,
+            platform,
+            Indices::default(),
+        );
+        for bioseq in protein_bioseqs(&fixtures.join("prot.faa")) {
+            db.extract_bioseq_deflines(&bioseq);
+            db.add_sequence(bioseq).unwrap();
+        }
+        db.close().unwrap();
+        let files: Vec<(String, Vec<u8>)> = files_named(&tmp, "mv")
+            .into_iter()
+            .map(|file| {
+                let bytes = std::fs::read(tmp.join(&file)).unwrap();
+                (file, bytes)
+            })
+            .collect();
+        built.push(files);
+    }
+    let pal = |files: &[(String, Vec<u8>)]| {
+        files
+            .iter()
+            .find(|(file, _)| file == "mv.pal")
+            .map(|(_, bytes)| bytes.clone())
+            .unwrap()
+    };
+    let linux = pal(&built[0]);
+    assert!(linux.starts_with(b"#\n# Alias file created: Oct 12, 2026  9:00 PM\n#\n"));
+    assert!(linux.windows(13).any(|w| w == b"DBLIST mv.00 "));
+    assert!(!linux.contains(&b'\r'));
+    let crlf: Vec<u8> = linux
+        .iter()
+        .flat_map(|&byte| {
+            if byte == b'\n' {
+                vec![b'\r', b'\n']
+            } else {
+                vec![byte]
+            }
+        })
+        .collect();
+    assert_eq!(pal(&built[1]), crlf);
+    let volumes = |files: &[(String, Vec<u8>)]| {
+        files
+            .iter()
+            .filter(|(file, _)| file != "mv.pal")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(volumes(&built[0]), volumes(&built[1]));
+}
+
 /// One build through `BuildDatabase` with the FASTA source: the result, the
 /// log, and the messages for the standard error stream.
 fn build(
@@ -313,6 +384,7 @@ fn build_version(
             LINUX,
             Indices::default(),
             crate::report::run_files::OpenFiles::disk(),
+            None,
         )?;
         db.set_max_file_size(max_file_size);
         let mut warn = |line: &[u8]| {
@@ -1031,6 +1103,75 @@ fn other_errors_end_with_status_255() {
     assert_eq!(files_named(&tmp, ""), ["f"], "nothing but the planted file");
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:664-710
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:438-448
+/// On Windows `CreateAbsolutePath` puts a name from a separator on the working directory's disk,
+/// the name following the directory's first 3 bytes as it is (by NCBI's source; no Windows run):
+/// the log names `D:\/x/db` for `-out /x/db` and `D:\\x\db` for `-out \x\db`, and the index
+/// file names the LMDB file by what follows the last '\'. A name with a disk's ':' that is not a
+/// disk's path (`D:db`) is `CreateAbsolutePath`'s exception, before the log: "Error: " and its
+/// report, exit status 255. The `/` form is built as version 4: NCBI's reader looks for the LMDB
+/// file of version 5 at the volumes' directory joined with that name (`SeqDB_CombinePath`, which
+/// joins a name from '/' as a relative one on Windows), which is not there.
+#[cfg(windows)]
+#[test]
+fn a_name_from_a_separator_is_on_the_working_directory_s_disk() {
+    let fasta = prot_fasta();
+    let cwd = std::env::current_dir().unwrap();
+    let tmp = TempDir::unique_in(&cwd, "writedb-driverel");
+    let dir = tmp.to_string_lossy().into_owned();
+    assert_eq!(dir.as_bytes()[1..3], *b":\\", "{dir:?}");
+    let (disk, rest) = dir.split_at(3);
+    // `/<the folder without its disk>/db`, with '/', as version 4.
+    let out = format!("/{}/db", rest.replace('\\', "/"));
+    let (status, log, messages) = makedb_version(&fasta, &out, "3GB", b"", 4);
+    assert_eq!((status, messages.as_str()), (0, ""), "{out:?}");
+    assert_eq!(logged_db_name(&log), format!("{disk}{out}"));
+    // The metadata file of the final open (`new_db + ".pjs"`, `C:\/x/db.pjs`) too.
+    assert_eq!(
+        files_named(&tmp, "db."),
+        ["db.phr", "db.pin", "db.pjs", "db.psq"]
+    );
+    // `\<the folder without its disk>\db5`, version 5: the LMDB name is `db5.pdb`.
+    let out = format!("\\{rest}\\db5");
+    let (status, log, messages) = makedb_version(&fasta, &out, "3GB", b"", 5);
+    assert_eq!((status, messages.as_str()), (0, ""), "{out:?}");
+    assert_eq!(logged_db_name(&log), format!("{disk}{out}"));
+    let index = std::fs::read(tmp.join("db5.pin")).unwrap();
+    let lmdb_name = [&7u32.to_be_bytes()[..], b"db5.pdb"].concat();
+    assert!(
+        index
+            .windows(lmdb_name.len())
+            .any(|bytes| bytes == lmdb_name),
+        "{index:?}"
+    );
+    // `D:db` and `D:sub\db`: refused before the log.
+    for (out, refused) in [
+        (format!("{}db", &disk[..2]), format!("{}db", &disk[..2])),
+        (
+            format!("{}sub\\db", &disk[..2]),
+            format!("{}sub", &disk[..2]),
+        ),
+    ] {
+        let (status, log, messages) = makedb(&fasta, &out, "3GB", b"");
+        assert_eq!(status, 255, "{out:?}");
+        assert_eq!(
+            messages,
+            ncbi_report(
+                "corelib/ncbifile.cpp",
+                &format!(
+                    "674: Error: (CFileException::eRelativePath) \
+                     ncbi::CDirEntry::CreateAbsolutePath() - Path must not contain disk \
+                     separator: {refused}"
+                )
+            ),
+            "{out:?}"
+        );
+        assert_eq!(log, "", "{out:?}");
+    }
+    assert!(!cwd.join("db.pin").exists() && !cwd.join("sub").exists());
+}
+
 /// `-in ""` names no input file: makeblastdb 2.17.0 reads the first name of the empty list
 /// after the log line "Maximum file size" and `-taxid_map`, and crashes (a segmentation fault,
 /// probe of 2026-11-08). LOSAT refuses it there (exit status 1): after an existing database of
@@ -1481,6 +1622,7 @@ fn more_than_a_hundred_volumes_get_makeblastdb_s_names() {
 
 /// A log whose pipe closes after `lines` lines (flushes): from then on every write and flush
 /// fails as on a pipe whose reader has closed.
+#[cfg(not(windows))]
 pub(super) struct ClosedAfter {
     lines: usize,
     /// The lines written (flushed).
@@ -1489,6 +1631,7 @@ pub(super) struct ClosedAfter {
     pub(super) log: Vec<u8>,
 }
 
+#[cfg(not(windows))]
 impl ClosedAfter {
     pub(super) fn new(lines: usize) -> Self {
         Self {
@@ -1499,6 +1642,7 @@ impl ClosedAfter {
     }
 }
 
+#[cfg(not(windows))]
 impl std::io::Write for ClosedAfter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         if self.flushed == self.lines {
@@ -1519,6 +1663,7 @@ impl std::io::Write for ClosedAfter {
 
 /// One nucleotide build of `input` into `base` (version 5, title "t") whose log is `log`: the exit
 /// status and the standard error stream.
+#[cfg(not(windows))]
 fn makedb_logged(input: &str, base: &str, log: &mut dyn std::io::Write) -> (i32, Vec<u8>) {
     let words: Vec<String> = ["-in", input, "-dbtype", "nucl", "-out", base, "-title", "t"]
         .iter()

@@ -9,6 +9,7 @@ fn run_dustmasker_words(words: Vec<OsString>) -> (i32, Vec<u8>, Vec<u8>) {
         refusal_name: "DUSTMASKER",
         help: include_str!("../dustmasker/help.txt"),
         post_prefix: None,
+        ncbi_version: "1.0.0",
         components: &[],
         help_full: None,
         short_description: None,
@@ -56,7 +57,7 @@ fn a_word_that_is_not_utf8_is_read_by_its_bytes() {
             crate::ncbi_version::VersionRequest::FullJson,
         ),
     ] {
-        let printed = crate::ncbi_version::print(request, "dustmasker");
+        let printed = crate::ncbi_version::print(request, &crate::dustmasker::TOOL);
         assert_eq!(
             run(vec!["-infmt".into(), bytes(), word.into()]),
             (0, printed.into_bytes(), Vec::new())
@@ -126,6 +127,7 @@ fn a_run_s_arg_exception_is_reported_after_the_usage_with_its_backlog() {
         refusal_name: "P",
         help: "USAGE\n  p [-h]\n\nOPTIONAL ARGUMENTS\n -h\n",
         post_prefix: None,
+        ncbi_version: "1.0.0",
         components: &[],
         help_full: None,
         short_description: None,

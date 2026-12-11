@@ -2,10 +2,12 @@
 //! `-version-full-xml` and `-version-full-json` (`CVersionAPI::Print`, `PrintXml`, `PrintJson`),
 //! the words that its application start reads before the arguments (`ncbi_environment::preparse`).
 //!
-//! The forms are NCBI's; the values are LOSAT's (line RG DECISIONS E3-1). The first line names the
-//! program and LOSAT's version (`blastn: LOSAT 0.2.0`, `wording::LOSAT_VERSION`; NCBI's
-//! `blastn: 2.17.0+`, the Owner 2026-11-21 「Q1=B」), as do the XML and JSON version of the
-//! program. NCBI's package is the BLAST+ build,
+//! The forms are NCBI's; the values are LOSAT's (line RG DECISIONS E3-1). The first line is
+//! NCBI's, the program and NCBI's version of it, then LOSAT's name and version
+//! (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`, `wording::VERSION_LINE_SUFFIX`; NCBI's
+//! `blastn: 2.17.0+`, the Owner 2026-12-10 「Q-VERLINE=A」: tools read BLAST's version from that
+//! line), and the XML and JSON version of the program is LOSAT's (the Owner 2026-11-21
+//! 「Q1=B」). NCBI's package is the BLAST+ build,
 //! LOSAT's is LOSAT: the text's `Package:` line names LOSAT and the BLAST+ release its output
 //! follows, and the XML and JSON name LOSAT and its version. What NCBI's build writes about
 //! itself (`Package-Config`'s configure line, `Build-Signature`, the build dates, `Revision`,
@@ -57,11 +59,37 @@ impl VersionRequest {
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-1000
-/// The text that `request` prints for the program `appname`: LOSAT's version
-/// (`wording::LOSAT_VERSION`) where NCBI's `CVersionInfo::Print` writes the program's own
-/// (`2.17.0+` for the BLAST+ programs, `1.0.0` for dustmasker and segmasker, `0.5.1` for rpsbproc).
-pub fn print(request: VersionRequest, appname: &str) -> String {
-    print_with_components(request, appname, &[])
+/// The text that `request` prints for `tool`: its first line is NCBI's, the program's name and
+/// NCBI's version of it (`Tool::ncbi_version`, which NCBI's `CVersionInfo::Print` writes:
+/// `2.17.0+` for the BLAST+ programs, `1.0.0` for the maskers, `0.5.1` for rpsbproc), then
+/// LOSAT's name and version (`wording::VERSION_LINE_SUFFIX`), the one producer of that line for
+/// `-version` and `-version-full`, whose first two lines are `-version`'s as in NCBI's
+/// `CVersionAPI::Print`. The full versions write the components of `tool` (windowmasker's six).
+pub(crate) fn print(request: VersionRequest, tool: &crate::ncbi_app::Tool) -> String {
+    let line = version_line(tool.program, tool.ncbi_version);
+    match request {
+        VersionRequest::Version => format!("{line}{}", package_line()),
+        VersionRequest::Full => {
+            let mut text = print_text(&line);
+            for component in tool.components {
+                text.push_str(&component_text(component));
+            }
+            text
+        }
+        VersionRequest::FullXml => print_xml(tool.program, tool.components),
+        VersionRequest::FullJson => print_json(tool.program, tool.components),
+    }
+}
+
+/// The first line of `-version` of `program`, whose NCBI version is `ncbi_version`: NCBI's line
+/// (`<program>: <version>`), then LOSAT's name and version (`wording::VERSION_LINE_SUFFIX`).
+///
+/// NCBI reference (598d8ae6): c++/src/corelib/version.cpp:732-733
+fn version_line(program: &str, ncbi_version: &str) -> String {
+    format!(
+        "{program}: {ncbi_version}{}\n",
+        crate::wording::VERSION_LINE_SUFFIX
+    )
 }
 
 /// A component of an application's version (`CVersionAPI::AddComponentVersion`): its name,
@@ -75,27 +103,6 @@ pub struct Component {
     pub major: u32,
     pub minor: u32,
     pub patch: u32,
-}
-
-/// `print` of an application that has `components` (windowmasker's six).
-pub fn print_with_components(
-    request: VersionRequest,
-    appname: &str,
-    components: &[Component],
-) -> String {
-    let version = crate::wording::LOSAT_VERSION;
-    match request {
-        VersionRequest::Version => format!("{appname}: {version}\n{}", package_line()),
-        VersionRequest::Full => {
-            let mut text = print_text(appname, version);
-            for component in components {
-                text.push_str(&component_text(component));
-            }
-            text
-        }
-        VersionRequest::FullXml => print_xml(appname, components),
-        VersionRequest::FullJson => print_json(appname, components),
-    }
 }
 
 impl Component {
@@ -172,14 +179,15 @@ fn package_line() -> String {
     )
 }
 
-/// `CVersionAPI::Print` of `appname` with `fPrintAll`, with LOSAT's values: no components, an empty
-/// `Package-Config`, no `Build-Signature` (NCBI writes it only for a build that has one), 64-bit
-/// GIs and an empty build information (`SBuildInfo::Print` writes a line per value).
+/// `CVersionAPI::Print` with `fPrintAll` after the first line `line` (`version_line`), with
+/// LOSAT's values: no components, an empty `Package-Config`, no `Build-Signature` (NCBI writes
+/// it only for a build that has one), 64-bit GIs and an empty build information
+/// (`SBuildInfo::Print` writes a line per value).
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/version.cpp:743-769
-fn print_text(appname: &str, version: &str) -> String {
+fn print_text(line: &str) -> String {
     format!(
-        "{appname}: {version}\n{} Package-Config:  \n GI-64bit:  TRUE\n",
+        "{line}{} Package-Config:  \n GI-64bit:  TRUE\n",
         package_line()
     )
 }

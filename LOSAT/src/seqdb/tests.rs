@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-use super::alias::{test_read_values, test_split_quoted};
+use super::alias::{test_read_value, test_read_values, test_split_quoted};
 use super::header::{decode_defline_set, decode_defline_taxids, holds_a_seqid};
 use super::index::IndexFile;
 use super::*;
@@ -1681,6 +1681,91 @@ fn an_alias_that_names_itself_reads_the_volume_beside_it() {
     }
 }
 
+// NCBI keeps the values in a `map<string, string>` (`m_Values`, seqdbalias.hpp:938): the pairs
+// in the order of their keys' bytes.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:400-449
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:689-710
+// NCBI reads the bytes of an alias file as they are (`std::string`): a NUL byte or a byte that
+// is not UTF-8 stays in a name or a value, a carriage return ends a line as a newline does
+// (`SEQDB_ISEOL`, seqdbgeneral.hpp:192), and a line of one NUL byte is a key without a value.
+#[test]
+fn alias_lines_keep_the_bytes_that_are_not_text() {
+    let values = test_read_values(b"K\x00ey v\x00al\xff \rK\xfe\t1\n\x00\n\xffDBLIST x\r\r");
+    let pairs: Vec<(&[u8], &[u8])> = values
+        .iter()
+        .map(|(k, v)| (k.as_slice(), v.as_slice()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            (b"\x00".as_slice(), b"".as_slice()),
+            (b"K\x00ey".as_slice(), b"v\x00al\xff".as_slice()),
+            (b"K\xfe".as_slice(), b"1".as_slice()),
+            (b"\xffDBLIST".as_slice(), b"x".as_slice()),
+        ]
+    );
+}
+
+// RL4 s48 (2026-12-10): a large file that is not an alias file (a running program read as the
+// alias file of `blastdb_aliastool -logfile`) has many lines whose first words differ. A search
+// through the keys read so far for each line made the read take the square of the lines (a
+// debug build: 1 MiB of such lines 25.7 s, 16 MiB of random bytes 57.2 s); NCBI's map
+// (`m_Values`, seqdbalias.cpp:446-449) takes O(log n) a line, and LOSAT's match of each key with
+// the keys it reads one step a line. 400,000 distinct keys take well under a second this way in a
+// test build, and the square search 8e10 comparisons, minutes on any machine (100,000 took
+// 8.3 s): the bound is that far from both. The last `DBLIST` is the one kept.
+#[test]
+fn a_large_file_of_distinct_keys_is_read_without_a_search_per_line() {
+    let lines = 400_000u32;
+    let mut bytes = Vec::with_capacity(lines as usize * 11 + 18);
+    for i in 0..lines {
+        bytes.extend_from_slice(format!("K{i:09}\n").as_bytes());
+        if i == lines / 2 {
+            bytes.extend_from_slice(b"DBLIST a\n");
+        }
+    }
+    bytes.extend_from_slice(b"DBLIST b\n");
+    let start = std::time::Instant::now();
+    let dblist = test_read_value(&bytes, b"DBLIST");
+    let took = start.elapsed();
+    assert_eq!(dblist.as_deref(), Some(b"b".as_slice()));
+    assert_eq!(test_read_value(&bytes, b"K000123456"), None);
+    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:740-752
+// A file of random bytes given as an alias file names no database: NCBI's
+// `No database names were found in alias file [<path>].`
+#[test]
+fn a_file_of_random_bytes_as_an_alias_file_names_no_database() {
+    let dir = temp_dir("alias-random");
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let bytes: Vec<u8> = (0..65_536)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        })
+        .collect();
+    let bytes: Vec<u8> = [b"#\x00\r".as_slice(), &bytes].concat();
+    std::fs::write(dir.join("junk.nal"), &bytes).unwrap();
+    let name = dir.join("junk");
+    let name = name.to_str().unwrap();
+    let error = match SeqDb::open(name, SeqType::Nucleotide) {
+        Ok(_) => panic!("junk opened"),
+        Err(error) => error,
+    };
+    let expected = format!(
+        "No database names were found in alias file [{}].",
+        ncbi_dir(&dir).join("junk").display()
+    );
+    assert!(
+        matches!(&error, SeqDbError::NotFound(message) if message == expected.as_bytes()),
+        "{error}"
+    );
+}
+
 #[test]
 fn alias_lines_are_read_as_ncbi_reads_them() {
     let values = test_read_values(
@@ -1693,9 +1778,9 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
     assert_eq!(
         pairs,
         [
-            (b"TITLE".as_slice(), b"again".as_slice()),
             (b"DBLIST".as_slice(), b"\"a b\" c".as_slice()),
             (b"KEY".as_slice(), b"".as_slice()),
+            (b"TITLE".as_slice(), b"again".as_slice()),
         ]
     );
     assert_eq!(
@@ -2231,8 +2316,13 @@ fn one_name_is_not_a_list() {
         assert!(SeqDb::open(&path, SeqType::Protein).is_err(), "{name}");
         let db = SeqDb::open_one_name(&path, SeqType::Protein).unwrap();
         assert_eq!(db.num_seqs(), 10, "{name}");
-        let (volumes, alias_files) =
-            super::alias::find_volume_paths(path.as_bytes(), SeqType::Protein).unwrap();
+        let (volumes, alias_files) = super::alias::find_volume_paths(
+            path.as_bytes(),
+            SeqType::Protein,
+            &SearchPath::current_dir,
+        )
+        .unwrap()
+        .expect("the database is there");
         assert_eq!(
             (volumes, alias_files),
             (vec![path.into_bytes()], Vec::new()),
@@ -2270,7 +2360,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         name.as_bytes(),
         SeqType::Protein,
         super::alias::LocalCopy::Dir(here.to_str().unwrap().as_bytes()),
-        &SearchPath::current_dir(),
+        &SearchPath::current_dir,
     )
     .unwrap();
     assert_eq!(
@@ -2278,8 +2368,13 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         [path(&here, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
     );
 
-    let (volumes, alias_files) =
-        super::alias::find_volume_paths(name.as_bytes(), SeqType::Protein).unwrap();
+    let (volumes, alias_files) = super::alias::find_volume_paths(
+        name.as_bytes(),
+        SeqType::Protein,
+        &SearchPath::current_dir,
+    )
+    .unwrap()
+    .expect("the database is there");
     assert_eq!(
         volumes,
         [path(&sub, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
@@ -2289,7 +2384,12 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     // A volume that is missing beside the alias file is not looked for
     // elsewhere: the database cannot be listed, and nothing is removed.
     std::fs::remove_file(sub.join("db.00.pin")).unwrap();
-    let error = super::alias::find_volume_paths(name.as_bytes(), SeqType::Protein).unwrap_err();
+    let error = super::alias::find_volume_paths(
+        name.as_bytes(),
+        SeqType::Protein,
+        &SearchPath::current_dir,
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, SeqDbError::NotFound(message) if message
             == format!("Could not find volume or alias file (db.00) referenced in alias file ({name}).").as_bytes()),
@@ -2304,7 +2404,7 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
     std::fs::create_dir(&host).unwrap();
     let host_db = host.join("db");
     let host_db_bytes = host_db.to_str().unwrap().as_bytes();
-    let search = SearchPath::current_dir();
+    let search = SearchPath::current_dir;
 
     // Missing volume referenced by an alias file: reports NCBI's folder (both non-root and `/`).
     std::fs::write(host.join("db.nal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();

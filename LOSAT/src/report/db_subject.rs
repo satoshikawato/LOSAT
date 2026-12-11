@@ -29,8 +29,8 @@ use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
 
 use super::blast_xml::HitTaxonomy;
 use super::defline::{
-    bioseq_facts, bioseq_title_from_source, generate_bioseq_defline, BioseqFacts, Defline,
-    SourceTaxname, UnknownEncoding,
+    bioseq_facts, bioseq_title_from_source, first_word, generate_bioseq_defline, BioseqFacts,
+    Defline, SourceTaxname, UnknownEncoding,
 };
 use super::html_ids::{self, HtmlHeading};
 
@@ -104,11 +104,32 @@ pub struct ParsedSubject {
     reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
+    /// The titles that NCBI generates of a Bioseq of the request from the whole Bioseq (its own
+    /// descriptors: `with_bioseq_titles`); `None` for a database sequence and a record from
+    /// FASTA, whose titles `bioseq_title` makes of the line's title. One allocation of both texts
+    /// (no box of its own): a database sequence's record holds none.
+    titles: Option<crate::report::defline::BioseqTitles>,
     /// blast_formatter's hit of this subject (`in_hit`), where the hit's Seq-aligns are not all
     /// of one Bioseq, as the hit's index plus 1: `None` elsewhere. A `NonZeroU32` so that the
     /// field fits the struct's padding (the size of a subject without it).
     hit: Option<std::num::NonZeroU32>,
 }
+
+// The size of a subject on 64-bit targets and on 32-bit ones (the Web build), so that a field added
+// later shows here. `titles` takes 16 and 8 bytes of it (the pointer and length of the one
+// allocation of a request Bioseq's two titles), which every database subject pays without holding
+// a title: one per reported database subject with parsed Seq-ids of a query batch (at most the
+// database's sequences, and at most the batch's queries times `-max_target_seqs`).
+const _: () = assert!(
+    std::mem::size_of::<Option<crate::report::defline::BioseqTitles>>()
+        == 2 * std::mem::size_of::<usize>()
+        && std::mem::size_of::<crate::report::defline::BioseqTitles>()
+            == 2 * std::mem::size_of::<usize>()
+);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 696);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 416);
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
 /// sequence without them has a `general` id of `BL_ORD_ID`, which is neither a text Seq-id nor a
@@ -4983,6 +5004,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            titles: None,
             hit: None,
         })
     }
@@ -5029,6 +5051,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            titles: None,
             hit: None,
         })
     }
@@ -5106,6 +5129,19 @@ impl ParsedSubject {
         self.set.utf8
     }
 
+    /// This record of a Bioseq of a request (`of_record`) with the titles that NCBI generates of
+    /// the whole Bioseq (`titles`), which `bioseq_title` gives.
+    pub fn with_bioseq_titles(mut self, titles: crate::report::defline::BioseqTitles) -> Self {
+        self.titles = Some(titles);
+        self
+    }
+
+    /// The titles that NCBI generates of the whole Bioseq of this record (`with_bioseq_titles`);
+    /// `None` for a database sequence and a record from FASTA.
+    pub fn bioseq_titles(&self) -> Option<&crate::report::defline::BioseqTitles> {
+        self.titles.as_ref()
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:458-466
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:257-264
     /// The `-subject` record with the ids `ids` and the FASTA title `title` under
@@ -5144,6 +5180,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            titles: None,
             hit: None,
         }
     }
@@ -5196,6 +5233,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            titles: None,
             hit: None,
         }
     }
@@ -6407,6 +6445,9 @@ impl ParsedSubject {
         protein: bool,
         leave_prefix_suffix: bool,
     ) -> Result<Defline, UnknownEncoding> {
+        if let Some(titles) = &self.titles {
+            return titles.get(leave_prefix_suffix);
+        }
         let title = self.target().title.as_deref().unwrap_or_default();
         generate_bioseq_defline(title, protein, leave_prefix_suffix, &self.bioseq_facts())
     }
@@ -7282,7 +7323,7 @@ impl ParsedSubject {
     /// (PD-LOSAT-NCBI-DEFECTS approved exception 39: NCBI's `catch` skips that mark and shows
     /// the rows again for each HSP of the subject).
     pub fn tax_deflines(&self, protein: bool) -> Vec<crate::report::tax_report::TaxDefline> {
-        use crate::report::tax_report::{generated_title, TaxDefline, TaxTitle};
+        use crate::report::tax_report::{title_of, TaxDefline, TaxTitle};
         let label_of = |id: Option<&ParsedSeqId>| {
             let mut label = Vec::new();
             if let Some(id) = id {
@@ -7301,8 +7342,8 @@ impl ParsedSubject {
             if let Err(reason) = self.generated_title_fetched() {
                 return refused(&reason, false);
             }
-            let title = self.target().title.as_deref().unwrap_or_default();
-            generated_title(title, protein, &self.bioseq_facts())
+            // The title of the whole Bioseq where the record has its titles (`bioseq_title`).
+            title_of(self.bioseq_title(protein, false), protein)
         };
         if self.record {
             return vec![TaxDefline {
@@ -7397,16 +7438,6 @@ enum HandleLookup {
     Throws,
 }
 
-/// The first word of a generated title (the bytes before its first space), which `seq_id_list`
-/// puts in the place of a replaced id.
-fn first_word(title: &[u8]) -> &[u8] {
-    let end = title
-        .iter()
-        .position(|&byte| byte == b' ')
-        .unwrap_or(title.len());
-    &title[..end]
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:386-431
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
@@ -7440,7 +7471,7 @@ pub struct AllTabularIds {
 
 /// Whether `GetSeqIdList` replaces one of `ids` with the first word of the generated title
 /// (`seq_id_list`: a `gnl|BL_ORD_ID` or `lcl|Subject_` id).
-fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
+pub(crate) fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
     matches!(seq_id_list(ids, b"x"), std::borrow::Cow::Owned(_))
 }
 

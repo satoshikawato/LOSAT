@@ -1,5 +1,6 @@
 //! A pipe that no process can read, for the tests whose child writes to a closed pipe (its standard
-//! output or error, or a `-logfile` or `-out` of `/dev/stdout`).
+//! output or error, or a `-logfile` or `-out` of `/dev/stdout`), and whether NCBI's posts reach a
+//! `-logfile` of `/dev/stdout` or `/dev/stderr` at all on this host ([`dev_log_posts_dropped`]).
 //!
 //! `std::io::pipe()` and then `drop(reader)` alone do not make one in a test binary that runs its
 //! tests on several threads of one process (`cargo test`): a child that another test's thread
@@ -39,6 +40,24 @@ pub(crate) fn until_no_reader(mut writer: &PipeWriter) {
             Ok(_) => std::thread::sleep(Duration::from_millis(1)),
             Err(error) => panic!("write to the pipe to learn whether it has a reader: {error}"),
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6601-6613
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:4819-4830, 5262-5264
+/// Whether NCBI's programs on this host drop every post to a `-logfile` of `/dev/stdout` or
+/// `/dev/stderr`: `Reopen` keeps no handle where the log's directory, `/dev/`, has less than
+/// 20 KiB free (`CFileUtil::GetFreeDiskSpace`: `statfs`'s `f_bsize * f_bavail`, a 64-bit product),
+/// and LOSAT's `open_log_file` gives no message there either. macOS's devfs reports no free block
+/// (NCBI BLAST+ 2.17.0's official macOS binaries, arm64 and x64, probe run 48470506653 of
+/// 2026-12-10: `f_bsize` 512, `f_bavail` 0); Linux's devtmpfs reports the free memory. Where
+/// `statfs` fails the posts are kept, as NCBI ignores its exception.
+pub(crate) fn dev_log_posts_dropped() -> bool {
+    match rustix::fs::statfs("/dev/") {
+        // The fields' types differ between the platforms; `as` converts as C's `(Uint8)` does.
+        #[allow(clippy::unnecessary_cast)]
+        Ok(stat) => (stat.f_bsize as u64).wrapping_mul(stat.f_bavail as u64) < 20 * 1024,
+        Err(_) => false,
     }
 }
 

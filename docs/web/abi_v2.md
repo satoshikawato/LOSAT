@@ -86,7 +86,7 @@ On failure, `losat_web2_last_error_ptr/len` hold a UTF-8 message. Engine errors 
 CLI's wording, which is NCBI's in LOSAT's words (`LOSAT/src/wording.rs`, AGENTS.md rule 8): every
 message that this document quotes as NCBI's (`BLAST query/options error: …`, `BLAST engine error: …`)
 reaches the host with LOSAT's prefix (`LOSAT query/options error: …`, `LOSAT engine error: …`), and a
-printed version states LOSAT's (`blastn: LOSAT 0.2.0`) where NCBI's states `2.17.0+`. Argv errors are the command line's standard error for the argv, ending with a line end
+printed version follows NCBI's first line with `compatible (LOSAT 0.2.0)` (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)` where NCBI's states `blastn: 2.17.0+`). Argv errors are the command line's standard error for the argv, ending with a line end
 (`losat::web_adapter::argv_message`): NCBI's short usage, a line of 72 `=`, an empty line and NCBI's
 two posts (`Error: <message>` and `Error:  <message>`); with `-logfile NAME` a run's error is NCBI's
 short usage, its line `Error in command-line arguments. See error logs for more details.` and the line

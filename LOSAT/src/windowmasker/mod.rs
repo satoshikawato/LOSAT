@@ -41,6 +41,8 @@ pub(crate) static TOOL: Tool = Tool {
     refusal_name: PROGRAM,
     help: HELP,
     post_prefix: None,
+    // NCBI reference (598d8ae6): c++/src/app/winmasker/win_mask_app.cpp:70-83
+    ncbi_version: "1.0.0",
     components: COMPONENTS,
     help_full: None,
     short_description: None,

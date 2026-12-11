@@ -80,4 +80,10 @@ describe('layer boundaries', () => {
   ])('package: %s may import %s', async (filePath, specifier) => {
     expect(await importRuleFires(filePath, specifier, packageEslint)).toBe(false);
   });
+
+  it('forbids v-html in Vue templates', async () => {
+    const code = '<template><div v-html="raw" /></template>\n<script setup lang="ts">\nconst raw = "<b>x</b>";\n</script>\n';
+    const [result] = await eslint.lintText(code, { filePath: 'src/ui/Probe.vue' });
+    expect((result?.messages ?? []).some((message) => message.ruleId === 'vue/no-v-html')).toBe(true);
+  });
 });

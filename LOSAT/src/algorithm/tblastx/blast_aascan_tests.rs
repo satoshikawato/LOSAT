@@ -140,3 +140,40 @@ fn scan_order_refuses_hits_the_scan_cannot_give_next() {
     assert!(!order.takes(&[(5, 6), (10, 20)], 3, 6));
     assert!(order.takes(&[(5, 6), (10, 20)], 3, 10));
 }
+
+#[test]
+fn out_of_alphabet_residues_above_27_do_not_read_past_pv_or_backbone() {
+    let lookup = make_poly_a_lookup();
+    let subject = vec![0xFFu8; 12];
+    let seq_ranges = [(0, subject.len() as i32)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, subject.len() as i32 - lookup.word_length];
+    let hits = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+    assert_eq!(hits, 0);
+
+    let mut one_range = [0, 0, subject.len() as i32 - lookup.word_length];
+    let one_hits =
+        s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 8, &mut one_range);
+    assert_eq!(one_hits, 0);
+}
+
+#[test]
+#[should_panic(expected = "array_size exceeds offset_pairs slice")]
+fn scan_subject_rejects_array_size_larger_than_output_slice() {
+    let lookup = make_poly_a_lookup();
+    let subject = vec![ncbistdaa::A; 6];
+    let seq_ranges = [(0, 6)];
+    let mut pairs = vec![OffsetPair::default(); 2];
+    let mut range = [0, 0, 3];
+    let _ = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 5, &mut range);
+}
+
+#[test]
+#[should_panic(expected = "subject scan range exceeds subject slice")]
+fn scan_subject_one_range_rejects_range_past_subject_slice() {
+    let lookup = make_poly_a_lookup();
+    let subject = vec![ncbistdaa::A; 4];
+    let mut pairs = vec![OffsetPair::default(); 4];
+    let mut range = [0, 0, 4];
+    let _ = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 4, &mut range);
+}

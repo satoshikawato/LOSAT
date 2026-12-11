@@ -1,0 +1,1 @@
+- tblastx: validate subject scan ranges, output buffer sizes, and lookup/presence-vector bounds in `blast_aascan.rs`, clamp out-of-alphabet residues before SIMD 32x32 table lookups in `reevaluate.rs`, and assert left-extension slice bounds in `extension/two_hit.rs`.

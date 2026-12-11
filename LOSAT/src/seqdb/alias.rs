@@ -811,13 +811,21 @@ fn run_creates(at: &Path) -> bool {
     false
 }
 
-/// Whether the process may open to write the existing file `at` (links followed) where macOS's
-/// file system keeps it compressed (`UF_COMPRESSED`, `<sys/stat.h>`); `None` for any other file.
-/// The open would decompress the file and give it a new modification time (probe run
-/// 48708324566 on macOS 15: a copy of `/bin/sh` that the `-logfile` check of a refused run
-/// opened), so the system is asked instead, with the open's IDs, the effective ones (`faccessat`
-/// with `AT_EACCESS`). Only for these files: the open stays the check of every other file, as
-/// `access(2)` does not tell every refusal of the open (Linux opens an append-only file to write
+/// Whether the process may open to write the existing file `at` (links followed) where macOS's file
+/// system keeps it compressed (`UF_COMPRESSED`, `<sys/stat.h>`); `None` for any other file. The
+/// open would decompress the file and give it a new modification time (probe run 48708324566 on
+/// macOS 15: a copy of `/bin/sh` that the `-logfile` check of a refused run opened), so the system
+/// is asked instead (`faccessat` with `AT_EACCESS`: the effective IDs, which the open uses). XNU
+/// decides both with the same authorization of the right to write the data (a read-only volume, the
+/// immutable and append-only flags, ACLs, root), but their answers can still differ, and no call
+/// without the open's side effect tells where: the open fails where its decompression fails (no
+/// room for the decompressed data, a damaged compressed payload), and it asks the security
+/// policies' open hook (`mac_vnode_check_open`, which Endpoint Security clients answer) where
+/// `faccessat` asks their access hook (`mac_vnode_check_access`) and kauth listeners see its
+/// request marked advisory. There the file is taken as written with the run's bytes
+/// ([`WrittenAlias::of_files`]) while the run's write fails, which the run ignores, and its reading
+/// finds the file on the disk. Only for these files: the open stays the check of every other file,
+/// as `access(2)` does not tell every refusal of the open (Linux opens an append-only file to write
 /// only with `O_APPEND`, ioctl_iflags(2), which `access` does not check; on NFS and FUSE its answer
 /// can differ from the open's, access(2) NOTES).
 #[cfg(target_os = "macos")]

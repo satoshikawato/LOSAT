@@ -96,7 +96,7 @@ fn a_subject_without_a_first_defline_is_the_input_error_of_get_all_seqs() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:940-944
 // A BLASTX report with `-sorthits` whose one subject (the table's last row) totals more than
-// 99999 bits: the report's `TotalScoreRefusal`, which `report_error` passes on. It is not
+// 99999 bits: the report's `SortColumnRefusal::Total`, which `report_error` passes on. It is not
 // NCBI's "BLAST failed to write output" (exit status 6), so `exit_on_native_error` leaves it
 // and `main` writes "Error: " and the refusal's text and exits with status 1, as BLASTN,
 // BLASTP, TBLASTN and TBLASTX do.
@@ -197,10 +197,10 @@ fn the_sorthits_refusal_is_not_a_write_failure() {
     };
     let error = report_error(write(Some(1)).unwrap_err().into());
     assert!(error.downcast_ref::<NativeError>().is_none(), "{error:?}");
-    assert!(crate::report::pairwise::is_total_score_refusal(&error));
+    assert!(crate::report::pairwise::is_sort_column_refusal(&error));
     let text = "-sorthits: the total score of the description table's last subject is wider \
                     than its column (more than 99999 bits), where NCBI BLAST+ 2.17.0 writes \
-                    spaces without end (CAlignFormatUtil::AddSpace of a negative size); run \
+                    spaces without end (it pads the column with a negative width); run \
                     without -sorthits";
     assert_eq!(error.to_string(), text);
     // No cause after the text (`main`'s "Caused by:" lines).

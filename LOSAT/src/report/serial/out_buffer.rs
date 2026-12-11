@@ -21,7 +21,9 @@
 //! Each `Encoder` call of `Traced` gives the bytes that it wrote and what it wrote (`Piece`);
 //! `OutBuffer::put` splits them into the buffer calls that NCBI's stream makes for them.
 
-use crate::utils::byte_search::{find, find_byte, find_first, find_two_bytes};
+use crate::utils::byte_search::{
+    count_byte, find, find_byte, find_first, find_two_bytes, leading_bytes,
+};
 
 /// NCBI's object streams whose buffer `Traced` follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +128,10 @@ pub struct BufferPiece {
     /// alive, posting `line N: <trace>: write fault` instead of `~CObjectOStream::Close`'s
     /// `byte P: stack is empty: write fault`.
     pub byte_block_trace: Option<String>,
+    /// In a byte block, the ends of line of the document before it that NCBI's line count does
+    /// not count (those of a delay buffer's or a string's bytes, `Encoder::raw_eols`): the
+    /// post's line leaves them out (`ostream::write_fault_post`). 0 outside a byte block.
+    pub raw_eols: u64,
 }
 
 impl BufferPiece {
@@ -136,7 +142,188 @@ impl BufferPiece {
             size,
             leave,
             byte_block_trace: None,
+            raw_eols: 0,
         }
+    }
+}
+
+/// The receiver of a pass over an object that NCBI's stream writes (`ostream::ObjectPieces`): the
+/// writes of NCBI's buffer of it (`piece`, each before its bytes), its bytes in order (`Write`),
+/// and where NCBI's JSON stream threw at a NaN or an infinity, the end of the object (`cut`).
+pub trait PassSink: std::io::Write {
+    /// The object's next write of NCBI's buffer, given before its bytes.
+    fn piece(&mut self, piece: &BufferPiece);
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+    /// After the pass: the object ends at `at`, where NCBI's JSON stream threw (its bytes are those
+    /// before the value): a write that ends after it was not made, and no byte after it is the
+    /// object's.
+    fn cut(&mut self, at: u64);
+}
+
+/// What a `FailedWindow` keeps.
+enum Keep<'f> {
+    /// The first piece for which the function holds, given each piece's size in order.
+    Failed(&'f mut dyn FnMut(usize) -> bool),
+    /// Every byte.
+    Whole,
+    /// The bytes after the last piece that ends at or before the bound.
+    Tail(u64),
+}
+
+/// What NCBI's `Close` writes again of an object whose write failed (`ostream::ObjectPieces`),
+/// taken from its pieces and its bytes as they come (`PassSink`): the bytes of the first piece
+/// for which `fails` holds and those that its write left in the buffer (`BufferPiece::leave`,
+/// `new`), every byte of the object (`whole`), or the bytes that NCBI's buffer holds where its
+/// JSON stream threw (`tail`). It keeps no other byte and no piece, so that a second encoding of
+/// an object of any size passes through it with little memory.
+pub struct FailedWindow<'f> {
+    keep: Keep<'f>,
+    /// The bytes of the object's pieces given so far.
+    next: u64,
+    /// The bytes kept, from the object's start: `(from, to, end)`, `end` the end of the piece that
+    /// failed (`from` for `whole` and `tail`).
+    kept: Option<(u64, u64, u64)>,
+    /// The object's bytes written so far.
+    written: u64,
+    bytes: Vec<u8>,
+}
+
+impl<'f> FailedWindow<'f> {
+    fn of(keep: Keep<'f>, kept: Option<(u64, u64, u64)>) -> Self {
+        Self {
+            keep,
+            next: 0,
+            kept,
+            written: 0,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// The window of the first piece for which `fails` holds.
+    pub fn new(fails: &'f mut dyn FnMut(usize) -> bool) -> Self {
+        Self::of(Keep::Failed(fails), None)
+    }
+
+    /// The window of every byte of the object.
+    pub fn whole() -> Self {
+        Self::of(Keep::Whole, Some((0, u64::MAX, 0)))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+    /// The window of the bytes before `at` that follow the last piece ending at or before it: what
+    /// NCBI's buffer holds where its JSON stream threw at `at` (`ThrowError1`'s `DefaultFlush`).
+    pub fn tail(at: u64) -> Self {
+        Self::of(Keep::Tail(at), Some((0, at, 0)))
+    }
+
+    /// The bytes kept, or `None` where `fails` held for no piece.
+    pub fn into_bytes(self) -> Option<Vec<u8>> {
+        self.kept.map(|_| self.bytes)
+    }
+}
+
+impl PassSink for FailedWindow<'_> {
+    fn piece(&mut self, piece: &BufferPiece) {
+        let from = self.next;
+        let end = from + piece.size as u64;
+        match &mut self.keep {
+            Keep::Failed(fails) => {
+                if self.kept.is_none() {
+                    self.next = end;
+                    if fails(piece.size) {
+                        self.kept = Some((from, end + piece.leave as u64, end));
+                    }
+                }
+            }
+            Keep::Whole => {}
+            Keep::Tail(at) => {
+                self.next = end;
+                if end <= *at {
+                    // The bytes before the piece's end are no longer the tail's.
+                    let drop = (end - from).min(self.bytes.len() as u64) as usize;
+                    self.bytes.drain(..drop);
+                    self.kept = Some((end, *at, end));
+                }
+            }
+        }
+    }
+
+    fn cut(&mut self, at: u64) {
+        match self.kept {
+            Some((_, _, end)) if end > at => {
+                self.kept = None;
+                self.bytes.clear();
+            }
+            Some((from, to, end)) => {
+                self.kept = Some((from, to.min(at), end));
+                self.bytes
+                    .truncate(to.min(at).saturating_sub(from) as usize);
+            }
+            None => {}
+        }
+    }
+}
+
+impl std::io::Write for FailedWindow<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let start = self.written;
+        self.written += buf.len() as u64;
+        if let Some((from, to, _)) = self.kept {
+            let first = from.max(start).min(self.written);
+            let last = to.min(self.written).max(first);
+            self.bytes
+                .extend_from_slice(&buf[(first - start) as usize..(last - start) as usize]);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Every piece and byte of a pass, held (`PassSink`; for the tests): NCBI's pieces of an object
+/// and its bytes, as `ostream::HeldPieces` takes them, and the most bytes that the pass held:
+/// those of the pieces it gave and had not handed on yet, or those of one write.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct HeldPass {
+    pub(crate) pieces: Vec<BufferPiece>,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) most: usize,
+    /// The bytes of the pieces given.
+    given: usize,
+}
+
+#[cfg(test)]
+impl PassSink for HeldPass {
+    fn piece(&mut self, piece: &BufferPiece) {
+        self.pieces.push(piece.clone());
+        self.given += piece.size;
+        self.most = self.most.max(self.given.saturating_sub(self.bytes.len()));
+    }
+
+    fn cut(&mut self, at: u64) {
+        let mut end = 0;
+        self.pieces.retain(|piece| {
+            end += piece.size as u64;
+            end <= at
+        });
+        self.given = self.pieces.iter().map(|piece| piece.size).sum();
+        self.bytes.truncate(at as usize);
+    }
+}
+
+#[cfg(test)]
+impl std::io::Write for HeldPass {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.most = self.most.max(buf.len());
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -205,6 +392,16 @@ impl OutBuffer {
         if self.byte_block_from != usize::MAX {
             self.byte_block_from = self.byte_block_from.saturating_sub(count);
         }
+    }
+
+    /// `drop_pieces`, handing the pieces dropped on (a document written in parts,
+    /// `PieceModel::take_pieces`).
+    pub(super) fn take_pieces(&mut self, count: usize) -> Vec<BufferPiece> {
+        let rest = self.pieces.split_off(count);
+        if self.byte_block_from != usize::MAX {
+            self.byte_block_from = self.byte_block_from.saturating_sub(count);
+        }
+        std::mem::replace(&mut self.pieces, rest)
     }
 
     /// The bytes of the document that NCBI has written to its output.
@@ -328,7 +525,8 @@ impl OutBuffer {
     /// The buffer calls of one `Encoder` call that wrote `bytes` (`piece`). `posts` are the
     /// offsets in `bytes` at which NCBI posts a replaced byte (before the byte's `#`); `written`
     /// gets `written()` at each of them. The end of a document writes everything (the ASN.1
-    /// text separator after it, objostrasn.cpp:941-945).
+    /// text separator after it, objostrasn.cpp:941-945). `eol_indent` is the indentation after
+    /// every end of line of the markup in `bytes` (`Encoder::eol_indent`), `None` to count it.
     ///
     /// A call whose bytes end before the end of the buffer's room makes no write: NCBI's buffer
     /// writes to its output only in `DoReserve` (a `Skip` or `Reserve` that does not fit), in a
@@ -344,24 +542,38 @@ impl OutBuffer {
         &mut self,
         piece: Piece,
         bytes: &[u8],
+        eol_indent: Option<usize>,
         posts: &[usize],
         written: &mut Vec<u64>,
     ) {
         self.byte_block_from = usize::MAX;
-        if !(posts.is_empty() && self.add_in_room(piece, bytes)) {
-            self.put_calls(piece, bytes, posts, written);
+        if !(posts.is_empty() && self.add_in_room(piece, bytes.len(), || bytes)) {
+            self.put_calls(piece, bytes, eol_indent, posts, written);
         }
     }
 
-    /// `put` of a call without posts whose bytes end before the end of the buffer's room: adds
-    /// them and says so. `put`'s first test, which `encoder::Traced` makes itself before it calls
-    /// `put`: such a call writes no piece, so `byte_block_from` (read only after a `put`) stays.
+    /// `put` of a call without posts whose `count` bytes end before the end of the buffer's room:
+    /// adds them and says so. `put`'s first test, which `encoder::Traced` makes itself before it
+    /// calls `put`: such a call writes no piece, so `byte_block_from` (read only after a `put`)
+    /// stays. The room needs only the count; the bytes (`bytes`) are read under debug_assertions,
+    /// for the guard (`check_room`).
     #[inline(always)]
-    pub(super) fn add_in_room(&mut self, piece: Piece, bytes: &[u8]) -> bool {
-        if self.used + bytes.len() < self.capacity && Self::puts_its_bytes(self.stream, piece) {
+    pub(super) fn add_in_room<'b>(
+        &mut self,
+        piece: Piece,
+        count: usize,
+        bytes: impl FnOnce() -> &'b [u8],
+    ) -> bool {
+        if self.used + count < self.capacity && Self::puts_its_bytes(self.stream, piece) {
             #[cfg(debug_assertions)]
-            self.check_room(piece, bytes);
-            self.used += bytes.len();
+            {
+                let bytes = bytes();
+                debug_assert_eq!(bytes.len(), count, "the count differs from the bytes");
+                self.check_room(piece, bytes);
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = bytes;
+            self.used += count;
             return true;
         }
         false
@@ -387,7 +599,7 @@ impl OutBuffer {
             pieces: Vec::new(),
             ..*self
         };
-        calls.put_calls(piece, bytes, &[], &mut Vec::new());
+        calls.put_calls(piece, bytes, None, &[], &mut Vec::new());
         assert!(
             calls.pieces.is_empty()
                 && calls.written == self.written
@@ -406,10 +618,17 @@ impl OutBuffer {
 
     /// `put`'s calls one by one.
     #[inline(never)]
-    fn put_calls(&mut self, piece: Piece, bytes: &[u8], posts: &[usize], written: &mut Vec<u64>) {
+    fn put_calls(
+        &mut self,
+        piece: Piece,
+        bytes: &[u8],
+        eol_indent: Option<usize>,
+        posts: &[usize],
+        written: &mut Vec<u64>,
+    ) {
         if piece == Piece::End && self.stream == Stream::Json {
             // `EndBlock` and `PutEol`, then `EndOfWrite`'s `FlushBuffer()`.
-            self.json_markup(bytes);
+            self.json_markup(bytes, eol_indent);
             if self.used > 0 {
                 self.pieces.push(BufferPiece::new(self.used, 0));
             }
@@ -442,10 +661,10 @@ impl OutBuffer {
             return;
         }
         match self.stream {
-            Stream::AsnText => self.asn_text(piece, bytes, posts, written),
+            Stream::AsnText => self.asn_text(piece, bytes, eol_indent, posts, written),
             Stream::AsnBinary => self.asn_binary(piece, bytes, posts, written),
             Stream::Xml => self.xml(piece, bytes, posts, written),
-            Stream::Json => self.json(piece, bytes),
+            Stream::Json => self.json(piece, bytes, eol_indent),
         }
     }
 
@@ -457,9 +676,9 @@ impl OutBuffer {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:797-809
     /// (`x_WriteString`, `WriteEscapedChar` and `NameSeparator` are quoted at
     /// `json::JsonEncoder`.)
-    fn json(&mut self, piece: Piece, bytes: &[u8]) {
+    fn json(&mut self, piece: Piece, bytes: &[u8], eol_indent: Option<usize>) {
         match piece {
-            Piece::Header | Piece::Markup | Piece::End => self.json_markup(bytes),
+            Piece::Header | Piece::Markup | Piece::End => self.json_markup(bytes, eol_indent),
             Piece::Str | Piece::Enum if bytes.first() == Some(&b'"') => {
                 self.json_string(bytes);
             }
@@ -468,15 +687,16 @@ impl OutBuffer {
         }
     }
 
-    /// JSON markup: an end of line and its indentation, a key in quotes, and single bytes.
-    fn json_markup(&mut self, bytes: &[u8]) {
+    /// JSON markup: an end of line and its indentation (`eol_indent`, else counted), a key in
+    /// quotes, and single bytes.
+    fn json_markup(&mut self, bytes: &[u8], eol_indent: Option<usize>) {
         let mut i = 0;
         while i < bytes.len() {
             match bytes[i] {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = indentation(&bytes[i..], eol_indent);
                     self.skip(indent);
                     i += indent;
                 }
@@ -522,7 +742,14 @@ impl OutBuffer {
     }
 
     /// The calls of `CObjectOStreamAsn` (objostrasn.cpp).
-    fn asn_text(&mut self, piece: Piece, bytes: &[u8], posts: &[usize], written: &mut Vec<u64>) {
+    fn asn_text(
+        &mut self,
+        piece: Piece,
+        bytes: &[u8],
+        eol_indent: Option<usize>,
+        posts: &[usize],
+        written: &mut Vec<u64>,
+    ) {
         match piece {
             // `WriteId` of the type name and `PutString` of `" ::= "` (objostrasn.cpp:105-111).
             Piece::Header => {
@@ -530,7 +757,7 @@ impl OutBuffer {
                 self.skip(name);
                 self.skip(bytes.len() - name);
             }
-            Piece::Markup => self.asn_text_markup(bytes),
+            Piece::Markup => self.asn_text_markup(bytes, eol_indent),
             // `PutInt4`, `PutInt8`, `PutString` of `"TRUE"`, `PutString` of `"NULL"`.
             Piece::Number | Piece::Bool => self.skip(bytes.len()),
             Piece::Raw => self.write_reader(bytes.len()),
@@ -574,15 +801,15 @@ impl OutBuffer {
     /// The markup of ASN.1 text: `PutChar` of `,` `{` `}` and of the space after a name,
     /// `PutEol` (an end of line, then a `Skip` of the indentation), `PutString` of a member or
     /// variant name (`NextElement`, `StartBlock`, `EndBlock`, `WriteMemberId`,
-    /// objostrasn.cpp:539-561, 646-667).
-    fn asn_text_markup(&mut self, bytes: &[u8]) {
+    /// objostrasn.cpp:539-561, 646-667). The indentation is `eol_indent`, else counted.
+    fn asn_text_markup(&mut self, bytes: &[u8], eol_indent: Option<usize>) {
         let mut i = 0;
         while i < bytes.len() {
             match bytes[i] {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = indentation(&bytes[i..], eol_indent);
                     self.skip(indent);
                     i += indent;
                 }
@@ -768,7 +995,7 @@ impl OutBuffer {
                 b'\n' => {
                     self.skip(1);
                     i += 1;
-                    let indent = bytes[i..].iter().take_while(|&&b| b == b' ').count();
+                    let indent = leading_bytes(&bytes[i..], b' ');
                     self.skip(indent);
                     i += indent;
                 }
@@ -829,6 +1056,172 @@ impl OutBuffer {
     }
 }
 
+/// The indentation at the start of `bytes`, after an end of line of markup: `eol_indent`, which
+/// the encoder handed (`Encoder::eol_indent`), else the spaces there counted. Under
+/// debug_assertions the handed indentation is checked against the count.
+#[inline(always)]
+fn indentation(bytes: &[u8], eol_indent: Option<usize>) -> usize {
+    match eol_indent {
+        Some(indent) => {
+            debug_assert_eq!(
+                indent,
+                leading_bytes(bytes, b' '),
+                "the indentation handed differs from the spaces after the end of line"
+            );
+            indent
+        }
+        None => leading_bytes(bytes, b' '),
+    }
+}
+
+/// NCBI's buffer of one document of its XML stream in its standard-XML mode or of its JSON stream
+/// (`CObjectOStreamJson`): a report of outfmt 16 or 15, a side file of 14 or 13, or 12's and 15's
+/// objects, followed from the document's bytes as they are made, part after part (`feed_xml`,
+/// `feed_json`): the writes of the buffer to its output so far (`pieces`), each one insertion into
+/// the stream's output, the bytes it has written (`written`), and for JSON the ends of line fed
+/// (`lines`). A part ends between two calls of NCBI's stream (after an end tag's `>`, so that each
+/// text of the next part follows its opening tag in that part; after a JSON `}` or `]`), and the
+/// calls of a part are put one by one (`OutBuffer::xml_markup`, the tokens of
+/// `feed_json`; `put` adds a call's bytes at once only where its calls one by one would make no
+/// write, `check_room`), so a document fed in such parts gives the writes of the document fed
+/// whole.
+#[derive(Clone, Debug)]
+pub(crate) struct PieceModel {
+    buffer: OutBuffer,
+    /// XML: the file header and the root's start tag are still to come, put as one call at the
+    /// first feed (`xml_document`).
+    root: bool,
+    /// The ends of line fed.
+    lines: u64,
+}
+
+impl PieceModel {
+    /// The buffer of a whole document of the XML stream in its standard-XML mode (an outfmt 14
+    /// side file, a report of 16): the declaration and the root's start tag with its attributes,
+    /// at the start of the buffer, are one call, then the document as `xml_written_at` takes it.
+    pub(crate) fn xml_document() -> Self {
+        Self {
+            root: true,
+            ..Self::new(Stream::Xml)
+        }
+    }
+
+    /// The buffer of a document of the JSON stream.
+    pub(crate) fn json() -> Self {
+        Self::new(Stream::Json)
+    }
+
+    fn new(stream: Stream) -> Self {
+        Self {
+            buffer: OutBuffer::new(stream),
+            root: false,
+            lines: 0,
+        }
+    }
+
+    /// The XML document's next bytes `bytes` (see `xml_written_at`), with what the buffer had
+    /// written at each offset of `posts` (ascending, in `bytes`) pushed to `written`.
+    pub(crate) fn feed_xml(
+        &mut self,
+        mut bytes: &[u8],
+        posts: &[usize],
+        written: &mut Vec<u64>,
+        is_string: impl Fn(&[u8]) -> bool,
+    ) {
+        debug_assert_eq!(self.buffer.stream, Stream::Xml);
+        let mut skipped = 0;
+        if std::mem::take(&mut self.root) {
+            // The file header and the root's start tag (`WriteFileHeader`, the root's `OpenTag`
+            // with its namespace attributes): well below the buffer's 4,096 bytes.
+            skipped = find(bytes, b"<BlastOutput2")
+                .and_then(|at| find_byte(&bytes[at..], b'>').map(|end| at + end + 1))
+                .unwrap_or(0);
+            self.buffer.skip(skipped);
+            self.lines += count_byte(&bytes[..skipped], b'\n') as u64;
+            bytes = &bytes[skipped..];
+        }
+        let first = posts.partition_point(|&at| at < skipped);
+        written.resize(written.len() + first, self.buffer.written());
+        let posts: Vec<usize> = posts[first..].iter().map(|&at| at - skipped).collect();
+        xml_calls(
+            &mut self.buffer,
+            &mut self.lines,
+            bytes,
+            &posts,
+            written,
+            is_string,
+            usize::MAX,
+        );
+    }
+
+    /// The JSON document's next bytes `bytes`: an end of line and its indentation, strings in
+    /// quotes (`json_string`), single bytes of markup, and a keyword value (a number, `true`,
+    /// `false`) as one `PutString`.
+    pub(crate) fn feed_json(&mut self, bytes: &[u8]) {
+        debug_assert_eq!(self.buffer.stream, Stream::Json);
+        let buffer = &mut self.buffer;
+        // Counted here and added at the end, as `xml_calls` counts.
+        let mut lines = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    lines += 1;
+                    buffer.skip(1);
+                    i += 1;
+                    let indent = leading_bytes(&bytes[i..], b' ');
+                    buffer.skip(indent);
+                    i += indent;
+                }
+                b'"' => i += buffer.json_string(&bytes[i..]),
+                b'{' | b'}' | b'[' | b']' | b',' | b':' | b' ' => {
+                    buffer.skip(1);
+                    i += 1;
+                }
+                _ => {
+                    let value =
+                        find_first(&bytes[i..], |b| matches!(b, b',' | b'\n' | b']' | b'}'))
+                            .unwrap_or(bytes.len() - i);
+                    buffer.put_string(value);
+                    i += value;
+                }
+            }
+        }
+        self.lines += lines;
+    }
+
+    /// The document's end (`EndOfWrite`): the buffer writes what it holds.
+    pub(crate) fn end(&mut self) {
+        self.buffer.end_of_write();
+    }
+
+    /// The writes of the buffer to its output so far, in order.
+    pub(crate) fn pieces(&self) -> &[BufferPiece] {
+        self.buffer.pieces()
+    }
+
+    /// The bytes of the document that the buffer has written to its output.
+    pub(crate) fn written(&self) -> u64 {
+        self.buffer.written()
+    }
+
+    /// The ends of line fed.
+    pub(crate) fn lines(&self) -> u64 {
+        self.lines
+    }
+
+    /// Takes the first `count` writes of the buffer (`pieces`), handed on: a document written in
+    /// parts keeps only the writes of the part being made.
+    pub(crate) fn take_pieces(&mut self, count: usize) -> Vec<BufferPiece> {
+        self.buffer.take_pieces(count)
+    }
+
+    /// The writes of the buffer, all of them (`pieces`).
+    pub(crate) fn into_pieces(self) -> Vec<BufferPiece> {
+        self.buffer.pieces
+    }
+}
+
 /// The bytes of `document`, a document of NCBI's XML stream in its standard-XML mode without a
 /// file header (a `BlastOutput2` of outfmt 16), that NCBI's buffer had written to its output at
 /// each offset of `posts` (ascending): the stream's calls taken back from the document's bytes
@@ -841,98 +1234,76 @@ pub(crate) fn xml_written_at(
     posts: &[usize],
     is_string: impl Fn(&[u8]) -> bool,
 ) -> Vec<u64> {
-    let mut buffer = OutBuffer::new(Stream::Xml);
+    let mut pieces = PieceModel::new(Stream::Xml);
     let mut written = Vec::with_capacity(posts.len());
     xml_calls(
-        &mut buffer,
+        &mut pieces.buffer,
+        &mut pieces.lines,
         document,
         posts,
         &mut written,
         is_string,
         posts.len(),
     );
-    written.resize(posts.len(), buffer.written());
+    written.resize(posts.len(), pieces.written());
     written
 }
 
 /// NCBI's writes of its buffer of the whole `document` of its XML stream in its standard-XML mode
-/// (an outfmt 14 side file: the declaration and the root's start tag with its attributes, at the
-/// start of the buffer, then a document as `xml_written_at` takes it), each one insertion into
-/// the stream's output, the last `EndOfWrite`'s.
+/// (`PieceModel::xml_document`), each one insertion into the stream's output, the last
+/// `EndOfWrite`'s.
 pub(crate) fn xml_pieces(document: &[u8], is_string: impl Fn(&[u8]) -> bool) -> Vec<BufferPiece> {
-    let mut buffer = OutBuffer::new(Stream::Xml);
-    // The file header and the root's start tag (`WriteFileHeader`, the root's `OpenTag` with its
-    // namespace attributes): well below the buffer's 4,096 bytes.
-    let root = find(document, b"<BlastOutput2")
-        .and_then(|at| find_byte(&document[at..], b'>').map(|end| at + end + 1))
-        .unwrap_or(0);
-    buffer.skip(root);
-    xml_calls(
-        &mut buffer,
-        &document[root..],
-        &[],
-        &mut Vec::new(),
-        is_string,
-        usize::MAX,
-    );
-    buffer.end_of_write();
-    buffer.pieces
+    let mut pieces = PieceModel::xml_document();
+    pieces.feed_xml(document, &[], &mut Vec::new(), is_string);
+    pieces.end();
+    pieces.into_pieces()
 }
 
 /// NCBI's writes of its buffer of the whole `document` of its JSON stream (`CObjectOStreamJson`:
-/// an outfmt 13 side file, or 12's and 15's objects), taken back from the bytes: an end of line
-/// and its indentation, strings in quotes (`json_string`), single bytes of markup, and a keyword
-/// value (a number, `true`, `false`) as one `PutString`; the last write is `EndOfWrite`'s.
+/// an outfmt 13 side file, or 12's and 15's objects), taken back from the bytes
+/// (`PieceModel::feed_json`); the last write is `EndOfWrite`'s.
 pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
-    let mut buffer = OutBuffer::new(Stream::Json);
-    let mut i = 0;
-    while i < document.len() {
-        match document[i] {
-            b'\n' => {
-                buffer.skip(1);
-                i += 1;
-                let indent = document[i..].iter().take_while(|&&b| b == b' ').count();
-                buffer.skip(indent);
-                i += indent;
-            }
-            b'"' => i += buffer.json_string(&document[i..]),
-            b'{' | b'}' | b'[' | b']' | b',' | b':' | b' ' => {
-                buffer.skip(1);
-                i += 1;
-            }
-            _ => {
-                let value = find_first(&document[i..], |b| matches!(b, b',' | b'\n' | b']' | b'}'))
-                    .unwrap_or(document.len() - i);
-                buffer.put_string(value);
-                i += value;
-            }
-        }
-    }
-    buffer.end_of_write();
-    buffer.pieces
+    let mut pieces = PieceModel::json();
+    pieces.feed_json(document);
+    pieces.end();
+    pieces.into_pieces()
 }
 
 /// The calls of NCBI's XML stream for `document` (see `xml_written_at`), with what it had written
-/// at each of `posts` in `written`, until `limit` of them are known.
+/// at each of `posts` in `written`, until `limit` of them are known. A part after the first
+/// starts at markup (the part before ended after an end tag, `PieceModel`), so each text's
+/// opening tag is in its part; `lines` counts its ends of line (every raw one is markup: the
+/// stream writes a string's as `&#xa;`). A call without a post is put without any
+/// (`OutBuffer::put`'s `posts`), and `written` grows only at a call with posts, so only such a
+/// call checks `limit`.
 fn xml_calls(
     buffer: &mut OutBuffer,
+    lines: &mut u64,
     document: &[u8],
     posts: &[usize],
     written: &mut Vec<u64>,
     is_string: impl Fn(&[u8]) -> bool,
     limit: usize,
 ) {
+    if written.len() >= limit {
+        return;
+    }
     let mut next_post = 0;
+    // The offset of the next post, past the document once none is left.
+    let mut post_at = posts.first().copied().unwrap_or(usize::MAX);
+    let mut line_count = 0;
     let mut i = 0;
+    // The name of the last opening tag.
     let mut tag: &[u8] = &[];
-    while i < document.len() && written.len() < limit {
+    while i < document.len() {
         let start = i;
         // The tags (ends of line with their indentation, opening and closing tags).
         loop {
             match document.get(i) {
                 Some(b'\n') => {
+                    line_count += 1;
                     i += 1;
-                    i += document[i..].iter().take_while(|&&b| b == b' ').count();
+                    i += leading_bytes(&document[i..], b' ');
                 }
                 Some(b'<') => {
                     let end =
@@ -953,17 +1324,27 @@ fn xml_calls(
         } else {
             Piece::Number
         };
-        let mut here = Vec::new();
-        while next_post < posts.len() && posts[next_post] < text_end.max(i + 1) {
-            here.push(posts[next_post] - start);
-            next_post += 1;
+        let call_end = text_end.max(i + 1);
+        if post_at < call_end {
+            let mut here = Vec::new();
+            while next_post < posts.len() && posts[next_post] < call_end {
+                here.push(posts[next_post] - start);
+                next_post += 1;
+            }
+            post_at = posts.get(next_post).copied().unwrap_or(usize::MAX);
+            buffer.put(piece, &document[start..text_end], None, &here, written);
+            if written.len() >= limit {
+                break;
+            }
+        } else {
+            buffer.put(piece, &document[start..text_end], None, &[], written);
         }
-        buffer.put(piece, &document[start..text_end], &here, written);
         i = text_end.max(i);
         if i == start {
             break;
         }
     }
+    *lines += line_count;
 }
 
 #[cfg(test)]

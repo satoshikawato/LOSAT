@@ -1,17 +1,16 @@
 use super::*;
+use crate::blast_formatter::tabular::LoaderRun;
 
 // A stored gap residue is a `-` at a column where the row has letters; a gap column's `-` is
 // not one.
 #[test]
 fn stored_gap_columns_are_letters_shown_as_gaps() {
-    let ds = PairDenseg {
-        starts: vec![0, 0, -1, 3, 3, 5],
-        lens: vec![3, 2, 2],
-        strands: [Strand::Unknown, Strand::Unknown],
-        widths: [1, 1],
-        first_minus: false,
-        translated: false,
-    };
+    let ds = PairDenseg::new(
+        &[0, 0, -1, 3, 3, 5],
+        [3, 2, 2],
+        [Strand::Unknown, Strand::Unknown],
+        [1, 1],
+    );
     // Query row: letters, then a gap of 2, then letters; its `-` at column 1 is a residue.
     assert_eq!(stored_gap_columns(&ds, b"A-C--DE", 0), vec![1]);
     // Subject row: letters everywhere; its `-` at columns 3 and 6 are residues.
@@ -19,18 +18,48 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
     assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
 }
 
+// `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a
+// source as dev's `Option<(u32, u32)>`, and gives each position back whole: 0, 2^31, 2^32 - 3,
+// 2^32 - 2, 2^32 - 1, 2^32 + 15 and 2^33 (a range of letters holds no NCBI -1). A range that
+// grows down from a wide start reads its new start.
+#[test]
+fn checked_extents_round_trip_in_four_bytes_a_position() {
+    let ranges: [(u64, u64); 4] = [
+        (0, 1 << 31),
+        ((1 << 32) - 3, (1 << 32) - 2),
+        ((1 << 32) - 1, (1 << 32) + 15),
+        (1 << 33, (1 << 33) + 7),
+    ];
+    let mut checked = CheckedExtents::new(ranges.len() + 1);
+    for (source, &range) in ranges.iter().enumerate() {
+        assert_eq!(checked.get(source), None);
+        checked.set(source, range);
+    }
+    for (source, &range) in ranges.iter().enumerate() {
+        assert_eq!(checked.get(source), Some(range), "source {source}");
+    }
+    assert_eq!(checked.get(ranges.len()), None);
+    checked.set(3, (5, (1 << 33) + 7));
+    assert_eq!(checked.get(3), Some((5, (1 << 33) + 7)));
+    checked.set(0, (0, 9));
+    assert_eq!(checked.get(0), Some((0, 9)));
+    assert_eq!(
+        std::mem::size_of_val(&*checked.stored),
+        12 * (ranges.len() + 1),
+        "12 bytes a subject source"
+    );
+}
+
 // The subject letters that the rows read (`row_extent` of row 1): from the first to the last
 // letter of row 1.
 #[test]
 fn row_extent_spans_row_one() {
-    let ds = PairDenseg {
-        starts: vec![10, 20, 13, -1, 15, 23],
-        lens: vec![3, 2, 4],
-        strands: [Strand::Plus, Strand::Plus],
-        widths: [1, 1],
-        first_minus: false,
-        translated: false,
-    };
+    let ds = PairDenseg::new(
+        &[10, 20, 13, -1, 15, 23],
+        [3, 2, 4],
+        [Strand::Plus, Strand::Plus],
+        [1, 1],
+    );
     assert_eq!(row_extent(&ds, 1), Some((20, 26)));
 }
 
@@ -243,9 +272,14 @@ fn plan_of(
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
-        sorted_placeholders: Vec::new(),
+        placeholders: Vec::new(),
         query_id: None,
         run_ids: Vec::new(),
+        table_unchecked: false,
+        table_rows: 0,
+        sorted_table: false,
+        sort_failures: None,
+        sources_before: 0,
         row_ids: std::collections::HashMap::new(),
         mask_mismatch: false,
     }
@@ -386,9 +420,9 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     let (nucl_value, nucl_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", false)]);
     let nucl_queries = query_entries_of(&nucl_value, nucl_count);
-    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[]);
+    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default());
     let mut nucl_subject = kcd8_gi_subject();
-    described_by_query(&mut nucl_subject, &nucl_scope).unwrap();
+    described_by_query(&mut nucl_subject, &nucl_scope, None).unwrap();
     assert!(nucl_subject.described_by_other());
     assert!(!nucl_subject.description_protein(false));
     check_pairwise_parsed(&nucl_subject, HitLoad::Loaded, false, false, oid, PROGRAM).unwrap();
@@ -398,9 +432,9 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 
     let (prot_value, prot_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", true)]);
     let prot_queries = query_entries_of(&prot_value, prot_count);
-    let prot_scope = ScopeBioseqs::new(&prot_queries, &[]);
+    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default());
     let mut prot_subject = kcd8_gi_subject();
-    described_by_query(&mut prot_subject, &prot_scope).unwrap();
+    described_by_query(&mut prot_subject, &prot_scope, None).unwrap();
     let err = check_pairwise_parsed(&prot_subject, HitLoad::Loaded, true, false, oid, PROGRAM)
         .unwrap_err();
     let message = format!("{err:#}");
@@ -411,22 +445,96 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 }
 
 // Where two query Bioseqs of the request share the handle of a database sequence's display id
-// (for example `lcl|kcd8` and `lcl|KCD8`), `described_by_query` refuses the ambiguity explicitly.
+// (for example `lcl|kcd8` and `lcl|KCD8`), the scope finds the first added (`x_FindBestTSE`
+// keeps the static TSE of the lowest blob order; item L2Q of line RG-F3, 2026-12-05: NCBI BLAST+
+// 2.17.0 shows query 1 for two query Bioseqs of one id), whose title describes the subject. NCBI's
+// bytes: the rows `l2q_disp_b_pd_0` and `l2q_disp_b_0` of tests/blast_formatter/cases.tsv
+// (`lcl|KCD8` added first describes the subject `kcd8`).
 #[test]
-fn described_by_query_refuses_display_id_naming_several_query_bioseqs() {
+fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
     let (value, count) = parse_query_bioseqs(&[
         query_seq("kcd8", "first", true),
         query_seq("KCD8", "second", true),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[]);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     let mut subject = kcd8_gi_subject();
-    let err = described_by_query(&mut subject, &scope).unwrap_err();
-    let message = format!("{err:#}");
-    assert!(
-        message.contains("a display id that names several query Bioseqs of the request"),
-        "{message}"
+    described_by_query(&mut subject, &scope, None).unwrap();
+    assert!(subject.described_by_other());
+    let (_, title, _) = subject.description_line(true);
+    assert_eq!(title.text, b"first");
+}
+
+// The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
+// queries' order): a query that has some reads its own, every other query none.
+#[test]
+fn the_writer_reads_the_other_rows_kept_for_its_query() {
+    let other_rows: OtherRows = vec![
+        (1, vec![(SeqKey::Query, true)]),
+        (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
+    ];
+    for q in [0, 2, 3, 5, 9] {
+        assert!(other_rows_of(&other_rows, q).is_empty(), "query {q}");
+    }
+    assert_eq!(other_rows_of(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(
+        other_rows_of(&other_rows, 4),
+        &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
     );
+    assert!(other_rows_of(&Vec::new(), 0).is_empty());
+}
+
+/// The query rows of the other molecule than the subjects' or the section's rows' that the
+/// pre-pass keeps for a query (`validate_object_hits`) reach its section's writer
+/// (`other_rows_of`): the query-anchored report of a BLASTP archive whose Seq-align's query id
+/// names a nucleotide query sequence, and of a BLASTN archive whose names a protein one, gives
+/// NCBI's bytes (the rows `l2q_bpng2_1` and `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with
+/// LOSAT's version statement; NCBI BLAST+ 2.17.0).
+#[test]
+fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
+    let rows = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
+    for (archive, row) in [("l2q_bpng2", "l2q_bpng2_1"), ("l2q_bnpg1", "l2q_bnpg1_1")] {
+        let bytes = std::fs::read(format!("{rows}/in/{archive}.asn")).unwrap();
+        let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", "1"]
+            .iter()
+            .map(Into::into)
+            .collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut &bytes[..], &mut out, &mut err);
+        assert_eq!((status, err.as_slice()), (0, &b""[..]), "{row}");
+        // NCBI's bytes with LOSAT's version statement (`crate::wording`).
+        let ncbi = std::fs::read(format!("{rows}/ncbi/{row}.out")).unwrap();
+        let ncbi = crate::wording::losat_output_bytes(&ncbi);
+        assert!(out == *ncbi, "{row}:\n{}", String::from_utf8_lossy(&out));
+    }
+}
+
+/// The pre-pass (`other_query_rows`) keeps a query row of the other molecule than the section's
+/// rows even where no subject is of the other molecule than that row: in a BLASTP section
+/// (`rows_protein`) whose only subject is a nucleotide query's record (`SubjectSource::Query`), the
+/// block's protein query is kept as a protein (the subject is a nucleotide) and its nucleotide row
+/// as a nucleotide, though no subject is a protein (blast_formatter rows `l2q_bnn_*`: NCBI shows
+/// that row at width 3). A rule by the subjects only would leave the row unmarked, and the section
+/// would give it the rows' molecule (a protein, width 1).
+#[test]
+fn a_query_row_of_the_other_molecule_than_the_rows_is_kept_whatever_the_subjects() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein query", true),
+        query_seq("q2", "nucleotide row", false),
+        query_seq("q3", "nucleotide subject", false),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let lookups = QueryLookups::new();
+    let sources = [SubjectSource::Query(2)];
+    let rows = other_query_rows(
+        &queries[0],
+        &[SeqKey::Query, SeqKey::Row(1), SeqKey::Row(1)],
+        (&queries, &lookups),
+        (&[], &sources, &[0]),
+        None,
+        (None, true),
+    );
+    assert_eq!(rows, [(SeqKey::Query, true), (SeqKey::Row(1), false)]);
 }
 
 #[test]
@@ -466,4 +574,187 @@ fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
     let (bare, v1, v2) = (genbank(None), genbank(Some(1)), genbank(Some(2)));
     assert!(mismatch(&v2, &[(&bare, &v1)]));
     assert!(!mismatch(&v1, &[(&bare, &v1)]));
+}
+
+// No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40): NCBI
+// BLAST+ 2.17.0 writes a subject position of 2^31 or more of an archive as a negative `int`.
+/// The HSP of a translated archive's Std-seg (`pairwise_hit`: the pairwise report's, with the
+/// rows' letters, and the query-anchored reports', without) whose subject row starts at 2^31 or
+/// ends at 2^32 - 2: its subject's ends are their true 1-based positions (from the high end on the
+/// minus strand), its frame is that of its first nucleotide in the subject's true length, and the
+/// subject's codons past 2^31 are read; the query's row keeps its positions. A TBLASTN Std-seg (a protein query) and a
+/// TBLASTX one (a nucleotide query of frame +1).
+#[test]
+fn translated_archive_hits_keep_subject_positions_past_int4() {
+    use crate::core::subject_pos::SubjectPos;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    use crate::report::tabular_seqalign::{RowSequence, RowSource};
+    // ATG CGT AAA GTT CTG: MRKVL; its reverse complement, held on the plus strand.
+    const CODONS: &[u8] = b"ATGCGTAAAGTTCTG";
+    const MINUS: &[u8] = b"CAGAACTTTACGCAT";
+    let codes = GeneticCodes::new(1, 1);
+    for translated in [Translated::Tblastn, Translated::Tblastx] {
+        let tblastx = translated == Translated::Tblastx;
+        let (query_letters, query_to, query_strand): (&[u8], u64, &str) = if tblastx {
+            (CODONS, 14, "plus")
+        } else {
+            (b"MRKVL", 4, "unknown")
+        };
+        for s0 in [1u64 << 31, (1u64 << 32) - 16] {
+            for minus in [false, true] {
+                let text = format!(
+                    "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int \
+                     61 }}, {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, {{ id str \
+                     \"bit_score\", value real {{ 1105, 10, -1 }} }}, {{ id str \"num_ident\", \
+                     value int 5 }} }}, segs std {{ {{ dim 2, ids {{ local str \"q1\", local str \
+                     \"s1\" }}, loc {{ int {{ from 0, to {query_to}, strand {query_strand}, id \
+                     local str \"q1\" }}, int {{ from {s0}, to {}, strand {}, id local str \"s1\" \
+                     }} }} }} }} }}",
+                    s0 + 14,
+                    if minus { "minus" } else { "plus" }
+                );
+                let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+                assert!(posts.is_empty(), "{posts:?}");
+                let value = value.expect("a Seq-align");
+                let read = read_set(&[V::new(named::SEQ_ALIGN, &value)], false);
+                let ds = read[0].dense_seg(tblastx).expect("a Dense-seg");
+                assert_eq!(ds.widths, translated.widths(), "{translated:?}");
+                assert!(ds.starts().eq([0, s0 as SubjectPos]), "{translated:?}");
+                let subject_length = usize::try_from(s0 + 15).expect("a 64-bit usize");
+                let context = HitContext {
+                    nucleotide: false,
+                    rows_nucleotide: false,
+                    matrix: ScoringMatrix::Blosum62,
+                    query_length: query_letters.len(),
+                    subject_length,
+                    title: b"",
+                    translated: Some(translated),
+                    table: None,
+                };
+                let letters = RowLetters {
+                    query: RowSequence {
+                        letters: RowSource::Held(query_letters, 0),
+                        size: query_letters.len() as u64,
+                        protein: !tblastx,
+                    },
+                    subject: RowSequence {
+                        letters: RowSource::Held(if minus { MINUS } else { CODONS }, s0),
+                        size: s0 + 15,
+                        protein: false,
+                    },
+                    codes: codes.display_for_widths(ds.widths),
+                };
+                let (first, last) = (s0 as usize + 1, s0 as usize + 15);
+                let subject_ends = if minus { (last, first) } else { (first, last) };
+                let case = format!("{translated:?} {s0} minus {minus}");
+                for letters in [Some(&letters), None] {
+                    let mut scratch = HspScratch::new();
+                    let hit = pairwise_hit(&read[0], &ds, 0, 0, &context, letters, &mut scratch)
+                        .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
+                    assert_eq!((hit.hit.s_start, hit.hit.s_end), subject_ends, "{case}");
+                    assert_eq!(
+                        (hit.hit.q_start, hit.hit.q_end),
+                        (1, query_letters.len()),
+                        "{case}"
+                    );
+                    assert_eq!(hit.query_frame, tblastx.then_some(1), "{case}");
+                    // The frame of the first nucleotide's position (`GetFrame`): on the minus
+                    // strand from the subject's true length, of which the row ends at the last
+                    // letter (NCBI's `int` length would give 0 or -2 here).
+                    let subject_frame = if minus { -1 } else { (s0 % 3 + 1) as i8 };
+                    assert_eq!(hit.subject_frame, Some(subject_frame), "{case}");
+                    let rows = letters.map(|_| "MRKVL".to_string());
+                    assert_eq!((&hit.query_seq, &hit.subject_seq), (&rows, &rows), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// A read error of a TBLASTN `-db` HSP whose database sequence's Seq-id names a query's record
+/// (`SubjectSource::Query`: the database sequence p1 in query p3's block of
+/// `tests/blast_formatter/in/kb12g_tn_d7_db.asn`) is refused with the alignment reader's own
+/// words, as the same read error of another database sequence's HSP (z1 in the same block), in
+/// the pairwise and query-anchored reports: exit status 1. Each HSP's Std-seg is split in two,
+/// the second with a subject interval that runs backwards past 2^32 - 1, so that the subject row
+/// still has letters (where every interval of the row runs backwards, NCBI's `GetSeqRange`
+/// throws `Row is empty` before the reader).
+#[test]
+fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
+    use std::ffi::OsString;
+    const P32: u64 = 1 << 32;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
+    let archive =
+        std::fs::read_to_string(format!("{dir}/in/kb12g_tn_d7_db.asn")).expect("the fixture");
+    // The lib tests run in the crate's directory: the database's name is made absolute.
+    let named = "subject database \"in/db/kb12g_tn7\",";
+    assert_eq!(archive.matches(named).count(), 1);
+    let database = format!("{dir}/in/db/kb12g_tn7").replace('"', "\"\"");
+    let archive = archive.replacen(named, &format!("subject database \"{database}\","), 1);
+    // One Std-seg of query p3's block: the query's interval, then the subject's.
+    let (i10, i12, i14, i16) = (
+        " ".repeat(10),
+        " ".repeat(12),
+        " ".repeat(14),
+        " ".repeat(16),
+    );
+    let int = |from: u64, to: u64, strand: &str, id: &str| {
+        format!(
+            "int {{\n{i16}from {from},\n{i16}to {to},\n{i16}strand {strand},\n{i16}id local str \
+             \"{id}\"\n{i14}}}"
+        )
+    };
+    let segment = |subject: &str, [q_from, q_to, s_from, s_to]: [u64; 4]| {
+        format!(
+            "{{\n{i12}dim 2,\n{i12}ids {{\n{i14}local str \"p3\",\n{i14}local str \"{subject}\"\n\
+             {i12}}},\n{i12}loc {{\n{i14}{},\n{i14}{}\n{i12}}}\n{i10}}}",
+            int(q_from, q_to, "unknown", "p3"),
+            int(s_from, s_to, "plus", subject),
+        )
+    };
+    let run = |subject: &str, whole: [u64; 4], split: [[u64; 4]; 2]| {
+        let original = segment(subject, whole);
+        assert_eq!(archive.matches(&original).count(), 1, "{subject}");
+        let halves = format!(
+            "{},\n{i10}{}",
+            segment(subject, split[0]),
+            segment(subject, split[1])
+        );
+        let edited = archive.replacen(&original, &halves, 1);
+        ["0", "1"].map(|outfmt| {
+            let words: Vec<OsString> = ["-archive", "-", "-outfmt", outfmt]
+                .iter()
+                .map(OsString::from)
+                .collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let status = super::super::run_with(&words, &mut edited.as_bytes(), &mut out, &mut err);
+            (status, out.len(), String::from_utf8(err).expect("UTF-8"))
+        })
+    };
+    // p1 names query p1's record; z1 names none.
+    let query_named = run(
+        "p1",
+        [8, 34, 134, 214],
+        [[8, 20, 134, 172], [21, 34, P32 + 500, P32 + 459]],
+    );
+    let other = run(
+        "z1",
+        [8, 63, 134, 301],
+        [[8, 20, 134, 172], [21, 63, P32 + 500, P32 + 372]],
+    );
+    for (outfmt, (got, other)) in ["0", "1"].into_iter().zip(query_named.iter().zip(&other)) {
+        let (status, out, err) = got;
+        assert_eq!((*status, *out), (1, 0), "outfmt {outfmt}: {err}");
+        assert!(
+            err.contains(
+                "a Std-seg row with an interval that runs backwards and a position past 2^32 - 1"
+            ),
+            "outfmt {outfmt}: {err}"
+        );
+        assert_eq!(got, other, "outfmt {outfmt}");
+    }
 }

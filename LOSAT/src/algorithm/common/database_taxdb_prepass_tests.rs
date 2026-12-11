@@ -2900,7 +2900,7 @@ fn the_xml2_lookups_leave_the_cache_slot_to_the_loads() {
             .collect();
         let ordinals: Vec<u32> = (0..db.num_seqs()).collect();
         let reported: std::collections::BTreeSet<usize> = ranks.iter().copied().collect();
-        read_reported_taxonomy(db, run, &ordinals, &reported, &parsed, "BLASTN").map(|_| ())
+        read_reported_taxonomy(db, run, &ordinals, &reported, &parsed, ("BLASTN", true)).map(|_| ())
     };
     for taxdb in ["offset_last_past_end", "good", "bad_magic"] {
         let db = open(taxdb);
@@ -2929,7 +2929,7 @@ fn the_xml2_lookups_leave_the_cache_slot_to_the_loads() {
             &ordinals,
             &reported,
             no_parsed,
-            "BLASTN",
+            ("BLASTN", true),
         );
         assert!(result.is_ok(), "{ranks:?}");
     }
@@ -4917,7 +4917,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &ordinals,
         &reported,
         &wrapped_open,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .unwrap();
     assert!(notes_open.open.is_empty());
@@ -4946,7 +4946,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &[0, 1, 2],
         &[0usize].into_iter().collect(),
         &wrapped_nc,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .unwrap();
     assert!(notes_nc.open.is_empty());
@@ -4982,7 +4982,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &all_ordinals,
         &all_reported,
         &wrapped_col,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .err()
     .expect("secondary XML2/JSON on colliding volume must refuse");
@@ -5658,7 +5658,7 @@ fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_
         );
         let shown = holders
             .shown(
-                &loads,
+                loads.merged(),
                 0,
                 (2, &*subject),
                 (HolderTables::default(), Default::default()),

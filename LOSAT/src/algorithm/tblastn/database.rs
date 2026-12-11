@@ -316,7 +316,7 @@ impl TblastnDatabase {
             &reported.ordinals,
             &ranks,
             &reported.parsed,
-            PROGRAM,
+            (PROGRAM, true),
         )?;
         Ok(XmlTaxa {
             taxids,
@@ -1290,17 +1290,13 @@ fn cut_check(
     let (_, reads, loads) = report_loads(database, titles, &cut, reading, &batches, has_nullb)?;
     let shown = reading.formats.prefetch.shown;
     let taxdb = shown.pairwise && database.db.taxdb_found();
-    let facts = (
-        ordinal,
-        taxdb,
-        scope_finds(reading.seen, &cut, ordinal).every,
-    );
+    let every = scope_finds(reading.seen, &cut, ordinal).every;
+    let (load, seen_by_scope) = loads.load_seen(ordinal as usize, every);
+    let facts = (ordinal, taxdb, seen_by_scope);
     let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The subject's own record: `title_stop` runs before the holders are known
     // (`ShownHolders::shown` in `reported_subjects`).
-    let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
-        loads.load_seen(ordinal as usize, facts.2)
-    });
+    let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || load);
     let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
     let refusal = check_parsed(database, written, (shown, lookups), &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
@@ -1781,8 +1777,9 @@ pub(super) fn reported_subjects(
                 let taxdb =
                     shown.pairwise && *taxdb_found.get_or_insert_with(|| database.db.taxdb_found());
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
+                let (load, seen_by_scope) = loads.load_seen(ordinal as usize, finds.every);
                 let shown_bioseq = holders.shown(
-                    &loads,
+                    loads.merged(),
                     ordinal as usize,
                     (ordinal, subject),
                     (shown.holder_tables, finds),
@@ -1791,7 +1788,7 @@ pub(super) fn reported_subjects(
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load_seen(ordinal as usize, finds.every),
+                    || load,
                 );
                 read_ordinal = written.ordinal;
                 // Outfmt 0 to 4 and the tables that print the search's identities without rows
@@ -1814,7 +1811,7 @@ pub(super) fn reported_subjects(
                         (letters, shown.holder_tables),
                     )?;
                 }
-                let facts = (ordinal, taxdb, finds.every);
+                let facts = (ordinal, taxdb, seen_by_scope);
                 let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
                 check_parsed(database, written, (shown, lookups), &reads, facts)?;
                 if parsed.is_empty() {
@@ -1937,10 +1934,10 @@ pub(super) fn reported_subjects(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct HeldReach {
     /// The highest base (from 1) of a plus frame's places.
-    plus: i32,
+    plus: i64,
     /// The highest base of a minus frame's places in a subject of no bases (0 or less), if an
     /// HSP is on one.
-    minus: Option<i32>,
+    minus: Option<i64>,
 }
 
 impl HeldReach {
@@ -1971,8 +1968,9 @@ impl HeldReach {
     }
 
     /// The highest base of the places in a subject of `length` bases.
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
     fn end(self, length: usize) -> Result<usize> {
-        let length = i32::try_from(length).context("TBLASTN subject length out of range")?;
+        let length = i64::try_from(length).context("TBLASTN subject length out of range")?;
         let end = self
             .minus
             .map_or(self.plus, |minus| self.plus.max(length + minus));
@@ -2138,7 +2136,7 @@ fn x_list_parts(
     prefetches: bool,
     strings: bool,
 ) -> Result<shared::LoadedParts> {
-    let subject_len = i32::try_from(length)?;
+    let subject_len = crate::core::subject_pos::SubjectPos::try_from(length)?;
     let mut parts = shared::LoadedParts::default();
     for linked in &list.hsps.hsps {
         let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, subject_len);

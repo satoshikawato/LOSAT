@@ -123,6 +123,7 @@ fn non_utf8_option_value_is_kept_verbatim() {
         crate::cli::try_parse_with_own_start(
             argv,
             &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
+            None,
         )
     };
     for dry_run in [true, false] {

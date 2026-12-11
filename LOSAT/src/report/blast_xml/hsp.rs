@@ -3,6 +3,7 @@
 
 use super::matrix::FormattingMatrix;
 use super::records::QueryMask;
+use crate::core::subject_pos::SubjectPos;
 
 /// `sprintf` with the format "%.*g" and the precision 6, then `atof` (blastxml_format.cpp:131-136):
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:119-124
@@ -169,15 +170,22 @@ pub fn recount(
 
 /// `s_GetTranslationFrame` (blastxml_format.cpp:85-97) on the 1-based endpoints of a translated
 /// HSP's interval in a record (`start` the lower, `end` the higher) of `length` letters: the
-/// reading frame by the record's own coordinates, whatever interval was searched.
+/// reading frame by the record's own coordinates, whatever interval was searched. The
+/// positions are [`SubjectPos`] (a subject's record may hold 2^31 letters or more); the frame is
+/// -3 to 3.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:88-96
-pub fn translation_frame(plus_strand: bool, start: i32, end: i32, length: i32) -> i32 {
-    if plus_strand {
+pub fn translation_frame(
+    plus_strand: bool,
+    start: SubjectPos,
+    end: SubjectPos,
+    length: SubjectPos,
+) -> i32 {
+    (if plus_strand {
         (start - 1) % 3 + 1
     } else {
         -((length - end) % 3 + 1)
-    }
+    }) as i32
 }
 
 #[cfg(test)]

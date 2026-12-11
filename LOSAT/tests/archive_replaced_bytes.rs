@@ -1,19 +1,24 @@
 //! The BLAST archive (outfmt 11, `ARCHIVE_FORMAT` text, `bin`, `xml`) and the search strategy
-//! (`-export_search_strategy`) of the five searches with strings that NCBI's serial streams do not
-//! write as they are: a byte outside `0x20..=0x7E` in ASN.1 text and binary, a control byte other
-//! than TAB, LF and CR in XML. NCBI writes `#` and posts `Error: (803.7) [<program>] <stack
-//! trace>` / `Bad char [0x<hex>] in string at line N|byte N` / the string for each byte; the posts
-//! of a search strategy request are messages of the batch's archive. Each row of
-//! `tests/archive_replaced/cases.tsv` gives NCBI BLAST+ 2.17.0's output file, standard output,
-//! standard error, strategy file and log file, frozen in `tests/archive_replaced/ncbi/<name>.*`
-//! (probe of line RG, item K4b, 2026-11-14, the local official release; an absent file is
-//! empty), and its exit status (`<name>.rc`, 0 when absent). NCBI is not run here. The titles (`é`, DEL, 0xFF), a `-parse_deflines`
-//! local id with DEL, the `-db` name `in/dé/ndb` and the `-window_masker_db` paths `in/wé/...`
-//! and `in/w\x01/...` come from `in/` and from the database and counts files that the test puts
-//! under those names in a directory of its own (the repository holds no such names; the
-//! control byte's directory only on Unix). Every row without `-logfile` and
-//! `-export_search_strategy` runs through the library API too (`examples/library_command_line`),
-//! with the same bytes.
+//! (`-export_search_strategy`) of the five searches and of `psiblast -in_pssm` with strings that
+//! NCBI's serial streams do not write as they are: a byte outside `0x20..=0x7E` in ASN.1 text and
+//! binary, a control byte other than TAB, LF and CR in XML. NCBI writes `#` and posts `Error:
+//! (803.7) [<program>] <stack trace>` / `Bad char [0x<hex>] in string at line N|byte N` / the
+//! string for each byte; the posts of a search strategy request are messages of the batch's
+//! archive. Each row of `tests/archive_replaced/cases.tsv` gives NCBI BLAST+ 2.17.0's output file,
+//! standard output, standard error, strategy file and log file, frozen in
+//! `tests/archive_replaced/ncbi/<name>.*` (probe of line RG, item K4b, 2026-11-14, the local
+//! official release; the rows `ps_*`: line WQA-AR item D65, 2026-12-08, the official release on ws;
+//! an absent file is empty), and its exit status (`<name>.rc`, 0 when absent). NCBI is not run
+//! here. The titles (`é`, DEL, 0xFF), a `-parse_deflines` local id with DEL, the `-db` names
+//! `in/dé/ndb`, `in/d/paja` and `in/d\x01/paja` (copies of `tests/db_search/paja`), the
+//! `-window_masker_db` paths `in/wé/...` and `in/w\x01/...` and the PSSM `in/ps9_xml_dl_base.xml`
+//! (a copy of `tests/fixtures/pssm/ps9_xml_dl_base.xml`) come from `in/` and from the database,
+//! counts and PSSM files that the test puts under those names in a directory of its own (the
+//! repository holds no such names; the control byte's directories only on Unix). The rows `ps_*`
+//! read a PSSM whose author list is a delayed member written over several lines: NCBI writes its
+//! bytes as it read them and leaves their ends of line out of the line of its post. Every row
+//! without `-logfile` and `-export_search_strategy` runs through the library API too
+//! (`examples/library_command_line`), with the same bytes.
 //!
 //! NCBI posts each byte when it writes it, and its `cerr` is tied to `cout`: in one file (`2>&1`)
 //! a post follows the bytes of the archive that NCBI's serial buffer (`COStreamBuffer`, 4096 bytes
@@ -102,8 +107,9 @@ fn runs_here(case: &Case) -> bool {
     !cfg!(windows) || !case.words.iter().any(|word| word.contains('\u{1}'))
 }
 
-/// A directory where the rows run: `in/` of the fixtures with the database under `in/dé/` and the
-/// WindowMasker counts under `in/wé/` and (Unix) `in/w\x01/`, made for `tag` once per run.
+/// A directory where the rows run: `in/` of the fixtures with the database under `in/dé/`, the
+/// WindowMasker counts under `in/wé/` and (Unix) `in/w\x01/`, `tests/db_search/paja` under `in/d/`
+/// and (Unix) `in/d\x01/` and the XML PSSM `in/ps9_xml_dl_base.xml`, made for `tag` once per run.
 fn run_directory(tag: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("archive_replaced-{tag}-{}", std::process::id()));
@@ -132,6 +138,27 @@ fn run_directory(tag: &str) -> PathBuf {
         )
         .unwrap();
     }
+    // The psiblast rows' database `tests/db_search/paja` under `in/d/` and (Unix) `in/d\x01/`,
+    // and their XML PSSM.
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut paja = vec!["d"];
+    if cfg!(unix) {
+        paja.push("d\u{1}");
+    }
+    for name in paja {
+        fs::create_dir_all(input.join(name)).unwrap();
+        for entry in fs::read_dir(tests.join("db_search")).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name().to_string_lossy().starts_with("paja.") {
+                fs::copy(entry.path(), input.join(name).join(entry.file_name())).unwrap();
+            }
+        }
+    }
+    fs::copy(
+        tests.join("fixtures/pssm/ps9_xml_dl_base.xml"),
+        input.join("ps9_xml_dl_base.xml"),
+    )
+    .unwrap();
     fs::create_dir_all(dir.join("files")).unwrap();
     dir
 }

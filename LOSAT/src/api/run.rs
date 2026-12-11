@@ -587,14 +587,24 @@ fn hit_list_size(command: &Commands, number: i32) -> usize {
     .hitlist_size
 }
 
-/// How the formatter of the output format `number` cuts the hit lists of `command`'s search
-/// (`BlastpApp::list_cut`: psiblast's and rpsblast's lists; the other programs' are not cut).
-fn list_cut(command: &Commands, number: i32) -> crate::algorithm::blastp::args::ListCut {
+/// The cuts by which the output formats `numbers` (in the order of the call's searches) are
+/// searched with others (`BlastpApp::search_cuts`: psiblast's and rpsblast's lists; the other
+/// programs' are not cut), the archive's join decided by the options of `command`
+/// (`BlastpArgs::archive_joins`; options that do not convert keep the archive's own search, which
+/// then fails as the formats' searches do). Also the Web adapter's (`web_adapter`).
+pub(crate) fn search_cuts(
+    command: &Commands,
+    numbers: &[i32],
+) -> Vec<crate::algorithm::blastp::args::ListCut> {
     use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     match command {
-        Commands::Psiblast(_) => BlastpApp::Psiblast.list_cut(number),
-        Commands::Rpsblast(_) => BlastpApp::Rpsblast.list_cut(number),
-        _ => ListCut::Uncut,
+        Commands::Psiblast(args) => BlastpApp::Psiblast.search_cuts(numbers, |first| {
+            args.clone()
+                .into_blastp_args()
+                .is_ok_and(|args| args.archive_joins(first))
+        }),
+        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, |_| false),
+        _ => vec![ListCut::Uncut; numbers.len()],
     }
 }
 
@@ -604,11 +614,14 @@ fn list_cut(command: &Commands, number: i32) -> crate::algorithm::blastp::args::
 /// writes it alone: the command line's search depends on the hit list size, which
 /// `-num_descriptions` and `-num_alignments` (without `-max_target_seqs`) can make differ
 /// between the pairwise formats (0 to 4) and the tabular ones, and on how the format's
-/// formatter cuts the hit lists (`list_cut`): psiblast's XML, XML2 and JSON cut each round's
+/// formatter cuts the hit lists (`search_cuts`): psiblast's XML, XML2 and JSON cut each round's
 /// results before its PSSM (so its rounds can differ from the other formats'), and psiblast's and
-/// rpsblast's archive and organism report keep the uncut lists. Without the count options the sizes are equal, and formats of
-/// one cut are one group in the requested order (the first group's first format is the first
-/// requested one). With them the tabular groups go first because the warnings that the formats
+/// rpsblast's archive and organism report keep the uncut lists; an archive after a format that
+/// cuts a copy of the lists after the round's PSSM shares that format's search, which keeps the
+/// uncut lists for it, where the options allow it (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`).
+/// Without the count options the sizes are equal, and
+/// formats of one cut are one group in the requested order (the first group's first format is the
+/// first requested one). With them the tabular groups go first because the warnings that the formats
 /// share belong to the first search's diagnostics, and the command line writes the tabular
 /// formats' (`ReportCounts::warnings`).
 ///
@@ -621,13 +634,20 @@ pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usiz
     if sizes_differ {
         ordered.sort_by_key(|&position| numbers[position] <= 4);
     }
+    // The cuts of the formats in that order: a format that the archive follows into a search is
+    // one of the tabular formats as the archive is (the pairwise ones go last where the sizes
+    // differ), so it is in the archive's group, before it, as the engine checks them.
+    let cuts = search_cuts(
+        command,
+        &ordered
+            .iter()
+            .map(|&position| numbers[position])
+            .collect::<Vec<_>>(),
+    );
     let mut groups: Vec<(_, Vec<usize>)> = Vec::new();
-    for position in ordered {
+    for (position, cut) in ordered.into_iter().zip(cuts) {
         let number = numbers[position];
-        let key = (
-            sizes_differ.then(|| hit_list_size(command, number)),
-            list_cut(command, number),
-        );
+        let key = (sizes_differ.then(|| hit_list_size(command, number)), cut);
         match groups.iter_mut().find(|(group, _)| *group == key) {
             Some((_, group)) => group.push(position),
             None => groups.push((key, vec![position])),
@@ -692,10 +712,10 @@ pub(super) enum RunEnd {
 }
 
 /// One `run_local` call: the program's entry for the parsed arguments and `inputs`
-/// (`run_local_entry`), whose end is the command line's run's: a run that NCBI ends with exit
-/// status 0 and no word ends the call without an error (`RunEnd::WithoutPost`), and an NCBI error
-/// after NCBI's main-thread diagnostic stream failed is the text that the command line writes for
-/// it.
+/// (`run_local_entry`), whose end is the command line's run's (`run_end`): a run that NCBI ends
+/// with exit status 0 and no word ends the call without an error (`RunEnd::WithoutPost`), and an
+/// NCBI error after NCBI's main-thread diagnostic stream failed is the text that the command line
+/// writes for it.
 pub(super) fn run_local(
     command: Commands,
     inputs: Inputs<'_>,
@@ -706,10 +726,34 @@ pub(super) fn run_local(
     // `run_batches` after another's of another call, too), and its searches' workers with it
     // (`utils::threading::with_search_pool`).
     let _run = start.enter();
+    let pssm_streams = own_pssm_streams(&command);
     let result = run_local_entry(command, inputs, outputs, start);
     // The `-out` file of `run_to_file` ends as the command line's run ends its `-out` stream
     // (`ReportOutputs::end_out`), before the run's error is written as `CATCH_ALL` writes it.
-    let Err(error) = outputs.end_out(result) else {
+    // Then a call that is a run of its own ends its PSSM streams, as the command line's
+    // application object deletes them after a run that ended without an error
+    // (`PssmVersions::end`: `BLAST failed to write output`, exit status 6, where a save failed).
+    let result = outputs.end_out(result);
+    run_end(result.and_then(|()| pssm_streams.map_or(Ok(()), |streams| streams.end())))
+}
+
+/// The PSSM streams of psiblast's `command` where its call is a run of its own
+/// (`PssmCheckScope::Call`); the batches of `run_batches` share the run's, which the batches end
+/// after the last (`batches::Batches`).
+fn own_pssm_streams(command: &Commands) -> Option<crate::algorithm::psiblast::pssm::PssmVersions> {
+    use crate::algorithm::psiblast::pssm::PssmCheckScope;
+    match command {
+        Commands::Psiblast(args) if args.pssm_check == PssmCheckScope::Call => {
+            Some(args.pssm_versions.clone())
+        }
+        _ => None,
+    }
+}
+
+/// The end of a call whose run ended with `result` (`run_local`), or of the batches' run
+/// (`batches::Batches`), as the command line's run's ends.
+pub(super) fn run_end(result: anyhow::Result<()>) -> anyhow::Result<RunEnd> {
+    let Err(error) = result else {
         return Ok(RunEnd::Searched);
     };
     let Some(native) = error.downcast_ref::<crate::cli::NativeError>() else {
@@ -985,7 +1029,7 @@ pub fn run(
 ) -> Result<(), Error> {
     let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
     if start.dry_run() {
-        return Ok(());
+        return start.take_log().end();
     }
     let mut log = start.take_log();
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
@@ -1037,7 +1081,8 @@ pub fn run(
             posted?;
         }
         Ok(())
-    })
+    })?;
+    log.end()
 }
 
 /// `posts`, the `-html` posts of the reports of a call's later search (`ReportOutputs::html_posts`),
@@ -1088,7 +1133,7 @@ pub fn run_to_file(
     let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
     if start.dry_run() {
-        return Ok(());
+        return start.take_log().end();
     }
     // tblastx writes the errors of an `-outfmt` value and of an `-out` it cannot make to its
     // `-logfile` file, as its other errors (`RunLog::failed`).
@@ -1125,7 +1170,8 @@ pub fn run_to_file(
             result
         };
         result.map(drop).map_err(|error| sink.failed(&error))
-    })
+    })?;
+    log.end()
 }
 
 /// What one search of `run_collect` gathered.
@@ -1347,6 +1393,7 @@ pub fn run_collect(
     let mut diagnostics: Vec<u8> = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     if start.dry_run() {
+        start.take_log().end()?;
         return Ok(Outcome {
             reports: formats
                 .iter()
@@ -1437,6 +1484,7 @@ pub fn run_collect(
             });
         }
     }
+    log.end()?;
     Ok(Outcome {
         reports: reports
             .into_iter()

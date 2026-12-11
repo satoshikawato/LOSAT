@@ -1555,11 +1555,22 @@ fn the_pssm_files_are_the_command_lines() {
         &[&["-num_iterations", "2"][..], &files].concat(),
     )
     .unwrap();
-    for formats in [["11", "6"], ["5", "6"]] {
+    for formats in [["11", "6"], ["6", "11"], ["5", "6"]] {
         let error = run_collect(&other_cuts, inputs, &formats).unwrap_err();
         assert!(refused(&error), "{formats:?}: {error}");
         assert!(take_files(&directory).is_empty(), "{formats:?}");
     }
+    // The archive after a format that cuts a copy of the lists after the round's PSSM keeps its
+    // own search where a PSSM file is written, one round too (LOSAT_X_PSIARCH,
+    // `BlastpArgs::archive_joins`).
+    let one_round = validate(
+        Program::Psiblast,
+        &[&["-save_pssm_after_last_round"][..], &files].concat(),
+    )
+    .unwrap();
+    let error = run_collect(&one_round, inputs, &["6", "11"]).unwrap_err();
+    assert!(refused(&error), "one round, [6, 11]: {error}");
+    assert!(take_files(&directory).is_empty(), "one round, [6, 11]");
     // One format, or formats of one hit list size, search once.
     run_collect(&search, inputs, &["6", "7"]).unwrap();
     assert!(!take_files(&directory).is_empty());
@@ -1653,6 +1664,151 @@ fn the_pssm_files_are_the_command_lines() {
     );
     assert!(take_files(&directory) == frozen, "the batches' files");
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+// Line WQA D48 (I-D48b's finding, 2026-12-05): an `-out_ascii_pssm` text that its stream's buffer
+// holds to the run's end (6,005 bytes, `psiblast_pssm_files.rs`
+// `the_ascii_pssm_comes_after_the_runs_error_post`) fails only at the stream's deletion, on
+// `/dev/full`: the command line's run ends after its report with `BLAST failed to write output`,
+// exit status 6 (NCBI's ends with status 0; Owner decisions RGCUT-1, 2026-12-04, and 「失敗時は
+// exit 6 に直す」, 2026-12-05, Q-WQA3=A). A library call ends with that error after the same
+// report: `run`, `run_to_file`, `run_collect`, and the batches after their last (`run_batches`).
+#[cfg(target_os = "linux")]
+#[test]
+fn an_ascii_pssm_file_that_fails_at_the_runs_end_fails_the_call() {
+    let directory = temp_path("pssm_end");
+    std::fs::create_dir_all(&directory).unwrap();
+    let (query, subject) = (
+        fixture("psiblast/q1b_gi.faa"),
+        fixture("psiblast/q1_subj_ids.faa"),
+    );
+    let read = |role: Role, path: &Path| {
+        read_fasta(Program::Psiblast, role, &std::fs::read(path).unwrap()).unwrap()
+    };
+    let (queries, subjects) = (read(Role::Query, &query), read(Role::Subject, &subject));
+    let inputs =
+        Inputs::new(&queries, &subjects).named(query.to_str().unwrap(), subject.to_str().unwrap());
+    let options = [
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        "/dev/full",
+    ];
+    let cli = command(env!("CARGO_BIN_EXE_losat"))
+        .arg("psiblast")
+        .arg("-query")
+        .arg(&query)
+        .arg("-subject")
+        .arg(&subject)
+        .args(options)
+        .args(["-num_threads", "1", "-outfmt", "6"])
+        .output()
+        .unwrap();
+    assert_eq!(cli.status.code(), Some(6));
+    assert_eq!(cli.stderr, b"BLAST failed to write output\n");
+    assert!(!cli.stdout.is_empty());
+    let failed = |result: Result<(), Error>, call: &str| {
+        let error = result.expect_err(call);
+        assert!(matches!(error, Error::Search(_)), "{call}: {error}");
+        assert_eq!(
+            String::from_utf8_lossy(error.message()),
+            "BLAST failed to write output\n",
+            "{call}"
+        );
+    };
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let mut written = Vec::new();
+    let result = run(
+        &search,
+        inputs,
+        &mut [("6", &mut written)],
+        &mut std::io::sink(),
+    );
+    failed(result, "run");
+    assert_eq!(written, cli.stdout, "run");
+    let out = directory.join("report.out");
+    failed(
+        run_to_file(&search, inputs, "6", &out, &mut std::io::sink()),
+        "run_to_file",
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), cli.stdout, "run_to_file");
+    failed(
+        run_collect(&search, inputs, &["6"]).map(drop),
+        "run_collect",
+    );
+    let mut batches = run_batches(&search, inputs).unwrap();
+    assert!(batches.next().unwrap().is_ok(), "the one batch");
+    failed(batches.next().unwrap().map(drop), "the batches' end");
+    assert!(batches.next().is_none(), "the batches' end comes once");
+    // A file that takes the text: every call ends well.
+    let file = directory.join("p.txt");
+    let search = validate(
+        Program::Psiblast,
+        &[
+            "-save_pssm_after_last_round",
+            "-out_ascii_pssm",
+            file.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    run_collect(&search, inputs, &["6"]).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 6005);
+    assert_eq!(run_batches(&search, inputs).unwrap().count(), 1);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+// Line WQA D48 review r1b M1 (2026-12-06): an `-out_pssm` text that the file's buffer holds whole
+// (2,023 bytes; `psiblast_pssm_files.rs`
+// `a_pssm_file_that_fails_only_at_its_close_gets_ncbis_posts_and_the_run_goes_on`) fails only at
+// its object stream's `Close`, on `/dev/full`: NCBI's chain of posts goes to the call's
+// diagnostics where the command line's goes to its standard error, the run goes on to its report's
+// end, and the call ends with `BLAST failed to write output` as the command line's ends with exit
+// status 6 (NCBI's with status 0; Owner 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_fails_at_its_close_fails_the_call_after_its_report() {
+    let pssm =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pssm/ps9_xml_bin_dl_ctrl.asnb");
+    let database = engine_tests("db_search/paja");
+    let options = [
+        "-save_pssm_after_last_round",
+        "-evalue",
+        "1e-200",
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "/dev/full",
+    ];
+    let cli = command(env!("CARGO_BIN_EXE_losat"))
+        .arg("psiblast")
+        .arg("-in_pssm")
+        .arg(&pssm)
+        .args(["-db", database.as_str(), "-num_threads", "1"])
+        .args(options)
+        .output()
+        .unwrap();
+    assert_eq!(cli.status.code(), Some(6));
+    let posts = cli
+        .stderr
+        .strip_suffix(b"BLAST failed to write output\n")
+        .expect("the command line's end");
+    let close = b"cannot close output stream\n";
+    assert_eq!(
+        posts.windows(close.len()).filter(|at| at == close).count(),
+        6,
+        "two saves' chains"
+    );
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let inputs = Inputs::pssm_database(&pssm, &database);
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    let error = run(&search, inputs, &mut [("0", &mut report)], &mut diagnostics)
+        .expect_err("the call fails");
+    assert!(matches!(error, Error::Search(_)), "{error}");
+    assert_eq!(
+        String::from_utf8_lossy(error.message()),
+        "BLAST failed to write output\n"
+    );
+    assert_eq!(report, cli.stdout);
+    assert_eq!(diagnostics, posts);
 }
 
 #[test]
@@ -2725,6 +2881,165 @@ fn psiblast_rounds_after_a_skipped_record_are_the_next_records() {
     assert_eq!(rounds, outcome.rounds, "the batches' rounds");
 }
 
+/// The variable that makes [`psiblast_held_and_table_call_without_prefetch`] run: the directory of
+/// its files, in the child process that the test of a held report and a table starts with
+/// `PRE_FETCH_SEQS_LIMIT=0`.
+const HELD_AND_TABLE_CHILD: &str = "LOSAT_TEST_HELD_AND_TABLE_CHILD";
+
+// Line PS, PS15b-5 (review r6-2, B1): a library call of psiblast that writes an XML2 or JSON
+// report and a table stands for NCBI's run of each format. Where the batches' prefetch is off
+// (`PRE_FETCH_SEQS_LIMIT=0`), query 1 shows X (`gb|UU000001.1|`) and query 2 shows U
+// (`gb|UU000001|`, which X's id matches weakly; U comes first in the database, so that the
+// lookup of its id gives U itself), with `-num_iterations 2`: NCBI's JSON run holds
+// query 1's report until query 2's first result and loads its `Hit` of X there, in query 2's
+// scope, so query 2's PSSM read of U takes X's letters; its table's run loaded X at its row in
+// query 1's scope, which the formatter empties after each query, and loads U at its row, so that
+// read takes U's letters. One search cannot make both PSSMs, and LOSAT does not know the order of
+// such loads: the call is refused, never written. Where U's id is `gb|VV000001|`, which nothing
+// else matches, the call writes what the command line writes for each format. The variable is set
+// in a child process (`HELD_AND_TABLE_CHILD`), not in this one, whose other tests run at once.
+#[test]
+fn a_psiblast_call_of_a_held_report_and_a_table_refuses_a_hit_that_one_handed_on_matches_weakly() {
+    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("NCBI")
+            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
+    }) {
+        eprintln!("skipped: {} is set", name.to_string_lossy());
+        return;
+    }
+    let directory = TempPath::keep_on_failure(temp_path("held_and_table"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let child = command(exe.to_str().unwrap())
+        .env("PRE_FETCH_SEQS_LIMIT", "0")
+        .env(HELD_AND_TABLE_CHILD, directory.path())
+        .args([
+            "library_api::psiblast_held_and_table_call_without_prefetch",
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// The run of the test above in its child process; without [`HELD_AND_TABLE_CHILD`] it does
+/// nothing.
+#[test]
+fn psiblast_held_and_table_call_without_prefetch() {
+    let Some(directory) = std::env::var_os(HELD_AND_TABLE_CHILD).map(PathBuf::from) else {
+        return;
+    };
+    const X: &str = "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY";
+    const U: &str = "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQYESDAQTATQEPVHNGTKMHKMAVLALKMQGRIPRKTLI";
+    let query = directory.join("q.faa");
+    let records = format!(">q1 X's letters\n{X}\n>q2 U's letters\n{U}\n");
+    std::fs::write(&query, &records).unwrap();
+    let records = read_fasta(Program::Psiblast, Role::Query, records.as_bytes()).unwrap();
+    let options = ["-num_iterations", "2", "-evalue", "1e-10"];
+    let search = validate(Program::Psiblast, &options).unwrap();
+    for (u_id, refused) in [("gb|UU000001|", true), ("gb|VV000001|", false)] {
+        let db = directory.join(if refused { "weak" } else { "apart" });
+        let db = db.to_str().unwrap();
+        let fasta = format!(">{u_id} U\n{U}\n>gb|UU000001.1| X\n{X}\n");
+        let argv = [
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-title",
+            "held",
+            "-out",
+            db,
+        ];
+        let (mut log, mut warnings) = (Vec::new(), Vec::new());
+        run_makeblastdb(&argv, &mut fasta.as_bytes(), &mut log, &mut warnings)
+            .unwrap_or_else(|error| panic!("{u_id}: {error}"));
+        let inputs = Inputs::database(&records, db).named(query.to_str().unwrap(), db);
+        let result = run_collect(&search, inputs, &["15", "6"]);
+        if refused {
+            let message = result.expect_err("the refusal").to_string();
+            assert!(
+                message.starts_with(
+                    "database sequence 0 has the Seq-align id gb|UU000001|, for which LOSAT cannot \
+                     list whether database sequence 1, which also holds it, is loaded before it (an \
+                     order of NCBI BLAST+'s loads that their Seq-ids do not decide)"
+                ),
+                "{message}"
+            );
+            continue;
+        }
+        let outcome = result.unwrap_or_else(|error| panic!("{u_id}: {error}"));
+        for (format, report) in ["15", "6"].into_iter().zip(&outcome.reports) {
+            let cli = command(env!("CARGO_BIN_EXE_losat"))
+                .args(["psiblast", "-db", db, "-query"])
+                .arg(&query)
+                .args(options)
+                .args(["-outfmt", format])
+                .output()
+                .unwrap();
+            assert!(cli.status.success(), "outfmt {format}: {cli:?}");
+            assert!(!cli.stdout.is_empty(), "outfmt {format}");
+            assert_eq!(
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&cli.stdout),
+                "outfmt {format}"
+            );
+        }
+    }
+}
+
+// Line PS, PS-DLTX-N3: a library call of psiblast with -parse_deflines whose query
+// `gb|AB999999.1|ABNAME|pdb|1AB1|A` also holds the Seq-align id of database sequence 1
+// (`pdb|1AB1|A`, whose Bioseq load in the database throws: the id's handle changes the chain)
+// writes outfmt 15 and 6. NCBI's run of outfmt 15 alone makes the JSON report's `Hit` of that
+// sequence at its epilog, after the formatter emptied the scope: the load there throws and the
+// `Hit` is the catch's (`{"id": "pdb|1AB1|A"}`, its length only); its run of outfmt 6 writes the
+// found query's row. One search cannot make both answers: the call is refused before any byte,
+// with the words of that load and of the mixed formats (it wrote the database record's names in
+// the JSON report before). The command line, one format a run, writes NCBI's bytes.
+#[test]
+fn a_psiblast_call_of_outfmt_15_and_6_refuses_a_found_query_whose_database_load_throws() {
+    const LETTERS: &str = "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM";
+    let fasta = format!(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n{LETTERS}\n");
+    let search = validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
+    let (records, none) = read_inputs(&search, fasta.as_bytes(), b"").unwrap();
+    assert!(none.is_empty());
+    let db = engine_tests("db_search/pdbchain/pdbdual");
+    let message = match run_collect(&search, Inputs::database(&records, &db), &["15", "6"]) {
+        Ok(outcome) => {
+            let json = String::from_utf8_lossy(&outcome.reports[0].bytes);
+            let names: Vec<&str> = json
+                .lines()
+                .filter(|line| line.contains("1AB1") || line.contains("\"title\""))
+                .collect();
+            panic!("the call was written; outfmt 15's names: {names:#?}");
+        }
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        message.starts_with(
+            "database sequence 1 has the Seq-align id pdb|1AB1|A, whose Bioseq load in the \
+             database throws ("
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops \
+             at different places after it or answers with different standard errors"
+        ),
+        "{message}"
+    );
+}
+
 #[test]
 fn a_database_record_is_the_database_ordinal_id_in_every_batch() {
     for case in DATABASE_CASES {
@@ -2815,6 +3130,106 @@ fn a_database_fails_as_on_the_command_line() {
     let outcome = run_collect(&search, Inputs::database(&[], &db), &["6"]).unwrap();
     assert_eq!(outcome.diagnostics, b"Warning: [blastn] Query is Empty!\n");
     assert!(outcome.reports[0].bytes.is_empty());
+}
+
+/// A psiblast call whose XML2 or JSON report and another format take one search (line RG item
+/// X7-2c, `prefetch_call`): the query `lcl|kco1` is a database sequence's id (`kb12c/kcp`,
+/// `-parse_deflines`, the inputs of the frozen row `db.x72c.ps.own_lcl.p2d.f15`), so NCBI's scope
+/// finds that query for the reported sequence and BLAST XML shows it, but the XML2 and JSON reports
+/// are made after NCBI drops the query and show the database's sequence: the two cannot both be
+/// exact in one call. The library can request several formats in one call (the command line writes
+/// one stream per call, so no row reaches this).
+#[test]
+fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
+    let query = engine_tests("db_search/kb12c/qpp_own_lcl_2.faa");
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    let bytes = std::fs::read(query).unwrap();
+    let (records, none) = read_inputs(&search, &bytes, b"").unwrap();
+    assert!(none.is_empty());
+    let inputs = || Inputs::database(&records, &db);
+    // The XML2 or JSON report alone, BLAST XML alone: written.
+    for formats in [&["15"][..], &["16"], &["5"]] {
+        let outcome = run_collect(&search, inputs(), formats).unwrap();
+        assert!(!outcome.reports[0].bytes.is_empty(), "{formats:?}");
+    }
+    // The table with the XML2 or JSON report, in either order: written, and each format's bytes
+    // are those of the call with that format alone (the pairwise report is refused by the dropped
+    // hits' own check, `refuse_dropped_hits`).
+    for formats in [
+        ["15", "6"],
+        ["6", "15"],
+        ["16", "11"],
+        ["11", "16"],
+        ["15", "7"],
+        ["7", "15"],
+    ] {
+        let outcome = run_collect(&search, inputs(), &formats).unwrap();
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            assert_eq!(report.outfmt, *format, "{formats:?}");
+            let alone = run_collect(&search, inputs(), &[*format]).unwrap();
+            let alone = &alone.reports[0].bytes;
+            assert!(!alone.is_empty(), "{format}");
+            if report.bytes != *alone {
+                let (call, one) = (
+                    String::from_utf8_lossy(&report.bytes),
+                    String::from_utf8_lossy(alone),
+                );
+                let line = call.lines().zip(one.lines()).position(|(a, b)| a != b);
+                let (a, b) = line.map_or((None, None), |at| {
+                    (call.lines().nth(at), one.lines().nth(at))
+                });
+                panic!(
+                    "{formats:?}: format {format} of the call differs from the call with that \
+                     format alone; first differing line {line:?}\n  call: {a:?}\n  alone: {b:?}"
+                );
+            }
+        }
+    }
+    // The XML2 or JSON report with BLAST XML, which shows the query that NCBI's scope finds for
+    // the sequence, in either order: refused after the search, with the words of the refusal.
+    for formats in [["15", "5"], ["5", "15"], ["16", "5"]] {
+        let error = run_collect(&search, inputs(), &formats).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.starts_with("-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope")
+                && text.contains("finds a query for a reported database sequence")
+                && text.contains("this is not supported by LOSAT's PSIBLAST"),
+            "{formats:?}: {text}"
+        );
+    }
+}
+
+/// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG
+/// item X7-2c, review 31 C2-1): BLAST XML gives the call the run's scope, but the XML2 and JSON
+/// report of the first query is made after NCBI drops it, in the scope of the second query's batch
+/// alone (`QueryScopes::of_query_batch`), which does not hold the first query's id: each format is
+/// written as the call of that format alone (the run's scope refused every such call).
+#[test]
+fn a_psiblast_call_of_two_queries_with_xml2_and_blast_xml_writes_each_format_alone() {
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    // kco1's letters, which the database holds under lcl|kco1, for two queries of other ids.
+    let letters =
+        "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNN\
+                   PWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW";
+    let text = format!(">lcl|q1 first\n{letters}\n>lcl|q2 second\n{letters}\n");
+    let (records, none) = read_inputs(&search, text.as_bytes(), b"").unwrap();
+    assert!(none.is_empty());
+    for formats in [["5", "15"], ["15", "5"], ["5", "16"]] {
+        let outcome = run_collect(&search, Inputs::database(&records, &db), &formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            let alone = run_collect(&search, Inputs::database(&records, &db), &[*format]).unwrap();
+            assert!(!alone.reports[0].bytes.is_empty(), "{format}");
+            assert!(
+                report.bytes == alone.reports[0].bytes,
+                "{formats:?}: format {format} of the call differs from the call with that format alone"
+            );
+        }
+    }
 }
 
 /// `run_makeblastdb` takes the masking options of the command line (`-mask_data`, `-mask_id`,

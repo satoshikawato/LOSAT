@@ -205,18 +205,26 @@ pub struct SeqDbAssert {
 }
 
 impl SeqDbAssert {
-    /// `Validation failed: [<cond>] at <NCBI_BUILD_ROOT>/<file>:<line>` thrown from
-    /// `SeqDB_ThrowException` (`seqdbatlas.cpp:77`).
+    /// The exception thrown from `SeqDB_ThrowException` (`seqdbatlas.cpp:77`), whose text NCBI
+    /// writes as `Validation failed: [<cond>] at <NCBI_BUILD_ROOT>/<file>:<line>`: in LOSAT's
+    /// words `Validation failed: ` and `check`, the check in words (the site's sentence,
+    /// [`SeqDbError::Integrity`]'s message), or NCBI's text where the word table holds LOSAT's
+    /// words for it (`crate::wording`, the check whose text a frozen file of NCBI's holds), which
+    /// the report maps (`NcbiException::what`).
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2255-2262
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:70-82
-    pub(crate) fn exception(self) -> crate::ncbi_exception::NcbiException {
-        let message = format!(
+    pub(crate) fn exception(self, check: &str) -> crate::ncbi_exception::NcbiException {
+        let ncbi = format!(
             "Validation failed: [{}] at {}/{}:{}",
             self.cond,
             crate::ncbi_exception::NCBI_BUILD_ROOT,
             self.file,
             self.line
         );
+        let message = match crate::wording::internal_names_text(&ncbi) {
+            std::borrow::Cow::Owned(_) => ncbi,
+            std::borrow::Cow::Borrowed(_) => format!("Validation failed: {check}"),
+        };
         crate::ncbi_exception::NcbiException::new(
             seqdb_site(
                 "src/objtools/blast/seqdb_reader/seqdbatlas.cpp",
@@ -1164,8 +1172,10 @@ impl SeqDbError {
     pub(crate) fn integrity_exception(&self) -> Option<crate::ncbi_exception::NcbiException> {
         match self {
             SeqDbError::Integrity {
-                assert: Some(site), ..
-            } => Some(site.exception()),
+                message,
+                assert: Some(site),
+                ..
+            } => Some(site.exception(message)),
             _ => None,
         }
     }
@@ -1970,6 +1980,94 @@ pub(crate) struct DbReadPaths {
     /// (`files` then holds what the resolution checked up to it, and `volumes` is empty), or that
     /// of `ComputeMasks`, which comes after the volumes are read.
     pub(crate) error: Option<SeqDbError>,
+    /// The files of what the resolution found that the run reads only if what the check has not
+    /// read says so ([`PendingRead`]), none of them in `files`.
+    pub(crate) pending: Vec<PendingRead>,
+}
+
+/// A file of a database that the run reads only if what the check does not read unless
+/// `-logfile` names the file says so (line WQA D41): the reader of the `-logfile` check reads
+/// it then ([`PendingRead::read`]), so a run whose `-logfile` names none of these files (or that
+/// has none, as at every start of a LOSAT Web run) reads no header and no batch file for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PendingRead {
+    /// The file `.<mol><ext>` of an id-index pair of `volume` that a run which looks up the ids
+    /// that the sequences hold opens where the volume's headers hold that kind: the missing file
+    /// of a half pair (`db_use::IndexRead::IfHeld`), or a file of a complete pair
+    /// (`db_use::IndexRead::UnlessUnheld`, `complete`).
+    Headers {
+        file: Vec<u8>,
+        volume: Vec<u8>,
+        seqtype: SeqType,
+        ext: &'static str,
+        /// The file's pair is complete, so the file is in `DbReadPaths::files` and stays there
+        /// unless the run's `-logfile` names it and the headers hold no id of its kind
+        /// (`db_use::IndexRead::UnlessUnheld`).
+        complete: bool,
+        /// The volume has both files of its trace-id pair, where a trace id is looked up
+        /// instead of in the string index (`db_use::HeldIdKinds::open`).
+        ti_pair: bool,
+    },
+    /// A file that `blastdbcmd` opens where its `-entry_batch` asks the kinds of ids that decide
+    /// it (an id index, or the header and sequence files of a volume where it finds the ids):
+    /// read where the run asks every kind and not where it asks none
+    /// (`DbUse::has_unread_entry_batch`).
+    EntryBatch { file: Vec<u8> },
+    /// The file `.<mol><ext>` of the string-index pair of a version 4 volume that `blastdbcmd`
+    /// opens where a bare number that it asks is no GI that the database (`seqtype`) finds
+    /// (`db_use::IndexRead::IfGiMisses`): the missing file of a half pair, or a file of a
+    /// complete pair (`complete`: in `DbReadPaths::files`, and out of them where the run's
+    /// `-logfile` names it and the database finds every number as a GI).
+    GiMiss {
+        file: Vec<u8>,
+        seqtype: SeqType,
+        complete: bool,
+    },
+}
+
+impl PendingRead {
+    /// Whether the file is one of `DbReadPaths::files` that the check can take out of the read
+    /// set for a `-logfile` that names it (a file of a complete pair).
+    pub(crate) fn in_files(&self) -> bool {
+        matches!(
+            self,
+            PendingRead::Headers { complete: true, .. }
+                | PendingRead::GiMiss { complete: true, .. }
+        )
+    }
+
+    /// The file.
+    pub(crate) fn file(&self) -> &[u8] {
+        match self {
+            PendingRead::Headers { file, .. }
+            | PendingRead::EntryBatch { file }
+            | PendingRead::GiMiss { file, .. } => file,
+        }
+    }
+
+    /// Whether the run reads the file: for [`PendingRead::Headers`], whether the volume's
+    /// headers hold the file's kind of id (`SeqDb::volume_held_id_kinds`); for
+    /// [`PendingRead::EntryBatch`], `with_batch()`, which reads the batch; for
+    /// [`PendingRead::GiMiss`], `gi_misses(seqtype)`, which looks the run's bare numbers up as
+    /// GIs of the database (`blastdbcmd::bare_number_misses_gis`).
+    pub(crate) fn read(
+        &self,
+        with_batch: impl FnOnce() -> bool,
+        gi_misses: impl FnOnce(SeqType) -> bool,
+    ) -> bool {
+        match self {
+            PendingRead::Headers {
+                volume,
+                seqtype,
+                ext,
+                ti_pair,
+                ..
+            } => SeqDb::volume_held_id_kinds(volume, *seqtype, |kinds| kinds.open(ext, *ti_pair))
+                .open(ext, *ti_pair),
+            PendingRead::EntryBatch { .. } => with_batch(),
+            PendingRead::GiMiss { seqtype, .. } => gi_misses(*seqtype),
+        }
+    }
 }
 
 fn push_mol_extensions(
@@ -2381,22 +2479,37 @@ impl SeqDb {
                     looked_up: recorded.len(),
                     files: recorded,
                     error: Some(error),
+                    pending: Vec::new(),
                 }
             }
         };
         let masks = alias::compute_masks_recording(&mut tree.root, Some(&mut recorded));
         let volumes =
             Self::sort_volume_set(std::mem::take(&mut tree.volumes).into_iter().collect());
-        let found = Self::found_files(&tree, &volumes, seqtype, path, db_use);
+        let (mut found, mut pending) = Self::found_files(&tree, &volumes, seqtype, path, db_use);
+        if db_use.has_unread_entry_batch() {
+            // What the run reads where its batch asks every kind and not where it asks none
+            // waits for the batch (`PendingRead::EntryBatch`).
+            let floor = db_use.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
+            let (floor, _) = Self::found_files(&tree, &volumes, seqtype, path, floor);
+            pending.extend(
+                found
+                    .difference(&floor)
+                    .map(|file| PendingRead::EntryBatch { file: file.clone() }),
+            );
+            found = floor;
+        }
         let seen: std::collections::HashSet<Vec<u8>> = recorded.iter().cloned().collect();
         let looked_up = recorded.len();
         let mut files = recorded;
         files.extend(found.into_iter().filter(|file| !seen.contains(file)));
+        pending.retain(|read| !seen.contains(read.file()));
         DbReadPaths {
             volumes,
             files,
             looked_up,
             error: masks.err(),
+            pending,
         }
     }
 
@@ -2404,20 +2517,23 @@ impl SeqDb {
     /// resolution recorded and that a run of `db_use` can open ([`DbUse::resolved`]): the alias
     /// files' metadata, the masks ([`db_use::MaskUse::files`]: the `MASKLIST` GI-mask files and
     /// each volume's `.nog`, or each volume's columns), and the component files of each of
-    /// `volumes`, its id indexes as [`DbUse::reads_id_index`] tells from the files it has. A run
-    /// that opens no database ([`DbUse::opens_database`]) reads none of them. The id lists of
-    /// the alias files (`GILIST`, `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look
-    /// their ids up ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a
-    /// version 5 volume is the one that its index file names ([`SeqDb::volume_lmdb_file`]), with
-    /// the files beside it; a version 4 volume has none; where the index does not read, the run
-    /// stops at it and the names beside the volume are counted.
+    /// `volumes`, its id indexes as [`DbUse::reads_id_index`] tells from the files it has (line
+    /// WQA D41: the missing file of a half pair that the volume's headers decide goes to the
+    /// second set, [`PendingRead::Headers`], unread; a file of a complete pair goes to both, and
+    /// the headers can take it out for a `-logfile` that names it). A run that opens no database
+    /// ([`DbUse::opens_database`]) reads none of them. The id lists of the alias files (`GILIST`,
+    /// `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look their ids up
+    /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
+    /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
+    /// a version 4 volume has none; where the index does not read, the run stops at it and the
+    /// names beside the volume are counted.
     fn found_files(
         tree: &alias::AliasTree,
         volumes: &[Vec<u8>],
         seqtype: SeqType,
         path: &SearchPath,
         mut db_use: DbUse,
-    ) -> std::collections::BTreeSet<Vec<u8>> {
+    ) -> (std::collections::BTreeSet<Vec<u8>>, Vec<PendingRead>) {
         use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
         db_use = db_use.resolved();
         alias::for_each_list_kind(&tree.root, &mut |kind| db_use.note_list(kind));
@@ -2425,6 +2541,7 @@ impl SeqDb {
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
         let mut files = std::collections::BTreeSet::new();
+        let mut pending = Vec::new();
         let mol = seqtype.letter().as_bytes();
         let alias_suffix = match seqtype {
             SeqType::Nucleotide => b".nal".as_slice(),
@@ -2452,18 +2569,55 @@ impl SeqDb {
         }
         let (volume_read, lmdb_read) = (read(&VOLUME_EXTENSIONS), read(&LMDB_EXTENSIONS));
         for volume in volumes {
-            push_mol_extensions(&mut files, volume, mol, &volume_read);
             let lmdb_file = Self::volume_lmdb_file(volume, seqtype);
             let version5 = matches!(lmdb_file, Ok(Some(_)));
             let has = |ext: &str| {
                 let file = [volume.as_slice(), b".", mol, ext.as_bytes()].concat();
                 std::fs::metadata(path_of_bytes(&file)).is_ok_and(|meta| meta.is_file())
             };
-            let id_indexes: Vec<&str> = ["si", "sd", "ni", "nd", "ti", "td"]
-                .into_iter()
-                .filter(|ext| db_use.reads_id_index(ext, version5, has))
-                .collect();
-            push_mol_extensions(&mut files, volume, mol, &id_indexes);
+            let yields = db_use.volume_can_yield_entries(version5, lmdb_file.is_ok(), &has);
+            if yields {
+                push_mol_extensions(&mut files, volume, mol, &volume_read);
+            } else {
+                let filtered: Vec<&str> = volume_read
+                    .iter()
+                    .copied()
+                    .filter(|ext| !matches!(*ext, "hr" | "sq"))
+                    .collect();
+                push_mol_extensions(&mut files, volume, mol, &filtered);
+            }
+            for ext in ["si", "sd", "ni", "nd", "ti", "td"] {
+                let file = || [volume.as_slice(), b".", mol, ext.as_bytes()].concat();
+                match db_use.reads_id_index(ext, version5, &has) {
+                    db_use::IndexRead::No => {}
+                    db_use::IndexRead::Yes => push_mol_extensions(&mut files, volume, mol, &[ext]),
+                    kind @ (db_use::IndexRead::IfHeld | db_use::IndexRead::UnlessUnheld) => {
+                        let complete = kind == db_use::IndexRead::UnlessUnheld;
+                        if complete {
+                            push_mol_extensions(&mut files, volume, mol, &[ext]);
+                        }
+                        pending.push(PendingRead::Headers {
+                            file: file(),
+                            volume: volume.clone(),
+                            seqtype,
+                            ext,
+                            complete,
+                            ti_pair: has("ti") && has("td"),
+                        });
+                    }
+                    db_use::IndexRead::IfGiMisses => {
+                        let complete = has(ext);
+                        if complete {
+                            push_mol_extensions(&mut files, volume, mol, &[ext]);
+                        }
+                        pending.push(PendingRead::GiMiss {
+                            file: file(),
+                            seqtype,
+                            complete,
+                        });
+                    }
+                }
+            }
             match lmdb_file {
                 Ok(Some(lmdb)) => {
                     for ext in &lmdb_read {
@@ -2490,7 +2644,46 @@ impl SeqDb {
                 }
             }
         }
-        files
+        (files, pending)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817
+    /// Scans a volume's `.nhr`/`.phr` headers to find which id-ISAM kinds (`string`, `gi`, `ti`)
+    /// its sequences hold, and stops once `enough` says that those seen decide (a held id of the
+    /// kind of the file that `-logfile` names, [`PendingRead::read`]): only for a file of an
+    /// id-index pair that `-logfile` names. Falls back to
+    /// [`db_use::HeldIdKinds::ALL`] if the volume or a header cannot be read.
+    fn volume_held_id_kinds(
+        volume: &[u8],
+        seqtype: SeqType,
+        enough: impl Fn(db_use::HeldIdKinds) -> bool,
+    ) -> db_use::HeldIdKinds {
+        let base = path_of_bytes(volume);
+        let Ok(vol) = volume::Volume::open(&base, seqtype) else {
+            return db_use::HeldIdKinds::ALL;
+        };
+        let mut kinds = db_use::HeldIdKinds::default();
+        for oid in 0..vol.num_oids() {
+            let Ok(set) = vol.defline_set(oid) else {
+                return db_use::HeldIdKinds::ALL;
+            };
+            for defline in &set.deflines {
+                for id in &defline.ids {
+                    if let Ok(simplified) = isam::seqdb_simplify_seqid(id) {
+                        match simplified.id_type {
+                            isam::SeqDbIdType::String => kinds.string = true,
+                            isam::SeqDbIdType::Gi => kinds.gi = true,
+                            isam::SeqDbIdType::Ti => kinds.ti = true,
+                            isam::SeqDbIdType::Pig | isam::SeqDbIdType::Oid => {}
+                        }
+                    }
+                }
+            }
+            if enough(kinds) {
+                break;
+            }
+        }
+        kinds
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:217-233
@@ -4413,7 +4606,9 @@ impl SeqDb {
     }
 
     /// The length of the nucleotide at `at` as NCBI's `x_GetSequence` gives it to the readers of
-    /// the letters (`Volume::nucleotide_letters_len`).
+    /// the letters (`Volume::nucleotide_letters_len`). Inlined into each caller with the volume's
+    /// reader (blastdbcmd reads it twice per sequence); its refusal stays out of line and cold.
+    #[inline(always)]
     pub fn nucleotide_letters_len_at(&self, at: SeqLocation) -> Result<i64, SeqDbError> {
         self.volumes[at.volume].nucleotide_letters_len(at.vol_oid, self.location_oid(&at))
     }

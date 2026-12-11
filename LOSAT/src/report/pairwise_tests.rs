@@ -880,6 +880,313 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
     assert!(blastp_text(1431655766).starts_with("Query  1   MRKVL  5\n"));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1597-1626 (quoted at
+// `write_sequence_row`): a row's first and last positions on a line are printed in decimal and
+// the start column is as wide as the HSP's largest zero-based end. The Sbjct positions of a
+// subject of 2^31 letters or more (Owner Q-D2T-LONGSEQ=A, 2026-11-30; Q-LS-OUT=A) are their
+// values, not the Int4 or TSeqPos wraps: at 2^31, 2^32-1, 2^32 and 2^33+5, on a BLASTN row of
+// letters (both strands) and a TBLASTN row of codons (a plus frame and frame -1).
+#[test]
+fn sbjct_positions_past_int4_are_their_values() {
+    let text = |write: &dyn Fn(&mut Vec<u8>) -> io::Result<()>| {
+        let mut output = Vec::new();
+        write(&mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    // The three rows of one line: the query's from 1 to 5, the middle line, the subject's from
+    // `from` to `to`, in a start column of `width` digits.
+    let rows = |letters: &str, middle: &str, from: usize, to: usize, width: usize| {
+        format!(
+            "Query  {:<width$}  {letters}  5\n{:pad$}{middle}\nSbjct  {from:<width$}  {letters}  {to}\n\n",
+            1,
+            "",
+            pad = 7 + width + 2
+        )
+    };
+    let blastn_config = PairwiseConfig {
+        program: "blastn".into(),
+        ..PairwiseConfig::default()
+    };
+    let starts: &[usize] = {
+        #[cfg(target_pointer_width = "64")]
+        {
+            &[1usize << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5]
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            &[1usize << 31, usize::MAX - 14]
+        }
+    };
+    for &start in starts {
+        let width = digit_count((start + 14 - 1) as u64);
+        assert_eq!(width, 10, "{start}");
+        for minus in [false, true] {
+            let (s_start, s_end) = if minus {
+                (start + 4, start)
+            } else {
+                (start, start + 4)
+            };
+            let hit = Hit {
+                length: 5,
+                q_start: 1,
+                q_end: 5,
+                s_start,
+                s_end,
+                query_frame: if minus { -1 } else { 1 },
+                gap_info: None,
+                ..make_hit()
+            };
+            assert_eq!(
+                text(&|out| write_alignment_with_sequences(
+                    out,
+                    &hit,
+                    "ACGTA",
+                    "ACGTA",
+                    Default::default(),
+                    None,
+                    &blastn_config,
+                    &PlainRows,
+                )),
+                rows(
+                    "ACGTA",
+                    "|||||",
+                    s_start,
+                    s_end,
+                    digit_count((start + 4 - 1) as u64)
+                ),
+                "blastn subject {s_start}..{s_end}"
+            );
+        }
+        // The plus frame whose codons start at `start` (+1 at 3k+1, +2 at 3k+2, +3 at 3k+3), and
+        // frame -1 of a record that ends at `start + 14`.
+        let plus_frame = ((start - 1) % 3 + 1) as i8;
+        for frame in [plus_frame, -1] {
+            let (s_start, s_end) = if frame < 0 {
+                (start + 14, start)
+            } else {
+                (start, start + 14)
+            };
+            let mut hit = PairwiseHit::from(Hit {
+                length: 5,
+                q_start: 1,
+                q_end: 5,
+                s_start,
+                s_end,
+                gap_info: None,
+                ..make_hit()
+            });
+            hit.query_seq = Some("MRKVL".to_string());
+            hit.subject_seq = Some("MRKVL".to_string());
+            hit.query_frame = None;
+            hit.subject_frame = Some(frame);
+            // The frame's record ends at the HSP's last nucleotide on its strand.
+            hit.subject_length = Some(start + 14);
+            assert_eq!(
+                text(&|out| write_tblastn_alignment(out, &hit, None, &PairwiseConfig::default())),
+                rows("MRKVL", "MRKVL", s_start, s_end, width),
+                "tblastn subject {s_start}..{s_end}"
+            );
+        }
+    }
+}
+
+// The Sbjct rows of NCBI's outfmt 0 of the probes N5 and N6 (ls/probe_rvD/out/
+// ncbi.N5.f0.out, ncbi.N6.f0.out; the same in both): subject s8's letters 51..=650.
+const S8_SBJCT: [&str; 10] = [
+    "Sbjct  51          TAGCATATCCGGATTTAATCAATGTATATCCTACCCTCGCCGTAGGTAATCTAGCGTTTA  110",
+    "Sbjct  111         AGAGAAGTCCCAAGCTCATAAAAACAGGAAGATGCCGAGTTACTATAACAGAAGACATTA  170",
+    "Sbjct  171         TCTTAACCTGTGAGTCGGAGTAGGCGACAGATTTCCAAAAATTGGAATATGGAAAACAAT  230",
+    "Sbjct  231         GAGGCCTCTATATTCAATTATTACGCGAGCTGGCCTCGACACGCGTCATCAGCGCGCCCA  290",
+    "Sbjct  291         CTCAGATACTAAACAAGGGCTATCAGCATAACCTACCTAGGAATCACGTTCACGTGTGCG  350",
+    "Sbjct  351         ACGCGCTCTCTCGACAATTAGGTTTGGCTGGCTGTCTTCCTACCTGCGAGGGCTGTAAAA  410",
+    "Sbjct  411         TCCCTGATACGCCTTATGCCAGTTACATCTGGCTTCTATCGAGACCTTCCTCGCTTTATC  470",
+    "Sbjct  471         CAACGTCGCCGGCAAGGATCGAGCTAACGTCCTGACTTCATGCCGAATCTCTGGTCCTCG  530",
+    "Sbjct  531         GCGGTCGATATGACTTCCAGCCTACCAACAAAGCTCGGGCCCCGTTGAGTCAATAATGAT  590",
+    "Sbjct  591         GCCTACTGTCCAGGGATTTAAGTTGCCATCAACTGTCTCTAGGATCGTCGTTTTGCACAA  650",
+];
+// The Sbjct rows of NCBI's outfmt 0 of the minus-strand probes N5m and N6m (ls/probe_13f/out/
+// ncbi.N5m.f0.out, ncbi.N6m.f0.out; the same in both): subject s8's reverse complement 650..=51.
+const S8_MINUS_SBJCT: [&str; 10] = [
+    "Sbjct  650         TTGTGCAAAACGACGATCCTAGAGACAGTTGATGGCAACTTAAATCCCTGGACAGTAGGC  591",
+    "Sbjct  590         ATCATTATTGACTCAACGGGGCCCGAGCTTTGTTGGTAGGCTGGAAGTCATATCGACCGC  531",
+    "Sbjct  530         CGAGGACCAGAGATTCGGCATGAAGTCAGGACGTTAGCTCGATCCTTGCCGGCGACGTTG  471",
+    "Sbjct  470         GATAAAGCGAGGAAGGTCTCGATAGAAGCCAGATGTAACTGGCATAAGGCGTATCAGGGA  411",
+    "Sbjct  410         TTTTACAGCCCTCGCAGGTAGGAAGACAGCCAGCCAAACCTAATTGTCGAGAGAGCGCGT  351",
+    "Sbjct  350         CGCACACGTGAACGTGATTCCTAGGTAGGTTATGCTGATAGCCCTTGTTTAGTATCTGAG  291",
+    "Sbjct  290         TGGGCGCGCTGATGACGCGTGTCGAGGCCAGCTCGCGTAATAATTGAATATAGAGGCCTC  231",
+    "Sbjct  230         ATTGTTTTCCATATTCCAATTTTTGGAAATCTGTCGCCTACTCCGACTCACAGGTTAAGA  171",
+    "Sbjct  170         TAATGTCTTCTGTTATAGTAACTCGGCATCTTCCTGTTTTTATGAGCTTGGGACTTCTCT  111",
+    "Sbjct  110         TAAACGCTAGATTACCTACGGCGAGGGTAGGATATACATTGATTAAATCCGGATATGCTA  51",
+];
+// The Query rows of N5: 600 columns from 2147483601, past the query (`-`).
+const N5_QUERY: [&str; 10] = [
+    "Query  2147483601  ------------------------------------------------------------  -2147483636",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+];
+// The Query rows of N6: 600 columns from 2147483049, past the query (`-`).
+const N6_QUERY: [&str; 10] = [
+    "Query  2147483049  ------------------------------------------------------------  2147483108",
+    "Query  2147483109  ------------------------------------------------------------  2147483168",
+    "Query  2147483169  ------------------------------------------------------------  2147483228",
+    "Query  2147483229  ------------------------------------------------------------  2147483288",
+    "Query  2147483289  ------------------------------------------------------------  2147483348",
+    "Query  2147483349  ------------------------------------------------------------  2147483408",
+    "Query  2147483409  ------------------------------------------------------------  2147483468",
+    "Query  2147483469  ------------------------------------------------------------  2147483528",
+    "Query  2147483529  ------------------------------------------------------------  2147483588",
+    "Query  2147483589  ------------------------------------------------------------  -2147483648",
+];
+// The Query rows of N1 and N2 (ncbi.N1.f0.out, ncbi.N2.f0.out): mq1's letters 1..=600.
+const MQ1_QUERY: [&str; 10] = [
+    "Query  1           TTCCCCCAGTATCTCGTCCTCGAATGTAGATCGATCTAGCCCTCCAAACTTATACGATGC  60",
+    "Query  61          TCACTGTCGTACCTAAACGCCTCCGTCGAGCAGAAGCTTGTTTGACAGTTCGCGAGCCTG  120",
+    "Query  121         TATTGAGGTCGTGTCGTTCTGCGAGGCCGTCTGTAACAGCTCGTTGCAAGAAATGGGCAT  180",
+    "Query  181         TCGTGCCTTTCGGCGTTCTTCACTAAGTAGAGAGTGCCATAAGCGCTATCCATCGGGACC  240",
+    "Query  241         GAACCCAATCGCCGAGTCGCACTACTACTACCTGGGATAGCCAGGGATTAAGCGGGATGC  300",
+    "Query  301         CAGTTCCTACCGCATAACCCGAGCTCAATTACCGTCTAGCCTCATCCCTCCGCACCCTTA  360",
+    "Query  361         CGGGTCAAATAGCAGCGGAGCGACGTCGGCTAAGCCATAGGTCCAAACCCGGAATATAGT  420",
+    "Query  421         TTGGGAGCAACGGAGGCCTTAGATAAGTTTGCAGTCAGTTGAAAACTCTAAAGCCAATGC  480",
+    "Query  481         CGCTAGCTTAAGGGCGAAAGTTCGTCGTGGCTGCCGCCGACTCAGTAATATTAAACACGC  540",
+    "Query  541         ACGGCCAAGACGTGATGTGCGCAGCCTTCGCGAAGCCTAAGGGCGAGAGTCCACATTTTG  600",
+];
+
+/// The rows of an HSP of 600 columns at line length 60: each line's Query row, a middle line of
+/// 79 spaces (no column matches) and its Sbjct row, then a blank line.
+fn rows_of_600(query: &[&str], sbjct: &[impl AsRef<str>]) -> String {
+    query
+        .iter()
+        .zip(sbjct)
+        .map(|(query, sbjct)| format!("{query}\n{:79}\n{}\n\n", "", sbjct.as_ref()))
+        .collect()
+}
+
+/// The letters of the rows `rows` (their columns 20 to 79).
+fn row_letters(rows: &[&str]) -> String {
+    rows.iter().map(|row| &row[19..79]).collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1595-1627 (quoted at
+// `write_sequence_row`) and c++/src/objtools/alnmgr/alnvec.cpp:199-405 (`AlnMap::aln_seq_string`):
+// a query row that ends at 2^31 or past it keeps NCBI's `int` (Owner Q-LS-OUT=A, 2026-11-30;
+// `AlignRow`). N5's first right edge 2147483600 - 1 + 60 wraps to -2147483637 (printed
+// -2147483636) and every later line's wraps to it again, so it ends where the line before did and
+// its start and end are blank; N6's last end 2147483647 prints -2147483648. A subject row past
+// 2^31 (N1 and N2: query 1..=600) prints its values, where NCBI wraps them as N5's and N6's query.
+// The HSPs come as `blast_formatter` gives an archive's (`Hit` of the rows' true positions).
+#[test]
+fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
+    let config = PairwiseConfig {
+        program: "blastn".into(),
+        ..PairwiseConfig::default()
+    };
+    let text = |q_start: usize, s_start: usize, query: &str, subject: &str| {
+        let hit = Hit {
+            length: 600,
+            q_start,
+            q_end: q_start + 599,
+            s_start,
+            s_end: s_start + 599,
+            gap_info: None,
+            ..make_hit()
+        };
+        let mut output = Vec::new();
+        let decoration = &PlainRows;
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            query,
+            subject,
+            Default::default(),
+            None,
+            &config,
+            decoration,
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let (gaps, s8) = ("-".repeat(600), row_letters(&S8_SBJCT));
+    let n5 = text(2_147_483_601, 51, &gaps, &s8);
+    assert_eq!(n5, rows_of_600(&N5_QUERY, &S8_SBJCT), "N5");
+    let n6 = text(2_147_483_049, 51, &gaps, &s8);
+    assert_eq!(n6, rows_of_600(&N6_QUERY, &S8_SBJCT), "N6");
+    let mq1 = row_letters(&MQ1_QUERY);
+    for (s_start, last) in [
+        (2_147_483_601, 2_147_484_200usize),
+        (2_147_483_049, 2_147_483_648),
+    ] {
+        let sbjct: Vec<String> = (0..10)
+            .map(|line| {
+                let from = s_start + 60 * line;
+                format!(
+                    "Sbjct  {from:<10}  {gaps60}  {}",
+                    from + 59,
+                    gaps60 = &gaps[..60]
+                )
+            })
+            .collect();
+        assert!(sbjct[9].ends_with(&format!("  {last}")));
+        let rows = text(1, s_start, &mq1, &gaps);
+        assert_eq!(
+            rows,
+            rows_of_600(&MQ1_QUERY, &sbjct),
+            "subject from {s_start}"
+        );
+    }
+    // An archive's HSP on the minus strand (`blast_formatter`: query frame -1) whose query row
+    // ends past 2^31 (probes N5m and N6m, ls/probe_13f/out/ncbi.N5m.f0.out and ncbi.N6m.f0.out):
+    // the Dense-seg made again has the archive's starts (the query's counted from its 64-bit end,
+    // not from its wrapped `int`), and `write_alignment_with_sequences` matches NCBI's rows.
+    let s8_minus = row_letters(&S8_MINUS_SBJCT);
+    for (q_start, expected_query, label) in [
+        (2_147_483_601usize, &N5_QUERY, "N5m"),
+        (2_147_483_049, &N6_QUERY, "N6m"),
+    ] {
+        let minus = Hit {
+            length: 600,
+            q_start,
+            q_end: q_start + 599,
+            s_start: 650,
+            s_end: 51,
+            query_frame: -1,
+            gap_info: None,
+            ..make_hit()
+        };
+        let mut segments = crate::report::serial::seqalign::Segments::default();
+        crate::report::serial::seqalign::nucleotide_row_segments(&minus, &mut segments);
+        assert_eq!(
+            segments.stored_starts().pairs().collect::<Vec<_>>(),
+            [[(q_start - 1) as crate::core::subject_pos::SubjectPos, 50]],
+            "{label} starts"
+        );
+        assert_eq!(segments.lens(), [600], "{label} lens");
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &minus,
+            &gaps,
+            &s8_minus,
+            Default::default(),
+            None,
+            &config,
+            &PlainRows,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            rows_of_600(expected_query, &S8_MINUS_SBJCT),
+            "{label}"
+        );
+    }
+}
+
 // `write_buffered` writes every letter once and in order across its buffer's ends, `char`s of
 // two to four bytes included.
 #[test]
@@ -1018,6 +1325,7 @@ fn ncbi_first_screen_right(
 // right of a second transcription of NCBI's computation (`ncbi_first_screen_right`).
 #[test]
 fn the_first_line_ends_at_ncbi_s_first_screen() {
+    use crate::core::subject_pos::{StoredStarts, WidePositions};
     use crate::report::serial::seqalign::Strand;
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut random = |bound: u64| {
@@ -1087,7 +1395,7 @@ fn the_first_line_ends_at_ncbi_s_first_screen() {
         let (mut starts, mut lens, mut strands) = (Vec::new(), Vec::new(), Vec::new());
         let mut query = 0;
         for &(subject, len) in &segments {
-            starts.extend([query, subject as i32]);
+            starts.extend([i64::from(query), i64::from(subject as i32)]);
             lens.push(len as i32);
             strands.extend([
                 Strand::Plus,
@@ -1095,13 +1403,24 @@ fn the_first_line_ends_at_ncbi_s_first_screen() {
             ]);
             query += len as i32;
         }
-        rows.set(&starts, &lens, &strands, [1, letters], line_length)
-            .unwrap();
+        let (mut cells, mut wide) = (Vec::new(), WidePositions::default());
+        wide.push_cells(&mut cells, starts.iter().map(|&start| start as u64));
+        rows.set(
+            StoredStarts {
+                cells: &cells,
+                wide: &wide,
+            },
+            &lens,
+            &strands,
+            [1, letters],
+            line_length,
+        )
+        .unwrap();
         let last = line_length.min(columns) as i64 - 1;
         let (_, right) = rows.line(1, 0, 0, last).unwrap().unwrap();
         let scrn_width = (line_length as u32).wrapping_mul(letters);
         assert_eq!(
-            i64::from(right) + 1,
+            right as i64 + 1,
             ncbi_first_screen_right(&segments, plus, letters, scrn_width) + 1,
             "plus={plus} letters={letters} L={line_length} segments={segments:?}"
         );
@@ -2008,15 +2327,113 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         crate::report::db_subject::HitLoads::with_joined_copies(&[(6, 0), (5, 0), (3, 0), (2, 0)]);
     let aligned = group.aligned(3);
     assert_eq!(aligned, [6, 4, 3]);
-    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some(&loads));
+    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)));
     assert_eq!((row(6), row(3), row(4)), (Some(6), Some(6), None));
     // The first copy shown: its row.
     let aligned = group.aligned(5);
     assert_eq!(
-        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some(&loads))),
+        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)))),
         [Some(0), Some(0), None]
     );
     assert_eq!(anchored_section_row(&group, aligned, 6, None), None);
+}
+
+// Line DBID hlb 2b, review rv1 N4: the copies that the loads of a batch after the first join (a
+// scope's own record, `HitLoads::join_copies`) give the rows of that batch's queries' sections
+// alone; a query of the first batch, whose scope joined none, shows each subject in its own row.
+#[test]
+fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
+    let hits: Vec<PairwiseHit> = [6, 5, 4, 3, 2, 1, 0]
+        .into_iter()
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            })
+        })
+        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = (0..7).map(|_| Arc::from(&b"t"[..])).collect();
+    let group =
+        crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {
+            matches!((before, s_idx), (6, 5) | (3, 2))
+        })
+        .unwrap();
+    let loads = crate::report::db_subject::HitLoads::with_copies_joined_after(
+        1,
+        2,
+        &[(6, 0), (5, 0), (3, 0), (2, 0)],
+    );
+    let aligned = group.aligned(5);
+    let rows = |report| {
+        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, report))))
+    };
+    assert_eq!(rows(1), [Some(0), Some(0), None]);
+    assert_eq!(rows(0), [None, None, None]);
+}
+
+// Line DBID hlb 2b, review rv1 S2 (N4): the query-anchored sections of a query whose batch's
+// scope gives a subject that NCBI's scope finds no Bioseq for another record (a holder's, the
+// record that `FoundRecords` holds for that query) write that subject's rows; the report of a
+// query of another batch, which reads the subject's own record, skips them (showalign.cpp's
+// `catch`), and so did every query's before the fix (the call-wide records).
+#[test]
+fn a_query_whose_scope_writes_a_holder_writes_its_rows_in_the_query_anchored_sections() {
+    use crate::report::db_subject::{HitLoads, ParsedSubject};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.scope_finds_none());
+    let holder = record(ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AB000001".to_vec()),
+        version: Some(1),
+        ..TextseqId::default()
+    }));
+    assert!(!holder.scope_finds_none());
+    let parsed = [Some(unserved)];
+    let records = [((1, 0), holder)];
+    let loads = HitLoads::with_copies_joined_after(1, 2, &[]);
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..])];
+    let rows_of = |q_idx: u32, found: FoundRecords<'_>| {
+        let hit = PairwiseHit::from(Hit {
+            q_idx,
+            s_idx: 0,
+            ..make_hit()
+        });
+        let group =
+            crate::report::x_pairwise_par::QueryGroup::new(&[(0, &hit)], &titles, |_, _| false)
+                .unwrap();
+        !blastp_section_hsps(
+            1,
+            &group,
+            (&parsed, found, Some(&loads)),
+            |_| false,
+            |_| crate::report::query_anchored::SeqKey::Query,
+            false,
+        )
+        .is_empty()
+    };
+    assert!(rows_of(1, FoundRecords::new(&records)));
+    assert!(!rows_of(0, FoundRecords::new(&records)));
+    assert!(!rows_of(1, FoundRecords::default()));
 }
 
 #[test]
@@ -2116,13 +2533,205 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
     assert_eq!(group(&apart).aligned(1), [0]);
     assert_eq!(group(&apart).subject_hits[&0].len(), 1);
     let frees = |num_alignments: usize, parsed: &Parsed| {
-        blastp_section_frees(view, sort, num_alignments, 0, &rows, &titles, parsed)
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            num_alignments,
+            0,
+            &rows,
+            &titles,
+            (parsed, FoundRecords::default()),
+        )
+        .expect("a merge")
     };
     assert!(frees(1, &joined[..]));
     assert!(!frees(1, &apart[..]));
     assert!(frees(2, &apart[..]));
     assert!(!frees(0, &joined[..]));
+}
+
+// Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
+// records that the query's report writes in its subjects' places (`FoundRecords`, as the
+// section's writer): a subject whose own record NCBI's scope finds no Bioseq for, but whose
+// Bioseq the query's scope finds as a query (case (b), the found query's record in its place),
+// is in the query-anchored section, so its ungapped HSP of length 0 frees the merge's segment
+// (`blastp_section_frees`); with the subject's own record (no found records, as the models read
+// before the fix) the section skips it (showalign.cpp's `catch`) and nothing frees.
+#[test]
+fn the_crash_models_read_the_found_record_in_a_subjects_place() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let genbank = |accession: &str| {
+        record(ParsedSeqId::Genbank(TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..TextseqId::default()
+        }))
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.scope_finds_none());
+    let query = genbank("AB000002");
+    assert!(!query.scope_finds_none());
+    let parsed = [Some(genbank("AB000001")), Some(unserved)];
+    // Subject 0's HSP over query 1-30, subject 1's of length 0 at query 7.
+    let hit = |s_idx: u32, (q_start, q_end): (usize, usize), raw_score: i32| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start,
+            q_end,
+            s_start: q_start,
+            s_end: q_end,
+            length: q_end + 1 - q_start,
+            raw_score,
+            bit_score: f64::from(raw_score),
+            e_value: 1.0 / f64::from(raw_score),
+            ..make_hit()
+        })
+    };
+    let rows = [hit(0, (1, 30), 300), hit(1, (7, 6), 200)];
+    let titles: Vec<Arc<[u8]>> = (0..2).map(|_| Arc::from(&b"t"[..])).collect();
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    let frees = |found: FoundRecords<'_>| {
+        blastp_section_frees(view, sort, 2, 0, &rows, &titles, (&parsed, found)).expect("a merge")
+    };
+    let found = [((0, 1), query)];
+    assert!(frees(FoundRecords::new(&found)));
+    assert!(!frees(FoundRecords::default()));
+    // Another query's found record leaves query 0's section as its own records give it.
+    let other = [((1, 1), Arc::clone(&found[0].1))];
+    assert!(!frees(FoundRecords::new(&other)));
+}
+
+// Line DBID-HLB hlb-pb2 (review rv2 P-B2 of PR #1992): BLASTN's query-anchored section, which its
+// writer (`BlastnSections::alignments`) and the model asked before the reports
+// (`report_write::refuse_anchored_reports`) both make with `blastn_section_hsps`, reads the
+// records that the query's report writes in its subjects' places (`FoundRecords`), as BLASTP's
+// (P-B1). A subject whose own record NCBI's scope finds no Bioseq for, but whose Bioseq the
+// query's scope finds as the query (case (b), the found query's record in its place), is in the
+// section as the query's own Bioseq: with two pieces of the self diagonal the merge leaves out
+// that Bioseq's rows and NCBI aborts (`section_aborts`, the shape of
+// `query_anchored::tests::the_query_s_own_bioseq_without_a_start_is_where_ncbi_aborts`). With the
+// subject's own record (no found records, as BLASTN read before the fix) the section skips it
+// (showalign.cpp's `catch`): no HSP and no abort, while NCBI writes its rows.
+#[test]
+fn blastn_sections_read_the_found_record_in_a_subjects_place() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.scope_finds_none());
+    let query = record(ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AB000002".to_vec()),
+        version: Some(1),
+        ..TextseqId::default()
+    }));
+    assert!(!query.scope_finds_none());
+    let parsed = [Some(unserved)];
+    // Two pieces of the self diagonal of subject 0: query 1-30 (the better, added first) and
+    // query 111-150.
+    let hit = |(start, end): (usize, usize), raw_score: i32| {
+        PairwiseHit::from(Hit {
+            q_start: start,
+            q_end: end,
+            s_start: start,
+            s_end: end,
+            length: end + 1 - start,
+            raw_score,
+            bit_score: f64::from(raw_score),
+            e_value: 1.0 / f64::from(raw_score),
+            ..make_hit()
+        })
+    };
+    let rows = [hit((1, 30), 300), hit((111, 150), 200)];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..])];
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    // The subject is the query's own Bioseq where its found record is the query's (as
+    // `anchored::AnchoredSequences::subject_is_query` and the model's `Rows::found_at` say).
+    let is_query = |s_idx: u32| s_idx == 0;
+    let section = |found: FoundRecords<'_>| {
+        let group = blastp_report_group(
+            view.report_sort(sort),
+            0,
+            &rows,
+            &titles,
+            section_joins(&parsed),
+        )
+        .expect("hits");
+        blastn_section_hsps(1, &group, (&parsed, found, None), is_query, |_| {
+            crate::report::query_anchored::SeqKey::Query
+        })
+    };
+    let aborts = |found: FoundRecords<'_>| {
+        section_aborts(
+            view,
+            sort,
+            1,
+            0,
+            &rows,
+            &titles,
+            &parsed,
+            is_query,
+            |group| {
+                blastn_section_hsps(1, group, (&parsed, found, None), is_query, |_| {
+                    crate::report::query_anchored::SeqKey::Query
+                })
+            },
+        )
+        .expect("a merge")
+    };
+    let found = [((0, 0), query)];
+    assert!(!section(FoundRecords::new(&found)).is_empty());
+    assert!(aborts(FoundRecords::new(&found)));
+    assert!(section(FoundRecords::default()).is_empty());
+    assert!(!aborts(FoundRecords::default()));
+    // Another query's found record leaves query 0's section as its own records give it.
+    let other = [((1, 0), Arc::clone(&found[0].1))];
+    assert!(section(FoundRecords::new(&other)).is_empty());
 }
 
 #[test]

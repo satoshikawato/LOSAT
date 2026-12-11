@@ -8,13 +8,17 @@
 //! The members that BLAST sets are always written, DEFAULT ones too
 //! (`m_EnforceWritingDefaults`), as the type writers do.
 
-use super::asn_text::itoa_i32;
-use super::encoder::{Encoder, SerialError};
+use super::asn_text::{itoa_i32, itoa_i64};
+use super::encoder::{drop_front, Encoder, SerialError};
 use super::real::write_json_double;
 
 /// The JSON encoder, appending one document to `out`.
 pub struct JsonEncoder<'b> {
     out: &'b mut Vec<u8>,
+    /// The bytes at the front of `out` that `drop_held` dropped and keeps until it removes them
+    /// (`drop_front`): the bytes held start after these, and every offset in `out` below
+    /// (`start`, `drain_front`'s) counts from there.
+    dropped: usize,
     /// `COStreamBuffer::m_IndentLevel`.
     indent: usize,
     /// `CObjectOStreamJson::m_BlockStart`.
@@ -26,11 +30,27 @@ pub struct JsonEncoder<'b> {
     /// The length of `out` before the document (`JsonThrow::at` and `JsonThrow::line` count from
     /// there).
     start: usize,
+    /// The bytes of the document that `drain_front` dropped from the front of `out` after
+    /// `start` (`JsonThrow::at` and `JsonThrow::line` count them).
+    drained: usize,
+    /// The ends of line of the document before its offset `fed_to` (`drain_front`'s caller's
+    /// count, from which `JsonThrow::line` goes on; `fed_to` is `drained` or more).
+    fed_to: usize,
+    fed_lines: u64,
+    /// The bytes that stand for the dropped ones where a throw rebuilds NCBI's object stack
+    /// (`WrittenScan`): the document's head kept by `keep_stack_head`, and the offset of the
+    /// document from which the bytes held follow it (the head's end, then each `drain_front`'s
+    /// place); `None` before `keep_stack_head`, the stack then rebuilt from the bytes held.
+    stack_head: Vec<u8>,
+    stack_from: Option<usize>,
     /// The document's type (`begin_document`), the root of NCBI's object stack, which its throw
-    /// names (`JsonThrow`, `written_stack`).
+    /// names (`JsonThrow`, `WrittenScan`).
     root: String,
     /// NCBI's throw at a NaN or an infinity (`real`), after which the stream writes nothing.
     thrown: Option<Box<JsonThrow>>,
+    /// An encoder that scans what it hands on (`scanning`): the scan of the document's bytes
+    /// handed on so far (`flush_to`, `drop_held`), which its throw reads on from.
+    scan: Option<Box<WrittenScan>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
@@ -86,93 +106,165 @@ impl JsonThrow {
             },
             format!("line {}: {}", self.line, self.error.message()),
         );
-        let names: Vec<&str> = self.frames.iter().rev().map(String::as_str).collect();
-        exception.add_frame_infos(&names);
+        exception.add_frame_infos(self.frames.iter().rev().cloned());
         exception
     }
 }
 
-/// NCBI's object stack where its JSON stream stands (`JsonThrow`), rebuilt from the bytes
-/// `written` of the document of type `root`: the encoder keeps no stack while it writes (the
-/// documents without a throw pay nothing for it), and its bytes name every frame of NCBI's stack.
-/// An object `{` is a SEQUENCE or a CHOICE, whose last key is its member or variant frame (a
-/// member's frame closes before the next member's key); the keys are written with `_` for each `-`
-/// (`write_key`), and an ASN.1 identifier has no `_`, so a key maps back to its name exactly. An
-/// array `[` is a container frame, whose element frame opens at the end of line that starts each
-/// element (`next_element`) and closes with the array. A string's bytes never hold an end of line,
-/// a quote or a bracket unescaped (`write_encoded`). `wrapped`: the document's own object around
-/// the root (`begin_document` outside a 15 document), whose one key is the root's type, no frame.
-#[cold]
-#[inline(never)]
-fn written_stack(root: &str, written: &[u8], wrapped: bool) -> super::encoder::ObjectStack {
-    enum Open {
-        Object { named: bool },
-        Array,
+/// A JSON value open where `WrittenScan` stands: an object (`named`: its last key opened a frame)
+/// or an array.
+enum Open {
+    Object { named: bool },
+    Array,
+}
+
+/// Where `WrittenScan` stands in a string.
+#[derive(Clone, Copy)]
+enum Quote {
+    /// Outside every string.
+    Out,
+    /// Inside a string, after its escape `\` where `escaped`.
+    In { escaped: bool },
+    /// Right after a string's closing quote: the string is a key where the next byte is the name
+    /// separator `:`.
+    Closed,
+}
+
+/// NCBI's object stack where its JSON stream stands (`JsonThrow`), rebuilt from the bytes of the
+/// document that the stream has written, fed in pieces split anywhere (`feed`), and the stream's
+/// line there: the encoder keeps no stack while it writes (the documents without a throw pay
+/// nothing for it), and its bytes name every frame of NCBI's stack. An object `{` is a SEQUENCE
+/// or a CHOICE, whose last key is its member or variant frame (a member's frame closes before the
+/// next member's key); the keys are written with `_` for each `-` (`write_key`), and an ASN.1
+/// identifier has no `_`, so a key maps back to its name exactly. An array `[` is a container
+/// frame, whose element frame opens at the end of line that starts each element (`next_element`)
+/// and closes with the array. A string's bytes never hold an end of line, a quote or a bracket
+/// unescaped (`write_encoded`). `wrapper_key`: the document's own object around the root
+/// (`begin_document` outside a 15 document), whose one key is the root's type, no frame. What it
+/// keeps is the frames open and the last string, not the bytes fed.
+struct WrittenScan {
+    stack: super::encoder::ObjectStack,
+    open: Vec<Open>,
+    wrapper_key: bool,
+    quote: Quote,
+    /// The bytes of the string being read, or just closed (a key's).
+    string: Vec<u8>,
+    /// The bytes fed (`JsonThrow::at`) and the ends of line among them.
+    bytes: usize,
+    lines: u64,
+}
+
+impl WrittenScan {
+    fn new(wrapped: bool) -> Self {
+        Self {
+            stack: super::encoder::ObjectStack::default(),
+            open: Vec::new(),
+            wrapper_key: wrapped,
+            quote: Quote::Out,
+            string: Vec::new(),
+            bytes: 0,
+            lines: 0,
+        }
     }
-    let mut stack = super::encoder::ObjectStack::default();
-    stack.set_root(root);
-    let mut open = Vec::new();
-    let mut wrapper_key = wrapped;
-    let mut at = 0;
-    while let Some(&byte) = written.get(at) {
-        at += 1;
-        match byte {
-            b'"' => {
-                let from = at;
-                while let Some(&byte) = written.get(at) {
-                    at += 1;
+
+    /// The next bytes of the document, `written`, read on from where the bytes before them left
+    /// the scan.
+    #[cold]
+    #[inline(never)]
+    fn feed(&mut self, written: &[u8]) {
+        self.bytes += written.len();
+        self.lines += written.iter().filter(|&&byte| byte == b'\n').count() as u64;
+        for &byte in written {
+            match self.quote {
+                Quote::In { escaped: true } => {
+                    self.string.push(byte);
+                    self.quote = Quote::In { escaped: false };
+                    continue;
+                }
+                Quote::In { escaped: false } => {
                     match byte {
-                        b'\\' => at += 1,
-                        b'"' => break,
-                        _ => {}
+                        b'"' => self.quote = Quote::Closed,
+                        b'\\' => {
+                            self.string.push(byte);
+                            self.quote = Quote::In { escaped: true };
+                        }
+                        _ => self.string.push(byte),
                     }
+                    continue;
                 }
                 // A key is followed by the name separator `: `, a string value by `,`, an end of
                 // line, `}` or `]`.
-                if written.get(at) != Some(&b':') {
-                    continue;
+                Quote::Closed => {
+                    self.quote = Quote::Out;
+                    if byte == b':' {
+                        self.key();
+                        continue;
+                    }
                 }
-                let Some(Open::Object { named }) = open.last_mut() else {
-                    continue;
-                };
-                if std::mem::take(&mut wrapper_key) {
-                    continue;
+                Quote::Out => {}
+            }
+            match byte {
+                b'"' => {
+                    self.string.clear();
+                    self.quote = Quote::In { escaped: false };
                 }
-                if *named {
-                    stack.pop();
+                b'{' => self.open.push(Open::Object { named: false }),
+                b'}' => {
+                    if let Some(Open::Object { named: true }) = self.open.pop() {
+                        self.stack.pop();
+                    }
                 }
-                let key = &written[from..at - 1];
-                let name: String = key
-                    .iter()
-                    .map(|&byte| if byte == b'_' { '-' } else { char::from(byte) })
-                    .collect();
-                stack.push_named(&name);
-                *named = true;
-            }
-            b'{' => open.push(Open::Object { named: false }),
-            b'}' => {
-                if let Some(Open::Object { named: true }) = open.pop() {
-                    stack.pop();
+                b'[' => {
+                    self.open.push(Open::Array);
+                    self.stack.push_list();
                 }
-            }
-            b'[' => {
-                open.push(Open::Array);
-                stack.push_list();
-            }
-            b']' => {
-                open.pop();
-                stack.end_element();
-                stack.pop();
-            }
-            b'\n' => {
-                if matches!(open.last(), Some(Open::Array)) {
-                    stack.element();
+                b']' => {
+                    self.open.pop();
+                    self.stack.end_element();
+                    self.stack.pop();
                 }
+                b'\n' => {
+                    if matches!(self.open.last(), Some(Open::Array)) {
+                        self.stack.element();
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
-    stack
+
+    /// The string just closed is a key: the frame of its member or variant (`string`, each `_`
+    /// a `-`) in place of the object's last.
+    fn key(&mut self) {
+        let Some(Open::Object { named }) = self.open.last_mut() else {
+            return;
+        };
+        if std::mem::take(&mut self.wrapper_key) {
+            return;
+        }
+        if *named {
+            self.stack.pop();
+        }
+        let name: String = self
+            .string
+            .iter()
+            .map(|&byte| if byte == b'_' { '-' } else { char::from(byte) })
+            .collect();
+        self.stack.push_named(&name);
+        *named = true;
+    }
+
+    /// The throw `error` where the scan stands, in the document of type `root`.
+    fn at_value(&mut self, root: &str, error: super::real::JsonDoubleError) -> JsonThrow {
+        self.stack.set_root(root);
+        JsonThrow {
+            error,
+            at: self.bytes,
+            line: 1 + self.lines,
+            trace: self.stack.stack_trace(),
+            frames: self.stack.frame_names(false),
+        }
+    }
 }
 
 impl<'b> JsonEncoder<'b> {
@@ -192,10 +284,27 @@ impl<'b> JsonEncoder<'b> {
             array_element: false,
             error: None,
             start: out.len(),
+            dropped: 0,
+            drained: 0,
+            fed_to: 0,
+            fed_lines: 0,
+            stack_head: Vec::new(),
+            stack_from: None,
             root: String::new(),
             thrown: None,
+            scan: None,
             out,
         }
+    }
+
+    /// An encoder that appends a document to `out` and scans the bytes that it hands on
+    /// (`flush_to`, `drop_held`) for its throw at a NaN or an infinity (`WrittenScan`), which so
+    /// needs no byte of the document kept: `report::serial::seqalign::json_throw`'s encoding,
+    /// handed on as it is written. The other encoders scan nothing until they throw.
+    pub(crate) fn scanning(out: &'b mut Vec<u8>) -> Self {
+        let mut encoder = Self::new(out);
+        encoder.scan = Some(Box::new(WrittenScan::new(true)));
+        encoder
     }
 
     /// An encoder for one report of a 15 document (`CBlastOStreamJson`,
@@ -216,24 +325,104 @@ impl<'b> JsonEncoder<'b> {
     }
 
     /// The throw at a NaN or an infinity (`JsonThrow`) where the stream stands: NCBI's object
-    /// stack there rebuilt from the document's bytes (`written_stack`).
+    /// stack there rebuilt from the document's bytes (`WrittenScan`), those handed on (`scanning`)
+    /// and those held; for a report drained in parts (`keep_stack_head`, `drain_front`), from the
+    /// head kept and the bytes held after the last drain's place, with the place and the line
+    /// going on from the bytes drained.
     #[cold]
     #[inline(never)]
     fn throw(&mut self, error: super::real::JsonDoubleError) {
-        let held = &self.out[self.start..];
-        let stack = written_stack(&self.root, held, !self.array_element);
-        self.thrown = Some(Box::new(JsonThrow {
-            error,
-            at: held.len(),
-            line: 1 + held.iter().filter(|&&byte| byte == b'\n').count() as u64,
-            trace: stack.stack_trace(),
-            frames: stack.frame_names(false),
-        }));
+        let mut scan = self
+            .scan
+            .take()
+            .unwrap_or_else(|| Box::new(WrittenScan::new(!self.array_element)));
+        let held = &self.out[self.dropped + self.start..];
+        let Some(from) = self.stack_from else {
+            debug_assert_eq!(
+                self.drained, 0,
+                "only a document with a kept head is drained"
+            );
+            scan.feed(held);
+            self.thrown = Some(Box::new(scan.at_value(&self.root, error)));
+            return;
+        };
+        // A report drained in parts (`drain_front`; never a `scanning` encoder): the stack from
+        // the head kept and the bytes held after the last drain's place, the place and the line
+        // from the bytes drained and the ends of line that the caller's model counted.
+        debug_assert!(self.drained + held.len() >= from && self.fed_to >= self.drained);
+        scan.feed(&self.stack_head);
+        scan.feed(&held[from - self.drained..]);
+        let mut thrown = scan.at_value(&self.root, error);
+        thrown.at = self.drained + held.len();
+        thrown.line = 1
+            + self.fed_lines
+            + held[self.fed_to - self.drained..]
+                .iter()
+                .filter(|&&byte| byte == b'\n')
+                .count() as u64;
+        self.thrown = Some(Box::new(thrown));
     }
 
-    /// The length of the output written so far (`XmlEncoder::written`).
+    /// The first `count` bytes held (`out` after `dropped`) handed on: those of the document
+    /// scanned (`scanning`), and the document starting `count` bytes earlier in them.
+    fn pass(&mut self, count: usize) {
+        if let Some(scan) = self.scan.as_mut() {
+            scan.feed(&self.out[self.dropped + self.start.min(count)..self.dropped + count]);
+        }
+        self.start = self.start.saturating_sub(count);
+    }
+
+    /// Keeps the bytes of the document so far as the head of NCBI's object stack for the bytes
+    /// that `drain_front` drops later: called before the first element of the list between whose
+    /// elements the document is drained (a report's `Hit`s), so that the head and the bytes held
+    /// from the last drain's place give the stack that the whole document gives (an element's end
+    /// of line, `,\n` or the first's `\n`, opens the same element frame, `ObjectStack::element`).
+    pub fn keep_stack_head(&mut self) {
+        debug_assert!(
+            self.scan.is_none(),
+            "a drained document is never a scanning one (its handed-on bytes are not scanned)"
+        );
+        let held = &self.out[self.dropped + self.start..];
+        self.stack_head.clear();
+        self.stack_head.extend_from_slice(held);
+        self.stack_from = Some(self.drained + held.len());
+    }
+
+    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`): a
+    /// report of outfmt 15 written in parts while it is made
+    /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
+    /// Called between two elements of the list that `keep_stack_head` stood before (after a
+    /// report's `Hit`), the place from which the bytes held continue the head's stack. The
+    /// caller's model of NCBI's buffer (`out_buffer::PieceModel`, which reads every byte it is
+    /// fed) was fed the first `fed` bytes held (`count` or more) and counts `fed_lines` ends of
+    /// line in the document up to there: a throw's line goes on from it, so that no byte is read
+    /// again here.
+    pub fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64) {
+        debug_assert!(count <= fed && fed <= self.written() - self.start);
+        debug_assert!(
+            count == 0 || self.stack_from.is_some(),
+            "a drained document keeps its stack's head (keep_stack_head)"
+        );
+        if self.stack_from.is_some() {
+            self.stack_from = Some(self.drained + self.written() - self.start);
+        }
+        (self.fed_to, self.fed_lines) = (self.drained + fed, fed_lines);
+        let from = self.dropped + self.start;
+        self.out.drain(from..from + count);
+        self.drained += count;
+    }
+
+    /// The bytes of the document that the encoder holds, from the document's start (what
+    /// `drain_front` drops and `keep_stack_head` keeps; `Encoder::held` holds the output's bytes
+    /// before the document too, which `encoder::Traced` counts as foreign).
+    pub fn document_held(&self) -> &[u8] {
+        &self.out[self.dropped + self.start..]
+    }
+
+    /// The length of the output written so far (`XmlEncoder::written`), less the bytes that
+    /// `drop_held` dropped.
     pub fn written(&self) -> usize {
-        self.out.len()
+        self.out.len() - self.dropped
     }
 
     /// `COStreamBuffer::PutEol` with its flag true (`asn_text::AsnTextEncoder::eol`).
@@ -316,7 +505,7 @@ impl<'b> JsonEncoder<'b> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:780-788
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:858-865
     fn write_key(&mut self, key: &str) {
-        // `written_stack` maps the keys back to the names: an ASN.1 identifier (letters, digits
+        // `WrittenScan` maps the keys back to the names: an ASN.1 identifier (letters, digits
         // and hyphens) has no `_`.
         debug_assert!(
             key.bytes()
@@ -346,11 +535,24 @@ impl Encoder for JsonEncoder<'_> {
 
     /// The document so far (`Traced` follows NCBI's buffer over it).
     fn held(&self) -> &[u8] {
-        self.out
+        &self.out[self.dropped..]
+    }
+
+    fn held_count(&self) -> usize {
+        self.out.len() - self.dropped
+    }
+
+    /// Each end of line of a call is at the indentation that the call leaves: `end_block` and
+    /// `end_list` lower it before their end of line, `start_block` and `begin_list` raise it
+    /// before any (`variant`'s comes after its `{`), and `end_document`'s two are both at the
+    /// lowered indentation.
+    fn eol_indent(&self) -> Option<usize> {
+        Some(self.indent)
     }
 
     fn drop_held(&mut self, count: usize) {
-        self.out.drain(..count);
+        self.pass(count);
+        drop_front(self.out, 0, &mut self.dropped, count);
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:137-150
@@ -438,7 +640,8 @@ impl Encoder for JsonEncoder<'_> {
 
     /// `WriteInt8`: the decimal digits, as `WriteInt4`.
     fn big_int(&mut self, value: i64) {
-        self.out.extend_from_slice(value.to_string().as_bytes());
+        let mut digits = itoa_i64(value);
+        self.out.extend_from_slice(digits.text());
     }
 
     /// An ENUMERATED value is its name as a string (not an INTEGER with named values).
@@ -505,14 +708,16 @@ impl Encoder for JsonEncoder<'_> {
     }
 
     fn buffered(&self) -> usize {
-        self.out.len()
+        self.written()
     }
 
     /// The JSON stream never looks back at what it wrote: every byte is final, and all of them
     /// go (with what preceded the document in `out`).
     fn flush_to(&mut self, sink: &mut dyn std::io::Write, _all: bool) -> std::io::Result<()> {
-        sink.write_all(self.out)?;
+        sink.write_all(&self.out[self.dropped..])?;
+        self.pass(self.written());
         self.out.clear();
+        self.dropped = 0;
         Ok(())
     }
 

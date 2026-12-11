@@ -1,0 +1,13 @@
+Post-RPSBLAST Processing Utility v0.5.1
+-------------------------------------------------------
+Download:
+	ftp://ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/
+
+Blast applications download:
+	ftp://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/LATEST/
+
+For more information please refer to the README file
+RPSBlast session 0 start...
+Calculating....
+Error: (CInvalidChoiceSelection::eFail) CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int
+Error: (106.16) Application's execution failed (CInvalidChoiceSelection::eFail) CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int

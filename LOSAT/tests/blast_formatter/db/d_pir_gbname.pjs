@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "d_pir_gbname",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "fa/d_pir_gbname.fa",
+  "number-of-letters": 183,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-06T22:11:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49717,
+  "bytes-to-cache": 306,
+  "files": [
+    "d_pir_gbname.pdb",
+    "d_pir_gbname.phr",
+    "d_pir_gbname.pin",
+    "d_pir_gbname.pog",
+    "d_pir_gbname.pos",
+    "d_pir_gbname.pot",
+    "d_pir_gbname.psq",
+    "d_pir_gbname.ptf",
+    "d_pir_gbname.pto"
+  ]
+}

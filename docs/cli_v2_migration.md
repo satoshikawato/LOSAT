@@ -1,5 +1,7 @@
 # CLI v2 migration and local qualification
 
+> **Historical status (`v0.1.0` migration record):** This document records the September 2026 CLI v2 migration and local qualification for `v0.1.0`. The `v0.1.0` surface restrictions described below — such as limiting commands to the initial three search programs (`blastn`, `blastp`, `tblastx`), restricting `-task` choices, requiring file paths without `-db` or `-query -`, and refusing `-outfmt 0` in `blastn` and `tblastx` — were lifted during `v0.2.0` development. For current `v0.2.0` programs, options, and output formats, see the user manual under [`docs/manual/src/`](manual/src/introduction.md) (including [`from-losat-v0-1.md`](manual/src/from-losat-v0-1.md)) and [`docs/release/v0.2.0.md`](release/v0.2.0.md).
+
 CLI v2 uses NCBI single-dash, snake_case options under `losat blastn`,
 `losat blastp`, and `losat tblastx`. Legacy search aliases are rejected.
 The active, unreleased v0.1.0 RC contract and invocation-producing certification

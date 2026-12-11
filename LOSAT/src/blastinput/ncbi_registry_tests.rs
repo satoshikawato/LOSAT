@@ -517,9 +517,9 @@ fn a_large_registry_is_read_without_a_search_per_entry() {
     let lower = section.to_ascii_lowercase();
     bytes.extend_from_slice(format!("[a]\nKEY = 2\n[{lower}]\nK000000007 = w\n").as_bytes());
     // An estimate with room, not a bound of std's sort: a sort of n entries takes about 2 * log2(n)
-    // comparisons per entry (log2(100,003) < 17) and the pass after it one. The sort of Rust
-    // 1.92.0 takes 1,850,328 in all (18.5 per entry; 35 per entry allow 1.89 times that), a search
-    // per entry about 5e9.
+    // comparisons per entry (log2(100,003) < 17) and the pass after it one. With the sort of Rust
+    // 1.92.0 the read takes 1,850,328 in all (the sort 1,750,326, the pass 100,002; 18.5 per
+    // entry; 35 per entry allow 1.89 times that), a search per entry about 5e9.
     NAME_COMPARISONS.with(|count| count.set(0));
     NAME_COMPARISONS_ALLOWED.with(|allowed| allowed.set(35 * 100_003));
     let read = unix(&bytes);

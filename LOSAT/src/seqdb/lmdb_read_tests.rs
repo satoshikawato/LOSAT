@@ -585,3 +585,186 @@ fn cyclic_tree_is_an_error_not_a_hang() {
     assert!(env.for_each(&vn, |_, _| Ok(())).is_err());
     assert!(env.first_value(&vn, &300u32.to_le_bytes()).is_err());
 }
+
+struct CountingSource {
+    bytes: Vec<u8>,
+    reads: std::cell::Cell<usize>,
+}
+
+impl CountingSource {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            reads: std::cell::Cell::new(0),
+        }
+    }
+}
+
+impl ReadAt for CountingSource {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), ReadError> {
+        self.reads.set(self.reads.get() + 1);
+        self.bytes.as_slice().read_exact_at(buf, offset)
+    }
+}
+
+fn blank_page(psize: usize, pgno: u64, flags: u16) -> Vec<u8> {
+    let mut p = vec![0u8; psize];
+    p[0..8].copy_from_slice(&pgno.to_le_bytes());
+    put16(&mut p, 10, flags);
+    p
+}
+
+fn branch_page(psize: usize, pgno: u64, entries: &[(&[u8], u64)]) -> Vec<u8> {
+    let mut p = blank_page(psize, pgno, P_BRANCH);
+    let mut upper = psize;
+    for (i, (k, child)) in entries.iter().enumerate() {
+        let sz = (8 + k.len() + 1) & !1;
+        upper -= sz;
+        put16(&mut p, 16 + 2 * i, upper as u16);
+        put16(&mut p, upper, (*child & 0xffff) as u16);
+        put16(&mut p, upper + 2, ((*child >> 16) & 0xffff) as u16);
+        put16(&mut p, upper + 4, ((*child >> 32) & 0xffff) as u16);
+        put16(&mut p, upper + 6, k.len() as u16);
+        p[upper + 8..upper + 8 + k.len()].copy_from_slice(k);
+    }
+    put16(&mut p, 12, (16 + 2 * entries.len()) as u16);
+    put16(&mut p, 14, upper as u16);
+    p
+}
+
+fn leaf2_page(psize: usize, pgno: u64, count: usize) -> Vec<u8> {
+    let mut p = blank_page(psize, pgno, P_LEAF | P_LEAF2);
+    put16(&mut p, 8, 4);
+    put16(&mut p, 12, (16 + 2 * count) as u16);
+    put16(&mut p, 14, psize as u16);
+    for i in 0..count {
+        p[16 + 4 * i..16 + 4 * (i + 1)].copy_from_slice(&(i as u32).to_le_bytes());
+    }
+    p
+}
+
+fn db_record(pad: u32, flags: u16, depth: u16, entries: u64, root: u64) -> Vec<u8> {
+    let mut r = vec![0u8; 48];
+    r[0..4].copy_from_slice(&pad.to_le_bytes());
+    r[4..6].copy_from_slice(&flags.to_le_bytes());
+    r[6..8].copy_from_slice(&depth.to_le_bytes());
+    r[32..40].copy_from_slice(&entries.to_le_bytes());
+    r[40..48].copy_from_slice(&root.to_le_bytes());
+    r
+}
+
+fn assert_budget_exceeded(err: ReadError) {
+    assert!(
+        err.to_string()
+            .contains("visits more pages than the database has"),
+        "{err}"
+    );
+}
+
+#[test]
+fn shared_subtree_dag_terminates_within_page_budget() {
+    let psize = 4096usize;
+    let npages = 16u64;
+    // Outer branch (page 3) has 14 slots all pointing to shared leaf (page 4): 15 visits < 16.
+    // Shared leaf (page 4) has 32 F_SUBDATA keys all pointing to sub-DB branch (page 5), whose
+    // 14 slots all point to LEAF2 page 6 (512 items): each sub-walk alone is 15 visits < 16,
+    // while the shared operation budget bounds the whole walk to 16 page visits.
+    let branch_keys: Vec<Vec<u8>> = (0..14)
+        .map(|i| {
+            if i == 0 {
+                Vec::new()
+            } else {
+                format!("Z{i:02}").into_bytes()
+            }
+        })
+        .collect();
+    let outer_slots: Vec<(&[u8], u64)> = branch_keys.iter().map(|k| (k.as_slice(), 4u64)).collect();
+    let sub_slots: Vec<(&[u8], u64)> = branch_keys.iter().map(|k| (k.as_slice(), 6u64)).collect();
+    let sub_rec = db_record(4, 0x14, 2, 14 * 512, 5);
+    let leaf_keys: Vec<Vec<u8>> = (0..32).map(|i| format!("K{i:02}").into_bytes()).collect();
+    let leaf_nodes: Vec<(u16, &[u8], Vec<u8>, usize)> = leaf_keys
+        .iter()
+        .map(|k| (F_DUPDATA | F_SUBDATA, k.as_slice(), sub_rec.clone(), 48))
+        .collect();
+    let acc_rec = db_record(0, 0x14, 2, 14 * 32 * 14 * 512, 3);
+    let main_nodes = vec![(F_SUBDATA, &b"acc2oid"[..], acc_rec, 48)];
+
+    let mut bytes = Vec::with_capacity(npages as usize * psize);
+    bytes.extend(meta_page(psize, 0, 1, 2, npages - 1));
+    bytes.extend(meta_page(psize, 1, 2, 2, npages - 1));
+    bytes.extend(leaf_page(psize, 2, &main_nodes));
+    bytes.extend(branch_page(psize, 3, &outer_slots));
+    bytes.extend(leaf_page(psize, 4, &leaf_nodes));
+    bytes.extend(branch_page(psize, 5, &sub_slots));
+    bytes.extend(leaf2_page(psize, 6, 512));
+    bytes.resize(npages as usize * psize, 0);
+
+    let src = CountingSource::new(bytes);
+    let env = Env::open(&src).unwrap();
+    let acc = env.open_db(b"acc2oid").unwrap().unwrap();
+    src.reads.set(0);
+    let mut visited_items = 0usize;
+    let err = env
+        .for_each(&acc, |_, _| {
+            visited_items += 1;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_budget_exceeded(err);
+    assert!(visited_items <= npages as usize * 512, "{visited_items}");
+    assert!(src.reads.get() <= npages as usize, "{}", src.reads.get());
+
+    // `values` shares the budget across `find` (2 pages) and the sub-DB walk (15 pages > 14 left).
+    assert_budget_exceeded(env.values(&acc, b"K00").unwrap_err());
+
+    // Sub-tree larger than CACHE_PAGES (256) shared across 32 F_SUBDATA keys: physical ReadAt
+    // calls stay bounded by O(npages) instead of thrashing the page cache per key.
+    let big_npages = 300u64;
+    let fanout = 280u64;
+    let sub_keys: Vec<Vec<u8>> = (0..fanout)
+        .map(|i| {
+            if i == 0 {
+                Vec::new()
+            } else {
+                (i as u32).to_be_bytes().to_vec()
+            }
+        })
+        .collect();
+    let big_sub_slots: Vec<(&[u8], u64)> = sub_keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| (k.as_slice(), 5 + i as u64))
+        .collect();
+    let big_sub_rec = db_record(4, 0x14, 2, fanout * 8, 4);
+    let big_leaf_nodes: Vec<(u16, &[u8], Vec<u8>, usize)> = leaf_keys
+        .iter()
+        .map(|k| (F_DUPDATA | F_SUBDATA, k.as_slice(), big_sub_rec.clone(), 48))
+        .collect();
+    let big_acc_rec = db_record(0, 0x14, 1, 32 * fanout * 8, 3);
+    let big_main_nodes = vec![(F_SUBDATA, &b"acc2oid"[..], big_acc_rec, 48)];
+    let mut big_bytes = Vec::with_capacity(big_npages as usize * psize);
+    big_bytes.extend(meta_page(psize, 0, 1, 2, big_npages - 1));
+    big_bytes.extend(meta_page(psize, 1, 2, 2, big_npages - 1));
+    big_bytes.extend(leaf_page(psize, 2, &big_main_nodes));
+    big_bytes.extend(leaf_page(psize, 3, &big_leaf_nodes));
+    big_bytes.extend(branch_page(psize, 4, &big_sub_slots));
+    for pg in 5..5 + fanout {
+        big_bytes.extend(leaf2_page(psize, pg, 8));
+    }
+    big_bytes.resize(big_npages as usize * psize, 0);
+
+    let big_src = CountingSource::new(big_bytes);
+    let big_env = Env::open(&big_src).unwrap();
+    let big_acc = big_env.open_db(b"acc2oid").unwrap().unwrap();
+    big_src.reads.set(0);
+    assert_budget_exceeded(big_env.for_each(&big_acc, |_, _| Ok(())).unwrap_err());
+    assert!(
+        big_src.reads.get() <= big_npages as usize,
+        "physical reads={}",
+        big_src.reads.get()
+    );
+}

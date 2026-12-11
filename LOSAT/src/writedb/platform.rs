@@ -188,7 +188,7 @@ impl LmdbPlatform {
 /// LMDB's `GET_PAGESIZE` on the host: `GetSystemInfo` on Windows, `sysconf` of `_SC_PAGE_SIZE`
 /// elsewhere. On Linux the C library's `sysconf` returns the kernel's `AT_PAGESZ`, which is
 /// the kernel's page size; LOSAT asks the kernel for that size directly
-/// ([`kernel_page_size`]), without `/proc` and without the C library (rustix reads `AT_PAGESZ`
+/// (`kernel_page_size`), without `/proc` and without the C library (rustix reads `AT_PAGESZ`
 /// from `/proc/self/auxv` or `PR_GET_AUXV` and panics where neither exists, as in a chroot
 /// without `/proc` on Linux before 6.4; the C library's own copy is reachable only through
 /// rustix's `use-libc-auxv`, which the pure-Rust runtime boundary leaves out). Found once per

@@ -659,10 +659,22 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
 /// those of the `utf8_vol` rows' three volumes (one record each, after their NUL), and of
 /// `utf8_vol_p`'s first volume (two records) with the third protein record's first 93 letters.
 const MAC_FILES: &[MacFile] = &[
-    ("utf8_late_n", "d.00.nsq", 6405, 0x3240_51d0_fcc6_901c),
-    ("utf8_late_n_ps", "d.00.nsq", 6405, 0x3240_51d0_fcc6_901c),
-    ("utf8_late_p", "d.00.psq", 6004, 0xe8b7_6664_106f_e12e),
-    ("utf8_late_p_v4", "d.00.psq", 6004, 0xe8b7_6664_106f_e12e),
+    ("utf8_late_n", "d.00.nsq", 6405, 4096, 0x3240_51d0_fcc6_901c),
+    (
+        "utf8_late_n_ps",
+        "d.00.nsq",
+        6405,
+        4096,
+        0x3240_51d0_fcc6_901c,
+    ),
+    ("utf8_late_p", "d.00.psq", 6004, 4096, 0xe8b7_6664_106f_e12e),
+    (
+        "utf8_late_p_v4",
+        "d.00.psq",
+        6004,
+        4096,
+        0xe8b7_6664_106f_e12e,
+    ),
 ];
 
 const ROWS: &[Row] = &[

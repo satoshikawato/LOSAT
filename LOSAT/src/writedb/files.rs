@@ -345,10 +345,12 @@ impl IndexFile {
     // `m_DataSize` starts at the header's size, so the LMDB name of version 5
     // takes room from the limit of `-max_file_sz` (`can_fit`).
     /// `arrays` are those of the previous volume (`take_offset_arrays`), or
-    /// new ones for the first volume.
+    /// new ones for the first volume; `lmdb_base` is the name the LMDB name is cut from
+    /// (`m_BaseName`, NCBI's name of the database: `WriteDb::set_index_base_name`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn create(
         dbname: &[u8],
+        lmdb_base: &[u8],
         protein: bool,
         title: &[u8],
         date: &[u8],
@@ -366,7 +368,7 @@ impl IndexFile {
         );
         let lmdb_name = match version {
             DbVersion::V4 => Vec::new(),
-            DbVersion::V5 => make_lmdb_name(dbname, protein),
+            DbVersion::V5 => make_lmdb_name(lmdb_base, protein),
         };
         let OffsetArrays {
             mut hdr,

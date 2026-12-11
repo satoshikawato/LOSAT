@@ -2231,8 +2231,13 @@ fn one_name_is_not_a_list() {
         assert!(SeqDb::open(&path, SeqType::Protein).is_err(), "{name}");
         let db = SeqDb::open_one_name(&path, SeqType::Protein).unwrap();
         assert_eq!(db.num_seqs(), 10, "{name}");
-        let (volumes, alias_files) =
-            super::alias::find_volume_paths(path.as_bytes(), SeqType::Protein).unwrap();
+        let (volumes, alias_files) = super::alias::find_volume_paths(
+            path.as_bytes(),
+            SeqType::Protein,
+            &SearchPath::current_dir,
+        )
+        .unwrap()
+        .expect("the database is there");
         assert_eq!(
             (volumes, alias_files),
             (vec![path.into_bytes()], Vec::new()),
@@ -2278,8 +2283,13 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         [path(&here, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
     );
 
-    let (volumes, alias_files) =
-        super::alias::find_volume_paths(name.as_bytes(), SeqType::Protein).unwrap();
+    let (volumes, alias_files) = super::alias::find_volume_paths(
+        name.as_bytes(),
+        SeqType::Protein,
+        &SearchPath::current_dir,
+    )
+    .unwrap()
+    .expect("the database is there");
     assert_eq!(
         volumes,
         [path(&sub, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
@@ -2289,7 +2299,12 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     // A volume that is missing beside the alias file is not looked for
     // elsewhere: the database cannot be listed, and nothing is removed.
     std::fs::remove_file(sub.join("db.00.pin")).unwrap();
-    let error = super::alias::find_volume_paths(name.as_bytes(), SeqType::Protein).unwrap_err();
+    let error = super::alias::find_volume_paths(
+        name.as_bytes(),
+        SeqType::Protein,
+        &SearchPath::current_dir,
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, SeqDbError::NotFound(message) if message
             == format!("Could not find volume or alias file (db.00) referenced in alias file ({name}).").as_bytes()),

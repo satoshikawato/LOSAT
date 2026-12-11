@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod temp_support;
-use temp_support::InLosatWords;
+use temp_support::{empty_home, InLosatWords};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -542,9 +542,9 @@ fn frozen_row_blastx(
     }
     let _log = temp_support::worker_log_if_unset(&mut command, "blastx_subject_flow_frozen");
     let home = temp_support::unique_dir("losat-blastx-subject-flow-home");
+    command.current_dir(env!("CARGO_MANIFEST_DIR"));
+    empty_home(&mut command, home.path());
     let output = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env("HOME", home.path())
         .arg("blastx")
         .arg("-query")
         .arg(query)

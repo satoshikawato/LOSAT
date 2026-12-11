@@ -10,7 +10,6 @@ The differences you are most likely to meet in everyday use:
 - [`-db` output is the same at every `-num_threads`](#-db-output-does-not-depend-on--num_threads), and [`-subject` searches use the threads you ask for](#threads-with--subject).
 - [`tblastx` on large genome pairs and all search programs at very small `-evalue` keep finite cutoffs](#cutoff-quotients-past-the-range-of-a-double) where NCBI BLAST+ overflows a double (in `tblastx`, running out of memory or time; in `blastn`, extending every seed).
 - [A `-query`, `-subject` or `makeblastdb -in` file named `.gz`, `.bz2` or `.zst` is read through its decompressor](#compressed--query--subject-and--in).
-- [On macOS, the last digit of a full-precision E value can differ by 1](#last-digit-of-a-full-precision-value-on-macos).
 - [SAM output (`-outfmt 17`) records LOSAT's command line](#sam-output-the-cl-tag).
 - [The version line and the error prefixes name LOSAT](#the-version-line-and-the-error-prefixes-name-losat), where NCBI writes its own version and `BLAST`.
 - [`rpsbproc` keeps hits that tie in E-value and bit score in their input order](#rpsbproc-hits-that-tie); NCBI's order of them can differ.
@@ -238,16 +237,9 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 
 ## Platforms
 
-### Last digit of a full-precision value on macOS
-
-- **What you see.** The last (15th) digit of a value printed with all its digits can differ by 1 from the Linux and Windows value.
-- **When.** macOS: the E value in `-outfmt 11` and `-outfmt 8` (tabular output is not affected). Values rounded to 6 digits (XML, JSON) or printed with 2 or 3 digits (tabular) are not affected in practice. The WASI modules and the Web engine give the Linux value.
-- **Why.** The platform's maths library differs by 1 ULP. NCBI BLAST+ on macOS is expected to show the same (not tested).
-- **Record.** [The decision record on the last digit of full-precision values](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-PLATFORM-LIBM.md).
-
 ### NCBI's own builds differ across platforms
 
-- **What you see.** If you compare LOSAT with NCBI's own binary on Windows, macOS or Linux aarch64, NCBI's output may differ from its Linux x86_64 output within bounds recorded in the decision. LOSAT's tests compare its output on every platform with the Linux x86_64 bytes: on the release test set it is the same, apart from the macOS last digit above.
+- **What you see.** If you compare LOSAT with NCBI's own binary on Windows, macOS or Linux aarch64, NCBI's output may differ from its Linux x86_64 output within bounds recorded in the decision. LOSAT's tests compare its output on every platform with the Linux x86_64 bytes: on the release test set it is the same on every supported platform, macOS included.
 - **Record.** [The decision record on differences between NCBI builds](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-NCBI-PLATFORM-VARIANCE.md).
 
 ## Command line and files

@@ -17,10 +17,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::ncbi_windows_paths::{
-    canonical, ncbi_paths_on_windows, text_file_as_on_linux, NOT_NCBIS_WINDOWS_LINE_ENDS,
+    canonical, ncbi_paths_on_windows, text_file_as_on_linux_or_marked, NOT_NCBIS_WINDOWS_LINE_ENDS,
 };
 
 mod temp_support;
+use temp_support::empty_home;
 mod windows_text_mode_support;
 use windows_text_mode_support::windows_text_mode;
 
@@ -104,11 +105,9 @@ fn command(binary: &Path, dir: &Path) -> Command {
             command.env_remove(&name);
         }
     }
-    command
-        .env("NCBI_CONFIG_PATH", dir)
-        .env("HOME", dir)
-        .env("TZ", "UTC")
-        .current_dir(dir);
+    command.env("NCBI_CONFIG_PATH", dir);
+    empty_home(&mut command, dir);
+    command.env("TZ", "UTC").current_dir(dir);
     command
 }
 
@@ -223,20 +222,19 @@ fn run(dir: &Path, words: &[String]) -> Run {
 /// (`alias_without_title_directories`, `seqid_list_without_title_directories`), and so are the
 /// bytes off Windows and a file whose title no such path gives. NCBI writes an alias file (`.pal`,
 /// `.nal`, and `-vdblist`'s `.pvl`, `.nvl`) through an `ofstream` in text mode, whose lines end
-/// in `\r\n` on Windows: they end in `\n` again here (`text_file_as_on_linux`), before the title,
-/// and an alias file with a line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
+/// in `\r\n` on Windows: they end in `\n` again here, before the title, and an alias file with a
+/// line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front
+/// (`text_file_as_on_linux_or_marked`), which the title's step keeps.
 fn as_on_linux(path: &str, bytes: &[u8], words: &[String]) -> Vec<u8> {
     let alias = [".pal", ".nal", ".pvl", ".nvl"]
         .iter()
         .any(|extension| path.ends_with(extension));
     let lines;
-    let bytes = match alias.then(|| text_file_as_on_linux(bytes)) {
-        None => bytes,
-        Some(Some(text)) => {
-            lines = text;
-            lines.as_slice()
-        }
-        Some(None) => return [NOT_NCBIS_WINDOWS_LINE_ENDS, bytes].concat(),
+    let bytes = if alias {
+        lines = text_file_as_on_linux_or_marked(bytes);
+        lines.as_slice()
+    } else {
+        bytes
     };
     let value = |option: &str| {
         words

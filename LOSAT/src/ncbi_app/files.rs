@@ -304,7 +304,18 @@ pub(crate) fn open_input_file<'a>(
 /// stream): read in the text mode of LOSAT's platform; `Err` when it does not open (on Linux a
 /// directory opens, and its reads fail).
 pub(crate) fn open_text_file(path: &OsStr) -> std::io::Result<Box<dyn Read>> {
-    Ok(Box::new(TextReader::new(File::open(path)?, LineEnds::HOST)))
+    Ok(Box::new(text_mode_reader(
+        File::open(path)?,
+        LineEnds::HOST,
+    )))
+}
+
+/// The bytes `source` as a stream opened without `ios::binary` on `platform` reads them
+/// (`TextMode`): `open_text_file` on LOSAT's platform; the tests of a reader read another
+/// platform's text with it. A reader of its own type, not boxed: elsewhere than on Windows it
+/// hands on the reads of `source` (the readers of `dbindex` read through it with no allocation).
+pub(crate) fn text_mode_reader<R: Read>(source: R, platform: LineEnds) -> impl Read {
+    TextReader::new(source, platform)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
@@ -667,7 +678,7 @@ impl OutputFile<'_> {
         let stdio = match self {
             OutputFile::Stream(stream) => return stream.object_write_fails(pieces),
             OutputFile::Caller(_) => crate::cli::NcbiStdio::caller(),
-            OutputFile::Refused(_) => crate::cli::NcbiStdio::File,
+            OutputFile::Refused(_) => crate::cli::NcbiStdio::receiver(),
         };
         crate::report::ostream::object_write_fails(stdio, pieces, 0)
     }
@@ -834,7 +845,10 @@ fn refused_write(reason: &str) -> std::io::Error {
 /// (`ReportStream::tie_to_process`).
 pub(crate) fn tool_stream(opened: Option<OpenedFile>, files: &OpenFiles) -> ReportStream {
     let stream = match opened {
-        Some(file) => ReportStream::tool_file(Box::new(file), ""),
+        Some(file) => {
+            let stdio = file.stdio();
+            ReportStream::tool_file(Box::new(file), stdio, "")
+        }
         None => ReportStream::tool_standard_output(""),
     };
     if files.command_line() {

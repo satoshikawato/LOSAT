@@ -122,9 +122,9 @@ Both `rpsblast` and `rpstblastn` search profile databases (`-db`, such as CDD) o
 
 In v0.2.0, `losat::api`, `pylosat`, the `losat` npm package, and LOSAT Web run the six core search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`). `losat::api` and `pylosat` wrap the eight tools (`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter`), and the `losat` npm package and LOSAT Web run `windowmasker` and `blast_formatter`. `deltablast`, `rpsblast`, `rpstblastn` and `rpsbproc` run on the command line only (through `losat` or its installed shims).
 
-## A full-precision E-value on macOS differs in the 15th digit
+## Full-precision E-values on macOS vs. NCBI BLAST+ built on macOS
 
-On macOS (`-outfmt 8` or `-outfmt 11`), the last (15th) significant digit of a full-precision E-value can differ by 1 because of Apple's maths library. Tabular, JSON, XML and pairwise formats are unaffected in practice, and Linux, Windows and WASI match Linux x86_64. See [Differences from NCBI BLAST+](differences.md#last-digit-of-a-full-precision-value-on-macos) and [Platforms and WebAssembly](platforms.md#macos).
+LOSAT computes `exp`, `log`, `log10` and `pow` with the same cross-platform floating-point routines on every target, so on macOS (`-outfmt 8` and `-outfmt 11` included) LOSAT matches the Linux x86_64 NCBI BLAST+ 2.17.0 bytes. An NCBI BLAST+ binary compiled natively against Apple's system `libm` can differ by 1 in the 15th significant digit of a full-precision E-value. See [Differences from NCBI BLAST+](differences.md#ncbis-own-builds-differ-across-platforms) and [Platforms and WebAssembly](platforms.md#macos).
 
 ## Where to report a problem
 

@@ -12,6 +12,9 @@
 
 use std::process::{Command, Output};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// One `losat psiblast -db tests/db_search/tm_psi_u` from `LOSAT/` with
@@ -43,9 +46,8 @@ fn psiblast(query: &str, taxdb: &str, block: &str, args: &[&str], home: &str) ->
     command
         .env("BLASTDB", format!("tests/seqdb/taxdb/{taxdb}"))
         .env("LOSAT_X_BPQBLOCK", block)
-        .env("LOSAT_TIMING", "1")
-        .env("HOME", home)
-        .env("USERPROFILE", home);
+        .env("LOSAT_TIMING", "1");
+    empty_home(&mut command, home);
     command.output().expect("run LOSAT CLI")
 }
 

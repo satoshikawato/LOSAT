@@ -551,7 +551,7 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str) {
     assert_eq!(output.status.code(), Some(case.rc), "{label}: exit status");
     let want = frozen(&case.name, "out");
     assert!(
-        archives_match_allowing_libm_last_digit(&output.stdout, &want, cfg!(target_os = "macos")),
+        archives_match_allowing_libm_last_digit(&output.stdout, &want, false),
         "{label}: stdout differs ({} bytes, NCBI wrote {}): {}",
         output.stdout.len(),
         want.len(),

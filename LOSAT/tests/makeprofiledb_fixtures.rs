@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::lmdb_pages::{host_lmdb_page, losat_lmdb_line, ncbi_lmdb_line, recorded_page_size};
-use crate::ncbi_windows_paths::{text_file_as_on_linux, NOT_NCBIS_WINDOWS_LINE_ENDS};
+use crate::ncbi_windows_paths::text_file_as_on_linux_or_marked;
 
 /// `tests/fixtures/makeprofiledb`.
 fn fixtures() -> PathBuf {
@@ -121,16 +121,15 @@ fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 /// of both meta pages is Linux's (700000000 bytes for `.pdb`, 300000000 for `.ptf`); the LMDB name
 /// is the database's name after its last `/`. The alias file (`.pal`) and `.aux` are written
 /// through NCBI's `ofstream` in text mode (makeprofiledb.cpp:743 opens `.aux` without
-/// `ios::binary`), whose lines end in `\r\n` on Windows: they end in `\n` again here
-/// (`text_file_as_on_linux`), and a file with a line that does not end so gets
-/// `NOT_NCBIS_WINDOWS_LINE_ENDS` in front.
+/// `ios::binary`), whose lines end in `\r\n` on Windows: they end in `\n` again here, and a file
+/// with a line that does not end so gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front
+/// (`text_file_as_on_linux_or_marked`).
 fn as_on_linux(name: &str, bytes: Vec<u8>) -> Vec<u8> {
     if !cfg!(windows) {
         return bytes;
     }
     if name.ends_with(".pal") || name.ends_with(".aux") {
-        return text_file_as_on_linux(&bytes)
-            .unwrap_or_else(|| [NOT_NCBIS_WINDOWS_LINE_ENDS, &bytes].concat());
+        return text_file_as_on_linux_or_marked(&bytes);
     }
     if name.ends_with(".pin") {
         let int4 = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;

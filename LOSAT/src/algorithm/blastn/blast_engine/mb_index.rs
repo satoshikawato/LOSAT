@@ -26,6 +26,7 @@ use crate::algorithm::blastn::args::BlastnArgs;
 use crate::dbindex::format::{volume_name, Header, LoadedSuperHeader, SuperHeader, VolumeOids};
 use crate::dbindex::search::{IndexedVolume, LoadedIndex};
 use crate::dbindex::volume::IndexVolume;
+use crate::ncbi_app::files::LineEnds;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::diag_log::{ERROR, WARNING};
 
@@ -110,6 +111,7 @@ pub(super) fn megablast_index(
         let mut loader = Loader {
             database,
             posts: Vec::new(),
+            text_mode: LineEnds::HOST,
         };
         let result = loader.db_index_init(&index_name, old_style, word_size);
         (loader.posts, result)
@@ -191,10 +193,13 @@ enum Post {
     Gaps(i64, i64),
 }
 
-/// The loader's state: the database and NCBI's error lines so far.
+/// The loader's state: the database, NCBI's error lines so far, and the platform whose text
+/// mode NCBI's streams of the super headers and of the index volumes' headers read in
+/// (`LineEnds::HOST`; the tests read another platform's).
 struct Loader<'a> {
     database: &'a BlastnDatabase,
     posts: Vec<Post>,
+    text_mode: LineEnds,
 }
 
 /// Why a loader did not load: NCBI's exception (`e.what()` goes into the result) or LOSAT's
@@ -396,7 +401,7 @@ impl Loader<'_> {
         vol_name: &[u8],
         dbnseq: u32,
     ) -> Result<Option<Vec<(Vec<u8>, u32)>>, Failed> {
-        let Some(shdr) = volume_super_header(vol_name).1 else {
+        let Some(shdr) = volume_super_header(vol_name, self.text_mode).1 else {
             return Ok(None);
         };
         if shdr.num_seq != dbnseq {
@@ -413,9 +418,10 @@ impl Loader<'_> {
             return Ok(None);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:694
-        // The loop's bound is the number of index volumes, which NCBI's read can leave partly
-        // unset (`LoadedSuperHeader::num_vol`, Windows only): refused there, as
-        // `VolumeOids::Undefined` is.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:218-221
+        // The loop's bound is the number of index volumes, which NCBI's text-mode read can leave
+        // partly unset (`LoadedSuperHeader::num_vol`, Windows only): an undefined value, refused
+        // there (PD-LOSAT-NCBI-DEFECTS #2047, rule 3 as 1.65).
         let Some(num_vol) = shdr.num_vol else {
             return Err(Failed::Refused(format!(
                 "a MegaBLAST index super header whose number of index volumes NCBI does not read \
@@ -438,6 +444,7 @@ impl Loader<'_> {
             };
             let idxvol_oids = match crate::dbindex::format::volume_oids(
                 &crate::utils::os_bytes::path_of_bytes(&name),
+                self.text_mode,
             ) {
                 VolumeOids::Count(count) => count,
                 VolumeOids::ReadFailure(place) => {
@@ -446,6 +453,8 @@ impl Loader<'_> {
                         [b"[".as_slice(), &name, b"] ", place.as_bytes()].concat(),
                     )))
                 }
+                // PD-LOSAT-NCBI-DEFECTS 1.65, and #2047 for the volumes of any size whose header
+                // Windows' text mode cuts there.
                 VolumeOids::Undefined => {
                     return Err(Failed::Refused(format!(
                         "a MegaBLAST index volume whose header NCBI does not read whole ({})",
@@ -613,10 +622,14 @@ fn min_index_word_size(fname: &Path) -> MinWordSize {
 }
 
 /// The super header file `<volume>.shd` of the database volume `vol_name` that `AddIndexInfo`
-/// reads (cited at `Loader::add_index_info`), and its header when it loads.
-pub(crate) fn volume_super_header(vol_name: &[u8]) -> (Vec<u8>, Option<LoadedSuperHeader>) {
+/// reads (cited at `Loader::add_index_info`), and its header when it loads, read in the text
+/// mode of `text_mode` (`SuperHeader::load`; `LineEnds::HOST` in a run).
+pub(crate) fn volume_super_header(
+    vol_name: &[u8],
+    text_mode: LineEnds,
+) -> (Vec<u8>, Option<LoadedSuperHeader>) {
     let shd = [vol_name, b".shd"].concat();
-    let header = SuperHeader::load(&crate::utils::os_bytes::path_of_bytes(&shd));
+    let header = SuperHeader::load(&crate::utils::os_bytes::path_of_bytes(&shd), text_mode);
     (shd, header)
 }
 

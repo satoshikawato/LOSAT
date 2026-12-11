@@ -35,14 +35,14 @@ fn super_headers_and_volume_counts_read_as_ncbi() {
         header.save(shd.to_str().unwrap().as_bytes(), LineEnds::HOST),
         StreamEnd::Written
     );
-    assert_eq!(SuperHeader::load(&shd), Some(header.into()));
+    assert_eq!(SuperHeader::load(&shd, LineEnds::HOST), Some(header.into()));
     let mut bytes = std::fs::read(&shd).unwrap();
     bytes[4] = 2;
     std::fs::write(&shd, &bytes).unwrap();
-    assert_eq!(SuperHeader::load(&shd), None);
+    assert_eq!(SuperHeader::load(&shd, LineEnds::HOST), None);
     std::fs::write(&shd, &bytes[..8]).unwrap();
-    assert_eq!(SuperHeader::load(&shd), None);
-    assert_eq!(SuperHeader::load(&dir), None);
+    assert_eq!(SuperHeader::load(&shd, LineEnds::HOST), None);
+    assert_eq!(SuperHeader::load(&dir, LineEnds::HOST), None);
     let idx = dir.join("v.00.idx");
     let mut volume = Vec::new();
     Header::of(true, 8, 5, 28, [3, 0, 9, 0])
@@ -59,9 +59,12 @@ fn super_headers_and_volume_counts_read_as_ncbi() {
         (0, VolumeOids::ReadFailure("at start oid")),
     ] {
         std::fs::write(&idx, &volume[..length]).unwrap();
-        assert_eq!(volume_oids(&idx), oids, "{length}");
+        assert_eq!(volume_oids(&idx, LineEnds::HOST), oids, "{length}");
     }
-    assert_eq!(volume_oids(&dir.join("none")), VolumeOids::Undefined);
+    assert_eq!(
+        volume_oids(&dir.join("none"), LineEnds::HOST),
+        VolumeOids::Undefined
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -153,19 +156,31 @@ fn a_super_header_is_written_in_the_text_mode_of_the_platform() {
     let name = crate::utils::os_bytes::path_bytes(&shd).into_owned();
     assert_eq!(header.save(&name, LineEnds::Windows), StreamEnd::Written);
     assert_eq!(std::fs::metadata(&shd).unwrap().len(), 17);
-    assert_eq!(SuperHeader::load(&shd), None);
+    let platforms = [LineEnds::Unix, LineEnds::Darwin, LineEnds::Windows];
+    for platform in platforms {
+        assert_eq!(SuperHeader::load(&shd, platform), None, "{platform:?}");
+    }
     // A lone 0x0A (the file of NCBI's other builds) reads as it is on every platform.
     assert_eq!(header.save(&name, LineEnds::Unix), StreamEnd::Written);
-    assert_eq!(SuperHeader::load(&shd), Some(header.into()));
+    for platform in platforms {
+        assert_eq!(
+            SuperHeader::load(&shd, platform),
+            Some(header.into()),
+            "{platform:?}"
+        );
+    }
     // A Ctrl-Z ends the text of Windows inside the number of index volumes (26).
     std::fs::write(&shd, le_bytes(&[0, 1, 5, 26])).unwrap();
-    assert_eq!(
-        SuperHeader::load(&shd),
-        Some(LoadedSuperHeader {
-            num_seq: 5,
-            num_vol: (!cfg!(windows)).then_some(26),
-        })
-    );
+    for platform in platforms {
+        assert_eq!(
+            SuperHeader::load(&shd, platform),
+            Some(LoadedSuperHeader {
+                num_seq: 5,
+                num_vol: (platform != LineEnds::Windows).then_some(26),
+            }),
+            "{platform:?}"
+        );
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{SeqNum, Word, OFFSET_COMBINED, UNCOMPRESSED, VERSION, WIDTH_32};
-use crate::ncbi_app::files::{open_text_file, LineEnds};
+use crate::ncbi_app::files::{text_mode_reader, LineEnds};
 use crate::report::ostream::StreamEnd;
 
 /// `<base>.<NN>.idx`: the name of index volume `volume` (two digits at least).
@@ -108,22 +108,22 @@ impl SuperHeader {
     /// regular file (`CFile::Exists`, `CheckAccess`) of 16 bytes (`CFile::GetLength`, the file's
     /// own size) whose first word is 0 (little-endian, the host's) and whose second is the
     /// version 1. Its `std::ifstream` is opened without `ios::binary`: the words are read in the
-    /// text mode of LOSAT's platform (`files::open_text_file`), which on Windows reads each 0x0D
+    /// text mode of `text_mode` (`LineEnds::HOST` in a run, `text_start`), which on Windows reads each 0x0D
     /// 0x0A of the file as 0x0A and stops at a byte 0x1A. Where that gives fewer than 16 bytes, the
     /// stream ends inside a word: `CheckStream` throws at the next check (a shorter file ends at
     /// one of these checks whatever the words that its reads leave unset), except inside the last
-    /// word, which no check follows (`LoadedSuperHeader::num_vol` `None`). Elsewhere the text is
-    /// the file's 16 bytes.
+    /// word, which no check follows (`LoadedSuperHeader::num_vol` `None`, which LOSAT refuses,
+    /// PD-LOSAT-NCBI-DEFECTS #2047). Elsewhere the text is the file's 16 bytes.
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:74-79
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:89-94
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:128-181
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:208-228
-    pub(crate) fn load(fname: &Path) -> Option<LoadedSuperHeader> {
+    pub(crate) fn load(fname: &Path, text_mode: LineEnds) -> Option<LoadedSuperHeader> {
         let meta = std::fs::metadata(fname).ok()?;
         if !meta.is_file() || meta.len() != SUPER_HEADER_SIZE {
             return None;
         }
-        super_header_of_text(&text_start(fname, SUPER_HEADER_SIZE).ok()?)
+        super_header_of_text(&text_start(fname, SUPER_HEADER_SIZE, text_mode).ok()?)
     }
 }
 
@@ -146,11 +146,12 @@ fn super_header_of_text(text: &[u8]) -> Option<LoadedSuperHeader> {
 }
 
 /// The first `length` bytes that NCBI's `std::ifstream` of `fname`, opened without
-/// `ios::binary`, reads: in the text mode of LOSAT's platform (`files::open_text_file`). `Err`
-/// where the file does not open or a read fails.
-fn text_start(fname: &Path, length: u64) -> std::io::Result<Vec<u8>> {
+/// `ios::binary`, reads: in the text mode of `text_mode` (`files::text_mode_reader`;
+/// `LineEnds::HOST` in a run, as `files::open_text_file` reads, and another platform's in the
+/// tests). `Err` where the file does not open or a read fails.
+fn text_start(fname: &Path, length: u64, text_mode: LineEnds) -> std::io::Result<Vec<u8>> {
     let mut text = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
-    let file = open_text_file(fname.as_os_str())?;
+    let file = text_mode_reader(std::fs::File::open(fname)?, text_mode);
     std::io::Read::read_to_end(&mut std::io::Read::take(file, length), &mut text)?;
     Ok(text)
 }
@@ -279,20 +280,22 @@ pub(crate) enum VolumeOids {
     /// (`at start oid`, `at end oid`).
     ReadFailure(&'static str),
     /// A read that NCBI does not check leaves the count undefined: a volume that does not open,
-    /// or that ends inside the header's stop word.
+    /// or whose text ends inside the header's stop word (on Windows also a volume of any size
+    /// whose text mode stops there at a byte 0x1A). LOSAT refuses it (PD-LOSAT-NCBI-DEFECTS 1.65,
+    /// and #2047 for Windows' text mode).
     Undefined,
 }
 
 /// `GetIdxVolNumOIDs` of `fname`: the number of sequences of the index volume `fname` from its
 /// header, read from a stream that `CheckStream` checks for its end after the first seven words
 /// and after the start word and the next. NCBI's `std::ifstream` is opened without `ios::binary`:
-/// the header is read in the text mode of LOSAT's platform (`files::open_text_file`), which on
+/// the header is read in the text mode of `text_mode` (`text_start`), which on
 /// Windows reads each 0x0D 0x0A of the file as 0x0A and stops at a byte 0x1A (the volume itself
 /// was written in binary mode, and the search maps it as it is); elsewhere the file's bytes.
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:255-267
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:89-94
-pub(crate) fn volume_oids(fname: &Path) -> VolumeOids {
-    match text_start(fname, 40) {
+pub(crate) fn volume_oids(fname: &Path, text_mode: LineEnds) -> VolumeOids {
+    match text_start(fname, 40, text_mode) {
         Ok(text) => volume_oids_of_text(&text),
         Err(_) => VolumeOids::Undefined,
     }

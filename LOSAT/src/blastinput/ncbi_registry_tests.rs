@@ -502,10 +502,11 @@ fn entries_set_again_are_recorded_with_their_line() {
 // RL4 s48 (2026-12-10): the check of an entry set again looked through every entry read before,
 // so a registry of many entries took the square of its lines (5e9 comparisons of a section and a
 // name for 100,000 entries); NCBI's `HasEntry` is a lookup in its maps of sections and entries
-// (`PNocase`). The test counts the comparisons of two entries (`entry_order`), not the time, which
-// a loaded machine stretches (63 s for 0.2 s of work, RL4 s56): one sort and one pass take at most
-// a few times log2 of the entries per entry, a search per entry half the entries. A section
-// opened again later, in another case, still finds its entries.
+// (`PNocase`). The test counts every comparison of an entry's section and name (`entry_order`,
+// `last_value`), not the time, which a loaded machine stretches (63 s for 0.2 s of work, RL4 s56),
+// and the read stops at the first comparison past those allowed: one sort and one pass take a few
+// times log2 of the entries per entry, a search per entry half the entries. A section opened
+// again later, in another case, still finds its entries.
 #[test]
 fn a_large_registry_is_read_without_a_search_per_entry() {
     let section = "S".repeat(64);
@@ -515,9 +516,14 @@ fn a_large_registry_is_read_without_a_search_per_entry() {
     }
     let lower = section.to_ascii_lowercase();
     bytes.extend_from_slice(format!("[a]\nKEY = 2\n[{lower}]\nK000000007 = w\n").as_bytes());
-    let before = ENTRY_ORDERS.with(std::cell::Cell::get);
+    // An estimate with room, not a bound of std's sort: a sort of n entries takes about 2 * log2(n)
+    // comparisons per entry (log2(100,003) < 17) and the pass after it one. The sort of Rust
+    // 1.92.0 takes 1,850,328 in all (18.5 per entry; 35 per entry allow 1.89 times that), a search
+    // per entry about 5e9.
+    NAME_COMPARISONS.with(|count| count.set(0));
+    NAME_COMPARISONS_ALLOWED.with(|allowed| allowed.set(35 * 100_003));
     let read = unix(&bytes);
-    let compared = ENTRY_ORDERS.with(std::cell::Cell::get) - before;
+    NAME_COMPARISONS_ALLOWED.with(|allowed| allowed.set(u64::MAX));
     assert!(read.error.is_none());
     assert_eq!(read.entries.len(), 100_003);
     let repeated: Vec<(&str, &str, usize)> = read
@@ -532,6 +538,4 @@ fn a_large_registry_is_read_without_a_search_per_entry() {
             (lower.as_str(), "K000000007", 100_007)
         ]
     );
-    // log2(100,003) < 17: at most 2 * 17 + 1 comparisons per entry.
-    assert!(compared <= 35 * 100_003, "{compared} comparisons");
 }

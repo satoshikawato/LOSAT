@@ -96,7 +96,7 @@ pub(crate) type MacFile = (&'static str, &'static str, usize, usize, u64);
 
 /// NCBI's size and FNV-1a 64 on this host of the file `name` (at `path`) that the run `row` leaves:
 /// `linux` (NCBI's Linux build), or on macOS that of the run's file in `mac`, whose `st_blksize`
-/// must be the block its hash was made for (`mac_file_of_block`).
+/// must write as many bytes as the block its hash was made for (`mac_file_of_block`).
 pub(crate) fn ncbi_file_on_this_host(
     mac: &[MacFile],
     row: &str,
@@ -116,19 +116,20 @@ pub(crate) fn ncbi_file_on_this_host(
     }
 }
 
-/// NCBI's size and FNV-1a 64 of the macOS file `file` on a file of `block`-byte blocks: `written`
-/// bytes of the block the hash was made for. Another block would write another number of bytes,
-/// whose hash is not known, so the test stops there and names both blocks.
+/// NCBI's size and FNV-1a 64 of the macOS file `file` on a file of `block`-byte blocks: its first
+/// `written` bytes, whose hash is known for every block that writes as many bytes as the block the
+/// hash was made for (the same first bytes). A block that writes another number of bytes has no
+/// known hash, so the test stops there and names both blocks.
 fn mac_file_of_block(file: &MacFile, block: usize) -> (u64, u64) {
     let &(row, name, inserted, hashed, hash) = file;
+    let (size, known) = (written(inserted, block), written(inserted, hashed));
     assert_eq!(
-        block,
-        hashed,
-        "{row}: {name}: this host's file has {block}-byte blocks (`st_blksize`), but NCBI's macOS \
-         bytes of it are known for {hashed}-byte blocks only (the hash of its first {} bytes)",
-        written(inserted, hashed)
+        size, known,
+        "{row}: {name}: this host's file has {block}-byte blocks (`st_blksize`), on which NCBI's \
+         macOS build writes {size} bytes of it, but the hash is of the {known} bytes it writes on \
+         {hashed}-byte blocks"
     );
-    (written(inserted, block) as u64, hash)
+    (size as u64, hash)
 }
 
 /// The `st_blksize` of a pipe of this host (Linux 4,096, macOS 16,384).
@@ -172,12 +173,18 @@ fn a_mac_file_is_known_for_the_block_its_hash_was_made_for() {
         mac_file_of_block(&file, 4096),
         (4096, 0x3240_51d0_fcc6_901c)
     );
+    // 2,048-byte blocks write the same 4,096 bytes of it (two blocks), so the hash holds there too.
+    assert_eq!(
+        mac_file_of_block(&file, 2048),
+        (4096, 0x3240_51d0_fcc6_901c)
+    );
 }
 
 #[test]
 #[should_panic(
-    expected = "row: d.00.nsq: this host's file has 16384-byte blocks (`st_blksize`), \
-                           but NCBI's macOS bytes of it are known for 4096-byte blocks only"
+    expected = "row: d.00.nsq: this host's file has 16384-byte blocks (`st_blksize`), on which \
+                NCBI's macOS build writes 0 bytes of it, but the hash is of the 4096 bytes it \
+                writes on 4096-byte blocks"
 )]
 fn a_mac_file_of_another_block_names_both_blocks() {
     let file: MacFile = ("row", "d.00.nsq", 6405, 4096, 0x3240_51d0_fcc6_901c);

@@ -1596,10 +1596,12 @@ fn matches_new_style_index(
         if matches_bytes_path(candidates, &shd) {
             return true;
         }
-        let Some(header) = header else {
+        // A number of index volumes that the read leaves partly unset (Windows only) is refused
+        // before the loader looks for any.
+        let Some(num_vol) = header.and_then(|header| header.num_vol) else {
             continue;
         };
-        for name in index_volume_names(volume, &header) {
+        for name in index_volume_names(volume, num_vol) {
             let resolved = search_path.resolve_file(&name);
             if matches_bytes_path(candidates, resolved.as_deref().unwrap_or(&name)) {
                 return true;

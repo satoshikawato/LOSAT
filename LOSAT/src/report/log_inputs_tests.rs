@@ -700,7 +700,10 @@ fn new_style_index_volumes_are_refused_only_where_the_run_reads_them() {
             num_seq: 1,
             num_vol: 3
         }
-        .save(shd.as_os_str().as_encoded_bytes()),
+        .save(
+            shd.as_os_str().as_encoded_bytes(),
+            crate::ncbi_app::files::LineEnds::HOST
+        ),
         crate::report::ostream::StreamEnd::Written
     );
     std::fs::write(dir.join("v1.00.idx"), b"x").unwrap();

@@ -11,6 +11,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{SeqNum, Word, OFFSET_COMBINED, UNCOMPRESSED, VERSION, WIDTH_32};
+use crate::ncbi_app::files::{open_text_file, LineEnds};
 use crate::report::ostream::StreamEnd;
 
 /// `<base>.<NN>.idx`: the name of index volume `volume` (two digits at least).
@@ -27,6 +28,26 @@ pub(crate) struct SuperHeader {
     pub(crate) num_vol: u32,
 }
 
+/// A super header as `GetIndexSuperHeader` reads it ([`SuperHeader::load`]): the number of
+/// sequences, and the number of index volumes, `None` where the stream ends inside that word.
+/// NCBI does not check that read for its end, so the word is left partly unset (its bytes past
+/// the end are never read): only where its stream is in Windows' text mode, whose read of a file
+/// of 16 bytes can give fewer (`load`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoadedSuperHeader {
+    pub(crate) num_seq: u32,
+    pub(crate) num_vol: Option<u32>,
+}
+
+impl From<SuperHeader> for LoadedSuperHeader {
+    fn from(header: SuperHeader) -> Self {
+        LoadedSuperHeader {
+            num_seq: header.num_seq,
+            num_vol: Some(header.num_vol),
+        }
+    }
+}
+
 /// The size of a version 1 super header (`EXPECTED_SIZE`): four words.
 // NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex.hpp:197-199
 const SUPER_HEADER_SIZE: u64 = 16;
@@ -39,26 +60,34 @@ impl SuperHeader {
     /// SIGPIPE ends NCBI's process (`ncbi_app::files::Ostream`); how the write ended: `Closed`
     /// there, `Failed` where the file did not open or a write failed otherwise, which ends LOSAT's
     /// run with "BLAST failed to write output", exit status 6 (line RG's RGCUT-1, Owner 2026-12-04
-    /// Q-RGCUT=A).
+    /// Q-RGCUT=A). NCBI's stream is opened without `ios::binary`, so the words go through the text
+    /// mode of the platform (`line_ends`, `save_to`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:196-203
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:241-252
-    pub(crate) fn save(&self, fname: &[u8]) -> StreamEnd {
+    pub(crate) fn save(&self, fname: &[u8], line_ends: LineEnds) -> StreamEnd {
         let Ok(mut file) = std::fs::File::create(crate::utils::os_bytes::path_of_bytes(fname))
         else {
             return StreamEnd::Failed;
         };
-        self.save_to(&mut file)
+        self.save_to(&mut file, line_ends)
     }
 
-    /// Writes the version-1 super header to `writer` through `Ostream`; how the write ended
+    /// Writes the version-1 super header to `writer` through `Ostream`, as NCBI's stream in the
+    /// text mode of `line_ends` writes it (`LineEnds::text_file_bytes`): on Windows each byte 0x0A
+    /// of the words as 0x0D 0x0A, so a super header with such a byte has more than 16 bytes there,
+    /// which NCBI's reader does not load (`load`); elsewhere the 16 bytes. How the write ended
     /// (`save`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:82-87
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:196-203
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:241-252
-    pub(crate) fn save_to(&self, writer: &mut dyn Write) -> StreamEnd {
+    pub(crate) fn save_to(&self, writer: &mut dyn Write, line_ends: LineEnds) -> StreamEnd {
         let mut stream = crate::ncbi_app::files::Ostream::new(writer);
         let mut out = std::io::BufWriter::new(&mut stream);
         for word in [0u32, 1, self.num_seq, self.num_vol] {
-            if out.write_all(&word.to_le_bytes()).is_err() {
+            if out
+                .write_all(&line_ends.text_file_bytes(&word.to_le_bytes()))
+                .is_err()
+            {
                 break;
             }
         }
@@ -76,23 +105,54 @@ impl SuperHeader {
     /// `GetIndexSuperHeader` of `fname`: the super header in the file `fname`, or `None` where NCBI
     /// throws (its loader only posts that at the level `Info`, which is not shown, and takes the
     /// database volume as one without an index). NCBI reads a super header only from a readable
-    /// regular file (`CFile::Exists`, `CheckAccess`) whose first word is 0 (little-endian, the
-    /// host's), whose second is the version 1, and whose size is 16 bytes; a shorter file ends
-    /// at one of these checks whatever the words that its reads leave unset.
+    /// regular file (`CFile::Exists`, `CheckAccess`) of 16 bytes (`CFile::GetLength`, the file's
+    /// own size) whose first word is 0 (little-endian, the host's) and whose second is the
+    /// version 1. Its `std::ifstream` is opened without `ios::binary`: the words are read in the
+    /// text mode of LOSAT's platform (`files::open_text_file`), which on Windows reads each 0x0D
+    /// 0x0A of the file as 0x0A and stops at a byte 0x1A. Where that gives fewer than 16 bytes, the
+    /// stream ends inside a word: `CheckStream` throws at the next check (a shorter file ends at
+    /// one of these checks whatever the words that its reads leave unset), except inside the last
+    /// word, which no check follows (`LoadedSuperHeader::num_vol` `None`). Elsewhere the text is
+    /// the file's 16 bytes.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:74-79
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:89-94
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:128-181
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:208-228
-    pub(crate) fn load(fname: &Path) -> Option<SuperHeader> {
+    pub(crate) fn load(fname: &Path) -> Option<LoadedSuperHeader> {
         let meta = std::fs::metadata(fname).ok()?;
         if !meta.is_file() || meta.len() != SUPER_HEADER_SIZE {
             return None;
         }
-        let bytes = std::fs::read(fname).ok()?;
-        let words = words(bytes.get(..16)?);
-        (words[0] == 0 && words[1] == 1).then_some(SuperHeader {
-            num_seq: words[2],
-            num_vol: words[3],
-        })
+        super_header_of_text(&text_start(fname, SUPER_HEADER_SIZE).ok()?)
     }
+}
+
+/// What the reads of `GetIndexSuperHeader` make of `text`, the bytes that its stream gives of a
+/// file of 16 bytes (`SuperHeader::load`): `None` where a check throws.
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:149-170
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:208-228
+fn super_header_of_text(text: &[u8]) -> Option<LoadedSuperHeader> {
+    let word = |at: usize| {
+        text.get(at..at + 4)
+            .map(|word| Word::from_le_bytes([word[0], word[1], word[2], word[3]]))
+    };
+    if word(0)? != 0 || word(4)? != 1 {
+        return None;
+    }
+    Some(LoadedSuperHeader {
+        num_seq: word(8)?,
+        num_vol: word(12),
+    })
+}
+
+/// The first `length` bytes that NCBI's `std::ifstream` of `fname`, opened without
+/// `ios::binary`, reads: in the text mode of LOSAT's platform (`files::open_text_file`). `Err`
+/// where the file does not open or a read fails.
+fn text_start(fname: &Path, length: u64) -> std::io::Result<Vec<u8>> {
+    let mut text = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
+    let file = open_text_file(fname.as_os_str())?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, length), &mut text)?;
+    Ok(text)
 }
 
 /// The little-endian words of `bytes` (a multiple of four bytes).
@@ -225,23 +285,29 @@ pub(crate) enum VolumeOids {
 
 /// `GetIdxVolNumOIDs` of `fname`: the number of sequences of the index volume `fname` from its
 /// header, read from a stream that `CheckStream` checks for its end after the first seven words
-/// and after the start word and the next.
-// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:232-245
-// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:87-93
+/// and after the start word and the next. NCBI's `std::ifstream` is opened without `ios::binary`:
+/// the header is read in the text mode of LOSAT's platform (`files::open_text_file`), which on
+/// Windows reads each 0x0D 0x0A of the file as 0x0A and stops at a byte 0x1A (the volume itself
+/// was written in binary mode, and the search maps it as it is); elsewhere the file's bytes.
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:255-267
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:89-94
 pub(crate) fn volume_oids(fname: &Path) -> VolumeOids {
-    let Ok(mut file) = std::fs::File::open(fname) else {
-        return VolumeOids::Undefined;
-    };
-    let mut bytes = Vec::with_capacity(40);
-    if std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, 40), &mut bytes).is_err() {
-        return VolumeOids::Undefined;
+    match text_start(fname, 40) {
+        Ok(text) => volume_oids_of_text(&text),
+        Err(_) => VolumeOids::Undefined,
     }
-    match bytes.len() {
+}
+
+/// What the reads of `GetIdxVolNumOIDs` make of `text`, the first bytes (40 at most) that its
+/// stream gives of an index volume (`volume_oids`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:258-266
+fn volume_oids_of_text(text: &[u8]) -> VolumeOids {
+    match text.len() {
         0..=27 => VolumeOids::ReadFailure("at start oid"),
         28..=35 => VolumeOids::ReadFailure("at end oid"),
         36..=39 => VolumeOids::Undefined,
         _ => {
-            let words = words(&bytes);
+            let words = words(&text[..40]);
             VolumeOids::Count(words[9].wrapping_sub(words[7]))
         }
     }

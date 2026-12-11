@@ -23,7 +23,7 @@ use anyhow::Result;
 
 use super::database::BlastnDatabase;
 use crate::algorithm::blastn::args::BlastnArgs;
-use crate::dbindex::format::{volume_name, Header, SuperHeader, VolumeOids};
+use crate::dbindex::format::{volume_name, Header, LoadedSuperHeader, SuperHeader, VolumeOids};
 use crate::dbindex::search::{IndexedVolume, LoadedIndex};
 use crate::dbindex::volume::IndexVolume;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -412,9 +412,20 @@ impl Loader<'_> {
             );
             return Ok(None);
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:694
+        // The loop's bound is the number of index volumes, which NCBI's read can leave partly
+        // unset (`LoadedSuperHeader::num_vol`, Windows only): refused there, as
+        // `VolumeOids::Undefined` is.
+        let Some(num_vol) = shdr.num_vol else {
+            return Err(Failed::Refused(format!(
+                "a MegaBLAST index super header whose number of index volumes NCBI does not read \
+                 whole ({})",
+                String::from_utf8_lossy(&[vol_name, b".shd"].concat())
+            )));
+        };
         let mut names = Vec::new();
         let mut total_idxvol_oids: u64 = 0;
-        for candidate in index_volume_names(vol_name, &shdr) {
+        for candidate in index_volume_names(vol_name, num_vol) {
             let Some(name) = self.database.resolve_db_path(&candidate) else {
                 self.error(
                     [
@@ -603,20 +614,20 @@ fn min_index_word_size(fname: &Path) -> MinWordSize {
 
 /// The super header file `<volume>.shd` of the database volume `vol_name` that `AddIndexInfo`
 /// reads (cited at `Loader::add_index_info`), and its header when it loads.
-pub(crate) fn volume_super_header(vol_name: &[u8]) -> (Vec<u8>, Option<SuperHeader>) {
+pub(crate) fn volume_super_header(vol_name: &[u8]) -> (Vec<u8>, Option<LoadedSuperHeader>) {
     let shd = [vol_name, b".shd"].concat();
     let header = SuperHeader::load(&crate::utils::os_bytes::path_of_bytes(&shd));
     (shd, header)
 }
 
 /// The index volumes `<volume>.NN.idx` that `AddIndexInfo` looks for along the search path for
-/// the database volume `vol_name` whose super header is `header`, in its order (it stops at the
-/// first one not found).
-pub(crate) fn index_volume_names<'a>(
-    vol_name: &'a [u8],
-    header: &SuperHeader,
-) -> impl Iterator<Item = Vec<u8>> + 'a {
-    (0..header.num_vol).map(move |i| volume_name(vol_name, i))
+/// the database volume `vol_name` whose super header lists `num_vol` of them, in its order (it
+/// stops at the first one not found).
+pub(crate) fn index_volume_names(
+    vol_name: &[u8],
+    num_vol: u32,
+) -> impl Iterator<Item = Vec<u8>> + '_ {
+    (0..num_vol).map(move |i| volume_name(vol_name, i))
 }
 
 /// One name of `CIndexedDb_Old` (`old_style_names`): its text, its base and the first and last

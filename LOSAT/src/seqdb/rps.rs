@@ -162,10 +162,12 @@ fn aux_spaced(text: &str) -> std::borrow::Cow<'_, str> {
 /// Reads the `.aux` text: the tokens separated by any white space, as the C++ stream's `>>`
 /// reads them. `None` when a token of the header is not of its kind or the header is short (NCBI's
 /// stream then fails and leaves its values unset). The pairs (length, K) that follow are read as
-/// `while (input)` reads them: up to the end of the text or the first token that does not read
-/// (a length that is not a number, a K that is not a number, a last length without its K), where
-/// the stream fails and NCBI goes on with the pairs read; only the K of the profiles the
-/// database has are used.
+/// NCBI's loop reads them while its stream has not failed: up to the end of the text or the first
+/// token that does not read (a length that is not a number, a K that is not a number, a last
+/// length without its K), where the stream fails and NCBI goes on with the pairs read; only the K
+/// of the profiles the database has are used. Not yet as NCBI: a token of a number followed by
+/// other bytes (`7.5` as a length, `0.05x`), of which NCBI's `>>` reads the number and leaves the
+/// rest for the next read, does not read here.
 pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
     let text = aux_spaced(text);
     let mut tokens = text.split_ascii_whitespace();

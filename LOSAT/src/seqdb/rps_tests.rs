@@ -53,8 +53,9 @@ fn the_aux_text_is_read_as_the_streams_do() {
     // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.
     assert_eq!(parse_aux(&AUX.replace('\n', " \t")).unwrap(), aux);
     assert_eq!(parse_aux(&AUX.replace('\n', "\x0b\x0c\r")).unwrap(), aux);
-    // The pairs are read as `while (input)` reads them: up to the first token that does not read
-    // (a last length without its K, a length or a K that is not a number), the pairs read stay.
+    // The pairs are read as NCBI's loop reads them while its stream has not failed: up to the
+    // first token that does not read (a last length without its K, a length or a K that is not a
+    // number), the pairs read stay.
     for tail in ["7\n", "junk\n", "7\nK\n", "7\n1.5\nmore\n"] {
         let kept = parse_aux(&format!("{AUX}{tail}")).unwrap();
         assert_eq!(kept.karlin_k[..2], aux.karlin_k[..], "{tail:?}");

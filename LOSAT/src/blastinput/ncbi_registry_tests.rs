@@ -500,11 +500,12 @@ fn entries_set_again_are_recorded_with_their_line() {
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990
 // RL4 s48 (2026-12-10): the check of an entry set again looked through every entry read before,
-// so a registry of many entries took the square of its lines; NCBI's `HasEntry` is a lookup in
-// its maps of sections and entries (`PNocase`). 100,000 entries of a section with a long name
-// take well under a second this way in a test build; the search compared the section and the
-// name of 5e9 pairs, minutes on any machine (50,000 took 67 s): the bound is far from both. A
-// section opened again later, in another case, still finds its entries.
+// so a registry of many entries took the square of its lines (5e9 comparisons of a section and a
+// name for 100,000 entries); NCBI's `HasEntry` is a lookup in its maps of sections and entries
+// (`PNocase`). The test counts the comparisons of two entries (`entry_order`), not the time, which
+// a loaded machine stretches (63 s for 0.2 s of work, RL4 s56): one sort and one pass take at most
+// a few times log2 of the entries per entry, a search per entry half the entries. A section
+// opened again later, in another case, still finds its entries.
 #[test]
 fn a_large_registry_is_read_without_a_search_per_entry() {
     let section = "S".repeat(64);
@@ -514,9 +515,9 @@ fn a_large_registry_is_read_without_a_search_per_entry() {
     }
     let lower = section.to_ascii_lowercase();
     bytes.extend_from_slice(format!("[a]\nKEY = 2\n[{lower}]\nK000000007 = w\n").as_bytes());
-    let start = std::time::Instant::now();
+    let before = ENTRY_ORDERS.with(std::cell::Cell::get);
     let read = unix(&bytes);
-    let took = start.elapsed();
+    let compared = ENTRY_ORDERS.with(std::cell::Cell::get) - before;
     assert!(read.error.is_none());
     assert_eq!(read.entries.len(), 100_003);
     let repeated: Vec<(&str, &str, usize)> = read
@@ -531,5 +532,6 @@ fn a_large_registry_is_read_without_a_search_per_entry() {
             (lower.as_str(), "K000000007", 100_007)
         ]
     );
-    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+    // log2(100,003) < 17: at most 2 * 17 + 1 comparisons per entry.
+    assert!(compared <= 35 * 100_003, "{compared} comparisons");
 }

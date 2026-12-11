@@ -608,6 +608,8 @@ fn repeated_entries(entries: &[RegistryEntry], lines: &mut [(usize, usize)]) -> 
 /// registry) are together: by name and then section, each by length and then by its bytes
 /// without case (names are ASCII). Its lengths decide most pairs at once.
 fn entry_order(a: &RegistryEntry, b: &RegistryEntry) -> Ordering {
+    #[cfg(test)]
+    ENTRY_ORDERS.with(|count| count.set(count.get() + 1));
     let without_case = |a: &str, b: &str| {
         a.len().cmp(&b.len()).then_with(|| {
             a.bytes()
@@ -616,6 +618,13 @@ fn entry_order(a: &RegistryEntry, b: &RegistryEntry) -> Ordering {
         })
     };
     without_case(&a.name, &b.name).then_with(|| without_case(&a.section, &b.section))
+}
+
+// Test builds only: the comparisons of two entries (`entry_order`) on this thread, which a test
+// counts to see that reading a registry compares each entry with a bounded number of others.
+#[cfg(test)]
+thread_local! {
+    static ENTRY_ORDERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

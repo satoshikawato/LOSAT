@@ -3,6 +3,7 @@ import { MEMORY_FULL_MESSAGE, StorageFullError } from '../../src/infra/data/bloc
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { opfsAccess } from '../../src/infra/data/opfs-block-store';
 import {
+  beginDataSession,
   BROKEN_REASON,
   detail,
   LOCK_FAILED_CLEANUP,
@@ -220,6 +221,76 @@ describe('working session ownership', () => {
     expect(session.store.backend).toBe('memory');
     expect(session.fallbackReason).toBe(UNSUPPORTED_REASON);
     expect(await session.cleanup).toEqual({ state: 'done', removedSessions: 0 });
+  });
+});
+
+// The stores of saved copies open once the session has reached the storage (saved-store.ts), not after the check of its
+// own directory: in Firefox on a busy machine that check took up to 2.8 s of a 5.4 s start (line WUX, 2026-12-09).
+describe('the step at which a session has reached the storage', () => {
+  it('is reached once the session holds its lock and has opened tmp/, before the check of its own directory', async () => {
+    const locks = new FakeLocks();
+    let checked!: () => void;
+    const check = new Promise<void>((resolve) => (checked = resolve));
+    const store = new MemoryBlockStore();
+    const start = beginDataSession({
+      token: 'own',
+      locks,
+      opfs: {
+        space: async () => {
+          expect(locks.held.has(SESSION_LOCK_PREFIX + 'own')).toBe(true);
+          return new FakeSpace([]);
+        },
+        open: async () => {
+          await check;
+          return store;
+        },
+      },
+    });
+    let started = false;
+    void start.session.then(() => (started = true));
+    expect(await start.reached).toBe(true);
+    expect(started).toBe(false);
+    checked();
+    expect((await start.session).store).toBe(store);
+  });
+
+  it('is reached by a session whose directory then fails its check: the session falls back, and the stores with it', async () => {
+    const start = beginDataSession({
+      token: 'own',
+      locks: new FakeLocks(),
+      opfs: {
+        space: async () => new FakeSpace([]),
+        open: async () => {
+          throw new Error('OPFS returned other bytes than were written');
+        },
+      },
+    });
+    expect(await start.reached).toBe(true);
+    expect((await start.session).fallbackReason).toBe(BROKEN_REASON);
+  });
+
+  it('is not reached without Web Locks, with a lock that cannot be taken, or where tmp/ cannot be opened', async () => {
+    const refusing: SessionLocks = {
+      request: async () => {
+        throw new DOMException('The request was denied.', 'SecurityError');
+      },
+    };
+    const unopened: OpfsAccess = {
+      space: async () => {
+        throw new DOMException('The operation failed for an unknown transient reason (e.g. out of memory).', 'UnknownError');
+      },
+      open: async () => new MemoryBlockStore(),
+    };
+    const fine: OpfsAccess = { space: async () => new FakeSpace([]), open: async () => new MemoryBlockStore() };
+    for (const [locks, opfs, reason] of [
+      [undefined, fine, UNSUPPORTED_REASON],
+      [refusing, fine, REFUSED_REASON],
+      [new FakeLocks(), unopened, UNOPENED_REASON],
+    ] as const) {
+      const start = beginDataSession({ token: 'own', locks, opfs });
+      expect(await start.reached).toBe(false);
+      expect((await start.session).fallbackReason).toBe(reason);
+    }
   });
 });
 

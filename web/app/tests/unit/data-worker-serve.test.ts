@@ -20,10 +20,13 @@ import {
   type SessionLocks,
 } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { savedStore } from '../../src/infra/data/saved-store';
 import {
+  COUNTS_STORE_LOOKUPS,
   COUNTS_STORE_METHODS,
   DATA_WORKER_METHODS,
   DATA_WORKER_NEEDS,
+  EXAMPLE_STORE_LOOKUPS,
   EXAMPLE_STORE_METHODS,
   type DataWorkerApi,
   type DataWorkerNeed,
@@ -127,8 +130,14 @@ const noCounts: CountsStore = {
   deleteCounts: async () => undefined,
 };
 
-/** A Data worker as data-worker.ts composes it, on a session that starts as `start` does, and the page's client of it. */
-function connect({ session, lock }: DataSessionStart) {
+/**
+ * A Data worker as data-worker.ts composes it, on a session that starts as `start` does, and the page's client of it.
+ * `stores` are what examples/ and windowmasker/ open as, once the session has reached the storage (none by default).
+ */
+function connect(
+  { session, lock, reached }: DataSessionStart,
+  stores: { readonly examples?: ExampleStore; readonly counts?: CountsStore } = {},
+) {
   let token = 0;
   const [page, worker] = pair();
   const data = new DataService({
@@ -152,8 +161,14 @@ function connect({ session, lock }: DataSessionStart) {
   serveDataWorker(worker, {
     data,
     lock,
-    examples: session.then(() => noExamples),
-    counts: session.then(() => noCounts),
+    examples: savedStore(
+      { reached, session },
+      async () => stores.examples ?? noExamples,
+      noExamples,
+      EXAMPLE_STORE_METHODS,
+      EXAMPLE_STORE_LOOKUPS,
+    ),
+    counts: savedStore({ reached, session }, async () => stores.counts ?? noCounts, noCounts, COUNTS_STORE_METHODS, COUNTS_STORE_LOOKUPS),
     whole: { inflateFile: async (file) => file },
     control,
   });
@@ -265,7 +280,14 @@ describe('the Data worker while the storage opens', () => {
     // Its lock was held (the first step), then the rest of the start failed: not reachable today, as startDataSession
     // catches the failures of the storage and falls back to memory.
     const broken = root.promise.then((): Promise<DataSession> => Promise.reject(new Error('the session did not start')));
-    const { client } = connect({ session: broken, lock: Promise.resolve(`${SESSION_LOCK_PREFIX}tab`) });
+    const { client } = connect({
+      session: broken,
+      lock: Promise.resolve(`${SESSION_LOCK_PREFIX}tab`),
+      reached: broken.then(
+        () => true,
+        () => false,
+      ),
+    });
     const waiting = [
       client.storageInfo(),
       client.openRun('run-1'),
@@ -407,6 +429,41 @@ describe('the Data worker while the storage opens', () => {
     root.resolve();
     await turns();
     expect(calls.filter((one) => !one.state.settled).map((one) => one.method)).toEqual([]);
+  });
+
+  it('answers a look-up of the saved counts or Example sets that finds nothing before the check of the session\'s directory, and keeps one that finds a copy until it', async () => {
+    // In Firefox on a busy machine the counts line waited up to 5.4 s for the whole start, up to 2.8 s of it for the
+    // check of tmp/<token>/ (line WUX, 2026-12-09). The stores open once tmp/ has, and answer what that check cannot change.
+    const checked = deferred();
+    const store = new MemoryBlockStore();
+    const opfs: OpfsAccess = {
+      space: async () => ({ list: async () => [], remove: async () => undefined }),
+      open: async () => {
+        await checked.promise;
+        return store;
+      },
+    };
+    const partial = { taxid: 562, url: 'https://ftp.ncbi.nlm.nih.gov/blast/windowmasker_files/562/wmasker.obinary', lastModified: '', size: 9, savedBytes: 4, complete: false, savedAt: 0 };
+    const begun: number[] = [];
+    const counts: CountsStore = {
+      ...noCounts,
+      readCounts: async (taxid) => (taxid === 562 ? { copy: partial, origin: 'downloaded' } : undefined),
+      beginCounts: async (taxid) => (begun.push(taxid), `token-${taxid}`),
+    };
+    const { client } = connect(beginDataSession({ token: 'tab', locks, opfs }), { counts });
+    expect(await client.readCounts(9606)).toBeUndefined();
+    expect(await client.listCounts()).toEqual([]);
+    expect(await client.readExample('pdbaa', 'https://example.org/pdbaa.fa')).toBeUndefined();
+    const saved = track(client.readCounts(562));
+    const begin = track(client.beginCounts(9606, { url: 'u', lastModified: '', size: 9, from: 0 }));
+    const status = track(client.storageInfo());
+    await turns();
+    expect([saved.settled, begin.settled, status.settled, begun]).toEqual([false, false, false, []]);
+
+    checked.resolve();
+    expect((await client.readCounts(562))?.copy).toEqual(partial);
+    await turns();
+    expect([saved.settled, begin.settled, status.settled, begun]).toEqual([true, true, true, [9606]]);
   });
 
   it('reads a source at once where the browser has no Web Locks, and tells the page that there is no lock to watch', async () => {

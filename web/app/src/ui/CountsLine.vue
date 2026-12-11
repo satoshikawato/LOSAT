@@ -27,6 +27,12 @@ watch(
 );
 
 const copy = computed(() => state.value.saved[props.taxid] ?? undefined);
+/**
+ * Whether the storage has answered the look-up of this taxonomy ID (null: nothing saved). Until it has, the line says
+ * that it opens the saved counts and offers no button: drawn as "nothing saved", it showed a saved copy as missing
+ * for as long as the browser took to open its storage after a page load (Firefox on a busy machine: up to 5.4 s).
+ */
+const lookedUp = computed(() => state.value.saved[props.taxid] !== undefined);
 /** The download of this taxonomy ID, or the failure of it. */
 const progress = computed(() => (state.value.load?.taxid === props.taxid ? state.value.load.progress : undefined));
 /** This tab's save of a browser-made copy for this taxonomy ID, while it writes. */
@@ -82,6 +88,7 @@ const sentence = computed(() => {
     // A browser that keeps nothing across sessions: the file is this tab's.
     return `${state.value.inTab[props.taxid] ? 'Kept in this tab only' : 'Saved in this browser'} (${date}, ${formatBytes(saved.value.size)})`;
   }
+  if (!lookedUp.value) return 'Opening the saved counts…';
   if (partial.value) return `Downloaded ${formatBytes(partial.value.savedBytes)} of ${formatBytes(partial.value.size)}`;
   return `Downloads ${COUNTS_FILE} for ${props.taxid} from ${COUNTS_HOST}`;
 });
@@ -126,7 +133,7 @@ onUpdated(() => {
 <template>
   <div ref="root" class="counts-line" data-testid="counts-line">
     <button
-      v-if="!busy && !saved && !partial"
+      v-if="!busy && lookedUp && !saved && !partial"
       type="button"
       data-testid="counts-download"
       @click="press"
@@ -135,7 +142,7 @@ onUpdated(() => {
     </button>
     <button v-else-if="!busy && partial" type="button" data-testid="counts-continue" @click="press">Continue</button>
     <span class="hint-line">
-      <span class="hint" data-testid="counts-note"><LosatLoader v-if="busy" />{{ sentence }}</span><wbr v-if="linkAction !== undefined" />
+      <span class="hint" data-testid="counts-note"><LosatLoader v-if="busy || !lookedUp" />{{ sentence }}</span><wbr v-if="linkAction !== undefined" />
       <button v-if="linkAction === 'cancel'" type="button" class="link" data-testid="counts-cancel" @click="counts.cancel()">Cancel</button>
       <button v-else-if="linkAction === 'delete'" type="button" class="link" data-testid="counts-delete" @click="void counts.delete(taxid)">Delete</button>
       <HelpTip :id="`counts-${taxid}`" label="About the counts download" :text="help" />

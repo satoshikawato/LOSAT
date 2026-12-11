@@ -21,6 +21,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod temp_support;
+use temp_support::SYSTEM_WIDE_REGISTRY;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 fn scratch(name: &str) -> PathBuf {
@@ -256,13 +259,13 @@ fn the_full_versions_come_before_the_configuration() {
         // A malformed `<program>.ini` and `.ncbirc` are not read (probes `vf_ini_bad`,
         // `vf_ncbirc_bad`); a `-logfile` file is made, empty (`vf_log`, `log_vf`).
         fs::write(dir.join(format!("{program}.ini")), "[x\n").unwrap();
-        fs::write(dir.join(".ncbirc"), "[x\n").unwrap();
+        fs::write(dir.join(SYSTEM_WIDE_REGISTRY), "[x\n").unwrap();
         let output = run_in(&dir, program, &["-version-full"]);
         assert_eq!(output.status.code(), Some(0), "{program}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), text, "{program}");
         assert!(output.stderr.is_empty(), "{program}");
         fs::remove_file(dir.join(format!("{program}.ini"))).unwrap();
-        fs::remove_file(dir.join(".ncbirc")).unwrap();
+        fs::remove_file(dir.join(SYSTEM_WIDE_REGISTRY)).unwrap();
         for words in [
             &["-version-full", "-logfile", "log.txt"][..],
             &["-logfile", "log.txt", "-version-full"],

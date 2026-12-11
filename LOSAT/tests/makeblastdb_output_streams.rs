@@ -39,6 +39,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::{registry_value, SYSTEM_WIDE_REGISTRY};
+
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 /// Proteins with a GI, a trace id and an accession (the probe's `RICH_P`).
 const RICH_P: &str = ">gi|1001|ref|NP_000001.1| alpha\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n>gnl|ti|12345 trace one\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNA\n>sp|P55555|CCC_HUMAN Gamma\nMSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSERSQPRGRRQPIPKARR\n";
@@ -610,8 +613,8 @@ fn makeblastdb_reads_no_database_of_a_relative_out_s_name_on_the_search_path() {
             .arg(db.join(log_name));
         without_run_variables(&mut command);
         if registry {
-            let ncbirc = format!("[BLAST]\nBLASTDB={}\n", db.display());
-            std::fs::write(c.join(".ncbirc"), ncbirc).unwrap();
+            let ncbirc = format!("[BLAST]\nBLASTDB={}\n", registry_value(&db));
+            std::fs::write(c.join(SYSTEM_WIDE_REGISTRY), ncbirc).unwrap();
         } else {
             command.env("BLASTDB", &db);
         }

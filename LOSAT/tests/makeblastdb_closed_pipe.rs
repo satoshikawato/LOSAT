@@ -26,6 +26,9 @@ use std::time::SystemTime;
 use crate::closed_pipe::closed_pipe;
 use crate::lmdb_pages::lmdb_pages_check;
 
+mod temp_support;
+use temp_support::SYSTEM_WIDE_REGISTRY;
+
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROT: &str = ">sp|P12345|AAA_HUMAN Alpha protein\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n";
@@ -586,7 +589,11 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
             command.env("LLVM_PROFILE_FILE", profile);
         }
         if matches!(row.setting, Setting::Ncbirc | Setting::NcbircReport) {
-            std::fs::write(dir.join(".ncbirc"), "[BLAST]\nBLASTDB=db\ngarbage\n").unwrap();
+            std::fs::write(
+                dir.join(SYSTEM_WIDE_REGISTRY),
+                "[BLAST]\nBLASTDB=db\ngarbage\n",
+            )
+            .unwrap();
         }
         if !matches!(row.setting, Setting::NcbircReport) {
             command.env("BLAST_USAGE_REPORT", "false");
@@ -611,7 +618,7 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
         }
         let mut made = Vec::new();
         files_under(dir, dir, &mut made);
-        made.retain(|(name, _)| !inputs.contains(name) && name != ".ncbirc");
+        made.retain(|(name, _)| !inputs.contains(name) && name != SYSTEM_WIDE_REGISTRY);
         made.sort();
         let names_made: Vec<&str> = made.iter().map(|(name, _)| name.as_str()).collect();
         let names_want: Vec<&str> = row.files.iter().map(|(name, _, _)| *name).collect();

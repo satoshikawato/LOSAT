@@ -41,7 +41,7 @@ use crate::closed_pipe::closed_pipe;
 use crate::lmdb_pages::{is_lmdb, lmdb_pages_check};
 
 mod temp_support;
-use temp_support::unique_dir;
+use temp_support::{unique_dir, SYSTEM_WIDE_REGISTRY};
 
 /// Which stream `-logfile` names, the one that is the closed pipe.
 #[derive(Clone, Copy, Debug)]
@@ -935,12 +935,12 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// The names of the files in `dir`, but `in` and `.ncbirc`.
+/// The names of the files in `dir`, but `in` and the registry file (`SYSTEM_WIDE_REGISTRY`).
 fn left(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name != "in" && name != ".ncbirc")
+        .filter(|name| name != "in" && name != SYSTEM_WIDE_REGISTRY)
         .collect();
     names.sort();
     names
@@ -986,7 +986,11 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
                 home.to_path_buf()
             }
             Place::MalformedNcbirc => {
-                fs::write(home.join(".ncbirc"), "[BLAST]\nBLASTDB=db\ngarbage\n").unwrap();
+                fs::write(
+                    home.join(SYSTEM_WIDE_REGISTRY),
+                    "[BLAST]\nBLASTDB=db\ngarbage\n",
+                )
+                .unwrap();
                 home.to_path_buf()
             }
             Place::CheckCase(name) => {

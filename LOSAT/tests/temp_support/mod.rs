@@ -178,6 +178,14 @@ pub const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 /// the file the name that its NCBI reads.
 pub const SYSTEM_WIDE_REGISTRY: &str = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3624-3657
+/// The variable that names the home directory, where NCBI's application (and LOSAT,
+/// `ncbi_environment`'s `ncbi_home`) looks for `SYSTEM_WIDE_REGISTRY` after the current
+/// directory (`CDir::GetHome`): `HOME`, and `APPDATA` on Windows (`USERPROFILE` only where
+/// `APPDATA` is not set, which a Windows session sets). Fixtures frozen on Linux name `HOME`; a
+/// Windows run gives the directory to the variable that its NCBI reads.
+pub const HOME_VARIABLE: &str = if cfg!(windows) { "APPDATA" } else { "HOME" };
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:753-780
 /// `path` as the value of an entry of a registry file names it: NCBI's reader (and LOSAT's) takes
 /// the escapes of every value (`NStr::ParseEscapes`), so each `\` of the path (Windows) is written
@@ -193,13 +201,16 @@ pub struct RunFiles {
     _log: TempFile,
 }
 
-/// Gives `command` an empty `HOME` and `USERPROFILE` (no `~/.ncbirc` names a taxonomy database or
-/// a BLASTDB) and a worker log (`LOSAT_BLASTX_WORKER_LOG`: a binary built with the
-/// `blastx-worker-probe` feature needs that file name as soon as a search has more than one
+/// Gives `command` an empty home directory in `HOME_VARIABLE`, `HOME` and `USERPROFILE` (no
+/// `SYSTEM_WIDE_REGISTRY` of the home names a taxonomy database or a BLASTDB) and a worker log
+/// (`LOSAT_BLASTX_WORKER_LOG`: a binary built with the `blastx-worker-probe` feature needs that file name as soon as a search has more than one
 /// thread, and it selects nothing), both in directories of their own named after `label`.
 pub fn home_and_worker_log(command: &mut Command, label: &str) -> RunFiles {
     let home = unique_dir(&format!("{label}_home"));
-    command.env("HOME", &home).env("USERPROFILE", &home);
+    command
+        .env(HOME_VARIABLE, &home)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home);
     let log = TempFile::keep_on_failure(&format!("{label}_worker"), "worker.log");
     command.env("LOSAT_BLASTX_WORKER_LOG", &log);
     RunFiles {

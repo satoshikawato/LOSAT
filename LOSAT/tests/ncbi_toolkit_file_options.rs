@@ -19,6 +19,9 @@ use std::process::{Command, Output};
 
 use crate::library_examples::example_binary;
 
+mod temp_support;
+use temp_support::SYSTEM_WIDE_REGISTRY;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 fn scratch(name: &str) -> PathBuf {
@@ -964,7 +967,7 @@ fn a_search_of_records_reads_the_registry_file_as_the_command_line() {
         ("ncbircbad", b"\xef"),
     ] {
         let dir = scratch(name);
-        fs::write(dir.join(".ncbirc"), ncbirc).unwrap();
+        fs::write(dir.join(SYSTEM_WIDE_REGISTRY), ncbirc).unwrap();
         let out = dir.join("out.txt");
         for ((program, search), to_file) in SEARCHES
             .into_iter()

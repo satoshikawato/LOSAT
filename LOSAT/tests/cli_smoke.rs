@@ -1402,7 +1402,13 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
     let config = TempPath::new(temp_path("search_logfile_rc", "d"));
     fs::create_dir_all(config.join("malformed")).expect("make the configuration dirs");
     fs::create_dir_all(config.join("plain")).expect("make the configuration dirs");
-    fs::write(config.join("malformed/.ncbirc"), "[BLAST]\ngarbage\n").expect("write .ncbirc");
+    fs::write(
+        config
+            .join("malformed")
+            .join(temp_support::SYSTEM_WIDE_REGISTRY),
+        "[BLAST]\ngarbage\n",
+    )
+    .expect("write the registry file");
     let out = TempPath::new(temp_path("search_logfile_out", "tsv"));
     let log = TempPath::new(temp_path("search_logfile_control", "log"));
     // `words`: the program, its inputs and options, then `-out` and `out`; `rc`: the malformed
@@ -1516,7 +1522,13 @@ fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
     let config = TempPath::new(temp_path("search_logfile_silent", "d"));
     fs::create_dir_all(config.join("malformed")).expect("make the configuration dirs");
     fs::create_dir_all(config.join("plain")).expect("make the configuration dirs");
-    fs::write(config.join("malformed/.ncbirc"), "[BLAST]\ngarbage\n").expect("write .ncbirc");
+    fs::write(
+        config
+            .join("malformed")
+            .join(temp_support::SYSTEM_WIDE_REGISTRY),
+        "[BLAST]\ngarbage\n",
+    )
+    .expect("write the registry file");
     let out = TempPath::new(temp_path("search_logfile_silent_out", "tsv"));
     let log = TempPath::new(temp_path("search_logfile_silent_control", "log"));
     let run = |rc: bool, logfile: &std::path::Path| {

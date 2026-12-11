@@ -22,6 +22,9 @@ use std::process::{Command, Output};
 
 use crate::library_examples::example_binary;
 
+mod temp_support;
+use temp_support::SYSTEM_WIDE_REGISTRY;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 fn scratch(name: &str) -> PathBuf {
@@ -275,7 +278,7 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
             ("", &[("OBJECTS_PACK_TEXTID", "0")]),
         ] {
             if !registry.is_empty() {
-                fs::write(dir.join(".ncbirc"), registry).unwrap();
+                fs::write(dir.join(SYSTEM_WIDE_REGISTRY), registry).unwrap();
             }
             let plain = run_in(&dir, &words_of(program, words, &["-out", "o"], false), envs);
             let dry = run_in(&dir, &words_of(program, words, &["-dryrun"], false), envs);
@@ -315,7 +318,7 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
                     "{program} {registry:?} {envs:?}: the library"
                 );
             }
-            let _ = fs::remove_file(dir.join(".ncbirc"));
+            let _ = fs::remove_file(dir.join(SYSTEM_WIDE_REGISTRY));
             let _ = fs::remove_file(dir.join("o"));
         }
     }

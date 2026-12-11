@@ -978,10 +978,7 @@ fn lookup_files_includes_bti_and_paired_btd_when_bti_exists() {
     use crate::algorithm::common::database::OutfmtTaxdbUse;
     let dir = TempDir::unique("taxdb-lookup-files");
     let dir_bytes = dir.as_os_str().as_encoded_bytes();
-    let has_path = |list: &[Vec<u8>], path: &std::path::Path| {
-        let want = path.as_os_str().as_encoded_bytes();
-        list.iter().any(|p| p.as_slice() == want)
-    };
+    let has_path = crate::utils::test_dir::lists_file;
     let lookup = |u, btd| super::lookup_files_for_use(Some(dir_bytes), u, btd);
     // Without taxdb.bti in `dir`, Always lists taxdb.bti (not taxdb.btd), while WhenPresent and
     // None return empty (when no taxdb exists on disk).

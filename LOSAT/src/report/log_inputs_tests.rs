@@ -1265,12 +1265,8 @@ fn tools_refuse_the_database_files_that_they_read() {
     assert_allowed("blastdb_aliastool", &prot_seqid, &["m.nal", "v.nin"]);
     // LOSAT Web's tool runs read the same files (`FileReceiver::read_files`); dustmasker opens
     // `-out` before its database, which then counts the files that the resolution looks up only.
-    let has = |files: &[Vec<u8>], name: &str| {
-        let want = dir.join(name);
-        files
-            .iter()
-            .any(|file| file.as_slice() == want.as_os_str().as_encoded_bytes())
-    };
+    let has =
+        |files: &[Vec<u8>], name: &str| crate::utils::test_dir::lists_file(files, &dir.join(name));
     let (dust_log, dust_out) = crate::dustmasker::read_files(&readers[0].1);
     let (wm_log, _) = crate::windowmasker::read_files(&readers[1].1);
     for name in sequences {
@@ -1583,10 +1579,7 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
         "0",
         false,
     );
-    let has = |name: &str| {
-        read.iter()
-            .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes())
-    };
+    let has = |name: &str| crate::utils::test_dir::lists_file(&read, &dir.join(name));
     for name in ["v.naa", "f.nin", "f.nhr", "f.nsq"] {
         assert!(has(name), "Web {name} in {read:?}");
     }
@@ -1652,9 +1645,7 @@ fn strategy_and_archive_databases_are_refused() {
     // LOSAT Web's blast_formatter run reads the same files.
     let web_reads = |argv: &[OsString], name: &str| {
         let (for_log, _) = crate::blast_formatter::read_files(argv);
-        for_log
-            .iter()
-            .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes())
+        crate::utils::test_dir::lists_file(&for_log, &dir.join(name))
     };
     // The pairwise report shows the subjects and looks the ids of its alignments up in the id
     // indexes that the volume has.

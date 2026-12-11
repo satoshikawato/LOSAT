@@ -378,15 +378,15 @@ export class Coordinator {
   private readonly runInputs = new Map<string, Promise<RunInput>>();
   /**
    * The bytes of the registry file of each queued or running run whose argv has `-conffile` (read at
-   * enqueue, shared by a group), by run: the run's input until it ends, and kept with a completed run for the outputs
-   * made from its archive (`format`; WUX-3 design §5.2), as its directory is (`runDirectories`); its snapshot keeps the
+   * enqueue, shared by a group), by run: the run's input until it ends, and kept with a completed run that keeps its
+   * archive for the outputs made from it (`format`; WUX-3 design §5.2), as its directory is (`runDirectories`); its snapshot keeps the
    * name, the size and the SHA-256.
    */
   private readonly conffiles = new Map<string, Blob>();
   /**
    * Read-only directory files of search runs (`-db`, filter lists, `-filtering_db`): held while a run is queued or running,
-   * and kept with a completed run for the outputs made from its archive (`format`; WUX-3 design §5.2), which read the
-   * database. They are `File` references, not copies; a run that does not complete lets them go.
+   * and kept with a completed run that keeps its archive for the outputs made from it (`format`; WUX-3 design §5.2),
+   * which read the database. They are `File` references, not copies; any other run lets them go when it ends.
    */
   private readonly runDirectories = new Map<string, readonly DirectoryFile[]>();
   /** The outputs made or being made from runs' archives (`format`), by run and -outfmt value (`madeKey`). */
@@ -1359,10 +1359,13 @@ export class Coordinator {
       });
     } finally {
       this.stopActive = undefined;
-      // A run that does not complete lets its registry file and its directory go; a completed run keeps them for the
-      // outputs made from its archive (`format`; WUX-3 design §5.2), whose blast_formatter reads the registry as the
-      // search did. The snapshot keeps the registry's name, size and SHA-256.
-      if (this.findSearch(runId)?.status !== 'completed') {
+      // A completed run that keeps its archive keeps its registry file and its directory for the outputs made from the
+      // archive (`format`; WUX-3 design §5.2), whose blast_formatter reads the registry as the search did; any other run
+      // lets them go: one that does not complete, and one from which nothing is made (`archiveOf`: no archive, as a dry
+      // run, or a lost one). The snapshot keeps the registry's name, size and SHA-256.
+      const ended = this.findSearch(runId);
+      const archive = ended === undefined ? undefined : archiveOf(ended);
+      if (archive === undefined || 'lost' in archive) {
         this.conffiles.delete(runId);
         this.runDirectories.delete(runId);
       }

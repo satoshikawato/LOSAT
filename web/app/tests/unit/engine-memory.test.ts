@@ -207,6 +207,31 @@ describe('endWaits', () => {
     endWaits(plain);
     expect(new Int32Array(plain.buffer)[ENDING]).toBe(0);
   });
+
+  it('operates on relocated .bss guard cells without touching low stack memory [0..1024)', async () => {
+    const bssBase = 1_048_576;
+    const memory = new WebAssembly.Memory({ initial: 20, maximum: 20, shared: true });
+    const view = new Int32Array(memory.buffer);
+    const bssTable = (bssBase + WAIT_TABLE_ADDRESS) / 4;
+    const bssEnding = (bssBase + WAITS_ENDING_ADDRESS) / 4;
+    const worker = new NodeWorker(
+      `const { workerData, parentPort } = require('node:worker_threads');
+       const view = new Int32Array(workerData.buffer);
+       Atomics.store(view, workerData.table + 5, workerData.address + 1);
+       const result = Atomics.wait(view, workerData.address >> 2, 0);
+       Atomics.store(view, workerData.table + 5, 0);
+       parentPort.postMessage(result);`,
+      { eval: true, workerData: { buffer: memory.buffer, table: bssTable, address: 4096 } },
+    );
+    const woken = new Promise((resolve) => worker.once('message', resolve));
+    while (Atomics.load(view, bssTable + 5) === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    endWaits(memory, undefined, bssBase);
+    expect(await woken).toBe('ok');
+    expect(Atomics.load(view, bssEnding)).toBe(1);
+    expect([...new Uint8Array(memory.buffer, 0, 1024)].every((b) => b === 0)).toBe(true);
+    await worker.terminate();
+  });
 });
 
 describe('MemoryKeeper', () => {

@@ -106,6 +106,12 @@ const FIBONACCI = 0x9e3779b1;
 // only at the end of an overflow (docs/evidence/wasm_oob_20261101/). A wrong value here costs
 // one more memory.grow(0), or leaves the bound check of the helpers as the only refresh.
 const GROWN_PAGES = 16;
+// Optional exported global of a `.bss` reservation of GUARD_CELLS_BYTES (64-byte aligned, >= 1024)
+// so real `wasm32-wasip1-threads` builds place GROWN_PAGES (+16), WAITS_ENDING (+20) and
+// WAIT_TABLE (+64..+576) above `--stack-first`'s `[0..1 MiB)` main-thread stack; synthetic 1-page
+// fixtures without the export keep base 0.
+const GUARD_CELLS_EXPORT = "__losat_wasm_guard_cells";
+const GUARD_CELLS_BYTES = WAIT_TABLE + 4 * WAIT_SLOTS;
 const WASM_HEADER = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 
 function uleb(value) {
@@ -142,6 +148,32 @@ class Reader {
   signed() {
     for (let i = 0; i < 10; i += 1) if (!(this.byte() & 128)) return;
     throw new Error("invalid Wasm signed LEB");
+  }
+  s32() {
+    let result = 0;
+    let shift = 0;
+    for (let i = 0; i < 5; i += 1) {
+      const byte = this.byte();
+      result |= (byte & 0x7f) << shift;
+      shift += 7;
+      if (!(byte & 0x80)) {
+        if (shift < 32 && (byte & 0x40)) result |= ~0 << shift;
+        return result;
+      }
+    }
+    throw new Error("invalid Wasm s32 LEB");
+  }
+  constExpr() {
+    const op = this.byte();
+    let i32Value = null;
+    if (op === 0x41) i32Value = this.s32() >>> 0;
+    else if (op === 0x42 || op === 0xd0) this.signed();
+    else if (op === 0x43 || op === 0x44) this.take(op === 0x43 ? 4 : 8);
+    else if (op === 0x23 || op === 0xd2) this.uint();
+    else if (op === 0xfd && this.uint() === 12) this.take(16);
+    else throw new Error(`unsupported Wasm global init opcode 0x${op.toString(16)}`);
+    if (this.byte() !== 0x0b) throw new Error("unterminated Wasm global init expression");
+    return i32Value;
   }
   type() {
     if (![0x7f, 0x7e, 0x7d, 0x7c, 0x7b, 0x70, 0x6f].includes(this.byte())) {
@@ -276,7 +308,9 @@ function boundCheck(bytes, offset, size) {
 }
 
 // After an atomic instruction that reads memory: memory.grow(0) when memory.size < GROWN_PAGES.
-const ACQUIRE_CHECK = [0x3f, 0, 0x41, GROWN_PAGES, 0xfe, 0x10, 2, 0, 0x49, 0x04, 0x40, 0x41, 0, 0x40, 0, 0x1a, 0x0b];
+function acquireCheck(cellsBase = 0) {
+  return [0x3f, 0, ...i32Const(cellsBase + GROWN_PAGES), 0xfe, 0x10, 2, 0, 0x49, 0x04, 0x40, 0x41, 0, 0x40, 0, 0x1a, 0x0b];
+}
 
 // i32.const of a 32-bit value (signed LEB128 of its two's complement).
 function i32Const(value) {
@@ -301,14 +335,14 @@ function i32Const(value) {
 //         WAITS_ENDING now: clear the cell; again
 //         result = wait(address, expected, timeout); clear the cell; done
 // then the acquire check, and the result.
-function waitBody({ sub, align, offset }, yieldIndex) {
+function waitBody({ sub, align, offset }, yieldIndex, cellsBase = 0) {
   // (param address i32) (param expected) (param timeout i64) (local bytes i64) (local result i32)
   // (local slice i64) (local cell i32) (local probe i32) (local at = address + offset + 1, i32) (local sliced i32)
   const { size } = atomicShape(sub);
   const slice = signedLeb(WAIT_SLICE_NS);
   const wait = [0xfe, ...uleb(sub), ...uleb(align), ...uleb(offset)];
-  const ending = [0x41, 0, 0xfe, 0x10, 2, ...uleb(WAITS_ENDING)];
-  const clearCell = [0x20, 6, 0x41, 2, 0x74, 0x41, 0, 0xfe, 0x17, 2, ...uleb(WAIT_TABLE)];
+  const ending = [0x41, 0, 0xfe, 0x10, 2, ...uleb(cellsBase + WAITS_ENDING)];
+  const clearCell = [0x20, 6, 0x41, 2, 0x74, 0x41, 0, 0xfe, 0x17, 2, ...uleb(cellsBase + WAIT_TABLE)];
   return Buffer.from([
     4, 1, 0x7e, 1, 0x7f, 1, 0x7e, 4, 0x7f,
     ...boundCheck(3, offset, size),
@@ -330,7 +364,7 @@ function waitBody({ sub, align, offset }, yieldIndex) {
     0x20, 7, ...i32Const(WAIT_SLOTS), 0x4f, 0x0d, 1,
     0x20, 8, ...i32Const(FIBONACCI), 0x6c, ...i32Const(32 - Math.log2(WAIT_SLOTS)), 0x76, 0x20, 7, 0x6a,
     ...i32Const(WAIT_SLOTS - 1), 0x71, 0x21, 6,
-    0x20, 6, 0x41, 2, 0x74, 0x41, 0, 0x20, 8, 0xfe, 0x48, 2, ...uleb(WAIT_TABLE),
+    0x20, 6, 0x41, 2, 0x74, 0x41, 0, 0x20, 8, 0xfe, 0x48, 2, ...uleb(cellsBase + WAIT_TABLE),
     0x45, 0x0d, 1,
     0x20, 7, 0x41, 1, 0x6a, 0x21, 7, 0x0c, 0,
     0x0b, 0x0b,
@@ -340,18 +374,18 @@ function waitBody({ sub, align, offset }, yieldIndex) {
     ...clearCell,
     0x0c, 1,
     0x0b, 0x0b,
-    ...ACQUIRE_CHECK,
+    ...acquireCheck(cellsBase),
     0x20, 4, 0x0b,
   ]);
 }
 
-function atomicBody({ sub, align, offset }, yieldIndex) {
-  if (isWait(sub) && yieldIndex !== undefined) return waitBody({ sub, align, offset }, yieldIndex);
+function atomicBody({ sub, align, offset }, yieldIndex, cellsBase = 0) {
+  if (isWait(sub) && yieldIndex !== undefined) return waitBody({ sub, align, offset }, yieldIndex, cellsBase);
   // (param address i32) (param values...) (local bytes i64) (local result)
   const { values, result, size } = atomicShape(sub);
   const bytes = values.length + 1;
   const kept = bytes + 1;
-  const after = atomicAcquires(sub) ? ACQUIRE_CHECK : [];
+  const after = atomicAcquires(sub) ? acquireCheck(cellsBase) : [];
   return Buffer.from([
     ...(result.length ? [2, 1, 0x7e, 1, result[0]] : [1, 1, 0x7e]),
     ...boundCheck(bytes, offset, size),
@@ -366,17 +400,18 @@ function atomicBody({ sub, align, offset }, yieldIndex) {
 
 // The original memory.grow, then GROWN_PAGES = max(GROWN_PAGES, memory.size) when it succeeded.
 const GROW_TYPE = Buffer.from([0x60, 1, 0x7f, 1, 0x7f]);
-function growBody() {
+function growBody(cellsBase = 0) {
   // (param pages i32) (local old i32) (local seen i32)
+  const grown = i32Const(cellsBase + GROWN_PAGES);
   return Buffer.from([
     1, 2, 0x7f,
     0x20, 0, 0x40, 0, 0x22, 1, 0x41, 0x7f, 0x47, // (old = memory.grow(pages)) != -1
     0x04, 0x40,
     0x03, 0x40,
-    0x41, GROWN_PAGES, 0xfe, 0x10, 2, 0, 0x22, 2, // seen = GROWN_PAGES
+    ...grown, 0xfe, 0x10, 2, 0, 0x22, 2, // seen = GROWN_PAGES
     0x3f, 0, 0x49, // seen < memory.size
     0x04, 0x40,
-    0x41, GROWN_PAGES, 0x20, 2, 0x3f, 0, 0xfe, 0x48, 2, 0, 0x20, 2, 0x47, 0x0d, 1, // cmpxchg failed: again
+    ...grown, 0x20, 2, 0x3f, 0, 0xfe, 0x48, 2, 0, 0x20, 2, 0x47, 0x0d, 1, // cmpxchg failed: again
     0x0b,
     0x0b,
     0x0b,
@@ -415,13 +450,15 @@ function guardRecord(bytes) {
   let record;
   try { record = JSON.parse(Buffer.from(payload).toString("utf8")); } catch { record = null; }
   const count = (value) => Number.isSafeInteger(value) && value >= 0;
+  const cellsBase = record !== null && typeof record === "object" && record.cells_base !== undefined ? record.cells_base : 0;
   if (record === null || typeof record !== "object" || record.version !== GUARD_VERSION
       || !count(record.fill) || !count(record.copy) || !count(record.grow) || !count(record.atomic) || !count(record.atomic_helpers)
+      || !count(cellsBase) || (cellsBase !== 0 && (cellsBase < 1024 || (cellsBase & 63) !== 0))
       || record.fill + record.copy + record.grow + record.atomic === 0 || record.atomic_helpers > record.atomic) {
     throw new Error(`unsupported ${GUARD_SECTION} record: ${Buffer.from(payload).toString("utf8").slice(0, 80)}`);
   }
   return { version: record.version, fill: record.fill, copy: record.copy, grow: record.grow, atomic: record.atomic,
-    atomic_helpers: record.atomic_helpers };
+    atomic_helpers: record.atomic_helpers, ...(cellsBase > 0 ? { cells_base: cellsBase } : {}) };
 }
 
 // The sections that the guard rewrites, read once for guarding and for verifying.
@@ -433,7 +470,9 @@ function layout(bytes) {
     return found;
   };
   let imports = 0;
+  let importedGlobals = 0;
   let memories = 0;
+  let initialMemoryPages = 0;
   // "module.name" of each imported function, by function index, and its type index.
   const importedFunctions = [];
   const ir = new Reader(get(2).bytes);
@@ -449,15 +488,48 @@ function layout(bytes) {
       if (kind === 2 ? flags !== 3 : flags > 1) {
         throw new Error("expected a shared wasm32 memory and ordinary tables");
       }
-      ir.uint();
+      const initial = ir.uint();
       if (flags & 1) ir.uint();
-      if (kind === 2) memories += 1;
-    } else if (kind === 3) { ir.type(); ir.byte(); }
+      if (kind === 2) { memories += 1; initialMemoryPages = initial; }
+    } else if (kind === 3) { ir.type(); ir.byte(); importedGlobals += 1; }
     else throw new Error(`unsupported Wasm import kind ${kind}`);
   }
   ir.end();
   if (memories !== 1 || sections.some((s) => s.id === 5)) {
     throw new Error("expected exactly one imported shared wasm32 memory");
+  }
+  const definedGlobals = [];
+  const globalsSection = sections.find((s) => s.id === 6);
+  if (globalsSection) {
+    const gr = new Reader(globalsSection.bytes);
+    const globalCount = gr.uint();
+    for (let i = 0; i < globalCount; i += 1) {
+      const valtype = gr.byte();
+      const mutability = gr.byte();
+      const constI32 = gr.constExpr();
+      definedGlobals.push({ valtype, mutability, constI32 });
+    }
+    gr.end();
+  }
+  let cellsBase = 0;
+  const exportsSection = sections.find((s) => s.id === 7);
+  if (exportsSection) {
+    const er = new Reader(exportsSection.bytes);
+    const exportCount = er.uint();
+    for (let i = 0; i < exportCount; i += 1) {
+      const name = Buffer.from(er.take(er.uint())).toString("utf8");
+      const kind = er.byte();
+      const index = er.uint();
+      if (name !== GUARD_CELLS_EXPORT) continue;
+      const g = kind === 3 && index >= importedGlobals ? definedGlobals[index - importedGlobals] : undefined;
+      if (!g || g.valtype !== 0x7f || g.mutability !== 0 || g.constI32 === null
+          || g.constI32 < 1024 || (g.constI32 & 63) !== 0
+          || g.constI32 + GUARD_CELLS_BYTES > initialMemoryPages * 65536) {
+        throw new Error(`invalid ${GUARD_CELLS_EXPORT} export`);
+      }
+      cellsBase = g.constI32;
+    }
+    er.end();
   }
   const types = get(1);
   const tr = new Reader(types.bytes);
@@ -488,7 +560,7 @@ function layout(bytes) {
   for (let i = 0; i < functionCount; i += 1) bodies.push(cr.take(cr.uint()));
   cr.end();
   return { header, sections, types, typeCount, typeEntries, functions, functionCount, functionEntries,
-    functionTypes, code, bodies, imports, importedFunctions };
+    functionTypes, code, bodies, imports, importedFunctions, cellsBase };
 }
 
 // The function index of the module's import wasi_snapshot_preview1.sched_yield, which the helper
@@ -567,8 +639,9 @@ function guardSharedMemory(bytes) {
   functions.bytes = Buffer.concat([uleb(total), functionEntries,
     uleb(typeCount), uleb(typeCount), uleb(typeCount + 1), ...helperTypes.map(uleb)]);
   code.bytes = Buffer.concat([uleb(total), ...bodies,
-    sized(guardedBody(false)), sized(guardedBody(true)), sized(growBody()), ...atomicHelpers.map((helper) => sized(atomicBody(helper, yieldIndex)))]);
-  const written = { version: GUARD_VERSION, ...counts, atomic_helpers: atomicHelpers.length };
+    sized(guardedBody(false)), sized(guardedBody(true)), sized(growBody(m.cellsBase)), ...atomicHelpers.map((helper) => sized(atomicBody(helper, yieldIndex, m.cellsBase)))]);
+  const written = { version: GUARD_VERSION, ...counts, atomic_helpers: atomicHelpers.length,
+    ...(m.cellsBase > 0 ? { cells_base: m.cellsBase } : {}) };
   const marker = section(0, Buffer.concat([sized(Buffer.from(GUARD_SECTION)), Buffer.from(JSON.stringify(written))]));
   const guarded = Buffer.concat([m.header, ...m.sections.map((s) => section(s.id, s.bytes)), marker]);
   if (!WebAssembly.validate(guarded)) throw new Error("invalid guarded Wasm module");
@@ -588,6 +661,7 @@ function verifyGuarded(bytes) {
   if (record === null) throw new Error(`the module has no ${GUARD_SECTION} section`);
   if (!WebAssembly.validate(bytes)) throw new Error("invalid Wasm module");
   const m = layout(bytes);
+  if ((record.cells_base ?? 0) !== m.cellsBase) throw new Error("the guard's record does not match the guard cells export");
   const n = m.functionCount;
   const fill = n - 3 - record.atomic_helpers;
   if (fill < 0) throw new Error("the guard's helpers are missing");
@@ -599,7 +673,7 @@ function verifyGuarded(bytes) {
     throw new Error("the guard's helpers are not the guard's bodies");
   }
   if (!GROW_TYPE.equals(typeOf(fill + 2))) throw new Error("the guard's helpers do not have the guard's type");
-  if (!Buffer.from(m.bodies[fill + 2]).equals(growBody())) throw new Error("the guard's helpers are not the guard's bodies");
+  if (!Buffer.from(m.bodies[fill + 2]).equals(growBody(m.cellsBase))) throw new Error("the guard's helpers are not the guard's bodies");
   for (let i = fill + 3; i < n; i += 1) {
     const found = [];
     walk(m.bodies[i], (guarded) => { if (guarded && typeof guarded !== "string") found.push(guarded); });
@@ -607,7 +681,7 @@ function verifyGuarded(bytes) {
     // atomic instructions are the load at the wait's address and the load of WAITS_ENDING).
     const op = found.find((g) => isWait(g.sub)) ?? found[0];
     const yieldIndex = op !== undefined && isWait(op.sub) ? schedYield(m) : undefined;
-    if (op === undefined || !Buffer.from(m.bodies[i]).equals(atomicBody(op, yieldIndex))) {
+    if (op === undefined || !Buffer.from(m.bodies[i]).equals(atomicBody(op, yieldIndex, m.cellsBase))) {
       throw new Error("the guard's helpers are not the guard's bodies");
     }
     if (!atomicType(op).equals(typeOf(i))) throw new Error("the guard's helpers do not have the guard's type");
@@ -682,4 +756,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { guardSharedMemory, guardRecord, verifyGuarded, slicesWaits, GUARD_SECTION, WAITS_ENDING, WAIT_TABLE, WAIT_SLOTS };
+module.exports = { guardSharedMemory, guardRecord, verifyGuarded, slicesWaits, GUARD_SECTION, GUARD_CELLS_EXPORT, GUARD_CELLS_BYTES, GROWN_PAGES, WAITS_ENDING, WAIT_TABLE, WAIT_SLOTS };

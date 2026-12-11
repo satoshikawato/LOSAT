@@ -86,21 +86,23 @@ const END_WAITS_MS = 1_000;
  * (web/app/build/reactors.ts); a memory whose buffer is not shared or too small for the cells is left as
  * it is.
  */
-export function endWaits(memory: WebAssembly.Memory, deadlineMs = END_WAITS_MS): void {
+export function endWaits(memory: WebAssembly.Memory, deadlineMs = END_WAITS_MS, cellsBase = 0): void {
+  const endingAddress = cellsBase + WAITS_ENDING_ADDRESS;
+  const tableAddress = cellsBase + WAIT_TABLE_ADDRESS;
   let until = performance.now() + deadlineMs;
   let last = '';
   const pause = new Int32Array(new SharedArrayBuffer(4));
   for (;;) {
     const buffer = memory.buffer as ArrayBufferLike;
-    if (!(buffer instanceof SharedArrayBuffer) || buffer.byteLength < WAIT_TABLE_ADDRESS + 4 * WAIT_TABLE_SLOTS) return;
+    if (!(buffer instanceof SharedArrayBuffer) || buffer.byteLength < tableAddress + 4 * WAIT_TABLE_SLOTS) return;
     // A view of the current size: the memory may have grown since the last round.
     const view = new Int32Array(buffer);
-    Atomics.store(view, WAITS_ENDING_ADDRESS / 4, 1);
+    Atomics.store(view, endingAddress / 4, 1);
     const cells: number[] = [];
     let woken = 0;
     for (let slot = 0; slot < WAIT_TABLE_SLOTS; slot++) {
       // The address of the wait, plus 1 (0 is a free cell).
-      const cell = Atomics.load(view, WAIT_TABLE_ADDRESS / 4 + slot);
+      const cell = Atomics.load(view, tableAddress / 4 + slot);
       if (cell === 0) continue;
       cells.push(slot, cell);
       const index = ((cell >>> 0) - 1) >>> 2;

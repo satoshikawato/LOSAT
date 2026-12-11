@@ -1,0 +1,1 @@
+- wasm, web: reserve 64-byte-aligned `.bss` guard cells (`__losat_wasm_guard_cells`) on `wasm32-wasip1-threads` and relocate `GROWN_PAGES`, `WAITS_ENDING`, and `WAIT_TABLE` above `--stack-first`'s `[0..1 MiB)` main-thread stack in `wasi_shared_memory.js` and `web/packages/losat`.

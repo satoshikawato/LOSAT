@@ -146,3 +146,22 @@ mod record;
 // public API (web_adapter.rs).
 #[doc(hidden)]
 pub mod web_adapter;
+
+// Dedicated 576-byte `.bss` reservation for the WASI and browser shared-memory guard
+// (`LOSAT/tests/wasi_shared_memory.js`, `web/packages/losat/src/infra/reactor/shared-memory.ts`).
+// Placing `GROWN_PAGES` (+16), `WAITS_ENDING` (+20) and `WAIT_TABLE` (+64..+576) in `.bss` keeps
+// them above `--stack-first`'s `[0..1 MiB)` main-thread stack on `wasm32-wasip1-threads`.
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+mod wasm_guard_cells {
+    use core::sync::atomic::AtomicU32;
+
+    const ZERO_CELL: AtomicU32 = AtomicU32::new(0);
+
+    #[repr(C, align(64))]
+    pub struct WasmSharedMemoryGuardCells([AtomicU32; 144]);
+
+    #[no_mangle]
+    #[used]
+    pub static __losat_wasm_guard_cells: WasmSharedMemoryGuardCells =
+        WasmSharedMemoryGuardCells([ZERO_CELL; 144]);
+}

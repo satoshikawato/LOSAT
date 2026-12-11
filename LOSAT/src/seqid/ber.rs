@@ -518,11 +518,16 @@ pub(crate) struct NoPosts;
 
 impl PostSink for NoPosts {}
 
+const MAX_REPLACED_CHAR_POSTS: usize = 65_536;
+const MAX_REPLACED_CHAR_POST_BYTES: usize = 16 * 1024 * 1024;
+
 /// Cold-path [`PostSink`] for collecting NCBI's `Bad char [0x..]` (`Error: (803.7)`) posts in
-/// exact `CObjectIStreamAsnBinary::FixVisibleChars` order.
+/// exact `CObjectIStreamAsnBinary::FixVisibleChars` order, bounded so a corrupt multi-megabyte
+/// string full of non-visible bytes cannot trigger quadratic memory allocation.
 struct PostCollector {
     stack: Vec<Frame>,
     posts: Vec<ReplacedChar>,
+    post_bytes: usize,
 }
 
 impl PostCollector {
@@ -568,13 +573,18 @@ impl PostSink for PostCollector {
         for i in 0..value.len() {
             let byte = value[i];
             if !(b' '..=b'~').contains(&byte) {
-                let trace_str = trace.get_or_insert_with(|| self.trace()).clone();
-                self.posts.push(ReplacedChar {
-                    trace: trace_str,
-                    byte,
-                    position,
-                    string: value.clone().into(),
-                });
+                if self.posts.len() < MAX_REPLACED_CHAR_POSTS
+                    && self.post_bytes < MAX_REPLACED_CHAR_POST_BYTES
+                {
+                    let trace_str = trace.get_or_insert_with(|| self.trace()).clone();
+                    self.post_bytes = self.post_bytes.saturating_add(value.len());
+                    self.posts.push(ReplacedChar {
+                        trace: trace_str,
+                        byte,
+                        position,
+                        string: value.clone().into(),
+                    });
+                }
                 value[i] = b'#';
                 count += 1;
             }
@@ -1484,6 +1494,7 @@ pub fn replaced_char_posts(record: &[u8]) -> Vec<ReplacedChar> {
         posts: PostCollector {
             stack: Vec::new(),
             posts: Vec::new(),
+            post_bytes: 0,
         },
         replaced_titles: None,
     };
@@ -1557,7 +1568,11 @@ pub fn title_replaced_chars(record: &[u8]) -> Vec<crate::report::serial::encoder
     ber.replaced_titles = Some(Vec::new());
     let _ = read_set(&mut ber, &mut Vec::new());
     let mut posts = Vec::new();
+    let mut post_bytes = 0usize;
     for range in ber.replaced_titles.take().unwrap_or_default() {
+        if posts.len() >= MAX_REPLACED_CHAR_POSTS || post_bytes >= MAX_REPLACED_CHAR_POST_BYTES {
+            break;
+        }
         let end = StreamPosition::Byte(range.end as u64);
         crate::report::serial::asn_ber_reader::fix_visible_chars(
             &mut record[range].to_vec(),
@@ -1569,12 +1584,17 @@ pub fn title_replaced_chars(record: &[u8]) -> Vec<crate::report::serial::encoder
                     string,
                 } = post
                 {
-                    posts.push(ReplacedChar {
-                        trace: TITLE_TRACE.to_string(),
-                        byte,
-                        position,
-                        string: string.into(),
-                    });
+                    if posts.len() < MAX_REPLACED_CHAR_POSTS
+                        && post_bytes < MAX_REPLACED_CHAR_POST_BYTES
+                    {
+                        post_bytes = post_bytes.saturating_add(string.len());
+                        posts.push(ReplacedChar {
+                            trace: TITLE_TRACE.to_string(),
+                            byte,
+                            position,
+                            string: string.into(),
+                        });
+                    }
                 }
             },
         );

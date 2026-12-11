@@ -441,3 +441,26 @@ fn replaced_char_posts_and_negative_length_eof_match_ncbi() {
         "{text}"
     );
 }
+
+#[test]
+fn dense_non_visible_title_caps_diagnostic_snapshot_bytes() {
+    let title = vec![0x80u8; 65_536];
+    let mut record = vec![
+        0x30, 0x80, 0x30, 0x80, 0xa0, 0x80, 0x1a, 0x83, 0x01, 0x00, 0x00,
+    ];
+    record.extend_from_slice(&title);
+    record.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+
+    let posts = super::replaced_char_posts(&record);
+    let total_post_bytes: usize = posts.iter().map(|p| p.string.len()).sum();
+    assert_eq!(posts.len(), 256);
+    assert_eq!(total_post_bytes, 16 * 1024 * 1024);
+    assert_eq!(posts[0].string[0], 0x80);
+    assert_eq!(posts[1].string[0], b'#');
+    assert_eq!(posts[1].string[1], 0x80);
+
+    let title_posts = title_replaced_chars(&record);
+    let total_title_bytes: usize = title_posts.iter().map(|p| p.string.len()).sum();
+    assert_eq!(title_posts.len(), 256);
+    assert_eq!(total_title_bytes, 16 * 1024 * 1024);
+}

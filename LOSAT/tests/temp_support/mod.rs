@@ -194,23 +194,33 @@ pub fn registry_value(path: &Path) -> String {
     path.to_str().unwrap().replace('\\', "\\\\")
 }
 
-/// The files of one run of the binary that the test makes only for it: an empty `HOME` and a
-/// worker log. They are removed when the value is dropped; the log is kept when the test panics.
+/// The files of one run of the binary that the test makes only for it: an empty home directory
+/// (`empty_home`) and a worker log. They are removed when the value is dropped; the log is kept
+/// when the test panics.
 pub struct RunFiles {
     _home: TempPath,
     _log: TempFile,
 }
 
-/// Gives `command` an empty home directory in `HOME_VARIABLE`, `HOME` and `USERPROFILE` (no
-/// `SYSTEM_WIDE_REGISTRY` of the home names a taxonomy database or a BLASTDB) and a worker log
-/// (`LOSAT_BLASTX_WORKER_LOG`: a binary built with the `blastx-worker-probe` feature needs that file name as soon as a search has more than one
-/// thread, and it selects nothing), both in directories of their own named after `label`.
+/// Gives `command` the empty directory `home` as its home in `HOME_VARIABLE`, `HOME` and
+/// `USERPROFILE`, so that no `SYSTEM_WIDE_REGISTRY` of the machine's home (NCBI's, and LOSAT's,
+/// `CDir::GetHome`) names a taxonomy database or a BLASTDB. Every test that keeps the home
+/// registry out of a run goes through this function.
+pub fn empty_home(command: &mut Command, home: impl AsRef<OsStr>) -> &mut Command {
+    let home = home.as_ref();
+    command
+        .env(HOME_VARIABLE, home)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+}
+
+/// Gives `command` an empty home directory (`empty_home`) and a worker log
+/// (`LOSAT_BLASTX_WORKER_LOG`: a binary built with the `blastx-worker-probe` feature needs that
+/// file name as soon as a search has more than one thread, and it selects nothing), both in
+/// directories of their own named after `label`.
 pub fn home_and_worker_log(command: &mut Command, label: &str) -> RunFiles {
     let home = unique_dir(&format!("{label}_home"));
-    command
-        .env(HOME_VARIABLE, &home)
-        .env("HOME", &home)
-        .env("USERPROFILE", &home);
+    empty_home(command, &home);
     let log = TempFile::keep_on_failure(&format!("{label}_worker"), "worker.log");
     command.env("LOSAT_BLASTX_WORKER_LOG", &log);
     RunFiles {

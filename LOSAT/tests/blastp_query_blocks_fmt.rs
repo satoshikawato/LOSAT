@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod reach_support;
 mod temp_support;
-use temp_support::InLosatWords;
 use temp_support::TempPath;
+use temp_support::{empty_home, InLosatWords};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -72,7 +72,7 @@ fn run_files(command: &mut Command) -> (TempPath, Option<TempPath>) {
     );
     let home = TempPath::new(std::env::temp_dir().join(format!("losat-bpqblockfmt-home-{tag}")));
     std::fs::create_dir_all(&home).expect("empty home");
-    command.env("HOME", &home).env("USERPROFILE", &home);
+    empty_home(command, &home);
     let log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
         .is_none()
         .then(|| {

@@ -15,7 +15,7 @@ use std::process::{Command, Output, Stdio};
 use crate::library_examples::example_binary;
 
 mod temp_support;
-use temp_support::TempFile;
+use temp_support::{empty_home, TempFile};
 #[cfg(unix)]
 use temp_support::{registry_value, SYSTEM_WIDE_REGISTRY};
 
@@ -60,9 +60,8 @@ fn run_in(
     // The worker log of this run (one thread: the probe writes none): removed with the run, kept
     // when the test panics.
     let log = TempFile::keep_on_failure("losat_ncbi_lookup_paths_worker", "worker.log");
+    empty_home(&mut command, &home);
     command
-        .env("HOME", &home)
-        .env("APPDATA", &home)
         .env("LOSAT_BLASTX_WORKER_LOG", &log)
         .envs(envs.iter().copied())
         .current_dir(dir)

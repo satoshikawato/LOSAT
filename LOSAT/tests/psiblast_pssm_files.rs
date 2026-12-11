@@ -16,7 +16,7 @@ use std::process::Command;
 use std::process::Output;
 
 mod temp_support;
-use temp_support::{unique_dir, TempFile, TempPath};
+use temp_support::{empty_home, unique_dir, TempFile, TempPath};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -59,7 +59,7 @@ fn losat(program: &str, home: &Path) -> Command {
             command.env_remove(name);
         }
     }
-    command.env("HOME", home).env("USERPROFILE", home);
+    empty_home(&mut command, home);
     command
 }
 

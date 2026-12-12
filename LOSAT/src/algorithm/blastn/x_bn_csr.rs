@@ -85,7 +85,7 @@
 //! times are in `[TIMING] x_mb_lookup_build`; LOSAT_X_BNPOPCNT, `x_dc_csr::XPop`).
 
 use super::x_dc_csr::{
-    assemble, prefetch, sum_cells, x_assemble_packed, x_count8, x_presence8, x_rank,
+    assemble, place_packed, prefetch, sum_cells, x_assemble_packed, x_count8, x_presence8, x_rank,
     x_rank_counts8, x_sum_packed, Csr, XPop,
 };
 use super::x_mb_lookup_par::Words;
@@ -457,6 +457,17 @@ pub(super) fn x_serial_unpacked(
     unsafe { assemble(offsets, qs, cells, n_words) }
 }
 
+/// The high bit of a collision pointer is a tag. Check the entire range of
+/// query positions once per build, independently of masks and ambiguous
+/// letters. A wide table keeps its original two-offset representation.
+pub(super) fn can_inline(words: &Words<'_>, positions: usize) -> bool {
+    let limit = super::x_dc_csr::SPILL as usize;
+    positions < limit
+        && words.queries_blastna.iter().zip(words.query_offsets).all(|(seq, &start)| {
+            (start.max(0) as usize).saturating_add(seq.len()) < limit
+        })
+}
+
 /// EXPERIMENT (LOSAT_X_BNCSRPACK): `serial` with a packed head (newest first): the count pass into
 /// one byte per cell (`x_count8`, each word's byte prefetched and counted 16 words later), the
 /// presence bits of the non-zero counts (`x_presence8`), the ranks of the blocks and the counts by
@@ -511,7 +522,8 @@ pub(super) fn x_serial_packed(
     let mut starts = super::x_dc_csr::x_offsets_buffer(x_offsets, present + 1);
     let sb = starts.as_mut_ptr();
     // SAFETY: as above, and the ranks `0 .. present` of the capacity's `present + 1` elements.
-    let ranked = unsafe { x_rank_counts8(bits.as_mut_ptr(), cb, &more, sb, 0, blocks, 0) };
+    let (ranked, singles) =
+        unsafe { x_rank_counts8(bits.as_mut_ptr(), cb, &more, sb, 0, blocks, 0) };
     debug_assert_eq!(ranked, present);
     drop(more);
     let n_words = seen;
@@ -519,8 +531,19 @@ pub(super) fn x_serial_packed(
         n_words <= u32::MAX as usize,
         "BNCSR: more words than u32 offsets"
     );
-    // SAFETY: the counts of all non-empty cells are this build's; the presence vector and the
-    // counters are of the fill's lengths.
+    // Each singleton eliminates one offset. Each other occupied rank
+    // needs one length. Only use the tagged form for a strict saving.
+    let collisions = present - singles;
+    let inline = singles > collisions && can_inline(words, n_words);
+    let stored = if inline {
+        n_words - singles + collisions
+    } else {
+        n_words
+    };
+    let qb = qs.as_mut_ptr();
+    // SAFETY: all counts have been consumed from qs. The collision
+    // headers and runs cover stored <= n_words slots of its capacity.
+    // The presence vector and counters have the fill's lengths.
     let total = unsafe {
         x_sum_packed(
             pv_array.as_mut_ptr(),
@@ -533,26 +556,22 @@ pub(super) fn x_serial_packed(
             blocks,
             pv_array_bts,
             pop,
+            inline.then_some((qb, 0)),
         )
     };
     debug_assert_eq!(total as usize, n_words);
     debug_assert!(qs.capacity() >= n_words);
-    let qb = qs.as_mut_ptr();
     // SAFETY: `present < present + 1`; `starts[present]` is no cell's end.
     unsafe { *sb.add(present) = total };
     each_word(words, |cell, q_off_1| {
         let r = x_rank(&bits, cell, pop).expect("BNCSRPACK: a word of an empty cell");
-        // SAFETY: `r < present`, `starts[r]` is the end of the cell's non-empty run (>= 1), so the
-        // place `e < n_words` is in the capacity.
-        unsafe {
-            let e = *sb.add(r) - 1;
-            *sb.add(r) = e;
-            *qb.add(e as usize) = q_off_1;
-        }
+        // SAFETY: this is the same word stream as the count pass. Rank r
+        // receives exactly its count, within the bounds checked above.
+        unsafe { place_packed(sb.add(r), qb, q_off_1, inline) };
     });
-    // SAFETY: `starts[..present + 1]` was written in full; the runs partition `0 .. n_words`, and
-    // the place pass wrote each place once.
-    unsafe { x_assemble_packed(starts, bits, qs, present, n_words) }
+    // SAFETY: all ranks and the sentinel are initialized. The physical
+    // runs, including any length headers, partition 0 .. stored.
+    unsafe { x_assemble_packed(starts, bits, qs, present, stored) }
 }
 
 /// No NCBI counterpart: whether `run` (a cell's run, sorted: increasing in reading order,

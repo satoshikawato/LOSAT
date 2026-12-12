@@ -3,7 +3,10 @@
 //! that holds them, in the order of the scan, and a scan stops before the word whose hits would
 //! pass 4,000,000; the next scan restarts at that word.
 //!
-//! The hits are made and read in passes of `RPS_GROUP_BUCKETS` buckets (series PR, item PS12m), so
+//! For collision-free searches the word finder can consume postings directly
+//! from the table with `RpsPostings`; only the surviving HSPs need bucketing.
+//! The general scan handles colliding diagonals and long subject offsets.
+//! Its hits are made and read in passes of `RPS_GROUP_BUCKETS` buckets (series PR, item PS12m), so
 //! that a worker holds the hits of 64 buckets, not of the whole volume: the scan itself makes the
 //! hits of the first group and notes whether the scan has more (`scan_subject`); each later group
 //! is made by a pass over the same words of the subject (`RpsBuckets::fill_group`), which keeps 8
@@ -199,6 +202,15 @@ impl RpsBuckets {
             self.pool
                 .give_back(self.heads.drain(count..).map(|head| head.block));
         }
+        self.chains.resize_with(count, Vec::new);
+        self.beyond = false;
+        self.words.clear();
+    }
+
+    /// The streaming word finder never opens a bucket. Reserve the 4 KiB
+    /// heads only when a scan needs to materialize hits.
+    fn ensure_heads(&mut self) {
+        let count = self.num_buckets.min(self.group_buckets);
         while self.heads.len() < count {
             let block = self.take();
             self.heads.push(BucketHead {
@@ -207,9 +219,6 @@ impl RpsBuckets {
                 segment: 0,
             });
         }
-        self.chains.resize_with(count, Vec::new);
-        self.beyond = false;
-        self.words.clear();
     }
 
     /// The groups of the volume's buckets that hold hits of the current scan: the first one, and
@@ -507,6 +516,7 @@ impl RpsBuckets {
 
     /// The buckets of `group` emptied, the reading cursor at the first of them.
     fn open_group(&mut self, group: usize) -> RpsReadCursor {
+        self.ensure_heads();
         self.clear();
         self.g0 = group * self.group_buckets;
         self.g1 = (self.g0 + self.group_buckets).min(self.num_buckets);
@@ -876,6 +886,124 @@ pub(crate) fn scan_group0(
     *offset = s_last + 1;
     buckets.scanned = (0, s_last + 1);
     group_hits
+}
+
+/// The rows of one run in the table. Opening a volume guarantees nondecreasing
+/// groups in each cell, including cells whose rows are unsorted inside a group.
+pub(super) const GROUP_ROWS: usize = RPS_GROUP_BUCKETS * RPS_BUCKET_SIZE;
+
+/// One cursor per subject word with a nonempty lookup cell. The three 5-bit
+/// letters and the subject offset of a compact search each fit in a u16.
+struct Posting {
+    key: u16,
+    s: u16,
+    taken: u32,
+}
+
+/// A scan without materializing offset pairs. Cursors stay in subject order
+/// across all groups. The same word at different positions has independent
+/// cursors. Each posting list is read in order from the mapped lookup table.
+#[derive(Default)]
+pub(super) struct RpsPostings {
+    words: Vec<Posting>,
+}
+
+impl RpsPostings {
+    /// Return the first nonempty group (usize::MAX if none) and total hit count.
+    /// A full-table scan that needs multiple NCBI passes keeps its original order.
+    pub(super) fn prepare(&mut self, table: &RpsTable<'_>, subject: &[u8]) -> (usize, u64) {
+        const _: () = assert!(crate::seqdb::rps::RPS_BACKBONE_SIZE <= u16::MAX as usize + 1);
+        debug_assert!((RPS_WORDSIZE..=i16::MAX as usize).contains(&subject.len()));
+        self.words.clear();
+        let mut first = usize::MAX;
+        let mut hits = 0u64;
+        let mut index = word_index_start(subject, 0);
+        for s in 0..=subject.len() as i32 - RPS_WORDSIZE as i32 {
+            index = next_word_index(index, subject, s);
+            let key = index as usize;
+            if table.pv[key / 64] & (1u64 << (key % 64)) == 0 {
+                continue;
+            }
+            let cell = &table.cells[key];
+            if cell[0] == 0 {
+                continue;
+            }
+            hits += cell[0] as u64;
+            first = first.min(entry_q_off(cell[1]) as usize / GROUP_ROWS);
+            self.words.push(Posting {
+                key: key as u16,
+                s: s as u16,
+                taken: 0,
+            });
+        }
+        (first, hits)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.words.len()
+    }
+
+    /// Consume one group's entries directly into the diagonal filter, pausing
+    /// *after* a complete word on the same boundary as scan_group0 and
+    /// fill_group_bounded. Return the first remaining word and the next group
+    /// seen by this pass. No cursor is advanced past its group's upper bound.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
+    #[inline(always)]
+    pub(super) fn visit_pass(
+        &mut self,
+        table: &RpsTable<'_>,
+        group: usize,
+        first: usize,
+        max_hits: usize,
+        mut consume: impl FnMut(i32, usize),
+    ) -> (usize, usize) {
+        let start = group * GROUP_ROWS;
+        let end = start + GROUP_ROWS;
+        let mut next_group = usize::MAX;
+        let mut made = 0usize;
+        for (index, word) in self.words[first..].iter_mut().enumerate() {
+            let cell = &table.cells[word.key as usize];
+            let count = cell[0] as usize;
+            let mut taken = word.taken as usize;
+            if taken == count {
+                continue;
+            }
+            let s = i32::from(word.s);
+            // An overflow cell keeps its first entry in the cell. The rest
+            // form one contiguous list, just like a short inline cell.
+            let entries = if cell[0] <= RPS_HITS_PER_CELL {
+                &cell[1 + taken..=count]
+            } else {
+                if taken == 0 {
+                    let q = entry_q_off(cell[1]) as usize;
+                    if q >= end {
+                        next_group = next_group.min(q / GROUP_ROWS);
+                        continue;
+                    }
+                    consume(s, q - start);
+                    taken = 1;
+                }
+                let base = cell[2] as usize / std::mem::size_of::<i32>();
+                &table.overflow[base + taken - 1..base + count - 1]
+            };
+            for &entry in entries {
+                let q = entry_q_off(entry) as usize;
+                if q >= end {
+                    next_group = next_group.min(q / GROUP_ROWS);
+                    break;
+                }
+                consume(s, q - start);
+                taken += 1;
+            }
+            made += taken - word.taken as usize;
+            word.taken = taken as u32;
+            if made >= max_hits {
+                return (first + index + 1, next_group);
+            }
+        }
+        (self.words.len(), next_group)
+    }
 }
 
 /// The hits of one scan as NCBI collects them (`RPS_MAX_SCAN_HITS`).

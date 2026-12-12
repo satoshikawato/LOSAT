@@ -330,6 +330,37 @@ fn x_hits_bf_takes_the_reference_outcomes() {
     assert!(shapes.iter().all(|&e| e > 0), "batch shapes {shapes:?}");
 }
 
+#[test]
+fn short_state_projects_packed_last_hit_and_flag() {
+    let mut entry = DiagStruct::default();
+    for last in [0u16, 1, 40, 32766, 32767] {
+        // Candidate expansion writes the unflagged raw word.
+        entry.set_raw_bits(u32::from(last));
+        assert_eq!((entry.flag(), entry.last_hit()), (0, i32::from(last)));
+        assert_eq!(short_state(entry, 40), last);
+    }
+    for (raw, expected) in [
+        (0x8000_0000u32, 0x8000u16),
+        (0x8000_0028, 0x8000),
+        (0x8000_0029, 0x8001),
+        (0x8000_8026, 0xfffe),
+        (0x8000_8027, 0xffff),
+        (0xffff_ffff, 0xffff),
+    ] {
+        entry.set_raw_bits(raw);
+        assert_eq!(entry.flag(), 1);
+        assert_eq!(short_state(entry, 40), expected);
+        // Test exactly the unsigned comparison used in x_hit, including
+        // sign extension of bit 30 in a flagged negative last_hit.
+        for s in [0u32, 1, 2, 32726, 32727] {
+            assert_eq!(
+                s >= u32::from(expected & 0x7fff),
+                s + 40 >= entry.last_hit() as u32
+            );
+        }
+    }
+}
+
 // No NCBI counterpart: compares the branch-free scans with the scans before the switch on the
 // same units (module doc), and the batched ones (LOSAT_X_TBXEXTBATCH) with batches of 1, 3 and
 // 16 candidates.
@@ -425,6 +456,37 @@ fn bf_scans_equal_the_reference_scans() {
                 let mut reference: Vec<InitHSP> = Vec::new();
                 pp.scan_unit::<_, _, false>(&unit, &inp, &mut scratch, &mut reference, &mut count);
                 let reference_diag = scratch.diag.clone();
+                // Compare the streamed chains before sorting. Each unit must
+                // leave exactly the projected states of the reference table,
+                // even at a nonzero chunk offset or with a new group.
+                let mut streamed = XScratch::new(false);
+                let mut got: Vec<InitHSP> = Vec::new();
+                assert!(pp.stream_short(&unit, &inp, &mut streamed, &mut got));
+                assert_eq!(got, reference, "streamed case {case} frame {f} group {g}");
+                assert!(streamed.offset_pairs.is_empty() && streamed.diag.is_empty());
+                assert_eq!(streamed.short_diag.len(), reference_diag.len());
+                for (&cell, &full) in streamed.short_diag.iter().zip(&reference_diag) {
+                    assert_eq!(cell, short_state(full, window as u32));
+                }
+                if pp.x_unit_sent(&unit, &inp) {
+                    assert_eq!((offset, chunk.length + 2), (0, s_frame.aa_seq.len()));
+                    assert_eq!(s_frame.aa_seq[0], 0);
+                    assert_eq!(s_frame.aa_seq[chunk.length + 1], 0);
+                }
+                // Reuse the same scratch with sentinel walks disabled. The
+                // fallback must see the identical interior and seed order.
+                let plain = XUnit {
+                    sent_frame: false,
+                    ..unit
+                };
+                got.clear();
+                assert!(pp.stream_short(&plain, &inp, &mut streamed, &mut got));
+                assert_eq!(got, reference);
+                let wide_window = XSubject {
+                    window: i32::from(SHORT_FLAG) - chunk.length as i32,
+                    ..inp
+                };
+                assert!(!pp.stream_short(&unit, &wide_window, &mut streamed, &mut got));
                 for (o, c) in outcomes.iter_mut().zip(count.0) {
                     *o += c;
                 }

@@ -488,3 +488,56 @@ fn regrouped_cells_read_the_hits_in_the_order_of_the_original_cells() {
     }
     assert!(regrouped_cases >= 10, "{regrouped_cases} regrouped cases");
 }
+
+// A subject word may have repeated inline hits, an overflow run crossing a
+// group boundary, and unsorted entries within either group. Compare the
+// stream against NCBI's order, both with and without forced pass boundaries.
+#[test]
+fn direct_postings_reproduce_bucket_order_and_skip_empty_groups() {
+    let mut lists = vec![Vec::new(); RPS_BACKBONE_SIZE];
+    let g = GROUP_ROWS as i32;
+    lists[word([1, 2, 3])] = vec![4001, 3, 3, 2050, g + 5, g + 6, 4 * g + 10];
+    lists[word([2, 3, 1])] = vec![g + 8, g + 4, 4 * g + 11];
+    lists[word([3, 1, 2])] = vec![4 * g + 20, 4 * g + 6, 4 * g + 8, 4 * g + 20];
+    let table = table_of(&lists);
+    let subject = [1u8, 2, 3].repeat(33);
+    let (total, expected) = reference_scan(
+        &lists,
+        &subject,
+        &mut 0,
+        MAX_SCAN_HITS,
+        5 * RPS_GROUP_BUCKETS,
+    );
+    let expected = expected.concat();
+    let mut postings = RpsPostings::default();
+    for limit in [1usize, 7, MAX_SCAN_HITS as usize] {
+        let (mut group, hits) = postings.prepare(&table.view(), &subject);
+        assert_eq!(hits, total as u64);
+        let mut groups = Vec::new();
+        let mut actual = Vec::new();
+        while group != usize::MAX {
+            groups.push(group);
+            let start = actual.len();
+            let mut first = 0;
+            let mut next = usize::MAX;
+            while first < postings.len() {
+                let (resume, past) = postings.visit_pass(
+                    &table.view(),
+                    group,
+                    first,
+                    limit,
+                    |s, q| actual.push(((q + group * GROUP_ROWS) as u32, s as u32)),
+                );
+                assert!(resume > first);
+                first = resume;
+                next = next.min(past);
+            }
+            actual[start..].sort_by_key(|&(q, _)| q >> RPS_BUCKET_BITS);
+            group = next;
+        }
+        assert_eq!(groups, [0, 1, 4]);
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(postings.prepare(&table.view(), &[7; 5]), (usize::MAX, 0));
+    assert_eq!(postings.len(), 0);
+}

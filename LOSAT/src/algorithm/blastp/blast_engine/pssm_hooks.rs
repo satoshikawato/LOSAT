@@ -23,7 +23,7 @@ use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::FirstWindowPast;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
-use crate::algorithm::pssm_search::prelim::{PssmPrelim, PssmSubjectScratch};
+use crate::algorithm::pssm_search::prelim::{PackedTriplets, PssmPrelim, PssmSubjectScratch};
 use crate::algorithm::pssm_search::redo1;
 use crate::algorithm::pssm_search::traceback0::PssmTraceback0;
 use crate::algorithm::pssm_search::PsiSearch;
@@ -396,7 +396,10 @@ pub(super) fn pssm_prelim(
         &run.search_spaces[0],
     );
     let window = run.window;
+    // Build once for this round and share the immutable word index across subject workers.
+    let triplets = PackedTriplets::new(table, window);
     let prelim = PssmPrelim {
+        triplets: triplets.as_ref(),
         rows: &psi.pssm,
         lookup: table,
         word_size: args.word_size as i32,

@@ -17,7 +17,7 @@
 
 use super::scan::{
     q_place, s_place, scan_group0, scan_subject, RpsBlockPool, RpsBuckets, RpsHits, RpsReadCursor,
-    RpsTable, MAX_SCAN_HITS,
+    RpsPostings, RpsTable, GROUP_ROWS, MAX_SCAN_HITS,
 };
 use super::RpsRows;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
@@ -64,6 +64,8 @@ pub(crate) struct RpsDiagTable {
     ncbi_len: i32,
     /// Concatenated rows of the current volume (`prepare_for_volume`).
     num_rows: usize,
+    /// Compact, collision-free searches use a direct group scan.
+    stream: PostingScratch,
 }
 
 impl RpsDiagTable {
@@ -76,6 +78,7 @@ impl RpsDiagTable {
             window: 0,
             ncbi_len: 0,
             num_rows: 0,
+            stream: PostingScratch::default(),
         }
     }
 
@@ -269,9 +272,28 @@ pub(crate) fn word_finder(
     if subject.len() >= RPS_WORDSIZE {
         let ncbi = scratch.diag.ncbi_len;
         let ring = bucket_ring_length(subject.len());
-        let use_sliding = ncbi > 0
-            && (scratch.diag.num_rows as u64).saturating_add(subject.len() as u64) <= ncbi as u64
-            && ring < ncbi as u64;
+        let no_wrap = ncbi > 0
+            && (scratch.diag.num_rows as u64).saturating_add(subject.len() as u64) <= ncbi as u64;
+        let use_sliding = no_wrap && ring < ncbi as u64;
+        // Only distinct diagonals may be visited in a different order. Keep
+        // the original paths for aliases, long offsets and wrapped tables.
+        if no_wrap && subject.len() <= i16::MAX as usize {
+            if let Some(rows) = params.rows.whole() {
+                let stream = &mut scratch.diag.stream;
+                let (first, hits) = stream.postings.prepare(&params.table, subject);
+                // A multi-pass full-table scan is pass-major. Leave those
+                // scans to the full-table finder, including their exact ties.
+                if use_sliding || hits <= MAX_SCAN_HITS as u64 {
+                    if params.window > 0 {
+                        stream.run::<true>(params, &rows, subject, first, MAX_SCAN_HITS, init_hsps);
+                    } else {
+                        stream.run::<false>(params, &rows, subject, first, MAX_SCAN_HITS, init_hsps);
+                    }
+                    scratch.diag.exit(subject.len() as i32);
+                    return;
+                }
+            }
+        }
         if use_sliding {
             let ring_len = ring as usize;
             if scratch.diag.array.len() < ring_len {
@@ -292,6 +314,144 @@ pub(crate) fn word_finder(
         }
     }
     scratch.diag.exit(subject.len() as i32);
+}
+
+/// Group-local diagonal state for the common case of non-colliding diagonals.
+/// A group covers GROUP_ROWS rows. The n additional entries carry the overlap
+/// of a subject of n letters from the previous group. For the two-hit finder,
+/// zero is empty, s + 1 marks a first hit and -end marks the exclusive end of
+/// a right extension. The latter is positive since it requires a second word
+/// at s >= RPS_WORDSIZE. The one-hit finder stores only the signed end.
+/// Every value fits in i16 for subjects of at most i16::MAX letters.
+#[derive(Default)]
+struct PostingScratch {
+    postings: RpsPostings,
+    diagonals: Vec<i16>,
+}
+
+impl PostingScratch {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426,657-703
+    ///
+    /// For a fixed d = q - s, increasing s also increases q. Bucket order
+    /// followed by subject order thus gives exactly the same sequence on d
+    /// as subject order alone, including duplicate hits at the same s. No
+    /// other diagonal shares its state here. Apply the filter directly on
+    /// the posting lists and restore bucket order only for surviving HSPs.
+    /// This also preserves ties before the caller's score sort.
+    #[inline(never)]
+    fn run<const TWO_HIT: bool>(
+        &mut self,
+        params: &RpsWordParams<'_>,
+        rows: &super::RpsRowsWhole<'_>,
+        subject: &[u8],
+        mut group: usize,
+        max_hits: i32,
+        init_hsps: &mut Vec<RpsInitHsp>,
+    ) {
+        if group == usize::MAX {
+            return;
+        }
+        let n = subject.len();
+        let len = rows.len().min(GROUP_ROWS) + n;
+        if self.diagonals.len() < len {
+            self.diagonals.resize(len, 0);
+        }
+        let table = &mut self.diagonals[..len];
+        table.fill(0);
+        let wordsize = RPS_WORDSIZE as i32;
+        loop {
+            let base = group * GROUP_ROWS;
+            let mut first = 0;
+            let mut next = usize::MAX;
+            while first < self.postings.len() {
+                let start = init_hsps.len();
+                let (resume, past) = self.postings.visit_pass(
+                    &params.table,
+                    group,
+                    first,
+                    max_hits as usize,
+                    |s, q| {
+                        // At the next group boundary, the n leading slots
+                        // become the tail of this table. No modulo or alias.
+                        let entry = &mut table[q + (n - s as usize)];
+                        let last = i32::from(*entry);
+                        if TWO_HIT {
+                            if last <= 0 {
+                                if s >= -last {
+                                    *entry = (s + 1) as i16;
+                                }
+                                return;
+                            }
+                            let diff = s - (last - 1);
+                            if diff >= params.window {
+                                *entry = (s + 1) as i16;
+                                return;
+                            }
+                            if diff < wordsize {
+                                return;
+                            }
+                            let q = (base + q) as i32;
+                            let hit = pssm_extend_two_hit(
+                                rows,
+                                subject,
+                                last - 1 + wordsize,
+                                s,
+                                q,
+                                params.dropoff,
+                                wordsize,
+                            );
+                            if hit.ungapped_data.score >= params.cutoff {
+                                init_hsps.push(RpsInitHsp {
+                                    q_off: q,
+                                    s_off: s,
+                                    ungapped: hit.ungapped_data,
+                                });
+                            }
+                            *entry = if hit.right_extend {
+                                (wordsize - 1 - hit.s_last_off) as i16
+                            } else {
+                                (s + 1) as i16
+                            };
+                        } else if s >= last {
+                            let q = (base + q) as i32;
+                            let hit = pssm_extend_one_hit(
+                                rows,
+                                subject,
+                                s,
+                                q,
+                                params.dropoff,
+                                wordsize,
+                            );
+                            if hit.ungapped_data.score >= params.cutoff {
+                                init_hsps.push(RpsInitHsp {
+                                    q_off: q,
+                                    s_off: s,
+                                    ungapped: hit.ungapped_data,
+                                });
+                            }
+                            *entry = (hit.s_last_off - (wordsize - 1)) as i16;
+                        }
+                    },
+                );
+                // Stable within a bucket, including unsorted and repeated
+                // entries in a cell. Do not mix groups, passes or frames.
+                init_hsps[start..].sort_by_key(|h| h.q_off >> RPS_BUCKET_BITS);
+                first = resume;
+                next = next.min(past);
+            }
+            if next == usize::MAX {
+                break;
+            }
+            // n <= 32767 < GROUP_ROWS, so an empty group breaks all overlap.
+            if next == group + 1 {
+                table.copy_within(GROUP_ROWS..GROUP_ROWS + n, 0);
+                table[n..].fill(0);
+            } else {
+                table.fill(0);
+            }
+            group = next;
+        }
+    }
 }
 
 /// Bucket-sliding finder when `Lc` is not the rows' count (`RpsRows`).

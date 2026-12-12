@@ -44,14 +44,15 @@
 
 use super::super::x_diag_lv;
 use super::super::{
-    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, BlastnTiming, DiagHashTable,
-    QueryContext, QueryContextIndex, UngappedHit,
+    extend_hit_ungapped_approx_ncbi, BlastnTiming, DiagHashTable, QueryContext, QueryContextIndex,
+    UngappedHit,
 };
 use super::{
     part, plan_strips, pool_threads, run_strips, scan_kernel, Cut, FoldCounts, PartScratch, Resume,
     Seed, SeedOut, StageStats, StripJob,
 };
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup};
+use crate::algorithm::blastn::x_ungap_count::{extend_counted_from_word, DirectWord};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -318,6 +319,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
 ) {
     let safe_k = x.word_length;
     let exact_ungapped = x.exact_ungapped;
+    let direct_word = DirectWord::new(safe_k, x.score_matrix);
     let s_len = x.s_len;
     let search_seq_packed = x.search_seq_packed;
     let diag_offset = x.diag_offset;
@@ -395,7 +397,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
             None
         };
         let ungapped = if exact_ungapped {
-            extend_hit_ungapped_exact_ncbi(
+            extend_counted_from_word(
                 x.encoded_query_concat_blastna,
                 search_seq_packed,
                 q_off_concat,
@@ -403,6 +405,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
                 s_len,
                 x_dropoff,
                 x.score_matrix,
+                direct_word,
             )
         } else {
             extend_hit_ungapped_approx_ncbi(

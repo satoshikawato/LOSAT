@@ -443,6 +443,18 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                     &mut mp_hits,
                 );
             }
+            // The direct scan must reproduce even the unsorted HSP order
+            // of the multi-pass group finder, including equal score ties.
+            let mut stream = PostingScratch::default();
+            let (first, _) = stream.postings.prepare(&params.table, query);
+            let mut streamed = Vec::new();
+            let whole = params.rows.whole().unwrap();
+            if window > 0 {
+                stream.run::<true>(&params, &whole, query, first, 50, &mut streamed);
+            } else {
+                stream.run::<false>(&params, &whole, query, first, 50, &mut streamed);
+            }
+            assert_eq!(streamed, mp_hits, "raw pass order, window={window}");
             let sort_key = |h: &RpsInitHsp| {
                 (
                     std::cmp::Reverse(h.ungapped.score),
@@ -459,6 +471,64 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                 "multipass window={window} len={}",
                 query.len()
             );
+        }
+    }
+}
+
+// The first and second hits on one diagonal lie on opposite sides of a
+// group boundary. The first is at the end of a long frame. Compare raw HSPs
+// across both sides of the compact offset limit, reusing the same scratch.
+#[test]
+fn direct_group_overlap_and_long_frame_fallback_match_full_table() {
+    use crate::seqdb::rps::RPS_BACKBONE_SIZE;
+    let count = GROUP_ROWS + 80;
+    let mut rows = vec![[-5i32; 28]; count];
+    for row in &mut rows[..count - 1] {
+        row[1] = 4;
+    }
+    rows[count - 1] = [-32767; 28];
+    let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
+    let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
+    let w = (1 << 10) | (1 << 5) | 1;
+    // q = GROUP_ROWS-3, GROUP_ROWS and GROUP_ROWS+3.
+    let g = GROUP_ROWS as i32;
+    cells[w] = [3, g - 1, g + 2, g + 5];
+    pv[w / 64] |= 1 << (w % 64);
+    for window in [0, 3, 4, 40] {
+        let params = RpsWordParams {
+            rows: RpsRows {
+                rows: &rows,
+                length: count,
+                past: None,
+            },
+            table: RpsTable {
+                cells: &cells,
+                overflow: &[],
+                pv: &pv,
+            },
+            window,
+            cutoff: 1,
+            dropoff: 20,
+        };
+        let mut direct = RpsWordScratch::new(Default::default());
+        direct.prepare_for(count, count as i32, window, 32768);
+        let mut full = RpsWordScratch::new(Default::default());
+        full.buckets.reset_for(count);
+        full.diag.reset_for(diag_array_length(count as i32, window), window);
+        for len in [32767, 32768, 33] {
+            let mut subject = vec![20u8; len];
+            subject[len - 12..].fill(1);
+            let mut expected = Vec::new();
+            let mut actual = Vec::new();
+            word_finder(&params, &mut full, &subject, &mut expected);
+            word_finder(&params, &mut direct, &subject, &mut actual);
+            assert_eq!(actual, expected, "window={window}, len={len}");
+            if window > 3 {
+                assert!(actual.iter().any(|h| h.q_off == g));
+            }
+            if len == 32767 {
+                assert_eq!(direct.buckets.kept_bytes(), 0);
+            }
         }
     }
 }

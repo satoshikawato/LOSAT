@@ -30,9 +30,10 @@ use super::pair_extend;
 use super::prelim_subject::ScanBatch;
 use super::{
     blastn_trace, diag_hash_insert_window, extend_hit_ungapped_approx_ncbi,
-    extend_hit_ungapped_exact_ncbi, scan_subject_kmers_with_ranges, select_mb_scan_kind,
-    x_push_ungapped, DiagHashTable, DiagStruct, SubjectChunk, UngappedHit,
+    scan_subject_kmers_with_ranges, select_mb_scan_kind, x_push_ungapped, DiagHashTable,
+    DiagStruct, SubjectChunk, UngappedHit,
 };
+use crate::algorithm::blastn::x_ungap_count::{extend_counted_from_word, DirectWord};
 
 /// What the scan of one subject chunk with a table that is not two-stage reads: the batch's word
 /// finder (`ScanBatch` or `special_subject`'s copy: the tables, the word length `safe_k`,
@@ -169,6 +170,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
     };
     let mut scan_pause_ns: u64 = 0;
     let mb_scan_kind = select_mb_scan_kind(safe_k, scan_step, subject_masked);
+    let direct_word = DirectWord::new(safe_k, score_matrix);
     // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the level bound's constants of the seeds
     // (`s_end` adds `safe_k`) are the batch's (`scan.x_lv_seeds`: the word length is `safe_k`
     // without a two-stage table).
@@ -422,7 +424,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                     None
                 };
                 let ungapped = if exact_ungapped {
-                    extend_hit_ungapped_exact_ncbi(
+                    extend_counted_from_word(
                         encoded_query_concat_blastna,
                         search_seq_packed,
                         q_off_concat,
@@ -430,6 +432,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                         s_len,
                         x_dropoff,
                         score_matrix,
+                        direct_word,
                     )
                 } else {
                     extend_hit_ungapped_approx_ncbi(

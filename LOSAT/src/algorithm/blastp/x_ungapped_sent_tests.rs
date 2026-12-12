@@ -67,6 +67,7 @@ fn query_of(matrix: ScoringMatrix, block: &[u8], x_drops: &[i32]) -> Option<XSen
     Some(XSentQuery {
         padded: padded_rows(block),
         keys: keys_for(matrix),
+        word_size: 3,
     })
 }
 
@@ -355,13 +356,14 @@ fn checks_refuse_inputs_outside_the_path() {
     let block: Vec<u8> = (1..=20).chain([0]).collect();
     let x_drops = [16, 127, 1];
     if state().on {
+        assert!(XSentQuery::new(&block, &x_drops, 2, 2).is_some());
         assert!(XSentQuery::new(&block, &x_drops, 3, 3).is_some());
     }
     // X-drops outside 1..=127, other word sizes, a code >= 32: refused whatever the switch says
     for d in [i32::MIN, -5, 0, 128, 8193, i32::MAX] {
         assert!(XSentQuery::new(&block, &[16, d], 3, 3).is_none(), "d={d}");
     }
-    for (lw, ew) in [(2, 2), (2, 3), (3, 2), (5, 5), (6, 6), (3, 11)] {
+    for (lw, ew) in [(1, 1), (2, 3), (3, 2), (4, 4), (5, 5), (6, 6), (3, 11)] {
         assert!(
             XSentQuery::new(&block, &x_drops, lw, ew).is_none(),
             "w={lw}/{ew}"
@@ -414,6 +416,7 @@ fn other_matrices_take_the_sentinel_walks() {
             assert_eq!(table[c << 5], -128, "{matrix:?} {c} against the sentinel");
         }
         if state().on {
+            assert!(XSentQuery::new_of(matrix, &block, &x_drops, 2, 2).is_some());
             assert!(XSentQuery::new_of(matrix, &block, &x_drops, 3, 3).is_some());
         }
         for d in [0, 128] {
@@ -462,4 +465,34 @@ fn sentinel_extension_of_other_matrices_equals_the_reference() {
         }
     }
     assert!(compared >= 7 * 80 * 160);
+}
+
+/// The two-letter walk on short queries, including a partial right word and sentinels
+/// between queries. Compare the stop offset and diagonal flag as well as the score.
+#[test]
+fn two_letter_walks_match_the_reference_at_query_and_subject_edges() {
+    let mut rng = Rng(0x71ad_4c55);
+    for matrix in [ScoringMatrix::Pam30, ScoringMatrix::Blosum62] {
+        for _ in 0..64 {
+            let mut block = random_seq(&mut rng, 49, 1, 25);
+            block[25] = 0;
+            let subject = mutate(&mut rng, &block, 5);
+            let raw = &subject[1..subject.len() - 1];
+            let s = XSentSubject::new(&subject).unwrap();
+            let block = &block[1..];
+            let mut q = query_of(matrix, block, &[1, 16, 127]).unwrap();
+            q.word_size = 2;
+            for sr in 0..=raw.len() {
+                let sl = sr.saturating_sub(3) as i32;
+                for qr in [sr, 23, 24, 25, block.len() - 1] {
+                    for d in [1, 16, 127] {
+                        let expected = extend_two_hit(matrix, block, raw, sl, sr, qr, d, 2);
+                        // SAFETY: query_of checked each dropoff for this padded query.
+                        let got = unsafe { two_hit(&q, s, sl, sr, qr, d) };
+                        assert_eq!(got, expected, "{matrix:?} sr={sr} qr={qr} d={d}");
+                    }
+                }
+            }
+        }
+    }
 }

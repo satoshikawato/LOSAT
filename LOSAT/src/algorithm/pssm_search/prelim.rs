@@ -25,6 +25,7 @@ use crate::algorithm::blastp::hsp::{
     link_hsp_list, reap_hsplist_by_evalue, update_best_evalue, BlastpHspList,
 };
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::common::diag_entry::x_test_hit;
 use crate::algorithm::tblastx::blast_aascan::{
     s_blast_aa_scan_subject_one_range, BlastOffsetPair as OffsetPair,
 };
@@ -32,6 +33,125 @@ use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
 use crate::core::link_hsps::{EvenGapLinkParams, LinkContext};
 use crate::stats::KarlinParams;
+
+/// Index a three-letter PSSM word with the same 15 bits as the ordinary amino-acid
+/// backbone. Each entry packs up to four 10-bit query offsets in 16-bit lanes. The
+/// six free bits of each lane hold a subject position in a block of 64 words. Before
+/// scanning, three of those free bits in the last lane hold the number of lanes.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
+/// The finalized PSSM table is the source of the offsets, including their order.
+/// Longer chains use one escape lane, replayed from that table at the same position.
+/// This index is immutable and shared by all workers searching the same PSSM.
+pub(crate) struct PackedTriplets<'a> {
+    words: Box<[u64; 1 << 15]>,
+    lookup: &'a BlastAaLookupTable,
+}
+
+impl<'a> PackedTriplets<'a> {
+    const BLOCK: usize = 64;
+    const ESCAPE: u16 = 0x03ff;
+    const LANES: u64 = 0x03ff_03ff_03ff_03ff;
+    const POSITION: u64 = 0x0400_0400_0400_0400;
+
+    pub(crate) fn new(lookup: &'a BlastAaLookupTable, window: i32) -> Option<Self> {
+        // The last possible offset is query_length - 3. Leave the one-hit scan
+        // and tables whose offsets cannot fit to the generic scanner.
+        if window == 0
+            || lookup.word_length != 3
+            || lookup.charsize != 5
+            || lookup.mask != 0x7fff
+            || lookup.query_length > i32::from(Self::ESCAPE) + 2
+        {
+            return None;
+        }
+        let mut words = vec![0u64; 1 << 15];
+        for (index, word) in words.iter_mut().enumerate().take(lookup.backbone.len()) {
+            let hits = lookup.get_hits(index);
+            if hits.len() > 4 {
+                *word = (1u64 << 61) | u64::from(Self::ESCAPE);
+                continue;
+            }
+            *word = (hits.len() as u64) << 61;
+            for (lane, &q) in hits.iter().enumerate() {
+                if !(0..i32::from(Self::ESCAPE)).contains(&q) {
+                    return None;
+                }
+                *word |= (q as u64) << (16 * lane);
+            }
+        }
+        Some(Self {
+            words: words.into_boxed_slice().try_into().ok()?,
+            lookup,
+        })
+    }
+
+    /// Visit every (query, subject) pair of a complete subject (at least three
+    /// residues, without sentinels) in word order. In each block append
+    /// four lanes unconditionally and advance by the recorded count. The unused
+    /// lanes are overwritten by the next word or left outside the active slice.
+    /// The rolling key continues across blocks, as do all diagonal updates.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99
+    #[inline]
+    pub(crate) fn scan(&self, subject: &[u8], mut hit: impl FnMut(i32, i32)) {
+        let mut key = (usize::from(subject[0]) << 5) | usize::from(subject[1]);
+        let mut events = [0u16; 4 * Self::BLOCK];
+        for (block, letters) in subject[2..].chunks(Self::BLOCK).enumerate() {
+            let mut used = 0;
+            for (position, &letter) in letters.iter().enumerate() {
+                key = ((key << 5) | usize::from(letter)) & 0x7fff;
+                let word = self.words[key];
+                let lanes = (word & Self::LANES) | (position as u64 * Self::POSITION);
+                events[used..used + 4].copy_from_slice(&[
+                    lanes as u16,
+                    (lanes >> 16) as u16,
+                    (lanes >> 32) as u16,
+                    (lanes >> 48) as u16,
+                ]);
+                used += (word >> 61) as usize;
+            }
+            for &event in &events[..used] {
+                let s = block * Self::BLOCK + usize::from(event >> 10);
+                let q = event & Self::ESCAPE;
+                if q == Self::ESCAPE {
+                    let key = ((usize::from(subject[s]) << 10)
+                        | (usize::from(subject[s + 1]) << 5)
+                        | usize::from(subject[s + 2]))
+                        & 0x7fff;
+                    for &offset in self.lookup.get_hits(key) {
+                        hit(offset, s as i32);
+                    }
+                } else {
+                    hit(i32::from(q), s as i32);
+                }
+            }
+        }
+    }
+
+    /// Apply each hit immediately, including the previous extension's updates to
+    /// the diagonal. A block spans only word decoding, never the diagonal test.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+    #[inline]
+    pub(crate) fn scan_two_hit(
+        &self,
+        subject: &[u8],
+        diag_array: &mut [DiagStruct],
+        diag_mask: i32,
+        diag_offset: i32,
+        window: i32,
+        mut candidate: impl FnMut(i32, i32, i32, i32, &mut DiagStruct),
+    ) {
+        self.scan(subject, |q, s| {
+            let coord = (q.wrapping_sub(s) & diag_mask) as usize;
+            let entry = &mut diag_array[coord];
+            if let Some((last, diff)) = x_test_hit(entry, s, diag_offset, window, 3) {
+                candidate(q, s, last, diff, entry);
+            }
+        });
+    }
+}
 
 /// NCBI's `BlastInitHSP` with its `BlastUngappedData`.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +165,7 @@ struct PssmInitHsp {
 /// search's cutoffs (computed with `kbp_psi`, `kbp_std` and `kbp_gap_psi` as NCBI does).
 pub(crate) struct PssmPrelim<'a, R: PssmRows> {
     pub(crate) rows: &'a R,
+    pub(crate) triplets: Option<&'a PackedTriplets<'a>>,
     pub(crate) lookup: &'a BlastAaLookupTable,
     pub(crate) word_size: i32,
     /// `-window_size`; 0 for the one-hit search.
@@ -351,8 +472,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         let cutoff = self.word_cutoff;
         if self.window != 0 {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:551-603
-            // The scan and the diagonal test are blastp's (`x_scan_two_hit`, whose loop gives
-            // the reference's outcomes); this closure is the part from the context check on.
+            // Both scans use this same extension from the context check on.
             let candidate = |query_offset: i32,
                              subject_offset: i32,
                              last_hit: i32,
@@ -381,6 +501,20 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                     diag_entry.set_last_hit(subject_offset + diag_offset);
                 }
             };
+            // Keep the generic scan's padding for subjects shorter than a word.
+            if let Some(index) = self.triplets {
+                if (3..=i32::MAX as usize).contains(&aa_len) {
+                    index.scan_two_hit(
+                        &subject_sequence[..aa_len],
+                        diag_array,
+                        diag_mask,
+                        diag_offset,
+                        self.window,
+                        candidate,
+                    );
+                    return;
+                }
+            }
             crate::algorithm::blastp::x_seed_fused::x_scan_two_hit(
                 self.lookup,
                 subject_sequence,

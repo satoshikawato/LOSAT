@@ -589,6 +589,141 @@ unsafe fn x_hits_bf_run<C: XCells>(
     end
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-606
+// A short unit always has subject offset s with s + window < 32768. A normal
+// cell stores L = last_hit exactly. A marked cell stores bit 15 and the first
+// s that clears the flag, L - window, clamped to the observable range. NCBI
+// compares a flagged L as unsigned. A negative L therefore never clears.
+//
+// For a normal cell, wordsize <= s + window - L < window is equivalent to
+// (L - s - 1) mod 2^32 < window - wordsize. For a marked cell, bit 15 alone
+// puts the result above that range. In either case s >= the low 15 bits
+// stores s + window with no flag. Otherwise a non-candidate keeps its cell.
+const SHORT_FLAG: u16 = 1 << 15;
+
+#[inline(always)]
+fn short_state(entry: DiagStruct, window: u32) -> u16 {
+    let last = entry.last_hit() as u32;
+    if entry.flag() == 0 {
+        debug_assert!(last < u32::from(SHORT_FLAG));
+        last as u16
+    } else {
+        SHORT_FLAG | last.saturating_sub(window).min(u32::from(SHORT_FLAG - 1)) as u16
+    }
+}
+
+// Keep the extension out of the chain loop. Its starting cell is always a
+// normal candidate. The ordinary per-hit body does the context check, extension,
+// tracking of batch boundaries and HSP emission in the original order.
+#[inline(never)]
+fn extend_short<S: XInitSink, M: TbxScore, const SENT: usize>(
+    previous: u16,
+    q: u32,
+    s: u32,
+    h: &XHitCtx<'_, M>,
+    sink: &mut S,
+) -> u16 {
+    let mut entry = DiagStruct::default();
+    entry.set_raw_bits(u32::from(previous));
+    x_hit::<S, XNoProbe, M, SENT>(&mut entry, q, s, h, sink, &mut XNoProbe);
+    short_state(entry, h.window as u32)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-130
+// One unmasked chunk has one complete scan range. The ordinary scanner emits
+// each word's query positions in chain order, pausing only between words when
+// the pairs buffer fills. Consume the same chains directly. A unit's two-hit
+// state persists across those boundaries and the lookup is immutable.
+#[inline(never)]
+fn short_chains<S: XInitSink, M: TbxScore, const SENT: usize>(
+    group: &XGroup,
+    h: &XHitCtx<'_, M>,
+    diag: &mut [u16],
+    sink: &mut S,
+) {
+    let window = h.window as u32;
+    let k = window - 3;
+    let lo = group.q_min.wrapping_sub(h.subject.len() as u32 - 1);
+    for (s, word) in h.subject.windows(3).enumerate() {
+        // The table packs three NCBIstdaa letters into three five-bit fields.
+        let index = (usize::from(word[0]) << 10)
+            | (usize::from(word[1]) << 5)
+            | usize::from(word[2]);
+        let s = s as u32;
+        let base = lo.wrapping_add(s);
+        for &q in group.hits(index) {
+            let q = q as u32;
+            let cell = &mut diag[q.wrapping_sub(base) as usize];
+            let old = *cell;
+            *cell = if u32::from(old).wrapping_sub(s + 1) < k {
+                extend_short::<S, M, SENT>(old, q, s, h, sink)
+            } else if s >= u32::from(old & (SHORT_FLAG - 1)) {
+                (s + window) as u16
+            } else {
+                old
+            };
+        }
+    }
+}
+
+impl<M: TbxScore> XPairPar<M> {
+    // The width condition is a representation bound, independent of hits,
+    // scores or query count. Sliced scans and delayed extensions have separate
+    // dispatchers. Masked unit tables retain their own addressing rule.
+    fn stream_short<S: XInitSink>(
+        &self,
+        unit: &XUnit,
+        inp: &XSubject<'_>,
+        scratch: &mut XScratch,
+        sink: &mut S,
+    ) -> bool {
+        let chunk = unit.chunk;
+        let group = &self.groups[unit.g];
+        if inp.wordsize != 3
+            || inp.window <= 3
+            || chunk.length < 3
+            || chunk.length.saturating_add(inp.window as usize) >= usize::from(SHORT_FLAG)
+            || group.lookup.word_length != 3
+            || group.lookup.charsize != 5
+            || self.x_unit_mask(unit, inp.window).is_some()
+        {
+            return false;
+        }
+        let frame = &inp.s_frames_preliminary[unit.f];
+        let full = &frame.aa_seq;
+        let from = 1 + chunk.offset;
+        let sent = self.x_unit_sent(unit, inp);
+        let h = XHitCtx {
+            diag_offset: inp.window,
+            window: inp.window,
+            wordsize: inp.wordsize,
+            lookup: &group.lookup,
+            ctx_of: &self.ctx_of,
+            contexts: inp.contexts,
+            cutoff_scores: inp.cutoff_scores,
+            x_dropoff_per_context: inp.x_dropoff_per_context,
+            subject: &full[from..from + chunk.length],
+            subject_sent: if sent { full } else { &[] },
+            s_f_idx: unit.f,
+            s_frame: frame.frame,
+            s_idx: inp.s_idx,
+            s_len: inp.s_len,
+            sc: self.sc,
+            query_batch: inp.query_batch(),
+        };
+        let diag = &mut scratch.short_diag;
+        diag.clear();
+        diag.resize(x_unit_width(group, &chunk), 0);
+        if sent {
+            assert!(M::BLOSUM62 || self.sc.word() == 3);
+            short_chains::<S, M, 3>(group, &h, diag, sink);
+        } else {
+            short_chains::<S, M, 0>(group, &h, diag, sink);
+        }
+        true
+    }
+}
+
 impl<M: TbxScore> XPairPar<M> {
     // EXPERIMENT (LOSAT_X_TBXHITBF): dispatch of the units without probes (`run_unit`,
     // `run_unit_compact`) by the switch and `fits`; LOSAT_X_TBXHITSTEP: by `steps_on`, between the
@@ -605,6 +740,9 @@ impl<M: TbxScore> XPairPar<M> {
     ) {
         if unit_bf(on(), unit.chunk.length, inp.window, inp.wordsize) {
             if steps_on() {
+                if !PF && self.stream_short(unit, inp, scratch, init_hsps) {
+                    return;
+                }
                 self.scan_unit_bf_of::<S, PF, true>(unit, inp, scratch, init_hsps);
             } else {
                 self.scan_unit_bf_of::<S, PF, false>(unit, inp, scratch, init_hsps);

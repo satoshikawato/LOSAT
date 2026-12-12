@@ -684,6 +684,7 @@ fn every_word_size_s_seed_stage_gives_the_reference_hits() {
         ("PAM30", "2", 40),
         ("BLOSUM62", "4", 40),
         ("PAM30", "4", 0),
+        ("BLOSUM62", "5", 40),
         ("BLOSUM62", "6", 40),
         ("PAM30", "6", 0),
         ("BLOSUM62", "7", 0),

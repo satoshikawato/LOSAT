@@ -1542,7 +1542,7 @@ impl XGroup {
     }
 
     /// The entries of cell `index` (none for a cell without its presence bit).
-    #[cfg(test)]
+    #[inline(always)]
     fn hits(&self, index: usize) -> &[i32] {
         if self.rank.is_empty() {
             return self.lookup.get_hits(index);
@@ -1584,6 +1584,9 @@ pub(super) struct XUnit {
 struct XScratch {
     offset_pairs: Vec<OffsetPair>,
     diag: Vec<DiagStruct>,
+    // Short three-residue scans stream the lookup chains into this table.
+    // They need neither offset_pairs nor the full-width diagonal table.
+    short_diag: Vec<u16>,
     /// LOSAT_X_SEEDCOMPACT: the records of the unit that runs (`run_unit_compact`), cleared at
     /// the start of every unit and kept across units; empty while the switch is off.
     records: Vec<XUnitHsp>,

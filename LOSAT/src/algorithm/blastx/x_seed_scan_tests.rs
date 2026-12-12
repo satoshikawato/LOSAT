@@ -640,3 +640,45 @@ fn the_byte_scan_takes_sparse_tables_where_asked_and_only_standard_ones() {
     assert!(matches!(compressed, Lookup::Compressed(_)));
     assert!(compressed.x_scan_presence(plain).is_none());
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:264-409
+/// The flat scan streams the same pairs as the reference across multiple full offset
+/// arrays. Test a valid word spanning the first block and an invalid letter in the
+/// second overlap, plus the one padded scan position of a very short subject.
+#[test]
+fn compressed_cell_scan_preserves_pair_order_across_block_boundaries() {
+    let query = b"GCCTGTGATGAATTTGGCCATATTAAGCTGATGAACCCTCAGCGTTCCACCGTTTGGTAC".repeat(6);
+    let lookup = blastx_lookup(&query, &["-word_size", "5"]);
+    let mut long: Vec<u8> = b"ACDEFGHIKLMNPQRSTVWY"
+        .iter()
+        .copied()
+        .cycle()
+        .take(8320)
+        .map(crate::utils::matrix::aa_char_to_ncbistdaa)
+        .collect();
+    long[8193] = crate::utils::matrix::aa_char_to_ncbistdaa(b'X');
+    long.push(0);
+    for subject in [long.as_slice(), &[1, 0]] {
+        let length = subject.len() - 1;
+        let mut expected = Vec::new();
+        lookup.scan(subject, length, 40, |pairs| expected.extend_from_slice(pairs));
+        let mut got = Vec::new();
+        let mut collect_pair = |q, s| got.push((q, s));
+        match &lookup {
+            Lookup::Compressed(XBxCompressedLookup::Flat(table)) => {
+                visit_flat_words(table, subject, length, &mut collect_pair);
+            }
+            Lookup::Compressed(XBxCompressedLookup::Wide(table)) => {
+                visit_flat_words(table, subject, length, &mut collect_pair);
+            }
+            // The reference build is selected when the flat lookup is disabled.
+            Lookup::Compressed(XBxCompressedLookup::Reference(_)) => return,
+            Lookup::Standard(..) => panic!("expected a compressed table"),
+        }
+        if length > 8192 {
+            assert!(expected.len() > lookup.capacity());
+            assert!(expected.iter().any(|&(_, s)| s >= 8192));
+        }
+        assert_eq!(got, expected);
+    }
+}

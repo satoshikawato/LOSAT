@@ -1,37 +1,114 @@
-name: Lint the engine changes
+name: Paired evaluation of bounded search engines
 on:
   push:
     branches: [experiment/joined-scans-20261212]
+    paths:
+      - .github/workflows/experimental-joined-scans.yml
+      - experiments/joined_scans_20261212/*.py
 permissions:
   contents: read
+  actions: read
 env:
-  CARGO_INCREMENTAL: "0"
-  LC_ALL: C
   BLAST_USAGE_REPORT: "false"
+  LC_ALL: C
+  TZ: UTC
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  CASES_ROOT: experiments/joined_scans_20261212
 jobs:
-  build:
+  compare:
+    name: compare (${{ matrix.series }}_${{ matrix.group }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    env:
+      BENCH_SERIES: ${{ matrix.series }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 17
+      matrix:
+        include:
+          - {series: large, group: delta}
+          - {series: main, group: delta}
+          - {series: main, group: edge}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+          sparse-checkout: experiments/joined_scans_20261212
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          toolchain: 1.92.0
-          components: clippy, rustfmt
-          targets: wasm32-wasip1
-      - name: Check formatting
-        run: cd LOSAT && cargo fmt --check
-      - name: Check all targets and features
-        if: always()
-        run: cd LOSAT && cargo clippy --locked --all-targets --all-features -- -D warnings
-
-      - name: Verify project source rules on the final branch
-        if: always()
+          name: dev-losat
+          path: bin
+          run-id: 48925496875
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: candidate-losat
+          path: bin
+          run-id: 48936046035
+          github-token: ${{ github.token }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/ncbi.tar.gz
+          key: large-search-oracle-20261212-3888112d
+      - name: Verify and record the three builds
         run: |
-          failed=0
-          for gate in pure_rust_runtime_boundary lint_allow_ratchet foreign_quotes program_edges crate_test_files inline_test_modules; do
-            python3 "LOSAT/tests/check_${gate}.py" --root . || failed=1
-          done
-          exit "$failed"
+          set -euo pipefail
+          mkdir evidence
+          chmod +x bin/losat bin/dev-losat
+          echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/dev-losat" | sha256sum -c -
+          echo "7e1b736a1a3511ded48e32d62ecef8fca138be3c0155e486a250a4726477f93a  bin/losat" | sha256sum -c -
+          bash "$CASES_ROOT/oracle.sh" | tee evidence/oracle.txt
+          { echo "dev b86a9f5e6cc8a45364b72d080e2947888c995a67"; echo "candidate c3ab8b8ad6375ebd9ab2b465d16beed9f9e5f479"; sha256sum bin/*; lscpu; uname -a; python3 -V; free -h; nproc; } | tee evidence/machine.txt
+      - name: Warm up then rotate three arms, check single-thread oracle separately
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          uptime
+          if [ "$GROUP" = edge ]; then
+            python3 -u "$CASES_ROOT/edges.py"
+            exit 0
+          fi
+          if [[ "$BENCH_SERIES" = diverse ]]; then export BENCH_SERIES=large PROFILE_VARIANTS=wide; fi
+          case "$GROUP" in
+            profiles)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              python3 "$CASES_ROOT/profile_inputs.py" data
+              cases="rps,rpst"
+              ;;
+            extra)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_COUNT=64 python3 "$CASES_ROOT/profile_inputs.py" data
+              cases="phi,pssm,msa,tpssm"
+              ;;
+            rps|rpst)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_COUNT=12800 python3 "$CASES_ROOT/profile_inputs.py" data
+              cases="$GROUP"
+              ;;
+            delta)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_VOLUME=20000 PROFILE_COUNT=6400 python3 "$CASES_ROOT/profile_inputs.py" data
+              test -s data/profiledb.rps
+              cases="delta"
+              ;;
+            *) python3 "$CASES_ROOT/inputs.py" "$GROUP" data; cases="$GROUP" ;;
+          esac
+          makeblastdb -version | tee evidence/db-builder.txt
+          python3 - <<'PY'
+          import json, pathlib
+          for f in sorted(pathlib.Path("data").glob("*.json")):
+              src = json.loads(f.read_text())
+              for name, obj in src.items():
+                  print("PREP", f.name, name, json.dumps(obj, separators=(",",":")))
+          PY
+          flock "$RUNNER_TEMP/oracle.lock" python3 -u "$CASES_ROOT/run.py" "$cases"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: data-${{ matrix.series }}-${{ matrix.group }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+

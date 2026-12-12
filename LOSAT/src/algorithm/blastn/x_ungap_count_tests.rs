@@ -144,3 +144,40 @@ fn a_seed_in_the_last_three_letters_takes_no_block_to_the_right() {
         assert!(blocks.score > 0 && blocks.q_start + blocks.length <= s_off + 12);
     }
 }
+
+#[test]
+fn direct_word_matches_ported_ungapped_walk() {
+    let mut matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(2, -3);
+    let mut rng = 0xdefa_1712_362a_437e;
+    for k in 4..=8 {
+        let word = DirectWord::new(k, &matrix);
+        assert_eq!(word.len, k);
+        for _ in 0..500 {
+            let q = next(&mut rng) as usize % 32;
+            let s = next(&mut rng) as usize % 32;
+            let n = s + k + next(&mut rng) as usize % 32;
+            let mut query = vec![0u8; q + k + next(&mut rng) as usize % 32];
+            let mut packed = vec![0u8; n.div_ceil(4)];
+            for b in &mut query {
+                *b = (next(&mut rng) & 15) as u8;
+            }
+            for b in &mut packed {
+                *b = next(&mut rng) as u8;
+            }
+            for j in 0..k {
+                let p = s + j;
+                query[q + j] = (packed[p / 4] >> (2 * (3 - p % 4))) & 3;
+            }
+            for drop in [1, 5, 40, i32::MIN] {
+                let got =
+                    extend_counted_from_word(&query, &packed, q, s, n, drop, &matrix, word);
+                let expected =
+                    extend_hit_ungapped_exact_ported(&query, &packed, q, s, n, drop, &matrix);
+                assert_eq!(key(got), key(expected));
+            }
+        }
+    }
+    assert_eq!(DirectWord::new(9, &matrix).len, 0);
+    matrix[17] = 7;
+    assert_eq!(DirectWord::new(7, &matrix).len, 0);
+}

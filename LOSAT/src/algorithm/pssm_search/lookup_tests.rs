@@ -163,3 +163,53 @@ fn debruijn_pssm_cells_hold_the_brute_force_neighbours() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:33-77
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
+#[test]
+fn inline_pssm_cells_and_spills_match_the_thin_chains() {
+    let mut thin = ThinBackbone::new(2);
+    let mut old = vec![Vec::<i32>::new(); thin.cells.len()];
+    // Spill in reverse table order. Revisit a spilled cell and keep duplicate offsets.
+    for n in 0..37 {
+        for letter in (0..BLASTAA_SIZE).rev() {
+            if n >= (letter % 9) * 4 + letter % 4 {
+                continue;
+            }
+            let word = [letter as u8, (letter / 2) as u8];
+            let index = (letter << CHARSIZE) | (letter / 2);
+            let q = (n / 2) as i32 + 51;
+            blast_lookup_add_word_hit(&mut thin, 2, CHARSIZE, &word, q);
+            old[index].push(q);
+        }
+    }
+    assert_eq!(
+        thin.long_chains.len(),
+        old.iter().filter(|v| v.len() > AA_HITS_PER_CELL).count()
+    );
+    let table = thin.finalize(100, 11);
+    let mut expected_overflow = Vec::new();
+    let mut expected_pv = vec![0_u32; (old.len() >> PV_ARRAY_BTS) + 1];
+    for (idx, offsets) in old.iter().enumerate() {
+        let cell = &table.backbone[idx];
+        assert_eq!(cell.num_used as usize, offsets.len());
+        if !offsets.is_empty() {
+            expected_pv[idx >> PV_ARRAY_BTS] |= 1 << (idx & PV_ARRAY_MASK);
+            assert_eq!(table.get_hits(idx), offsets.as_slice());
+        }
+        if offsets.len() > AA_HITS_PER_CELL {
+            assert_eq!(cell.cursor(), expected_overflow.len());
+            assert_eq!(cell.entries[2], 0);
+            expected_overflow.extend_from_slice(offsets);
+        } else {
+            assert_eq!(&cell.entries[..offsets.len()], offsets.as_slice());
+            assert!(cell.entries[offsets.len()..].iter().all(|&v| v == 0));
+        }
+    }
+    assert_eq!(table.overflow[..], expected_overflow[..]);
+    assert_eq!(table.pv, expected_pv);
+    assert_eq!(
+        table.longest_chain,
+        old.iter().map(Vec::len).max().unwrap() as i32
+    );
+}

@@ -368,6 +368,12 @@ impl KappaResultHitList {
         &self.lists
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:144-152,289-319
+    /// Hand the preliminary lists to the traceback stream in their stored order.
+    pub(super) fn into_lists(self) -> Vec<KappaResultList> {
+        self.lists
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:672-674
     /// The subjects (ordinal ids) of the lists that get a Seq-align: those with an HSP of a score
     /// other than 0 (`drop_zero_score_hsps`' rule), in the lists' order.

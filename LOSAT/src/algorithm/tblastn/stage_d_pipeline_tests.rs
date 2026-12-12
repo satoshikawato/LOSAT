@@ -12,7 +12,7 @@ fn an_unknown_matrix_fails_each_query_with_the_warnings_of_its_setup() {
     with_o[97] = b'o';
     let queries = [Vec::new(), with_o, vec![b'M'; 480], vec![b'X'; 32]];
     assert_eq!(
-        SetupEngineError::unknown_matrix(&queries, (None, 0)).0,
+        SetupEngineError::unknown_matrix(&subject_slices(&queries), (None, 0)).0,
         "Error: Unknown error code -1 Warning: Sequence contains no data \
          Error: Unknown error code -1 Warning: One or more O characters replaced by X for \
          alignment score calculations at positions 77, 97 \
@@ -3276,6 +3276,8 @@ fn x_chunk_cut_gives_the_chunks_of_each_first_subject() {
 fn x_search_batches_takes_the_batches_whatever_their_number() {
     // Test protein: made from the first residues of E. coli AsnA (RefSeq NP_418200.1) and other letters.
     let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec(); 4];
+    // As in the application, all the batches borrow the selected FASTA letters.
+    let queries = subject_slices(&queries);
     let subjects: Vec<Vec<u8>> = (0..2usize)
         .map(|n| {
             (0..3_000usize)
@@ -3353,6 +3355,8 @@ fn x_search_batches_takes_the_batches_whatever_their_number() {
 #[test]
 fn x_search_batches_side_by_side_gives_each_batch_its_report() {
     let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec(); 4];
+    // As in the application, all the batches borrow the selected FASTA letters.
+    let queries = subject_slices(&queries);
     let subjects: Vec<Vec<u8>> = (0..5usize)
         .map(|n| {
             (0..3_000usize)

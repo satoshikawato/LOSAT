@@ -26,7 +26,8 @@
 //!   the 2^28 bound; a wave of 64 subjects per worker) reads its subjects before its fork
 //!   (`XStreamDb::read_range`). The passes that run at the same time (the query batches searched
 //!   side by side at 2+ threads, the query chunks searched side by side, the tasks of the flow)
-//!   each read their own blocks: nothing is shared or waited for between them.
+//!   share a live, checked block on an identical request. A weak reference in the stream
+//!   never retains the protein bytes beyond the last task or pass that uses them.
 //! - The sink reads the lengths of the subjects in its order from the index (`XCursor`, a window of
 //!   `LENGTH_WINDOW` sequences per read): the gapped sink evaluates every subject with its length,
 //!   with or without HSPs. The `-ungapped` sink reads the residues of the subjects with HSPs, which
@@ -124,6 +125,9 @@ pub(crate) struct XStreamDb<'a> {
     /// Whether subjects longer than `MAX_DBSEQ_LEN` are allowed (`-db_hard_mask`).
     allow_long: bool,
     block_bytes: u64,
+    /// Immutable, checked blocks still held by overlapping reads of this database.
+    /// A slot owns neither the vectors nor the search state of a reader.
+    live: [std::sync::Mutex<std::sync::Weak<XBlockData>>; 64],
     /// Whether the reads have checked every sequence (`x_check`).
     x_checked: std::sync::atomic::AtomicBool,
     /// The ordinal ranges the reads have checked, merged, until they cover the database.
@@ -211,6 +215,7 @@ impl<'a> XStreamDb<'a> {
             longest,
             allow_long,
             block_bytes,
+            live: std::array::from_fn(|_| std::sync::Mutex::new(std::sync::Weak::new())),
             x_checked: std::sync::atomic::AtomicBool::new(false),
             x_covered: std::sync::Mutex::new(Vec::new()),
             x_damaged: std::sync::OnceLock::new(),
@@ -365,9 +370,41 @@ impl<'a> XStreamDb<'a> {
         self.db.min_length()
     }
 
+    // No NCBI counterpart: concurrent preliminary passes of the same search share
+    // immutable, already checked bytes. The stream owns the DB, OID selection, size
+    // and validation policy. None means a size-limited pass, Some(end) an explicit
+    // task range. Their first OID alone would be insufficient (a pass may stop
+    // at a negative length). Only the loader of a slot can publish its block,
+    // after all its reads and checks succeed. No search or Rayon work runs under
+    // the slot lock. An unrelated request can replace the weak reference safely.
+    fn read_shared(
+        &self,
+        first: usize,
+        limit: Option<usize>,
+        load: impl FnOnce() -> Result<XBlockData>,
+    ) -> Result<XBlock> {
+        // The high six bits distribute starts a power of two subjects apart.
+        let index = (first as u32).wrapping_mul(0x9e37_79b9) >> 26;
+        let mut slot = self.live[index as usize]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(block) = slot.upgrade() {
+            if block.first == first && block.limit == limit {
+                return Ok(block);
+            }
+        }
+        let block = std::sync::Arc::new(load()?);
+        *slot = std::sync::Arc::downgrade(&block);
+        Ok(block)
+    }
+
     /// The block of a pass that starts at `ordinal`: as many sequences as fit `block_bytes`
     /// (`SeqDb::next_block`, at least one).
     fn read_from(&self, ordinal: usize) -> Result<XBlock> {
+        self.read_shared(ordinal, None, || self.load_from(ordinal))
+    }
+
+    fn load_from(&self, ordinal: usize) -> Result<XBlockData> {
         let range = u32::try_from(ordinal)
             .ok()
             .and_then(|first| self.db.next_block(first, self.block_bytes))
@@ -381,8 +418,9 @@ impl<'a> XStreamDb<'a> {
         // `part.len()` rather than `range.end_ordinal()`.
         let end = ordinal + part.len();
         self.x_check(&part)?;
-        Ok(XBlock {
+        Ok(XBlockData {
             first: ordinal,
+            limit: None,
             end,
             parts: vec![part],
         })
@@ -390,6 +428,10 @@ impl<'a> XStreamDb<'a> {
 
     /// The sequences `first..end` (non-empty), one read per volume.
     pub(crate) fn read_range(&self, first: usize, end: usize) -> Result<XBlock> {
+        self.read_shared(first, Some(end), || self.load_range(first, end))
+    }
+
+    fn load_range(&self, first: usize, end: usize) -> Result<XBlockData> {
         let (first32, end32) = (u32::try_from(first)?, u32::try_from(end)?);
         let mut parts = Vec::with_capacity(1);
         let mut at = first32;
@@ -405,7 +447,12 @@ impl<'a> XStreamDb<'a> {
             parts.push(part);
             at = range.end_ordinal();
         }
-        Ok(XBlock { first, end, parts })
+        Ok(XBlockData {
+            first,
+            limit: Some(end),
+            end,
+            parts,
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298
@@ -477,13 +524,16 @@ impl<'a> XStreamDb<'a> {
 }
 
 /// Consecutive sequences `first..end` read from the database, in one block per volume.
-pub(crate) struct XBlock {
+pub(crate) type XBlock = std::sync::Arc<XBlockData>;
+
+pub(crate) struct XBlockData {
     first: usize,
+    limit: Option<usize>,
     end: usize,
     parts: Vec<SequenceBlock>,
 }
 
-impl XBlock {
+impl XBlockData {
     fn contains(&self, oid: usize) -> bool {
         (self.first..self.end).contains(&oid)
     }

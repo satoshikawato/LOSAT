@@ -177,9 +177,15 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
         })
     };
     // The reference frame loop scans the batch's table (LOSAT_X_TBXSCANBF's choice above).
-    if x_pair_par_batch.is_none() {
+    let offset_pairs_len = if x_pair_par_batch.is_none() {
         crate::algorithm::tblastx::x_scan_bf::x_reach_scan_bf(x_scan_bf);
-    }
+        offset_pairs_len
+    } else {
+        // As for the worker diagonal table, the unit path supplies its own scratch.
+        // run_unit_path returns an empty frame slice for every subject of this batch,
+        // so the reference loop never reads the worker's offset pairs.
+        0
+    };
     // EXPERIMENT (LOSAT_X_TBXBOARD): every batch of a search with a board (2+ threads) uses it: its
     // units (the unit path), link groups, frame merges and chain sorts go on the search's board
     // (tblastx/x_work_board.rs). Several subjects run in TBXNEXT's loop (the other subject loop

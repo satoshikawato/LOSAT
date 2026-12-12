@@ -629,9 +629,6 @@ impl RpsRun<'_> {
         // another context writes: the diagonal table's entries of earlier contexts read as empty
         // (`wordfinder.rs`) and each context's scan starts its own runs of hits.
         let mut units: Vec<(usize, usize)> = Vec::new();
-        // The longest context searched, which bounds the diagonals of the workers' tables
-        // (`wordfinder::diag_table_length`).
-        let mut longest = 0usize;
         let mut first_unit = Vec::with_capacity(self.queries.len());
         let mut remaining = Vec::with_capacity(self.queries.len());
         for (q_idx, query) in self.queries.iter().enumerate() {
@@ -641,7 +638,6 @@ impl RpsRun<'_> {
                 for (context, frame) in query.frames.iter().enumerate() {
                     if frame.valid {
                         units.push((q_idx, context));
-                        longest = longest.max(frame.length());
                     }
                 }
             }
@@ -733,12 +729,14 @@ impl RpsRun<'_> {
         let run_unit = |scratch: &mut RpsScratch, unit: usize| {
             let (q_idx, context) = units[unit];
             let frame = &self.queries[q_idx].frames[context];
-            // The worker's table (of the unit's length) and buckets (of the volume's rows) for
-            // this volume (what the worker kept stays).
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-813
+            // The word finder sees just this frame. Its test for wrap and the length of its
+            // sliding ring depend on that frame alone (wordfinder.rs). A long frame elsewhere in
+            // this batch must not force the full table onto every other worker.
             scratch
                 .prelim
                 .word
-                .prepare_for(rows.len(), concat_length, self.window, longest);
+                .prepare_for(rows.len(), concat_length, self.window, frame.length());
             let mut hsps = Vec::new();
             let searched = prelim_of(q_idx, context)
                 .search_frame(

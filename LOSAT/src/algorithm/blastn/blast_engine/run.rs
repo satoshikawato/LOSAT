@@ -1089,14 +1089,34 @@ fn diag_hash_insert_window(window_size: usize, scan_range: usize, word_length: u
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:135-150
-#[derive(Clone, Copy)]
+// Only a query lookup offset and *chunk-local* subject coordinates cross the
+// scanner/extension boundary. Keeping absolute OIDs or subject offsets here
+// would be wrong for a long database. Each pair is 12 bytes on all targets.
+#[derive(Clone, Copy, Default)]
 struct OffsetPair {
-    q_off: usize,
-    s_off: usize,
+    q_off: u32,
+    s_off: u32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:630-637
     // Each seed must carry the current subject range boundary used by the
     // original NCBI extension call.
-    s_range: usize,
+    s_range: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<OffsetPair>() == 12);
+
+impl OffsetPair {
+    // The lookup callback gives a nonzero 1-based u32, and the scan range is
+    // bounded by the chunk length (MAX_DBSEQ_LEN), even for masked subjects.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-310
+    #[inline(always)]
+    fn from_lookup(q_off_1: u32, s_off: usize, s_range: usize) -> Self {
+        debug_assert!(s_off <= u32::MAX as usize && s_range <= u32::MAX as usize);
+        Self {
+            q_off: q_off_1 - 1,
+            s_off: s_off as u32,
+            s_range: s_range as u32,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_util.h:51-55
@@ -4090,7 +4110,7 @@ struct SubjectScratch {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
 impl SubjectScratch {
-    fn new(offset_array_size: usize, window_size: usize) -> Self {
+    fn new(_offset_array_size: usize, window_size: usize) -> Self {
         Self {
             hits: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4012-4077
@@ -4116,14 +4136,9 @@ impl SubjectScratch {
             neg: None,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:255-288
-            offset_pairs: vec![
-                OffsetPair {
-                    q_off: 0,
-                    s_off: 0,
-                    s_range: 0,
-                };
-                offset_array_size
-            ],
+            // Only the two-stage scanner reads these pairs. Direct lookup
+            // and strip scans never need 4096 + longest_chain per worker.
+            offset_pairs: Vec::new(),
             // No NCBI counterpart: every user sets the subject's ranges first (`reset_with_bounds`).
             x_tree: BlastIntervalTree::new(0, 1, 0, 1),
         }

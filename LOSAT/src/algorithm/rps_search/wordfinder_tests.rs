@@ -410,6 +410,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
         assert_eq!(ring_scratch.diag.array.len(), 8192);
         assert!(ring_scratch.diag.array.len() < ncbi_len as usize);
 
+        let mut frame_scratch = RpsWordScratch::new(Default::default());
         for query in [&q1[..], &q2[..], &q1[..]] {
             let mut full_hits = Vec::new();
             word_finder(&params, &mut full_scratch, query, &mut full_hits);
@@ -417,6 +418,13 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
             word_finder(&params, &mut ring_scratch, query, &mut ring_hits);
             assert!(!full_hits.is_empty());
             assert_eq!(ring_hits, full_hits, "window={window} len={}", query.len());
+
+            // The same frame on a worker sized only for its frames, including a return to
+            // the short ring with the long ring's backing allocation.
+            frame_scratch.prepare_for(rows_count, rows_count as i32, window, query.len());
+            let mut frame_hits = Vec::new();
+            word_finder(&params, &mut frame_scratch, query, &mut frame_hits);
+            assert_eq!(frame_hits, full_hits);
 
             // Also force the multi-pass group fallback (`max_hits = 50`) for both group 0 and
             // group 1 and verify sorted init_hsps match the full table bit-for-bit.
@@ -459,6 +467,90 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                 "multipass window={window} len={}",
                 query.len()
             );
+        }
+    }
+}
+
+// A long translated query among short queries must not grow the other workers' tables.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-62,102-104,167-178
+#[test]
+fn frame_table_reuses_storage_and_clears_the_tail_on_offset_reset() {
+    for window in [0, 40] {
+        let mut short = RpsDiagTable::new();
+        let mut mixed = RpsDiagTable::new();
+        // 13,000 rows, NCBI length 16,384. A frame of 3,384 letters just fits without
+        // wrap. One more letter requires NCBI's full table, even for a two-hit search.
+        short.prepare_for_volume(13000, 13000, window, 300);
+        mixed.prepare_for_volume(13000, 13000, window, 3384);
+        assert_eq!(mixed.array.len(), 8192);
+        mixed.prepare_for_volume(13000, 13000, window, 3385);
+        assert_eq!(short.array.len(), 4096);
+        assert_eq!(mixed.array.len(), 16384);
+        let allocation = mixed.array.as_ptr();
+        mixed.array[15000].set(3000, true);
+        mixed.exit(3385);
+        mixed.prepare_for_volume(13000, 13000, window, 300);
+        assert_eq!(mixed.mask, 4095);
+        assert_eq!(mixed.array.as_ptr(), allocation);
+        mixed.offset = i32::MAX / 4;
+        mixed.exit(300);
+        mixed.prepare_for_volume(13000, 13000, window, 3385);
+        assert_eq!(mixed.mask, 16383);
+        assert_eq!(mixed.array.as_ptr(), allocation);
+        assert_eq!(mixed.array[15000].last_hit(), -window);
+        assert!(!mixed.array[15000].flag());
+        // Release a large backing allocation on a change of volume shape.
+        mixed.prepare_for_volume(9900, 9900, window, 300);
+        assert_eq!(mixed.array.len(), 4096);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+// The previous per-hit loop before a possible right extension, which still writes the
+// rightmost position and flag over the provisional word position.
+#[test]
+fn two_hit_test_matches_the_branching_loop() {
+    fn check(old: u32, s: i32, offset: i32, window: i32) {
+        let mut expected = old;
+        let mut position = None;
+        if old.flag() {
+            if s + offset >= old.last_hit() {
+                expected.set(s + offset, false);
+            }
+        } else {
+            let last = old.last_hit() - offset;
+            let diff = s - last;
+            if diff >= window {
+                expected.set(s + offset, false);
+            } else if diff >= RPS_WORDSIZE as i32 {
+                position = Some(last);
+                expected.set(s + offset, false);
+            }
+        }
+        let mut entry = old;
+        let candidate = two_hit_test(&mut entry, s, offset, window);
+        assert_eq!((entry, candidate), (expected, position));
+    }
+
+    let mut state = 0x17c0_932au32;
+    for window in [1, 2, 3, 4, 40, 32768] {
+        for flagged in [false, true] {
+            for offset in [40, 1 << 21, i32::MAX / 4] {
+                for d in [-1, 0, 1, 2, 3, 4, window - 1, window, window + 1] {
+                    let mut entry = 0u32;
+                    entry.set(offset + 10 - d, flagged);
+                    check(entry, 10, offset, window);
+                }
+                for last in [-(1 << 30), -window, 0, (1 << 30) - 1] {
+                    let mut entry = 0u32;
+                    entry.set(last, flagged);
+                    check(entry, 42, offset, window);
+                }
+            }
+        }
+        for _ in 0..4096 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            check(state, (state >> 11) as i32, 1 << 21, window);
         }
     }
 }

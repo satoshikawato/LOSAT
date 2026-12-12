@@ -176,9 +176,9 @@ fn refused_batch_setup_error(
             queries.push(query);
         }
     }
-    let letters: Vec<Vec<u8>> = queries
+    let letters: Vec<&[u8]> = queries
         .iter()
-        .map(|&query| searched_queries[query].seq().to_vec())
+        .map(|&query| searched_queries[query].seq())
         .collect();
     let whole: Vec<(&[u8], usize)> = queries
         .iter()
@@ -1612,7 +1612,7 @@ pub(super) fn write_first_batch_prologs(
 // mode, as the preliminary stage's).
 fn filter_final_hitlists(
     batch_results: &mut [super::stage_d_results::KappaResultHitList],
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     resolved: &ResolvedTblastnArgs,
     compo_adjust_mode: BlastCompoAdjustMode,
     sorts_results: bool,
@@ -2629,7 +2629,11 @@ fn search(
                 )
             })
             .collect();
-        let query_seqs: Vec<_> = queries.iter().map(|record| record.seq().to_vec()).collect();
+        // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-301
+        // The selected records outlive every batch, including searches on the pool. Borrow
+        // precisely the searched interval of each one. The whole records above still supply
+        // the original coordinates for lower-case masking of split queries.
+        let query_seqs: Vec<&[u8]> = queries.iter().map(|record| record.seq()).collect();
         let seg = resolved.seg.params();
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-188:
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1417:

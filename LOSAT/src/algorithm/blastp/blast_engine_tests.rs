@@ -4298,3 +4298,19 @@ fn a_report_joined_by_the_next_batch_is_made_by_the_first_later_query_of_another
     let next = NextBatch::after(&batches, &searched, 2).unwrap();
     assert_eq!((next.query, next.start, next.end), (4, 3, 6));
 }
+
+// No NCBI counterpart: unused storage in the fused two-hit scan.
+#[test]
+fn blastp_pairs_are_allocated_on_first_scan_and_reused() {
+    let size = blastp_offset_array_size(11);
+    let mut scratch = BlastpSubjectScratch::new(size, 64, 40, 21);
+    assert!(scratch.offset_pairs.storage.get().is_none());
+    let first: &mut [OffsetPair] = &mut scratch.offset_pairs;
+    assert_eq!(first.len(), size as usize);
+    assert!(first.iter().all(|pair| pair.q_off == 0 && pair.s_off == 0));
+    first[size as usize - 1].q_off = 9;
+    let ptr = first.as_ptr();
+    let second: &mut [OffsetPair] = &mut scratch.offset_pairs;
+    assert_eq!(ptr, second.as_ptr());
+    assert_eq!(second[size as usize - 1].q_off, 9);
+}

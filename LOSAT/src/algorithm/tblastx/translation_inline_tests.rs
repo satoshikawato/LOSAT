@@ -54,6 +54,35 @@ fn translate_frame_into_is_the_frame_of_generate_frames() {
     assert_eq!(compared, 2 * (2 + 4 + 6 * 36 + 6));
 }
 
+#[test]
+fn selected_frames_match_filtering_six_frames() {
+    let letters = b"ATGtgaCgSan-UuRYKMSWBDHVrykmswbdhv";
+    for id in [1, 2, 4, 11] {
+        let code = GeneticCode::from_id(id);
+        let residues = x_codon_residues(&code);
+        for len in 0..=letters.len() {
+            let seq = &letters[..len];
+            let all = generate_frames(seq, &code);
+            for (plus, minus) in [(true, true), (true, false), (false, true)] {
+                let expected: Vec<_> = all
+                    .iter()
+                    .filter(|f| if f.frame > 0 { plus } else { minus })
+                    .collect();
+                let got = selected_frames(seq, &residues, plus, minus);
+                assert_eq!(got.len(), expected.len());
+                for (g, e) in got.iter().zip(expected) {
+                    assert_eq!(g.frame, e.frame);
+                    assert_eq!(g.aa_seq, e.aa_seq);
+                    assert_eq!(g.aa_seq_nomask, e.aa_seq_nomask);
+                    assert_eq!(g.aa_len, e.aa_len);
+                    assert_eq!(g.orig_len, e.orig_len);
+                    assert_eq!(g.seg_masks, e.seg_masks);
+                }
+            }
+        }
+    }
+}
+
 /// `x_frames_in_windows` against `generate_frames`: every field of every frame.
 fn assert_same_frames(seq: &[u8], window: usize, code: &GeneticCode) {
     let expected = generate_frames(seq, code);

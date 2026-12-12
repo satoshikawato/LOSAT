@@ -368,9 +368,9 @@ pub(super) fn extend_offset_pairs(
     };
     let (mut left_iters, mut right_iters) = (0usize, 0usize);
     for pair in &offset_pairs[..*offset_pairs_len] {
-        let q_off0 = pair.q_off;
-        let kmer_start = pair.s_off;
-        let s_range = pair.s_range;
+        let q_off0 = pair.q_off as usize;
+        let kmer_start = pair.s_off as usize;
+        let s_range = pair.s_range as usize;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
         let context_idx = scan.query_context_index.context_for_offset(q_off0);
         let ctx = &scan.query_contexts[context_idx];

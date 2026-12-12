@@ -150,6 +150,40 @@ pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<QueryFrame> {
     frames
 }
 
+/// The searched subset of `generate_frames`, in the same order. The batch shares the
+/// codon table and translates each frame directly into its final sentinel-delimited buffer.
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:200-215,576-588
+pub(crate) fn selected_frames(
+    seq: &[u8],
+    residues: &[u8; 4096],
+    plus: bool,
+    minus: bool,
+) -> Vec<QueryFrame> {
+    let mut frames = Vec::with_capacity(if plus && minus { 6 } else { 3 });
+    for frame in [1i8, 2, 3, -1, -2, -3] {
+        if (frame > 0 && !plus) || (frame < 0 && !minus) {
+            continue;
+        }
+        let Some(aa_len) = frame_length(seq.len(), frame) else {
+            continue;
+        };
+        let mut aa_seq = Vec::with_capacity(aa_len + 2);
+        aa_seq.push(SENTINEL_BYTE);
+        let translated = translate_frame_into(seq, frame, residues, &mut aa_seq);
+        debug_assert_eq!(translated, Some(aa_len));
+        aa_seq.push(SENTINEL_BYTE);
+        frames.push(QueryFrame {
+            frame,
+            aa_seq,
+            aa_seq_nomask: None,
+            aa_len,
+            orig_len: seq.len(),
+            seg_masks: Vec::new(),
+        });
+    }
+    frames
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1216-1218
 // Shared with the translated chunk walk (`common::translated_chunks::frame_length`).
 pub(crate) use crate::algorithm::common::translated_chunks::frame_length;

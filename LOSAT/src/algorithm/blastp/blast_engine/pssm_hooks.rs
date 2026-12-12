@@ -31,7 +31,7 @@ use crate::algorithm::tblastx::lookup::{prepare_matrix_lookup_query_for_word_siz
 use crate::algorithm::tblastx::ncbi_cutoffs::{gap_trigger_raw_score, x_drop_raw_score};
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::core::composition_adjustment::compo_scale::PosMatrixInfo;
+use crate::core::composition_adjustment::compo_scale::{PosMatrixInfo, SwRedo, XDropRedo};
 use crate::core::link_hsps::{EvenGapLinkParams, LinkContext};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
@@ -818,6 +818,9 @@ fn pssm_redo(
     else {
         return Ok(preliminary_hit_lists.iter().map(|_| None).collect());
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1104-1158
+    // This one PSSM supplies every subject's adjustment in this round.
+    let info = info.for_repeated_scaling::<XDropRedo>();
     redo1::PssmRedo1 {
         pssm: &psi.pssm,
         info: &info,
@@ -881,6 +884,13 @@ fn pssm_redo_sw(
     )?
     else {
         return Ok(preliminary_hit_lists.iter().map(|_| None).collect());
+    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1104-1158
+    // The unadjusted Smith-Waterman path never reads the frequency ratios.
+    let info = if scale.compo_adjust {
+        info.for_repeated_scaling::<SwRedo>()
+    } else {
+        info
     };
     let on_query_done = |status_position: Option<usize>,
                          heaps: &[crate::algorithm::blastp::hsp::BlastCompoHeap],

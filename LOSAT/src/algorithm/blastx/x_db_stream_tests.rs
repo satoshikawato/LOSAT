@@ -256,3 +256,33 @@ fn the_check_of_an_empty_database_fails_as_ncbis_preliminary_search() {
         .expect("NCBI's error of the preliminary search");
     assert_eq!(error.as_bytes(), b"Database memory map file error");
 }
+
+#[test]
+fn blastx_overlapping_reads_share_only_the_same_live_request() {
+    for name in ["prot_mv", "prot_v5"] {
+        let db = open(name);
+        let stream = XStreamDb::with_block_bytes(db.x_seqdb(), db.x_check_stores().unwrap(), 1);
+        let pass = stream.read_from(0).unwrap();
+        let also_pass = stream.read_from(0).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&pass, &also_pass));
+        let short = stream.read_range(0, 1).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&pass, &short));
+        let range = stream.read_range(0, 7).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&short, &range));
+        let also_range = stream.read_range(0, 7).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&range, &also_range));
+        for oid in 0..7 {
+            let mut direct = stream.read_one(oid).unwrap();
+            direct.push(0);
+            assert_eq!(range.residues_with_sentinel(oid), direct.as_slice());
+        }
+        let expected = short.residues_with_sentinel(0);
+        assert_eq!(pass.residues_with_sentinel(0), expected);
+        let weak = std::sync::Arc::downgrade(&range);
+        drop(range);
+        drop(also_range);
+        assert!(weak.upgrade().is_none());
+        let fresh = stream.read_range(0, 7).unwrap();
+        assert_eq!(fresh.residues_with_sentinel(0), expected);
+    }
+}

@@ -53,7 +53,7 @@ fn cell(matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE], code: u8, base: usize) -> i
 /// sentinels (BLASTNA, one byte a letter), the packed subject (ncbi2na, four bases a byte, at least
 /// `subject_len.div_ceil(4)` bytes), the offsets of the hit, the subject length, the X-drop as a
 /// positive number and the BLASTNA matrix.
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn extend_hit_ungapped_exact_counted(
     q_seq: &[u8],
     s_seq_packed: &[u8],
@@ -62,6 +62,62 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
     subject_len: usize,
     x_dropoff: i32,
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+) -> UngappedData {
+    extend_counted_from_word(
+        q_seq,
+        s_seq_packed,
+        q_off,
+        s_off,
+        subject_len,
+        x_dropoff,
+        matrix,
+        DirectWord::default(),
+    )
+}
+
+// A direct lookup hit contains only matching, canonical letters. Both
+// build_pv_direct_lookup and build_na_lookup restart at each ambiguous query
+// letter, and scan_na_lookup uses the full key. Never pass this certificate
+// for a database index seed, a spaced word, or an approximate rescoring.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:108-121
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DirectWord {
+    len: usize,
+    score: i32,
+}
+
+impl DirectWord {
+    #[inline]
+    pub(crate) fn new(k: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> Self {
+        let reward = matrix[0];
+        if (4..=8).contains(&k)
+            && reward > 0
+            && matrix[17] == reward
+            && matrix[34] == reward
+            && matrix[51] == reward
+        {
+            Self {
+                len: k,
+                score: reward.wrapping_mul(k as i32),
+            }
+        } else {
+            Self::default()
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn extend_counted_from_word(
+    q_seq: &[u8],
+    s_seq_packed: &[u8],
+    q_off: usize,
+    s_off: usize,
+    subject_len: usize,
+    x_dropoff: i32,
+    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    word: DirectWord,
 ) -> UngappedData {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:743-747 (the same at
     // 913-917 and 1755-1759)
@@ -108,6 +164,16 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
     sum = 0;
     let mut x_current = x;
     let mut i = 0;
+    // Every confirmed diagonal cell adds the same positive reward. Each
+    // step resets sum to zero, advances q_end and overwrites x_current.
+    // Modular addition gives the same final score even if the left walk
+    // reached INT_MAX. Start the scalar tail in that exact state.
+    if word.len != 0 && word.len <= right {
+        i = word.len;
+        score = score.wrapping_add(word.score);
+        q_end += i;
+        x_current = score.wrapping_neg().max(x);
+    }
     while i < right {
         let p = s_off + i;
         // SAFETY: p < s_off + right <= subject_len and q_off + i < q_off + right <= q_seq.len().

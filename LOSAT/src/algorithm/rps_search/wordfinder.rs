@@ -120,12 +120,21 @@ impl RpsDiagTable {
         } else {
             diag_table_length(concat_length, window, num_rows, longest)
         };
-        if self.array.len() != length as usize || self.window != window {
+        // No NCBI counterpart: keep the largest allocation used by this worker on this
+        // volume. Alternating short and long frames must not allocate a new table on each
+        // transition. The logical mask is always this frame's. All cells (including the unused
+        // tail) are stale by the offset rule at module top, and exit() clears the entire
+        // allocation when the offset resets. On a change of volume shape allow it to shrink.
+        let shape_changed = self.ncbi_len != ncbi || self.num_rows != num_rows;
+        if self.array.len() < length as usize
+            || self.window != window
+            || (shape_changed && self.array.len() > length as usize)
+        {
             self.array = vec![0u32; length as usize];
-            self.mask = length - 1;
             self.offset = window;
             self.window = window;
         }
+        self.mask = length - 1;
         self.ncbi_len = ncbi;
         self.num_rows = num_rows;
     }
@@ -351,6 +360,38 @@ fn advance_bucket_cold(table: &mut [u32], mask: usize, prev: &mut usize, bucket:
     }
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+/// Test a hit and return the previous position (relative to the segment) if it extends.
+/// The common outcomes, overlapping words and words too far apart, use one selection in
+/// place of the two branches. A flagged entry compares absolute positions, never differences.
+/// An unflagged entry is replaced for diff >= window, or on an extension. These cases together
+/// are diff >= min(wordsize, window), even for a window shorter than the word. Pre-store the
+/// non-right-extension result: pssm_extend_two_hit reads neither the entry nor the table, and
+/// only a right extension changes this value before the next hit on the diagonal.
+/// The subtractions run even for a flagged entry whose diff is unused, so use wrapping Int4
+/// computations. last_hit() sign-extends the low 31 bits, including the clear value -window.
+#[inline(always)]
+fn two_hit_test(entry: &mut u32, s: i32, s_diag_offset: i32, window: i32) -> Option<i32> {
+    let wordsize = RPS_WORDSIZE as i32;
+    let old = *entry;
+    let last = old.last_hit();
+    let flagged = old.flag();
+    let current = s.wrapping_add(s_diag_offset);
+    let local_last = last.wrapping_sub(s_diag_offset);
+    let diff = s.wrapping_sub(local_last);
+    let replace = if flagged {
+        current >= last
+    } else {
+        diff >= window.min(wordsize)
+    };
+    *entry = if replace {
+        current as u32 & 0x7fff_ffff
+    } else {
+        old
+    };
+    (!flagged & (diff >= wordsize) & (diff < window)).then_some(local_last)
+}
+
 /// Processes one block of hits for `two_hit` (both full-table and bucket-sliding modes).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
@@ -388,22 +429,7 @@ fn two_hit_block<R: PssmRows>(
         let s = s_place(hit_entry) as i32;
         let diag_coord = (q.wrapping_sub(s).wrapping_add(diag_base) & diag_mask) as usize;
         let entry = &mut table[diag_coord];
-        if entry.flag() {
-            if s + s_diag_offset < entry.last_hit() {
-                continue;
-            }
-            entry.set(s + s_diag_offset, false);
-        } else {
-            // `last_hit - diag_offset` less the segment's first offset.
-            let last_hit = entry.last_hit() - s_diag_offset;
-            let diff = s - last_hit;
-            if diff >= window {
-                entry.set(s + s_diag_offset, entry.flag());
-                continue;
-            }
-            if diff < wordsize {
-                continue;
-            }
+        if let Some(last_hit) = two_hit_test(entry, s, s_diag_offset, window) {
             let query_offset = q_base + q;
             let subject_offset = s_base + s;
             let hit = pssm_extend_two_hit(
@@ -424,8 +450,6 @@ fn two_hit_block<R: PssmRows>(
             }
             if hit.right_extend {
                 entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, true);
-            } else {
-                entry.set(s + s_diag_offset, entry.flag());
             }
         }
     }

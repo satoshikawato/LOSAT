@@ -290,8 +290,35 @@ struct BlastpPrelimValues<'a> {
     sum_stats: Option<&'a BlastpSumStats>,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:255-288
+// The one-hit and masked scans still receive the complete, initialized offset array.
+// A fused two-hit search reads its lookup chains directly (x_seed_fused.rs), so it
+// never dereferences this buffer. Defer the allocation until the first scan that
+// needs it, including a masked subject late in a database block. Keep the original
+// size check at scratch construction and reuse the same storage for subsequent scans.
+struct BlastpOffsetBuffer {
+    size: usize,
+    storage: std::sync::OnceLock<Vec<OffsetPair>>,
+}
+
+impl std::ops::Deref for BlastpOffsetBuffer {
+    type Target = [OffsetPair];
+
+    fn deref(&self) -> &Self::Target {
+        self.storage
+            .get_or_init(|| vec![OffsetPair::default(); self.size])
+    }
+}
+
+impl std::ops::DerefMut for BlastpOffsetBuffer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        let _ = std::ops::Deref::deref(self);
+        self.storage.get_mut().expect("initialized offset pairs")
+    }
+}
+
 struct BlastpSubjectScratch {
-    offset_pairs: Vec<OffsetPair>,
+    offset_pairs: BlastpOffsetBuffer,
     diag_array: Vec<DiagStruct>,
     diag_offset: i32,
     // The diagonal offset of a search with a negative `-window_size` (a search strategy's: the
@@ -513,11 +540,11 @@ fn print_blastp_timing(timing: &BlastpTiming, total_start: Option<Instant>) {
 impl BlastpSubjectScratch {
     fn new(offset_array_size: i32, diag_array_size: i32, window: i32, query_span: i32) -> Self {
         Self {
-            offset_pairs: vec![
-                OffsetPair::default();
-                usize::try_from(offset_array_size)
-                    .expect("NCBI BLAST offset pair array size must fit in usize")
-            ],
+            offset_pairs: BlastpOffsetBuffer {
+                size: usize::try_from(offset_array_size)
+                    .expect("NCBI BLAST offset pair array size must fit in usize"),
+                storage: std::sync::OnceLock::new(),
+            },
             diag_array: vec![
                 DiagStruct::default();
                 usize::try_from(diag_array_size)

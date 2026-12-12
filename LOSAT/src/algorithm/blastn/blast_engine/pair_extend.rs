@@ -299,13 +299,13 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             x_dc_csr::prefetch(
                 encoded_query_concat_blastna_with_sentinels
                     .as_ptr()
-                    .wrapping_add(offset_pairs[idx + X_HIT_AHEAD].q_off),
+                    .wrapping_add(offset_pairs[idx + X_HIT_AHEAD].q_off as usize),
             );
         }
         let pair = offset_pairs[idx];
-        let q_off0 = pair.q_off;
-        let kmer_start = pair.s_off;
-        let s_range = pair.s_range;
+        let q_off0 = pair.q_off as usize;
+        let kmer_start = pair.s_off as usize;
+        let s_range = pair.s_range as usize;
         // EXPERIMENT (LOSAT_X_BNEXTFIRST): the word, before the context (the subject's bound of
         // the check below first, as there).
         let x_word = if EXT_FIRST {
@@ -916,6 +916,33 @@ pub(super) struct LutHit {
     pub(super) s_range: usize,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1101-1136
+// Expand each four packed bases to four separate bytes. Compare those bytes
+// against unmodified BLASTNA letters so ambiguities (4..15, including the
+// sentinel) can never silently equal the low two bits of a query letter.
+const FOUR_BASES: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let b = i as u8;
+        table[i] = u32::from_le_bytes([b >> 6, b >> 4 & 3, b >> 2 & 3, b & 3]);
+        i += 1;
+    }
+    table
+};
+
+// Compare four letters starting at query q and subject s. The caller has
+// four query letters and at least five subject letters (two packed bytes).
+// The lowest byte corresponds to the lowest sequence offset on either endian.
+#[inline(always)]
+fn four_differences(query: &[u8], packed: &[u8], q: usize, s: usize) -> u32 {
+    let i = s / 4;
+    let pair = u16::from_be_bytes([packed[i], packed[i + 1]]);
+    let bases = (pair >> (8 - 2 * (s % 4))) as u8;
+    let letters = u32::from_le_bytes([query[q], query[q + 1], query[q + 2], query[q + 3]]);
+    letters ^ FOUR_BASES[bases as usize]
+}
+
 /// The word extension of one lookup table hit of a two-stage table: with the small-query table
 /// the four-letters-at-a-time extension (`SmallNaWord`); otherwise, when the word is longer than
 /// the lookup word, the hit is extended letter by letter on the packed subject to the left and
@@ -983,8 +1010,30 @@ pub(super) fn word_extend_pair(
         let mut ext_left = 0usize;
         let mut q_left = q_off0 + 1;
         let mut s_off = kmer_start;
+        // From the left flank's rightmost byte, leading zeros count
+        // identical bases up to the first mismatch. The fifth subject
+        // letter is in the lookup word. Keep the scalar loop for counters.
+        let mut left_limit = max_ext_left;
+        if !debug_enabled && lut_word_length != 0 {
+            while max_ext_left - ext_left >= 4 {
+                let diff = four_differences(
+                    encoded_query_concat_blastna_with_sentinels,
+                    search_seq_packed,
+                    q_left - 4,
+                    s_off - 4,
+                );
+                let matched = (diff.leading_zeros() / 8) as usize;
+                ext_left += matched;
+                q_left -= matched;
+                s_off -= matched;
+                if diff != 0 {
+                    left_limit = ext_left;
+                    break;
+                }
+            }
+        }
         let mut s_idx = s_off / COMPRESSION_RATIO;
-        while ext_left < max_ext_left {
+        while ext_left < left_limit {
             if debug_enabled {
                 *dbg_left_ext_iters += 1;
             }
@@ -1029,6 +1078,25 @@ pub(super) fn word_extend_pair(
             let mut q_right = q_off0 + lut_word_length + 1;
             if q_right + (ext_to - ext_left) > encoded_query_concat_blastna_with_sentinels.len() {
                 return None;
+            }
+            // The remaining right flank must match in full. An unequal
+            // group is exactly the scalar loop's failed word. Leave the
+            // final 1..4 letters to that loop so packed[i + 1] always exists.
+            if !debug_enabled {
+                while ext_to - ext_left - ext_right > 4 {
+                    if four_differences(
+                        encoded_query_concat_blastna_with_sentinels,
+                        search_seq_packed,
+                        q_right,
+                        s_off,
+                    ) != 0
+                    {
+                        return None;
+                    }
+                    q_right += 4;
+                    s_off += 4;
+                    ext_right += 4;
+                }
             }
             let mut s_idx = s_off / COMPRESSION_RATIO;
 
@@ -1226,3 +1294,7 @@ pub(super) fn off_diagonal_found(od: OffDiagonal<'_>) -> bool {
     }
     off_found
 }
+
+#[cfg(test)]
+#[path = "pair_extend_tests.rs"]
+mod packed_word_tests;

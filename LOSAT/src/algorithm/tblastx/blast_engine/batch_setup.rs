@@ -16,7 +16,7 @@
 //! what `search_query_batch` then reads under the same names.
 
 use super::{
-    diagnostics_enabled, generate_frames, lookup_protein_params_ungapped, trace_hsp_target,
+    diagnostics_enabled, lookup_protein_params_ungapped, selected_frames, trace_hsp_target,
     x_drop_raw_score, x_pair_par, x_query_frames, DiagnosticCounters, GeneticCode, KarlinParams,
     QueryContext, QueryFrame, SegMasker, Subjects, TblastxArgs, TbxScore,
 };
@@ -200,23 +200,18 @@ pub(super) fn query_frames(
     // Diagnostic (LOSAT_TIMING): the queries' six-frame translation for the common line
     // (utils/xtiming.rs). No NCBI counterpart.
     let t_translate = crate::utils::xtiming::clock();
-    let mut query_frames: Vec<Vec<QueryFrame>> = queries_raw
-        .iter()
-        .map(|r| generate_frames(r.seq(), query_code))
-        .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:200-215 (with
     // `-strand plus` contexts 3-5 of every query, with `minus` contexts 0-2, have length 0;
     // `s_QueryInfo_SetContext` at :65-87 gives such a context no letters in the buffer and no
     // separator, and marks it invalid)
-    // The frames of the strand that is not searched are dropped here, once per batch: the batch's
-    // buffer, lookup table, Karlin blocks, cutoffs and search spaces then hold the searched
-    // frames only, as NCBI's (a frame of no letters is already absent, `generate_frames`).
+    // Translate only the searched strands. The reverse frames read complementary
+    // codons backwards, so even a two-strand search needs no reverse copy of the query.
     let (plus, minus) = QueryStrand::from_option(&args.strand).searched();
-    if !(plus && minus) {
-        for frames in &mut query_frames {
-            frames.retain(|frame| if frame.frame > 0 { plus } else { minus });
-        }
-    }
+    let residues = crate::algorithm::tblastx::translation::x_codon_residues(query_code);
+    let mut query_frames: Vec<Vec<QueryFrame>> = queries_raw
+        .iter()
+        .map(|r| selected_frames(r.seq(), &residues, plus, minus))
+        .collect();
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Translate, t_translate);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:404-406

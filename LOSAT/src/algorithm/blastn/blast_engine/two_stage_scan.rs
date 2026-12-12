@@ -214,6 +214,14 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:451-497
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1482-1534
+    // Allocate on the first two-stage chunk, then reuse. The logical batch
+    // size and the before/after-word flush points are unchanged, including
+    // both templates of a discontiguous query.
+    if state.offset_pairs.len() < offset_array_size {
+        state
+            .offset_pairs
+            .resize(offset_array_size, OffsetPair::default());
+    }
     let offset_pairs = state.offset_pairs.as_mut_slice();
     let mut offset_pairs_len = 0usize;
 
@@ -305,11 +313,8 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             }
             if q_off_1 != 0 {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
-                offset_pairs[offset_pairs_len] = OffsetPair {
-                    q_off: q_off_1 as usize - 1,
-                    s_off: kmer_start,
-                    s_range,
-                };
+                offset_pairs[offset_pairs_len] =
+                    OffsetPair::from_lookup(q_off_1, kmer_start, s_range);
                 offset_pairs_len += 1;
             }
         });
@@ -321,11 +326,8 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 if debug_enabled {
                     *dbg_seeds_found += 1;
                 }
-                offset_pairs[offset_pairs_len] = OffsetPair {
-                    q_off: q_off_1 as usize - 1,
-                    s_off: kmer_start,
-                    s_range,
-                };
+                offset_pairs[offset_pairs_len] =
+                    OffsetPair::from_lookup(q_off_1, kmer_start, s_range);
                 offset_pairs_len += 1;
             });
         }
@@ -386,11 +388,8 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     if debug_enabled {
                         *dbg_seeds_found += 1;
                     }
-                    offset_pairs[offset_pairs_len] = OffsetPair {
-                        q_off: q_off_1 as usize - 1,
-                        s_off: kmer_start,
-                        s_range,
-                    };
+                    offset_pairs[offset_pairs_len] =
+                        OffsetPair::from_lookup(q_off_1, kmer_start, s_range);
                     offset_pairs_len += 1;
                 }
                 if offset_pairs_len >= offset_array_size {
@@ -546,11 +545,8 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                         if debug_enabled {
                             *dbg_seeds_found += 1;
                         }
-                        offset_pairs[offset_pairs_len] = OffsetPair {
-                            q_off: q_off_1 as usize - 1,
-                            s_off: kmer_start,
-                            s_range,
-                        };
+                        offset_pairs[offset_pairs_len] =
+                            OffsetPair::from_lookup(q_off_1, kmer_start, s_range);
                         offset_pairs_len += 1;
                     }
                     if offset_pairs_len >= offset_array_size {

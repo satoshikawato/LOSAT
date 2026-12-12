@@ -39,7 +39,7 @@ fn a_scaled_row_is_ncbis() {
     probs[1] = 0.5;
     probs[3] = 0.5;
     let mut matrix = [[0; BLASTAA_SIZE]];
-    scale_pssm::<XDropRedo>(&mut matrix, &[ratios], &[start], &probs, 0.5);
+    scale_pssm::<XDropRedo, false>(&mut matrix, &[ratios], &[start], &probs, 0.5);
     let row = matrix[0];
     assert_eq!(row[0], COMPO_SCORE_MIN);
     assert_eq!(row[1], 2);
@@ -155,4 +155,62 @@ fn all_zero_ratios_are_those_at_most_epsilon() {
     let mut row = [0.0; BLASTAA_SIZE];
     row[7] = 0.00011;
     assert!(!freq_ratios_all_zeros(&[row]));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1104-1158
+#[test]
+fn cached_pssm_scaling_matches_every_cell_and_lambda() {
+    let mut seed = 0x8328_717b_u32;
+    let mut draw = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        seed
+    };
+    let choices = [
+        0.0,
+        -0.0,
+        1.0,
+        0.125,
+        2.0,
+        3.5,
+        f64::from_bits(1),
+        f64::MAX,
+        0.9999999999999999,
+    ];
+    for n in [1_usize, 7, 61] {
+        let mut ratios = vec![[0.0; BLASTAA_SIZE]; n];
+        let mut start = vec![[-3; BLASTAA_SIZE]; n];
+        for (i, (row, scores)) in ratios.iter_mut().zip(&mut start).enumerate() {
+            for (v, score) in row.iter_mut().zip(scores.iter_mut()) {
+                *v = choices[draw() as usize % choices.len()];
+                *score = (draw() % 8) as i32 - 5;
+            }
+            scores[1] = 3;
+            scores[3] = -7;
+            scores[4] = COMPO_SCORE_MIN;
+            scores[ncbistdaa::STOP as usize] = -(i as i32) - 17;
+        }
+        let raw = PosMatrixInfo {
+            ratios: PosRatios::Raw(ratios),
+            start_matrix: start,
+            ungapped_lambda: 0.31 / 32.0,
+            gapped_k: 0.041,
+        };
+        let prepared = raw.clone().for_repeated_scaling::<XDropRedo>();
+        for _ in 0..9 {
+            let mut composition = [0.0; BLASTAA_SIZE];
+            for &j in &TRUE_CHAR_POSITIONS {
+                composition[j] = f64::from(draw() % 100 + 1);
+            }
+            let sum: f64 = composition.iter().sum();
+            for value in &mut composition {
+                *value /= sum;
+            }
+            let mut baseline = vec![[7; BLASTAA_SIZE]; n + 1];
+            let mut trial = baseline.clone();
+            let orig = pssm_composition_based_stats::<XDropRedo>(&mut baseline, &raw, &composition);
+            let new = pssm_composition_based_stats::<XDropRedo>(&mut trial, &prepared, &composition);
+            assert_eq!(orig.to_bits(), new.to_bits());
+            assert_eq!(baseline, trial);
+        }
+    }
 }

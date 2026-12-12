@@ -86,8 +86,9 @@ const POS_EPSILON: f64 = 0.0001;
 /// length, 28 columns).
 #[derive(Debug, Clone)]
 pub(crate) struct PosMatrixInfo {
-    /// `startFreqRatios`: the frequency ratios each row of the redo's PSSM is scaled from.
-    pub(crate) start_freq_ratios: Vec<[f64; BLASTAA_SIZE]>,
+    // The PSSM search reuses the same start matrix for all of a query's matches.
+    // RPS builds one matrix per profile and usually scales it only once.
+    ratios: PosRatios,
     /// `startMatrix`: the PSSM scaled by the redo's factor; its score range sets the score
     /// probabilities and its `*` column stays in every adjusted PSSM.
     pub(crate) start_matrix: Vec<[i32; BLASTAA_SIZE]>,
@@ -100,7 +101,42 @@ pub(crate) struct PosMatrixInfo {
     pub(crate) gapped_k: f64,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1104-1158
+// Only the inputs to the scaling that are constant across subjects are cached. The two
+// representations own the same allocation. Neither changes the PSSM saved by the caller.
+#[derive(Debug, Clone)]
+enum PosRatios {
+    Raw(Vec<[f64; BLASTAA_SIZE]>),
+    Logs {
+        rows: Vec<[f64; BLASTAA_SIZE]>,
+        range: (i32, i32),
+    },
+}
+
 impl PosMatrixInfo {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:403-415
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:806-828
+    /// Prepare a query for repeated scaling. A zero ratio is represented by negative infinity:
+    /// no nonzero f64 has that logarithm (even the smallest positive subnormal has a finite
+    /// log). A ratio of one therefore retains its true log of zero. The division by the
+    /// subject-specific lambda remains in the original loop, with the original precision.
+    pub(crate) fn for_repeated_scaling<C: RedoInstance>(mut self) -> Self {
+        if let PosRatios::Raw(mut rows) = self.ratios {
+            for ratio in rows.iter_mut().flatten() {
+                *ratio = if *ratio == 0.0 {
+                    f64::NEG_INFINITY
+                } else {
+                    (*ratio).glibc_ln()
+                };
+            }
+            self.ratios = PosRatios::Logs {
+                rows,
+                range: score_range::<C>(&self.start_matrix),
+            };
+        }
+        self
+    }
+
     /// `s_MatrixInfoInit` for a position-based search: the query `query` (NCBIstdaa, as the
     /// search holds it: O as X), the PSSM's frequency ratios `freq_ratios` (28 per position, 0.0
     /// where the PSSM has none), the score block `sbp` (the search matrix's), the scaling factor
@@ -124,7 +160,7 @@ impl PosMatrixInfo {
             return None;
         }
         Some(Self {
-            start_freq_ratios,
+            ratios: PosRatios::Raw(start_freq_ratios),
             start_matrix: scaled.start_matrix,
             ungapped_lambda: scaled.kbp_psi.lambda / scale_factor,
             gapped_k: scaled.gapped_k,
@@ -196,11 +232,11 @@ pub(crate) fn score_range<C: RedoInstance>(rows: &[[i32; BLASTAA_SIZE]]) -> (i32
 /// letter probabilities `subject_prob`, each position weighing `1/rows`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:921-940
-pub(crate) fn pssm_score_probs<C: RedoInstance>(
+fn pssm_score_probs(
     matrix: &[[i32; BLASTAA_SIZE]],
     subject_prob: &[f64; BLASTAA_SIZE],
+    (obs_min, obs_max): (i32, i32),
 ) -> ScoreProbs {
-    let (obs_min, obs_max) = score_range::<C>(matrix);
     let mut probs = vec![0.0; (obs_max - obs_min + 1) as usize];
     let one_pos_frac = 1.0 / (matrix.len() as f64);
     for row in matrix {
@@ -275,7 +311,7 @@ pub(crate) fn round_score<C: RedoInstance>(score: f64) -> i32 {
 /// U the row's C, `*` the start matrix's.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1025-1050
-pub(crate) fn scale_pssm<C: RedoInstance>(
+fn scale_pssm<C: RedoInstance, const LOGGED: bool>(
     matrix: &mut [[i32; BLASTAA_SIZE]],
     start_freq_ratios: &[[f64; BLASTAA_SIZE]],
     start_matrix: &[[i32; BLASTAA_SIZE]],
@@ -285,7 +321,16 @@ pub(crate) fn scale_pssm<C: RedoInstance>(
     for ((out, ratios), start) in matrix.iter_mut().zip(start_freq_ratios).zip(start_matrix) {
         let mut row = [0.0; BLASTAA_SIZE];
         for (score, &ratio) in row.iter_mut().zip(ratios) {
-            *score = freq_ratio_to_score::<C>(ratio, lambda);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:403-415
+            *score = if LOGGED {
+                if ratio == f64::NEG_INFINITY {
+                    COMPO_SCORE_MIN as f64
+                } else {
+                    ratio / lambda
+                }
+            } else {
+                freq_ratio_to_score::<C>(ratio, lambda)
+            };
         }
         let x_score = calc_x_score::<C>(&row, col_prob);
         row[ncbistdaa::X as usize] = x_score;
@@ -306,18 +351,33 @@ pub(crate) fn pssm_composition_based_stats<C: RedoInstance>(
     info: &PosMatrixInfo,
     subject_prob: &[f64; BLASTAA_SIZE],
 ) -> f64 {
-    let probs = pssm_score_probs::<C>(&info.start_matrix, subject_prob);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:921-940
+    let range = match &info.ratios {
+        PosRatios::Raw(_) => score_range::<C>(&info.start_matrix),
+        PosRatios::Logs { range, .. } => *range,
+    };
+    let probs = pssm_score_probs(&info.start_matrix, subject_prob, range);
     let ratio = lambda_ratio::<C>(probs, info.ungapped_lambda, false);
     // The ratio is at least 0.5 (`LambdaRatioLowerBound`), so NCBI's check that `LambdaRatio` is
     // above zero holds.
     let scaled_lambda = info.ungapped_lambda / ratio;
-    scale_pssm::<C>(
-        matrix,
-        &info.start_freq_ratios,
-        &info.start_matrix,
-        subject_prob,
-        scaled_lambda,
-    );
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1025-1050
+    match &info.ratios {
+        PosRatios::Raw(rows) => scale_pssm::<C, false>(
+            matrix,
+            rows,
+            &info.start_matrix,
+            subject_prob,
+            scaled_lambda,
+        ),
+        PosRatios::Logs { rows, .. } => scale_pssm::<C, true>(
+            matrix,
+            rows,
+            &info.start_matrix,
+            subject_prob,
+            scaled_lambda,
+        ),
+    }
     ratio
 }
 

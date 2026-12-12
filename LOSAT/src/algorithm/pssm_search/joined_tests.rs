@@ -83,9 +83,8 @@ fn joined_pssm_keeps_every_posting_at_block_and_overflow_boundaries() {
         group.scan(&subject, |lane, q, s| actual.push((lane, q, s)));
         let mut expected = Vec::new();
         for (s, word) in subject.windows(3).enumerate() {
-            let key = (usize::from(word[0]) << 10)
-                | (usize::from(word[1]) << 5)
-                | usize::from(word[2]);
+            let key =
+                (usize::from(word[0]) << 10) | (usize::from(word[1]) << 5) | usize::from(word[2]);
             for (lane, table) in tables[..width].iter().enumerate() {
                 for &q in table.get_hits(key) {
                     expected.push((lane, q, s as i32));
@@ -158,7 +157,11 @@ fn joined_pssm_matches_independent_profiles_and_diagonal_resets() {
     let mut subjects = vec![vec![], vec![1], vec![1, 8], vec![1, 8, 15], vec![27; 65]];
     subjects.extend(sequences);
     for uniform in [false, true] {
-        let masks = if uniform { [255; 4] } else { [63, 127, 127, 255] };
+        let masks = if uniform {
+            [255; 4]
+        } else {
+            [63, 127, 127, 255]
+        };
         let windows = if uniform { [40; 4] } else { [20, 32, 40, 48] };
         let profiles: Vec<_> = (0..4)
             .map(|lane| {
@@ -227,7 +230,10 @@ fn joined_pssm_matches_independent_profiles_and_diagonal_resets() {
         assert!(found.iter().all(|&hit| hit));
         batch.reset(&mut scratch);
         assert_eq!(scratch.offsets, windows);
-        assert!(scratch.diagonals.iter().all(|d| *d == DiagStruct::default()));
+        assert!(scratch
+            .diagonals
+            .iter()
+            .all(|d| *d == DiagStruct::default()));
     }
 }
 
@@ -236,7 +242,9 @@ fn joined_pssm_rejects_incompatible_scan_shapes() {
     let rows = rows_of(&[1, 2, 3, 4]);
     let table = build_pssm_lookup(&rows, 3, 18);
     let karlin = KarlinParams::default();
-    let mut profiles: Vec<_> = (0..5).map(|_| profile(&rows, &table, &karlin, 40)).collect();
+    let mut profiles: Vec<_> = (0..5)
+        .map(|_| profile(&rows, &table, &karlin, 40))
+        .collect();
     assert!(JoinedPssm::new(&profiles[..1], &[63]).is_none());
     assert!(JoinedPssm::new(&profiles, &[63; 5]).is_none());
     assert!(JoinedPssm::new(&profiles[..2], &[63]).is_none());

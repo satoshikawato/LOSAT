@@ -1441,7 +1441,11 @@ fn x_preliminary_protein_hsps_by_unit<
                             #[cfg(test)]
                             probe_seeds(unit, frame.frame, chunk_offset, filled);
                             two_hit.x_pairs_bf(
-                                frame.frame, chunk_offset, subject_sequence, filled, hits,
+                                frame.frame,
+                                chunk_offset,
+                                subject_sequence,
+                                filled,
+                                hits,
                             )
                         });
                     }

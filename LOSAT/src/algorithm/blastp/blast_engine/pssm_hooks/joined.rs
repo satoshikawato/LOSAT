@@ -78,19 +78,26 @@ pub(in super::super) fn coordinate<T: Send>(
     count: usize,
     work: impl Fn(usize, &SearchPool<'_>) -> T + Sync,
 ) -> Vec<T> {
-    let group = Group(Mutex::new(Round { live: count, waiting: Vec::with_capacity(count) }));
-    let mut results: Vec<_> = pool.install(|| {
-        assert!(count <= rayon::current_num_threads());
-        rayon::broadcast(|ctx| {
-            let index = ctx.index();
-            if index >= count {
-                return None;
-            }
-            let _participant = Participant(&group, database);
-            let serial = SearchPool::x_serial();
-            Some((index, work(index, &serial.x_with_ext(&group))))
+    let group = Group(Mutex::new(Round {
+        live: count,
+        waiting: Vec::with_capacity(count),
+    }));
+    let mut results: Vec<_> = pool
+        .install(|| {
+            assert!(count <= rayon::current_num_threads());
+            rayon::broadcast(|ctx| {
+                let index = ctx.index();
+                if index >= count {
+                    return None;
+                }
+                let _participant = Participant(&group, database);
+                let serial = SearchPool::x_serial();
+                Some((index, work(index, &serial.x_with_ext(&group))))
+            })
         })
-    }).into_iter().flatten().collect();
+        .into_iter()
+        .flatten()
+        .collect();
     results.sort_unstable_by_key(|pair| pair.0);
     results.into_iter().map(|pair| pair.1).collect()
 }
@@ -103,12 +110,15 @@ pub(super) fn submit(
 ) -> Option<Hits> {
     let group = pool.x_ext::<Group>()?;
     let (reply, recv) = mpsc::channel();
-    group.arrive(database, Some(Request {
-        profile: OwnedPssmPrelim::new(prelim),
-        diag_mask: run.diag_mask,
-        capacity: run.prelim_hitlist_size,
-        reply,
-    }));
+    group.arrive(
+        database,
+        Some(Request {
+            profile: OwnedPssmPrelim::new(prelim),
+            diag_mask: run.diag_mask,
+            capacity: run.prelim_hitlist_size,
+            reply,
+        }),
+    );
     loop {
         match recv.try_recv() {
             Ok(hits) => return Some(hits),
@@ -133,7 +143,9 @@ impl PrelimSink for Collect<'_> {
     fn add(&mut self, result: &mut BlastpSubjectResult) {
         for (lane, list) in result.x_compact_hsp_lists.drain(..) {
             let limit = self.requests[lane].capacity;
-            self.results[lane].get_or_insert_with(|| BlastpHitList::new(limit)).update(list);
+            self.results[lane]
+                .get_or_insert_with(|| BlastpHitList::new(limit))
+                .update(list);
         }
     }
 }
@@ -153,20 +165,28 @@ fn search(database: &database::BlastpDatabase, jobs: &[Request]) -> Option<Vec<H
     };
     let failed = AtomicBool::new(false);
     database::parallel_blocks(
-        database, window, database::BLOCK_BYTES, 2 * rayon::current_num_threads(),
+        database,
+        window,
+        database::BLOCK_BYTES,
+        2 * rayon::current_num_threads(),
         &|| joined.scratch(),
         &|scratch, first| joined.reset_for_block(scratch, first),
         &|scratch, oid, subject, out| {
             out.reset(oid);
-            joined.search_subject(scratch, oid as u32, subject.aa_seq, subject.aa_len, |lane, result| {
-                match result {
+            joined.search_subject(
+                scratch,
+                oid as u32,
+                subject.aa_seq,
+                subject.aa_len,
+                |lane, result| match result {
                     Ok(Some(hits)) => out.x_compact_hsp_lists.push((lane, hits)),
                     Ok(None) => {}
                     Err(_) => failed.store(true, Ordering::Relaxed),
-                }
-            });
+                },
+            );
         },
         &mut collector,
-    ).ok()?;
+    )
+    .ok()?;
     (!failed.load(Ordering::Relaxed)).then_some(collector.results)
 }

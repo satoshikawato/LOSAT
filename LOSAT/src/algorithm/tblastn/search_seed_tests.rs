@@ -1487,7 +1487,9 @@ fn x_cell_hits(table: &XCompressedLookup, index: usize) -> Vec<i32> {
             }
         }
         XCompressedLookup::Wide(table) => table.cell(index).to_vec(),
-        XCompressedLookup::Flat(table) => table.cell(index).iter().copied().map(i32::from).collect(),
+        XCompressedLookup::Flat(table) => {
+            table.cell(index).iter().copied().map(i32::from).collect()
+        }
     }
 }
 
@@ -1698,11 +1700,19 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
         // Include the production table built directly with narrow offsets. This
         // checks its pair order against the wide build at both tested capacities.
         if word == 5 {
-            let built = narrow_side.table(|| {
-                x_build_compressed(
-                    &query_refs, None, false, threshold, ScoringMatrix::Blosum62, word, None,
-                )
-            }).unwrap();
+            let built = narrow_side
+                .table(|| {
+                    x_build_compressed(
+                        &query_refs,
+                        None,
+                        false,
+                        threshold,
+                        ScoringMatrix::Blosum62,
+                        word,
+                        None,
+                    )
+                })
+                .unwrap();
             tables.push(built);
             let reference =
                 try_build_blosum62_compressed_lookup(word, threshold, &query, &locations)

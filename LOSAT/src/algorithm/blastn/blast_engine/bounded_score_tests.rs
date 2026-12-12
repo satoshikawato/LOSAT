@@ -26,7 +26,11 @@ fn packed_score_bound_never_rejects_a_passing_alignment() {
         for b in &mut query {
             *b = byte() & if round % 7 == 0 { 15 } else { 3 };
         }
-        let k = if round % 3 == 0 { 11 + byte() as usize % 30 } else { 11 };
+        let k = if round % 3 == 0 {
+            11 + byte() as usize % 30
+        } else {
+            11
+        };
         let q = byte() as usize % (129 - k);
         let s = byte() as usize % (129 - k);
         for j in 0..k {
@@ -38,9 +42,22 @@ fn packed_score_bound_never_rejects_a_passing_alignment() {
         }
         let x = 7 + round % 10;
         let score = extend_gapped_heuristic_with_scratch(
-            &query, &packed, 128, q + 3, s + 3, 1, 1, -3,
-            &matrix, 5, 2, x, &mut scratch, true,
-        ).4;
+            &query,
+            &packed,
+            128,
+            q + 3,
+            s + 3,
+            1,
+            1,
+            -3,
+            &matrix,
+            5,
+            2,
+            x,
+            &mut scratch,
+            true,
+        )
+        .4;
         assert!(!below(&query, &packed, 128, q + 3, s + 3, x, score));
         if below(&query, &packed, 128, q + 3, s + 3, x, 17) {
             assert!(score < 17);

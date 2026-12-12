@@ -965,11 +965,11 @@ impl<'a> XTwoHit<'a> {
         hits: &mut Vec<InitHsp>,
         mut trace: impl FnMut(&[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair]),
     ) -> bool {
+        use super::search_seed::XPlanLookup;
         use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
         use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
             XBxCompressedLookup, X_TBLASTN,
         };
-        use super::search_seed::XPlanLookup;
         let length = subject_sequence.len();
         if !matches!(ranges, [(0, end)] if *end == length as i32)
             || length < self.word_size
@@ -993,7 +993,9 @@ impl<'a> XTwoHit<'a> {
                 None
             }
             XPlanLookup::Compressed(table) => match table.as_ref() {
-                XBxCompressedLookup::Flat(table) if self.word_size == table.word_length as usize => {
+                XBxCompressedLookup::Flat(table)
+                    if self.word_size == table.word_length as usize =>
+                {
                     Some(table)
                 }
                 _ => return false,
@@ -1007,7 +1009,10 @@ impl<'a> XTwoHit<'a> {
         macro_rules! scan {
             ($cells:ident) => {{
                 let mut take = |q: u32, s: i32| {
-                    let pair = BlastOffsetPair { q_off: q, s_off: s as u32 };
+                    let pair = BlastOffsetPair {
+                        q_off: q,
+                        s_off: s as u32,
+                    };
                     let one = std::slice::from_ref(&pair);
                     trace(one);
                     if super::x_tbn_hitbf::x_hits_steps(
@@ -1016,7 +1021,8 @@ impl<'a> XTwoHit<'a> {
                         self.window,
                         self.word_size as i32,
                         one,
-                    ) == 0 {
+                    ) == 0
+                    {
                         self.flat_candidate(
                             $cells,
                             frame,
@@ -1033,7 +1039,10 @@ impl<'a> XTwoHit<'a> {
                     // The same unmasked range and single-cell hit order as
                     // s_BlastAaScanSubject, without the offset array.
                     crate::algorithm::blastp::x_seed_fused::x_scan_cells_bf(
-                        table.as_ref(), residues, length, |s, offsets| {
+                        table.as_ref(),
+                        residues,
+                        length,
+                        |s, offsets| {
                             for &q in offsets {
                                 take(q as u32, s);
                             }

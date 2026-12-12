@@ -648,7 +648,8 @@ impl ShortChains {
         let lookup = &group.lookup;
         if lookup.word_length != 3
             || lookup.charsize != 5
-            || lookup.alphabet_size != crate::algorithm::tblastx::lookup::LOOKUP_ALPHABET_SIZE as i32
+            || lookup.alphabet_size
+                != crate::algorithm::tblastx::lookup::LOOKUP_ALPHABET_SIZE as i32
             || x_unit_span(group) > usize::from(u16::MAX)
             || lookup.longest_chain <= 0
             || lookup.longest_chain as u32 > u32::MAX >> START_BITS
@@ -727,8 +728,7 @@ fn scan_flat<S: XInitSink, M: TbxScore, const SENT: usize>(
     sink: &mut S,
 ) {
     for (s, word) in h.subject.windows(3).enumerate() {
-        let key =
-            (usize::from(word[0]) << 10) | (usize::from(word[1]) << 5) | usize::from(word[2]);
+        let key = (usize::from(word[0]) << 10) | (usize::from(word[1]) << 5) | usize::from(word[2]);
         let shift = h.subject.len() - 1 - s;
         for &offset in chains.hits(key) {
             let cell = &mut diag[shift + usize::from(offset)];

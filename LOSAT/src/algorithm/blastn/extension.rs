@@ -419,8 +419,17 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
 ) -> UngappedData {
     extend_approx_from_word(
-        q_seq, s_seq_packed, q_off, s_off, s_match_end, subject_len, x_dropoff,
-        score_table, reduced_cutoff, matrix, DirectWord::default(),
+        q_seq,
+        s_seq_packed,
+        q_off,
+        s_off,
+        s_match_end,
+        subject_len,
+        x_dropoff,
+        score_table,
+        reduced_cutoff,
+        matrix,
+        DirectWord::default(),
     )
 }
 

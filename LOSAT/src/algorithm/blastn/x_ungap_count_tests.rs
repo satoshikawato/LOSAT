@@ -253,15 +253,38 @@ fn full_width_words_match_all_ungapped_results_at_every_alignment() {
                 }
                 for drop in [0, 12, 28, -1, i32::MIN] {
                     assert_eq!(
-                        key(extend_counted_from_word(&query, &packed, q, s, size, drop, &matrix, word)),
-                        key(extend_hit_ungapped_exact_ported(&query, &packed, q, s, size, drop, &matrix)),
+                        key(extend_counted_from_word(
+                            &query, &packed, q, s, size, drop, &matrix, word
+                        )),
+                        key(extend_hit_ungapped_exact_ported(
+                            &query, &packed, q, s, size, drop, &matrix
+                        )),
                     );
                     for cutoff in [0, 23, i32::MAX] {
                         let ordinary = extend_hit_ungapped_approx_ncbi(
-                            &query, &packed, q, s, s + width, size, drop, &table, cutoff, &matrix,
+                            &query,
+                            &packed,
+                            q,
+                            s,
+                            s + width,
+                            size,
+                            drop,
+                            &table,
+                            cutoff,
+                            &matrix,
                         );
                         let skipped = extend_approx_from_word(
-                            &query, &packed, q, s, s + width, size, drop, &table, cutoff, &matrix, word,
+                            &query,
+                            &packed,
+                            q,
+                            s,
+                            s + width,
+                            size,
+                            drop,
+                            &table,
+                            cutoff,
+                            &matrix,
+                            word,
                         );
                         assert_eq!(key(ordinary), key(skipped), "width={width} n={n} X={drop}");
                     }

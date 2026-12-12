@@ -10,7 +10,7 @@
 //! every profile observes the same events and state as in an independent scan.
 
 use super::{
-    x_test_hit, BlastAaLookupTable, BlastpHspList, DiagStruct, EvenGapLinkParams, EvalueStats,
+    x_test_hit, BlastAaLookupTable, BlastpHspList, DiagStruct, EvalueStats, EvenGapLinkParams,
     JoinedPssmScratch, KarlinParams, LinkContext, PssmPrelim, PssmRows, PssmSubjectScratch,
     WindowPastPssm, XPrelimHsp, BLASTAA_SIZE,
 };

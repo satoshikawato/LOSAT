@@ -433,7 +433,10 @@ pub(super) fn pssm_prelim(
     }
     // A single round, or a query outside a shared search.
     let triplets = PackedTriplets::new(table, window);
-    let prelim = PssmPrelim { triplets: triplets.as_ref(), ..prelim };
+    let prelim = PssmPrelim {
+        triplets: triplets.as_ref(),
+        ..prelim
+    };
     let diag_mask = run.diag_mask;
     let subject_space_overflow = crate::stats::setup::SubjectSpaceOverflow::default();
     // A gapped start whose window passes the PSSM's last row, where NCBI's search crashes: the

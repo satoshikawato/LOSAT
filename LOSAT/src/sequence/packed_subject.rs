@@ -522,6 +522,7 @@ impl PackedNucleotide {
 
     /// The bases `[from, from + out.len())` as packed, one `A`, `C`, `G` or `T` each (an ambiguous
     /// base as resolved): the letters of `codes_into`'s codes.
+    #[cfg(test)]
     #[inline]
     pub fn bases_into(&self, from: usize, out: &mut [u8]) {
         self.view().bases_into(from, out)

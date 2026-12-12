@@ -214,9 +214,8 @@ impl<'a> Subjects<'a> {
                 // Keep all the original fetch and ambiguity checks. Only
                 // preliminary translation sees these resolved bases.
                 let frames = packed_tblastx_frames(sequence.packed(), length, table);
-                let of_letters = sequence.with_view(|view| {
-                    !hard && !unread && view.ambiguity_runs().is_empty()
-                });
+                let of_letters =
+                    sequence.with_view(|view| !hard && !unread && view.ambiguity_runs().is_empty());
                 Ok(Some((
                     length,
                     frames,

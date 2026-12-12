@@ -185,9 +185,10 @@ pub(super) fn search_rounds(
         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
         crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
             #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-            if let Some(database) = subject_source.database().filter(|db| {
-                joined::eligible(args, plan, &batches, db, outputs, pool)
-            }) {
+            if let Some(database) = subject_source
+                .database()
+                .filter(|db| joined::eligible(args, plan, &batches, db, outputs, pool))
+            {
                 return joined::drive(
                     args,
                     plan,

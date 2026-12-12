@@ -364,7 +364,9 @@ fn packed_frames_match_window_translation_across_code_changes() {
             );
             let got = packed_tblastx_frames(store.packed(), len, &code);
             assert_same(&got, &reference, "packed preliminary translation");
-            assert!(got.iter().all(|f| f.aa_seq_nomask.is_none() && f.seg_masks.is_empty()));
+            assert!(got
+                .iter()
+                .all(|f| f.aa_seq_nomask.is_none() && f.seg_masks.is_empty()));
         }
     }
 }

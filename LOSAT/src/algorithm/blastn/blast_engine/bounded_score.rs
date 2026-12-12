@@ -82,9 +82,7 @@ pub(super) fn below(
     // The alignment anchor is in bounds, so the normal aligner never
     // backs it up by four. Compare raw letters, including ambiguities.
     let bases = |b: u8| [b >> 6, b >> 4 & 3, b >> 2 & 3, b & 3];
-    if query[q - 4..q] != bases(subject[s / 4 - 1])
-        || query[q..q + 4] != bases(subject[s / 4])
-    {
+    if query[q - 4..q] != bases(subject[s / 4 - 1]) || query[q..q + 4] != bases(subject[s / 4]) {
         return false;
     }
     // An edge tile has fewer real rows. Missing columns can be
@@ -150,7 +148,11 @@ fn side<const REVERSE: bool>(
                 _mm_add_epi8(h, _mm_set1_epi8(1)),
                 _mm_andnot_si128(is_match, _mm_set1_epi8(4)),
             );
-            e = if REVERSE { _mm_slli_si128::<1>(e) } else { _mm_srli_si128::<1>(e) };
+            e = if REVERSE {
+                _mm_slli_si128::<1>(e)
+            } else {
+                _mm_srli_si128::<1>(e)
+            };
             h = _mm_max_epu8(_mm_andnot_si128(_mm_cmpeq_epi8(h, zero), diag), e);
             // Horizontal affine gap: open from each source one column
             // away, then take the decayed prefix maximum. Distances
@@ -159,7 +161,11 @@ fn side<const REVERSE: bool>(
             // so it cannot survive X-drop anywhere in the real DP.
             macro_rules! shift {
                 ($v:expr, $n:literal) => {
-                    if REVERSE { _mm_srli_si128::<$n>($v) } else { _mm_slli_si128::<$n>($v) }
+                    if REVERSE {
+                        _mm_srli_si128::<$n>($v)
+                    } else {
+                        _mm_slli_si128::<$n>($v)
+                    }
                 };
             }
             let mut f = shift!(_mm_subs_epu8(h, _mm_set1_epi8(7)), 1);

@@ -93,10 +93,17 @@ impl DirectWord {
     #[inline]
     pub(crate) fn contiguous(k: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> Self {
         let reward = matrix[0];
-        if (4..=12).contains(&k) && reward > 0
-            && matrix[17] == reward && matrix[34] == reward && matrix[51] == reward
+        if (4..=12).contains(&k)
+            && reward > 0
+            && matrix[17] == reward
+            && matrix[34] == reward
+            && matrix[51] == reward
         {
-            Self { len: k, score: reward.wrapping_mul(k as i32), bounded: false }
+            Self {
+                len: k,
+                score: reward.wrapping_mul(k as i32),
+                bounded: false,
+            }
         } else {
             Self::default()
         }

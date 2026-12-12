@@ -16,7 +16,9 @@ use anyhow::Result;
 use rayon::prelude::*;
 
 use super::super::{database::BlastpDatabase, pssm_hooks};
-use super::{write_converged, BlastpApp, PsiRoundPlan, QueryBatches, ResolvedBlastpArgs, RoundFiles};
+use super::{
+    write_converged, BlastpApp, PsiRoundPlan, QueryBatches, ResolvedBlastpArgs, RoundFiles,
+};
 use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
 use crate::report::ostream::ReportWrite;
 use crate::utils::threading::SearchPool;
@@ -187,7 +189,10 @@ impl Write for Recorder<'_> {
         } else {
             Action::Output
         };
-        self.report.lock().expect("round output").record(action, bytes);
+        self.report
+            .lock()
+            .expect("round output")
+            .record(action, bytes);
         Ok(bytes.len())
     }
 
@@ -197,7 +202,10 @@ impl Write for Recorder<'_> {
         } else {
             Action::FlushOutput
         };
-        self.report.lock().expect("round output").record(action, &[]);
+        self.report
+            .lock()
+            .expect("round output")
+            .record(action, &[]);
         Ok(())
     }
 }
@@ -276,7 +284,8 @@ pub(super) fn drive(
         });
         assert_eq!(reports.len(), count);
         for report in reports {
-            let Some(report) = report.filter(|_| !crate::ncbi_exception::main_diag_failbit()) else {
+            let Some(report) = report.filter(|_| !crate::ncbi_exception::main_diag_failbit())
+            else {
                 return run(first..batches, pool, outputs, files, None);
             };
             report.replay(outputs)?;

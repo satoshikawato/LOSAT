@@ -1859,7 +1859,15 @@ fn flat_two_hit_stream_matches_buffered_units_and_state() {
         for packed in [false, true] {
             let make = || {
                 XTwoHit::x_with_layout(
-                    packed, None, &query, &contexts, &[16], &[24], ScoringMatrix::Blosum62, 40, word,
+                    packed,
+                    None,
+                    &query,
+                    &contexts,
+                    &[16],
+                    &[24],
+                    ScoringMatrix::Blosum62,
+                    40,
+                    word,
                 )
             };
             let mut buffered = make();
@@ -1880,12 +1888,24 @@ fn flat_two_hit_stream_matches_buffered_units_and_state() {
                 let mut seeds = Vec::new();
                 let before = streamed.x_table();
                 assert!(!streamed.try_flat_two_hit(
-                    &plan.lookup, &[(1, 9)], frame.frame, 0, residues, subject, &mut hits,
+                    &plan.lookup,
+                    &[(1, 9)],
+                    frame.frame,
+                    0,
+                    residues,
+                    subject,
+                    &mut hits,
                     |_| panic!("irregular range entered the direct scan")
                 ));
                 assert_eq!(streamed.x_table(), before);
                 assert!(streamed.try_flat_two_hit(
-                    &plan.lookup, ranges, frame.frame, 0, residues, subject, &mut hits,
+                    &plan.lookup,
+                    ranges,
+                    frame.frame,
+                    0,
+                    residues,
+                    subject,
+                    &mut hits,
                     |filled| seeds.extend(filled.iter().map(|p| (p.q_off, p.s_off))),
                 ));
                 assert_eq!(seeds, expected_pairs);

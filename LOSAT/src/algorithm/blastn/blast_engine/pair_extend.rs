@@ -34,10 +34,9 @@ use super::neg_window::NegSteps;
 use super::prelim_subject::ScanBatch;
 use super::x_bn_ext_first;
 use super::{
-    blastn_trace, extend_hit_ungapped_approx_ncbi,
-    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_dc_csr, x_push_ungapped,
-    DiagHashTable, DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit,
-    COMPRESSION_RATIO, X_HIT_AHEAD,
+    blastn_trace, extend_hit_ungapped_approx_ncbi, mask_lookup_index, packed_kmer_at_seed_mask,
+    type_of_word, x_dc_csr, x_push_ungapped, DiagHashTable, DiagStruct, OffsetPair, SmallNaWord,
+    SubjectChunk, UngappedHit, COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
 use crate::algorithm::blastn::x_ungap_count::{extend_counted_from_word, DirectWord};
@@ -179,7 +178,8 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         && scan.word_length == scan.lut_word_length
         && scan.scan_range == 0
         && x.small_na_word.is_none()
-        && !scan.diagnostics && !scan.timing_enabled
+        && !scan.diagnostics
+        && !scan.timing_enabled
         && scan.query_context_index.x_o1.is_some()
     {
         let pairs = &offset_pairs[..*offset_pairs_len];
@@ -250,7 +250,11 @@ fn full_words<const TWO: bool, N>(
     let insert_window = scan.diag_hash_window;
     for (i, pair) in pairs.iter().enumerate() {
         if !TWO && x.x_hit_prefetch && i + X_HIT_AHEAD < pairs.len() {
-            x_dc_csr::prefetch(query.as_ptr().wrapping_add(pairs[i + X_HIT_AHEAD].q_off as usize));
+            x_dc_csr::prefetch(
+                query
+                    .as_ptr()
+                    .wrapping_add(pairs[i + X_HIT_AHEAD].q_off as usize),
+            );
         }
         let q = pair.q_off as usize;
         let s = pair.s_off as usize;
@@ -265,7 +269,8 @@ fn full_words<const TWO: bool, N>(
             hash.retrieve_below::<false>(diag, &scan.x_lv_seeds, start_pos)
         } else {
             hash.retrieve(diag)
-        }.unwrap_or((0, 0, false));
+        }
+        .unwrap_or((0, 0, false));
         if start < last {
             continue;
         }
@@ -277,14 +282,25 @@ fn full_words<const TWO: bool, N>(
 
         let context = scan.query_context_index.context_for_offset(q);
         let ctx = &scan.query_contexts[context];
-        debug_assert!(q >= ctx.query_offset as usize && q + k <= ctx.query_offset as usize + ctx.len);
+        debug_assert!(
+            q >= ctx.query_offset as usize && q + k <= ctx.query_offset as usize + ctx.len
+        );
         let drop = scan.x_dropoff_scores[context];
         let hit = if scan.exact_ungapped {
             extend_counted_from_word(query, packed, q, s, x.s_len, drop, matrix, word)
         } else {
             extend_approx_from_word(
-                query, packed, q, s, end, x.s_len, drop, scan.nucl_score_table,
-                scan.reduced_cutoff_scores[context], matrix, word,
+                query,
+                packed,
+                q,
+                s,
+                end,
+                x.s_len,
+                drop,
+                scan.nucl_score_table,
+                scan.reduced_cutoff_scores[context],
+                matrix,
+                word,
             )
         };
         if hit.score >= scan.cutoff_scores[context] {
@@ -293,7 +309,12 @@ fn full_words<const TWO: bool, N>(
                 UngappedHit::saved(context as u32, ctx, q, s, &hit),
             );
             hash.insert_plain(
-                diag, (hit.s_start + hit.length + offset) as i32, 0, true, start, insert_window,
+                diag,
+                (hit.s_start + hit.length + offset) as i32,
+                0,
+                true,
+                start,
+                insert_window,
             );
         } else {
             hash.insert_inl::<false>(diag, level, k as i32, false, start, insert_window);

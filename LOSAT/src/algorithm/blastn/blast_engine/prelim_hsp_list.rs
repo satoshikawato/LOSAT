@@ -383,8 +383,10 @@ pub(super) fn gapped_score_list(
         && batch.matrix_only
         && (gap_open, gap_extend) == (5, 2)
         && !blastn_trace_enabled
-        && !batch.debug_mode && !batch.blastn_debug
-        && batch.timing_ref.is_none() && !verbose
+        && !batch.debug_mode
+        && !batch.blastn_debug
+        && batch.timing_ref.is_none()
+        && !verbose
         && !cfg!(feature = "xstats")
         && !crate::utils::xenv::debug_coords_is_ok()
         && bounded_score::supports(score_matrix);
@@ -588,15 +590,17 @@ pub(super) fn gapped_score_list(
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2959-2963 (x_dropoff limited by ungapped score)
                     let x_drop_score_only = x_drop_gapped.min(uh.score());
                     #[cfg(target_arch = "x86_64")]
-                    if use_bound && bounded_score::below(
-                        q_seq_blastna,
-                        s_seq_score,
-                        subject_len,
-                        seed_qs,
-                        seed_ss,
-                        x_drop_score_only,
-                        cutoff_score,
-                    ) {
+                    if use_bound
+                        && bounded_score::below(
+                            q_seq_blastna,
+                            s_seq_score,
+                            subject_len,
+                            seed_qs,
+                            seed_ss,
+                            x_drop_score_only,
+                            cutoff_score,
+                        )
+                    {
                         // The ordinary branch increments this counter then
                         // rejects before any interval-tree or HSP update.
                         dbg_gapped_calls += 1;

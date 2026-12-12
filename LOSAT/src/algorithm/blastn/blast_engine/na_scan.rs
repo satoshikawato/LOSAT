@@ -30,8 +30,8 @@ use super::pair_extend;
 use super::prelim_subject::ScanBatch;
 use super::{
     blastn_trace, diag_hash_insert_window, extend_hit_ungapped_approx_ncbi,
-    scan_subject_kmers_with_ranges, select_mb_scan_kind, x_push_ungapped, DiagHashTable, DiagStruct,
-    SubjectChunk, UngappedHit,
+    scan_subject_kmers_with_ranges, select_mb_scan_kind, x_push_ungapped, DiagHashTable,
+    DiagStruct, SubjectChunk, UngappedHit,
 };
 use crate::algorithm::blastn::x_ungap_count::{extend_counted_from_word, DirectWord};
 

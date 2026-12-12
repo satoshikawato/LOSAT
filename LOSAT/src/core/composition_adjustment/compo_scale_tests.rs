@@ -208,7 +208,8 @@ fn cached_pssm_scaling_matches_every_cell_and_lambda() {
             let mut baseline = vec![[7; BLASTAA_SIZE]; n + 1];
             let mut trial = baseline.clone();
             let orig = pssm_composition_based_stats::<XDropRedo>(&mut baseline, &raw, &composition);
-            let new = pssm_composition_based_stats::<XDropRedo>(&mut trial, &prepared, &composition);
+            let new =
+                pssm_composition_based_stats::<XDropRedo>(&mut trial, &prepared, &composition);
             assert_eq!(orig.to_bits(), new.to_bits());
             assert_eq!(baseline, trial);
         }

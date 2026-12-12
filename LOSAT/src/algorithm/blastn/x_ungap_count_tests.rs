@@ -169,8 +169,7 @@ fn direct_word_matches_ported_ungapped_walk() {
                 query[q + j] = (packed[p / 4] >> (2 * (3 - p % 4))) & 3;
             }
             for drop in [1, 5, 40, i32::MIN] {
-                let got =
-                    extend_counted_from_word(&query, &packed, q, s, n, drop, &matrix, word);
+                let got = extend_counted_from_word(&query, &packed, q, s, n, drop, &matrix, word);
                 let expected =
                     extend_hit_ungapped_exact_ported(&query, &packed, q, s, n, drop, &matrix);
                 assert_eq!(key(got), key(expected));

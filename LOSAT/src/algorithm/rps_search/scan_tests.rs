@@ -522,13 +522,10 @@ fn direct_postings_reproduce_bucket_order_and_skip_empty_groups() {
             let mut first = 0;
             let mut next = usize::MAX;
             while first < postings.len() {
-                let (resume, past) = postings.visit_pass(
-                    &table.view(),
-                    group,
-                    first,
-                    limit,
-                    |s, q| actual.push(((q + group * GROUP_ROWS) as u32, s as u32)),
-                );
+                let (resume, past) =
+                    postings.visit_pass(&table.view(), group, first, limit, |s, q| {
+                        actual.push(((q + group * GROUP_ROWS) as u32, s as u32))
+                    });
                 assert!(resume > first);
                 first = resume;
                 next = next.min(past);

@@ -100,13 +100,14 @@ impl DirectWord {
             Self {
                 len: k,
                 score: reward.wrapping_mul(k as i32),
-                bounded: reward == 1 && (0..16).all(|q| {
-                    (0..4).all(|s| {
-                        let v = matrix[q * 16 + s];
-                        let upper = if (q < 4 && q != s) || q == 15 { -3 } else { 1 };
-                        (i32::MIN / 2..=upper).contains(&v)
-                    })
-                }),
+                bounded: reward == 1
+                    && (0..16).all(|q| {
+                        (0..4).all(|s| {
+                            let v = matrix[q * 16 + s];
+                            let upper = if (q < 4 && q != s) || q == 15 { -3 } else { 1 };
+                            (i32::MIN / 2..=upper).contains(&v)
+                        })
+                    }),
             }
         } else {
             Self::default()
@@ -158,12 +159,11 @@ fn mismatches(query: &[u8], packed: &[u8], q: usize, s: usize) -> u8 {
     let i = s / 4;
     let three = u32::from_be_bytes([0, packed[i], packed[i + 1], packed[i + 2]]);
     let pair = (three >> (8 - 2 * (s % 4))) as u16;
-    let bases = u64::from(UNPACK[(pair >> 8) as usize])
-        | (u64::from(UNPACK[(pair & 255) as usize]) << 32);
+    let bases =
+        u64::from(UNPACK[(pair >> 8) as usize]) | (u64::from(UNPACK[(pair & 255) as usize]) << 32);
     let letters = u64::from_le_bytes(query[q..q + 8].try_into().unwrap());
-    let bits = ((letters ^ bases) + 15 * ONES)
-        & (!(letters + 12 * ONES) | (letters + ONES))
-        & (16 * ONES);
+    let bits =
+        ((letters ^ bases) + 15 * ONES) & (!(letters + 12 * ONES) | (letters + ONES)) & (16 * ONES);
     ((bits >> 4).wrapping_mul(0x0102_0408_1020_4080) >> 56) as u8
 }
 
@@ -187,8 +187,12 @@ impl DirectWord {
         x: i32,
         cutoff: i32,
     ) -> bool {
-        if !self.bounded || !(0..24).contains(&x) || cutoff <= self.score
-            || q < 8 || s < 8 || query.len().saturating_sub(q) < self.len + 8
+        if !self.bounded
+            || !(0..24).contains(&x)
+            || cutoff <= self.score
+            || q < 8
+            || s < 8
+            || query.len().saturating_sub(q) < self.len + 8
             || subject_len.saturating_sub(s) <= self.len + 8
         {
             return false;

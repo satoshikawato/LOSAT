@@ -463,9 +463,11 @@ pub(super) fn x_serial_unpacked(
 pub(super) fn can_inline(words: &Words<'_>, positions: usize) -> bool {
     let limit = super::x_dc_csr::SPILL as usize;
     positions < limit
-        && words.queries_blastna.iter().zip(words.query_offsets).all(|(seq, &start)| {
-            (start.max(0) as usize).saturating_add(seq.len()) < limit
-        })
+        && words
+            .queries_blastna
+            .iter()
+            .zip(words.query_offsets)
+            .all(|(seq, &start)| (start.max(0) as usize).saturating_add(seq.len()) < limit)
 }
 
 /// EXPERIMENT (LOSAT_X_BNCSRPACK): `serial` with a packed head (newest first): the count pass into

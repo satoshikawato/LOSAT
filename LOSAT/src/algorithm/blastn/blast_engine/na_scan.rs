@@ -389,8 +389,12 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                 // The low-score branch below records the unextended word
                 // end, flag zero and the word length, exactly as this
                 // existing rejection path. Keep all diagnostic walks.
-                if hit_ready && !off_found && exact_ungapped
-                    && !debug_enabled && !blastn_trace_enabled && !timing_enabled
+                if hit_ready
+                    && !off_found
+                    && exact_ungapped
+                    && !debug_enabled
+                    && !blastn_trace_enabled
+                    && !timing_enabled
                     && direct_word.below_cutoff(
                         encoded_query_concat_blastna,
                         search_seq_packed,

@@ -631,12 +631,7 @@ pub(super) const SPILL: u32 = 1 << 31;
 /// precisely the counted number of nonzero 1-based query positions.
 /// For an inline head both the query positions and storage fit below SPILL.
 #[inline(always)]
-pub(super) unsafe fn place_packed(
-    head: *mut u32,
-    qs: *mut u32,
-    q_off_1: u32,
-    inline: bool,
-) {
+pub(super) unsafe fn place_packed(head: *mut u32, qs: *mut u32, q_off_1: u32, inline: bool) {
     // SAFETY: the sum pass initialized this rank. A singleton is written
     // just once. A collision cursor decrements to the first element,
     // never overwriting its length at first - 1.

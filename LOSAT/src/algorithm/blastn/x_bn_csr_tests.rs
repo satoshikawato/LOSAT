@@ -442,7 +442,13 @@ fn sparse_build_keeps_full_width_query_offsets_and_collision_order() {
     let cells = 1 << (2 * lut);
     for first in [0, i32::MAX] {
         let case = Case {
-            queries: vec![vec![0; lut], vec![1; lut], vec![0; lut], vec![2; lut], vec![3; lut]],
+            queries: vec![
+                vec![0; lut],
+                vec![1; lut],
+                vec![0; lut],
+                vec![2; lut],
+                vec![3; lut],
+            ],
             offsets: vec![first, 9, 18, 27, 36],
             masks: vec![],
         };

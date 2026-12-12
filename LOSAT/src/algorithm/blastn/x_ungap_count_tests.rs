@@ -207,8 +207,7 @@ fn eight_base_bound_rejects_only_subthreshold_exact_words() {
                 query[q + j] = (packed[p / 4] >> (2 * (3 - p % 4))) & 3;
             }
             for x in [0, 3, 7, 11, 23, 24, i32::MIN] {
-                let walked =
-                    extend_hit_ungapped_exact_ported(&query, &packed, q, s, n, x, &matrix);
+                let walked = extend_hit_ungapped_exact_ported(&query, &packed, q, s, n, x, &matrix);
                 // Equality at the cutoff is accepted.
                 assert!(!word.below_cutoff(&query, &packed, q, s, n, x, walked.score));
                 let cutoff = 10;

@@ -517,7 +517,8 @@ fn direct_group_overlap_and_long_frame_fallback_match_full_table() {
         direct.prepare_for(count, count as i32, window, 32768);
         let mut full = RpsWordScratch::new(Default::default());
         full.buckets.reset_for(count);
-        full.diag.reset_for(diag_array_length(count as i32, window), window);
+        full.diag
+            .reset_for(diag_array_length(count as i32, window), window);
         for len in [32767, 32768, 33] {
             let mut subject = vec![20u8; len];
             subject[len - 12..].fill(1);

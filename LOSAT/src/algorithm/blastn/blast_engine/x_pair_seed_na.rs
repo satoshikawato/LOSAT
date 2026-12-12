@@ -390,7 +390,9 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         // offsets, so `q_off` is the seed's `q_off0`.
         let q_off_concat = q_off0;
         let x_dropoff = x.x_dropoff_scores[context_idx];
-        if exact_ungapped && !timing_enabled && !off_found
+        if exact_ungapped
+            && !timing_enabled
+            && !off_found
             && direct_word.below_cutoff(
                 x.encoded_query_concat_blastna,
                 search_seq_packed,

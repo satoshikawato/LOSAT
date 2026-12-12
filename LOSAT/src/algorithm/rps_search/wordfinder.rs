@@ -16,8 +16,8 @@
 //! gets NCBI's hits whatever queries came before it.
 
 use super::scan::{
-    q_place, s_place, scan_group0, scan_subject, RpsBlockPool, RpsBuckets, RpsHits, RpsReadCursor,
-    RpsPostings, RpsTable, GROUP_ROWS, MAX_SCAN_HITS,
+    q_place, s_place, scan_group0, scan_subject, RpsBlockPool, RpsBuckets, RpsHits, RpsPostings,
+    RpsReadCursor, RpsTable, GROUP_ROWS, MAX_SCAN_HITS,
 };
 use super::RpsRows;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
@@ -293,7 +293,14 @@ pub(crate) fn word_finder(
                     if params.window > 0 {
                         stream.run::<true>(params, &rows, subject, first, MAX_SCAN_HITS, init_hsps);
                     } else {
-                        stream.run::<false>(params, &rows, subject, first, MAX_SCAN_HITS, init_hsps);
+                        stream.run::<false>(
+                            params,
+                            &rows,
+                            subject,
+                            first,
+                            MAX_SCAN_HITS,
+                            init_hsps,
+                        );
                     }
                     scratch.diag.exit(subject.len() as i32);
                     return;
@@ -422,14 +429,8 @@ impl PostingScratch {
                             };
                         } else if s >= last {
                             let q = (base + q) as i32;
-                            let hit = pssm_extend_one_hit(
-                                rows,
-                                subject,
-                                s,
-                                q,
-                                params.dropoff,
-                                wordsize,
-                            );
+                            let hit =
+                                pssm_extend_one_hit(rows, subject, s, q, params.dropoff, wordsize);
                             if hit.ungapped_data.score >= params.cutoff {
                                 init_hsps.push(RpsInitHsp {
                                     q_off: q,

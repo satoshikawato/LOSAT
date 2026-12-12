@@ -646,9 +646,8 @@ fn short_chains<S: XInitSink, M: TbxScore, const SENT: usize>(
     let lo = group.q_min.wrapping_sub(h.subject.len() as u32 - 1);
     for (s, word) in h.subject.windows(3).enumerate() {
         // The table packs three NCBIstdaa letters into three five-bit fields.
-        let index = (usize::from(word[0]) << 10)
-            | (usize::from(word[1]) << 5)
-            | usize::from(word[2]);
+        let index =
+            (usize::from(word[0]) << 10) | (usize::from(word[1]) << 5) | usize::from(word[2]);
         let s = s as u32;
         let base = lo.wrapping_add(s);
         for &q in group.hits(index) {

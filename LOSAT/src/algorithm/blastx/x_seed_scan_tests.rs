@@ -661,7 +661,9 @@ fn compressed_cell_scan_preserves_pair_order_across_block_boundaries() {
     for subject in [long.as_slice(), &[1, 0]] {
         let length = subject.len() - 1;
         let mut expected = Vec::new();
-        lookup.scan(subject, length, 40, |pairs| expected.extend_from_slice(pairs));
+        lookup.scan(subject, length, 40, |pairs| {
+            expected.extend_from_slice(pairs)
+        });
         let mut got = Vec::new();
         let mut collect_pair = |q, s| got.push((q, s));
         match &lookup {

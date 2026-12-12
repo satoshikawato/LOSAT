@@ -171,7 +171,13 @@ impl XSentQuery {
             return None;
         }
         let keys = state.keys.as_deref()?;
-        if !fits_of(query, x_drops, lookup_word_size, extension_word_size, MAX_BLOCK_LEN) {
+        if !fits_of(
+            query,
+            x_drops,
+            lookup_word_size,
+            extension_word_size,
+            MAX_BLOCK_LEN,
+        ) {
             return None;
         }
         Some(Self {

@@ -343,7 +343,10 @@ fn byte_counts_give_the_presence_ranks_and_exact_counts() {
                 64,
                 r,
             );
-            assert_eq!(singles0 + singles1, want.iter().filter(|&&w| w == 1).count());
+            assert_eq!(
+                singles0 + singles1,
+                want.iter().filter(|&&w| w == 1).count()
+            );
             (present, r)
         };
         assert_eq!(present, want.iter().filter(|&&w| w > 0).count());

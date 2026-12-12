@@ -1,4 +1,4 @@
-name: Validate search arguments and v5 profile volumes
+name: Validate 6400 domain profiles in one volume
 on:
   push:
     branches: [experiment/large-search-20261212]
@@ -45,20 +45,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 "$CASES_ROOT/inputs.py" tpssm data
-          python3 "$CASES_ROOT/inputs.py" short nucl
-          python3 "$CASES_ROOT/profile_inputs.py" data
-          cp nucl/nt.* data/
-          cp nucl/nq.fa data/short.fa
-          cp data/nt.fa data/nq.fa
-          cp data/tnt.fa data/xq.fa
+          PROFILE_VOLUME=6400 python3 "$CASES_ROOT/profile_inputs.py" data
           PYTHONPATH="$CASES_ROOT" python3 -u - <<'PY'
           from run import OPTIONS
           from pathlib import Path
           import subprocess,hashlib
-          for name in ('short','nq','pq','xq','phi','rpsq','rpstq','deltaq'):
+          for name in ('deltaq',):
               p=Path('data')/(name+'.fa')
               p.write_text('>'.join(p.read_text().split('>')[:17]))
-          for key,mode in OPTIONS.items():
+          for key,mode in [('delta',OPTIONS['delta'])]:
               args=mode.split()+['-num_threads','4','-evalue','0.001','-outfmt','6']
               if key=='short': args[args.index('nq.fa')]='short.fa'
               a=subprocess.run(args,cwd='data',capture_output=True)

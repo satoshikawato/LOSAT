@@ -163,7 +163,7 @@ def main(folder):
             print('starting NCBI makeprofiledb', len(profiles), total, flush=True)
             run(['makeprofiledb', '-in', 'profiles.lst', '-dbtype', 'delta',
                  '-out', str(out/'profiledb'), '-title', 'Synthetic',
-                 '-max_smp_vol', '2500', '-blastdb_version', '5'], temp)
+                 '-max_smp_vol', os.getenv('PROFILE_VOLUME', '2500'), '-blastdb_version', '5'], temp)
         info = run(['blastdbcmd','-db','profiledb','-info'], out)
         print(info, flush=True)
         desc = re.search(r'([0-9,]+) sequences?;\s*([0-9,]+) total', info)

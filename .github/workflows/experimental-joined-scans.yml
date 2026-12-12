@@ -27,9 +27,43 @@ jobs:
       max-parallel: 17
       matrix:
         include:
-          - {series: large, group: delta}
-          - {series: main, group: delta}
+          - {series: large, group: p}
+          - {series: large, group: rps}
+          - {series: large, group: rpst}
           - {series: main, group: edge}
+          - {series: large, group: delta}
+          - {series: large, group: psi}
+          - {series: large, group: tx}
+          - {series: large, group: pf}
+          - {series: large, group: x}
+          - {series: diverse, group: rps}
+          - {series: diverse, group: rpst}
+          - {series: large, group: rm}
+          - {series: large, group: short}
+          - {series: large, group: xf}
+          - {series: large, group: dc}
+          - {series: large, group: tn}
+          - {series: large, group: tf}
+          - {series: large, group: ps}
+          - {series: large, group: nucl}
+          - {series: large, group: mega}
+          - {series: main, group: profiles}
+          - {series: main, group: psi}
+          - {series: main, group: delta}
+          - {series: main, group: p}
+          - {series: main, group: rm}
+          - {series: main, group: pf}
+          - {series: main, group: x}
+          - {series: main, group: xf}
+          - {series: main, group: short}
+          - {series: main, group: tf}
+          - {series: main, group: tn}
+          - {series: main, group: nucl}
+          - {series: main, group: mega}
+          - {series: main, group: dc}
+          - {series: main, group: tx}
+          - {series: main, group: ps}
+          - {series: main, group: extra}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -45,7 +79,7 @@ jobs:
         with:
           name: candidate-losat
           path: bin
-          run-id: 48936046035
+          run-id: 48936909852
           github-token: ${{ github.token }}
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
@@ -57,9 +91,9 @@ jobs:
           mkdir evidence
           chmod +x bin/losat bin/dev-losat
           echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/dev-losat" | sha256sum -c -
-          echo "7e1b736a1a3511ded48e32d62ecef8fca138be3c0155e486a250a4726477f93a  bin/losat" | sha256sum -c -
+          echo "814381d98182cefc6da682aebab9cbf02b7d12192a6162ccd09a88243822630d  bin/losat" | sha256sum -c -
           bash "$CASES_ROOT/oracle.sh" | tee evidence/oracle.txt
-          { echo "dev b86a9f5e6cc8a45364b72d080e2947888c995a67"; echo "candidate c3ab8b8ad6375ebd9ab2b465d16beed9f9e5f479"; sha256sum bin/*; lscpu; uname -a; python3 -V; free -h; nproc; } | tee evidence/machine.txt
+          { echo "dev b86a9f5e6cc8a45364b72d080e2947888c995a67"; echo "candidate a4cda32adac8ac1b171bb17c87ae37b92e7b9f8c"; sha256sum bin/*; lscpu; uname -a; python3 -V; free -h; nproc; } | tee evidence/machine.txt
       - name: Warm up then rotate three arms, check single-thread oracle separately
         env:
           GROUP: ${{ matrix.group }}

@@ -43,17 +43,17 @@ def write_fasta(path, records, key):
             f.write(f'>{key}{i}\n{s}\n')
 
 
-def alignment(seqs):
+def alignment(seqs, *, seed=908, fraction=0.2):
     # Exactly eight rows allow every observed column frequency to be
     # represented exactly both in decimal notation and in a double.
     master = next((s for s in seqs if len(set(s)) == 20), seqs[0])
     if len(set(master)) < 20:
         master = master + ''.join(sorted(set(ALPHABET) - set(master)))
-    rng = random.Random(908)
+    rng = random.Random(seed)
     rows = [master]
     for _ in range(7):
         row = list(master)
-        for i in rng.sample(range(len(row)), max(1, len(row) // 5)):
+        for i in rng.sample(range(len(row)), max(1, int(len(row) * fraction))):
             row[i] = rng.choice(ALPHABET.replace(row[i], ''))
         rows.append(''.join(row))
     return rows
@@ -95,6 +95,44 @@ def synthetic_smp(number, seq, banks, rng):
             '\n},\nfreqRatios {\n' + ',\n'.join(b for _, b in rows) +
             '\n},\nnumIndeptObsr {\n' + ','.join(['{7,10,0}'] * n) +
             '\n}\n}\n},\nparams { pseudocount 10, rpsdbparams { matrixName "BLOSUM62" } }\n}\n').encode('ascii')
+
+
+def score_cardinality(rps):
+    # Identical rows include all 28 little-endian i32 scores, including
+    # ambiguous letters and stop. The position table has n+1 offsets.
+    import struct
+    raw = rps.read_bytes()
+    magic, count = struct.unpack_from('<II',raw)
+    assert magic == 0x1e17 and count > 0
+    start = 8 + 4 * (count + 1)
+    nrows = struct.unpack_from('<I', raw, start-4)[0]
+    stride = 28 * 4
+    assert start + nrows * stride <= len(raw)
+    ids = {raw[i:i+stride] for i in range(start, start+nrows*stride, stride)}
+    return dict(profiles=count, rows=nrows, distinct=len(ids))
+
+
+def wide_banks(out, proteins, run):
+    # Independent batches keep per-checkpoint memory bounded. Calibration
+    # uses only 32 synthetic subjects. The actual query and main
+    # DB are exactly the large series' inputs.
+    result = defaultdict(list)
+    with tempfile.TemporaryDirectory(prefix='bank-', dir=out) as tmp:
+        directory = Path(tmp)
+        write_fasta(directory / 'tiny.fa', proteins[::32][:32], 's')
+        run(['makeblastdb','-dbtype','prot','-in','tiny.fa','-out','tiny'], directory)
+        for i in range(32):
+            source = ''.join(proteins[32*i:32*i+32])
+            assert len(source) == 7680
+            rows = alignment([source],seed=2908+i,fraction=0.45)
+            write_fasta(directory / 'msa.fa', rows, 'm')
+            run(['psiblast','-in_msa','msa.fa','-db','tiny','-out_pssm','chunk.pssm',
+                 '-num_iterations','1','-outfmt','6','-num_threads','1','-out','hits'],directory)
+            columns=profile_columns((directory/'chunk.pssm').read_text(), rows)
+            for c,v in columns.items():
+                result[c].extend(v)
+    assert sum(map(len,result.values())) == 245760
+    return result
 
 
 def main(folder):
@@ -151,6 +189,9 @@ def main(folder):
         run(['psiblast', '-in_msa', 'msa.fa', '-db', 'prot', '-out_pssm', 'seed.pssm',
              '-num_iterations', '1', '-outfmt', '6', '-num_threads', '1', '-out', 'seed.out'], out)
         banks = profile_columns((out / 'seed.pssm').read_text(), msa)
+        if os.environ.get('PROFILE_VARIANTS') == 'wide':
+            banks = wide_banks(out, proteins, run)
+        meta['source_columns'] = sum(map(len, banks.values()))
         # Raw SMPs are disposable. Record their ordered aggregate digest.
         rng = random.Random(621940)
         with tempfile.TemporaryDirectory(prefix='smp-', dir=out) as tmp:
@@ -178,6 +219,8 @@ def main(folder):
         for suffix in ('rps','loo','freq','wcounts','obsr'):
             if not any(out.glob(f'profiledb*.{suffix}')):
                 raise ValueError('missing profile file: ' + suffix)
+        meta['score_rows'] = {f.name:score_cardinality(f) for f in sorted(out.glob('profiledb*.rps'))}
+        print('RPS row cardinality', meta['score_rows'])
         meta['status'] = 'ok'
     except Exception as error:
         meta['status'] = 'error'

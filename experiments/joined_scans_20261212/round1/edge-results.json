@@ -1,0 +1,757 @@
+{
+  "id": 150516961289,
+  "run": 48938329796,
+  "series": "main",
+  "group": "edge",
+  "status": "success",
+  "env": [],
+  "prep": {},
+  "raw": [],
+  "timed": [],
+  "result": [],
+  "diff": {},
+  "machine": [
+    "makeblastdb: OK",
+    "blastn: 2.17.0+",
+    "CPU(s):                                  4",
+    "Model name:                              Intel(R) Xeon(R) 6975P-C",
+    "Linux ip-10-0-128-191 7.0.0-1018-aws #19~24.04.1-Ubuntu SMP PREEMPT Thu Nov 12 17:17:32 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux",
+    "Python 3.12.3",
+    "Mem:            15Gi       1.4Gi        12Gi        46Mi       2.0Gi        13Gi"
+  ],
+  "edge": [
+    {
+      "case": "dc",
+      "args": [
+        "blastn",
+        "-task",
+        "dc-megablast",
+        "-query",
+        "dna.fa",
+        "-db",
+        "direct",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "9252cfaef9529101e25b6181aa337962181594579c9eca1c758aa53c64c6726c"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "9252cfaef9529101e25b6181aa337962181594579c9eca1c758aa53c64c6726c"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "9252cfaef9529101e25b6181aa337962181594579c9eca1c758aa53c64c6726c"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "9252cfaef9529101e25b6181aa337962181594579c9eca1c758aa53c64c6726c"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "rm",
+      "args": [
+        "blastn",
+        "-task",
+        "rmblastn",
+        "-query",
+        "dna.fa",
+        "-db",
+        "direct",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "6ad9d764c05ed35e09fc857dbecd62b916b459f5c63f7850e959e0f71e84c30f"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "6ad9d764c05ed35e09fc857dbecd62b916b459f5c63f7850e959e0f71e84c30f"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "6ad9d764c05ed35e09fc857dbecd62b916b459f5c63f7850e959e0f71e84c30f"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "6ad9d764c05ed35e09fc857dbecd62b916b459f5c63f7850e959e0f71e84c30f"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "n",
+      "args": [
+        "blastn",
+        "-task",
+        "blastn",
+        "-query",
+        "dna.fa",
+        "-db",
+        "direct",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "9252cfaef9529101e25b6181aa337962181594579c9eca1c758aa53c64c6726c"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "9252cfaef9529101e25b6181aa337962181594579c9eca1c758aa53c64c6726c"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "9252cfaef9529101e25b6181aa337962181594579c9eca1c758aa53c64c6726c"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "9252cfaef9529101e25b6181aa337962181594579c9eca1c758aa53c64c6726c"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "m",
+      "args": [
+        "blastn",
+        "-task",
+        "megablast",
+        "-query",
+        "dna.fa",
+        "-db",
+        "direct",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "fde874265b1c6e6736370de2b8a33d1545127d320a1dd69ad2ddc5b5f503b5a0"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "fde874265b1c6e6736370de2b8a33d1545127d320a1dd69ad2ddc5b5f503b5a0"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "fde874265b1c6e6736370de2b8a33d1545127d320a1dd69ad2ddc5b5f503b5a0"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "fde874265b1c6e6736370de2b8a33d1545127d320a1dd69ad2ddc5b5f503b5a0"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "s",
+      "args": [
+        "blastn",
+        "-task",
+        "blastn-short",
+        "-query",
+        "short.fa",
+        "-db",
+        "direct",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "s6",
+      "args": [
+        "blastn",
+        "-task",
+        "blastn-short",
+        "-word_size",
+        "6",
+        "-query",
+        "short.fa",
+        "-db",
+        "direct",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "s8",
+      "args": [
+        "blastn",
+        "-task",
+        "blastn-short",
+        "-word_size",
+        "8",
+        "-query",
+        "short.fa",
+        "-db",
+        "direct",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 190,
+          "sha": "b3564e341a093612bb198615fbbcde6aac3d9db57f36da97ac0a9b3251b10353"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "s_custom",
+      "args": [
+        "blastn",
+        "-task",
+        "blastn-short",
+        "-reward",
+        "2",
+        "-penalty",
+        "-3",
+        "-gapopen",
+        "5",
+        "-gapextend",
+        "2",
+        "-query",
+        "short.fa",
+        "-db",
+        "direct",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 156,
+          "sha": "25fa1b60570e269f4d792ea83ee93f67ddd0a28aa068e5472690f41d6b11400d"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 156,
+          "sha": "25fa1b60570e269f4d792ea83ee93f67ddd0a28aa068e5472690f41d6b11400d"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 156,
+          "sha": "25fa1b60570e269f4d792ea83ee93f67ddd0a28aa068e5472690f41d6b11400d"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 156,
+          "sha": "25fa1b60570e269f4d792ea83ee93f67ddd0a28aa068e5472690f41d6b11400d"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "ps",
+      "args": [
+        "blastp",
+        "-task",
+        "blastp-short",
+        "-query",
+        "peptides.fa",
+        "-db",
+        "ref",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 128,
+          "sha": "956e89638b89c36cc5082939e224eba64070e3783eff80fca33ce0be5198662a"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 128,
+          "sha": "956e89638b89c36cc5082939e224eba64070e3783eff80fca33ce0be5198662a"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 128,
+          "sha": "956e89638b89c36cc5082939e224eba64070e3783eff80fca33ce0be5198662a"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 128,
+          "sha": "956e89638b89c36cc5082939e224eba64070e3783eff80fca33ce0be5198662a"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "xf",
+      "args": [
+        "blastx",
+        "-task",
+        "blastx-fast",
+        "-query",
+        "x.fa",
+        "-db",
+        "ref",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 54,
+          "sha": "bad821bd03f27cef3bc0bed5dd5a912269ab676bf16ad9066ceb0f69461e40e4"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 54,
+          "sha": "bad821bd03f27cef3bc0bed5dd5a912269ab676bf16ad9066ceb0f69461e40e4"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 54,
+          "sha": "bad821bd03f27cef3bc0bed5dd5a912269ab676bf16ad9066ceb0f69461e40e4"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 54,
+          "sha": "bad821bd03f27cef3bc0bed5dd5a912269ab676bf16ad9066ceb0f69461e40e4"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "xf_minus",
+      "args": [
+        "blastx",
+        "-task",
+        "blastx-fast",
+        "-strand",
+        "minus",
+        "-query",
+        "x.fa",
+        "-db",
+        "ref",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 24,
+          "sha": "9768d9c878e9f36187b9286b025f36c9b06f4c619599780b8c320a13b8bc793b"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 24,
+          "sha": "9768d9c878e9f36187b9286b025f36c9b06f4c619599780b8c320a13b8bc793b"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 24,
+          "sha": "9768d9c878e9f36187b9286b025f36c9b06f4c619599780b8c320a13b8bc793b"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 24,
+          "sha": "9768d9c878e9f36187b9286b025f36c9b06f4c619599780b8c320a13b8bc793b"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "tn",
+      "args": [
+        "tblastn",
+        "-query",
+        "aa.fa",
+        "-db",
+        "translated",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 601,
+          "sha": "d486f2999d029811d722c210dc93e56aeb37c0692e8575ca23b0f7e1c8c6f2a7"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 601,
+          "sha": "d486f2999d029811d722c210dc93e56aeb37c0692e8575ca23b0f7e1c8c6f2a7"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 601,
+          "sha": "d486f2999d029811d722c210dc93e56aeb37c0692e8575ca23b0f7e1c8c6f2a7"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 601,
+          "sha": "d486f2999d029811d722c210dc93e56aeb37c0692e8575ca23b0f7e1c8c6f2a7"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "tf",
+      "args": [
+        "tblastn",
+        "-task",
+        "tblastn-fast",
+        "-query",
+        "aa.fa",
+        "-db",
+        "translated",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 600,
+          "sha": "5c359e1c785a6ad6b4896d64b69dbeca75a90b20bd52249970b1f38f6b4b8555"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 600,
+          "sha": "5c359e1c785a6ad6b4896d64b69dbeca75a90b20bd52249970b1f38f6b4b8555"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 600,
+          "sha": "5c359e1c785a6ad6b4896d64b69dbeca75a90b20bd52249970b1f38f6b4b8555"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 600,
+          "sha": "5c359e1c785a6ad6b4896d64b69dbeca75a90b20bd52249970b1f38f6b4b8555"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "tx",
+      "args": [
+        "tblastx",
+        "-query",
+        "x.fa",
+        "-db",
+        "translated",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 611,
+          "sha": "e5bdb1f9b0bad28ba75256c7e9bbef3cee7e7b1d4fa1e14d771c9c8b95a67bc8"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 611,
+          "sha": "e5bdb1f9b0bad28ba75256c7e9bbef3cee7e7b1d4fa1e14d771c9c8b95a67bc8"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 611,
+          "sha": "e5bdb1f9b0bad28ba75256c7e9bbef3cee7e7b1d4fa1e14d771c9c8b95a67bc8"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 611,
+          "sha": "e5bdb1f9b0bad28ba75256c7e9bbef3cee7e7b1d4fa1e14d771c9c8b95a67bc8"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "tx_plus",
+      "args": [
+        "tblastx",
+        "-strand",
+        "plus",
+        "-query",
+        "x.fa",
+        "-db",
+        "translated",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 294,
+          "sha": "5c084fcccfd9b3f9c7f4704e8a63f86c8c0b4d3a37f697a328498e1414a93d10"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 294,
+          "sha": "5c084fcccfd9b3f9c7f4704e8a63f86c8c0b4d3a37f697a328498e1414a93d10"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 294,
+          "sha": "5c084fcccfd9b3f9c7f4704e8a63f86c8c0b4d3a37f697a328498e1414a93d10"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 294,
+          "sha": "5c084fcccfd9b3f9c7f4704e8a63f86c8c0b4d3a37f697a328498e1414a93d10"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "joined",
+      "args": [
+        "psiblast",
+        "-num_iterations",
+        "3",
+        "-query",
+        "unequal.fa",
+        "-db",
+        "ref",
+        "-outfmt",
+        "6",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 120,
+          "sha": "833e3c2e2343ba7313b1b7cfaf22b604527a7fcfa855da8ef3443274642a9e0c"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 120,
+          "sha": "833e3c2e2343ba7313b1b7cfaf22b604527a7fcfa855da8ef3443274642a9e0c"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 120,
+          "sha": "833e3c2e2343ba7313b1b7cfaf22b604527a7fcfa855da8ef3443274642a9e0c"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 120,
+          "sha": "833e3c2e2343ba7313b1b7cfaf22b604527a7fcfa855da8ef3443274642a9e0c"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "joined4",
+      "args": [
+        "psiblast",
+        "-num_iterations",
+        "4",
+        "-query",
+        "unequal.fa",
+        "-db",
+        "ref",
+        "-comp_based_stats",
+        "0",
+        "-outfmt",
+        "6",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 122,
+          "sha": "add756bba93931cfa9d411c353b0cb4f3d8b98669eb62c5615e7458962b88f1b"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 122,
+          "sha": "add756bba93931cfa9d411c353b0cb4f3d8b98669eb62c5615e7458962b88f1b"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 122,
+          "sha": "add756bba93931cfa9d411c353b0cb4f3d8b98669eb62c5615e7458962b88f1b"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 122,
+          "sha": "add756bba93931cfa9d411c353b0cb4f3d8b98669eb62c5615e7458962b88f1b"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    },
+    {
+      "case": "psi",
+      "args": [
+        "psiblast",
+        "-num_iterations",
+        "3",
+        "-query",
+        "iter.fa",
+        "-db",
+        "ref",
+        "-outfmt",
+        "6 qseqid sseqid qstart qend sstart send score evalue bitscore frames btop",
+        "-evalue",
+        "0.001"
+      ],
+      "arms": {
+        "N": {
+          "exit": 0,
+          "rows": 92,
+          "sha": "f8328f50e60915256a883c41cf392d66cba4ffa9f038a20a8d6030a96113a198"
+        },
+        "D": {
+          "exit": 0,
+          "rows": 92,
+          "sha": "f8328f50e60915256a883c41cf392d66cba4ffa9f038a20a8d6030a96113a198"
+        },
+        "L": {
+          "exit": 0,
+          "rows": 92,
+          "sha": "f8328f50e60915256a883c41cf392d66cba4ffa9f038a20a8d6030a96113a198"
+        },
+        "S": {
+          "exit": 0,
+          "rows": 92,
+          "sha": "f8328f50e60915256a883c41cf392d66cba4ffa9f038a20a8d6030a96113a198"
+        }
+      },
+      "parity": true,
+      "dev_same": true
+    }
+  ],
+  "first": []
+}

@@ -1,0 +1,31 @@
+TRACE psiblast 4
+baa9df9185550fcda0fb360856d97a14d794e94d4a4bd814e834c7e56e45e30c  oracle.txt
+baa9df9185550fcda0fb360856d97a14d794e94d4a4bd814e834c7e56e45e30c  trial.txt
+40 trial.txt
+      3 3
+TRACE psiblast 2
+baa9df9185550fcda0fb360856d97a14d794e94d4a4bd814e834c7e56e45e30c  oracle.txt
+baa9df9185550fcda0fb360856d97a14d794e94d4a4bd814e834c7e56e45e30c  trial.txt
+40 trial.txt
+      3 2
+TRACE psiblast 3
+baa9df9185550fcda0fb360856d97a14d794e94d4a4bd814e834c7e56e45e30c  oracle.txt
+baa9df9185550fcda0fb360856d97a14d794e94d4a4bd814e834c7e56e45e30c  trial.txt
+40 trial.txt
+      3 2
+      1 3
+TRACE deltablast 4
+8933c1c3503854df4bdaad8fef2b46a2f5b30f7c4ad26803e3d536abd992a4b5  oracle.txt
+8933c1c3503854df4bdaad8fef2b46a2f5b30f7c4ad26803e3d536abd992a4b5  trial.txt
+52 trial.txt
+      6 4
+TRACE deltablast 2
+8933c1c3503854df4bdaad8fef2b46a2f5b30f7c4ad26803e3d536abd992a4b5  oracle.txt
+8933c1c3503854df4bdaad8fef2b46a2f5b30f7c4ad26803e3d536abd992a4b5  trial.txt
+52 trial.txt
+     12 2
+TRACE deltablast 3
+8933c1c3503854df4bdaad8fef2b46a2f5b30f7c4ad26803e3d536abd992a4b5  oracle.txt
+8933c1c3503854df4bdaad8fef2b46a2f5b30f7c4ad26803e3d536abd992a4b5  trial.txt
+52 trial.txt
+      8 3

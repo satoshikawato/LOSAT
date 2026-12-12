@@ -1130,7 +1130,7 @@ pub fn x_bp_hit_bf_print_summary() {
 
 // The two-hit diagonal test of one hit (`common::diag_entry`, shared with the one word of a
 // hard chunk shorter than the word).
-pub(super) use crate::algorithm::common::diag_entry::x_test_hit;
+pub(crate) use crate::algorithm::common::diag_entry::x_test_hit;
 
 /// Scans `subject` with `lookup` (two-hit mode) and applies the diagonal test to every word hit
 /// in scan order; `candidate(query_offset, subject_offset, last_hit, diff, entry)` receives each

@@ -25,7 +25,7 @@ use crate::algorithm::blastp::hsp::{
     link_hsp_list, reap_hsplist_by_evalue, update_best_evalue, BlastpHspList,
 };
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
-use crate::algorithm::common::diag_entry::x_test_hit;
+use crate::algorithm::blastp::x_seed_fused::x_test_hit;
 use crate::algorithm::tblastx::blast_aascan::{
     s_blast_aa_scan_subject_one_range, BlastOffsetPair as OffsetPair,
 };

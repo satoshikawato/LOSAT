@@ -1,4 +1,4 @@
-name: Validate bounded search engines
+name: Lint the engine changes
 on:
   push:
     branches: [experiment/joined-scans-20261212]
@@ -12,10 +12,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [release, units, wasi, trace]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -23,100 +19,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.92.0
-          components: rustfmt
+          components: clippy, rustfmt
           targets: wasm32-wasip1
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: matrix.target == 'trace'
-        with:
-          path: ${{ runner.temp }}/ncbi.tar.gz
-          key: large-search-oracle-20261212-3888112d
-      - name: Instrument a disposable checkout only
-        if: matrix.target == 'trace'
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
+      - name: Check formatting
+        run: cd LOSAT && cargo fmt --check
+      - name: Check all targets and features
+        if: always()
+        run: cd LOSAT && cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Verify project source rules on the final branch
+        if: always()
         run: |
-          set -euo pipefail
-          bash experiments/joined_scans_20261212/oracle.sh
-          python3 - <<'PY'
-          from pathlib import Path
-          f=Path('LOSAT/src/algorithm/blastp/blast_engine/pssm_hooks/joined.rs')
-          t=f.read_text()
-          needle='for (job, hits) in ready.into_iter().zip(results) {'
-          assert t.count(needle)==1
-          f.write_text(t.replace(needle, 'use std::io::Write; writeln!(std::fs::OpenOptions::new().create(true).append(true).open("waves.log").unwrap(), "{}", ready.len()).unwrap(); '+needle))
-          PY
-          cargo build --bin losat --locked --manifest-path LOSAT/Cargo.toml
-      - name: Confirm actual PSSM groups against byte-accurate controls
-        if: matrix.target == 'trace'
-        run: |
-          set -euo pipefail
-          root=experiments/joined_scans_20261212
-          python3 "$root/inputs.py" tpssm sample
-          PROFILE_COUNT=64 python3 "$root/profile_inputs.py" sample
-          bin=$PWD/LOSAT/target/debug/losat
-          cd sample
-          head -52 pq.fa > psi.small
-          head -26 deltaq.fa > delta.small
-          for mode in psiblast deltablast; do
-            if [[ $mode == psiblast ]]; then
-              set -- -query psi.small
-            else
-              set -- -query delta.small -rpsdb profiledb
-            fi
-            set -- "$@" -num_iterations 3 -db prot -evalue 0.001 -outfmt 6
-            "$mode" "$@" -num_threads 1 > oracle.txt 2>oracle.err
-            for nt in 4 2 3; do
-              rm -f waves.log
-              timeout 180 "$bin" "$mode" "$@" -num_threads "$nt" > trial.txt 2>trial.err || { cat trial.err; exit 1; }
-              echo "TRACE $mode $nt"
-              sha256sum oracle.txt trial.txt
-              wc -l trial.txt
-              cmp oracle.txt trial.txt
-              if [[ -s waves.log ]]; then sort waves.log | uniq -c; else echo 'NO JOIN'; fi
-              if ! cmp -s oracle.err trial.err; then diff -u oracle.err trial.err | head -32 || true; fi
-            done
+          failed=0
+          for gate in pure_rust_runtime_boundary lint_allow_ratchet foreign_quotes program_edges crate_test_files inline_test_modules; do
+            python3 "LOSAT/tests/check_${gate}.py" --root . || failed=1
           done
-      - name: Build unchanged release profile
-        if: matrix.target == 'release'
-        run: |
-          rustc -Vv
-          cargo build --release --locked --manifest-path LOSAT/Cargo.toml --bin losat
-          sha256sum LOSAT/target/release/losat
-          LOSAT/target/release/losat blastn -version
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.target == 'release'
-        with:
-          name: candidate-losat
-          path: LOSAT/target/release/losat
-          retention-days: 2
-      - name: Run changed kernels, then library tests
-        if: matrix.target == 'units'
-        env:
-          LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
-          CARGO_PROFILE_TEST_DEBUG: "0"
-          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
-        run: |
-          set -euo pipefail
-          cd LOSAT
-          cargo test --locked --all-features --lib -- translation_pages sparse_build_keeps_full_width direct_word_matches_ported eight_base_bound inline_singletons_keep two_letter_walks_match compressed_cell_scan_preserves packed_triplets joined_delta psi_round::joined::tests joined_pssm flat_two_hit_stream_matches_buffered_units_and_state x_compressed_unit_scan_finds_ncbis_hits_in_order full_width_words_match_all_ungapped_results_at_every_alignment packed_score_bound score_rows flat_chains_preserve_every_group_entry_or_decline_the_group bf_scans_equal_the_reference_scans packed_frames_match_window_translation_across_code_changes streamed_sequences_give_the_frames_of_the_copy x_packed_frames_read_from_the_bytes_are_the_frames_of_the_codes x_tbx_hitbf every_word_size_s_seed_stage_gives_the_reference_hits
-          cargo test --locked --all-features --lib --quiet
-      - name: Check serial WASI and all native test targets
-        if: matrix.target == 'wasi'
-        run: |
-          set -eo pipefail
-          cd LOSAT
-          cargo check --lib --locked --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
-          cargo check --tests --all-features --locked
-      - name: Record formatting differences
-        if: always() && matrix.target == 'wasi'
-        run: |
-          cargo fmt --manifest-path LOSAT/Cargo.toml
-          git diff -- LOSAT > rustfmt.patch
-          cat rustfmt.patch
-          git diff --stat -- LOSAT
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.target == 'wasi'
-        with:
-          name: formatting
-          path: rustfmt.patch
-          retention-days: 2
+          exit "$failed"

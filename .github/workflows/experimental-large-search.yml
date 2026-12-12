@@ -1,4 +1,4 @@
-name: LOSAT large search experiment
+name: Large search profile input check
 on:
   push:
     branches: [experiment/large-search-20261212]
@@ -6,39 +6,25 @@ permissions:
   contents: read
 env:
   LC_ALL: C
-  CARGO_INCREMENTAL: "0"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  baseline:
+  profile-db:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        with:
-          toolchain: 1.92.0
-      - name: Pinned dev Rust baseline
+      - run: bash experiments/large_search_20261212/oracle.sh
+      - name: Verify fixture generation, DB metadata and profile inputs
         run: |
-          set -euo pipefail
-          rustc -Vv
-          cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
-          mkdir binaries
-          cp LOSAT/target/release/losat binaries/dev-losat
-          sha256sum binaries/dev-losat
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: dev-losat
-          path: binaries/dev-losat
-          retention-days: 2
-  oracle:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Verify comparison executables
-        run: bash experiments/large_search_20261212/oracle.sh
-      - run: makeprofiledb -help
+          set -euxo pipefail
+          python3 experiments/large_search_20261212/inputs.py tpssm data
+          PROFILE_COUNT=64 python3 experiments/large_search_20261212/profile_inputs.py data
+          cd data
+          rpsblast -db profiledb -query rpsq.fa -outfmt 6 -num_threads 4 -evalue 0.001 | wc -l
+          rpstblastn -db profiledb -query rpstq.fa -outfmt 6 -num_threads 4 -evalue 0.001 | wc -l
+          head -2 deltaq.fa > first.fa
+          deltablast -db prot -rpsdb profiledb -query first.fa -outfmt 6 -num_threads 4 -evalue 0.001 -num_iterations 3 | wc -l
+          psiblast -db prot -query phi.fa -phi_pattern phi.pat -num_threads 4 -outfmt 6 -evalue 0.001 | wc -l
+          tblastn -in_pssm seed.pssm -db tnt -num_threads 4 -outfmt 6 -evalue 0.001 | wc -l

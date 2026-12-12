@@ -1,0 +1,44 @@
+name: LOSAT large search experiment
+on:
+  push:
+    branches: [experiment/large-search-20261212]
+permissions:
+  contents: read
+env:
+  LC_ALL: C
+  CARGO_INCREMENTAL: "0"
+  BLAST_USAGE_REPORT: "false"
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Pinned dev Rust baseline
+        run: |
+          set -euo pipefail
+          rustc -Vv
+          cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
+          mkdir binaries
+          cp LOSAT/target/release/losat binaries/dev-losat
+          sha256sum binaries/dev-losat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dev-losat
+          path: binaries/dev-losat
+          retention-days: 2
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify comparison executables
+        run: bash experiments/large_search_20261212/oracle.sh
+      - run: makeprofiledb -help

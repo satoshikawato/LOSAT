@@ -947,7 +947,7 @@ impl<'a> XTwoHit<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:494-606
-    /// Stream a standard or compressed lookup for a whole, unmasked two-hit unit.
+    /// Stream a narrow compressed lookup for a whole, unmasked two-hit unit.
     /// The scan emits the same ordered words as x_scan_unit. The fast test of
     /// each word is x_pairs_bf's, with exactly one pair, so the common case
     /// never requires writing and rereading a buffer of all the word hits.
@@ -970,8 +970,17 @@ impl<'a> XTwoHit<'a> {
         use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
             XBxCompressedLookup, X_TBLASTN,
         };
+        // Standard tables keep x_scan_unit's buffered scan and its batched
+        // two-hit loop, including the normal statistics and resume handling.
+        let XPlanLookup::Compressed(lookup) = lookup else {
+            return false;
+        };
+        let XBxCompressedLookup::Flat(table) = lookup.as_ref() else {
+            return false;
+        };
         let length = subject_sequence.len();
         if !matches!(ranges, [(0, end)] if *end == length as i32)
+            || self.word_size != table.word_length as usize
             || length < self.word_size
             || self.matrix != ScoringMatrix::Blosum62
             || !super::x_tbn_hitbf::fits(self.window, self.word_size)
@@ -979,28 +988,6 @@ impl<'a> XTwoHit<'a> {
         {
             return false;
         }
-        // The standard scan's statistics count scansub calls, including
-        // resumes at a full pair buffer. Keep that scanner for diagnostics.
-        let flat = match lookup {
-            XPlanLookup::Aa(table) => {
-                if self.word_size != 3
-                    || table.word_length != 3
-                    || crate::algorithm::tblastx::x_aascan_bf::x_stats()
-                    || crate::utils::xreach::recording()
-                {
-                    return false;
-                }
-                None
-            }
-            XPlanLookup::Compressed(table) => match table.as_ref() {
-                XBxCompressedLookup::Flat(table)
-                    if self.word_size == table.word_length as usize =>
-                {
-                    Some(table)
-                }
-                _ => return false,
-            },
-        };
 
         // As in x_pairs_bf, take the ring out for this scan so the layout
         // is checked once. The packed and the full rings run the same test.
@@ -1008,7 +995,7 @@ impl<'a> XTwoHit<'a> {
             std::mem::replace(&mut self.diagonals.entries, XDiagCells::Pair(Vec::new()));
         macro_rules! scan {
             ($cells:ident) => {{
-                let mut take = |q: u32, s: i32| {
+                let take = |q: u32, s: i32| {
                     let pair = BlastOffsetPair {
                         q_off: q,
                         s_off: s as u32,
@@ -1033,22 +1020,7 @@ impl<'a> XTwoHit<'a> {
                         );
                     }
                 };
-                if let Some(table) = flat {
-                    table.visit_translated_words::<X_TBLASTN>(residues, length, take);
-                } else if let XPlanLookup::Aa(table) = lookup {
-                    // The same unmasked range and single-cell hit order as
-                    // s_BlastAaScanSubject, without the offset array.
-                    crate::algorithm::blastp::x_seed_fused::x_scan_cells_bf(
-                        table.as_ref(),
-                        residues,
-                        length,
-                        |s, offsets| {
-                            for &q in offsets {
-                                take(q as u32, s);
-                            }
-                        },
-                    );
-                }
+                table.visit_translated_words::<X_TBLASTN>(residues, length, take);
             }};
         }
         match &mut entries {

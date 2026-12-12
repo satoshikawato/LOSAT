@@ -25,7 +25,7 @@ use crate::algorithm::blastp::hsp::{
     link_hsp_list, reap_hsplist_by_evalue, update_best_evalue, BlastpHspList,
 };
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
-use crate::algorithm::blastp::x_seed_fused::x_test_hit;
+use crate::algorithm::blastp::x_seed_fused::{x_bp_hit_bf, x_test_hit, XHitBf};
 use crate::algorithm::tblastx::blast_aascan::{
     s_blast_aa_scan_subject_one_range, BlastOffsetPair as OffsetPair,
 };
@@ -157,12 +157,28 @@ impl<'a> PackedTriplets<'a> {
         window: i32,
         mut candidate: impl FnMut(i32, i32, i32, i32, &mut DiagStruct),
     ) {
-        self.scan(subject, |q, s| {
-            let coord = (q.wrapping_sub(s) & diag_mask) as usize;
-            let entry = &mut diag_array[coord];
+        let mut test = |q, s, entry: &mut DiagStruct| {
             if let Some((last, diff)) = x_test_hit(entry, s, diag_offset, window, 3) {
                 candidate(q, s, last, diff, entry);
             }
+        };
+        // Check the signed 31-bit range once per subject. In range, blastp's
+        // branch-free test completes the overlap and too-far cases. It leaves
+        // candidates and flagged entries unchanged for the ordinary test.
+        if x_bp_hit_bf() && XHitBf::fits(diag_offset, subject.len(), window, 3) {
+            let fast = XHitBf::in_range(diag_offset, window, 3);
+            self.scan(subject, |q, s| {
+                let coord = (q.wrapping_sub(s) & diag_mask) as usize;
+                let entry = &mut diag_array[coord];
+                if !fast.test(entry, fast.here(s)) {
+                    test(q, s, entry);
+                }
+            });
+            return;
+        }
+        self.scan(subject, |q, s| {
+            let coord = (q.wrapping_sub(s) & diag_mask) as usize;
+            test(q, s, &mut diag_array[coord]);
         });
     }
 }

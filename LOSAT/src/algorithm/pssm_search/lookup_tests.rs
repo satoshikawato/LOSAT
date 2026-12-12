@@ -293,3 +293,62 @@ fn packed_triplets_match_generic_candidates_and_diagonal_state() {
     assert!(!expected.0.is_empty());
     assert_eq!(run(true), expected);
 }
+
+// Use the scalar diagonal operation as an independent oracle even when the
+// generic BLASTP scan itself has branch-free diagonal updates enabled.
+#[test]
+fn packed_triplets_match_scalar_at_branch_free_range_limits() {
+    use crate::algorithm::blastp::x_seed_fused::{x_test_hit, XHitBf};
+    use crate::algorithm::pssm_search::prelim::PackedTriplets;
+    use crate::algorithm::tblastx::blast_extend::DiagStruct;
+
+    let subject = [1u8; 133];
+    let mut row = [-4; BLASTAA_SIZE];
+    row[1] = 5;
+    // Four or five hits per word exercise both inline entries and overflow.
+    for length in [6, 7] {
+        let rows = pssm(vec![row; length]);
+        let table = build_pssm_lookup(&rows, 3, 15);
+        let limit = (1i32 << 30) - subject.len() as i32 - 2 * 40;
+        for (offset, window, fits) in [
+            (40, 40, true),
+            (limit - 1, 40, true),
+            (limit, 40, false),
+            ((1 << 30) - 5, 40, false),
+            (-1, 40, false),
+            (3, 3, false),
+            (4, 4, true),
+        ] {
+            assert_eq!(XHitBf::fits(offset, subject.len(), window, 3), fits);
+            let index = PackedTriplets::new(&table, window).unwrap();
+            let run = |packed: bool| {
+                let mut diag = vec![DiagStruct::clear(window); 256];
+                let mut calls = Vec::new();
+                let mut extend = |q: i32, s: i32, last: i32, diff: i32, entry: &mut DiagStruct| {
+                    calls.push((q, s, last, diff));
+                    let right = (q + s) % 2 == 0;
+                    entry.set_flag(u32::from(right));
+                    entry.set_last_hit(offset + s + if right { 5 } else { 0 });
+                };
+                if packed {
+                    index.scan_two_hit(&subject, &mut diag, 255, offset, window, extend);
+                } else {
+                    for s in 0..subject.len() as i32 - 2 {
+                        for q in 0..length as i32 - 2 {
+                            let entry = &mut diag[((q - s) & 255) as usize];
+                            if let Some((last, diff)) = x_test_hit(entry, s, offset, window, 3) {
+                                extend(q, s, last, diff, entry);
+                            }
+                        }
+                    }
+                }
+                (calls, diag)
+            };
+            let expected = run(false);
+            if fits {
+                assert!(!expected.0.is_empty());
+            }
+            assert_eq!(run(true), expected, "offset {offset}, window {window}");
+        }
+    }
+}

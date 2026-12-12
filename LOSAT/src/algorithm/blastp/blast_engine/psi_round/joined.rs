@@ -79,7 +79,10 @@ pub(super) fn eligible(
     pool.enabled()
         && pool.threads() >= 2
         && batches.starts.len() > pool.threads().min(MAX_LANES)
-        && matches!(args.app, BlastpApp::Psiblast | BlastpApp::Deltablast)
+        // PSI starts with an ordinary protein search. Keep that first scan
+        // parallel over the DB, and avoid retaining several full query
+        // tables at once. DELTA can share both stages from round one.
+        && matches!(args.app, BlastpApp::Deltablast)
         && plan.num_iterations > 1
         && plan.input.is_none()
         && plan.file_request().is_none()

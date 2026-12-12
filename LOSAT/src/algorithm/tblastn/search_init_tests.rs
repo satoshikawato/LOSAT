@@ -1829,9 +1829,6 @@ fn flat_two_hit_stream_matches_buffered_units_and_state() {
         return;
     }
     for (word, threshold) in [(3, 13), (5, 2000)] {
-        if word == 3 && (crate::utils::xstats::on() || crate::utils::xreach::recording()) {
-            continue;
-        }
         let side = XCompressedSide::default();
         let plan = x_scan_plan(
             &[&protein],
@@ -1898,7 +1895,7 @@ fn flat_two_hit_stream_matches_buffered_units_and_state() {
                     |_| panic!("irregular range entered the direct scan")
                 ));
                 assert_eq!(streamed.x_table(), before);
-                assert!(streamed.try_flat_two_hit(
+                let handled = streamed.try_flat_two_hit(
                     &plan.lookup,
                     ranges,
                     frame.frame,
@@ -1907,7 +1904,18 @@ fn flat_two_hit_stream_matches_buffered_units_and_state() {
                     subject,
                     &mut hits,
                     |filled| seeds.extend(filled.iter().map(|p| (p.q_off, p.s_off))),
-                ));
+                );
+                assert_eq!(handled, word == 5);
+                if !handled {
+                    // The standard scan must decline without emitting pairs or
+                    // changing state, then run the existing buffered path once.
+                    assert!(seeds.is_empty() && hits.is_empty());
+                    assert_eq!(streamed.x_table(), before);
+                    x_scan_unit(&plan, unit, residues, 0, &mut pairs, |filled| {
+                        seeds.extend(filled.iter().map(|p| (p.q_off, p.s_off)));
+                        streamed.x_pairs_bf(frame.frame, 0, subject, filled, &mut hits);
+                    });
+                }
                 assert_eq!(seeds, expected_pairs);
                 assert_eq!(hits, expected_hits);
                 assert_eq!(streamed.x_table(), buffered.x_table());

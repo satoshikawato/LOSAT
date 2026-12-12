@@ -2078,7 +2078,7 @@ fn x_scan_cells<K: XCell, C>(
 /// [`x_scan_cells`]'s loop (the same rolling index over the same bytes), so the calls are the same.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99 (cited at `x_scan_cells`)
 #[inline(always)]
-pub(crate) fn x_scan_cells_bf<K: XCell, C>(
+fn x_scan_cells_bf<K: XCell, C>(
     lookup: &BlastAaLookupTable<K>,
     subject: &[u8],
     subject_length: usize,

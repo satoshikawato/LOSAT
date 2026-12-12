@@ -1,148 +1,122 @@
-name: Paired evaluation of bounded search engines
+name: Validate bounded search engines
 on:
   push:
     branches: [experiment/joined-scans-20261212]
-    paths:
-      - .github/workflows/experimental-joined-scans.yml
-      - experiments/joined_scans_20261212/*.py
 permissions:
   contents: read
-  actions: read
 env:
-  BLAST_USAGE_REPORT: "false"
+  CARGO_INCREMENTAL: "0"
   LC_ALL: C
-  TZ: UTC
-  OMP_NUM_THREADS: "1"
-  OPENBLAS_NUM_THREADS: "1"
-  CASES_ROOT: experiments/joined_scans_20261212
+  BLAST_USAGE_REPORT: "false"
 jobs:
-  compare:
-    name: compare (${{ matrix.series }}_${{ matrix.group }})
+  build:
     runs-on: ubuntu-24.04
-    env:
-      BENCH_SERIES: ${{ matrix.series }}
-    timeout-minutes: 55
+    timeout-minutes: 35
     strategy:
       fail-fast: false
-      max-parallel: 17
       matrix:
-        include:
-          - {series: large, group: p}
-          - {series: large, group: rps}
-          - {series: large, group: rpst}
-          - {series: main, group: edge}
-          - {series: large, group: delta}
-          - {series: large, group: psi}
-          - {series: large, group: tx}
-          - {series: large, group: pf}
-          - {series: large, group: x}
-          - {series: diverse, group: rps}
-          - {series: diverse, group: rpst}
-          - {series: large, group: rm}
-          - {series: large, group: short}
-          - {series: large, group: xf}
-          - {series: large, group: dc}
-          - {series: large, group: tn}
-          - {series: large, group: tf}
-          - {series: large, group: ps}
-          - {series: large, group: nucl}
-          - {series: large, group: mega}
-          - {series: main, group: profiles}
-          - {series: main, group: psi}
-          - {series: main, group: delta}
-          - {series: main, group: p}
-          - {series: main, group: rm}
-          - {series: main, group: pf}
-          - {series: main, group: x}
-          - {series: main, group: xf}
-          - {series: main, group: short}
-          - {series: main, group: tf}
-          - {series: main, group: tn}
-          - {series: main, group: nucl}
-          - {series: main, group: mega}
-          - {series: main, group: dc}
-          - {series: main, group: tx}
-          - {series: main, group: ps}
-          - {series: main, group: extra}
+        target: [release, units, wasi]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          sparse-checkout: experiments/joined_scans_20261212
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
-          name: dev-losat
-          path: bin
-          run-id: 48925496875
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: candidate-losat
-          path: bin
-          run-id: 48936909852
-          github-token: ${{ github.token }}
+          toolchain: 1.92.0
+          components: rustfmt, clippy
+          targets: wasm32-wasip1
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: matrix.target == 'trace'
         with:
           path: ${{ runner.temp }}/ncbi.tar.gz
           key: large-search-oracle-20261212-3888112d
-      - name: Verify and record the three builds
-        run: |
-          set -euo pipefail
-          mkdir evidence
-          chmod +x bin/losat bin/dev-losat
-          echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/dev-losat" | sha256sum -c -
-          echo "814381d98182cefc6da682aebab9cbf02b7d12192a6162ccd09a88243822630d  bin/losat" | sha256sum -c -
-          bash "$CASES_ROOT/oracle.sh" | tee evidence/oracle.txt
-          { echo "dev b86a9f5e6cc8a45364b72d080e2947888c995a67"; echo "candidate a4cda32adac8ac1b171bb17c87ae37b92e7b9f8c"; sha256sum bin/*; lscpu; uname -a; python3 -V; free -h; nproc; } | tee evidence/machine.txt
-      - name: Warm up then rotate three arms, check single-thread oracle separately
+      - name: Instrument a disposable checkout only
+        if: matrix.target == 'trace'
         env:
-          GROUP: ${{ matrix.group }}
+          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           set -euo pipefail
-          uptime
-          if [ "$GROUP" = edge ]; then
-            python3 -u "$CASES_ROOT/edges.py"
-            exit 0
-          fi
-          if [[ "$BENCH_SERIES" = diverse ]]; then export BENCH_SERIES=large PROFILE_VARIANTS=wide; fi
-          case "$GROUP" in
-            profiles)
-              python3 "$CASES_ROOT/inputs.py" tpssm data
-              python3 "$CASES_ROOT/profile_inputs.py" data
-              cases="rps,rpst"
-              ;;
-            extra)
-              python3 "$CASES_ROOT/inputs.py" tpssm data
-              PROFILE_COUNT=64 python3 "$CASES_ROOT/profile_inputs.py" data
-              cases="phi,pssm,msa,tpssm"
-              ;;
-            rps|rpst)
-              python3 "$CASES_ROOT/inputs.py" tpssm data
-              PROFILE_COUNT=12800 python3 "$CASES_ROOT/profile_inputs.py" data
-              cases="$GROUP"
-              ;;
-            delta)
-              python3 "$CASES_ROOT/inputs.py" tpssm data
-              PROFILE_VOLUME=20000 PROFILE_COUNT=6400 python3 "$CASES_ROOT/profile_inputs.py" data
-              test -s data/profiledb.rps
-              cases="delta"
-              ;;
-            *) python3 "$CASES_ROOT/inputs.py" "$GROUP" data; cases="$GROUP" ;;
-          esac
-          makeblastdb -version | tee evidence/db-builder.txt
+          bash experiments/joined_scans_20261212/oracle.sh
           python3 - <<'PY'
-          import json, pathlib
-          for f in sorted(pathlib.Path("data").glob("*.json")):
-              src = json.loads(f.read_text())
-              for name, obj in src.items():
-                  print("PREP", f.name, name, json.dumps(obj, separators=(",",":")))
+          from pathlib import Path
+          f=Path('LOSAT/src/algorithm/blastp/blast_engine/pssm_hooks/joined.rs')
+          t=f.read_text()
+          needle='for (job, hits) in ready.into_iter().zip(results) {'
+          assert t.count(needle)==1
+          f.write_text(t.replace(needle, 'use std::io::Write; writeln!(std::fs::OpenOptions::new().create(true).append(true).open("waves.log").unwrap(), "{}", ready.len()).unwrap(); '+needle))
           PY
-          flock "$RUNNER_TEMP/oracle.lock" python3 -u "$CASES_ROOT/run.py" "$cases"
+          cargo build --bin losat --locked --manifest-path LOSAT/Cargo.toml
+      - name: Confirm actual PSSM groups against byte-accurate controls
+        if: matrix.target == 'trace'
+        run: |
+          set -euo pipefail
+          root=experiments/joined_scans_20261212
+          python3 "$root/inputs.py" tpssm sample
+          PROFILE_COUNT=64 python3 "$root/profile_inputs.py" sample
+          bin=$PWD/LOSAT/target/debug/losat
+          cd sample
+          head -52 pq.fa > psi.small
+          head -26 deltaq.fa > delta.small
+          for mode in psiblast deltablast; do
+            if [[ $mode == psiblast ]]; then
+              set -- -query psi.small
+            else
+              set -- -query delta.small -rpsdb profiledb
+            fi
+            set -- "$@" -num_iterations 3 -db prot -evalue 0.001 -outfmt 6
+            "$mode" "$@" -num_threads 1 > oracle.txt 2>oracle.err
+            for nt in 4 2 3; do
+              rm -f waves.log
+              timeout 180 "$bin" "$mode" "$@" -num_threads "$nt" > trial.txt 2>trial.err || { cat trial.err; exit 1; }
+              echo "TRACE $mode $nt"
+              sha256sum oracle.txt trial.txt
+              wc -l trial.txt
+              cmp oracle.txt trial.txt
+              if [[ -s waves.log ]]; then sort waves.log | uniq -c; else echo 'NO JOIN'; fi
+              if ! cmp -s oracle.err trial.err; then diff -u oracle.err trial.err | head -32 || true; fi
+            done
+          done
+      - name: Build unchanged release profile
+        if: matrix.target == 'release'
+        run: |
+          rustc -Vv
+          cargo build --release --locked --manifest-path LOSAT/Cargo.toml --bin losat
+          sha256sum LOSAT/target/release/losat
+          LOSAT/target/release/losat blastn -version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
+        if: matrix.target == 'release'
         with:
-          name: data-${{ matrix.series }}-${{ matrix.group }}
-          path: evidence/
-          if-no-files-found: warn
-          retention-days: 7
-
+          name: candidate-losat
+          path: LOSAT/target/release/losat
+          retention-days: 2
+      - name: Run changed kernels, then library tests
+        if: matrix.target == 'units'
+        env:
+          LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+        run: |
+          set -euo pipefail
+          cd LOSAT
+          cargo test --locked --all-features --lib -- translation_pages sparse_build_keeps_full_width direct_word_matches_ported eight_base_bound inline_singletons_keep two_letter_walks_match compressed_cell_scan_preserves packed_triplets joined_delta psi_round::joined::tests joined_pssm flat_two_hit_stream_matches_buffered_units_and_state x_compressed_unit_scan_finds_ncbis_hits_in_order full_width_words_match_all_ungapped_results_at_every_alignment packed_score_bound score_rows flat_chains_preserve_every_group_entry_or_decline_the_group bf_scans_equal_the_reference_scans packed_frames_match_window_translation_across_code_changes streamed_sequences_give_the_frames_of_the_copy x_packed_frames_read_from_the_bytes_are_the_frames_of_the_codes x_tbx_hitbf every_word_size_s_seed_stage_gives_the_reference_hits
+          cargo test --locked --all-features --lib --quiet
+      - name: Check serial WASI and all native test targets
+        if: matrix.target == 'wasi'
+        run: |
+          set -eo pipefail
+          cd LOSAT
+          cargo check --lib --locked --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Record formatting differences
+        if: always() && matrix.target == 'wasi'
+        run: |
+          cargo fmt --manifest-path LOSAT/Cargo.toml
+          git diff -- LOSAT > rustfmt.patch
+          cat rustfmt.patch
+          git diff --stat -- LOSAT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && matrix.target == 'wasi'
+        with:
+          name: formatting
+          path: rustfmt.patch
+          retention-days: 2

@@ -2037,3 +2037,76 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
     // frame); (19, -6): none; (-8, 20): frame 2 to 27.
     assert_eq!(scan(2, 8), at_chunk(2..=27));
 }
+
+// No NCBI counterpart: eviction must be invisible to a live subject and a
+// subsequent re-read. The OID used for a hit and for a DB read stays global.
+#[test]
+fn translation_pages_pin_the_oid_through_wraparound() {
+    use std::sync::Arc;
+    let wrap = PAGE_SUBJECTS * PAGE_COUNT;
+    let pages = TranslationPages::for_batches(true, 7, 2 * wrap + 1, 1, false).unwrap();
+    let first = pages.acquire(0).unwrap();
+    let weak = Arc::downgrade(&first);
+    assert!(Arc::ptr_eq(&first, &pages.acquire(31).unwrap()));
+    let slot = first.slot(0, 1, false).unwrap();
+    assert!(first.keeps(slot, 720));
+    assert_eq!(first.length(0, 1, false), Some(720));
+    let next = pages.acquire(wrap).unwrap();
+    assert!(!Arc::ptr_eq(&first, &next));
+    assert!(next.slot(0, 1, false).is_none());
+    assert!(next.slot(wrap, 2, false).is_none());
+    assert!(next.slot(wrap, 1, true).is_none());
+    assert!(next.keeps(next.slot(wrap, 1, false).unwrap(), 981));
+    assert_eq!(next.length(wrap, 1, false), Some(981));
+    assert_eq!(first.length(0, 1, false), Some(720));
+    drop(first);
+    assert!(weak.upgrade().is_none());
+    let tail = pages.acquire(2 * wrap).unwrap();
+    assert_eq!(tail.slots.len(), 1);
+    assert!(!tail.keeps(tail.slot(2 * wrap, 1, false).unwrap(), PAGE_RESIDUES));
+    assert_eq!(tail.kept_bytes(), 0);
+    assert!(pages.acquire(2 * wrap + 1).is_none());
+    assert!(pages.acquire(usize::MAX).is_none());
+    assert_eq!(pages.acquire(0).unwrap().length(0, 1, false), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
+// Compare every field of the translated plan on a miss, a hit, a collision
+// and a re-read. Include a partial page and non-monotone completion.
+#[test]
+fn translation_pages_preserve_full_plans_after_eviction() {
+    let wrap = PAGE_SUBJECTS * PAGE_COUNT;
+    let pages = TranslationPages::for_batches(true, 5, wrap + 7, 1, false).unwrap();
+    let query: &[u8] = b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ";
+    let lookup = std::sync::OnceLock::new();
+    for oid in [0, 0, wrap, 1, 2, wrap + 6, 31, 32, wrap - 1, 0] {
+        let subject = x_test_subject(93 + oid * 3);
+        let page = pages.acquire(oid).unwrap();
+        let scan = |side: Option<&XSubjectSide>| {
+            x_scan_plan(
+                &[query],
+                SubjectNt::Letters(&subject).into(),
+                1,
+                None,
+                13,
+                false,
+                ScoringMatrix::Blosum62,
+                3,
+                &lookup,
+                &Default::default(),
+                side.map(|side| (side, oid)),
+                None,
+            )
+            .unwrap()
+            .unwrap()
+            .subject
+        };
+        let expected = scan(None);
+        let stored = scan(Some(&page));
+        assert!(std::sync::Arc::ptr_eq(&stored, &scan(Some(&page))));
+        assert_eq!(
+            super::super::x_subject_translate::x_plan_fields_difference(&stored, &expected),
+            None
+        );
+    }
+}

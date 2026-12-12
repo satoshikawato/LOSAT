@@ -325,7 +325,7 @@ fn byte_counts_give_the_presence_ranks_and_exact_counts() {
         let (present, r) = unsafe {
             let present = x_presence8(bits.as_mut_ptr(), cnt.as_ptr(), 0, 32, pop)
                 + x_presence8(bits.as_mut_ptr(), cnt.as_ptr(), 32, 64, pop);
-            let r = x_rank_counts8(
+            let (r, singles1) = x_rank_counts8(
                 bits.as_mut_ptr(),
                 cnt.as_ptr(),
                 &more,
@@ -334,7 +334,7 @@ fn byte_counts_give_the_presence_ranks_and_exact_counts() {
                 32,
                 0,
             );
-            let r = x_rank_counts8(
+            let (r, singles0) = x_rank_counts8(
                 bits.as_mut_ptr(),
                 cnt.as_ptr(),
                 &more,
@@ -342,6 +342,10 @@ fn byte_counts_give_the_presence_ranks_and_exact_counts() {
                 32,
                 64,
                 r,
+            );
+            assert_eq!(
+                singles0 + singles1,
+                want.iter().filter(|&&w| w == 1).count()
             );
             (present, r)
         };
@@ -549,4 +553,35 @@ fn a_sleeping_waiter_wakes_when_a_thread_of_the_build_panics() {
     });
     assert!(bar.poisoned.load(Ordering::SeqCst));
     assert_eq!(bar.sleepers.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn inline_singletons_keep_the_order_of_spilled_hits_across_ring_wrap() {
+    // Six words in four occupied ranks. Three singletons, one collision.
+    let csr = Csr {
+        offsets: vec![9, SPILL | 1, 77, 99, 6],
+        x_bits: vec![0b101, 0, 3, 2],
+        qs: vec![3, 30, 20, 10],
+        x_keep: None,
+    };
+    let packed = csr.x_packed().unwrap();
+    assert!(packed.inline);
+    assert_eq!(csr.words(), 6);
+    assert_eq!(packed.run(0), &[9]);
+    assert_eq!(packed.run(2), &[30, 20, 10]);
+    assert_eq!(packed.run(64), &[77]);
+    assert_eq!(packed.run(65), &[99]);
+    let mut ring = packed.ring::<usize>();
+    let mut got = Vec::new();
+    let mut emit = |cell, rank| {
+        assert_eq!(packed.run_at(rank), packed.run(cell));
+        got.extend_from_slice(packed.run_at(rank));
+    };
+    for _ in 0..(RING + 1) {
+        for cell in [0, 1, 2, 63, 64, 65] {
+            ring.push(cell, |c| *c, &mut emit);
+        }
+    }
+    ring.flush(|c| *c, &mut emit);
+    assert_eq!(got, [9, 30, 20, 10, 77, 99].repeat(RING + 1));
 }

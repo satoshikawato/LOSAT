@@ -82,7 +82,7 @@ const NCBISTDAA_GAP: u8 = 0;
 /// NCBI maps the volume files and hands its threads chunks of ordinal ids
 /// (seqdbimpl.cpp:328-350). The size does not change which sequences are searched or
 /// their order.
-const BLOCK_BYTES: u64 = 1 << 20;
+pub(super) const BLOCK_BYTES: u64 = 1 << 20;
 
 /// Blocks that one parallel round of the preliminary stage reads and searches per
 /// thread before their results are merged in ordinal order. No NCBI counterpart (as
@@ -1002,7 +1002,7 @@ fn search_blocks_made<S, K, P>(
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
-    P: PrelimSink,
+    P: PrelimSink + Send,
 {
     let db = &database.db;
     #[cfg(all(
@@ -1018,71 +1018,10 @@ where
     ) && pool.enabled()
     {
         let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
-        let mut next_ordinal = 0u32;
-        let mut diag_offset = window;
-        loop {
-            // The blocks of the round and the diagonal offset of each one's first
-            // sequence in the one-thread order.
-            let mut round: Vec<(BlockRange, i32)> = Vec::with_capacity(round_blocks);
-            while round.len() < round_blocks {
-                let Some(range) = db.next_block(next_ordinal, block_bytes) else {
-                    break;
-                };
-                round.push((range, diag_offset));
-                diag_offset = diag_offset_after(db, range, diag_offset, window);
-                next_ordinal = range.end_ordinal();
-            }
-            if round.is_empty() {
-                break;
-            }
-            let found: Vec<Result<(Vec<BlastpSubjectResult>, bool)>> = pool.install(|| {
-                round
-                    .par_iter()
-                    .map_init(
-                        new_scratch,
-                        |scratch,
-                         &(range, first_diag_offset)|
-                         -> Result<(Vec<BlastpSubjectResult>, bool)> {
-                            let block = read_search_block(db, range, database.program)?;
-                            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                            let stopped = block.stopped_at_negative();
-                            scratch.prepare_independent_subject(first_diag_offset);
-                            let mut with_hits = Vec::new();
-                            let mut subject_result = BlastpSubjectResult::new(0);
-                            for i in 0..block.len() {
-                                let s_idx = range.first_ordinal as usize + i;
-                                process_subject(
-                                    scratch,
-                                    s_idx,
-                                    block_subject(&block, i),
-                                    &mut subject_result,
-                                );
-                                if !subject_result.x_compact_hsp_lists.is_empty() {
-                                    with_hits.push(std::mem::replace(
-                                        &mut subject_result,
-                                        BlastpSubjectResult::new(0),
-                                    ));
-                                }
-                            }
-                            Ok((with_hits, stopped))
-                        },
-                    )
-                    .collect()
-            });
-            // The subjects without HSP lists change no hit list, so the order of the
-            // updates is the one-thread order.
-            for block_results in found {
-                let (results, stopped) = block_results?;
-                for mut subject_result in results {
-                    sink.add(&mut subject_result);
-                }
-                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                if stopped {
-                    return Ok(());
-                }
-            }
-        }
-        return Ok(());
+        return pool.install(|| parallel_blocks(
+            database, window, block_bytes, round_blocks, new_scratch,
+            &BlastpSubjectScratch::prepare_independent_subject, process_subject, sink,
+        ));
     }
     #[cfg(any(
         not(feature = "parallel"),
@@ -1111,6 +1050,95 @@ where
         }
         next_ordinal = range.end_ordinal();
     }
+    Ok(())
+}
+
+/// Execute in the caller's Rayon pool. Both single-query and joined PSSM
+/// searches use the same block preparation, diagonal offsets, OID merge and
+/// first failing block. Only the per-worker scratch and kernel differ.
+#[cfg(all(feature = "parallel", any(not(target_arch = "wasm32"), feature = "wasm-threads")))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn parallel_blocks<T, S, R, K, P>(
+    database: &BlastpDatabase,
+    window: i32,
+    block_bytes: u64,
+    round_blocks: usize,
+    new_scratch: &S,
+    reset: &R,
+    process_subject: &K,
+    sink: &mut P,
+) -> Result<()>
+where
+    S: Fn() -> T + Sync,
+    R: Fn(&mut T, i32) + Sync,
+    K: Fn(&mut T, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
+    P: PrelimSink,
+{
+    let db = &database.db;
+        let mut next_ordinal = 0u32;
+        let mut diag_offset = window;
+        loop {
+            // The blocks of the round and the diagonal offset of each one's first
+            // sequence in the one-thread order.
+            let mut round: Vec<(BlockRange, i32)> = Vec::with_capacity(round_blocks);
+            while round.len() < round_blocks {
+                let Some(range) = db.next_block(next_ordinal, block_bytes) else {
+                    break;
+                };
+                round.push((range, diag_offset));
+                diag_offset = diag_offset_after(db, range, diag_offset, window);
+                next_ordinal = range.end_ordinal();
+            }
+            if round.is_empty() {
+                break;
+            }
+            let found: Vec<Result<(Vec<BlastpSubjectResult>, bool)>> = {
+                round
+                    .par_iter()
+                    .map_init(
+                        new_scratch,
+                        |scratch,
+                         &(range, first_diag_offset)|
+                         -> Result<(Vec<BlastpSubjectResult>, bool)> {
+                            let block = read_search_block(db, range, database.program)?;
+                            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+                            let stopped = block.stopped_at_negative();
+                            reset(scratch, first_diag_offset);
+                            let mut with_hits = Vec::new();
+                            let mut subject_result = BlastpSubjectResult::new(0);
+                            for i in 0..block.len() {
+                                let s_idx = range.first_ordinal as usize + i;
+                                process_subject(
+                                    scratch,
+                                    s_idx,
+                                    block_subject(&block, i),
+                                    &mut subject_result,
+                                );
+                                if !subject_result.x_compact_hsp_lists.is_empty() {
+                                    with_hits.push(std::mem::replace(
+                                        &mut subject_result,
+                                        BlastpSubjectResult::new(0),
+                                    ));
+                                }
+                            }
+                            Ok((with_hits, stopped))
+                        },
+                    )
+                    .collect()
+            };
+            // The subjects without HSP lists change no hit list, so the order of the
+            // updates is the one-thread order.
+            for block_results in found {
+                let (results, stopped) = block_results?;
+                for mut subject_result in results {
+                    sink.add(&mut subject_result);
+                }
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+                if stopped {
+                    return Ok(());
+                }
+            }
+        }
     Ok(())
 }
 

@@ -6428,7 +6428,7 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     }
 }
 
-impl XFlatCompressedLookup {
+impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-503
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
     /// The scan of `x_seed_fused_compressed::x_scan_cells` (the rounds of the two-hit scan of a
@@ -6445,9 +6445,9 @@ impl XFlatCompressedLookup {
         subject: &[u8],
         subject_length: usize,
         cells: &mut Vec<(i32, u32)>,
-        mut visit: V,
+        visit: V,
     ) where
-        V: FnMut(i32, &[i32]),
+        V: FnMut(i32, &[H]),
     {
         let word_length = usize::try_from(self.word_length)
             .expect("NCBI BLAST compressed word length must fit usize");
@@ -6561,6 +6561,30 @@ impl XFlatCompressedLookup {
             unsafe { cells.set_len(listed) };
         }
 
+        self.visit_listed_cells(cells, visit);
+    }
+
+    /// Feed the two-hit test directly from either width of flat lookup. A position stores
+    /// just its index here, independent of the number of offsets in that cell.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
+    pub(crate) fn for_each_blastx_cell(
+        &self,
+        subject: &[u8],
+        length: usize,
+        cells: &mut Vec<(i32, u32)>,
+        visit: impl FnMut(i32, &[H]),
+    ) {
+        if self.x_pairs_fit(subject, length) {
+            // SAFETY: x_pairs_fit checks the subject, index range, and presence table.
+            unsafe { self.x_list_pairs_lean::<X_BLASTX>(subject, length, cells) };
+            self.visit_listed_cells(cells, visit);
+        } else {
+            self.for_each_cell::<true, _>(subject, length, cells, visit);
+        }
+    }
+
+    #[inline]
+    fn visit_listed_cells(&self, cells: &[(i32, u32)], mut visit: impl FnMut(i32, &[H])) {
         let starts = &self.starts;
         for (n, &(s, index)) in cells.iter().enumerate() {
             // Cache hints only: the slice bounds of a cell X_STARTS_AHEAD cells ahead, and the hits of
@@ -6636,7 +6660,7 @@ impl XFlatCompressedLookup {
     ///
     /// [`Self::x_pairs_fit`]`(subject, subject_length)` holds: the scan reads the subject's bytes
     /// and the presence bits without bounds checks. `CALLER` gives each caller a copy of its own,
-    /// as in [`Self::scan_subject`] (`X_BLASTP`, `X_BLASTP_MATRIX`).
+    /// as in [`Self::scan_subject`] (`X_BLASTP`, `X_BLASTP_MATRIX`, `X_BLASTX`).
     #[inline(never)]
     pub(crate) unsafe fn x_list_pairs_lean<const CALLER: u8>(
         &self,

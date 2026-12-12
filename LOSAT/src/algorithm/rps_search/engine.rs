@@ -16,6 +16,7 @@ use anyhow::Result;
 use super::prelim::{RpsPrelim, RpsPrelimScratch};
 use super::redo::RpsRedoParams;
 use super::scan::{RpsBlockPool, RpsTable};
+use super::score_rows::SharedScoreRows;
 use super::traceback::{
     filter_results, formatter_identities, RpsTraceScratch, RpsTraceback, RpsTraced,
 };
@@ -589,6 +590,23 @@ impl RpsRun<'_> {
                 })
                 .collect()
         });
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1131-1158
+        // The volume owns the immutable score dictionary for the duration
+        // of this search. Aliases with different extension bounds keep
+        // RpsRows and its handling of reads past the last profile.
+        let shared_scores = if i64::from(concat_length) == rows.len() as i64 {
+            let frame_letters = self
+                .queries
+                .iter()
+                .zip(&refused)
+                .filter(|(_, refusal)| refusal.is_none())
+                .flat_map(|(query, _)| &query.frames)
+                .filter(|frame| frame.valid)
+                .fold(0usize, |n, frame| n.saturating_add(frame.length()));
+            SharedScoreRows::for_volume(rows, frame_letters)
+        } else {
+            None
+        };
         // The preliminary stage of one context of a query (NCBI's frame loop: each context
         // scanned as a subject with its own cutoffs).
         let prelim_of = |q_idx: usize, context: usize| -> RpsPrelim<'_> {
@@ -604,6 +622,7 @@ impl RpsRun<'_> {
                             .map(|past| &past[q_idx * self.queries[q_idx].frames.len() + context]),
                     },
                     table,
+                    shared_scores: shared_scores.as_ref(),
                     window: self.window,
                     cutoff: cutoffs.word_cutoff,
                     dropoff: cutoffs.x_dropoff,

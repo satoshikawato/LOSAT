@@ -149,6 +149,10 @@ pub fn print_summary() {
 /// LOSAT_X_BNCSRPACK (`x_bn_csr.rs`) a contiguous table's head is packed: `x_bits` holds two
 /// words per 64 cells (the cells' presence bits, then the number of non-empty cells before them)
 /// and `offsets` one element per non-empty cell and one more, indexed by that rank.
+/// In a sparse contiguous head a singleton's slot holds the query offset
+/// itself. Only collisions read `qs`, as a length followed by the full run.
+/// The last slot still holds the logical word count. It exceeds `qs.len()`
+/// exactly when this layout reduces the number of stored elements.
 pub struct Csr {
     offsets: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_BNCSRPACK): empty for a head of one element per cell.
@@ -224,6 +228,7 @@ impl Csr {
     #[inline(always)]
     pub(crate) fn x_packed(&self) -> Option<XPacked<'_>> {
         (!self.x_bits.is_empty()).then(|| XPacked {
+            inline: self.words() > self.qs.len(),
             bits: &self.x_bits,
             offsets: &self.offsets,
             qs: &self.qs,
@@ -248,7 +253,11 @@ impl Csr {
 
     /// The number of words.
     pub fn words(&self) -> usize {
-        self.qs.len()
+        if self.x_bits.is_empty() {
+            self.qs.len()
+        } else {
+            self.offsets.last().copied().unwrap_or(0) as usize
+        }
     }
 
     #[inline(always)]
@@ -355,6 +364,7 @@ impl XHead for Csr {
 /// (`Csr::x_packed`; the layout in `Csr`'s comment).
 #[derive(Clone, Copy)]
 pub(crate) struct XPacked<'a> {
+    inline: bool,
     bits: &'a [u64],
     offsets: &'a [u32],
     qs: &'a [u32],
@@ -388,7 +398,16 @@ impl<'a> XPacked<'a> {
     /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the non-empty cell of rank `r`.
     #[inline(always)]
     pub(crate) fn run_at(self, r: usize) -> &'a [u32] {
-        &self.qs[self.offsets[r] as usize..self.offsets[r + 1] as usize]
+        let head = &self.offsets[r];
+        if self.inline {
+            if *head & SPILL == 0 {
+                return std::slice::from_ref(head);
+            }
+            let first = (*head & !SPILL) as usize;
+            let len = self.qs[first - 1] as usize;
+            return &self.qs[first..first + len];
+        }
+        &self.qs[*head as usize..self.offsets[r + 1] as usize]
     }
 }
 
@@ -565,7 +584,8 @@ pub(super) unsafe fn x_presence8(
 /// No NCBI counterpart (layout only): EXPERIMENT (LOSAT_X_BNCSRPACK) the ranks of the blocks
 /// `b0 .. b1` of `bits` (presence bits written, `x_presence8`): the second word of each gets the
 /// number of non-empty cells before it, from `r0`, and `starts.add(r)` the count (`x_count8`) of
-/// the non-empty cell of rank `r`; returns the rank after `b1`.
+/// the non-empty cell of rank `r`; returns the rank after `b1` and the
+/// number of singleton cells in this owner's range.
 ///
 /// SAFETY: as `x_presence8`, and `starts.add(r)` for the blocks' ranks is no other thread's.
 pub(super) unsafe fn x_rank_counts8(
@@ -576,7 +596,8 @@ pub(super) unsafe fn x_rank_counts8(
     b0: usize,
     b1: usize,
     r0: usize,
-) -> usize {
+) -> (usize, usize) {
+    let mut singles = 0;
     let mut r = r0;
     for j in b0..b1 {
         // SAFETY: the caller's (the words of block `j`, its counts and ranks).
@@ -587,6 +608,7 @@ pub(super) unsafe fn x_rank_counts8(
                 let cell = (j << 6) + w.trailing_zeros() as usize;
                 w &= w - 1;
                 let c = *cnt.add(cell);
+                singles += usize::from(c == 1);
                 *starts.add(r) = if c == u8::MAX {
                     u32::from(c) + more.get(&(cell as u32)).copied().unwrap_or(0)
                 } else {
@@ -596,7 +618,34 @@ pub(super) unsafe fn x_rank_counts8(
             }
         }
     }
-    r
+    (r, singles)
+}
+
+// A singleton's entire 1-based query position must fit below the tag.
+// Larger positions and dense tables use unmodified prefix sums. The tag
+// never reaches a consumer of lookup hits.
+pub(super) const SPILL: u32 = 1 << 31;
+
+/// Insert a word in reverse encounter order, as in the linked lists.
+/// SAFETY: the caller owns this rank and its run. Each rank receives
+/// precisely the counted number of nonzero 1-based query positions.
+/// For an inline head both the query positions and storage fit below SPILL.
+#[inline(always)]
+pub(super) unsafe fn place_packed(head: *mut u32, qs: *mut u32, q_off_1: u32, inline: bool) {
+    // SAFETY: the sum pass initialized this rank. A singleton is written
+    // just once. A collision cursor decrements to the first element,
+    // never overwriting its length at first - 1.
+    unsafe {
+        if inline && *head == 0 {
+            debug_assert!(q_off_1 < SPILL);
+            *head = q_off_1;
+        } else {
+            let next = *head - 1;
+            *head = next;
+            let slot = if inline { next & !SPILL } else { next };
+            *qs.add(slot as usize) = q_off_1;
+        }
+    }
 }
 
 /// The sum pass of a packed head (LOSAT_X_BNCSRPACK) over the blocks `b0 .. b1` (64 cells each,
@@ -608,6 +657,10 @@ pub(super) unsafe fn x_rank_counts8(
 /// The non-empty cells of a block are counted in the form `xpop` (LOSAT_X_BNPOPCNT).
 ///
 /// SAFETY: as `sum_cells`, for the cells of the blocks and the ranks of their non-empty cells.
+/// When `inline` is set, the caller also owns a disjoint range of the
+/// output buffer beginning at the supplied physical base, with space for
+/// one header per collision and all their offsets, ending below SPILL.
+/// The logical sum still drives the helper counts and return value.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn x_sum_packed(
@@ -621,6 +674,7 @@ pub(super) unsafe fn x_sum_packed(
     b1: usize,
     pv_array_bts: usize,
     xpop: XPop,
+    mut inline: Option<(*mut u32, u32)>,
 ) -> u32 {
     debug_assert!(b0.is_multiple_of(32) && pv_array_bts >= 5);
     let (mut end, mut pop, mut h0) = (base, 0u32, base);
@@ -631,8 +685,21 @@ pub(super) unsafe fn x_sum_packed(
         for r in r0..r0 + k {
             // SAFETY: rank `r` is of a non-empty cell of the blocks.
             unsafe {
-                end = end.wrapping_add(*cnt.add(r));
-                *cnt.add(r) = end;
+                let count = *cnt.add(r);
+                end = end.wrapping_add(count);
+                *cnt.add(r) = if let Some((qs, cursor)) = inline.as_mut() {
+                    if count == 1 {
+                        0
+                    } else {
+                        // SAFETY: this owner's prefix is the sum of count + 1
+                        // for each collision owned by an earlier worker.
+                        *(*qs).add(*cursor as usize) = count;
+                        *cursor += count + 1;
+                        SPILL | *cursor
+                    }
+                } else {
+                    end
+                };
             }
         }
         pop += k as u32;
@@ -860,21 +927,22 @@ pub(super) unsafe fn assemble(
 
 /// EXPERIMENT (LOSAT_X_BNCSRPACK): the CSR of a packed head whose `starts` (`present + 1`
 /// elements: the run start of each non-empty cell by rank, then the number of words), `bits` (two
-/// words per 64 cells, presence and rank) and `qs` (`words` elements) have been written in full.
+/// words per 64 cells, presence and rank) and `qs` (physical storage, including
+/// collision lengths for a sparse head) have been written in full.
 ///
-/// SAFETY: every element of `starts[..present + 1]` and `qs[..words]` is initialized.
+/// SAFETY: every element of `starts[..present + 1]` and `qs[..stored]` is initialized.
 pub(super) unsafe fn x_assemble_packed(
     mut starts: Vec<u32>,
     bits: Vec<u64>,
     mut qs: Vec<u32>,
     present: usize,
-    words: usize,
+    stored: usize,
 ) -> Csr {
-    debug_assert!(starts.capacity() > present && qs.capacity() >= words);
+    debug_assert!(starts.capacity() > present && qs.capacity() >= stored);
     // SAFETY: the caller's.
     unsafe {
         starts.set_len(present + 1);
-        qs.set_len(words);
+        qs.set_len(stored);
     }
     Csr {
         offsets: starts,
@@ -1287,6 +1355,13 @@ impl<T: Copy + Default> XRing<T> for XRingPacked<'_, T> {
                     let m = n - (RING / 2 + GROUP - 1) + j;
                     // SAFETY: as above (`m >= n - (RING / 2 + GROUP - 1) > n - RING`).
                     let k = unsafe { self.ranks[m & MASK].assume_init() } as usize;
+                    if self.head.inline {
+                        let head = offsets[k];
+                        if head & SPILL != 0 {
+                            x_ahead(qs, (head & !SPILL) as usize - 1);
+                        }
+                        continue;
+                    }
                     let a = offsets[k] as usize;
                     let b = offsets[k + 1] as usize;
                     let e = b.max(a + 1) - 1;

@@ -68,6 +68,7 @@ fn diagonals_a_table_length_apart_share_an_entry_across_buckets() {
             length: rows.len(),
             past: None,
         },
+        shared_scores: None,
         table: RpsTable {
             cells: &cells,
             overflow: &[],
@@ -120,6 +121,7 @@ fn a_used_table_gives_the_hits_of_a_fresh_one() {
             length: rows.len(),
             past: None,
         },
+        shared_scores: None,
         table: RpsTable {
             cells: &cells,
             overflow: &overflow,
@@ -216,6 +218,7 @@ fn a_table_kept_from_another_volume_gives_the_hits_of_a_fresh_one() {
             length: rows_a.len(),
             past: None,
         },
+        shared_scores: None,
         table: RpsTable {
             cells: &cells_a,
             overflow: &overflow_a,
@@ -299,6 +302,7 @@ fn the_initial_hsps_do_not_depend_on_the_groups_of_buckets() {
                 length: rows.len(),
                 past: None,
             },
+            shared_scores: None,
             table: RpsTable {
                 cells: &cells,
                 overflow: &overflow,
@@ -382,6 +386,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
         q2[pos..pos + 30].fill(1);
     }
 
+    let shared = SharedScoreRows::for_volume(&rows, 4_096).unwrap();
     for window in [40i32, 0] {
         let params = RpsWordParams {
             rows: RpsRows {
@@ -389,6 +394,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                 length: rows.len(),
                 past: None,
             },
+            shared_scores: None,
             table: RpsTable {
                 cells: &cells,
                 overflow: &overflow,
@@ -427,6 +433,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
             if window > 0 {
                 run_sliding_multipass::<true>(
                     &params,
+                    &params.rows,
                     &mut mp_scratch,
                     query,
                     ring_len,
@@ -436,6 +443,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
             } else {
                 run_sliding_multipass::<false>(
                     &params,
+                    &params.rows,
                     &mut mp_scratch,
                     query,
                     ring_len,
@@ -443,6 +451,32 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                     &mut mp_hits,
                 );
             }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
+            let mut shared_scratch = RpsWordScratch::new(Default::default());
+            shared_scratch.prepare_for(rows_count, rows_count as i32, window, query.len());
+            let mut shared_hits = Vec::new();
+            if window > 0 {
+                run_sliding_multipass::<true>(
+                    &params,
+                    &shared,
+                    &mut shared_scratch,
+                    query,
+                    ring_len,
+                    50,
+                    &mut shared_hits,
+                );
+            } else {
+                run_sliding_multipass::<false>(
+                    &params,
+                    &shared,
+                    &mut shared_scratch,
+                    query,
+                    ring_len,
+                    50,
+                    &mut shared_hits,
+                );
+            }
+            assert_eq!(mp_hits, shared_hits, "raw HSP order across scan passes");
             let sort_key = |h: &RpsInitHsp| {
                 (
                     std::cmp::Reverse(h.ungapped.score),
@@ -459,6 +493,69 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                 "multipass window={window} len={}",
                 query.len()
             );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
+// Exercise one shared bank across frames, with duplicate offsets and hits
+// on both sides of a bucket boundary. Compare the initial HSPs before
+// sorting so even a change in the order of ties is visible.
+#[test]
+fn shared_score_rows_preserve_raw_hsps_with_and_without_diagonal_collisions() {
+    use crate::seqdb::rps::RPS_BACKBONE_SIZE;
+    let count = 9_000usize;
+    let mut rows = vec![[-5; 28]; count];
+    for (pos, row) in rows.iter_mut().enumerate() {
+        row[1] = if pos % 13 < 10 { 5 } else { -2 };
+        row[2] = (pos % 5) as i32 - 2;
+        if pos % 241 == 240 || pos + 1 == count {
+            *row = [-32767; 28];
+        }
+    }
+    let bank = SharedScoreRows::for_volume(&rows, 24_000).unwrap();
+    let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
+    let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
+    let w = (1 << 10) | (1 << 5) | 1;
+    let overflow = [8, 14, 14, 2047, 2053, 2059, 4098, 4104, 8283, 8289];
+    cells[w] = [overflow.len() as i32 + 1, 2, 0, 0];
+    pv[w / 64] |= 1 << (w % 64);
+    for window in [0, 40] {
+        let direct = RpsWordParams {
+            rows: RpsRows {
+                rows: &rows,
+                length: count,
+                past: None,
+            },
+            table: RpsTable {
+                cells: &cells,
+                overflow: &overflow,
+                pv: &pv,
+            },
+            shared_scores: None,
+            window,
+            cutoff: 1,
+            dropoff: 12,
+        };
+        let shared = RpsWordParams {
+            shared_scores: Some(&bank),
+            ..direct
+        };
+        let mut a = RpsWordScratch::new(Default::default());
+        let mut b = RpsWordScratch::new(Default::default());
+        a.prepare_for(count, count as i32, window, 9_000);
+        b.prepare_for(count, count as i32, window, 9_000);
+        for len in [240, 9_000, 239] {
+            let mut frame = vec![20; len];
+            frame[..36].fill(1);
+            frame[len - 45..].fill(1);
+            let mut expected = Vec::new();
+            let mut actual = Vec::new();
+            word_finder(&direct, &mut a, &frame, &mut expected);
+            word_finder(&shared, &mut b, &frame, &mut actual);
+            assert!(!expected.is_empty());
+            assert_eq!(actual, expected, "window={window}, len={len}");
         }
     }
 }

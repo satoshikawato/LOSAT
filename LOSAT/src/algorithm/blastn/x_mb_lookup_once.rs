@@ -1386,7 +1386,8 @@ fn csr_on_pool(
     // below run on the counts of its ranks instead of its cells.
     if super::x_bn_csr::x_packed(words.ascending_cells) {
         use super::x_dc_csr::{
-            x_assemble_packed, x_count8, x_presence8, x_rank, x_rank_counts8, x_sum_packed, XPop,
+            place_packed, x_assemble_packed, x_count8, x_presence8, x_rank, x_rank_counts8,
+            x_sum_packed, XPop,
         };
         // EXPERIMENT (LOSAT_X_BNPOPCNT): the form of the bit counts, read once per build.
         let pop = XPop::get();
@@ -1424,6 +1425,9 @@ fn csr_on_pool(
         let own_w = Shared::new(&mut own_words);
         let mut own_present = vec![0u64; parts];
         let own_p = Shared::new(&mut own_present);
+        let may_inline = super::x_bn_csr::can_inline(words, total);
+        let mut own_storage = vec![0u64; parts];
+        let own_s = Shared::new(&mut own_storage);
         let chunks = total.div_ceil(chunk);
         let span = |c: usize, a: usize| {
             let start = c * chunk;
@@ -1438,8 +1442,8 @@ fn csr_on_pool(
         rayon::broadcast(|ctx| {
             let o = ctx.index();
             let _poison = Poison(bar);
-            let (bb, cb, sb, qb, pv, helper, own_w, own_p) =
-                (bb, cb, sb, qb, pv, helper, own_w, own_p);
+            let (bb, cb, sb, qb, pv, helper, own_w, own_p, own_s) =
+                (bb, cb, sb, qb, pv, helper, own_w, own_p, own_s);
             let (c0, c1) = own[o];
             let (b0, b1) = (c0 >> 6, c1 >> 6);
             let mut more = std::collections::HashMap::new();
@@ -1478,10 +1482,25 @@ fn csr_on_pool(
                 own_p.set(o, mine as u64);
                 bar.wait();
                 let p0: u64 = (0..o).map(|p| own_p.get(p)).sum();
-                let ranked = x_rank_counts8(bb.ptr, cb.ptr, &more, sb.ptr, b0, b1, p0 as usize);
+                let (ranked, singles) =
+                    x_rank_counts8(bb.ptr, cb.ptr, &more, sb.ptr, b0, b1, p0 as usize);
                 debug_assert_eq!(ranked, p0 as usize + mine);
                 drop(more);
+                // Each singleton saves one offset and each collision adds
+                // one length. Publish this owner's physical size before
+                // any owner reuses the count bytes in qs.
+                own_s.set(o, got - singles as u64 + (mine - singles) as u64);
                 bar.wait();
+                let inline = may_inline
+                    && (0..parts).map(|p| own_s.get(p)).sum::<u64>()
+                        < (0..parts).map(|p| own_w.get(p)).sum::<u64>();
+                // SAFETY: every owner makes the same layout decision. The
+                // prefix of the published sizes reserves disjoint ranges
+                // in qs, whose total is at most the number of words.
+                let storage = inline.then(|| {
+                    let first: u64 = (0..o).map(|p| own_s.get(p)).sum();
+                    (qb.ptr, first as u32)
+                });
                 let bits_r: &[u64] = std::slice::from_raw_parts(bb.ptr as *const u64, bb.len);
                 let rank = |cell: u32| {
                     x_rank(bits_r, cell as usize, pop).expect("BNCSRPACK: a word of an empty cell")
@@ -1499,6 +1518,7 @@ fn csr_on_pool(
                         b1,
                         pv_array_bts,
                         pop,
+                        storage,
                     );
                 }
                 for c in 0..chunks {
@@ -1508,9 +1528,9 @@ fn csr_on_pool(
                     for a in 0..parts {
                         for e in fill.subrange(a, o) {
                             let r = rank(e.value);
-                            let p = sb.get(r) - 1;
-                            sb.set(r, p);
-                            qb.set(p as usize, e.index);
+                            // The replay visits each rank its counted number
+                            // of times, in encounter order, in its owner.
+                            place_packed(sb.ptr.add(r), qb.ptr, e.index, inline);
                         }
                     }
                     if c + 1 < chunks {
@@ -1525,12 +1545,17 @@ fn csr_on_pool(
             n_words <= total as u64 && n_words <= u32::MAX as u64 && present < cap,
             "BNCSR: more words than positions"
         );
-        // SAFETY: no job is running. Every element of `starts[..present]` was written (each owner
-        // zeroed, counted, summed and placed its ranks, which cover `0 .. present`), `starts[present]`
-        // (no cell's end) now, and the runs partition `0 .. n_words`, each place written once.
+        let stored = if may_inline {
+            n_words.min(own_storage.iter().sum::<u64>())
+        } else {
+            n_words
+        };
+        // SAFETY: no job is running. Every rank is initialized. All owners'
+        // physical runs including length headers partition 0 .. stored.
+        // The final sentinel records the uncompressed number of words.
         unsafe {
             sb.set(present, n_words as u32);
-            return x_assemble_packed(starts, bits, qs, present, n_words as usize);
+            return x_assemble_packed(starts, bits, qs, present, stored as usize);
         }
     }
     // `offsets` is written by its owners (their counts zeroed, then counted, summed and placed)

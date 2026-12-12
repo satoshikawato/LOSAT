@@ -313,14 +313,107 @@ impl Drop for XSubjectPlan {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631,772-775
+// An NCBI query batch has its own subject translation. We can share the same values
+// across concurrent batches. Sharing is advisory: a reader that falls behind translates
+// again, never waits for another batch to advance, and never drops an input sequence.
+//
+// Small subject sets keep their original plan store, including the long-subject rule.
+// For many subjects, the only directory is a ring of 16 pages. At most 512 cells and
+// 2 MiB of translated residues are indexed, independent of the database length. Live
+// readers may also own detached pages. The bound excludes their working memory, the
+// frame descriptors, masks and the six recycled frame buffers on each thread.
+const PAGE_SUBJECTS: usize = 32;
+const PAGE_COUNT: usize = 16;
+const PAGE_RESIDUES: usize = 128 << 10;
+
+type Page = std::sync::Arc<XSubjectSide>;
+type PageCell = std::sync::Mutex<Option<Page>>;
+
+pub(super) enum TranslationPages {
+    Resident(Page),
+    Ring {
+        subjects: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+        cells: Box<[PageCell]>,
+    },
+}
+
+impl TranslationPages {
+    pub(super) fn for_batches(
+        on: bool,
+        batches: usize,
+        subjects: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+    ) -> Option<Self> {
+        if !on
+            || batches < XSubjectSide::KEEP_FROM_BATCHES
+            || subjects <= PAGE_COUNT * PAGE_SUBJECTS
+        {
+            return XSubjectSide::for_batches(on, batches, subjects, gencode, mask_lowercase)
+                .map(|side| Self::Resident(Page::new(side)));
+        }
+        Some(Self::Ring {
+            subjects,
+            gencode,
+            mask_lowercase,
+            cells: (0..PAGE_COUNT).map(|_| PageCell::default()).collect(),
+        })
+    }
+
+    // Keep this handle through the length check, lean/full decision, translation
+    // and scan of the same subject. They must all see the same reservation even
+    // when a later page has replaced the directory entry. Only page publication
+    // is locked. No DB access, plan construction, waits on OnceLock or destruction
+    // of an old translation takes place with a directory lock held.
+    pub(super) fn acquire(&self, oid: usize) -> Option<Page> {
+        let (subjects, gencode, mask_lowercase, cells) = match self {
+            Self::Resident(page) => {
+                return (oid < page.slots.len()).then(|| Page::clone(page));
+            }
+            Self::Ring {
+                subjects,
+                gencode,
+                mask_lowercase,
+                cells,
+            } => (*subjects, *gencode, *mask_lowercase, cells),
+        };
+        if oid >= subjects {
+            return None;
+        }
+        let number = oid / PAGE_SUBJECTS;
+        let first = number * PAGE_SUBJECTS;
+        let mut entry = cells[number % PAGE_COUNT]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(page) = entry.as_ref().filter(|page| page.first == first) {
+            return Some(Page::clone(page));
+        }
+        let mut side = XSubjectSide::with_limit(
+            (subjects - first).min(PAGE_SUBJECTS),
+            gencode,
+            mask_lowercase,
+            PAGE_RESIDUES,
+        );
+        side.first = first;
+        let page = Page::new(side);
+        let old = entry.replace(Page::clone(&page));
+        drop(entry);
+        drop(old);
+        Some(page)
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812
 // NCBI translates a subject once per query batch (BLAST_GetAllTranslations in
 // s_BlastSearchEngineCore). The translation depends only on the subject, the genetic code and the
 // lowercase-masking option, so XSubjectSide keeps it for later batches. A reuse of the same value;
 // no value is computed differently.
 /// Graduated 2026-10-22 (was `LOSAT_X_TBNSSIDE`; its rule stays: plans are kept from
-/// `KEEP_FROM_BATCHES` batches on, up to `KEEP_LIMIT`): the subject plans of one search, by
-/// subject index.
+/// `KEEP_FROM_BATCHES` batches on, up to `KEEP_LIMIT`): the subject plans of one resident page,
+/// keyed by the absolute subject index.
 ///
 /// A plan (the six translated frames and their chunks) is a function of the
 /// subject, the genetic code and the lowercase-masking option. The search
@@ -351,7 +444,9 @@ impl Drop for XSubjectPlan {
 pub(super) struct XSubjectSide {
     gencode: u8,
     mask_lowercase: bool,
-    /// One cell per subject.
+    /// The absolute OID at the start of this page.
+    first: usize,
+    /// One cell per subject in this page.
     slots: Vec<XSubjectSlot>,
     kept_bytes: std::sync::atomic::AtomicUsize,
     /// `KEEP_LIMIT` (a smaller limit in tests).
@@ -389,7 +484,7 @@ impl XSubjectSide {
     // batch. Below this number of batches the search does the same.
     /// Query batches (20,000 query residues each) from which a search keeps its
     /// subject plans. A kept plan saves the later batches the translation of
-    /// its subject and holds the translated residues until the search ends.
+    /// its subject until the last reader releases the evicted page.
     /// Timed on 28,036 subjects (40.6 Mb) at 4 and 8 threads: the plans hold
     /// 115 MiB, and a search of two, three or four batches without them took a
     /// median of 1.03 to 1.11 of the time with them. The saving does not start
@@ -433,6 +528,7 @@ impl XSubjectSide {
         Self {
             gencode,
             mask_lowercase,
+            first: 0,
             slots: (0..subjects).map(|_| XSubjectSlot::default()).collect(),
             kept_bytes: std::sync::atomic::AtomicUsize::new(0),
             limit,
@@ -467,7 +563,7 @@ impl XSubjectSide {
         if self.gencode != gencode || self.mask_lowercase != mask_lowercase {
             return None;
         }
-        self.slots.get(oid)
+        self.slots.get(oid.checked_sub(self.first)?)
     }
 
     /// Translated residues of a plan: what `KEEP_LIMIT` counts

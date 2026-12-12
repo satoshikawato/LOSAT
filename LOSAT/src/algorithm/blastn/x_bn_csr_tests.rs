@@ -435,3 +435,34 @@ fn a_table_above_the_rule_answers_from_its_csr() {
         .unwrap();
     }
 }
+
+#[test]
+fn sparse_build_keeps_full_width_query_offsets_and_collision_order() {
+    let lut = 8;
+    let cells = 1 << (2 * lut);
+    for first in [0, i32::MAX] {
+        let case = Case {
+            queries: vec![
+                vec![0; lut],
+                vec![1; lut],
+                vec![0; lut],
+                vec![2; lut],
+                vec![3; lut],
+            ],
+            offsets: vec![first, 9, 18, 27, 36],
+            masks: vec![],
+        };
+        let refs = case.refs();
+        let words = case.words(&refs, lut, lut, false);
+        assert_eq!(can_inline(&words, 5), first == 0);
+        let mut helper = vec![0u32; cells >> 11];
+        let mut pv = vec![0 as PvArrayType; cells >> 5];
+        let csr = x_serial_packed(&words, cells, &mut pv, 5, &mut helper, Vec::new());
+        assert_eq!(csr.words(), 5);
+        assert_eq!(csr.x_run_any(0), &[19, first as u32 + 1]);
+        assert_eq!(csr.x_run_any(0x5555), &[10]);
+        assert_eq!(csr.x_run_any(0xaaaa), &[28]);
+        assert_eq!(csr.x_run_any(0xffff), &[37]);
+        assert_eq!(helper.iter().sum::<u32>(), 1);
+    }
+}

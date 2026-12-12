@@ -457,7 +457,7 @@ impl BlastpPrelimKernel<'_> {
             };
         }
         // EXPERIMENT (LOSAT_X_BPUNGAPSENT): the closure of `x_candidate_of!` with the two-hit
-        // extension of `x_ungapped_sent.rs` inlined (word size 3, walks stopped by the sentinels),
+        // extension of `x_ungapped_sent.rs` inlined (word sizes 2 and 3, walks stopped by sentinels),
         // for the table of single letters, on a block and a subject that pass the path's checks,
         // with the block's byte table (BLOSUM62's, or another matrix's: item SC2c). The macro's
         // closure is a type of its own, so the loops of the closure above keep their own

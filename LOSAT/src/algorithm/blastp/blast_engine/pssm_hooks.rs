@@ -8,6 +8,9 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:186-214
 
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+pub(super) mod joined;
+
 use anyhow::Result;
 use std::cell::RefCell;
 
@@ -23,7 +26,7 @@ use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::FirstWindowPast;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
-use crate::algorithm::pssm_search::prelim::{PssmPrelim, PssmSubjectScratch};
+use crate::algorithm::pssm_search::prelim::{PackedTriplets, PssmPrelim, PssmSubjectScratch};
 use crate::algorithm::pssm_search::redo1;
 use crate::algorithm::pssm_search::traceback0::PssmTraceback0;
 use crate::algorithm::pssm_search::PsiSearch;
@@ -397,6 +400,7 @@ pub(super) fn pssm_prelim(
     );
     let window = run.window;
     let prelim = PssmPrelim {
+        triplets: None,
         rows: &psi.pssm,
         lookup: table,
         word_size: args.word_size as i32,
@@ -413,6 +417,23 @@ pub(super) fn pssm_prelim(
         link,
         subject_besthit: args.subject_besthit,
     };
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    if let Some(db) = database {
+        if prelim_filter.is_none()
+            && run.per_subject.is_none()
+            && x_compact_hit_lists.len() == 1
+            && window > 0
+            && args.word_size == 3
+        {
+            if let Some(hits) = joined::submit(pool, db, &prelim, run) {
+                x_compact_hit_lists[0] = hits;
+                return Ok(());
+            }
+        }
+    }
+    // A single round, or a query outside a shared search.
+    let triplets = PackedTriplets::new(table, window);
+    let prelim = PssmPrelim { triplets: triplets.as_ref(), ..prelim };
     let diag_mask = run.diag_mask;
     let subject_space_overflow = crate::stats::setup::SubjectSpaceOverflow::default();
     // A gapped start whose window passes the PSSM's last row, where NCBI's search crashes: the

@@ -1,5 +1,5 @@
 //! EXPERIMENT (LOSAT_X_BPUNGAPSENT): blastp's two-hit ungapped extension (`s_BlastAaExtendTwoHit`
-//! with the `s_BlastAaExtendLeft` / `s_BlastAaExtendRight` walks) for word size 3, inlined into the
+//! with the `s_BlastAaExtendLeft` / `s_BlastAaExtendRight` walks) for word sizes 2 and 3, inlined into the
 //! candidate closure of the fused seed loop (`blast_engine.rs`), with walks that the sentinels stop
 //! instead of a bound.
 //!
@@ -8,7 +8,7 @@
 //! table this path scores with and whose statements it keeps in the same order. What changes:
 //! * The checks the fast path makes on every call are made once: residue codes below 32 and the
 //!   X-drops of every context in `1..=127` for a query block ([`XSentQuery::new`]), codes below 32
-//!   and a sentinel at each end for a subject ([`XSentSubject::new`]), word size 3. A block or a
+//!   and a sentinel at each end for a subject ([`XSentSubject::new`]), word size 2 or 3. A block or a
 //!   subject that fails a check runs the reference closure.
 //! * The walks have no bound test. The reference walks `n` steps at most, where `n` is the room
 //!   left in both slices (right) or `min(q_off, s_off) + 1` (left); the position `n` steps away
@@ -19,7 +19,7 @@
 //!   `best - score >= 128 > dropoff`: the walk stops at step `n` with the best, its length and the
 //!   stop position of the reference, which left its loop at `i = n`. Steps before `n` read the
 //!   same bytes as the reference (a sentinel among them stops both, as in `x_ungapped_fast.rs`).
-//! * The word loop is unrolled for three letters (the same statements and order) and the walks
+//! * The word loop is unrolled for two or three letters (the same statements and order) and the walks
 //!   take two steps per loop.
 //! * The score and the step are one `i64` key (item SC2e): after step `i` (from 0) of a walk the
 //!   key is `score << 32 - (i + 1)`, before the first step `maxscore << 32`, and a step adds the
@@ -30,7 +30,7 @@
 //!   the difference is in `0..2^32`); `key <= 0` exactly when `score <= 0`; and the best's length
 //!   is `-best & 0xffff_ffff` (`i + 1` for a best at step `i`, 0 for none), its score
 //!   `(best + length) >> 32`. The walk keeps no offset of the best beside the key. The word loop
-//!   is three such steps from 0 without a stop (its `right_d` is the length of its best).
+//!   is W such steps from 0 without a stop (its `right_d` is the length of its best).
 //! * blastp's query block is kept as `u16` codes shifted by 5 (`q << 5`, [`XQueryCode`]), so that a
 //!   step's index into the keys is one OR with the subject's code; BLASTX's buffers stay bytes.
 //! * No score wraps (a wrapped score could step over a sentinel without stopping): a block on the
@@ -112,9 +112,6 @@ fn padded_rows(query: &[u8]) -> Vec<u16> {
 
 /// Codes below this index the table (`q << 5 | s`).
 const CODES: u8 = 32;
-/// The only word size blastp's path takes ([`XSentQuery::new`]); BLASTX's takes 2 to 4, as the
-/// instance `W` of [`two_hit_in`] (`blastx/x_ungap_sent.rs`).
-const WORD_SIZE: usize = 3;
 /// Largest X-drop the sentinel stop is exact for (see the module comment).
 const MAX_DROPOFF: i32 = 127;
 /// Longest query block on the path: no score of a walk wraps (see the module comment).
@@ -153,11 +150,13 @@ pub(crate) struct XSentQuery {
     /// `[0, query.., 0]`, each code shifted by 5 ([`XQueryCode`]).
     padded: Vec<u16>,
     keys: &'static KeyTable,
+    /// The agreed length of the lookup word and the extension word.
+    word_size: usize,
 }
 
 impl XSentQuery {
     /// `None` when the switch is off or the block is outside the path: a code >= 32, an X-drop
-    /// outside `1..=127`, a word size other than 3 (`lookup_word_size` is the lookup table's,
+    /// outside `1..=127`, a word size outside 2 to 3 (`lookup_word_size` is the lookup table's,
     /// `extension_word_size` the one the extension is called with), or more than `i32::MAX / 16`
     /// letters (no score wraps; module comment).
     // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
@@ -172,17 +171,19 @@ impl XSentQuery {
             return None;
         }
         let keys = state.keys.as_deref()?;
-        let fits = lookup_word_size == WORD_SIZE as i32
-            && extension_word_size == WORD_SIZE
-            && x_drops.iter().all(|d| (1..=MAX_DROPOFF).contains(d))
-            && query.len() <= MAX_BLOCK_LEN
-            && query.iter().fold(0u8, |a, &c| a | c) < CODES;
-        if !fits {
+        if !fits_of(
+            query,
+            x_drops,
+            lookup_word_size,
+            extension_word_size,
+            MAX_BLOCK_LEN,
+        ) {
             return None;
         }
         Some(Self {
             padded: padded_rows(query),
             keys,
+            word_size: extension_word_size,
         })
     }
 }
@@ -217,6 +218,7 @@ impl XSentQuery {
         Some(Self {
             padded: padded_rows(query),
             keys,
+            word_size: extension_word_size,
         })
     }
 }
@@ -246,8 +248,8 @@ fn fits_of(
     extension_word_size: usize,
     max_len: usize,
 ) -> bool {
-    lookup_word_size == WORD_SIZE as i32
-        && extension_word_size == WORD_SIZE
+    matches!(lookup_word_size, 2 | 3)
+        && extension_word_size == lookup_word_size as usize
         && x_drops.iter().all(|d| (1..=MAX_DROPOFF).contains(d))
         && query.len() <= max_len
         && query.iter().fold(0u8, |a, &c| a | c) < CODES
@@ -281,7 +283,7 @@ impl<'a> XSentSubject<'a> {
     }
 }
 
-/// `s_BlastAaExtendTwoHit` for word size 3 on a checked query block and subject (`subject_raw`
+/// `s_BlastAaExtendTwoHit` for word size 2 or 3 on a checked query block and subject (`subject_raw`
 /// offsets, as `extend_two_hit_blosum62` takes them): the reference's result, `None` for its
 /// early return (a word that does not fit).
 ///
@@ -297,7 +299,21 @@ pub(crate) unsafe fn two_hit(
     q_right_off: usize,
     dropoff: i32,
 ) -> Option<BlastpTwoHitUngappedResult> {
-    two_hit_in::<2, u16, WORD_SIZE>(
+    // The word contributes only its best prefix length, which determines both walk
+    // origins. In particular a two-letter word must never read or score a third code.
+    if query.word_size == 2 {
+        return two_hit_in::<2, u16, 2>(
+            query.keys,
+            &query.padded,
+            subject.aa_seq,
+            s_left_off,
+            s_right_off,
+            q_right_off,
+            dropoff,
+        );
+    }
+    debug_assert_eq!(query.word_size, 3);
+    two_hit_in::<2, u16, 3>(
         query.keys,
         &query.padded,
         subject.aa_seq,
@@ -311,10 +327,10 @@ pub(crate) unsafe fn two_hit(
 /// [`two_hit`] on two buffers that start with a sentinel and end with one: the reference's
 /// sequences are `query[1..query.len() - TAIL + 1]` and the same of `subject` (`TAIL` 2: blastp's
 /// query block and `subject_raw`, without the last sentinel; 1: BLASTX's six-frame query and
-/// subject, which keep it), for the word size `W` (the reference's `word_size` argument: blastp 3,
+/// subject, which keep it), for the word size `W` (the reference's `word_size` argument: blastp 2 or 3,
 /// BLASTX 2 to 4). A const per caller keeps each caller's instance its own, and a const `W` makes
-/// the word loop's length the instance's, chosen once per subject by the caller (never per
-/// candidate); nothing else in the function reads `W` (the module comment of
+/// the word loop's length the instance's. Nothing else in the function reads `W` beyond the
+/// initial bounds check (the module comment of
 /// `blastx/x_ungap_sent.rs` gives the argument for `W` other than 3).
 ///
 /// SAFETY: `1 <= dropoff <= 127`; both buffers have a sentinel (code 0) at index 0 and at their

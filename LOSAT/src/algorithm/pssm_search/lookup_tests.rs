@@ -163,3 +163,133 @@ fn debruijn_pssm_cells_hold_the_brute_force_neighbours() {
         }
     }
 }
+
+// A subject containing every word tests absent words as well as hits, including
+// non-standard residue codes. Compare pairs in order before the diagonal test.
+#[test]
+fn packed_triplets_match_every_word_of_a_masked_pssm() {
+    use crate::algorithm::pssm_search::prelim::PackedTriplets;
+
+    let mut state = 19u32;
+    let rows = pssm(
+        (0..240)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let letter = (1 + (state >> 16) % 20) as u8;
+                let mut row = [0; BLASTAA_SIZE];
+                for (j, cell) in row.iter_mut().enumerate() {
+                    *cell = crate::utils::matrix::blosum62_score(j as u8, letter);
+                }
+                row
+            })
+            .collect(),
+    );
+    let table = build_pssm_lookup_in(&rows, 3, 11, &[(0, 81), (95, 239)]);
+    let index = PackedTriplets::new(&table, 40).unwrap();
+    let subject = debruijn3();
+    let mut expected = Vec::new();
+    for (s, word) in subject.windows(3).enumerate() {
+        for q in hits(&table, word) {
+            expected.push((q, s as i32));
+        }
+    }
+    let mut actual = Vec::new();
+    index.scan(&subject, |q, s| actual.push((q, s)));
+    assert!(!expected.is_empty());
+    assert_eq!(actual, expected);
+}
+
+// Fill an entire block with four-hit words, replay longer chains, and exercise
+// tails on both sides of the 64-word boundary. All hits score exactly 15.
+#[test]
+fn packed_triplets_keep_each_chain_in_order_across_blocks() {
+    use crate::algorithm::pssm_search::prelim::PackedTriplets;
+
+    for count in [1, 2, 3, 4, 5, 31] {
+        let mut row = [-4; BLASTAA_SIZE];
+        row[1] = 5;
+        let rows = pssm(vec![row; count + 2]);
+        let table = build_pssm_lookup(&rows, 3, 15);
+        let index = PackedTriplets::new(&table, 40).unwrap();
+        for words in [1, 63, 64, 65, 128, 129] {
+            let subject = vec![1; words + 2];
+            let mut n = 0;
+            index.scan(&subject, |q, s| {
+                assert_eq!((q as usize, s as usize), (n % count, n / count));
+                n += 1;
+            });
+            assert_eq!(n, count * words);
+        }
+    }
+}
+
+#[test]
+fn packed_triplets_keep_last_offset_and_fall_back_out_of_range() {
+    use crate::algorithm::pssm_search::prelim::PackedTriplets;
+
+    let mut rows = vec![[-4; BLASTAA_SIZE]; 1025];
+    for row in &mut rows[1022..] {
+        row[1] = 5;
+    }
+    let rows = pssm(rows);
+    let table = build_pssm_lookup(&rows, 3, 15);
+    let index = PackedTriplets::new(&table, 40).unwrap();
+    let mut pairs = Vec::new();
+    index.scan(&[1, 1, 1], |q, s| pairs.push((q, s)));
+    assert_eq!(pairs, [(1022, 0)]);
+    assert!(PackedTriplets::new(&table, 0).is_none());
+    assert!(PackedTriplets::new(&build_pssm_lookup(&rows, 2, 10), 40).is_none());
+    let long = pssm(vec![[-4; BLASTAA_SIZE]; 1026]);
+    assert!(PackedTriplets::new(&build_pssm_lookup(&long, 3, 15), 40).is_none());
+}
+
+// Exercise diagonal collisions, overlaps, and flag updates on successive subjects.
+// A deterministic mock extension makes any reordering observable in later calls.
+#[test]
+fn packed_triplets_match_generic_candidates_and_diagonal_state() {
+    use crate::algorithm::blastp::x_seed_fused::x_scan_two_hit;
+    use crate::algorithm::pssm_search::prelim::PackedTriplets;
+    use crate::algorithm::tblastx::blast_extend::DiagStruct;
+
+    let rows = pssm(
+        (0..96)
+            .map(|i| {
+                let mut row = [-4; BLASTAA_SIZE];
+                row[1 + (i % 13) % 3] = 5;
+                row[4] = 5;
+                row
+            })
+            .collect(),
+    );
+    let table = build_pssm_lookup(&rows, 3, 15);
+    let window = 40;
+    let index = PackedTriplets::new(&table, window).unwrap();
+    let run = |packed: bool| {
+        let mut candidates = Vec::new();
+        let mut diag = vec![DiagStruct::clear(window); 256];
+        let mut offset = window;
+        for length in [131, 64, 257, 3, 132] {
+            let subject: Vec<u8> = (0..length)
+                .map(|i| if i % 11 == 0 { 4 } else { 1 + (i % 3) as u8 })
+                .collect();
+            let candidate = |q: i32, s: i32, last: i32, diff: i32, entry: &mut DiagStruct| {
+                candidates.push((offset, q, s, last, diff));
+                let extend = (q + s) % 2 == 0;
+                entry.set_flag(u32::from(extend));
+                entry.set_last_hit(offset + s + if extend { 7 } else { 0 });
+            };
+            if packed {
+                index.scan_two_hit(&subject, &mut diag, 255, offset, window, candidate);
+            } else {
+                x_scan_two_hit(
+                    &table, &subject, length, &mut diag, 255, offset, window, 3, candidate,
+                );
+            }
+            offset += length as i32 + window;
+        }
+        (candidates, diag)
+    };
+    let expected = run(false);
+    assert!(!expected.0.is_empty());
+    assert_eq!(run(true), expected);
+}

@@ -28,7 +28,8 @@
 //! and resume when the offset array is full. Its pairs and `scan_range` values are those of
 //! `s_blast_aa_scan_subject_one_range`, so the loop above reads the same pairs; it writes up to `X_SCAN_BF_SLACK` pairs past `array_size`, which the
 //! per-thread buffer then holds and nothing reads. With LOSAT_X_BXDIAG the fused loop takes the
-//! same candidate loop (`x_seed_diag.rs`). The compressed lookup table keeps its scan.
+//! same candidate loop (`x_seed_diag.rs`). Flat compressed tables feed hits directly from the
+//! lookup cells for a two-hit scan, in the same order as the pair array (`visit_flat_words`).
 //!
 //! EXPERIMENT (LOSAT_X_BXHITBF): the direct loop takes the two outcomes most two-hit tests end in,
 //! too far and overlap, without a branch (tblastn's branch-free two-hit loop and TBLASTX's
@@ -96,6 +97,9 @@ use super::x_ungap_sent::{by_word_size, XSent};
 use super::*;
 use crate::algorithm::blastp::extension::BlastpTwoHitUngappedResult;
 use crate::algorithm::blastp::x_seed_fused::XHitBf;
+use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
+    XFlatCompressedLookup, XQueryOffset,
+};
 use crate::algorithm::tblastx::x_aascan_bf::{x_scan_one_range_bf, X_SCAN_BF_SLACK};
 use crate::algorithm::tblastx::x_scan_byte::{
     x_kept_presence, x_mode, x_scan_one_range_byte, x_table_presence, XPresence, XScanByte,
@@ -200,6 +204,36 @@ pub fn print_shadow_stats() {
 thread_local! {
     /// The per-thread offset-pair array (blast_engine.c:1040-1041).
     static X_PAIRS: RefCell<Vec<OffsetPair>> = const { RefCell::new(Vec::new()) };
+    static X_WORDS: RefCell<Vec<(i32, u32)>> = const { RefCell::new(Vec::new()) };
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:264-409
+/// Each cell's slice has the exact order that scan_subject copies to the offset pairs.
+/// Bound the list to one block of 4096 word starts (the reference offset buffer's base
+/// size). At a block boundary, re-read the W-1 letters shared by adjacent words to prime
+/// the index. A word containing an invalid letter is skipped on either side of a boundary.
+/// The next block starts with the same diagonal state the previous block left behind.
+fn visit_flat_words<H: XQueryOffset>(
+    table: &XFlatCompressedLookup<H>,
+    subject: &[u8],
+    length: usize,
+    mut visit: impl FnMut(i32, i32),
+) {
+    const BLOCK: usize = 4096;
+    let word = table.word_length as usize;
+    let count = length.saturating_sub(word) + 1;
+    X_WORDS.with(|buffer| {
+        let mut cells = buffer.borrow_mut();
+        for base in (0..count).step_by(BLOCK) {
+            let span = (length - base).min(BLOCK + word - 1);
+            table.for_each_blastx_cell(&subject[base..], span, &mut cells, |s, offsets| {
+                let s = base as i32 + s;
+                for &q in offsets {
+                    visit(q.offset() as i32, s);
+                }
+            });
+        }
+    });
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-607
@@ -584,142 +618,155 @@ where
     // EXPERIMENT (LOSAT_X_BXHITBF): the constants of the branch-free test (the caller checked
     // XHitBf::fits).
     let bf = XHitBf::in_range(diagonals.offset, window, word);
-    X_PAIRS.with(|buffer| {
-        let mut buffer = buffer.borrow_mut();
-        if buffer.len() < room {
-            buffer.resize(room, OffsetPair::default());
-        }
-        let pairs = &mut buffer[..room];
-        let array_size = capacity as i32;
-        while range[1] <= range[2] {
-            let n = match (lookup, presence) {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
-                // (`s_BlastAaScanSubject`; tblastx/x_scan_byte.rs gives the loop): the same pairs
-                // and `scan_range` on every call.
-                (Lookup::Standard(l, _), Some(presence)) => x_scan_one_range_byte(
-                    scan_byte, l, presence, scanned, pairs, array_size, &mut range,
-                ),
-                (Lookup::Standard(l, _), None) => {
-                    x_scan_one_range_bf(l, scanned, pairs, array_size, &mut range)
-                }
-                (Lookup::Compressed(l), _) => {
-                    x_compressed_scan(l, scanned, &ranges, pairs, array_size, &mut range)
-                }
+    let offset = diagonals.offset;
+    let mut candidate = |q: i32, s: i32, entry: &mut DiagStruct| {
+        // From here to the end of the closure: the statements of word_finder.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,783-784
+        let context_of = |q: i32| {
+            batch
+                .contexts
+                .partition_point(|c| c.offset as i32 <= q)
+                .saturating_sub(1)
+        };
+        let context;
+        let (u, end, extended) = if options.window_size == 0 {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:777-781
+            if s.wrapping_sub(entry.last_hit().wrapping_sub(offset)) < 0 {
+                return;
+            }
+            context = context_of(q);
+            let p = &parameters[context];
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:787-790
+            let Some(result) = extend_one(
+                query,
+                subject,
+                q as usize,
+                s as usize,
+                p.word_xdrop,
+                word as usize,
+            ) else {
+                return;
             };
-            for pair in &pairs[..n as usize] {
-                let (q, s) = (pair.q_off as i32, pair.s_off as i32);
-                // EXPERIMENT (LOSAT_X_BXHITBF): a flag-0 cell's too-far and overlap outcomes
-                // without a branch; a flag-1 cell or a candidate goes on to the statements below.
-                if HIT_BF {
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516
-                    let index = ((q - s) & mask) as usize;
-                    debug_assert!(index < diagonals.entries.len());
-                    // SAFETY: 0 <= index <= mask = entries.len() - 1 (a power of two less one,
-                    // `Diagonals::new`).
-                    let cell = unsafe { diagonals.entries.get_unchecked_mut(index) };
-                    if bf.test(cell, bf.here(s)) {
-                        continue;
-                    }
+            (result.ungapped_data, result.s_last_off, true)
+        } else {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-551
+            if entry.flag() != 0 {
+                if s.wrapping_add(offset) < entry.last_hit() {
+                    return;
                 }
-                // From here to the end of the loop body: the statements of word_finder.
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,783-784
-                let context_of = |q: i32| {
-                    batch
-                        .contexts
-                        .partition_point(|c| c.offset as i32 <= q)
-                        .saturating_sub(1)
+                entry.set_last_hit(s.wrapping_add(offset));
+                entry.set_flag(0);
+                return;
+            }
+            let previous = entry.last_hit().wrapping_sub(offset);
+            let diff = s.wrapping_sub(previous);
+            if diff >= options.window_size {
+                entry.set_last_hit(s.wrapping_add(offset));
+                return;
+            }
+            if diff < word {
+                return;
+            }
+            context = context_of(q);
+            let p = &parameters[context];
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-573
+            // (unsigned, as in `seed::word_finder_over`)
+            if (q.wrapping_sub(diff) as u32) < batch.contexts[context].offset as u32 {
+                entry.set_last_hit(s.wrapping_add(offset));
+                return;
+            }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:576-582
+            let Some(result) = extend(
+                query,
+                subject,
+                previous + word,
+                s as usize,
+                q as usize,
+                p.word_xdrop,
+                word as usize,
+            ) else {
+                return;
+            };
+            (result.ungapped_data, result.s_last_off, result.right_extend)
+        };
+        let p = &parameters[context];
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-606
+        if u.score >= p.word_cutoff {
+            hits.push(InitHsp {
+                q_seed: q,
+                s_seed: s,
+                q_start: u.q_start,
+                s_start: u.s_start,
+                length: u.length,
+                score: u.score,
+            });
+        }
+        if options.window_size == 0 {
+            entry.set_last_hit((end - (word - 1)).wrapping_add(offset));
+        } else if extended {
+            entry.set_flag(1);
+            entry.set_last_hit((end - (word - 1)).wrapping_add(offset));
+        } else {
+            entry.set_last_hit(s.wrapping_add(offset));
+        }
+    };
+    // Keep the common diagonal update small enough to inline into the cell loop.
+    // It fetches the entry once, handing the same mutable slot to the extension.
+    let mut visit = |q: i32, s: i32| {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516,776
+        let index = if HIT_BF || window != 0 {
+            (q - s) & mask
+        } else {
+            (s - q) & mask
+        } as usize;
+        let entry = if HIT_BF {
+            debug_assert!(index < diagonals.entries.len());
+            // SAFETY: 0 <= index <= mask = entries.len() - 1 (Diagonals::new).
+            let cell = unsafe { diagonals.entries.get_unchecked_mut(index) };
+            if bf.test(cell, bf.here(s)) {
+                return;
+            }
+            cell
+        } else {
+            &mut diagonals.entries[index]
+        };
+        candidate(q, s, entry);
+    };
+    match lookup {
+        Lookup::Compressed(XBxCompressedLookup::Flat(table)) if window > 0 => {
+            visit_flat_words(table, scanned, length, visit);
+        }
+        Lookup::Compressed(XBxCompressedLookup::Wide(table)) if window > 0 => {
+            visit_flat_words(table, scanned, length, visit);
+        }
+        _ => X_PAIRS.with(|buffer| {
+            let mut buffer = buffer.borrow_mut();
+            if buffer.len() < room {
+                buffer.resize(room, OffsetPair::default());
+            }
+            let pairs = &mut buffer[..room];
+            let array_size = capacity as i32;
+            while range[1] <= range[2] {
+                let n = match (lookup, presence) {
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
+                    // (`s_BlastAaScanSubject`; tblastx/x_scan_byte.rs gives the loop): the same pairs
+                    // and `scan_range` on every call.
+                    (Lookup::Standard(l, _), Some(presence)) => x_scan_one_range_byte(
+                        scan_byte, l, presence, scanned, pairs, array_size, &mut range,
+                    ),
+                    (Lookup::Standard(l, _), None) => {
+                        x_scan_one_range_bf(l, scanned, pairs, array_size, &mut range)
+                    }
+                    (Lookup::Compressed(l), _) => {
+                        x_compressed_scan(l, scanned, &ranges, pairs, array_size, &mut range)
+                    }
                 };
-                let context;
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516,776
-                let index = if options.window_size == 0 {
-                    (s - q) & mask
-                } else {
-                    (q - s) & mask
-                } as usize;
-                let entry = &mut diagonals.entries[index];
-                let (u, end, extended) = if options.window_size == 0 {
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:777-781
-                    if s.wrapping_sub(entry.last_hit().wrapping_sub(diagonals.offset)) < 0 {
-                        continue;
-                    }
-                    context = context_of(q);
-                    let p = &parameters[context];
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:787-790
-                    let Some(result) = extend_one(
-                        query,
-                        subject,
-                        q as usize,
-                        s as usize,
-                        p.word_xdrop,
-                        word as usize,
-                    ) else {
-                        continue;
-                    };
-                    (result.ungapped_data, result.s_last_off, true)
-                } else {
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-551
-                    if entry.flag() != 0 {
-                        if s.wrapping_add(diagonals.offset) < entry.last_hit() {
-                            continue;
-                        }
-                        entry.set_last_hit(s.wrapping_add(diagonals.offset));
-                        entry.set_flag(0);
-                        continue;
-                    }
-                    let previous = entry.last_hit().wrapping_sub(diagonals.offset);
-                    let diff = s.wrapping_sub(previous);
-                    if diff >= options.window_size {
-                        entry.set_last_hit(s.wrapping_add(diagonals.offset));
-                        continue;
-                    }
-                    if diff < word {
-                        continue;
-                    }
-                    context = context_of(q);
-                    let p = &parameters[context];
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-573
-                    // (unsigned, as in `seed::word_finder_over`)
-                    if (q.wrapping_sub(diff) as u32) < batch.contexts[context].offset as u32 {
-                        entry.set_last_hit(s.wrapping_add(diagonals.offset));
-                        continue;
-                    }
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:576-582
-                    let Some(result) = extend(
-                        query,
-                        subject,
-                        previous + word,
-                        s as usize,
-                        q as usize,
-                        p.word_xdrop,
-                        word as usize,
-                    ) else {
-                        continue;
-                    };
-                    (result.ungapped_data, result.s_last_off, result.right_extend)
-                };
-                let p = &parameters[context];
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-606
-                if u.score >= p.word_cutoff {
-                    hits.push(InitHsp {
-                        q_seed: q,
-                        s_seed: s,
-                        q_start: u.q_start,
-                        s_start: u.s_start,
-                        length: u.length,
-                        score: u.score,
-                    });
-                }
-                if options.window_size == 0 {
-                    entry.set_last_hit((end - (word - 1)).wrapping_add(diagonals.offset));
-                } else if extended {
-                    entry.set_flag(1);
-                    entry.set_last_hit((end - (word - 1)).wrapping_add(diagonals.offset));
-                } else {
-                    entry.set_last_hit(s.wrapping_add(diagonals.offset));
+                for pair in &pairs[..n as usize] {
+                    visit(pair.q_off as i32, pair.s_off as i32);
                 }
             }
-        }
-    });
+        }),
+    }
     // The rest of word_finder, unchanged.
     diagonals.finish_subject(subject.len().saturating_sub(1))?;
     hits.sort_by(|a, b| {

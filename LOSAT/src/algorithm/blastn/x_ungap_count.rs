@@ -53,7 +53,7 @@ fn cell(matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE], code: u8, base: usize) -> i
 /// sentinels (BLASTNA, one byte a letter), the packed subject (ncbi2na, four bases a byte, at least
 /// `subject_len.div_ceil(4)` bytes), the offsets of the hit, the subject length, the X-drop as a
 /// positive number and the BLASTNA matrix.
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn extend_hit_ungapped_exact_counted(
     q_seq: &[u8],
     s_seq_packed: &[u8],
@@ -62,6 +62,161 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
     subject_len: usize,
     x_dropoff: i32,
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+) -> UngappedData {
+    extend_counted_from_word(
+        q_seq,
+        s_seq_packed,
+        q_off,
+        s_off,
+        subject_len,
+        x_dropoff,
+        matrix,
+        DirectWord::default(),
+    )
+}
+
+// A direct lookup hit contains only matching, canonical letters. Both
+// build_pv_direct_lookup and build_na_lookup restart at each ambiguous query
+// letter, and scan_na_lookup uses the full key. Never pass this certificate
+// for a database index seed, a spaced word, or an approximate rescoring.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:108-121
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DirectWord {
+    len: usize,
+    score: i32,
+    bounded: bool,
+}
+
+impl DirectWord {
+    #[inline]
+    pub(crate) fn new(k: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> Self {
+        let reward = matrix[0];
+        if (4..=8).contains(&k)
+            && reward > 0
+            && matrix[17] == reward
+            && matrix[34] == reward
+            && matrix[51] == reward
+        {
+            Self {
+                len: k,
+                score: reward.wrapping_mul(k as i32),
+                bounded: reward == 1
+                    && (0..16).all(|q| {
+                        (0..4).all(|s| {
+                            let v = matrix[q * 16 + s];
+                            let upper = if (q < 4 && q != s) || q == 15 { -3 } else { 1 };
+                            (i32::MIN / 2..=upper).contains(&v)
+                        })
+                    }),
+            }
+        } else {
+            Self::default()
+        }
+    }
+}
+
+// The maximum and negative minimum of all prefix sums over eight
+// positions. A set bit means a canonical mismatch or a sentinel (-3 at
+// most). Everything else, even an ambiguous query letter, gets +1.
+const PREFIX: [(i32, i32); 256] = {
+    let mut table = [(0, 0); 256];
+    let mut mask = 0;
+    while mask < 256 {
+        let (mut score, mut j) = (0, 0);
+        while j < 8 {
+            score += if mask & (1 << j) == 0 { 1 } else { -3 };
+            if score > table[mask].0 {
+                table[mask].0 = score;
+            }
+            if -score > table[mask].1 {
+                table[mask].1 = -score;
+            }
+            j += 1;
+        }
+        mask += 1;
+    }
+    table
+};
+
+const UNPACK: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let b = i as u8;
+        table[i] = u32::from_le_bytes([b >> 6, b >> 4 & 3, b >> 2 & 3, b & 3]);
+        i += 1;
+    }
+    table
+};
+
+// Eight query letters and at least nine subject bases. BLASTNA codes
+// fit in four bits. Within each byte the additions set bit 4 for
+// (q != s), (q >= 4), and (q == 15), respectively, with no carries
+// between bytes. Gather one bit per byte in increasing position order.
+#[inline(always)]
+fn mismatches(query: &[u8], packed: &[u8], q: usize, s: usize) -> u8 {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    let i = s / 4;
+    let three = u32::from_be_bytes([0, packed[i], packed[i + 1], packed[i + 2]]);
+    let pair = (three >> (8 - 2 * (s % 4))) as u16;
+    let bases =
+        u64::from(UNPACK[(pair >> 8) as usize]) | (u64::from(UNPACK[(pair & 255) as usize]) << 32);
+    let letters = u64::from_le_bytes(query[q..q + 8].try_into().unwrap());
+    let bits =
+        ((letters ^ bases) + 15 * ONES) & (!(letters + 12 * ONES) | (letters + ONES)) & (16 * ONES);
+    ((bits >> 4).wrapping_mul(0x0102_0408_1020_4080) >> 56) as u8
+}
+
+impl DirectWord {
+    /// A sufficient rejection proof for exact ungapped scoring, never
+    /// a replacement score. The running sum after resets is at most
+    /// the cumulative sum. If the latter's upper bound drops strictly
+    /// below -X, that direction must stop within eight steps. The
+    /// score it can add is at most the largest prefix sum. Rightward
+    /// X_current only tightens this test. With X in 0..24 and the
+    /// checked matrix range no step in these prefixes can overflow.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn below_cutoff(
+        self,
+        query: &[u8],
+        packed: &[u8],
+        q: usize,
+        s: usize,
+        subject_len: usize,
+        x: i32,
+        cutoff: i32,
+    ) -> bool {
+        if !self.bounded
+            || !(0..24).contains(&x)
+            || cutoff <= self.score
+            || q < 8
+            || s < 8
+            || query.len().saturating_sub(q) < self.len + 8
+            || subject_len.saturating_sub(s) <= self.len + 8
+        {
+            return false;
+        }
+        let left = mismatches(query, packed, q - 8, s - 8).reverse_bits();
+        let right = mismatches(query, packed, q + self.len, s + self.len);
+        let (a, da) = PREFIX[left as usize];
+        let (b, db) = PREFIX[right as usize];
+        da.min(db) > x && self.score + a + b < cutoff
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn extend_counted_from_word(
+    q_seq: &[u8],
+    s_seq_packed: &[u8],
+    q_off: usize,
+    s_off: usize,
+    subject_len: usize,
+    x_dropoff: i32,
+    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    word: DirectWord,
 ) -> UngappedData {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:743-747 (the same at
     // 913-917 and 1755-1759)
@@ -108,6 +263,16 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
     sum = 0;
     let mut x_current = x;
     let mut i = 0;
+    // Every confirmed diagonal cell adds the same positive reward. Each
+    // step resets sum to zero, advances q_end and overwrites x_current.
+    // Modular addition gives the same final score even if the left walk
+    // reached INT_MAX. Start the scalar tail in that exact state.
+    if word.len != 0 && word.len <= right {
+        i = word.len;
+        score = score.wrapping_add(word.score);
+        q_end += i;
+        x_current = score.wrapping_neg().max(x);
+    }
     while i < right {
         let p = s_off + i;
         // SAFETY: p < s_off + right <= subject_len and q_off + i < q_off + right <= q_seq.len().

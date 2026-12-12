@@ -19,6 +19,7 @@ use super::scan::{
     q_place, s_place, scan_group0, scan_subject, RpsBlockPool, RpsBuckets, RpsHits, RpsReadCursor,
     RpsTable, MAX_SCAN_HITS,
 };
+use super::score_rows::SharedScoreRows;
 use super::RpsRows;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
 use crate::algorithm::pssm_search::rows::PssmRows;
@@ -208,6 +209,9 @@ pub(crate) struct RpsInitHsp {
 pub(crate) struct RpsWordParams<'a> {
     pub(crate) rows: RpsRows<'a>,
     pub(crate) table: RpsTable<'a>,
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:184-190
+    /// Position-preserving representation of the entire score matrix, when available.
+    pub(super) shared_scores: Option<&'a SharedScoreRows>,
     /// `-window_size`; 0 is the one-hit finder.
     pub(crate) window: i32,
     /// `cutoffs->cutoff_score` of the query.
@@ -255,8 +259,9 @@ impl RpsWordScratch {
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
 ///
-/// The extensions read the rows as `RpsRowsWhole` where `Lc` is the rows' count (every search
-/// but one over an alias file whose `LENGTH` and `NSEQ` give another `Lc`), else as `RpsRows`
+/// The extensions read `SharedScoreRows` or `RpsRowsWhole` where `Lc` is the rows' count
+/// (every search but one over an alias file whose `LENGTH` and `NSEQ` give another `Lc`),
+/// else as `RpsRows`
 /// with `Lc` and NCBI's step past the rows, out of line (`word_finder_other_length`): the same
 /// scan, whose common instantiation carries neither the bound nor the step (fix rounds 6 and 8
 /// of line RG D1a-4).
@@ -277,15 +282,23 @@ pub(crate) fn word_finder(
             if scratch.diag.array.len() < ring_len {
                 scratch.diag.array.resize(ring_len, 0);
             }
-            match params.rows.whole() {
-                Some(rows) => {
-                    if params.window > 0 {
-                        two_hit_sliding(params, &rows, scratch, subject, ring_len, init_hsps);
-                    } else {
-                        one_hit_sliding(params, &rows, scratch, subject, ring_len, init_hsps);
-                    }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
+            // Select the source of score rows once per frame. Both sources
+            // use the same posting order, bucket ring and extension kernels.
+            if let Some(rows) = params.shared_scores {
+                if params.window > 0 {
+                    two_hit_sliding(params, rows, scratch, subject, ring_len, init_hsps);
+                } else {
+                    one_hit_sliding(params, rows, scratch, subject, ring_len, init_hsps);
                 }
-                None => word_finder_sliding_other(params, scratch, subject, ring_len, init_hsps),
+            } else if let Some(rows) = params.rows.whole() {
+                if params.window > 0 {
+                    two_hit_sliding(params, &rows, scratch, subject, ring_len, init_hsps);
+                } else {
+                    one_hit_sliding(params, &rows, scratch, subject, ring_len, init_hsps);
+                }
+            } else {
+                word_finder_sliding_other(params, scratch, subject, ring_len, init_hsps);
             }
         } else {
             word_finder_full(params, scratch, subject, init_hsps);
@@ -322,7 +335,14 @@ fn word_finder_full(
     subject: &[u8],
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
-    if params.window > 0 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
+    if let Some(rows) = params.shared_scores {
+        if params.window > 0 {
+            two_hit(params, rows, scratch, subject, init_hsps);
+        } else {
+            one_hit(params, rows, scratch, subject, init_hsps);
+        }
+    } else if params.window > 0 {
         two_hit(params, &params.rows, scratch, subject, init_hsps);
     } else {
         one_hit(params, &params.rows, scratch, subject, init_hsps);
@@ -523,6 +543,7 @@ fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool>(
     if first_offset <= last_offset {
         run_sliding_multipass::<TWO_HIT>(
             params,
+            rows,
             scratch,
             subject,
             ring_len,
@@ -558,19 +579,19 @@ fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool>(
 /// Cold group-major, bucket-sliding fallback when a query's total hits across all groups exceed
 /// `max_hits` (`MAX_SCAN_HITS`): scans group 0 with `scan_group0` and later groups with
 /// `fill_group_bounded`, switching any group that itself exceeds `max_hits` to
-/// `finish_multipass_group`. Always uses `&params.rows` (`RpsRows`) so `RpsRowsWhole` keeps a
-/// single hot call site.
+/// `finish_multipass_group`. All passes use the frame's original choice of score rows.
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
 #[cold]
 #[inline(never)]
 fn run_sliding_multipass<const TWO_HIT: bool>(
     params: &RpsWordParams<'_>,
+    rows: &impl PssmRows,
     scratch: &mut RpsWordScratch,
     subject: &[u8],
     ring_len: usize,
     max_hits: i32,
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
-    let rows = &params.rows;
     let wordsize = RPS_WORDSIZE as i32;
     let last_offset = subject.len() as i32 - wordsize;
     let RpsWordScratch { diag, buckets } = scratch;

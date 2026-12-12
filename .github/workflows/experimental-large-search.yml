@@ -1,71 +1,93 @@
-name: Validate all library features with the diagnostic log enabled
+name: Scale both query set and DB for the seventeen tasks
 on:
   push:
     branches: [experiment/large-search-20261212]
+    paths:
+      - .github/workflows/experimental-large-search.yml
+      - experiments/large_search_20261212/*.py
 permissions:
   contents: read
+  actions: read
 env:
-  CARGO_INCREMENTAL: "0"
-  LC_ALL: C
   BLAST_USAGE_REPORT: "false"
+  LC_ALL: C
+  BENCH_SERIES: large
+  TZ: UTC
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  CASES_ROOT: experiments/large_search_20261212
 jobs:
-  build:
+  compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     strategy:
       fail-fast: false
+      max-parallel: 13
       matrix:
-        target: [units]
+        group: [psi, rps, rpst, delta, pf, p, rm, tx, x, xf, short, tn, tf, dc, nucl, ps, mega]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+          sparse-checkout: experiments/large_search_20261212
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          toolchain: 1.92.0
-          components: rustfmt
-          targets: wasm32-wasip1
-      - name: Build unchanged release profile
-        if: matrix.target == 'release'
-        run: |
-          rustc -Vv
-          cargo build --release --locked --manifest-path LOSAT/Cargo.toml --bin losat
-          sha256sum LOSAT/target/release/losat
-          LOSAT/target/release/losat blastn -version
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.target == 'release'
+          name: dev-losat
+          path: bin
+          run-id: 48925496875
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: candidate-losat
-          path: LOSAT/target/release/losat
-          retention-days: 2
-      - name: Run changed kernels, then library tests
-        if: matrix.target == 'units'
-        env:
-          LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
-          CARGO_PROFILE_TEST_DEBUG: "0"
-          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+          path: bin
+          run-id: 48926113994
+          github-token: ${{ github.token }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/ncbi.tar.gz
+          key: large-search-oracle-20261212-3888112d
+      - name: Verify and record the three builds
         run: |
           set -euo pipefail
-          cd LOSAT
-          cargo test --locked --all-features --lib -- packed_word_tests direct_word_matches_ported_ungapped_walk blastp_pairs_are_allocated_on_first_scan_and_reused blastx_overlapping_reads_share_only_the_same_live_request selected_frames_match_filtering_six_frames inline_pssm_cells_and_spills_match_the_thin_chains cached_pssm_scaling_matches_every_cell_and_lambda two_hit_test_matches_the_branching_loop frame_table_reuses_storage_and_clears_the_tail_on_offset_reset
-          cargo test --locked --all-features --lib --quiet
-      - name: Check serial WASI and all native test targets
-        if: matrix.target == 'wasi'
+          mkdir evidence
+          chmod +x bin/losat bin/dev-losat
+          echo "41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/dev-losat" | sha256sum -c -
+          echo "3952680f1a0cac4eccf74e7dc6663eb1dda585be1aeafecc3bdf2270fb94700e  bin/losat" | sha256sum -c -
+          bash "$CASES_ROOT/oracle.sh" | tee evidence/oracle.txt
+          { echo "dev b86a9f5e6cc8a45364b72d080e2947888c995a67"; echo "candidate 74198cc8a5db0fcedb8593733679eef7d5cc85e7"; sha256sum bin/*; lscpu; uname -a; python3 -V; free -h; nproc; } | tee evidence/machine.txt
+      - name: Warm up then rotate three arms, check single-thread oracle separately
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
-          set -eo pipefail
-          cd LOSAT
-          cargo check --lib --locked --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
-          cargo check --tests --all-features --locked
-      - name: Record formatting differences
-        if: always() && matrix.target == 'wasi'
-        run: |
-          cargo fmt --manifest-path LOSAT/Cargo.toml
-          git diff -- LOSAT > rustfmt.patch
-          cat rustfmt.patch
-          git diff --exit-code --stat -- LOSAT
+          set -euo pipefail
+          uptime
+          case "$GROUP" in
+            rps|rpst)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_COUNT=12800 python3 "$CASES_ROOT/profile_inputs.py" data
+              cases="$GROUP"
+              ;;
+            delta)
+              python3 "$CASES_ROOT/inputs.py" tpssm data
+              PROFILE_VOLUME=20000 PROFILE_COUNT=6400 python3 "$CASES_ROOT/profile_inputs.py" data
+              test -s data/profiledb.rps
+              cases="delta"
+              ;;
+            *) python3 "$CASES_ROOT/inputs.py" "$GROUP" data; cases="$GROUP" ;;
+          esac
+          makeblastdb -version | tee evidence/db-builder.txt
+          python3 - <<'PY'
+          import json, pathlib
+          for f in sorted(pathlib.Path("data").glob("*.json")):
+              src = json.loads(f.read_text())
+              for name, obj in src.items():
+                  print("PREP", f.name, name, json.dumps(obj, separators=(",",":")))
+          PY
+          flock "$RUNNER_TEMP/oracle.lock" python3 -u "$CASES_ROOT/run.py" "$cases"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.target == 'wasi'
+        if: always()
         with:
-          name: formatting
-          path: rustfmt.patch
-          retention-days: 2
+          name: large-${{ matrix.group }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7

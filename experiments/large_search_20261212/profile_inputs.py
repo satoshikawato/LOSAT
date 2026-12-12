@@ -130,6 +130,12 @@ def main(folder):
         samples = samples[:min(len(profiles), 512)]
         translated = [ ''.join(TRIPLETS[c] for c in s) for s in samples[:128] ]
         delta = profiles[:96]
+        if os.environ.get('BENCH_SERIES') == 'large':
+            if os.environ.get('PROFILE_VOLUME') == '20000':
+                delta = profiles[:192]
+            else:
+                samples = profiles[::2][:768] + proteins[len(profiles):len(profiles)+256]
+                translated = [''.join(TRIPLETS[c] for c in s) for s in samples[:256]]
         msa = alignment(proteins)
         token = proteins[0][12:15]
         assert len(token) == 3

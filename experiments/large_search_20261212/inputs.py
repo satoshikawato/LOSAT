@@ -1,5 +1,6 @@
 """Reproducible random data carrying planted matches. No sequence downloads."""
 import hashlib
+import os
 import json
 from pathlib import Path
 import random
@@ -8,6 +9,17 @@ import sys
 import time
 
 BASE = 12122026
+# Additional high-load series. Query count and subject count, respectively.
+# FASTA prefixes, planted variants and RNG seeds are shared with the primary run.
+LARGE = os.environ.get('BENCH_SERIES') == 'large'
+COUNTS = {
+    'mega': (48000, 600000), 'dc': (16000, 500000),
+    'nucl': (8000, 200000), 'rm': (8000, 200000), 'short': (20000, 50000),
+    'p': (2000, 40000), 'pf': (12000, 40000), 'ps': (12000, 80000),
+    'x': (1024, 48000), 'xf': (3000, 48000),
+    'tn': (1024, 24000), 'tf': (2400, 24000), 'tx': (768, 16384),
+    'psi': (512, 24000), 'tpssm': (384, 24000),
+}
 AA = b'ACDEFGHIKLMNPQRSTVWY'
 DNA = b'ACGT'
 TRIPLETS = b'GCT TGT GAT GAA TTT GGT CAT ATT AAA CTT ATG AAT CCT CAA CGT TCT ACT GTT TGG TAT'.split()
@@ -61,23 +73,27 @@ def make(group, out):
         rng = random.Random(BASE)
         m = {'mega':300000,'nucl':100000,'rm':100000,'dc':100000,'short':25000}[group]
         q = 32000 if group=='mega' else 5000
+        if LARGE: q, m = COUNTS[group]
         trans = bytes(DNA[i%4] for i in range(256))
         src = [rng.randbytes(480).translate(trans) for _ in range(m)]
         put('nt','n',src,'nucl')
         if group == 'short':
-            put('nq','nq', (s[70:94] for s in src[:10000]),None)
+            put('nq','nq', (s[70:94] for s in src[:q if LARGE else 10000]),None)
         else:
             put('nq','nq',variant(src[:q],DNA,3,13 if group=='mega' else 9),None)
     else:
         rng=random.Random(BASE+1)
-        seq=[bytes(rng.choices(AA,k=240)) for _ in range(16000)]
+        total = COUNTS[group][1] if LARGE else 16000
+        seq=[bytes(rng.choices(AA,k=240)) for _ in range(total)]
         if group in ('tn','tf','tx','tpssm'):
             count=4096 if group=='tx' else 10000
+            if LARGE: count = total
             put('tnt','td',(encode(s) for s in seq[:count]),'nucl')
         if group not in ('tn','tf','tx'):
             put('prot','prot',seq,'prot')
         n={'p':1200,'pf':8000,'ps':3000,'x':512,'xf':1500,'tn':512,'tf':1200,
            'tx':192,'psi':384}.get(group,384)
+        if LARGE: n = COUNTS[group][0]
         v = list(variant(seq[:n],AA,5,7))
         if group in ('x','xf','tx'):
             put('xq','xq',(encode(s) for s in v),None)

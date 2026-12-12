@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$RUNNER_TEMP"
 base="https://ftp.ncbi.nlm.nih.gov/blast/executables/blast%2B/2.17.0/ncbi-blast-2.17.0%2B-x64-linux.tar.gz"
-curl -fsSL --retry 3 --max-time 220 "$base" -o ncbi.tar.gz
+if [[ ! -s ncbi.tar.gz ]]; then
+  curl -fsSL --retry 2 --max-time 260 "$base" -o ncbi.tar.gz
+fi
 echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  ncbi.tar.gz" | sha256sum -c -
 tar xzf ncbi.tar.gz ncbi-blast-2.17.0+/bin
 cd ncbi-blast-2.17.0+/bin

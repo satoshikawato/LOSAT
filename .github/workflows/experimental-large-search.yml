@@ -1,70 +1,37 @@
-name: Large search native and WASI validation
+name: Prepare large search controls
 on:
   push:
     branches: [experiment/large-search-20261212]
 permissions:
   contents: read
 env:
-  CARGO_INCREMENTAL: "0"
-  LC_ALL: C
   BLAST_USAGE_REPORT: "false"
+  LC_ALL: C
 jobs:
-  build:
+  profile-fixture:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [release, units, wasi]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - run: bash experiments/large_search_20261212/oracle.sh
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          toolchain: 1.92.0
-          components: rustfmt
-          targets: wasm32-wasip1
-      - name: Build unchanged release profile
-        if: matrix.target == 'release'
-        run: |
-          rustc -Vv
-          cargo build --release --locked --manifest-path LOSAT/Cargo.toml --bin losat
-          sha256sum LOSAT/target/release/losat
-          LOSAT/target/release/losat blastn -version
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.target == 'release'
-        with:
-          name: candidate-losat
-          path: LOSAT/target/release/losat
-          retention-days: 2
-      - name: Run changed kernels, then library tests
-        if: matrix.target == 'units'
-        env:
-          CARGO_PROFILE_TEST_DEBUG: "0"
-          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+          path: ${{ runner.temp }}/ncbi.tar.gz
+          key: large-search-oracle-20261212-3888112d
+      - name: Generate full synthetic PSSM database, save logs
         run: |
           set -euo pipefail
-          cd LOSAT
-          cargo test --locked --all-features --lib -- packed_word_tests direct_word_matches_ported_ungapped_walk blastp_pairs_are_allocated_on_first_scan_and_reused blastx_overlapping_reads_share_only_the_same_live_request selected_frames_match_filtering_six_frames inline_pssm_cells_and_spills_match_the_thin_chains cached_pssm_scaling_matches_every_cell_and_lambda two_hit_test_matches_the_branching_loop frame_table_reuses_storage_and_clears_the_tail_on_offset_reset
-          cargo test --locked --all-features --lib --quiet
-      - name: Check serial WASI and all native test targets
-        if: matrix.target == 'wasi'
-        run: |
-          set -eo pipefail
-          cd LOSAT
-          cargo check --lib --locked --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
-          cargo check --tests --all-features --locked
-      - name: Record formatting differences
-        if: always() && matrix.target == 'wasi'
-        run: |
-          cargo fmt --manifest-path LOSAT/Cargo.toml
-          git diff -- LOSAT > rustfmt.patch
-          cat rustfmt.patch
-          git diff --exit-code --stat -- LOSAT
+          python3 experiments/large_search_20261212/inputs.py tpssm data
+          python3 experiments/large_search_20261212/profile_inputs.py data
+          du -sh data/
+          cd data
+          head -2 rpsq.fa > smoke.fa
+          rpsblast -db profiledb -query smoke.fa -num_threads 4 -outfmt 6 -evalue 0.001 | head -5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.target == 'wasi'
+        if: always()
         with:
-          name: formatting
-          path: rustfmt.patch
-          retention-days: 2
+          name: profile-fixture-metadata
+          path: data/*.json
+          retention-days: 7

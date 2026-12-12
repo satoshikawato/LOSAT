@@ -390,6 +390,31 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         // offsets, so `q_off` is the seed's `q_off0`.
         let q_off_concat = q_off0;
         let x_dropoff = x.x_dropoff_scores[context_idx];
+        if exact_ungapped && !timing_enabled && !off_found
+            && direct_word.below_cutoff(
+                x.encoded_query_concat_blastna,
+                search_seq_packed,
+                q_off_concat,
+                s_off,
+                s_len,
+                x_dropoff,
+                cutoff_score,
+            )
+        {
+            // Same ordered hash insertion as the failed extension below.
+            part::insert_t::<PT, false, false, TRACK>(
+                diag_hash,
+                out,
+                x_key,
+                diag as i32,
+                s_end_pos as i32,
+                (s_end_pos - s_off_pos) as i32,
+                false,
+                s_off_pos as i32,
+                diag_hash_window,
+            );
+            continue;
+        }
         let reduced_cutoff = x.reduced_cutoff_scores[context_idx];
         let ungapped_start = if timing_enabled {
             Some(std::time::Instant::now())

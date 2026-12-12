@@ -443,6 +443,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                     &mut mp_hits,
                 );
             }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
             // The direct scan must reproduce even the unsorted HSP order
             // of the multi-pass group finder, including equal score ties.
             let mut stream = PostingScratch::default();
@@ -475,6 +476,8 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
 // The first and second hits on one diagonal lie on opposite sides of a
 // group boundary. The first is at the end of a long frame. Compare raw HSPs
 // across both sides of the compact offset limit, reusing the same scratch.

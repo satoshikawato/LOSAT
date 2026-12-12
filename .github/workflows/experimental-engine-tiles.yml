@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [wasi]
+        target: [release, units, wasi]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           cd LOSAT
-          cargo test --locked --all-features --lib -- translation_pages
+          cargo test --locked --all-features --lib -- translation_pages sparse_build_keeps_full_width direct_word_matches_ported eight_base_bound inline_singletons_keep two_letter_walks_match compressed_cell_scan_preserves packed_triplets direct_postings_reproduce direct_group_overlap x_tbx_hitbf every_word_size_s_seed_stage_gives_the_reference_hits
           cargo test --locked --all-features --lib --quiet
       - name: Check serial WASI and all native test targets
         if: matrix.target == 'wasi'

@@ -386,6 +386,23 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                 }
 
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:728-766
+                // The low-score branch below records the unextended word
+                // end, flag zero and the word length, exactly as this
+                // existing rejection path. Keep all diagnostic walks.
+                if hit_ready && !off_found && exact_ungapped
+                    && !debug_enabled && !blastn_trace_enabled && !timing_enabled
+                    && direct_word.below_cutoff(
+                        encoded_query_concat_blastna,
+                        search_seq_packed,
+                        q_off0,
+                        s_off,
+                        s_len,
+                        x_dropoff_scores[context_idx],
+                        cutoff_score,
+                    )
+                {
+                    hit_ready = false;
+                }
                 if !hit_ready {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:768-772
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941

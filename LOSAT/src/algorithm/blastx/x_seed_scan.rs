@@ -618,20 +618,8 @@ where
     // EXPERIMENT (LOSAT_X_BXHITBF): the constants of the branch-free test (the caller checked
     // XHitBf::fits).
     let bf = XHitBf::in_range(diagonals.offset, window, word);
-    let mut visit = |q: i32, s: i32| {
-        // EXPERIMENT (LOSAT_X_BXHITBF): a flag-0 cell's too-far and overlap outcomes
-        // without a branch; a flag-1 cell or a candidate goes on to the statements below.
-        if HIT_BF {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516
-            let index = ((q - s) & mask) as usize;
-            debug_assert!(index < diagonals.entries.len());
-            // SAFETY: 0 <= index <= mask = entries.len() - 1 (a power of two less one,
-            // `Diagonals::new`).
-            let cell = unsafe { diagonals.entries.get_unchecked_mut(index) };
-            if bf.test(cell, bf.here(s)) {
-                return;
-            }
-        }
+    let offset = diagonals.offset;
+    let mut candidate = |q: i32, s: i32, entry: &mut DiagStruct| {
         // From here to the end of the closure: the statements of word_finder.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,783-784
         let context_of = |q: i32| {
@@ -641,16 +629,9 @@ where
                 .saturating_sub(1)
         };
         let context;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516,776
-        let index = if options.window_size == 0 {
-            (s - q) & mask
-        } else {
-            (q - s) & mask
-        } as usize;
-        let entry = &mut diagonals.entries[index];
         let (u, end, extended) = if options.window_size == 0 {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:777-781
-            if s.wrapping_sub(entry.last_hit().wrapping_sub(diagonals.offset)) < 0 {
+            if s.wrapping_sub(entry.last_hit().wrapping_sub(offset)) < 0 {
                 return;
             }
             context = context_of(q);
@@ -670,17 +651,17 @@ where
         } else {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-551
             if entry.flag() != 0 {
-                if s.wrapping_add(diagonals.offset) < entry.last_hit() {
+                if s.wrapping_add(offset) < entry.last_hit() {
                     return;
                 }
-                entry.set_last_hit(s.wrapping_add(diagonals.offset));
+                entry.set_last_hit(s.wrapping_add(offset));
                 entry.set_flag(0);
                 return;
             }
-            let previous = entry.last_hit().wrapping_sub(diagonals.offset);
+            let previous = entry.last_hit().wrapping_sub(offset);
             let diff = s.wrapping_sub(previous);
             if diff >= options.window_size {
-                entry.set_last_hit(s.wrapping_add(diagonals.offset));
+                entry.set_last_hit(s.wrapping_add(offset));
                 return;
             }
             if diff < word {
@@ -691,7 +672,7 @@ where
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-573
             // (unsigned, as in `seed::word_finder_over`)
             if (q.wrapping_sub(diff) as u32) < batch.contexts[context].offset as u32 {
-                entry.set_last_hit(s.wrapping_add(diagonals.offset));
+                entry.set_last_hit(s.wrapping_add(offset));
                 return;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:576-582
@@ -721,13 +702,35 @@ where
             });
         }
         if options.window_size == 0 {
-            entry.set_last_hit((end - (word - 1)).wrapping_add(diagonals.offset));
+            entry.set_last_hit((end - (word - 1)).wrapping_add(offset));
         } else if extended {
             entry.set_flag(1);
-            entry.set_last_hit((end - (word - 1)).wrapping_add(diagonals.offset));
+            entry.set_last_hit((end - (word - 1)).wrapping_add(offset));
         } else {
-            entry.set_last_hit(s.wrapping_add(diagonals.offset));
+            entry.set_last_hit(s.wrapping_add(offset));
         }
+    };
+    // Keep the common diagonal update small enough to inline into the cell loop.
+    // It fetches the entry once, handing the same mutable slot to the extension.
+    let mut visit = |q: i32, s: i32| {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516,776
+        let index = if HIT_BF || window != 0 {
+            (q - s) & mask
+        } else {
+            (s - q) & mask
+        } as usize;
+        let entry = if HIT_BF {
+            debug_assert!(index < diagonals.entries.len());
+            // SAFETY: 0 <= index <= mask = entries.len() - 1 (Diagonals::new).
+            let cell = unsafe { diagonals.entries.get_unchecked_mut(index) };
+            if bf.test(cell, bf.here(s)) {
+                return;
+            }
+            cell
+        } else {
+            &mut diagonals.entries[index]
+        };
+        candidate(q, s, entry);
     };
     match lookup {
         Lookup::Compressed(XBxCompressedLookup::Flat(table)) if window > 0 => {

@@ -64,6 +64,7 @@ pub(crate) struct RpsDiagTable {
     ncbi_len: i32,
     /// Concatenated rows of the current volume (`prepare_for_volume`).
     num_rows: usize,
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
     /// Compact, collision-free searches use a direct group scan.
     stream: PostingScratch,
 }
@@ -275,9 +276,14 @@ pub(crate) fn word_finder(
         let no_wrap = ncbi > 0
             && (scratch.diag.num_rows as u64).saturating_add(subject.len() as u64) <= ncbi as u64;
         let use_sliding = no_wrap && ring < ncbi as u64;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
         // Only distinct diagonals may be visited in a different order. Keep
-        // the original paths for aliases, long offsets and wrapped tables.
-        if no_wrap && subject.len() <= i16::MAX as usize {
+        // the original paths for aliases, long offsets and wrapped tables,
+        // including overflow of the signed 31-bit last_hit field.
+        if no_wrap
+            && subject.len() <= i16::MAX as usize
+            && scratch.diag.offset < (1 << 30) - subject.len() as i32
+        {
             if let Some(rows) = params.rows.whole() {
                 let stream = &mut scratch.diag.stream;
                 let (first, hits) = stream.postings.prepare(&params.table, subject);
@@ -316,6 +322,7 @@ pub(crate) fn word_finder(
     scratch.diag.exit(subject.len() as i32);
 }
 
+/// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
 /// Group-local diagonal state for the common case of non-colliding diagonals.
 /// A group covers GROUP_ROWS rows. The n additional entries carry the overlap
 /// of a subject of n letters from the previous group. For the two-hit finder,
@@ -330,7 +337,8 @@ struct PostingScratch {
 }
 
 impl PostingScratch {
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426,657-703
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
     ///
     /// For a fixed d = q - s, increasing s also increases q. Bucket order
     /// followed by subject order thus gives exactly the same sequence on d

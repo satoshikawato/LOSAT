@@ -31,6 +31,7 @@ use crate::algorithm::tblastx::blast_aascan::{
 };
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
+use crate::core::blast_util::BLASTAA_SIZE;
 use crate::core::link_hsps::{EvenGapLinkParams, LinkContext};
 use crate::stats::KarlinParams;
 
@@ -49,7 +50,6 @@ pub(crate) struct PackedTriplets<'a> {
 }
 
 impl<'a> PackedTriplets<'a> {
-    const BLOCK: usize = 64;
     const ESCAPE: u16 = 0x03ff;
     const LANES: u64 = 0x03ff_03ff_03ff_03ff;
     const POSITION: u64 = 0x0400_0400_0400_0400;
@@ -95,9 +95,17 @@ impl<'a> PackedTriplets<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99
     #[inline]
     pub(crate) fn scan(&self, subject: &[u8], mut hit: impl FnMut(i32, i32)) {
+        const BLOCK: usize = 64;
+        // Keep x_scan_cells_bf's alphabet check even though our table covers
+        // all 15-bit keys, including the unused ones above the last valid word.
+        let largest = subject.iter().copied().max().unwrap_or(0);
+        assert!(
+            usize::from(largest) < BLASTAA_SIZE,
+            "letter {largest} outside the lookup table's alphabet"
+        );
         let mut key = (usize::from(subject[0]) << 5) | usize::from(subject[1]);
-        let mut events = [0u16; 4 * Self::BLOCK];
-        for (block, letters) in subject[2..].chunks(Self::BLOCK).enumerate() {
+        let mut events = [0u16; 4 * BLOCK];
+        for (block, letters) in subject[2..].chunks(BLOCK).enumerate() {
             let mut used = 0;
             for (position, &letter) in letters.iter().enumerate() {
                 key = ((key << 5) | usize::from(letter)) & 0x7fff;
@@ -112,7 +120,7 @@ impl<'a> PackedTriplets<'a> {
                 used += (word >> 61) as usize;
             }
             for &event in &events[..used] {
-                let s = block * Self::BLOCK + usize::from(event >> 10);
+                let s = block * BLOCK + usize::from(event >> 10);
                 let q = event & Self::ESCAPE;
                 if q == Self::ESCAPE {
                     let key = ((usize::from(subject[s]) << 10)

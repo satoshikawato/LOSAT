@@ -84,6 +84,7 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
 pub(crate) struct DirectWord {
     len: usize,
     score: i32,
+    bounded: bool,
 }
 
 impl DirectWord {
@@ -99,10 +100,104 @@ impl DirectWord {
             Self {
                 len: k,
                 score: reward.wrapping_mul(k as i32),
+                bounded: reward == 1 && (0..16).all(|q| {
+                    (0..4).all(|s| {
+                        let v = matrix[q * 16 + s];
+                        let upper = if (q < 4 && q != s) || q == 15 { -3 } else { 1 };
+                        (i32::MIN / 2..=upper).contains(&v)
+                    })
+                }),
             }
         } else {
             Self::default()
         }
+    }
+}
+
+// The maximum and negative minimum of all prefix sums over eight
+// positions. A set bit means a canonical mismatch or a sentinel (-3 at
+// most). Everything else, even an ambiguous query letter, gets +1.
+const PREFIX: [(i32, i32); 256] = {
+    let mut table = [(0, 0); 256];
+    let mut mask = 0;
+    while mask < 256 {
+        let (mut score, mut j) = (0, 0);
+        while j < 8 {
+            score += if mask & (1 << j) == 0 { 1 } else { -3 };
+            if score > table[mask].0 {
+                table[mask].0 = score;
+            }
+            if -score > table[mask].1 {
+                table[mask].1 = -score;
+            }
+            j += 1;
+        }
+        mask += 1;
+    }
+    table
+};
+
+const UNPACK: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let b = i as u8;
+        table[i] = u32::from_le_bytes([b >> 6, b >> 4 & 3, b >> 2 & 3, b & 3]);
+        i += 1;
+    }
+    table
+};
+
+// Eight query letters and at least nine subject bases. BLASTNA codes
+// fit in four bits. Within each byte the additions set bit 4 for
+// (q != s), (q >= 4), and (q == 15), respectively, with no carries
+// between bytes. Gather one bit per byte in increasing position order.
+#[inline(always)]
+fn mismatches(query: &[u8], packed: &[u8], q: usize, s: usize) -> u8 {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    let i = s / 4;
+    let three = u32::from_be_bytes([0, packed[i], packed[i + 1], packed[i + 2]]);
+    let pair = (three >> (8 - 2 * (s % 4))) as u16;
+    let bases = u64::from(UNPACK[(pair >> 8) as usize])
+        | (u64::from(UNPACK[(pair & 255) as usize]) << 32);
+    let letters = u64::from_le_bytes(query[q..q + 8].try_into().unwrap());
+    let bits = ((letters ^ bases) + 15 * ONES)
+        & (!(letters + 12 * ONES) | (letters + ONES))
+        & (16 * ONES);
+    ((bits >> 4).wrapping_mul(0x0102_0408_1020_4080) >> 56) as u8
+}
+
+impl DirectWord {
+    /// A sufficient rejection proof for exact ungapped scoring, never
+    /// a replacement score. The running sum after resets is at most
+    /// the cumulative sum. If the latter's upper bound drops strictly
+    /// below -X, that direction must stop within eight steps. The
+    /// score it can add is at most the largest prefix sum. Rightward
+    /// X_current only tightens this test. With X in 0..24 and the
+    /// checked matrix range no step in these prefixes can overflow.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn below_cutoff(
+        self,
+        query: &[u8],
+        packed: &[u8],
+        q: usize,
+        s: usize,
+        subject_len: usize,
+        x: i32,
+        cutoff: i32,
+    ) -> bool {
+        if !self.bounded || !(0..24).contains(&x) || cutoff <= self.score
+            || q < 8 || s < 8 || query.len().saturating_sub(q) < self.len + 8
+            || subject_len.saturating_sub(s) <= self.len + 8
+        {
+            return false;
+        }
+        let left = mismatches(query, packed, q - 8, s - 8).reverse_bits();
+        let right = mismatches(query, packed, q + self.len, s + self.len);
+        let (a, da) = PREFIX[left as usize];
+        let (b, db) = PREFIX[right as usize];
+        da.min(db) > x && self.score + a + b < cutoff
     }
 }
 

@@ -207,6 +207,7 @@ impl RpsBuckets {
         self.words.clear();
     }
 
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:197-208
     /// The streaming word finder never opens a bucket. Reserve the 4 KiB
     /// heads only when a scan needs to materialize hits.
     fn ensure_heads(&mut self) {
@@ -515,6 +516,7 @@ impl RpsBuckets {
     }
 
     /// The buckets of `group` emptied, the reading cursor at the first of them.
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:197-208
     fn open_group(&mut self, group: usize) -> RpsReadCursor {
         self.ensure_heads();
         self.clear();
@@ -888,10 +890,12 @@ pub(crate) fn scan_group0(
     group_hits
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:422-436
 /// The rows of one run in the table. Opening a volume guarantees nondecreasing
 /// groups in each cell, including cells whose rows are unsorted inside a group.
 pub(super) const GROUP_ROWS: usize = RPS_GROUP_BUCKETS * RPS_BUCKET_SIZE;
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
 /// One cursor per subject word with a nonempty lookup cell. The three 5-bit
 /// letters and the subject offset of a compact search each fit in a u16.
 struct Posting {
@@ -909,6 +913,7 @@ pub(super) struct RpsPostings {
 }
 
 impl RpsPostings {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
     /// Return the first nonempty group (usize::MAX if none) and total hit count.
     /// A full-table scan that needs multiple NCBI passes keeps its original order.
     pub(super) fn prepare(&mut self, table: &RpsTable<'_>, subject: &[u8]) -> (usize, u64) {

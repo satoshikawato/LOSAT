@@ -170,12 +170,15 @@ fn debruijn_pssm_cells_hold_the_brute_force_neighbours() {
 fn packed_triplets_match_every_word_of_a_masked_pssm() {
     use crate::algorithm::pssm_search::prelim::PackedTriplets;
 
+    let mut state = 19u32;
     let rows = pssm(
         (0..240)
-            .map(|i| {
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let letter = (1 + (state >> 16) % 20) as u8;
                 let mut row = [0; BLASTAA_SIZE];
                 for (j, cell) in row.iter_mut().enumerate() {
-                    *cell = crate::utils::matrix::blosum62_score(j as u8, (1 + i % 20) as u8);
+                    *cell = crate::utils::matrix::blosum62_score(j as u8, letter);
                 }
                 row
             })

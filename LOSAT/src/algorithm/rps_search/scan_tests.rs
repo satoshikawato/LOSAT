@@ -489,6 +489,7 @@ fn regrouped_cells_read_the_hits_in_the_order_of_the_original_cells() {
     assert!(regrouped_cases >= 10, "{regrouped_cases} regrouped cases");
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
 // A subject word may have repeated inline hits, an overflow run crossing a
 // group boundary, and unsorted entries within either group. Compare the
 // stream against NCBI's order, both with and without forced pass boundaries.

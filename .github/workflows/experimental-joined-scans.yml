@@ -1,0 +1,35 @@
+name: Verify checksums and stage the comparison binaries
+on:
+  push:
+    branches: [experiment/joined-scans-20261212]
+permissions:
+  contents: read
+  actions: read
+env:
+  BLAST_USAGE_REPORT: "false"
+  LC_ALL: C
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash experiments/joined_scans_20261212/oracle.sh
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/ncbi.tar.gz
+          key: large-search-oracle-20261212-3888112d
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: dev-losat
+          path: bin
+          run-id: 48925496875
+          github-token: ${{ github.token }}
+      - name: Verify original dev comparison binary
+        run: |
+          echo '41ab80eb030a501c70ddafca0087c9223ae90ee93ecdaa2e1206cf5e8be33dcc  bin/dev-losat' | sha256sum -c -
+          chmod +x bin/dev-losat
+          bin/dev-losat blastn -version
+          blastn -version

@@ -6,6 +6,8 @@
 //! for, the merge of the volumes' results and their ordinal ids for the reports. One owner for
 //! both programs (review A of PS12a, N3).
 
+use std::sync::{Arc, OnceLock, Weak};
+
 use anyhow::{bail, Result};
 
 use crate::algorithm::blastp::hsp::BlastpHitList;
@@ -852,22 +854,24 @@ fn formatter_kept(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1176-1177
 pub(crate) struct ProfileLetters<'a> {
-    setup: &'a RpsVolumeSetup,
+    program: &'static str,
     volume: &'a Volume,
     /// The volume's first OID in the database.
     first_oid: u32,
     /// The volume's letters, and whether one of them is 28 or more (`profile::has_wide`).
-    block: std::sync::OnceLock<(crate::seqdb::SequenceBlock, bool)>,
+    block: Arc<LetterBlock>,
 }
+
+type LetterBlock = OnceLock<(crate::seqdb::SequenceBlock, bool)>;
 
 impl<'a> ProfileLetters<'a> {
     /// The letters of `volume`, whose first OID in the database is `first_oid`.
-    pub(crate) fn new(setup: &'a RpsVolumeSetup, volume: &'a Volume, first_oid: u32) -> Self {
+    pub(crate) fn new(setup: &RpsVolumeSetup, volume: &'a Volume, first_oid: u32) -> Self {
         Self {
-            setup,
+            program: setup.program,
             volume,
             first_oid,
-            block: std::sync::OnceLock::new(),
+            block: Arc::default(),
         }
     }
 
@@ -905,10 +909,77 @@ impl<'a> ProfileLetters<'a> {
             .volume
             .read_block(0, self.volume.num_oids(), 0, 0)
             .map_err(|error| {
-                crate::algorithm::common::database::database_error(error, self.setup.program)
+                crate::algorithm::common::database::database_error(error, self.program)
             })?;
         let wide = super::profile::has_wide(block.protein_bytes());
         Ok(self.block.get_or_init(|| (block, wide)))
+    }
+}
+
+/// Per-database state for a single-volume DELTA domain search. The files and
+/// consensus sequences stay alive only while a worker is using them. The score
+/// dictionary owns its rows and indices independently of the mapped files.
+/// All access to this state is under the run's setup mutex.
+#[derive(Default)]
+pub(crate) struct DomainVolume {
+    files: Weak<RpsVolumeFiles>,
+    with_freq: bool,
+    letters: Weak<LetterBlock>,
+    scores: OnceLock<Option<Arc<super::score_rows::SharedScoreRows>>>,
+}
+
+impl DomainVolume {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-83
+    /// As in open_in_pool, the volume belongs to the database opened for this
+    /// run. Only a successful open is shared. A later wave reopens the files.
+    pub(crate) fn open(
+        &mut self,
+        setup: &mut RpsVolumeSetup,
+        volume: &Volume,
+        cbs: bool,
+        concat_length: i32,
+        letters: &mut ProfileLetters<'_>,
+        workers: &mut super::engine::RpsWorkers,
+    ) -> Result<std::result::Result<Arc<RpsVolumeFiles>, RpsVolumeError>> {
+        let files = match self.files.upgrade().filter(|_| self.with_freq == cbs) {
+            Some(files) => files,
+            None => {
+                let mut files = match setup.open_in_pool(volume, cbs, None, true)? {
+                    Ok(files) => files,
+                    Err(error) => return Ok(Err(error)),
+                };
+                if self.scores.get().is_none() {
+                    let scores = self.scores.get_or_init(|| {
+                        let rows = files.rows();
+                        if files.alphabet != 28 || i64::from(concat_length) != rows.len() as i64 {
+                            return None;
+                        }
+                        super::score_rows::SharedScoreRows::for_domain(rows).map(Arc::new)
+                    });
+                    if scores.is_some() {
+                        // Building the dictionary visited every .rps page. Unmap
+                        // before the search reads the .loo overflow array. The new
+                        // .rps mapping supplies the gapped stage and traceback.
+                        drop(files);
+                        files = match setup.reopen(volume, cbs)? {
+                            Ok(files) => files,
+                            Err(error) => return Ok(Err(error)),
+                        };
+                    }
+                }
+                let files = Arc::new(files);
+                self.files = Arc::downgrade(&files);
+                self.with_freq = cbs;
+                files
+            }
+        };
+        if let Some(block) = self.letters.upgrade() {
+            letters.block = block;
+        } else {
+            self.letters = Arc::downgrade(&letters.block);
+        }
+        workers.domain_scores = self.scores.get().cloned().flatten();
+        Ok(Ok(files))
     }
 }
 

@@ -33,6 +33,12 @@ struct Round {
 
 struct Group(Mutex<Round>);
 
+/// Only the per-query serial pools of a wave carry this group. DELTA's domain
+/// search can share the checked volume between these workers.
+pub(in super::super) fn is_lane(pool: &SearchPool<'_>) -> bool {
+    pool.x_ext::<Group>().is_some()
+}
+
 impl Group {
     // Each live query has at most one outstanding request. A query that
     // converges, returns an error or unwinds leaves the group. Never hold the

@@ -895,3 +895,47 @@ fn only_a_query_row_gap_start_is_refused() {
     assert!(!starts_with_query_gap(&with(vec![Sub(97), Del(3)])));
     assert!(!starts_with_query_gap(&hsp(0, 1e-5, 0, 99)));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
+// An overlapping search uses the same files and consensus block. A later
+// search reopens after the last worker has released its volume.
+#[test]
+fn joined_delta_releases_the_last_mapping_and_reopens() {
+    use crate::algorithm::rps_search::volumes::{DomainVolume, ProfileLetters, RpsVolumeSetup};
+    use std::sync::Arc;
+
+    let (dir, db) = rps_mini("joined_delta");
+    let volume = &db.volumes()[0];
+    let mut setup = RpsVolumeSetup::new("DELTABLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    let mut state = DomainVolume::default();
+    let mut open = || {
+        let mut letters = ProfileLetters::new(&setup, volume, 0);
+        let mut workers = RpsWorkers::new(1);
+        let Ok(files) = state
+            .open(&mut setup, volume, false, 563, &mut letters, &mut workers)
+            .unwrap()
+        else {
+            panic!("rps_mini opens");
+        };
+        assert!(workers.domain_scores.is_none()); // Only 563 rows in rps_mini.
+        (files, letters)
+    };
+    let (first, a) = open();
+    let (second, b) = open();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert!(std::ptr::eq(a.of(0).unwrap(), b.of(0).unwrap()));
+    let mapped = Arc::downgrade(&first);
+    let expected = a.of(1).unwrap().to_vec();
+    drop((first, a));
+    assert!(mapped.upgrade().is_some());
+    assert_eq!(b.of(1).unwrap(), expected.as_slice());
+    drop((second, b));
+    assert!(mapped.upgrade().is_none());
+    let (later, c) = open();
+    assert!(mapped.upgrade().is_none());
+    assert_eq!(later.rows().len(), 563);
+    assert_eq!(c.of(1).unwrap(), expected.as_slice());
+    drop((later, c));
+    let _ = std::fs::remove_dir_all(dir);
+}

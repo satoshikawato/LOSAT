@@ -33,7 +33,24 @@ impl SharedScoreRows {
     /// matrix for short batches, matrices fitting a bucket, and volumes
     /// without enough repeated rows. These tests only select a representation.
     pub(super) fn for_volume(rows: &[Row], frame_letters: usize) -> Option<Self> {
-        if rows.len() <= RPS_BUCKET_SIZE || frame_letters < RPS_BUCKET_SIZE {
+        if frame_letters < RPS_BUCKET_SIZE {
+            return None;
+        }
+        Self::build(rows)
+    }
+
+    /// Iterative DELTA searches the same volume over many single-query calls.
+    /// Keep at most 8 MiB of row indices for such a run, plus the existing
+    /// limit of 65,536 complete rows. Larger volumes use the original mapping.
+    pub(super) fn for_domain(rows: &[Row]) -> Option<Self> {
+        if rows.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        Self::build(rows)
+    }
+
+    fn build(rows: &[Row]) -> Option<Self> {
+        if rows.len() <= RPS_BUCKET_SIZE {
             return None;
         }
         // Keep at most a quarter as many distinct rows and at most 2^16.

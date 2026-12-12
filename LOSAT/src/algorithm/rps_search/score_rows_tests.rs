@@ -44,3 +44,25 @@ fn direct_rows_remain_available_for_small_and_high_diversity_batches() {
     rows[65_536][3] = 65_536;
     assert!(SharedScoreRows::for_volume(&rows, 32_768).is_none());
 }
+
+// Repeated DELTA batches each hold one protein, so the row dictionary must
+// outlive the mapping it was built from and retain every ambiguity score.
+#[test]
+fn joined_delta_rows_are_owned_and_exact_for_single_queries() {
+    let rows: Vec<Row> = (0..8192)
+        .map(|p| {
+            let mut row = [p % 23 - 11; BLASTAA_SIZE];
+            row[1] = if p % 241 == 240 { -32_767 } else { 111 };
+            row
+        })
+        .collect();
+    assert!(SharedScoreRows::for_volume(&rows, 240).is_none());
+    let shared = SharedScoreRows::for_domain(&rows).unwrap();
+    let expected = rows.clone();
+    drop(rows);
+    for (i, row) in expected.iter().enumerate() {
+        assert_eq!(shared.row(i), row);
+    }
+    let distinct: Vec<Row> = (0..8192).map(|i| [i; BLASTAA_SIZE]).collect();
+    assert!(SharedScoreRows::for_domain(&distinct).is_none());
+}

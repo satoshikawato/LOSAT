@@ -25,6 +25,7 @@ use super::{RpsPastRows, RpsRows, RPS_K_MULT};
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::redo1::{RedoRun, SCALING_FACTOR};
+use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::seqdb::rps::RpsVolumeFiles;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
 use crate::utils::call_boundary::out_of_line;
@@ -594,7 +595,12 @@ impl RpsRun<'_> {
         // The volume owns the immutable score dictionary for the duration
         // of this search. Aliases with different extension bounds keep
         // RpsRows and its handling of reads past the last profile.
-        let shared_scores = if i64::from(concat_length) == rows.len() as i64 {
+        let exact_length = i64::from(concat_length) == rows.len() as i64;
+        let domain_scores = workers
+            .domain_scores
+            .as_deref()
+            .filter(|scores| exact_length && scores.len() == rows.len());
+        let batch_scores = if exact_length && domain_scores.is_none() {
             let frame_letters = self
                 .queries
                 .iter()
@@ -607,6 +613,7 @@ impl RpsRun<'_> {
         } else {
             None
         };
+        let shared_scores = domain_scores.or(batch_scores.as_ref());
         // The preliminary stage of one context of a query (NCBI's frame loop: each context
         // scanned as a subject with its own cutoffs).
         let prelim_of = |q_idx: usize, context: usize| -> RpsPrelim<'_> {
@@ -622,7 +629,7 @@ impl RpsRun<'_> {
                             .map(|past| &past[q_idx * self.queries[q_idx].frames.len() + context]),
                     },
                     table,
-                    shared_scores: shared_scores.as_ref(),
+                    shared_scores,
                     window: self.window,
                     cutoff: cutoffs.word_cutoff,
                     dropoff: cutoffs.x_dropoff,
@@ -941,6 +948,9 @@ impl RpsScratch {
 pub(crate) struct RpsWorkers {
     free: std::sync::Mutex<Vec<RpsScratch>>,
     pool: std::sync::Arc<RpsBlockPool>,
+    /// Present only for joined single-volume DELTA searches. The immutable
+    /// dictionary is shared, each query still has its own scratch.
+    pub(super) domain_scores: Option<std::sync::Arc<SharedScoreRows>>,
 }
 
 impl RpsWorkers {
@@ -949,6 +959,7 @@ impl RpsWorkers {
         Self {
             free: std::sync::Mutex::new(Vec::new()),
             pool: std::sync::Arc::new(RpsBlockPool::default()),
+            domain_scores: None,
         }
     }
 
@@ -993,14 +1004,14 @@ impl RpsWorkers {
 /// the set-up of the volumes, which checks each volume's files at its first search only
 /// (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live only for the duration of each
 /// RPS search and are dropped before the main `-db` search or report prefetch, matching NCBI's
-/// `x_FindDomainHits` lifetime. The volumes' mappings are each search's own, as NCBI maps the
-/// files for each search (`CSetupFactory::CreateRpsStructures`): their pages leave the resident
-/// set when the search ends.
+/// `x_FindDomainHits` lifetime. Overlapping DELTA searches of the same single volume can
+/// share one mapping. Each mapping is released at the end of the last search using it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-83
 #[derive(Default)]
 pub(crate) struct RpsRunState {
     pub(crate) setup: Option<super::volumes::RpsVolumeSetup>,
+    pub(crate) domain: super::volumes::DomainVolume,
 }
 
 /// The gapped K that the outfmt 0 footer of each query prints: for the first query of a batch,

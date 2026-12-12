@@ -15,7 +15,7 @@ use super::{database, BlastpRuntimeLookup};
 use crate::algorithm::blastp::args::{BlastpCompositionMode, ResolvedBlastpArgs};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::rps_search::engine::{
-    batch_gapped_k, RpsFrame, RpsQuery, RpsRun, RpsSearch, RpsWorkers,
+    batch_gapped_k, RpsFrame, RpsQuery, RpsRun, RpsRunState, RpsSearch, RpsWorkers,
 };
 use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
@@ -370,15 +370,20 @@ pub(super) fn rps_search(
         }
     }
     let mut gapped_k = Vec::new();
-    // The volumes' set-up kept from search to search of the database (`RpsRunState`); worker
-    // scratches (`RpsWorkers`) live only for this search and are dropped before prefetch/reports
-    // or DELTABLAST's main `-db` rounds.
-    let mut state = database.rps_state();
-    let state = &mut *state;
-    let setup = state.setup.get_or_insert_with(|| {
-        RpsVolumeSetup::new(program).with_database(database.name(), db_volumes.len())
-    });
-    let workers = RpsWorkers::new(pool.threads());
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
+    // One DELTA domain database, the same volume and composition mode throughout
+    // its run. Only the independent single-query workers of a joined wave share
+    // mappings. The first search checks the files on its own, as before.
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    let share_domain = rps.domain_search
+        && db_volumes.len() == 1
+        && order.len() == 1
+        && run.contexts.len() == 1
+        && db.ordinal_ids_are_oids()
+        && super::pssm_hooks::joined::is_lane(pool);
+    #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+    let share_domain = false;
+    let mut workers = RpsWorkers::new(pool.threads());
     // The first failing batch (its number and error) of the volumes searched so far.
     let spans: Vec<usize> = run.batches.iter().map(|batch| batch.len()).collect();
     let mut failed: Option<(usize, anyhow::Error)> = None;
@@ -404,7 +409,32 @@ pub(super) fn rps_search(
         } else {
             None
         };
-        let files = match setup.open_in_pool(volume, cbs > 0, Some(pool), rps.domain_search)? {
+        // The setup lock protects the open and its checks. The actual scan uses
+        // immutable volume data and its own scratch, and needs no setup lock.
+        let (opened, letters) = {
+            let mut state = database.rps_state();
+            let RpsRunState { setup, domain } = &mut *state;
+            let setup = setup.get_or_insert_with(|| {
+                RpsVolumeSetup::new(program).with_database(database.name(), db_volumes.len())
+            });
+            let mut letters = ProfileLetters::new(setup, volume, starts[index]);
+            let opened = if share_domain {
+                domain.open(
+                    setup,
+                    volume,
+                    cbs > 0,
+                    unit.concat_length(),
+                    &mut letters,
+                    &mut workers,
+                )?
+            } else {
+                setup
+                    .open_in_pool(volume, cbs > 0, Some(pool), rps.domain_search)?
+                    .map(std::sync::Arc::new)
+            };
+            (opened, letters)
+        };
+        let files = match opened {
             Ok(files) => files,
             Err(RpsVolumeError::Files(text)) => return Err(RpsEngineError(text).into()),
             // N2 of review A (PS12a): the score block of each query of the first batch fails.
@@ -568,12 +598,7 @@ pub(super) fn rps_search(
         let live = failed.as_ref().map_or(spans.len(), |(batch, _)| *batch);
         let mut traced = Vec::new();
         for (number, batch) in engine
-            .search_volume(
-                &files,
-                &ProfileLetters::new(setup, volume, starts[index]),
-                pool,
-                &workers,
-            )?
+            .search_volume(&files, &letters, pool, &workers)?
             .batches(&spans)
             .into_iter()
             .take(live)
@@ -591,6 +616,7 @@ pub(super) fn rps_search(
         // before its lists are merged): at most one volume's pages are resident.
         drop(engine);
         drop(masked);
+        drop(letters);
         let aux_karlin_k = files.aux.karlin_k.clone();
         drop(files);
         if let Some((batch, _)) = &failed {

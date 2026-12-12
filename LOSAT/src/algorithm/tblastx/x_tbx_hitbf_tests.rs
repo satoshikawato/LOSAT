@@ -331,6 +331,48 @@ fn x_hits_bf_takes_the_reference_outcomes() {
 }
 
 #[test]
+fn flat_chains_preserve_every_group_entry_or_decline_the_group() {
+    let alphabet: Vec<_> = b"ACDEFGHIKLMNPQRSTVWY"
+        .iter()
+        .copied()
+        .map(crate::utils::matrix::aa_char_to_ncbistdaa)
+        .collect();
+    let mut rng = Rng(82901);
+    let queries: Vec<Vec<QueryFrame>> = (0..8)
+        .map(|_| {
+            [1i8, 2, 3, -1, -2, -3]
+                .into_iter()
+                .map(|f| frame(f, &residues(&mut rng, 96, &alphabet, &[])))
+                .collect()
+        })
+        .collect();
+    let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
+    let (lookup, contexts) = build_ncbi_lookup(&queries, 13, &params, true);
+    let mut nonzero_base = false;
+    let mut overflow_chain = false;
+    for mut group in build_groups(&lookup, &contexts, 2) {
+        nonzero_base |= group.q_min != 0;
+        let flat = ShortChains::build(&group).expect("short group");
+        for key in 0..lookup.backbone.len() {
+            let reference = group.hits(key);
+            let got = flat.hits(key);
+            assert_eq!(got.len(), reference.len());
+            overflow_chain |= got.len() > AA_HITS_PER_CELL;
+            for (&relative, &absolute) in got.iter().zip(reference) {
+                assert_eq!(u32::from(relative) + group.q_min, absolute as u32);
+            }
+        }
+        let saved = group.q_max;
+        group.q_max = group.q_min + u32::from(u16::MAX) + 1;
+        assert!(ShortChains::build(&group).is_none());
+        group.q_max = saved;
+        group.lookup.longest_chain = 1 << (32 - START_BITS);
+        assert!(ShortChains::build(&group).is_none());
+    }
+    assert!(nonzero_base && overflow_chain);
+}
+
+#[test]
 fn short_state_projects_packed_last_hit_and_flag() {
     let mut entry = DiagStruct::default();
     for last in [0u16, 1, 40, 32766, 32767] {
@@ -462,6 +504,7 @@ fn bf_scans_equal_the_reference_scans() {
                 let mut streamed = XScratch::new(false);
                 let mut got: Vec<InitHSP> = Vec::new();
                 assert!(pp.stream_short(&unit, &inp, &mut streamed, &mut got));
+                assert!(group.short.get().is_some_and(Option::is_some));
                 assert_eq!(got, reference, "streamed case {case} frame {f} group {g}");
                 assert!(streamed.offset_pairs.is_empty() && streamed.diag.is_empty());
                 assert_eq!(streamed.short_diag.len(), reference_diag.len());

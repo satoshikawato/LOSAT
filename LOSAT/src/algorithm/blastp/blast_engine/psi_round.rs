@@ -56,6 +56,9 @@ use crate::report::archive::RunDiagnostics;
 use crate::report::db_subject::ParsedSubject;
 use crate::stats::KarlinParams;
 
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+mod joined;
+
 /// The run of a psiblast search of FASTA queries with `-num_iterations` other than 1, after the
 /// query batches are read (`search`): the rounds of each searched batch's query, the epilog, then
 /// the stop of the batch after them.
@@ -181,6 +184,40 @@ pub(super) fn search_rounds(
     } else {
         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
         crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
+            #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+            if let Some(database) = subject_source.database().filter(|db| {
+                joined::eligible(args, plan, &batches, db, outputs, pool)
+            }) {
+                return joined::drive(
+                    args,
+                    plan,
+                    database,
+                    batches.starts.len(),
+                    pool,
+                    outputs,
+                    &mut files,
+                    |span, pool, outputs, files, converged| {
+                        run_queries(
+                            args,
+                            plan,
+                            query_records,
+                            searched_queries,
+                            query_input,
+                            &batches,
+                            subjects,
+                            subject_source,
+                            subject_label,
+                            outputs,
+                            pool,
+                            false,
+                            None,
+                            files,
+                            span,
+                            converged,
+                        )
+                    },
+                );
+            }
             run_queries(
                 args,
                 plan,
@@ -196,6 +233,8 @@ pub(super) fn search_rounds(
                 epilog,
                 requests.as_ref(),
                 &mut files,
+                0..batches.starts.len(),
+                None,
             )
         })?;
         // The request of the batch that stops the run follows the queries' rounds (NCBI wrote it
@@ -2069,8 +2108,9 @@ fn search_delta_batch(
     })
 }
 
-/// The rounds of every searched batch's query on `pool`, with their PSSM files (`files`), then the
-/// epilog (`epilog`).
+/// The rounds of the queries of `span` on `pool`, with their PSSM files (`files`), then the
+/// epilog (`epilog`). A joined worker gets one independent batch and leaves its convergence
+/// notice to the caller (`defer_converged`), which writes it after the batch's report.
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205 (cited at
 // `in_pssm::setup_messages`: a PSSM search of mode 2 or 3 sets the options to 1, so a later
@@ -2091,6 +2131,8 @@ fn run_queries(
     epilog: bool,
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
     files: &mut RoundFiles,
+    span: std::ops::Range<usize>,
+    mut defer_converged: Option<&mut bool>,
 ) -> Result<()> {
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
@@ -2127,7 +2169,9 @@ fn run_queries(
     let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
     // The rounds searched so far, and those formatted (`m_QueriesFormatted`: each round's
     // `PrintOneResultSet`; not PHI-BLAST's round 1, `PrintPhiResult`).
-    let mut calls = 0usize;
+    // A partial run is only possible for default outfmt 6. All it needs about prior calls
+    // is whether there was any (the first DELTA score block can reset the composition mode).
+    let mut calls = span.start;
     let mut formatted = 0usize;
     // The result sets of the rounds so far (BLAST XML's `Iteration`s, `RoundOutcome::result_sets`).
     let mut result_sets = 0usize;
@@ -2150,7 +2194,8 @@ fn run_queries(
     // request and NCBI's posts of the bytes replaced in it, PHI-BLAST's second `SetOptions`, a PSSM
     // query's files, an error of a round): no call writes it (`x_prolog`).
     start_round_documents(outputs, &xml2_carries)?;
-    for (batch, &(input_start, first_query)) in batches.starts.iter().enumerate() {
+    for batch in span {
+        let (input_start, first_query) = batches.starts[batch];
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-447
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-174
         // A deltablast batch (several queries with one round, or `-num_iterations 0`): its prolog
@@ -2593,7 +2638,11 @@ fn run_queries(
                 if let Some(observer) = outputs.observer.as_deref_mut() {
                     observer.rounds_converged(query);
                 }
-                write_converged(outputs)?;
+                if let Some(converged) = defer_converged.as_deref_mut() {
+                    *converged = true;
+                } else {
+                    write_converged(outputs)?;
+                }
             }
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396

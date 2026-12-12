@@ -1419,13 +1419,33 @@ fn x_preliminary_protein_hsps_by_unit<
                         hits,
                     )
                 }),
-                (None, None) => x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
-                    #[cfg(test)]
-                    probe_seeds(unit, frame.frame, chunk_offset, filled);
-                    // The two-hit loop of the units without a branch on the common outcomes
-                    // (tblastn/x_tbn_hitbf.rs).
-                    two_hit.x_pairs_bf(frame.frame, chunk_offset, subject_sequence, filled, hits)
-                }),
+                (None, None) => {
+                    // A scan that starts before the chunk must retain the
+                    // original offset rebasing done by x_scan_unit.
+                    let streamed = x_lead == 0
+                        && two_hit.try_flat_two_hit(
+                            &plan.lookup,
+                            ranges,
+                            frame.frame,
+                            chunk_offset,
+                            x_residues,
+                            subject_sequence,
+                            hits,
+                            |_filled| {
+                                #[cfg(test)]
+                                probe_seeds(unit, frame.frame, chunk_offset, _filled);
+                            },
+                        );
+                    if !streamed {
+                        x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
+                            #[cfg(test)]
+                            probe_seeds(unit, frame.frame, chunk_offset, filled);
+                            two_hit.x_pairs_bf(
+                                frame.frame, chunk_offset, subject_sequence, filled, hits,
+                            )
+                        });
+                    }
+                }
                 // Another matrix's byte-table walks (`XTwoHit::x_pairs_bf_of`), in a scan of its own
                 // so that BLOSUM62's keeps its code.
                 (None, Some(table)) => {

@@ -204,36 +204,17 @@ pub fn print_shadow_stats() {
 thread_local! {
     /// The per-thread offset-pair array (blast_engine.c:1040-1041).
     static X_PAIRS: RefCell<Vec<OffsetPair>> = const { RefCell::new(Vec::new()) };
-    static X_WORDS: RefCell<Vec<(i32, u32)>> = const { RefCell::new(Vec::new()) };
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:264-409
-/// Each cell's slice has the exact order that scan_subject copies to the offset pairs.
-/// Bound the list to one block of 4096 word starts (the reference offset buffer's base
-/// size). At a block boundary, re-read the W-1 letters shared by adjacent words to prime
-/// the index. A word containing an invalid letter is skipped on either side of a boundary.
-/// The next block starts with the same diagonal state the previous block left behind.
+/// Read the same ordered pairs from a flat table of either offset width.
 fn visit_flat_words<H: XQueryOffset>(
     table: &XFlatCompressedLookup<H>,
     subject: &[u8],
     length: usize,
     mut visit: impl FnMut(i32, i32),
 ) {
-    const BLOCK: usize = 4096;
-    let word = table.word_length as usize;
-    let count = length.saturating_sub(word) + 1;
-    X_WORDS.with(|buffer| {
-        let mut cells = buffer.borrow_mut();
-        for base in (0..count).step_by(BLOCK) {
-            let span = (length - base).min(BLOCK + word - 1);
-            table.for_each_blastx_cell(&subject[base..], span, &mut cells, |s, offsets| {
-                let s = base as i32 + s;
-                for &q in offsets {
-                    visit(q.offset() as i32, s);
-                }
-            });
-        }
-    });
+    table.visit_translated_words::<X_BLASTX>(subject, length, |q, s| visit(q as i32, s));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-607

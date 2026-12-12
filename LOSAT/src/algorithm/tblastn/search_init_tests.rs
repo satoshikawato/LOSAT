@@ -1814,3 +1814,88 @@ fn diagonals_negative_exit_and_pairs_with_entry_above_hit() {
         "one-hit at offset -10 on unwritten 0 must be skipped"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:494-606
+/// Repeated exact words cross the 4096-position boundary in the first frame.
+/// Compare both layouts to the buffered scan, including the state carried to
+/// the next frame. An irregular range must decline without touching the ring.
+#[test]
+fn flat_two_hit_stream_matches_buffered_units_and_state() {
+    use super::super::search_seed::{x_scan_plan, x_scan_unit, XCompressedSide, XPlanLookup};
+    use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::XBxCompressedLookup;
+    let protein = b"ACDEFGHIKLMNPQRSTVWY".repeat(6);
+    let dna = b"GCCTGTGATGAATTTGGCCATATTAAGCTGATGAACCCTCAGCGTTCCACCGTTTGGTAC".repeat(211);
+    if !super::super::x_tbn_hitbf::x_hit_steps() {
+        return;
+    }
+    for (word, threshold) in [(3, 13), (5, 2000)] {
+        if word == 3 && (crate::utils::xstats::on() || crate::utils::xreach::recording()) {
+            continue;
+        }
+        let side = XCompressedSide::default();
+        let plan = x_scan_plan(
+            &[&protein],
+            SubjectNt::Letters(&dna).into(),
+            1,
+            None,
+            threshold,
+            false,
+            ScoringMatrix::Blosum62,
+            word,
+            &std::sync::OnceLock::new(),
+            &side,
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        if let XPlanLookup::Compressed(table) = &plan.lookup {
+            if matches!(table.as_ref(), XBxCompressedLookup::Reference(_)) {
+                continue;
+            }
+            assert!(matches!(table.as_ref(), XBxCompressedLookup::Flat(_)));
+        }
+        let (query, contexts) = x_concatenated(&[&protein]);
+        for packed in [false, true] {
+            let make = || {
+                XTwoHit::x_with_layout(
+                    packed, None, &query, &contexts, &[16], &[24], ScoringMatrix::Blosum62, 40, word,
+                )
+            };
+            let mut buffered = make();
+            let mut streamed = make();
+            let mut total = 0;
+            let mut pairs = Vec::new();
+            for (unit, (frame_i, chunk, ranges)) in plan.subject.units.iter().enumerate() {
+                let frame = &plan.subject.frames[*frame_i];
+                let residues = &frame.aa_seq[1 + chunk.offset..];
+                let subject = &residues[..chunk.length];
+                let mut expected_hits = Vec::new();
+                let mut expected_pairs = Vec::new();
+                x_scan_unit(&plan, unit, residues, 0, &mut pairs, |filled| {
+                    expected_pairs.extend(filled.iter().map(|p| (p.q_off, p.s_off)));
+                    buffered.pairs(frame.frame, 0, subject, filled, &mut expected_hits);
+                });
+                let mut hits = Vec::new();
+                let mut seeds = Vec::new();
+                let before = streamed.x_table();
+                assert!(!streamed.try_flat_two_hit(
+                    &plan.lookup, &[(1, 9)], frame.frame, 0, residues, subject, &mut hits,
+                    |_| panic!("irregular range entered the direct scan")
+                ));
+                assert_eq!(streamed.x_table(), before);
+                assert!(streamed.try_flat_two_hit(
+                    &plan.lookup, ranges, frame.frame, 0, residues, subject, &mut hits,
+                    |filled| seeds.extend(filled.iter().map(|p| (p.q_off, p.s_off))),
+                ));
+                assert_eq!(seeds, expected_pairs);
+                assert_eq!(hits, expected_hits);
+                assert_eq!(streamed.x_table(), buffered.x_table());
+                total += hits.len();
+                streamed.exit(chunk.ncbi_length);
+                buffered.exit(chunk.ncbi_length);
+            }
+            assert!(total > 0);
+        }
+    }
+}

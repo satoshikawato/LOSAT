@@ -10,6 +10,7 @@ use anyhow::Result;
 
 use crate::algorithm::common::database::AmbiguityFetch;
 use crate::algorithm::common::x_db_stream::{XDbStream, XSequence};
+use crate::algorithm::tblastx::translation::packed_tblastx_frames;
 use crate::algorithm::tblastx::translation::{x_generate_frames_in_windows, QueryFrame};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::seqdb::SequenceBlock;
@@ -137,12 +138,12 @@ impl<'a> Subjects<'a> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
     // The frames of the bases `with_search_bases` gives the preliminary stage (its `bases`, or
-    // its letters when the subject has no ambiguous base), made in windows
-    // (`x_generate_frames_in_windows`) without the subject's letters, its bases or their reverse
+    // its letters when the subject has no ambiguous base), made without the
+    // subject's letters, its bases or their reverse
     // complement in a buffer of the subject's length: a record's ambiguous letters are resolved
     // window by window in letter order from one `CRandom` seeded with the record's length, which
     // draws what `preliminary_subject_bases` draws; a stored sequence gives the bases of its
-    // 2-bit codes (`bases_into`).
+    // 2-bit codes directly to `packed_tblastx_frames`.
     /// The number of bases of subject `oid`, the frames its preliminary stage translates, whether
     /// they are the frames of its letters as well (true when it has no ambiguous base), and what
     /// the search keeps for the frames of its letters (`x_letter_frames`); none (no frame made)
@@ -183,11 +184,7 @@ impl<'a> Subjects<'a> {
             }
             Self::Stored(stores) => {
                 let store = &stores[oid];
-                let frames = x_generate_frames_in_windows(
-                    store.len(),
-                    &mut |from, out| store.bases_into(from, out),
-                    table,
-                );
+                let frames = packed_tblastx_frames(store.packed(), store.len(), table);
                 Ok(Some((
                     store.len(),
                     frames,
@@ -213,13 +210,12 @@ impl<'a> Subjects<'a> {
                 // A sequence whose ambiguity data cannot be read has no runs here; its letters are
                 // fetched for the re-evaluation, which meets the error (`x_letter_frames`).
                 let unread = stream.ambiguity_unread(oid);
-                let (frames, of_letters) = sequence.with_view(|view| {
-                    let frames = x_generate_frames_in_windows(
-                        view.len(),
-                        &mut |from, out| view.bases_into(from, out),
-                        table,
-                    );
-                    (frames, !hard && !unread && view.ambiguity_runs().is_empty())
+                // The same ncbi2na bytes that view.bases_into used to unpack.
+                // Keep all the original fetch and ambiguity checks. Only
+                // preliminary translation sees these resolved bases.
+                let frames = packed_tblastx_frames(sequence.packed(), length, table);
+                let of_letters = sequence.with_view(|view| {
+                    !hard && !unread && view.ambiguity_runs().is_empty()
                 });
                 Ok(Some((
                     length,

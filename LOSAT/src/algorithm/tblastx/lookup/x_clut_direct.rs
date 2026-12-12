@@ -107,7 +107,7 @@
 //! The table is the count-and-fill builder's slot for slot; only the order of the memory accesses
 //! differs.
 //!
-//! BLASTX's tables hold `u16` query offsets (`XBxCompressedLookup::Flat`; its query batches of more
+//! BLASTX and TBLASTN can share tables with `u16` query offsets (`XBxCompressedLookup::Flat`; its query batches of more
 //! than 2^16 letters keep `i32` ones), so an offset above a cell's index in its bucket does not fit
 //! a slot of `hits`. Its bucket fill (`x_bx_buckets_on`) keeps no record and no partition: each
 //! append goes, as the count pass makes it, to the chunks of its bucket (`XBucketChunks`) as
@@ -3300,7 +3300,7 @@ fn x_try_build_flat_by_buckets(
 // NCBI allocates a zeroed table for each query chunk and frees it with the chunk. Buffer reuse only:
 // the kept pv is cleared and zero-filled as calloc gives it; the kept starts and hits, every entry of
 // which the bucket fill writes before any is read, are only sized (`x_sized_on`).
-/// EXPERIMENT (LOSAT_X_BXCLUTPOOL): whether BLASTX builds its flat compressed tables on vectors kept
+/// EXPERIMENT (LOSAT_X_BXCLUTPOOL): whether BLASTX and narrow TBLASTN tables use vectors kept
 /// between builds. Every thread that built a table kept a table's worth and its build's record of
 /// the appends in its glibc arena after they were freed, about 20 MiB per thread on a split query.
 pub(crate) fn x_bx_clut_pool() -> bool {
@@ -6282,6 +6282,13 @@ fn x_narrow_flat(table: XFlatCompressedLookup) -> XFlatCompressedLookup<u16> {
     }
 }
 
+thread_local! {
+    // No NCBI counterpart: block of compressed word indices for the scans of
+    // both translated programs. The diagonal state remains in the caller.
+    static TRANSLATED_WORDS: std::cell::RefCell<Vec<(i32, u32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     /// The hits of cell `index`, in NCBI's scan order.
     #[inline(always)]
@@ -6564,23 +6571,54 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
         self.visit_listed_cells(cells, visit);
     }
 
-    /// Feed the two-hit test directly from either width of flat lookup. A position stores
-    /// just its index here, independent of the number of offsets in that cell.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
-    pub(crate) fn for_each_blastx_cell(
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:264-409
+    /// Stream the two-hit scan of one unmasked range in NCBI order. Each cell's
+    /// offsets are in the exact order scan_subject copies to its offset array.
+    /// A block holds 4096 word starts, independent of how many offsets each has.
+    /// Re-reading the W-1 letters shared by adjacent blocks primes the same index
+    /// (and skips the same invalid words). The diagonal state spans all blocks.
+    #[inline(never)]
+    pub(crate) fn visit_translated_words<const CALLER: u8>(
         &self,
         subject: &[u8],
         length: usize,
-        cells: &mut Vec<(i32, u32)>,
-        visit: impl FnMut(i32, &[H]),
+        mut visit: impl FnMut(u32, i32),
     ) {
-        if self.x_pairs_fit(subject, length) {
-            // SAFETY: x_pairs_fit checks the subject, index range, and presence table.
-            unsafe { self.x_list_pairs_lean::<X_BLASTX>(subject, length, cells) };
-            self.visit_listed_cells(cells, visit);
-        } else {
-            self.for_each_cell::<true, _>(subject, length, cells, visit);
-        }
+        const BLOCK: usize = 4096;
+        let word = self.word_length as usize;
+        let count = length.saturating_sub(word) + 1;
+        TRANSLATED_WORDS.with(|buffer| {
+            let mut cells = buffer.borrow_mut();
+            for base in (0..count).step_by(BLOCK) {
+                let span = (length - base).min(BLOCK + word - 1);
+                let bytes = &subject[base..];
+                let mut emit = |s: i32, offsets: &[H]| {
+                    let s = base as i32 + s;
+                    for &q in offsets {
+                        visit(q.offset(), s);
+                    }
+                };
+                if !self.x_pairs_fit(bytes, span) {
+                    self.for_each_cell::<true, _>(bytes, span, &mut cells, emit);
+                    continue;
+                }
+                // SAFETY: x_pairs_fit checked the subject, index range and presence bits.
+                unsafe { self.x_list_pairs_lean::<CALLER>(bytes, span, &mut cells) };
+                // The list reserves these extra entries. Only the cache hints
+                // inspect them. The first element of every window is a real
+                // position, so even an empty list emits exactly its own hits.
+                cells.extend_from_slice(&[(0, 0); X_STARTS_AHEAD]);
+                let starts = &self.starts;
+                for window in cells.windows(X_STARTS_AHEAD + 1) {
+                    let ahead = window[X_STARTS_AHEAD].1 as usize;
+                    let later = window[X_HITS_AHEAD].1 as usize;
+                    x_prefetch(starts.as_ptr().wrapping_add(ahead));
+                    x_prefetch(self.hits.as_ptr().wrapping_add(starts[later] as usize));
+                    let (s, index) = window[0];
+                    emit(s, self.cell(index as usize));
+                }
+            }
+        });
     }
 
     #[inline]
@@ -6660,7 +6698,7 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     ///
     /// [`Self::x_pairs_fit`]`(subject, subject_length)` holds: the scan reads the subject's bytes
     /// and the presence bits without bounds checks. `CALLER` gives each caller a copy of its own,
-    /// as in [`Self::scan_subject`] (`X_BLASTP`, `X_BLASTP_MATRIX`, `X_BLASTX`).
+    /// as in [`Self::scan_subject`] (`X_BLASTP`, `X_BLASTP_MATRIX`, `X_BLASTX`, `X_TBLASTN`).
     #[inline(never)]
     pub(crate) unsafe fn x_list_pairs_lean<const CALLER: u8>(
         &self,
@@ -6875,10 +6913,10 @@ pub(crate) enum XCompressedLookup {
     Flat(XFlatCompressedLookup),
 }
 
-/// BLASTX's compressed lookup table: the reference table, or flat with `u16` query offsets, or flat
+/// BLASTX and TBLASTN compressed tables: the reference, or flat with `u16` query offsets, or flat
 /// with `i32` offsets for a query batch of more than `X_U16_LETTERS` letters (several queries in
 /// one batch are not split, so a batch that reaches 10002 letters with a long last query keeps it
-/// whole). Matched only out of line (`blastx/seed.rs`).
+/// whole). TBLASTN also retains wide tables for matrices other than BLOSUM62.
 pub(crate) enum XBxCompressedLookup {
     Reference(BlastCompressedAaLookupTable),
     Flat(XFlatCompressedLookup<u16>),
@@ -7153,7 +7191,7 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
 // `x_tbn_build_compressed_lookup`)
-/// BLASTX's compressed lookup table: `x_tbn_build_compressed_lookup`'s with `u16` offsets
+/// BLASTX and narrow TBLASTN compressed tables: `x_tbn_build_compressed_lookup` with `u16` offsets
 /// (`x_bx_buckets_on`; the count-and-fill builder's table narrowed with LOSAT_X_BPFFILL off),
 /// on vectors kept between builds with `LOSAT_X_BXCLUTPOOL` (`blastx::seed::Lookup`'s drop gives
 /// them back). A query of more than `X_U16_LETTERS` letters gets `x_tbn_build_compressed_lookup`'s

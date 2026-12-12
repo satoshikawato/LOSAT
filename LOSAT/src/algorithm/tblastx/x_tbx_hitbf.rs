@@ -629,6 +629,114 @@ fn extend_short<S: XInitSink, M: TbxScore, const SENT: usize>(
     short_state(entry, h.window as u32)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:337-360
+// The exact group chains in a contiguous array of offsets relative to q_min.
+// A three-residue key takes 15 bits. Its directory word gives a 20-bit start
+// and a 12-bit count. The 16-bit offsets bound the span, not the concatenated
+// coordinate or subject count. Groups outside these bounds keep the original
+// scan, as do units that need diagnostic events, sliced tables or prefetch.
+const START_BITS: u32 = 20;
+const START_MASK: u32 = (1 << START_BITS) - 1;
+
+pub(super) struct ShortChains {
+    directory: Vec<u32>,
+    offsets: Vec<u16>,
+}
+
+impl ShortChains {
+    fn build(group: &XGroup) -> Option<Self> {
+        let lookup = &group.lookup;
+        if lookup.word_length != 3
+            || lookup.charsize != 5
+            || lookup.alphabet_size != crate::algorithm::tblastx::lookup::LOOKUP_ALPHABET_SIZE as i32
+            || x_unit_span(group) > usize::from(u16::MAX)
+            || lookup.longest_chain <= 0
+            || lookup.longest_chain as u32 > u32::MAX >> START_BITS
+        {
+            return None;
+        }
+        // Count cells in either layout (rank-compacted or full). Allocate
+        // exactly the required offsets, and never partially pack a group.
+        let mut count = 0usize;
+        for cell in lookup.backbone.iter() {
+            count = count.checked_add(usize::try_from(cell.num_used).ok()?)?;
+            if count > START_MASK as usize {
+                return None;
+            }
+        }
+        let mut directory = vec![0u32; 1 << 15];
+        let mut offsets = Vec::with_capacity(count);
+        // Only the set bits name nonempty chains. The generic accessor
+        // handles both inline and overflow storage and both table layouts.
+        for (i, &bits) in lookup.pv.iter().enumerate() {
+            let mut pending = bits;
+            while pending != 0 {
+                let key = 32 * i + pending.trailing_zeros() as usize;
+                pending &= pending - 1;
+                let hits = group.hits(key);
+                directory[key] = (hits.len() as u32) << START_BITS | offsets.len() as u32;
+                for &q in hits {
+                    let relative = (q as u32).checked_sub(group.q_min)?;
+                    if q as u32 > group.q_max {
+                        return None;
+                    }
+                    offsets.push(relative as u16);
+                }
+            }
+        }
+        (count == offsets.len()).then_some(Self { directory, offsets })
+    }
+
+    #[inline(always)]
+    fn hits(&self, key: usize) -> &[u16] {
+        let run = self.directory[key];
+        let first = (run & START_MASK) as usize;
+        let len = (run >> START_BITS) as usize;
+        &self.offsets[first..first + len]
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-606
+// A cell for q at subject offset s is q - q_min + (subject_len - 1 - s).
+// Only candidates need their absolute q for context lookup and extension.
+#[inline(always)]
+fn short_hit<S: XInitSink, M: TbxScore, const SENT: usize>(
+    cell: &mut u16,
+    q: u32,
+    s: u32,
+    h: &XHitCtx<'_, M>,
+    sink: &mut S,
+) {
+    let old = *cell;
+    let window = h.window as u32;
+    *cell = if u32::from(old).wrapping_sub(s + 1) < window - 3 {
+        extend_short::<S, M, SENT>(old, q, s, h, sink)
+    } else if s >= u32::from(old & (SHORT_FLAG - 1)) {
+        (s + window) as u16
+    } else {
+        old
+    };
+}
+
+#[inline(never)]
+fn scan_flat<S: XInitSink, M: TbxScore, const SENT: usize>(
+    chains: &ShortChains,
+    q_min: u32,
+    h: &XHitCtx<'_, M>,
+    diag: &mut [u16],
+    sink: &mut S,
+) {
+    for (s, word) in h.subject.windows(3).enumerate() {
+        let key =
+            (usize::from(word[0]) << 10) | (usize::from(word[1]) << 5) | usize::from(word[2]);
+        let shift = h.subject.len() - 1 - s;
+        for &offset in chains.hits(key) {
+            let cell = &mut diag[shift + usize::from(offset)];
+            short_hit::<S, M, SENT>(cell, q_min + u32::from(offset), s as u32, h, sink);
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-130
 // One unmasked chunk has one complete scan range. The ordinary scanner emits
 // each word's query positions in chain order, pausing only between words when
@@ -641,8 +749,9 @@ fn short_chains<S: XInitSink, M: TbxScore, const SENT: usize>(
     diag: &mut [u16],
     sink: &mut S,
 ) {
-    let window = h.window as u32;
-    let k = window - 3;
+    if let Some(chains) = group.short.get_or_init(|| ShortChains::build(group)) {
+        return scan_flat::<S, M, SENT>(chains, group.q_min, h, diag, sink);
+    }
     let lo = group.q_min.wrapping_sub(h.subject.len() as u32 - 1);
     for (s, word) in h.subject.windows(3).enumerate() {
         // The table packs three NCBIstdaa letters into three five-bit fields.
@@ -653,14 +762,7 @@ fn short_chains<S: XInitSink, M: TbxScore, const SENT: usize>(
         for &q in group.hits(index) {
             let q = q as u32;
             let cell = &mut diag[q.wrapping_sub(base) as usize];
-            let old = *cell;
-            *cell = if u32::from(old).wrapping_sub(s + 1) < k {
-                extend_short::<S, M, SENT>(old, q, s, h, sink)
-            } else if s >= u32::from(old & (SHORT_FLAG - 1)) {
-                (s + window) as u16
-            } else {
-                old
-            };
+            short_hit::<S, M, SENT>(cell, q, s, h, sink);
         }
     }
 }

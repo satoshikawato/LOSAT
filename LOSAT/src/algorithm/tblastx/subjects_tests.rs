@@ -350,6 +350,26 @@ fn a_failed_read_of_the_stream_fails_the_batch_at_its_smallest_subject() {
 }
 
 #[test]
+fn packed_frames_match_window_translation_across_code_changes() {
+    // Every phase of the tail and both sides of the packed-word boundaries.
+    for len in (0..=104).chain([191, 192, 193, 511, 1024]) {
+        let data = letters(197 + len as u64, len, b"ACGTTAGCN");
+        let store = PackedNucleotide::from_subject_letters(&data).unwrap();
+        for id in [1, 4, 2, 11, 1] {
+            let code = GeneticCode::from_id(id);
+            let reference = x_generate_frames_in_windows(
+                len,
+                &mut |from, out| store.bases_into(from, out),
+                &code,
+            );
+            let got = packed_tblastx_frames(store.packed(), len, &code);
+            assert_same(&got, &reference, "packed preliminary translation");
+            assert!(got.iter().all(|f| f.aa_seq_nomask.is_none() && f.seg_masks.is_empty()));
+        }
+    }
+}
+
+#[test]
 fn frames_of_stored_sequences_are_those_of_their_codes_and_stored_bases() {
     let mut stores = Vec::new();
     for (i, len) in [3usize, 7, 64, 1001, 300_001].into_iter().enumerate() {

@@ -1431,6 +1431,9 @@ struct XGroup {
     /// of the units' scan loops (`scan_unit_bf`: two stack reloads per hit, 1.6 % more
     /// instructions on ViPTreeGen's Begomovirus.40).
     presence: Option<crate::algorithm::tblastx::x_scan_byte::XPresence>,
+    // A short-unit group can be visited by every subject frame in a batch.
+    // Build its flat chains on first use and release them with this group.
+    short: OnceLock<Option<x_tbx_hitbf::ShortChains>>,
 }
 
 impl XGroup {
@@ -1456,6 +1459,7 @@ impl XGroup {
             scan_bf,
             rank,
             presence: None,
+            short: OnceLock::new(),
         }
     }
 
@@ -1479,6 +1483,7 @@ impl XGroup {
             scan_bf,
             rank: g.rank,
             presence: None,
+            short: OnceLock::new(),
         }
     }
 

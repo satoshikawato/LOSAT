@@ -920,6 +920,136 @@ impl<'a> XTwoHit<'a> {
         self.diagonals.entries = entries;
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606
+    /// Leave the rare flagged entry or extension candidate out of the per-hit
+    /// loop shared by both scanners. The call processes precisely this pair
+    /// before the next entry is read.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn flat_candidate<C: super::x_tbn_hitbf::XDiagCell>(
+        &self,
+        cells: &mut [C],
+        frame: i8,
+        chunk_offset: u32,
+        subject: &[u8],
+        pair: crate::algorithm::tblastx::blast_aascan::BlastOffsetPair,
+        hits: &mut Vec<InitHsp>,
+    ) {
+        self.pairs_on(
+            XBlosum62Walks,
+            cells,
+            frame,
+            chunk_offset,
+            subject,
+            std::slice::from_ref(&pair),
+            hits,
+        );
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:494-606
+    /// Stream a standard or compressed lookup for a whole, unmasked two-hit unit.
+    /// The scan emits the same ordered words as x_scan_unit. The fast test of
+    /// each word is x_pairs_bf's, with exactly one pair, so the common case
+    /// never requires writing and rereading a buffer of all the word hits.
+    /// No entry is modified on a refusal. The caller then scans the unit
+    /// with its exact mask ranges, lead bytes and pair capacity as usual.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_flat_two_hit(
+        &mut self,
+        lookup: &super::search_seed::XPlanLookup,
+        ranges: &[(i32, i32)],
+        frame: i8,
+        chunk_offset: u32,
+        residues: &[u8],
+        subject_sequence: &[u8],
+        hits: &mut Vec<InitHsp>,
+        mut trace: impl FnMut(&[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair]),
+    ) -> bool {
+        use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
+        use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
+            XBxCompressedLookup, X_TBLASTN,
+        };
+        use super::search_seed::XPlanLookup;
+        let length = subject_sequence.len();
+        if !matches!(ranges, [(0, end)] if *end == length as i32)
+            || length < self.word_size
+            || self.matrix != ScoringMatrix::Blosum62
+            || !super::x_tbn_hitbf::fits(self.window, self.word_size)
+            || !super::x_tbn_hitbf::x_hit_steps()
+        {
+            return false;
+        }
+        // The standard scan's statistics count scansub calls, including
+        // resumes at a full pair buffer. Keep that scanner for diagnostics.
+        let flat = match lookup {
+            XPlanLookup::Aa(table) => {
+                if self.word_size != 3
+                    || table.word_length != 3
+                    || crate::algorithm::tblastx::x_aascan_bf::x_stats()
+                    || crate::utils::xreach::recording()
+                {
+                    return false;
+                }
+                None
+            }
+            XPlanLookup::Compressed(table) => match table.as_ref() {
+                XBxCompressedLookup::Flat(table) if self.word_size == table.word_length as usize => {
+                    Some(table)
+                }
+                _ => return false,
+            },
+        };
+
+        // As in x_pairs_bf, take the ring out for this scan so the layout
+        // is checked once. The packed and the full rings run the same test.
+        let mut entries =
+            std::mem::replace(&mut self.diagonals.entries, XDiagCells::Pair(Vec::new()));
+        macro_rules! scan {
+            ($cells:ident) => {{
+                let mut take = |q: u32, s: i32| {
+                    let pair = BlastOffsetPair { q_off: q, s_off: s as u32 };
+                    let one = std::slice::from_ref(&pair);
+                    trace(one);
+                    if super::x_tbn_hitbf::x_hits_steps(
+                        $cells,
+                        self.diagonals.offset,
+                        self.window,
+                        self.word_size as i32,
+                        one,
+                    ) == 0 {
+                        self.flat_candidate(
+                            $cells,
+                            frame,
+                            chunk_offset,
+                            subject_sequence,
+                            pair,
+                            hits,
+                        );
+                    }
+                };
+                if let Some(table) = flat {
+                    table.visit_translated_words::<X_TBLASTN>(residues, length, take);
+                } else if let XPlanLookup::Aa(table) = lookup {
+                    // The same unmasked range and single-cell hit order as
+                    // s_BlastAaScanSubject, without the offset array.
+                    crate::algorithm::blastp::x_seed_fused::x_scan_cells_bf(
+                        table.as_ref(), residues, length, |s, offsets| {
+                            for &q in offsets {
+                                take(q as u32, s);
+                            }
+                        },
+                    );
+                }
+            }};
+        }
+        match &mut entries {
+            XDiagCells::Packed(cells) => scan!(cells),
+            XDiagCells::Pair(cells) => scan!(cells),
+        }
+        self.diagonals.entries = entries;
+        true
+    }
+
     /// `x_pairs_bf` with another matrix's walks, `table` (the finder's `x_ungap_matrix`). Its own
     /// text, as `x_pairs_bf`'s, so that BLOSUM62's keeps its code.
     #[inline(never)]

@@ -1,3 +1,4 @@
+use super::x_ungap_count::{extend_counted_from_word, DirectWord};
 use crate::core::blast_encoding::COMPRESSION_RATIO;
 
 /// BLASTNA alphabet size.
@@ -404,6 +405,7 @@ mod small_na_tests;
 
 /// Approximate ungapped extension (4-base blocks) with optional exact recomputation.
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:261-349
+#[inline(always)]
 pub(crate) fn extend_hit_ungapped_approx_ncbi(
     q_seq: &[u8],        // BLASTNA (1 byte/base)
     s_seq_packed: &[u8], // ncbi2na packed (4 bases/byte)
@@ -415,6 +417,30 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
     score_table: &[i32; 256],
     reduced_cutoff: i32,
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+) -> UngappedData {
+    extend_approx_from_word(
+        q_seq, s_seq_packed, q_off, s_off, s_match_end, subject_len, x_dropoff,
+        score_table, reduced_cutoff, matrix, DirectWord::default(),
+    )
+}
+
+/// An optional full-width contiguous word gives the exact values of
+/// the aligned blocks wholly inside that word. The ordinary entry
+/// supplies no word (in particular for spaced and index seeds).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn extend_approx_from_word(
+    q_seq: &[u8],        // BLASTNA (1 byte/base)
+    s_seq_packed: &[u8], // ncbi2na packed (4 bases/byte)
+    q_off: usize,
+    s_off: usize,
+    s_match_end: usize,
+    subject_len: usize,
+    x_dropoff: i32,
+    score_table: &[i32; 256],
+    reduced_cutoff: i32,
+    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    word: DirectWord,
 ) -> UngappedData {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:743-747 (the same at
     // 913-917 and 1755-1759)
@@ -476,7 +502,22 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
     sum = 0;
     new_q = q_idx;
 
-    for _ in 0..right_len {
+    // The right walk starts len letters into the word. Each complete
+    // aligned block in it has XOR zero. For a positive reward the loop
+    // advances new_q to its last letter and resets sum after each block.
+    // A positive x could stop even then, so leave that case untouched.
+    let skip = if x <= 0 && score_table[0] > 0 {
+        (word.width().saturating_sub(len) / COMPRESSION_RATIO).min(right_len)
+    } else {
+        0
+    };
+    if skip != 0 {
+        score = score.wrapping_add(score_table[0].wrapping_mul(skip as i32));
+        q_idx += (skip * COMPRESSION_RATIO) as isize;
+        s_idx += skip as isize;
+        new_q = q_idx - 1;
+    }
+    for _ in skip..right_len {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:322-334
         // SAFETY: q_idx + 3 and s_idx stay within bounds by the loop length
         // derived from query/subject lengths (NCBI uses the same limits).
@@ -497,7 +538,7 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
     }
 
     if score >= reduced_cutoff {
-        return extend_hit_ungapped_exact_ncbi(
+        return extend_counted_from_word(
             q_seq,
             s_seq_packed,
             q_off,
@@ -505,6 +546,7 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
             subject_len,
             x_dropoff,
             matrix,
+            word,
         );
     }
 

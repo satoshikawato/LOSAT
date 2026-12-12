@@ -6,7 +6,9 @@ use crate::algorithm::blastp::encoding::{
 };
 use crate::algorithm::common::translated_chunks::TranslatedChunk;
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{XCompressedLookup, X_TBLASTN};
+use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
+    XBxCompressedLookup as XCompressedLookup, X_TBLASTN,
+};
 #[cfg(test)]
 use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, build_ncbi_lookup_for_profile};
 #[cfg(test)]
@@ -179,6 +181,26 @@ pub(super) struct XCompressedSide {
     in_progress: std::sync::Mutex<()>,
 }
 
+// No NCBI counterpart: return only the narrow table's reusable vectors, and only
+// after the last scan releases its reference. Oversized buffers are freed by the
+// same pool policy as the BLASTX builder.
+impl Drop for XCompressedSide {
+    fn drop(&mut self) {
+        use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
+            x_bx_clut_pool, x_give_back_flat,
+        };
+        let Some(Ok(table)) = self.table.get_mut() else {
+            return;
+        };
+        let Some(XCompressedLookup::Flat(flat)) = std::sync::Arc::get_mut(table) else {
+            return;
+        };
+        if x_bx_clut_pool() && !std::thread::panicking() {
+            x_give_back_flat(flat);
+        }
+    }
+}
+
 // No NCBI counterpart: builds the table once for the subjects of a query batch, as NCBI builds it
 // once before them (blast_aux_priv.cpp:206-213); it does not change any value NCBI computes.
 impl XCompressedSide {
@@ -209,8 +231,9 @@ impl XCompressedSide {
 /// `stage_d_pipeline::lookup_threshold`): the masked query frames of the standard table
 /// (`x_scan_plan`), their concatenation and lookup segments as the standard table takes them (the
 /// coordinates of the word finder's query, `x_lookup_query_for_profile`), and
-/// blastp-fast's builders of NCBI's one table of the query batch (`x_tbn_build_compressed_lookup`:
-/// the flat table, or the reference one with `LOSAT_X_BPCLUT=0`) on this thread, with as many
+/// the flat builders of NCBI's one table of the query batch (BLASTX's 16-bit offsets
+/// where the BLOSUM62 query fits, otherwise the wide table, or the reference
+/// with `LOSAT_X_BPCLUT=0`) on this thread, with as many
 /// overflow banks as its words need (approved exception Q-BANK, `compressed_list_get_new_cell`). A
 /// matrix other than BLOSUM62 takes the same builders with its own words
 /// (`x_tbn_build_compressed_lookup_of`).
@@ -225,7 +248,8 @@ fn x_build_compressed(
     x_frames: Option<&[QueryFrame]>,
 ) -> Result<XCompressedLookup> {
     use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
-        x_tbn_build_compressed_lookup, x_tbn_build_compressed_lookup_of,
+        x_bx_build_compressed_lookup, x_tbn_build_compressed_lookup,
+        x_tbn_build_compressed_lookup_of, XCompressedLookup as WideLookup, X_U16_LETTERS,
     };
     let query_frames: Vec<_> = match x_frames {
         Some(frames) => frames.iter().map(|frame| vec![frame.clone()]).collect(),
@@ -238,10 +262,32 @@ fn x_build_compressed(
         crate::algorithm::tblastx::lookup::x_lookup_query_for_profile(&query_frames, word_length);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1303-1310
     // Dispatch point: the words of BLOSUM62 (the default) or of the search's other matrix.
-    let built = if matrix == ScoringMatrix::Blosum62 {
-        x_tbn_build_compressed_lookup(word_length, threshold, &query, &locations)
+    // A query offset is an index into this exact concatenation including the
+    // separators. If it fits in 16 bits, BLASTX's bucket builder can emit it
+    // directly into the final scan order, without a second wide copy. This is
+    // the same scaled threshold, query and list of locations as the wide build.
+    let built = if matrix == ScoringMatrix::Blosum62
+        && query.len() <= X_U16_LETTERS
+        && (5..=7).contains(&word_length)
+    {
+        match word_length {
+            5 => x_bx_build_compressed_lookup::<5>(threshold, &query, &locations, 1),
+            6 => x_bx_build_compressed_lookup::<6>(threshold, &query, &locations, 1),
+            7 => x_bx_build_compressed_lookup::<7>(threshold, &query, &locations, 1),
+            _ => unreachable!(),
+        }
     } else {
-        x_tbn_build_compressed_lookup_of(matrix, word_length, threshold, &query, &locations, 1)
+        let wide = if matrix == ScoringMatrix::Blosum62 {
+            x_tbn_build_compressed_lookup(word_length, threshold, &query, &locations)
+        } else {
+            x_tbn_build_compressed_lookup_of(matrix, word_length, threshold, &query, &locations, 1)
+        };
+        wide.map(|built| {
+            built.map(|table| match table {
+                WideLookup::Reference(table) => XCompressedLookup::Reference(table),
+                WideLookup::Flat(table) => XCompressedLookup::Wide(table),
+            })
+        })
     };
     Ok(built.ok_or_else(|| {
         anyhow::anyhow!(
@@ -279,6 +325,7 @@ fn x_compressed_plan_lookup(
     let longest_chain = match &*table {
         XCompressedLookup::Reference(table) => table.longest_chain,
         XCompressedLookup::Flat(table) => table.longest_chain,
+        XCompressedLookup::Wide(table) => table.longest_chain,
     };
     Ok((XPlanLookup::Compressed(table), longest_chain))
 }
@@ -288,6 +335,7 @@ fn x_compressed_word_length(table: &XCompressedLookup) -> i32 {
     match table {
         XCompressedLookup::Reference(table) => table.word_length,
         XCompressedLookup::Flat(table) => table.word_length,
+        XCompressedLookup::Wide(table) => table.word_length,
     }
 }
 
@@ -1139,6 +1187,9 @@ fn x_scan_compressed_call(
             table.scan_subject(subject, &range, pairs, pair_capacity, scan_range)
         }
         XCompressedLookup::Flat(table) => {
+            table.scan_subject::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
+        }
+        XCompressedLookup::Wide(table) => {
             table.scan_subject::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
         }
     }

@@ -34,12 +34,13 @@ use super::neg_window::NegSteps;
 use super::prelim_subject::ScanBatch;
 use super::x_bn_ext_first;
 use super::{
-    blastn_trace, extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi,
+    blastn_trace, extend_hit_ungapped_approx_ncbi,
     mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_dc_csr, x_push_ungapped,
     DiagHashTable, DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit,
     COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
+use crate::algorithm::blastn::x_ungap_count::{extend_counted_from_word, DirectWord};
 
 /// What the steps of the offset pairs of one subject chunk read that is the same for every pair,
 /// besides the batch's word finder (`prelim_subject::ScanBatch` or `special_subject`'s copy, passed
@@ -171,6 +172,25 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
         form
     };
+    // Full lookup words need neither a flank walk nor a second
+    // masked-word lookup (type_of_word returns immediately). Keep the
+    // original path for diagnostics, unusual layouts and other windows.
+    if !scan.use_array_indexing
+        && scan.word_length == scan.lut_word_length
+        && scan.scan_range == 0
+        && x.small_na_word.is_none()
+        && !scan.diagnostics && !scan.timing_enabled
+        && scan.query_context_index.x_o1.is_some()
+    {
+        let pairs = &offset_pairs[..*offset_pairs_len];
+        if scan.two_hits {
+            full_words::<true, N>(scan, x, state, pairs);
+        } else {
+            full_words::<false, N>(scan, x, state, pairs);
+        }
+        *offset_pairs_len = 0;
+        return;
+    }
     if ext_first {
         extend_pairs_in::<true, N>(
             scan,
@@ -191,6 +211,93 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
             scan_pause_ns,
             track_scan_pause,
         );
+    }
+}
+
+/// The hash fold for full-width lookup words in the ordinary database
+/// scan. The table builders enumerate complete windows *inside* each
+/// query context: contiguous words of width k, or spaced templates of
+/// length >= k. CtxO1::build has checked that the contexts do not overlap
+/// and offsets fit. A context cannot reject such a word. Delay that lookup
+/// until the seed survives the last-hit and two-hit tests.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:531,828-941
+/// At equal widths type_of_word returns (1, 0, q, s), regardless of
+/// masks or check_double. With scan_range zero the off-diagonal loop has
+/// no iterations. The first word therefore updates the hash immediately.
+/// Use the same hash operations in pair order, including failed extensions.
+#[inline(never)]
+fn full_words<const TWO: bool, N>(
+    scan: &ScanBatch<'_>,
+    x: &PairExtendInputs<'_>,
+    state: &mut PairExtendState<'_, N>,
+    pairs: &[OffsetPair],
+) {
+    use crate::algorithm::blastn::extension::extend_approx_from_word;
+
+    let k = scan.word_length;
+    let matrix = scan.score_matrix;
+    let word = if x.two_stage.disc().is_none() {
+        DirectWord::contiguous(k, matrix)
+    } else {
+        DirectWord::default()
+    };
+    let hash = &mut *state.diag_hash;
+    let offset = x.diag_offset as usize;
+    let query = scan.encoded_query_concat_blastna;
+    let packed = x.search_seq_packed;
+    let window = scan.window_size as i32;
+    let insert_window = scan.diag_hash_window;
+    for (i, pair) in pairs.iter().enumerate() {
+        if !TWO && x.x_hit_prefetch && i + X_HIT_AHEAD < pairs.len() {
+            x_dc_csr::prefetch(query.as_ptr().wrapping_add(pairs[i + X_HIT_AHEAD].q_off as usize));
+        }
+        let q = pair.q_off as usize;
+        let s = pair.s_off as usize;
+        let end = s + k;
+        if end > x.s_len {
+            continue;
+        }
+        let diag = (s as isize - q as isize) as i32;
+        let start_pos = s + offset;
+        let start = start_pos as i32;
+        let (last, _, saved) = if x.x_lv_ref {
+            hash.retrieve_below::<false>(diag, &scan.x_lv_seeds, start_pos)
+        } else {
+            hash.retrieve(diag)
+        }.unwrap_or((0, 0, false));
+        if start < last {
+            continue;
+        }
+        let level = (end + offset) as i32;
+        if TWO && (saved || level > last.wrapping_add(window)) {
+            hash.insert_inl::<false>(diag, level, k as i32, false, start, insert_window);
+            continue;
+        }
+
+        let context = scan.query_context_index.context_for_offset(q);
+        let ctx = &scan.query_contexts[context];
+        debug_assert!(q >= ctx.query_offset as usize && q + k <= ctx.query_offset as usize + ctx.len);
+        let drop = scan.x_dropoff_scores[context];
+        let hit = if scan.exact_ungapped {
+            extend_counted_from_word(query, packed, q, s, x.s_len, drop, matrix, word)
+        } else {
+            extend_approx_from_word(
+                query, packed, q, s, end, x.s_len, drop, scan.nucl_score_table,
+                scan.reduced_cutoff_scores[context], matrix, word,
+            )
+        };
+        if hit.score >= scan.cutoff_scores[context] {
+            x_push_ungapped(
+                state.ungapped_hits,
+                UngappedHit::saved(context as u32, ctx, q, s, &hit),
+            );
+            hash.insert_plain(
+                diag, (hit.s_start + hit.length + offset) as i32, 0, true, start, insert_window,
+            );
+        } else {
+            hash.insert_inl::<false>(diag, level, k as i32, false, start, insert_window);
+        }
     }
 }
 
@@ -267,6 +374,15 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         debug_enabled,
     };
     let ungapped_hits = &mut *state.ungapped_hits;
+    // In a contiguous MB table the lookup key is canonical and the
+    // two flanks checked by word_extend_pair compare raw BLASTNA letters
+    // to canonical subject bases. A small table instead compares masked
+    // two-bit codes, which cannot certify a matching BLASTNA word.
+    let matched = if exact_ungapped && small_na_word.is_none() && two_stage.disc().is_none() {
+        DirectWord::contiguous(word_length, score_matrix)
+    } else {
+        DirectWord::default()
+    };
     let hit_level_array = &mut *state.hit_level_array;
     let hit_len_array = &mut *state.hit_len_array;
     let diag_hash = &mut *state.diag_hash;
@@ -299,13 +415,13 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             x_dc_csr::prefetch(
                 encoded_query_concat_blastna_with_sentinels
                     .as_ptr()
-                    .wrapping_add(offset_pairs[idx + X_HIT_AHEAD].q_off),
+                    .wrapping_add(offset_pairs[idx + X_HIT_AHEAD].q_off as usize),
             );
         }
         let pair = offset_pairs[idx];
-        let q_off0 = pair.q_off;
-        let kmer_start = pair.s_off;
-        let s_range = pair.s_range;
+        let q_off0 = pair.q_off as usize;
+        let kmer_start = pair.s_off as usize;
+        let s_range = pair.s_range as usize;
         // EXPERIMENT (LOSAT_X_BNEXTFIRST): the word, before the context (the subject's bound of
         // the check below first, as there).
         let x_word = if EXT_FIRST {
@@ -720,7 +836,14 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             None
         };
         let ungapped = if exact_ungapped {
-            extend_hit_ungapped_exact_ncbi(
+            // A mask adjustment may have moved the start of the word
+            // beyond the checked flanks. Retain the scalar walk then.
+            let word = if q_off == q_ext_start && s_off == s_ext_start {
+                matched
+            } else {
+                DirectWord::default()
+            };
+            extend_counted_from_word(
                 encoded_query_concat_blastna,
                 search_seq_packed,
                 q_off,
@@ -728,6 +851,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 s_len,
                 x_dropoff,
                 score_matrix,
+                word,
             )
         } else {
             extend_hit_ungapped_approx_ncbi(

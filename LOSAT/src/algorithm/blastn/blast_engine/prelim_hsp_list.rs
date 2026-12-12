@@ -35,6 +35,10 @@ use super::{
 };
 use std::sync::atomic::AtomicU64;
 
+#[cfg(target_arch = "x86_64")]
+#[path = "bounded_score.rs"]
+mod bounded_score;
+
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
 /// hits: the hits sorted by score and counted, then the list in the subject's coordinates, sorted
 /// by score.
@@ -372,6 +376,18 @@ pub(super) fn gapped_score_list(
     } = state;
     let mut dbg_containment_skipped = 0usize;
     let mut dbg_gapped_calls = 0usize;
+    // This only changes the cost of a rejected score-only alignment.
+    // Keep measured kernels, per-cell counters, and traces unchanged.
+    #[cfg(target_arch = "x86_64")]
+    let use_bound = use_dp
+        && batch.matrix_only
+        && (gap_open, gap_extend) == (5, 2)
+        && !blastn_trace_enabled
+        && !batch.debug_mode && !batch.blastn_debug
+        && batch.timing_ref.is_none() && !verbose
+        && !cfg!(feature = "xstats")
+        && !crate::utils::xenv::debug_coords_is_ok()
+        && bounded_score::supports(score_matrix);
     let x_ungapped: &[UngappedHit] = ungapped_hits;
     let x_prelim_compute = |x_index: usize, x_scratch: &mut XAheadScratch<'_>| {
         x_prelim_extend(gapped, &x_ungapped[x_index], x_scratch)
@@ -571,6 +587,21 @@ pub(super) fn gapped_score_list(
 
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2959-2963 (x_dropoff limited by ungapped score)
                     let x_drop_score_only = x_drop_gapped.min(uh.score());
+                    #[cfg(target_arch = "x86_64")]
+                    if use_bound && bounded_score::below(
+                        q_seq_blastna,
+                        s_seq_score,
+                        subject_len,
+                        seed_qs,
+                        seed_ss,
+                        x_drop_score_only,
+                        cutoff_score,
+                    ) {
+                        // The ordinary branch increments this counter then
+                        // rejects before any interval-tree or HSP update.
+                        dbg_gapped_calls += 1;
+                        continue;
+                    }
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2973-3003
                     if blastn_trace_enabled
                         && blastn_trace::should_trace_seed(

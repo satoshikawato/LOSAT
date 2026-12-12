@@ -78,7 +78,7 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
 // A direct lookup hit contains only matching, canonical letters. Both
 // build_pv_direct_lookup and build_na_lookup restart at each ambiguous query
 // letter, and scan_na_lookup uses the full key. Never pass this certificate
-// for a database index seed, a spaced word, or an approximate rescoring.
+// for a database index seed or a spaced word.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:108-121
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DirectWord {
@@ -88,6 +88,25 @@ pub(crate) struct DirectWord {
 }
 
 impl DirectWord {
+    // A full-width, contiguous MB table uses the same canonical letters.
+    // Only certify a run when its entire width was in the lookup key.
+    #[inline]
+    pub(crate) fn contiguous(k: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> Self {
+        let reward = matrix[0];
+        if (4..=12).contains(&k) && reward > 0
+            && matrix[17] == reward && matrix[34] == reward && matrix[51] == reward
+        {
+            Self { len: k, score: reward.wrapping_mul(k as i32), bounded: false }
+        } else {
+            Self::default()
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn width(self) -> usize {
+        self.len
+    }
+
     #[inline]
     pub(crate) fn new(k: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> Self {
         let reward = matrix[0];

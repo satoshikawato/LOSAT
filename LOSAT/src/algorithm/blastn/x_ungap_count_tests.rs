@@ -222,3 +222,51 @@ fn eight_base_bound_rejects_only_subthreshold_exact_words() {
     matrix[1] = -2;
     assert!(!DirectWord::new(7, &matrix).bounded);
 }
+
+#[test]
+fn full_width_words_match_all_ungapped_results_at_every_alignment() {
+    use super::super::extension::{
+        build_nucl_score_table, extend_approx_from_word, extend_hit_ungapped_approx_ncbi,
+    };
+    let mut rng = 0xc6fb_ab66_6de0_7a6d;
+    for (reward, penalty) in [(1, -3), (2, -3), (1, -2)] {
+        let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(reward, penalty);
+        let table = build_nucl_score_table(reward, penalty);
+        for width in 8..=12 {
+            let word = DirectWord::contiguous(width, &matrix);
+            assert_eq!(word.width(), width);
+            for n in 0..384 {
+                let q = next(&mut rng) as usize % 40;
+                let s = n % 32;
+                let size = s + width + next(&mut rng) as usize % 40;
+                let mut query = vec![0; q + width + next(&mut rng) as usize % 40];
+                let mut packed = vec![0; size.div_ceil(4)];
+                for b in &mut packed {
+                    *b = next(&mut rng) as u8;
+                }
+                for b in &mut query {
+                    *b = (next(&mut rng) & 15) as u8;
+                }
+                for j in 0..width {
+                    let p = s + j;
+                    query[q + j] = packed[p / 4] >> (2 * (3 - p % 4)) & 3;
+                }
+                for drop in [0, 12, 28, -1, i32::MIN] {
+                    assert_eq!(
+                        key(extend_counted_from_word(&query, &packed, q, s, size, drop, &matrix, word)),
+                        key(extend_hit_ungapped_exact_ported(&query, &packed, q, s, size, drop, &matrix)),
+                    );
+                    for cutoff in [0, 23, i32::MAX] {
+                        let ordinary = extend_hit_ungapped_approx_ncbi(
+                            &query, &packed, q, s, s + width, size, drop, &table, cutoff, &matrix,
+                        );
+                        let skipped = extend_approx_from_word(
+                            &query, &packed, q, s, s + width, size, drop, &table, cutoff, &matrix, word,
+                        );
+                        assert_eq!(key(ordinary), key(skipped), "width={width} n={n} X={drop}");
+                    }
+                }
+            }
+        }
+    }
+}

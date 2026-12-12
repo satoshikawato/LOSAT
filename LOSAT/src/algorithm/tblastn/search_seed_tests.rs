@@ -1486,7 +1486,8 @@ fn x_cell_hits(table: &XCompressedLookup, index: usize) -> Vec<i32> {
                 table.query_offsets_in_scan_order(index)
             }
         }
-        XCompressedLookup::Flat(table) => table.cell(index).to_vec(),
+        XCompressedLookup::Wide(table) => table.cell(index).to_vec(),
+        XCompressedLookup::Flat(table) => table.cell(index).iter().copied().map(i32::from).collect(),
     }
 }
 
@@ -1500,6 +1501,11 @@ fn x_compressed_unit_pairs(plan: &XScanPlan) -> (Vec<(u32, u32)>, Vec<(u32, u32)
     };
     let (word, alphabet, scaled) = match &**table {
         XCompressedLookup::Reference(t) => (
+            t.word_length,
+            t.compressed_alphabet_size,
+            t.scaled_compress_table_u8,
+        ),
+        XCompressedLookup::Wide(t) => (
             t.word_length,
             t.compressed_alphabet_size,
             t.scaled_compress_table_u8,
@@ -1661,7 +1667,7 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
             assert_eq!(hits, words, "word {word}: exact words only");
         }
         // The side holds the flat table, so that the plan takes it whatever LOSAT_X_BPCLUT says.
-        let flat = std::sync::Arc::new(XCompressedLookup::Flat(flat));
+        let flat = std::sync::Arc::new(XCompressedLookup::Wide(flat));
         let compressed = XCompressedSide::default();
         assert!(compressed
             .table
@@ -1687,13 +1693,22 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
             panic!("word {word}: the plan of the compressed table")
         };
         assert!(std::sync::Arc::ptr_eq(planned, &flat));
+        let narrow_side = XCompressedSide::default();
         let mut tables = vec![flat];
+        // Include the production table built directly with narrow offsets. This
+        // checks its pair order against the wide build at both tested capacities.
         if word == 5 {
+            let built = narrow_side.table(|| {
+                x_build_compressed(
+                    &query_refs, None, false, threshold, ScoringMatrix::Blosum62, word, None,
+                )
+            }).unwrap();
+            tables.push(built);
             let reference =
                 try_build_blosum62_compressed_lookup(word, threshold, &query, &locations)
                     .map(Result::unwrap)
                     .unwrap();
-            let XCompressedLookup::Flat(flat) = &*tables[0] else {
+            let XCompressedLookup::Wide(flat) = &*tables[0] else {
                 unreachable!()
             };
             x_assert_same_compressed_table(flat, &reference);
@@ -1704,6 +1719,7 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
         for table in tables {
             let longest = match &*table {
                 XCompressedLookup::Reference(t) => t.longest_chain,
+                XCompressedLookup::Wide(t) => t.longest_chain,
                 XCompressedLookup::Flat(t) => t.longest_chain,
             };
             plan.lookup = XPlanLookup::Compressed(table);

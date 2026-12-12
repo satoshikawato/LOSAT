@@ -209,6 +209,93 @@ pub(crate) fn x_codons_into(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:999-1002,1022-1037
+// Each ncbi2na codon names both residues: the one read on the plus strand,
+// and the one from its reverse complement. Use the same genetic code and
+// residue encoding as the window translator. Cache only the last code.
+type CodonPairs = [[u8; 2]; 64];
+
+fn packed_codon_pairs(table: &GeneticCode) -> CodonPairs {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<([u8; 64], CodonPairs)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    LAST.with(|last| {
+        let mut slot = last.borrow_mut();
+        if let Some((code, pairs)) = slot.as_ref() {
+            if *code == table.table {
+                return *pairs;
+            }
+        }
+        let pairs = std::array::from_fn(|key| {
+            let base = |i: usize| b"ACGT"[i];
+            let (a, b, c) = (key >> 4, (key >> 2) & 3, key & 3);
+            [
+                codon_to_aa_ncbistdaa(&[base(a), base(b), base(c)], table),
+                codon_to_aa_ncbistdaa(&[base(3 - c), base(3 - b), base(3 - a)], table),
+            ]
+        });
+        *slot = Some((table.table, pairs));
+        pairs
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:544-553,584-596,1080-1090
+// Translate the preliminary database subject directly from ncbi2na, without
+// the temporary letter window. The codon at phase + 3*j is also the codon
+// at reverse offset len - phase - 3*(j+1). Both frames have the same length.
+pub(super) fn packed_tblastx_frames(
+    packed: &[u8],
+    len: usize,
+    table: &GeneticCode,
+) -> Vec<QueryFrame> {
+    assert!(len.div_ceil(4) <= packed.len());
+    let pairs = packed_codon_pairs(table);
+    let count = len.saturating_sub(2).min(3);
+    let mut frames = Vec::with_capacity(count * 2);
+    for sign in [1i8, -1] {
+        for phase in 0..count {
+            let aa_len = (len - phase) / 3;
+            frames.push(QueryFrame {
+                frame: sign * (phase as i8 + 1),
+                aa_seq: vec![SENTINEL_BYTE; aa_len + 2],
+                aa_seq_nomask: None,
+                aa_len,
+                orig_len: len,
+                seg_masks: Vec::new(),
+            });
+        }
+    }
+    let (forward, reverse) = frames.split_at_mut(count);
+    for (phase, frame) in forward.iter_mut().enumerate() {
+        let n = frame.aa_len;
+        let fw = &mut frame.aa_seq[1..=n];
+        let rv = &mut reverse[(len - phase) % 3].aa_seq[1..=n];
+        let mut j = 0;
+        // Eight codons occupy 48 bits, starting 2*phase bits into a
+        // big-endian word. Successive blocks therefore advance six bytes.
+        for bytes in packed.windows(8).step_by(6).take(n / 8) {
+            let bits = u64::from_be_bytes(bytes.try_into().unwrap()) << (2 * phase);
+            let plus: &mut [u8; 8] = (&mut fw[j..j + 8]).try_into().unwrap();
+            let minus: &mut [u8; 8] = (&mut rv[n - j - 8..n - j]).try_into().unwrap();
+            for i in 0..8 {
+                let key = ((bits >> (58 - 6 * i)) & 63) as usize;
+                [plus[i], minus[7 - i]] = pairs[key];
+            }
+            j += 8;
+        }
+        for r in j..n {
+            let p = phase + 3 * r;
+            let at = p / 4;
+            let next = packed.get(at + 1).copied().unwrap_or(0);
+            let bits = u16::from_be_bytes([packed[at], next]);
+            let key = usize::from((bits >> (10 - 2 * (p % 4))) & 63);
+            [fw[r], rv[n - 1 - r]] = pairs[key];
+        }
+    }
+    frames
+}
+
 /// The bases a window of `x_generate_frames_in_windows` holds: one window of a subject's letters
 /// and two letters of the window before it (3 x 2^16 bases, 192 KiB).
 const X_FRAME_WINDOW: usize = 3 << 16;

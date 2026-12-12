@@ -707,7 +707,7 @@ fn x_own_pool_threads(threads: usize, pools: usize, index: usize) -> usize {
 /// another batch writes, so only the order of the reports matters, and the caller appends
 /// them in the order of `ranges`. One search pool serves every
 /// batch instead of one pool per batch; with four or more batches the
-/// subject plans (translations, masks) are made once for the search and shared through the
+/// subject plans (translations, masks) can be shared within a page through the
 /// pool (a search of fewer batches keeps none, `XSubjectSide::KEEP_FROM_BATCHES`, and with
 /// `LOSAT_X_TBNKEEPFEW` nor does one that searches its batches one after another and whose
 /// plans exceed what its threads have in flight, `XSubjectSide::kept_within_threads`,
@@ -760,7 +760,7 @@ pub(super) fn x_search_batches<'p>(
     {
         crate::utils::xreach::x_reach!("LOSAT_X_TBNKEEPFEW", !x_keep);
     }
-    let x_subject_side = super::search_seed::XSubjectSide::for_batches(
+    let x_subject_side = super::search_seed::TranslationPages::for_batches(
         x_keep,
         ranges.len(),
         subjects.count(),
@@ -3872,12 +3872,16 @@ fn run_preliminary_subjects_into(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
     // The subject plans (translations) attached to the pool by the owner of the search
     // (`XSubjectSide`); a reuse of the translation NCBI makes for each subject.
-    let x_subject_side = pool.and_then(|pool| pool.x_ext::<super::search_seed::XSubjectSide>());
+    let pages = pool.and_then(|pool| pool.x_ext::<super::search_seed::TranslationPages>());
     // No NCBI counterpart: x_oid is only the index of the subject among the shared subject plans;
     // it does not change any value NCBI computes.
     let subject_core = |x_oid: usize,
                         subject: XSearchSubject<'_>|
      -> Result<(Vec<(usize, GappedHsp)>, LinkedHspList)> {
+        // Pin a single page. Evicting it from another query batch cannot invalidate
+        // this OID's length or change the plan decision between preparation and scan.
+        let page = pages.and_then(|cache| cache.acquire(x_oid));
+        let x_subject_side = page.as_deref();
         // A `-db` sequence's length (the linking's and the E-values' subject length below, and
         // the plan's): the one an earlier batch gave its kept plan (`XSubjectSide::length`, not
         // read again), else read where the sequence is read (`XDbStream::length`: a short one's

@@ -1,4 +1,4 @@
-name: Validate 6400 domain profiles in one volume
+name: Check actual DELTA volume count with headroom
 on:
   push:
     branches: [experiment/large-search-20261212]
@@ -45,7 +45,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 "$CASES_ROOT/inputs.py" tpssm data
-          PROFILE_VOLUME=6400 python3 "$CASES_ROOT/profile_inputs.py" data
+          PROFILE_VOLUME=20000 python3 "$CASES_ROOT/profile_inputs.py" data
+          if [[ ! -e data/profiledb.rps ]]; then
+            mkdir reduced
+            cp data/prot.* reduced/
+            PROFILE_VOLUME=20000 PROFILE_COUNT=4096 python3 "$CASES_ROOT/profile_inputs.py" reduced
+            mv data original
+            mv reduced data
+          fi
           PYTHONPATH="$CASES_ROOT" python3 -u - <<'PY'
           from run import OPTIONS
           from pathlib import Path

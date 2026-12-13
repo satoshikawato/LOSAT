@@ -338,18 +338,25 @@ impl SubjectNames {
     /// where `protein`): a Bioseq without Blast-def-lines, so one `HitDescr` of its ids
     /// (`GetSeqIdList`, which takes the title's first word for an `lcl|Subject_` id alone, and
     /// `GetSeqIdListString`: a local best id's content, e.g. `Query_1` of a generated id), the
-    /// accession of a best id that is not local, and its generated title (`GenerateDefline`),
-    /// without taxid. Where `GenerateDefline` throws, the `catch`'s `HitDescr` of the Seq-align
-    /// id alone. The caller writes the query's length (`GetBioseqLength`, `sequence::GetLength`
-    /// in the `catch`).
+    /// accession of a best id that is not local, and its generated title (`GenerateDefline` of
+    /// its title and of the descriptors of its Bioseq, a PSSM's query of `-in_pssm` with a
+    /// BioSource: the found query's maker of every report, `QueryRecordRef::bioseq_record` and
+    /// `QueryRecordRef::generated_bioseq_title`), without taxid. Where `GenerateDefline` throws,
+    /// the `catch`'s `HitDescr` of the Seq-align id alone. The caller writes the query's length
+    /// (`GetBioseqLength`, `sequence::GetLength` in the `catch`).
     pub fn of_found_query(
         query: crate::report::query_bioseq::QueryRecordRef<'_>,
         protein: bool,
         alignment_fasta: Vec<u8>,
     ) -> Result<Self, Refusal> {
         let names = match query.believed {
-            Some(ids) => Self::of_believed(ids, query.title, protein)?,
-            None => match names::xml_query_title(query.title, protein)? {
+            // `of_believed`'s branch of a `-subject` local id, of the found query's title.
+            Some(ids) if ids.subject_local() => Self::of_generated(
+                ids.bare_id().as_bytes(),
+                query.generated_bioseq_title(protein, false),
+            )?,
+            Some(ids) => Self::of_bioseq_record(&query.bioseq_record(ids), protein)?,
+            None => match names::generated_of(query.generated_bioseq_title(protein, false))? {
                 Some(title) => SubjectNames {
                     id: query.local_id.as_bytes().to_vec(),
                     title,

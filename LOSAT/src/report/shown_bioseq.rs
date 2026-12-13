@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use crate::report::db_subject::{AllTabularIds, HitLoad, ParsedSubject};
-use crate::report::query_bioseq::{QueryRecordRef, QuerySource};
+use crate::report::query_bioseq::QueryRecordRef;
 use crate::report::tabular::{DeflineIds, TabularTaxonomy};
 use crate::seqdb::DbSequence;
 
@@ -90,8 +90,7 @@ impl FoundBioseq {
     /// second maker here cost a copy of every Bioseq made).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
         let believed = record.believed?;
-        let subject = ParsedSubject::of_record(believed, record.title)
-            .with_descriptors(QuerySource::descriptors_of(record.source));
+        let subject = record.bioseq_record(believed);
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
         if failed {
@@ -151,15 +150,7 @@ impl FoundBioseq {
             tax_deflines: std::sync::OnceLock::from(vec![
                 crate::report::tax_report::TaxDefline::of_record(
                     id,
-                    crate::report::defline::generate_bioseq_defline(
-                        record.title,
-                        protein,
-                        false,
-                        &crate::report::defline::BioseqFacts {
-                            descriptors: QuerySource::descriptors_of(record.source).cloned(),
-                            ..crate::report::defline::BioseqFacts::default()
-                        },
-                    ),
+                    record.generated_bioseq_title(protein, false),
                     protein,
                 ),
             ]),
@@ -167,10 +158,7 @@ impl FoundBioseq {
             letters: bioseq_letters(record.letters),
         };
         ShownBioseq {
-            record: Arc::new(
-                ParsedSubject::of_record(&ids, record.title)
-                    .with_descriptors(QuerySource::descriptors_of(record.source)),
-            ),
+            record: Arc::new(record.bioseq_record(&ids)),
             source,
         }
     }

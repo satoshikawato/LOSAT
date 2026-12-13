@@ -69,6 +69,41 @@ impl<'r> QueryRecordRef<'r> {
     pub fn with_source(self, source: Option<&'r QuerySource>) -> Self {
         QueryRecordRef { source, ..self }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:156-190,498
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    /// The Bioseq of this query with the Seq-ids `ids` as NCBI's scope holds it for a database
+    /// sequence that the scope finds it for: a record without a Blast-def-line
+    /// (`ParsedSubject::of_record`) whose titles `GenerateDefline` makes of its title and of the
+    /// descriptors of its Bioseq (`ParsedSubject::with_descriptors`). The one maker of the found
+    /// query's record and titles in every report: `report::shown_bioseq::FoundBioseq` and the
+    /// held XML2 and JSON `Hit` of `report::blast_xml::SubjectNames::of_found_query`
+    /// ([`QueryRecordRef::generated_bioseq_title`] is its title where the ids are generated).
+    pub(crate) fn bioseq_record(self, ids: &BelievedIds) -> ParsedSubject {
+        ParsedSubject::of_record(ids, self.title)
+            .with_descriptors(QuerySource::descriptors_of(self.source))
+    }
+
+    /// `GenerateDefline` of this query's Bioseq whose one Seq-id is generated (`believed`
+    /// `None`; a local id sets none of the generator's flags): the title of
+    /// [`QueryRecordRef::bioseq_record`] of that id (`bioseq_title`), for the alignment heading
+    /// (`leave_prefix_suffix` false, no flags) or the description table (true,
+    /// `fLeavePrefixSuffix`), without making the record.
+    pub(crate) fn generated_bioseq_title(
+        self,
+        protein: bool,
+        leave_prefix_suffix: bool,
+    ) -> Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding> {
+        crate::report::defline::generate_bioseq_defline(
+            self.title,
+            protein,
+            leave_prefix_suffix,
+            &crate::report::defline::BioseqFacts {
+                descriptors: QuerySource::descriptors_of(self.source).cloned(),
+                ..crate::report::defline::BioseqFacts::default()
+            },
+        )
+    }
 }
 
 /// What the descriptors of a query Bioseq give the reports of a database sequence that NCBI's

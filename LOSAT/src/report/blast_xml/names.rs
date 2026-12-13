@@ -44,7 +44,7 @@ fn generated(title: &[u8], protein: bool) -> Result<Option<Vec<u8>>, Refusal> {
 /// of the XML family's generated titles (a record's title, a whole Bioseq's
 /// `report::defline::BioseqTitles`, a query's Bioseq with its Seq-ids and descriptors,
 /// `query_title`).
-fn generated_of(
+pub(crate) fn generated_of(
     defline: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
 ) -> Result<Option<Vec<u8>>, Refusal> {
     let Ok(defline) = defline else {

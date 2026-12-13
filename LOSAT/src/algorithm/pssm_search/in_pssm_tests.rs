@@ -1830,3 +1830,46 @@ fn ratios_only_pssm_records_search_gap_costs_and_orders_allx_error_first() {
         ))
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+// The held XML2 and JSON `Hit` of a database sequence that NCBI's scope finds as the PSSM's
+// query (`SubjectNames::of_found_query`) is titled as the found query's other reports are, by
+// `GenerateDefline` of the query Bioseq with its descriptors (`QueryRecordRef::bioseq_record`,
+// `generated_bioseq_title`): NCBI BLAST+ 2.17.0 writes `unnamed protein product [Homo sapiens]`
+// for an untitled PSSM query with a BioSource (outfmt 15, probe `srcnt.15` of the review of the
+// found PSSM query), of a generated id and of a believed one alike; a query with a title alone
+// keeps that title.
+#[test]
+fn the_found_querys_held_hit_is_titled_by_its_descriptors() {
+    use crate::report::blast_xml::subjects::SubjectNames;
+    const SOURCE: &str =
+        "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    let text = String::from_utf8(fixture("db_search/db.ps.asn.rnd.6.asn")).unwrap();
+    assert_eq!(text.matches("title \"rnd random\"").count(), 1);
+    let described = text.replace("title \"rnd random\"", SOURCE);
+    for ids in [None, Some("genbank { accession \"AAA00001\", version 1 }")] {
+        let text = match ids {
+            Some(ids) => described.replace("local str \"Query_1\"", ids),
+            None => described.clone(),
+        };
+        let pssm =
+            crate::blastinput::pssm_text::read_pssm_with_parameters(text.as_bytes()).unwrap();
+        let search = psi_search_of(pssm).unwrap();
+        assert_eq!(search.query_ref().believed.is_some(), ids.is_some());
+        let names = SubjectNames::of_found_query(search.query_ref(), true, b"lcl|Query_1".to_vec())
+            .unwrap();
+        assert_eq!(
+            names.title, b"unnamed protein product [Homo sapiens]",
+            "{ids:?}"
+        );
+        assert_eq!(
+            names.descriptions[0].title.as_deref(),
+            Some(&b"unnamed protein product [Homo sapiens]"[..]),
+            "{ids:?}"
+        );
+    }
+    let search = psi_search_of(rnd()).unwrap();
+    let names =
+        SubjectNames::of_found_query(search.query_ref(), true, b"lcl|Query_1".to_vec()).unwrap();
+    assert_eq!(names.title, b"rnd random");
+}

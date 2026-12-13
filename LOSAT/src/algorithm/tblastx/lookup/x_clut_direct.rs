@@ -427,7 +427,7 @@ impl XHitsDebt {
     }
 
     /// The debt left (bytes).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
     pub(super) fn left(&self) -> usize {
         self.0.load(Ordering::Relaxed)
     }
@@ -758,17 +758,9 @@ impl XFlatBuild {
 #[derive(Debug)]
 pub(crate) struct XRefused;
 
-/// Integer types whose all-zero bytes are the value 0 (`x_try_zeroed`).
-///
-/// # Safety
-/// Every bit pattern of zeros must be a valid value of the type.
-pub(crate) unsafe trait XZeroed: Copy {}
-// SAFETY: all-zero bytes are 0 for each of these integer types.
-unsafe impl XZeroed for u16 {}
-// SAFETY: as above.
-unsafe impl XZeroed for u32 {}
-// SAFETY: as above.
-unsafe impl XZeroed for i32 {}
+/// The element types whose all-zero bytes are a valid value (`x_try_zeroed`): the one trait of
+/// `utils/x_regions.rs`, which `XStore::x_zeroed` takes too.
+pub(crate) use crate::utils::x_regions::XZeroed;
 
 /// `vec![0; n]` (calloc'd as that, so that a large one is mapped and its pages are touched only
 /// when written), or `XRefused` where the allocator refuses it.
@@ -2606,16 +2598,17 @@ thread_local! {
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// Asks the system to fault the pages that lie whole inside `buffer`, a record block glibc maps
-/// (`x_is_mapped`), one by one and not as transparent huge pages of 2 MiB; elsewhere (another
-/// allocator, a smaller block) nothing is asked. A worker fills its last record block only in part
-/// and the partition returns a block's pages as it reads them (`x_release_pages`): with huge pages,
-/// each block would hold up to 2 MiB that no entry uses (at 16 threads some 50 worker records, up
-/// to ~90 MiB beside the table the records are written into) and each return would split one. The
-/// advice changes how the pages are faulted, never what they hold. The advice is a system call
-/// that takes the process's `mmap_lock` for writing, so it waits for any page return another thread
-/// makes (as the give of the last block's table does while Pass 1 starts): a record block is given
-/// it once, when it is mapped or grown, and a kept one is taken back without it (`XSegmentPool`).
+/// Asks the system (`x_mapped::x_advise_no_huge_pages`) to fault the pages that lie whole inside
+/// `buffer`, a record block glibc maps (`x_is_mapped`), one by one and not as transparent huge
+/// pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is asked. A worker fills
+/// its last record block only in part and the partition returns a block's pages as it reads them
+/// (`x_release_pages`): with huge pages, each block would hold up to 2 MiB that no entry uses (at
+/// 16 threads some 50 worker records, up to ~90 MiB beside the table the records are written into)
+/// and each return would split one. The advice changes how the pages are faulted, never what they
+/// hold. The advice is a system call that takes the process's `mmap_lock` for writing, so it waits
+/// for any page return another thread makes (as the give of the last block's table does while
+/// Pass 1 starts): a record block is given it once, when it is mapped or grown, and a kept one is
+/// taken back without it (`XSegmentPool`).
 fn x_no_huge_pages<T>(buffer: &Vec<T>) {
     #[cfg(test)]
     X_ADVICE_HOOK.with_borrow(|hook| {
@@ -2623,31 +2616,9 @@ fn x_no_huge_pages<T>(buffer: &Vec<T>) {
             hook();
         }
     });
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        let bytes = buffer.capacity() * std::mem::size_of::<T>();
-        if !crate::utils::x_mapped::x_is_mapped(bytes) {
-            return;
-        }
-        let page = rustix::param::page_size();
-        let base = buffer.as_ptr() as usize;
-        let start = base.next_multiple_of(page);
-        let end = (base + bytes) / page * page;
-        if end > start {
-            // SAFETY: the range lies inside `buffer`, an allocation of this process; the advice
-            // only stops the system from backing its pages with huge pages, and changes no value.
-            let _ = unsafe {
-                rustix::mm::madvise(
-                    start as *mut std::ffi::c_void,
-                    end - start,
-                    rustix::mm::Advice::LinuxNoHugepage,
-                )
-            };
-        }
-    }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    {
-        let _ = buffer;
+    let bytes = buffer.capacity() * std::mem::size_of::<T>();
+    if crate::utils::x_mapped::x_is_mapped(bytes) {
+        crate::utils::x_mapped::x_advise_no_huge_pages(buffer.as_ptr().cast(), bytes);
     }
 }
 
@@ -2720,6 +2691,40 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
 #[cfg(test)]
 thread_local! {
     static X_RECORD_BLOCKS_FREED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// No NCBI counterpart: a test's log of the moves (address from, to) of records' first blocks as
+// they grow (`XRecord::grow`), in the order they were made, on every thread, while a test holds it
+// (`Some`), so that a test can follow a kept first block (`XSegmentPool::keep_records`) through the
+// moves of its growth. A first block grows from the caller's count, and its allocator may move it,
+// where no whole block is mapped first (`x_mapped_record_entries` 0: every allocator but 64-bit
+// glibc's, `X_TEST_UNMAPPED`).
+#[cfg(test)]
+static X_FIRST_BLOCK_MOVES: Mutex<Option<Vec<(usize, usize)>>> = Mutex::new(None);
+
+// No NCBI counterpart: a growth of a record's first block that `X_FIRST_BLOCK_MOVES` logs.
+/// The log, locked from before the growth to after its entry (so that a block the allocator places
+/// later where this one was logs its moves after this one's), and the block's address before it.
+#[cfg(test)]
+struct XFirstMove(
+    std::sync::MutexGuard<'static, Option<Vec<(usize, usize)>>>,
+    usize,
+);
+
+#[cfg(test)]
+impl XFirstMove {
+    fn start(first: &[u32]) -> Self {
+        Self(x_lock(&X_FIRST_BLOCK_MOVES), first.as_ptr() as usize)
+    }
+
+    /// Logs the move, if the block moved and a test holds the log.
+    fn end(self, first: &[u32]) {
+        let Self(mut log, from) = self;
+        let to = first.as_ptr() as usize;
+        if let Some(moves) = log.as_mut().filter(|_| to != from) {
+            moves.push((from, to));
+        }
+    }
 }
 
 // No NCBI counterpart: a test's log of the page ranges (address from, to) returned to the system
@@ -2898,7 +2903,11 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         let len = self.last.len();
         if self.full.is_empty() && len + n <= BLOCK {
             let grown = (2 * self.last.capacity()).max(len + n).max(8).min(BLOCK);
+            #[cfg(test)]
+            let moving = XFirstMove::start(&self.last);
             x_try_reserve_exact(&mut self.last, grown - len)?;
+            #[cfg(test)]
+            moving.end(&self.last);
             x_no_huge_pages(&self.last);
             return Ok(());
         }

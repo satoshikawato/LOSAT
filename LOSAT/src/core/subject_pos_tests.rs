@@ -129,7 +129,11 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // `Vec`, seqalign_segments_tests.rs); SequenceBlock 136 equals dev, and so does the
 // `anyhow::Result` of its pooled read (`XPooledBlock`, the blastp redo's read of each subject):
 // the error takes a niche of the block, so that read returns it with no copy through a
-// temporary; XChecked 24 -> 32 (once per search).
+// temporary; XChecked 24 -> 32 (once per search). The sizes are Linux's (x86-64 and aarch64), and
+// every type keeps them on each 64-bit platform but SequenceBlock and its pooled read, which hold
+// the volume's path (`PathBuf`): its `Vec<u8>` of 24 bytes on Unix, 32 bytes on Windows, where
+// std's `OsString` is a WTF-8 buffer with a flag beside it (`Wtf8Buf { bytes, is_known_utf8 }`),
+// so 112 bytes and the path on every platform (136 on Unix, 144 on Windows).
 // The query-anchored reports (outfmt 1-4) keep dev's 32-bit tables: a subject position is stored
 // as its own `u32` value, or, at 2^32 - 2 or more, as `NARROW_ESCAPE` with its value in a side
 // list that every ordinary input leaves empty (`narrow` and `WidePositions`). Segment stays
@@ -159,8 +163,13 @@ fn widened_types_have_the_measured_sizes() {
     assert_eq!(size_of::<crate::report::serial::seqalign::Segments>(), 96);
     assert_eq!(size_of::<crate::report::query_anchored::Segment>(), 20);
     assert_eq!(size_of::<crate::report::query_anchored::Mask>(), 12);
-    assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 136);
-    assert_eq!(size_of::<anyhow::Result<crate::seqdb::XPooledBlock>>(), 136);
+    let path = if cfg!(windows) { 32 } else { 24 };
+    assert_eq!(size_of::<std::path::PathBuf>(), path);
+    assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 112 + path);
+    assert_eq!(
+        size_of::<anyhow::Result<crate::seqdb::XPooledBlock>>(),
+        112 + path
+    );
     assert_eq!(
         size_of::<crate::algorithm::common::database::XChecked>(),
         32

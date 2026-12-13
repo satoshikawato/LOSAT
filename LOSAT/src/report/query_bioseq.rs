@@ -1942,10 +1942,24 @@ fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&
 /// `ref|AB000001.1|`, or `sp||NAMEC_HUMAN` <-> `sp|P01003.1|NAMEC_HUMAN`: probes of PR #1875 R2).
 /// LOSAT refuses a query that the scope finds (`Err` with the refusal). The database sequence that
 /// a loader serves is the query's Bioseq in its report (`DroppedFind`): LOSAT gives it
-/// (`Ok(Some)`: the index of its database in `databases` and its OID), the first OID of the
-/// lookup that `x_GetOid` keeps (`common::database::loader_oid`; where several sequences hold the
-/// id, NCBI's lookup tries no other: cells `s1.lcl.f15` and `s2.gb.f15` of review 36 of line RG
-/// item X7-2c, m1); a query that no loader serves is `Ok(None)`. `x_GetOid` answers first the
+/// (`Ok(Some(DroppedLoad::Find))`: the index of its database in `databases` and its OID), the
+/// first OID of the lookup that `x_GetOid` keeps (`common::database::loader_oid`; where several
+/// sequences hold the id, NCBI's lookup tries no other: cells `s1.lcl.f15` and `s2.gb.f15` of
+/// review 36 of line RG item X7-2c, m1); a query that no loader serves is `Ok(None)`. Where
+/// `x_GetOid` keeps the lookup's sequence but none of its definition lines holds the id or its
+/// local form, the load throws (`Served::Throws`: `GetBioseqNoData`'s `oid headers do not contain
+/// target gi/seq_id`), which neither the object manager nor the loader catches: the walk of the
+/// loaders ends there, and the report's `catch` writes the query by its Seq-loc id, as for a
+/// query that no loader serves (`Ok(Some(DroppedLoad::Throws))`, with the database's index and
+/// the OID; probes `o3.*` and `dl.*` of line PS item PS-FQB-O3, NCBI BLAST+ 2.17.0: the query
+/// `pdb|1AB1|A` with `-parse_deflines` against `pdbdual`, whose sequence `dual` the lookup gives
+/// for that id, by psiblast and deltablast in rounds 1 to 3 and outfmt 13 to 16; in a run of two
+/// batches `two.ps.pz.*`, `two.ps.zp.*` and `two.dl.zp.*`). The `Hit` of that sequence in the
+/// query's report is the catch's too (`DroppedReport::hit`), in a run of one batch or several.
+/// No query is refused for such a load: where the prefetch of a batch without the query loads
+/// that sequence, NCBI's run stops there with its database error, which the run's prefetch
+/// writes (`common::database::batch_prefetch_reading`; probes `two.ps.pn.*` and `two.ps.np.*`
+/// of PS-FQB-O3). `x_GetOid` answers first the
 /// ids that the loader's loads registered: where the query's batch loads another sequence of
 /// `-db` that holds the id, NCBI shows that one, which the run refuses at the end of the batch
 /// (`DroppedQueries::refuse_batch_loads`, review 37 of X7-2c, F1; with the loads of every call of
@@ -1995,7 +2009,7 @@ pub(crate) fn found_dropped_query(
     databases: &[ScopeDatabase<'_, '_>],
     batches: usize,
     program: &str,
-) -> anyhow::Result<Option<(usize, u32)>> {
+) -> anyhow::Result<Option<DroppedLoad>> {
     let mut id = Vec::new();
     crate::seqid::label::fasta(query_id, &mut id);
     let id = String::from_utf8_lossy(&id);
@@ -2017,13 +2031,32 @@ pub(crate) fn found_dropped_query(
     for (index, database) in databases.iter().enumerate() {
         match database.serves(query_id, LoaderLoads::of(index, databases.len(), batches))? {
             Served::Nothing => continue,
-            Served::Kept(oid) => return Ok(Some((index, oid))),
+            Served::Kept(oid) => return Ok(Some(DroppedLoad::Find(index, oid))),
+            Served::Throws(oid) => return Ok(Some(DroppedLoad::Throws(index, oid))),
             Served::Unsure(unsure) => {
                 return Err(database.unsure_refusal(&id, unsure, batches, program));
             }
         }
     }
     Ok(None)
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:58
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+/// What NCBI's scope gives a dropped query for its Seq-id where a database's data loader answers
+/// it ([`found_dropped_query`]): each with the index of that database among the scope's databases
+/// and the OID of the sequence that the loader gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DroppedLoad {
+    /// The Bioseq of the sequence ([`Served::Kept`]), which the report shows for the query
+    /// ([`DroppedFind`]).
+    Find(usize, u32),
+    /// The sequence's load throws ([`Served::Throws`]), which ends the scope's walk of its
+    /// loaders: the report's `catch` writes the query by its Seq-loc id, as for a query that no
+    /// loader serves, and the `Hit` of a sequence with the query's Seq-id the catch's
+    /// (`DroppedHit::Caught`).
+    Throws(usize, u32),
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
@@ -2067,16 +2100,16 @@ impl DroppedFind {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1360
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1004-1011
     /// The Bioseq of the sequence `oid` (the lookup's OID) of the protein database `database`
-    /// for the Seq-id `query_id`, which its data loader keeps ([`Served::Kept`]): the definition
-    /// line that holds the handle's Seq-id (`db_subject::loader_seq_id`), of the lines that the
-    /// loader builds the Bioseq of (`common::database::bioseq_lines`: also an ordinal header's,
-    /// which NCBI shows for a query `gnl|BL_ORD_ID|n` as `BL_ORD_ID:n` with the sequence's title,
-    /// probe `o1.15` of slice M5 of line RG item X7-2c; such a query id is refused where it is
-    /// read, `believed::refused_id`). Refused: a sequence without a definition line that holds
-    /// the id, a title that NCBI makes of the taxonomy database's name of its source
-    /// (`defline::bioseq_title_from_source`), a title whose generation fails or reads past its
-    /// end, and a letter outside NCBIstdaa; the refusal names the sequence with the database's
-    /// words (`ScopeDatabase::sequence`).
+    /// for the Seq-id `query_id`, which its data loader keeps and builds ([`Served::Kept`]): the
+    /// definition line that holds the handle's Seq-id (`db_subject::loader_seq_id`), of the lines
+    /// that the loader builds the Bioseq of (`common::database::bioseq_lines`: also an ordinal
+    /// header's, which NCBI shows for a query `gnl|BL_ORD_ID|n` as `BL_ORD_ID:n` with the
+    /// sequence's title, probe `o1.15` of slice M5 of line RG item X7-2c; such a query id is
+    /// refused where it is read, `believed::refused_id`). A sequence without such a line is no
+    /// find: its load throws ([`Served::Throws`]). Refused: a title that NCBI makes of the
+    /// taxonomy database's name of its source (`defline::bioseq_title_from_source`), a title
+    /// whose generation fails or reads past its end, and a letter outside NCBIstdaa; the refusal
+    /// names the sequence with the database's words (`ScopeDatabase::sequence`).
     pub(crate) fn read(
         database: &ScopeDatabase<'_, '_>,
         oid: u32,
@@ -2099,10 +2132,12 @@ impl DroppedFind {
         let ordinal = seqdb.ordinal_of(oid);
         let set = crate::algorithm::common::database::bioseq_lines(seqdb, ordinal)?;
         let loader_id = crate::report::db_subject::loader_seq_id(query_id);
-        let defline = set
+        // `ScopeDatabase::serves` answers `Served::Kept` only where this line exists
+        // (`common::database::kept_bioseq` of the same lines and Seq-id), else `Served::Throws`.
+        let line = set
             .bioseq_defline(&loader_id)
-            .map(|line| &set.deflines[line])
-            .ok_or_else(|| refused("which no definition line of it holds"))?;
+            .expect("the loader builds a kept sequence's Bioseq of a line that holds the id");
+        let defline = &set.deflines[line];
         let mut id = Vec::new();
         crate::seqid::label::seq_id_string(&defline.ids, &mut id);
         let stored = defline.title.as_deref().unwrap_or_default();
@@ -2175,8 +2210,10 @@ pub(crate) struct DroppedQuery {
 pub(crate) enum DroppedHit {
     /// The database's names and length of the sequence (`SubjectNameCache::hit` of no query).
     Database,
-    /// The names that the `catch` of a `GenerateDefline` that threw writes (`Hit` of its
-    /// Seq-align id alone; `SubjectNames::of_unknown`), with the sequence's length.
+    /// The names that the `catch` of the `Hit` writes where its scope's handle or
+    /// `GenerateDefline` threw (`Hit` of its Seq-align id alone; `SubjectNames::of_unknown`), with
+    /// the sequence's length: the scope no longer holds the query's Bioseq for the id, or the
+    /// load of the id throws (`DroppedLoad::Throws`; `DroppedReport::hit`).
     Caught,
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may
@@ -2337,7 +2374,12 @@ impl DroppedReport<'_> {
     ///   throws; probes `qc_case.f13`-`f16`, `qc_case_mut.f15` and `qc_case_long.f15` of round
     ///   fixF12: the `Hit`'s one `HitDescr` is that id, its `len` the sequence's). In a run of
     ///   several batches NCBI's scope finds such a sequence for the query instead, which
-    ///   `found_dropped_query` refuses.
+    ///   `found_dropped_query` refuses. So too where the load of the query's own Seq-id throws
+    ///   (`DroppedLoad::Throws`, `find` none), in a run of one batch or several: the scope asks
+    ///   the loader again for the sequence's id, whose load throws as well (probes `o3.*` of line
+    ///   PS item PS-FQB-O3; with two batches `two.ps.pz.*`, `two.ps.zp.*`, `two.dl.zp.*`, NCBI
+    ///   BLAST+ 2.17.0: the `Hit` of `dual`, Seq-align id `pdb|1AB1|A`, for the query
+    ///   `pdb|1AB1|A`).
     /// - Else the database's ([`DroppedHit::Database`]).
     pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
         let keys = subject.reported_keys();
@@ -2360,9 +2402,10 @@ impl DroppedReport<'_> {
 }
 
 /// The run's dropped queries (`DroppedQuery`) whose reports can differ from a query's that no
-/// lookup finds: the queries with a find, and in a run of one searched batch the queries that it
-/// checked (at most two; in a run of several, `found_dropped_query` refuses a query that a reported
-/// sequence would tie to it, `DroppedReport::hit`). Each is keyed by the query's number among the
+/// lookup finds: the queries with a find or whose own load throws (`DroppedLoad`), and in a run
+/// of one searched batch the queries that it checked (at most two; in a run of several,
+/// `found_dropped_query` refuses another query that a reported sequence would tie to it,
+/// `DroppedReport::hit`). Each is keyed by the query's number among the
 /// run's searched queries (the batches' numbers), one entry per query whatever its ids: two
 /// queries can share their ids and so their local id (`FastaRecord::local_id`, `gb|AB000001.1|`
 /// and `lcl|AB000001.1` both `AB000001.1` with `-parse_deflines`; review 38 of line RG item X7-2c,
@@ -2552,9 +2595,15 @@ pub(crate) enum Served {
     /// loader builds of it does not hold the id (`kept_bioseq`).
     Nothing,
     /// The sequence of this OID, which the lookup gives and `x_GetOid` keeps: the scope takes its
-    /// Bioseq for the id, but where none of its definition lines holds the id or its local form
-    /// (the load throws) or it has no parsed Seq-ids, which [`DroppedFind::read`] refuses.
+    /// Bioseq for the id, built of the definition line that holds the id or its local form
+    /// (`common::database::kept_bioseq`; [`DroppedFind::read`] reads that line).
     Kept(u32),
+    /// The sequence of this OID, which the lookup gives and `x_GetOid` keeps, but none of whose
+    /// definition lines holds the id or its local form: its load throws (`GetBioseqNoData`,
+    /// `oid headers do not contain target gi/seq_id`), which nothing in the scope catches, so the
+    /// scope asks no further loader and the caller's own `catch` decides
+    /// ([`found_dropped_query`]).
+    Throws(u32),
     /// What LOSAT cannot decide.
     Unsure(Unsure),
 }
@@ -2722,14 +2771,14 @@ impl ScopeDatabase<'_, '_> {
                 };
                 match indexed.seqid_to_oids(id, true) {
                     Ok(oids) => match oids.first() {
-                        None => (indexed, None),
+                        None => (indexed, Served::Nothing),
                         Some(&oid) => return Ok(Served::Unsure(Unsure::Unindexed(oid))),
                     },
                     Err(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
                 }
             }
             LoaderOid::LookupFails(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
-            LoaderOid::NotFound | LoaderOid::NotKept => (lookup, None),
+            LoaderOid::NotFound | LoaderOid::NotKept => (lookup, Served::Nothing),
             LoaderOid::Kept(kept) => {
                 let (_, read) = kept
                     .header
@@ -2741,15 +2790,31 @@ impl ScopeDatabase<'_, '_> {
                 let Some(read) = read.sure() else {
                     return Ok(Served::Unsure(Unsure::KeptFind(kept.oid)));
                 };
-                (lookup, (read.bioseq || read.throws).then_some(kept.oid))
+                // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:58
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1354
+                // The load builds the Bioseq of the first definition line that holds the id or its
+                // local form, and throws where none does.
+                let served = if read.throws {
+                    Served::Throws(kept.oid)
+                } else if read.bioseq {
+                    Served::Kept(kept.oid)
+                } else {
+                    Served::Nothing
+                };
+                (lookup, served)
             }
         };
         if loads != LoaderLoads::AfterSearch {
-            if let Some(unsure) = self.other_holder(holders, id, served, loads)? {
+            // The sequence that the loader gives for the id, whether its load throws or not.
+            let given = match served {
+                Served::Kept(oid) | Served::Throws(oid) => Some(oid),
+                Served::Nothing | Served::Unsure(_) => None,
+            };
+            if let Some(unsure) = self.other_holder(holders, id, given, loads)? {
                 return Ok(Served::Unsure(unsure));
             }
         }
-        Ok(served.map_or(Served::Nothing, Served::Kept))
+        Ok(served)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:382-388

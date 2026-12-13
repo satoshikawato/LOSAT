@@ -7007,7 +7007,9 @@ fn blastp_xml_failing_query(
 ///   letter case, or the same accession under GenBank, EMBL or DDBJ)
 ///   (`report::query_bioseq::found_dropped_query`: else the report shows the sequence that holds
 ///   the id for the query, `DroppedFind`, and in a run of one batch the catch's `Hit` for a
-///   sequence that holds it in another case, `DroppedReport::hit`); the reports before it in the
+///   sequence that holds it in another case, `DroppedReport::hit`; where the load of the id
+///   throws, the catch's query and the catch's `Hit` for the sequence with the id, in a run of
+///   one batch or several, `DroppedLoad::Throws`); the reports before it in the
 ///   batch are made in the scope. Those queries are the batch's trailing joined run
 ///   (`QueryBatches::dropped_run`; psiblast's batches are of one query) and the query its report
 ///   shows (`QueryBatches::report_query`); with rounds (`-num_iterations` other than 1), a
@@ -7146,26 +7148,38 @@ fn refuse_held_xml2_reports(
                 searched_batches,
                 program,
             )?;
+            use crate::report::query_bioseq::DroppedLoad;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+            // A load that throws is no find: the report's catch writes the query by its Seq-loc
+            // id (`DroppedLoad::Throws`).
             let find = match found {
-                Some((source, oid)) => Some(crate::report::query_bioseq::DroppedFind::read(
-                    &databases[source],
-                    oid,
-                    &id,
-                    program,
-                )?),
-                None => None,
+                Some(DroppedLoad::Find(source, oid)) => {
+                    Some(crate::report::query_bioseq::DroppedFind::read(
+                        &databases[source],
+                        oid,
+                        &id,
+                        program,
+                    )?)
+                }
+                Some(DroppedLoad::Throws(..)) | None => None,
             };
             // `-db`'s answer (the last of `databases`), which the run checks against its
             // batch's loads at the end of the batch (`DroppedQueries::refuse_batch_loads`); none
-            // where the domain database served the query.
+            // where the domain database answered the query.
             let database_answer = match found {
-                Some((source, oid)) => (source + 1 == databases.len()).then_some(Some(oid)),
+                Some(DroppedLoad::Find(source, oid) | DroppedLoad::Throws(source, oid)) => {
+                    (source + 1 == databases.len()).then_some(Some(oid))
+                }
                 None => Some(None),
             };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
             // A query that no lookup finds keeps the default report, but where a run of one
-            // batch reports a sequence that its id ties to it (`DroppedReport::hit`). Keyed by
-            // its number among the run's searched queries (`DroppedQueries`).
-            if find.is_some() || searched_batches == 1 {
+            // batch reports a sequence that its id ties to it (`DroppedReport::hit`); a query
+            // whose own load throws ties such a sequence to it in a run of several batches too
+            // (`DroppedHit::Caught`). Keyed by its number among the run's searched queries
+            // (`DroppedQueries`).
+            let throws = matches!(found, Some(DroppedLoad::Throws(..)));
+            if find.is_some() || throws || searched_batches == 1 {
                 dropped.push((
                     query,
                     crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer),

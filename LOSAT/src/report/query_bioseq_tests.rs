@@ -918,7 +918,10 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
     );
     let indexed = open(&["pP"]);
     assert_eq!(refusal(&indexed, "lcl|Query_1"), Ok(None));
-    assert_eq!(refusal(&indexed, "ref|NP_100001.1|"), Ok(Some((0, 1))));
+    assert_eq!(
+        refusal(&indexed, "ref|NP_100001.1|"),
+        Ok(Some(DroppedLoad::Find(0, 1)))
+    );
     // A query of the batch whose result makes the report (the scope then) holds the id or matches
     // it weakly: that query is found before the database (review of line PS item PS15b-6,
     // `C.dup.it1.15`; weak match probes of PR #1875 R2). A versioned accession does not match
@@ -974,7 +977,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
     assert_eq!(later("ref|NP_999999.2|"), Ok(None));
     // Versioned accession does not weakly match an unversioned accession in scope.
     assert_eq!(later("gb|AB111111.1|"), Ok(None));
-    assert_eq!(later("ref|NP_100001.1|"), Ok(Some((0, 1))));
+    assert_eq!(later("ref|NP_100001.1|"), Ok(Some(DroppedLoad::Find(0, 1))));
     // The domain database, then `-db`: each finds the ids that it holds.
     let domain_db = SeqDb::open(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1006,8 +1009,14 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
         found_dropped_query(&id(text), None, &databases, 1, "DELTABLAST")
             .map_err(|error| error.to_string())
     };
-    assert_eq!(with_domain("lcl|Query_2"), Ok(Some((0, 2))));
-    assert_eq!(with_domain("ref|NP_100001.1|"), Ok(Some((1, 1))));
+    assert_eq!(
+        with_domain("lcl|Query_2"),
+        Ok(Some(DroppedLoad::Find(0, 2)))
+    );
+    assert_eq!(
+        with_domain("ref|NP_100001.1|"),
+        Ok(Some(DroppedLoad::Find(1, 1)))
+    );
     assert_eq!(with_domain("lcl|Query_3"), Ok(None));
 }
 
@@ -1044,11 +1053,18 @@ fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line()
             .map_err(|error| error.to_string())
     };
     for batches in [1, 2] {
-        assert_eq!(found("gb|FFF00032.1|", batches), Ok(Some((0, 3))));
+        assert_eq!(
+            found("gb|FFF00032.1|", batches),
+            Ok(Some(DroppedLoad::Find(0, 3)))
+        );
         assert_eq!(found("lcl|zzz", batches), Ok(None));
     }
     for (text, first) in [("lcl|555", 0), ("lcl|abc", 4), ("lcl|ABC", 4)] {
-        assert_eq!(found(text, 1), Ok(Some((0, first))), "{text}");
+        assert_eq!(
+            found(text, 1),
+            Ok(Some(DroppedLoad::Find(0, first))),
+            "{text}"
+        );
     }
     for (text, other) in [("lcl|555", 1), ("lcl|abc", 5), ("lcl|ABC", 5)] {
         let refusal = found(text, 2).expect_err(text);
@@ -3480,9 +3496,15 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
             .map_err(|error| error.to_string())
     };
-    assert_eq!(found("ref|NP_100001.1|", 1), Ok(Some((0, 1))));
+    assert_eq!(
+        found("ref|NP_100001.1|", 1),
+        Ok(Some(DroppedLoad::Find(0, 1)))
+    );
     for batches in [1, 3] {
-        assert_eq!(found("ref|NP_100001|", batches), Ok(Some((0, 1))));
+        assert_eq!(
+            found("ref|NP_100001|", batches),
+            Ok(Some(DroppedLoad::Find(0, 1)))
+        );
         assert_eq!(found("ref|NP_100001.2|", batches), Ok(None));
     }
 }
@@ -3539,7 +3561,7 @@ fn a_dropped_query_whose_kept_bioseq_the_run_decides_is_refused() {
     assert_eq!(
         found_dropped_query(&id("pir|AB12|"), None, &databases, 1, "psiblast")
             .map_err(|error| error.to_string()),
-        Ok(Some((0, 0)))
+        Ok(Some(DroppedLoad::Find(0, 0)))
     );
 }
 
@@ -4023,7 +4045,7 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
     );
     assert_eq!(
         found_dropped_query(&id("lcl|555"), None, &[main()], 1, "deltablast").unwrap(),
-        Some((0, 0))
+        Some(DroppedLoad::Find(0, 0))
     );
     assert!(
         found_dropped_query(&id("lcl|555"), None, &[main()], 2, "deltablast")
@@ -4075,7 +4097,7 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
             "deltablast"
         )
         .unwrap(),
-        Some((1, 3))
+        Some(DroppedLoad::Find(1, 3))
     );
 }
 
@@ -4089,8 +4111,7 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
 /// `-db`'s find past the domain database (M1, cell `ab.pd.f15`: NCBI shows `-db`'s
 /// `lcl|AB000001`), and a reported `lcl|AB000001` is `-db`'s past the domain database in the
 /// report of a dropped query (M2, cell `ab2.pd.f15`); the domain database's `gb|AB000001.1|` is
-/// its own find and the domain database's answer, and its find's refusals name it as the domain
-/// database's sequence.
+/// its own find and the domain database's answer.
 #[test]
 fn a_scope_database_serves_only_what_its_loader_keeps() {
     let main_db = open_protein_db("dlz/pq");
@@ -4136,8 +4157,14 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
     };
     assert_eq!(found(std::slice::from_ref(&main), "gb|AB000001|"), Ok(None));
     let both = [domain, main];
-    assert_eq!(found(&both, "lcl|AB000001"), Ok(Some((1, 1))));
-    assert_eq!(found(&both, "gb|AB000001.1|"), Ok(Some((0, 1))));
+    assert_eq!(
+        found(&both, "lcl|AB000001"),
+        Ok(Some(DroppedLoad::Find(1, 1)))
+    );
+    assert_eq!(
+        found(&both, "gb|AB000001.1|"),
+        Ok(Some(DroppedLoad::Find(0, 1)))
+    );
     let find = DroppedFind::read(&both[1], 1, &id("lcl|AB000001"), "DELTABLAST").unwrap();
     assert_eq!(
         (&find.id[..], &find.title[..]),
@@ -4147,16 +4174,6 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
     assert_eq!(
         (&find.id[..], &find.title[..]),
         (&b"AB000001.1"[..], &b"dom gb one"[..])
-    );
-    let refusal = DroppedFind::read(&both[0], 1, &id("lcl|Query_2"), "DELTABLAST")
-        .unwrap_err()
-        .to_string();
-    assert!(
-        refusal.starts_with(
-            "the query lcl|Query_2 has the Seq-id of the domain database (-rpsdb) sequence 1, \
-             which no definition line of it holds"
-        ),
-        "{refusal}"
     );
     let report = DroppedReport {
         domain: Some(&both[0]),
@@ -4492,15 +4509,14 @@ fn a_dropped_hits_refusals_name_the_domain_database() {
     }
 }
 
-/// `DroppedFind::read`'s refusals that no row reaches (rows `db.ps15b4.r.x72c.{nodefl,several,
-/// taxname}.15` pin the line without the id, the several and the taxonomy name of a parsed
-/// record): a database without parsed Seq-ids (`multidb/pU`, makeblastdb without
-/// `-parse_seqids`) for an id that its ordinal lines do not hold, while its sequence 1 is the
-/// Bioseq of `gnl|BL_ORD_ID|1` (`common::database::bioseq_lines`), which NCBI BLAST+ 2.17.0
-/// shows as `BL_ORD_ID:1` with the title `ptitle 3 of the protein set` (probe `o1.15` of slice
-/// M5 of line RG item X7-2c: `psiblast -query` of `>gnl|BL_ORD_ID|1` with `-parse_deflines -db
-/// multidb/pU -outfmt 15`; LOSAT refuses that query id where it reads it,
-/// `believed::refused_id`); the title of a record that NCBI's generator reads past the end of
+/// `DroppedFind::read`'s refusals that no row reaches (rows `db.ps15b4.r.x72c.{several,
+/// taxname}.15` pin the several and the taxonomy name of a parsed record), with the Bioseq of
+/// `gnl|BL_ORD_ID|1` of a database without parsed Seq-ids (`multidb/pU`, makeblastdb without
+/// `-parse_seqids`; `common::database::bioseq_lines`), which NCBI BLAST+ 2.17.0 shows as
+/// `BL_ORD_ID:1` with the title `ptitle 3 of the protein set` (probe `o1.15` of slice M5 of line
+/// RG item X7-2c: `psiblast -query` of `>gnl|BL_ORD_ID|1` with `-parse_deflines -db multidb/pU
+/// -outfmt 15`; LOSAT refuses that query id where it reads it, `believed::refused_id`): the
+/// title of a record that NCBI's generator reads past the end of
 /// (`, ,` of `gnl|TEST|punct1` in `ids/refuse_v5`); the title that NCBI makes from the taxonomy
 /// database's name of the source (an empty title with a taxid: `emb|CAA55502.1|` of
 /// `ids/refuse_v5`, `gb|EEE00006.1|` of `ids/pdupe_t`); a letter outside NCBIstdaa (the first
@@ -4526,12 +4542,6 @@ fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
     };
     // No parsed Seq-ids: the Bioseq of the ordinal lines, which hold `gnl|BL_ORD_ID|1` alone.
     let unparsed = open_protein_db("multidb/pU");
-    check(
-        refusal(&unparsed, 0, "lcl|Query_1"),
-        0,
-        "lcl|Query_1",
-        "which no definition line of it holds",
-    );
     let ordinal = DroppedFind::read(
         &db_database(&unparsed),
         1,

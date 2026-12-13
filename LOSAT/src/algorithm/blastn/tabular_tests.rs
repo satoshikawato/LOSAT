@@ -221,7 +221,6 @@ fn part_events(
             .write_query_lines(0, Some(hit_list), part, coverage, &mut serial)
             .unwrap();
     }
-    drop(serial);
     drop(warnings);
     log.take()
 }

@@ -1,0 +1,776 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/taxfilter/tfp"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "P69905.2",
+              "query_title": "unnamed protein product [Homo sapiens]",
+              "query_len": 30,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "sp|P63107.2|",
+                      "accession": "P63107",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Macaca fuscata fuscata] >sp|P63108.2| RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Macaca mulatta]",
+                      "taxid": 9543
+                    },
+                    {
+                      "id": "sp|P01986.2|",
+                      "accession": "P01986",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain [Anas platyrhynchos]",
+                      "taxid": 8839
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 60.8153,
+                      "score": 146,
+                      "evalue": 5.34739e-18,
+                      "identity": 28,
+                      "positive": 29,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLSPADKSNVKAAWGKVGGHAGEYGAEAL",
+                      "midline": "MVLSPADK+NVKAAWGKVG HAGEYGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "sp|P07405.1|",
+                      "accession": "P07405",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Felis catus]",
+                      "taxid": 9685
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 59.6597,
+                      "score": 143,
+                      "evalue": 1.62558e-17,
+                      "identity": 24,
+                      "positive": 27,
+                      "query_from": 2,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 29,
+                      "align_len": 29,
+                      "gaps": 0,
+                      "qseq": "VLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "VLSAADKSNVKACWGKIGSHAGEYGAEAL",
+                      "midline": "VLS ADK+NVKA WGK+G+HAGEYGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "sp|P69905.2|HBA_HUMAN",
+                      "accession": "P69905",
+                      "title": "unnamed protein product [Homo sapiens]"
+                    }
+                  ],
+                  "len": 30,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 59.2745,
+                      "score": 142,
+                      "evalue": 1.94851e-17,
+                      "identity": 30,
+                      "positive": 30,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "midline": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "sp|Q9TS35.2|",
+                      "accession": "Q9TS35",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=Alpha-1-globin; AltName: Full=Hemoglobin alpha-1 chain; Contains: RecName: Full=Hemopressin [Hylobates lar]",
+                      "taxid": 9580
+                    },
+                    {
+                      "id": "sp|Q7LZC3.1|",
+                      "accession": "Q7LZC3",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain [Streptopelia orientalis]",
+                      "taxid": 36243
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 58.5041,
+                      "score": 140,
+                      "evalue": 3.96555e-17,
+                      "identity": 29,
+                      "positive": 30,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLSPADKTNVKAAWGKVGAHAGDYGAEAL",
+                      "midline": "MVLSPADKTNVKAAWGKVGAHAG+YGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 5,
+                  "description": [
+                    {
+                      "id": "sp|P01999.2|",
+                      "accession": "P01999",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain [Alligator mississippiensis]",
+                      "taxid": 8496
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 57.7337,
+                      "score": 138,
+                      "evalue": 7.8953e-17,
+                      "identity": 21,
+                      "positive": 22,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLSMEDKSNVKAIWGKASGHLEEYGAEAL",
+                      "midline": "MVLS  DK+NVKA WGK   H  EYGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 6,
+                  "description": [
+                    {
+                      "id": "sp|P01966.2|",
+                      "accession": "P01966",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Bos taurus]",
+                      "taxid": 9913
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 56.9633,
+                      "score": 136,
+                      "evalue": 1.55445e-16,
+                      "identity": 26,
+                      "positive": 26,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLSAADKGNVKAAWGKVGGHAAEYGAEAL",
+                      "midline": "MVLS ADK NVKAAWGKVG HA EYGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 7,
+                  "description": [
+                    {
+                      "id": "sp|P67818.1|",
+                      "accession": "P67818",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Saguinus oedipus]",
+                      "taxid": 9490
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 56.9633,
+                      "score": 136,
+                      "evalue": 1.62716e-16,
+                      "identity": 26,
+                      "positive": 28,
+                      "query_from": 2,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 29,
+                      "align_len": 29,
+                      "gaps": 0,
+                      "qseq": "VLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "VLSPADKSNVKAAWGKVGGHAGDYGAEAL",
+                      "midline": "VLSPADK+NVKAAWGKVG HAG+YGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 8,
+                  "description": [
+                    {
+                      "id": "sp|P01935.1|",
+                      "accession": "P01935",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-3; AltName: Full=Alpha-3-globin; AltName: Full=Hemoglobin alpha-2 chain [Pan troglodytes]",
+                      "taxid": 9598
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 56.9633,
+                      "score": 136,
+                      "evalue": 2.06139e-16,
+                      "identity": 28,
+                      "positive": 29,
+                      "query_from": 2,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 29,
+                      "align_len": 29,
+                      "gaps": 0,
+                      "qseq": "VLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "VLSPADKTNVKAAWGKVGAHAGZYGAEAL",
+                      "midline": "VLSPADKTNVKAAWGKVGAHAG+YGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 9,
+                  "description": [
+                    {
+                      "id": "sp|P01942.2|",
+                      "accession": "P01942",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Mus musculus]",
+                      "taxid": 10090
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 55.8077,
+                      "score": 133,
+                      "evalue": 4.6009e-16,
+                      "identity": 22,
+                      "positive": 25,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLSGEDKSNIKAAWGKIGGHGAEYGAEAL",
+                      "midline": "MVLS  DK+N+KAAWGK+G H  EYGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 10,
+                  "description": [
+                    {
+                      "id": "sp|P01923.1|",
+                      "accession": "P01923",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Gorilla gorilla gorilla]",
+                      "taxid": 9595
+                    },
+                    {
+                      "id": "sp|P01979.1|",
+                      "accession": "P01979",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Ornithorhynchus anatinus]",
+                      "taxid": 9258
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 55.4225,
+                      "score": 132,
+                      "evalue": 6.23449e-16,
+                      "identity": 28,
+                      "positive": 29,
+                      "query_from": 2,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 29,
+                      "align_len": 29,
+                      "gaps": 0,
+                      "qseq": "VLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "VLSPADKTNVKAAWGKVGAHAGDYGAEAL",
+                      "midline": "VLSPADKTNVKAAWGKVGAHAG+YGAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 11,
+                  "description": [
+                    {
+                      "id": "sp|P60529.1|",
+                      "accession": "P60529",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Canis lupus familiaris]",
+                      "taxid": 9615
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 55.0373,
+                      "score": 131,
+                      "evalue": 1.16202e-15,
+                      "identity": 21,
+                      "positive": 25,
+                      "query_from": 2,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 29,
+                      "align_len": 29,
+                      "gaps": 0,
+                      "qseq": "VLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "VLSPADKTNIKSTWDKIGGHAGDYGGEAL",
+                      "midline": "VLSPADKTN+K+ W K+G HAG+YG EAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 12,
+                  "description": [
+                    {
+                      "id": "sp|P83135.2|",
+                      "accession": "P83135",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain [Chelonoidis niger]",
+                      "taxid": 66189
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 55.0373,
+                      "score": 131,
+                      "evalue": 1.17048e-15,
+                      "identity": 18,
+                      "positive": 21,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLTAGDKANVKTVWSKVGSHLEEYGSETL",
+                      "midline": "MVL+  DK NVK  W KVG+H  EYG+E L"
+                    }
+                  ]
+                },
+                {
+                  "num": 13,
+                  "description": [
+                    {
+                      "id": "sp|P01994.2|",
+                      "accession": "P01994",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain [Gallus gallus]",
+                      "taxid": 9031
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 53.8817,
+                      "score": 128,
+                      "evalue": 3.2412e-15,
+                      "identity": 19,
+                      "positive": 21,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLSAADKNNVKGIFTKIAGHAEEYGAETL",
+                      "midline": "MVLS ADK NVK  + K+  HA EYGAE L"
+                    }
+                  ]
+                },
+                {
+                  "num": 14,
+                  "description": [
+                    {
+                      "id": "sp|Q90487.3|",
+                      "accession": "Q90487",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin aa1; AltName: Full=Hemoglobin alpha chain [Danio rerio]",
+                      "taxid": 7955
+                    }
+                  ],
+                  "len": 143,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 50.4149,
+                      "score": 119,
+                      "evalue": 5.7276e-14,
+                      "identity": 17,
+                      "positive": 18,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MSLSDTDKAVVKAIWAKISPKADEIGAEAL",
+                      "midline": "M LS  DK  VKA W K+   A E GAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 15,
+                  "description": [
+                    {
+                      "id": "sp|P02018.1|",
+                      "accession": "P02018",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain [Carassius auratus]",
+                      "taxid": 7957
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 48.8741,
+                      "score": 115,
+                      "evalue": 2.11523e-13,
+                      "identity": 17,
+                      "positive": 19,
+                      "query_from": 2,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 29,
+                      "align_len": 29,
+                      "gaps": 0,
+                      "qseq": "VLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "SLSDKDKAVVKALWAKIGSRADEIGAEAL",
+                      "midline": " LS  DK  VKA W K+G+ A E GAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 16,
+                  "description": [
+                    {
+                      "id": "sp|P11251.2|",
+                      "accession": "P11251",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain [Salmo salar]",
+                      "taxid": 8030
+                    }
+                  ],
+                  "len": 143,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 48.1037,
+                      "score": 113,
+                      "evalue": 4.67151e-13,
+                      "identity": 15,
+                      "positive": 18,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MSLTARDKSVVNAFWGKIKGKADVVGAEAL",
+                      "midline": "M L+  DK+ V A WGK+   A   GAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 17,
+                  "description": [
+                    {
+                      "id": "sp|P06638.2|",
+                      "accession": "P06638",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-5; AltName: Full=Alpha-5-globin; AltName: Full=Alpha-T5; AltName: Full=Hemoglobin alpha-5 chain [Xenopus laevis]",
+                      "taxid": 8355
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 48.1037,
+                      "score": 113,
+                      "evalue": 5.1735e-13,
+                      "identity": 15,
+                      "positive": 18,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MTFSSAEKAAIASLWGKVSGHTDEIGAEAL",
+                      "midline": "M  S A+K  + + WGKV  H  E GAEAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 18,
+                  "description": [
+                    {
+                      "id": "sp|P09105.2|",
+                      "accession": "P09105",
+                      "title": "RecName: Full=Hemoglobin subunit theta-1; AltName: Full=Hemoglobin theta-1 chain; AltName: Full=Theta-1-globin [Homo sapiens]",
+                      "taxid": 9606
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 47.7185,
+                      "score": 112,
+                      "evalue": 7.42751e-13,
+                      "identity": 14,
+                      "positive": 19,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MALSAEDRALVRALWKKLGSNVGVYTTEAL",
+                      "midline": "M LS  D+  V+A W K+G++ G Y  EAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 19,
+                  "description": [
+                    {
+                      "id": "sp|Q9PRL9.1|",
+                      "accession": "Q9PRL9",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=Alpha-1-globin; AltName: Full=Hemoglobin alpha-1 chain; AltName: Full=Hemoglobin alpha-I chain [Naja naja]",
+                      "taxid": 35670
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 46.1777,
+                      "score": 108,
+                      "evalue": 2.64761e-12,
+                      "identity": 14,
+                      "positive": 19,
+                      "query_from": 2,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 29,
+                      "align_len": 29,
+                      "gaps": 0,
+                      "qseq": "VLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "VLTDEDKARVRASWVPVGKNAELYGSETL",
+                      "midline": "VL+  DK  V+A+W  VG +A  YG+E L"
+                    }
+                  ]
+                },
+                {
+                  "num": 20,
+                  "description": [
+                    {
+                      "id": "sp|P11748.1|",
+                      "accession": "P11748",
+                      "title": "RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain [Thunnus thynnus]",
+                      "taxid": 8237
+                    }
+                  ],
+                  "len": 143,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 44.6369,
+                      "score": 104,
+                      "evalue": 1.1989e-11,
+                      "identity": 15,
+                      "positive": 18,
+                      "query_from": 2,
+                      "query_to": 30,
+                      "hit_from": 2,
+                      "hit_to": 30,
+                      "align_len": 29,
+                      "gaps": 0,
+                      "qseq": "VLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "TLSDKDKSTVKALWGKISKSADAIGADAL",
+                      "midline": " LS  DK+ VKA WGK+   A   GA+AL"
+                    }
+                  ]
+                },
+                {
+                  "num": 21,
+                  "description": [
+                    {
+                      "id": "sp|P02008.2|",
+                      "accession": "P02008",
+                      "title": "RecName: Full=Hemoglobin subunit zeta; AltName: Full=HBAZ; AltName: Full=Hemoglobin zeta chain; AltName: Full=Zeta-globin [Homo sapiens]",
+                      "taxid": 9606
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 43.4813,
+                      "score": 101,
+                      "evalue": 2.50618e-11,
+                      "identity": 9,
+                      "positive": 15,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MSLTKTERTIIVSMWAKISTQADTIGTETL",
+                      "midline": "M L+  ++T + + W K+   A   G E L"
+                    }
+                  ]
+                },
+                {
+                  "num": 22,
+                  "description": [
+                    {
+                      "id": "sp|P01946.3|",
+                      "accession": "P01946",
+                      "title": "RecName: Full=Hemoglobin subunit alpha-1/2; AltName: Full=Alpha-1/2-globin; AltName: Full=Hemoglobin alpha-1/2 chain; Contains: RecName: Full=Hemopressin [Rattus norvegicus]",
+                      "taxid": 10116
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 36.5478,
+                      "score": 83,
+                      "evalue": 1.17488e-08,
+                      "identity": 21,
+                      "positive": 23,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MVLSADDKTNIKNCWGKIGGHGGEYGEEAL",
+                      "midline": "MVLS  DKTN+K  WGK+G H GEYG EAL"
+                    }
+                  ]
+                },
+                {
+                  "num": 23,
+                  "description": [
+                    {
+                      "id": "sp|P06467.2|",
+                      "accession": "P06467",
+                      "title": "RecName: Full=Hemoglobin subunit zeta; AltName: Full=Alpha-like embryonic globin chain x; AltName: Full=Hemoglobin zeta chain; AltName: Full=Zeta-globin [Mus musculus]",
+                      "taxid": 10090
+                    }
+                  ],
+                  "len": 142,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 36.5478,
+                      "score": 83,
+                      "evalue": 1.37278e-08,
+                      "identity": 9,
+                      "positive": 14,
+                      "query_from": 1,
+                      "query_to": 30,
+                      "hit_from": 1,
+                      "hit_to": 30,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEAL",
+                      "hseq": "MSLMKNERAIIMSMWEKMAAQAEPIGTETL",
+                      "midline": "M L   ++  + + W K+ A A   G E L"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 23,
+                "db_len": 3263,
+                "hsp_len": 4,
+                "eff_space": 82446,
+                "kappa": 0.0428502066404726,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "P69905:  P69905: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics "
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

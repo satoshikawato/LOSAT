@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "sp_mix",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "sp_mix",
+  "number-of-letters": 1995,
+  "number-of-sequences": 19,
+  "last-updated": "2026-12-14T01:17:00",
+  "number-of-volumes": 1,
+  "bytes-total": 53962,
+  "bytes-to-cache": 2255,
+  "files": [
+    "sp_mix.pdb",
+    "sp_mix.phr",
+    "sp_mix.pin",
+    "sp_mix.pnd",
+    "sp_mix.pni",
+    "sp_mix.pog",
+    "sp_mix.pos",
+    "sp_mix.pot",
+    "sp_mix.psq",
+    "sp_mix.ptf",
+    "sp_mix.pto"
+  ]
+}

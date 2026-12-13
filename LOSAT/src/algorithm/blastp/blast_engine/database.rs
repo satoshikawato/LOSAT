@@ -533,7 +533,6 @@ impl BlastpDatabase {
             list,
             mask,
             diagnostics,
-            settings,
             program,
             program,
             formatter,

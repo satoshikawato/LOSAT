@@ -1,9 +1,11 @@
 use super::*;
 
-// DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
-// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+// Line DBID item seqrank-env (2026-12-14), in place of DECISIONS 3 Q8's refusal: a variable that
+// moves the GIs to the end of NCBI's ranks (SEQ_ID_PREFER_ACCESSION_OVER_GI, SEQ_ID_AVOID_GI)
+// changes only the Seq-align ids of a database with parsed Seq-ids, which LOSAT reads through
+// the ranks of the process (`common::database::check_seqids`): such a database opens under it.
 #[test]
-fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
+fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
     let path = |name: &str| {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(name)
@@ -15,18 +17,12 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
         seq_id_rank_variable: Some("SEQ_ID_PREFER_ACCESSION_OVER_GI"),
         ..ApplicationSettings::default()
     };
-    let parsed = path("tests/db_search/ids/nucl_v5");
-    TblastnDatabase::open(&parsed, &ApplicationSettings::default())
-        .expect("a database with parsed Seq-ids opens");
-    let Err(error) = TblastnDatabase::open(&parsed, &settings) else {
-        panic!("a database with parsed Seq-ids opened with SEQ_ID_PREFER_ACCESSION_OVER_GI")
-    };
-    assert_eq!(
-        format!("{error:#}"),
-        "the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's TBLASTN"
-    );
-    TblastnDatabase::open(path("tests/seqdb/db/nucl_v4"), &settings)
+    let parsed = TblastnDatabase::open(path("tests/db_search/ids/nucl_v5"), &settings)
+        .expect("a database with parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    assert!(parsed.parsed_seqids());
+    let plain = TblastnDatabase::open(path("tests/seqdb/db/nucl_v4"), &settings)
         .expect("a database without parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    assert!(!plain.parsed_seqids());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-911

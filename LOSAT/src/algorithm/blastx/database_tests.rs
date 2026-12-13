@@ -14,25 +14,22 @@ fn open(name: &str) -> BlastxDatabase {
         .unwrap_or_else(|error| panic!("{name}: {error:#}"))
 }
 
-// DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
-// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+// Line DBID item seqrank-env (2026-12-14), in place of DECISIONS 3 Q8's refusal: a variable that
+// moves the GIs to the end of NCBI's ranks (SEQ_ID_PREFER_ACCESSION_OVER_GI, SEQ_ID_AVOID_GI)
+// changes only the Seq-align ids of a database with parsed Seq-ids, which LOSAT reads through
+// the ranks of the process (`common::database::check_seqids`): such a database opens under it.
 #[test]
-fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
-    assert!(open("prot_ids_v4").parsed_seqids());
-    assert!(!open("prot_v4").parsed_seqids());
+fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_AVOID_GI"),
         ..ApplicationSettings::default()
     };
-    let Err(error) = BlastxDatabase::open(fixture("prot_ids_v4"), &settings) else {
-        panic!("a database with parsed Seq-ids opened with SEQ_ID_AVOID_GI")
-    };
-    assert_eq!(
-        format!("{error:#}"),
-        "the environment variable SEQ_ID_AVOID_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's BLASTX"
-    );
-    BlastxDatabase::open(fixture("prot_v4"), &settings)
+    let parsed = BlastxDatabase::open(fixture("prot_ids_v4"), &settings)
+        .expect("a database with parsed Seq-ids opens with SEQ_ID_AVOID_GI");
+    assert!(parsed.parsed_seqids());
+    let plain = BlastxDatabase::open(fixture("prot_v4"), &settings)
         .expect("a database without parsed Seq-ids opens with SEQ_ID_AVOID_GI");
+    assert!(!plain.parsed_seqids());
 }
 
 #[test]

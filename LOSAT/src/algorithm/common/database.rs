@@ -219,7 +219,6 @@ pub(crate) fn restrict_database(
     list: Option<&crate::seqdb::DbList>,
     mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
     diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
-    settings: &ApplicationSettings,
     program: &str,
     app: &str,
     formatter: bool,
@@ -254,9 +253,8 @@ pub(crate) fn restrict_database(
         write_cerr_lines(diagnostics, lines)?;
     }
     read.map_err(|error| database_error(error, program))?;
-    // A database with parsed Seq-ids is read (line DBID), unless a variable changes NCBI's choice
-    // of its Seq-ids.
-    check_seqids(db, settings, program)
+    // A database with parsed Seq-ids is read (line DBID), under every rank of a `gi` too.
+    check_seqids(db, program)
 }
 
 /// Writes the lines `lines` that NCBI's reads of a database's alias files insert into `cerr`
@@ -5227,19 +5225,16 @@ pub(crate) fn parsed_records_refusal(text: String) -> anyhow::Error {
 /// The check of a search program's database at the end of its opening (`restrict_database`):
 /// the first header of each volume is read, as before line DBID, and only a header with parsed
 /// Seq-ids is let through (`SeqDb::has_parsed_seqids`; every search program reads such a
-/// database). Returns whether the database has parsed Seq-ids; such a database is LOSAT's refusal
-/// where a variable changes NCBI's choice of its Seq-ids
-/// (`ApplicationSettings::seq_id_rank_variable`).
-fn check_seqids(db: &SeqDb, settings: &ApplicationSettings, program: &str) -> Result<bool> {
-    let parsed = db
-        .has_parsed_seqids()
-        .map_err(|error| database_error(error, program))?;
-    if let (true, Some(name)) = (parsed, settings.seq_id_rank_variable) {
-        bail!(
-            "the environment variable {name}, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's {program}"
-        );
-    }
-    Ok(parsed)
+/// database). Returns whether the database has parsed Seq-ids.
+///
+/// A variable that moves a `gi` to the end of NCBI's ranks (`seqid::rank::GiRank::Last`,
+/// `SEQ_ID_PREFER_ACCESSION_OVER_GI`, `SEQ_ID_AVOID_GI`) changes the Seq-align id of such a
+/// sequence whose first id is not its best `gi` (`DeflineSet::alignment_id`), which the reports
+/// read through the ranks of the process; NCBI BLAST+ 2.17.0 writes no other byte differently
+/// (rows `db.sre.*` of line DBID item seqrank-env), so such a database is read under it too.
+fn check_seqids(db: &SeqDb, program: &str) -> Result<bool> {
+    db.has_parsed_seqids()
+        .map_err(|error| database_error(error, program))
 }
 
 /// LOSAT's refusal of two parsed subjects that follow each other in the hit list of query

@@ -161,7 +161,6 @@ impl TblastxDatabase {
             list,
             mask,
             diagnostics,
-            settings,
             app.name(),
             app.ncbi_name(),
             true,

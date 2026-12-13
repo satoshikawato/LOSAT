@@ -152,7 +152,6 @@ impl TblastnDatabase {
             list,
             mask,
             diagnostics,
-            settings,
             PROGRAM,
             PROGRAM,
             true,

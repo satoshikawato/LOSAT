@@ -156,7 +156,6 @@ impl BlastxDatabase {
             list,
             mask,
             diagnostics,
-            settings,
             refusal,
             posts,
             true,

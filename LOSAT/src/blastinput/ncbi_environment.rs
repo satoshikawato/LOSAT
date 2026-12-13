@@ -1116,8 +1116,8 @@ pub struct ApplicationSettings {
     pub gi_rank: GiRank,
     /// The one of `SEQ_ID_RANK_VARIABLES` whose value moved the GIs last (`gi_rank` is
     /// `GiRank::Last`), `None` with NCBI's default. A program that LOSAT does not run with that
-    /// rank refuses to run then: a search of a database with parsed Seq-ids
-    /// (`algorithm::common::database::check_seqids`) and rpsbproc.
+    /// rank refuses to run then: rpsbproc. (The searches of a database with parsed Seq-ids run
+    /// with it, `algorithm::common::database::check_seqids`.)
     pub seq_id_rank_variable: Option<&'static str>,
     /// The value of the registry entry `[BLAST] MAX_SEQID_LENGTH` in the first layer that has
     /// the entry (the environment, then the program's `.ini` file, then `.ncbirc`), an empty

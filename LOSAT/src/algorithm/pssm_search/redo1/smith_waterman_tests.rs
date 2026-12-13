@@ -981,7 +981,6 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
                 hitlist_size: 500,
                 inclusion_ethresh: 0.002,
                 link: None,
-                redone: &|_: &[BlastCompoHeap]| Ok(()),
             },
             scale: RedoScale::UNADJUSTED,
             sw: PssmSwOptions {
@@ -990,6 +989,7 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
                 on_endless: &on_endless,
                 on_list_without_hsps: &on_list_without_hsps,
             },
+            redone: &|_: &[BlastCompoHeap]| Ok(()),
         }
         .run(&mut preliminary, &mut compact)
         .map(|lists| {

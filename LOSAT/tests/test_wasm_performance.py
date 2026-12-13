@@ -11,6 +11,8 @@ import json
 from types import SimpleNamespace
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -155,6 +157,104 @@ class GateTests(unittest.TestCase):
     def test_order_and_newlines_are_normative(self):
         for data in (b"b\na\n", b"a\r\nb\r\n"):
             self.assertEqual(self.gate(b"a\nb\n", data), "BASELINE_PARITY_FAIL")
+
+    def losat_gate(self, expected, observed):
+        output = self.root / "losat.out"
+        output.write_bytes(observed)
+        return perf.losat_gate(
+            {
+                "status": "PASS",
+                "output": str(output),
+                "raw_output_sha256": hashlib.sha256(observed).hexdigest(),
+            },
+            hashlib.sha256(expected).hexdigest(),
+        )
+
+    # AGENTS.md rule 8: `losat_sha256` is the hash of a LOSAT v0.1.x output, in NCBI's words. LOSAT's
+    # output is read back in NCBI's words (`losat_gate`); the NCBI oracle stays on `raw_gate`.
+    def test_losat_gate_reads_losat_words_back_to_the_frozen_hash(self):
+        words = perf.losat_wording
+        frozen = b"# BLASTN " + words.NCBI_VERSION + b"\n# Query: x\na\n"
+        losat = b"# BLASTN " + words.REPORT_VERSION + b"\n# Query: x\na\n"
+        self.assertEqual(self.losat_gate(frozen, losat), "PASS")
+        self.assertEqual(self.gate(frozen, losat), "BASELINE_PARITY_FAIL")
+        # An output that still writes NCBI's words, and a real difference, fail.
+        self.assertEqual(self.losat_gate(frozen, frozen), "BASELINE_PARITY_FAIL")
+        self.assertEqual(
+            self.losat_gate(frozen, losat.replace(b"a\n", b"b\n")), "BASELINE_PARITY_FAIL"
+        )
+        self.assertEqual(perf.losat_gate({"status": "BAD_EXIT"}, "0" * 64), "BAD_EXIT")
+
+    # AGENTS.md rule 8: the warm host (run_wasm_performance_warm.js) refuses later repeats when a repeat's
+    # raw output differs from jobs.json's `expected_sha256`, before `losat_gate` reads the samples. That hash
+    # is LOSAT's text of the oracle's NCBI bytes, not `losat_sha256` (a v0.1.x hash in NCBI's words). The real
+    # host runs a module that leaves each repeat's output as the test wrote it.
+    def test_warm_host_expects_losat_text_of_an_outfmt7_oracle(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        words = perf.losat_wording
+        ncbi = b"# BLASTN " + words.NCBI_VERSION + b"\n# Query: q\n# 0 hits found\n# BLAST processed 1 queries\n"
+        losat = words.losat_output_bytes(ncbi)
+        self.assertNotEqual(losat, ncbi)
+        # (type () -> ()), one function, one page of memory, exports `memory` and `_start`, `_start` returns.
+        module = bytes.fromhex(
+            "0061736d01000000" "010401600000" "03020100" "0503010001"
+            "071302" "066d656d6f72790200" "065f73746172740000" "0a040102000b"
+        )
+        for name, written, accepted in (
+            ("losat-text", losat, True),
+            ("row-difference", losat.replace(b"# 0 hits", b"# 1 hits"), False),
+            ("ncbi-words", ncbi, False),
+        ):
+            with self.subTest(name=name):
+                directory = self.root / name
+                directory.mkdir()
+                wasm = directory / "module.wasm"
+                wasm.write_bytes(module)
+                case = {"program": "blastn", "case_id": "synthetic.outfmt7", "focus": {"benchmark": "true"},
+                        "losat_sha256": hashlib.sha256(ncbi).hexdigest(), "oracle_argv": ["oracle"]}
+                manifest = {"cases": [case], "cwd": str(directory),
+                            "measurement": {"host_cap": 1, "timeout_seconds": 60, "warmup_count": 1,
+                                            "timed_repetitions": 5, "memory_budget_bytes": 1 << 40},
+                            "runtime": {"node": node, "flags": [],
+                                        "runners": {"warm_serial": str(Path(perf.__file__).with_name(
+                                            "run_wasm_performance_warm.js"))}},
+                            "artifacts": {"serial": {"path": str(wasm)}}}
+                hosts = []
+
+                def execute(argv, cwd, place, env, timeout):
+                    place.mkdir(parents=True)
+                    output = place / "output.txt"
+                    if argv == ["oracle"]:
+                        output.write_bytes(ncbi)
+                        return {"status": "PASS", "output": str(output),
+                                "raw_output_sha256": hashlib.sha256(ncbi).hexdigest()}
+                    jobs = json.loads(Path(argv[-3]).read_text())
+                    hosts.append(jobs)
+                    for job in jobs:
+                        Path(job["output"]).write_bytes(written)
+                    done = subprocess.run(perf.authority.replace_output(argv, output), cwd=cwd, env=env,
+                                          capture_output=True, timeout=timeout)
+                    return {"status": "PASS" if done.returncode == 0 else "BAD_EXIT", "output": str(output),
+                            "stderr": done.stderr.decode(errors="replace"), "monotonic_clock_agreement": True}
+
+                args = SimpleNamespace(targets=["serial"], threads=[1], case=None)
+                dest = directory / "results"
+                dest.mkdir()
+                with mock.patch.object(perf, "execute", side_effect=execute), \
+                     mock.patch.object(perf, "thread_command", return_value=[
+                         "node", "runner", str(wasm), "-outfmt", "7", "-out", "unused"]):
+                    if accepted:
+                        self.assertEqual(perf.run_warm(args, manifest, dest), 0)
+                    else:
+                        with self.assertRaisesRegex(perf.GateFailure, "raw gate failed"):
+                            perf.run_warm(args, manifest, dest)
+                self.assertEqual({job["expected_sha256"] for job in hosts[0]},
+                                 {hashlib.sha256(losat).hexdigest()})
+                if accepted:
+                    rows = [json.loads(line) for line in (dest / "samples.jsonl").read_text().splitlines()]
+                    self.assertEqual([row["status"] for row in rows], ["PASS"] * 6)
 
     def test_serial_threaded_mislabel(self):
         serial = {"imports": [], "exports": [{"name": "_start"}]}

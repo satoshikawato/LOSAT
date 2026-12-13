@@ -4,7 +4,8 @@
 //! NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
 //!
 //! All callers (search reports, `blastdbcmd`, and `makeblastdb -input_type asn1_txt|asn1_bin`)
-//! route through [`generate_defline_core`], the single owner of `CDeflineGenerator`.
+//! route through [`generate_defline_core`], the single owner of `CDeflineGenerator` (or
+//! [`generate_defline_titles`], its steps for both flags of one input in one pass).
 //! For some titles of commas, semicolons, tildes and spaces, NCBI's `x_CleanAndCompress` lets
 //! its count of the remaining letters wrap and reads past the end of the string (and crashes);
 //! `clean_and_compress` stops at the end of the string there (approved exception 2 of
@@ -58,6 +59,152 @@ pub struct Defline {
     /// Whether NCBI's `x_CleanAndCompress` reads past the end of the title (NCBI crashes
     /// there; `text` stops at the end of the string).
     pub reads_past_end: bool,
+}
+
+/// `CDeflineGenerator::GenerateDefline` of a whole Bioseq of a request (an archive's `-subject`
+/// or query Bioseq: its Seq-ids, its own descriptors and its `inst`;
+/// `writedb::asn_source::lone_bioseq_titles`), for the alignment heading (flags 0) and
+/// for the description table (`fLeavePrefixSuffix`). A record from FASTA is such a Bioseq with a
+/// title descriptor alone, whose titles `generate_defline` makes.
+///
+/// One allocation holds both (`packed`): the heading's text, the description's where it is not
+/// the heading's (one text where both flags give the same title), the heading's length and the
+/// flags of each title (`UNKNOWN`, `PAST_END`, `SHARED`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BioseqTitles {
+    packed: Box<[u8]>,
+}
+
+/// A title's flag in `BioseqTitles::packed` (the heading's in bits 0-1, the description's in
+/// bits 2-3): `UnknownEncoding`.
+const UNKNOWN: u8 = 1;
+/// A title's flag in `BioseqTitles::packed`: `Defline::reads_past_end`.
+const PAST_END: u8 = 2;
+/// The flag of `BioseqTitles::packed` where the description is the heading.
+const SHARED: u8 = 16;
+/// The bytes of the heading's length in `BioseqTitles::packed`.
+const LENGTH: usize = std::mem::size_of::<usize>();
+
+/// A title of `BioseqTitles` (`BioseqTitles::title`), borrowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeflineText<'a> {
+    /// The bytes NCBI writes (`Defline::text`).
+    pub text: &'a [u8],
+    /// `Defline::reads_past_end`.
+    pub reads_past_end: bool,
+}
+
+impl BioseqTitles {
+    /// The titles made with the flags 0 (`heading`) and `fLeavePrefixSuffix` (`description`).
+    pub fn new(
+        heading: Result<Defline, UnknownEncoding>,
+        description: Result<Defline, UnknownEncoding>,
+    ) -> Self {
+        let shared = heading == description;
+        Self::pack(&heading, (!shared).then_some(&description))
+    }
+
+    /// The titles where both flags give `title`.
+    fn one(title: &Result<Defline, UnknownEncoding>) -> Self {
+        Self::pack(title, None)
+    }
+
+    /// `packed` of the heading `heading` and the description `description` (`None` where it
+    /// is the heading).
+    fn pack(
+        heading: &Result<Defline, UnknownEncoding>,
+        description: Option<&Result<Defline, UnknownEncoding>>,
+    ) -> Self {
+        fn text(title: &Result<Defline, UnknownEncoding>) -> &[u8] {
+            match title {
+                Ok(defline) => &defline.text,
+                Err(UnknownEncoding) => &[],
+            }
+        }
+        fn flags(title: &Result<Defline, UnknownEncoding>) -> u8 {
+            match title {
+                Ok(defline) if defline.reads_past_end => PAST_END,
+                Ok(_) => 0,
+                Err(UnknownEncoding) => UNKNOWN,
+            }
+        }
+        let (headed, described) = (text(heading), description.map_or(&[][..], text));
+        let mut packed = Vec::with_capacity(headed.len() + described.len() + LENGTH + 1);
+        packed.extend_from_slice(headed);
+        packed.extend_from_slice(described);
+        packed.extend_from_slice(&headed.len().to_ne_bytes());
+        packed.push(flags(heading) | description.map_or(SHARED, |title| flags(title) << 2));
+        BioseqTitles {
+            packed: packed.into_boxed_slice(),
+        }
+    }
+
+    /// Where the title for `leave_prefix_suffix` lies in `packed`, and its flags.
+    fn slot(&self, leave_prefix_suffix: bool) -> (std::ops::Range<usize>, u8) {
+        let end = self.packed.len() - LENGTH - 1;
+        let mut length = [0; LENGTH];
+        length.copy_from_slice(&self.packed[end..end + LENGTH]);
+        let headed = usize::from_ne_bytes(length);
+        let flags = self.packed[end + LENGTH];
+        if leave_prefix_suffix && flags & SHARED == 0 {
+            (headed..end, flags >> 2)
+        } else {
+            (0..headed, flags)
+        }
+    }
+
+    /// The title for the alignment heading (`leave_prefix_suffix` false) or for the description
+    /// table (true), as `generate_defline` gives a record's, borrowed.
+    pub fn title(&self, leave_prefix_suffix: bool) -> Result<DeflineText<'_>, UnknownEncoding> {
+        let (at, flags) = self.slot(leave_prefix_suffix);
+        if flags & UNKNOWN != 0 {
+            return Err(UnknownEncoding);
+        }
+        Ok(DeflineText {
+            text: &self.packed[at],
+            reads_past_end: flags & PAST_END != 0,
+        })
+    }
+
+    /// `title`, copied.
+    pub fn get(&self, leave_prefix_suffix: bool) -> Result<Defline, UnknownEncoding> {
+        self.title(leave_prefix_suffix).map(|title| Defline {
+            text: title.text.to_vec(),
+            reads_past_end: title.reads_past_end,
+        })
+    }
+
+    /// `title`, in the allocation of the titles (no copy where it is the heading). Where the
+    /// other flag's title is stored too, the allocation shrinks to the title (in place), so that
+    /// a reader that keeps it holds no byte of the other; where both flags share the text, only
+    /// the length and the flags (`LENGTH` + 1 bytes) follow it, fewer than a block can give back
+    /// (glibc's `realloc` keeps a remainder under 32 bytes in the block).
+    pub fn into_title(self, leave_prefix_suffix: bool) -> Result<Defline, UnknownEncoding> {
+        let reads_past_end = self.title(leave_prefix_suffix)?.reads_past_end;
+        let (at, _) = self.slot(leave_prefix_suffix);
+        let shared = self.packed[self.packed.len() - 1] & SHARED != 0;
+        let mut text = self.packed.into_vec();
+        text.truncate(at.end);
+        text.drain(..at.start);
+        if !shared {
+            text.shrink_to_fit();
+        }
+        Ok(Defline {
+            text,
+            reads_past_end,
+        })
+    }
+
+    /// Whether NCBI's `x_CleanAndCompress` reads past the end of either title (`Defline`).
+    pub fn reads_past_end(&self) -> bool {
+        [false, true].into_iter().any(|leave_prefix_suffix| {
+            self.title(leave_prefix_suffix)
+                .is_ok_and(|title| title.reads_past_end)
+        })
+    }
 }
 
 /// `CDeflineGenerator::GenerateDefline` of a record from FASTA with the title `title`: for the
@@ -439,13 +586,35 @@ fn build_empty_source_title(
     (main_title, organelle, multispecies, append_complete)
 }
 
-/// Builds the main title prior to `NStr::HtmlDecode`, returning
-/// `(main_title, organelle, multispecies, capitalize, append_complete)`.
-/// The title stays borrowed from `inp.main_title` unless a step adds bytes to it.
-fn build_main_title_before_decoding<'a>(
+/// What `GenerateDefline` reads after its main title of how that title was made: the organelle
+/// and multispecies of a title made of the source, whether the title is capitalized, and whether
+/// `x_SetSuffix` appends `complete` of a complete source title.
+#[derive(Clone, Copy)]
+struct TitleFacts {
+    organelle: &'static [u8],
+    multispecies: bool,
+    capitalize: bool,
+    append_complete: bool,
+}
+
+/// The main title of `GenerateDefline` before its TPA prefixes are removed
+/// (`remove_tpa_prefixes`) and before `NStr::HtmlDecode`.
+struct MainTitle<'a> {
+    text: Cow<'a, [u8]>,
+    facts: TitleFacts,
+    /// Whether the flags 0 adjust the organism suffix of the title (`x_AdjustProteinTitleSuffix`
+    /// of a protein's title that is not empty), which `fLeavePrefixSuffix` leaves.
+    protein_suffix: bool,
+}
+
+/// Builds the main title with the flag `fLeavePrefixSuffix` `leave_prefix_suffix` (not
+/// `inp.leave_prefix_suffix`), up to its TPA prefixes (`remove_tpa_prefixes`). The title stays
+/// borrowed from `inp.main_title` unless a step adds bytes to it.
+fn build_main_title_before_prefixes<'a>(
     inp: &DeflineInput<'a>,
     feats: Option<&dyn DeflineFeatures>,
-) -> (Cow<'a, [u8]>, &'static [u8], bool, bool, bool) {
+    leave_prefix_suffix: bool,
+) -> MainTitle<'a> {
     let mut capitalize = true;
     let mut append_complete = false;
     let mut main_title = if inp.reconstruct {
@@ -459,7 +628,8 @@ fn build_main_title_before_decoding<'a>(
         t
     };
 
-    if inp.is_aa && !main_title.is_empty() && !inp.leave_prefix_suffix {
+    let protein_suffix = inp.is_aa && !main_title.is_empty();
+    if protein_suffix && !leave_prefix_suffix {
         adjust_protein_title_suffix_full(&mut main_title, inp, feats);
     }
 
@@ -488,10 +658,24 @@ fn build_main_title_before_decoding<'a>(
             main_title = Cow::Owned(title);
         }
     }
+    MainTitle {
+        text: main_title,
+        facts: TitleFacts {
+            organelle,
+            multispecies,
+            capitalize,
+            append_complete,
+        },
+        protein_suffix,
+    }
+}
 
+/// Removes the TPA prefixes of the main title `main_title` with the flags 0 (none with
+/// `fLeavePrefixSuffix`, `leave_prefix_suffix`), then its leading spaces.
+fn remove_tpa_prefixes(main_title: &mut Cow<'_, [u8]>, leave_prefix_suffix: bool) {
     // Every prefix starts with `M`, `T` or `U` (ASCII case aside): a title that does not removes
     // none, and the loop would not change it.
-    if !inp.leave_prefix_suffix
+    if !leave_prefix_suffix
         && matches!(
             main_title.first().map(u8::to_ascii_uppercase),
             Some(b'M' | b'T' | b'U')
@@ -503,39 +687,43 @@ fn build_main_title_before_decoding<'a>(
             {
                 let len = main_title.len();
                 main_title.keep(prefix.len(), len);
-                trim_leading_spaces(&mut main_title);
+                trim_leading_spaces(main_title);
             }
         }
     }
-    trim_leading_spaces(&mut main_title);
-    (
-        main_title,
-        organelle,
-        multispecies,
-        capitalize,
-        append_complete,
-    )
+    trim_leading_spaces(main_title);
 }
 
-/// Single-owner `CDeflineGenerator::GenerateDefline` implementation used by every caller
-/// (FASTA/DB search reports, `blastdbcmd`, and `makeblastdb -input_type asn1_txt|asn1_bin`).
-///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
-pub(crate) fn generate_defline_core(
-    inp: &DeflineInput<'_>,
+/// Builds the main title prior to `NStr::HtmlDecode` with the flag `inp.leave_prefix_suffix`
+/// (`build_main_title_before_prefixes`, `remove_tpa_prefixes`).
+fn build_main_title_before_decoding<'a>(
+    inp: &DeflineInput<'a>,
     feats: Option<&dyn DeflineFeatures>,
-) -> Result<Defline, UnknownEncoding> {
-    let (main_title, organelle, multispecies, capitalize, append_complete) =
-        build_main_title_before_decoding(inp, feats);
+) -> MainTitle<'a> {
+    let mut title = build_main_title_before_prefixes(inp, feats, inp.leave_prefix_suffix);
+    remove_tpa_prefixes(&mut title.text, inp.leave_prefix_suffix);
+    title
+}
 
-    let (mut decoded, _) = html_decode(&main_title)?;
-    trim_end_of(&mut decoded, b",;~ ");
+/// What the flags 0 put around the decoded main title: the MAG prefix, `x_SetPrefix`'s prefix
+/// and `x_SetSuffix`'s suffix.
+struct Affixes {
+    mag: &'static [u8],
+    prefix: &'static [u8],
+    suffix: Vec<u8>,
+}
 
+impl Affixes {
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4066-4093
-    // `x_SetPrefix` and `x_SetSuffix` inspect pre-decoded `m_MainTitle`, while `decoded` is used
-    // only to assemble `penult`. Avoid cloning `decoded` when no prefix/suffix/MAG applies.
-    let penult = if !inp.leave_prefix_suffix {
-        let prefix = set_prefix(inp, &main_title, multispecies);
+    /// The affixes of the main title `main_title` (pre-decoded: `x_SetPrefix` and `x_SetSuffix`
+    /// inspect `m_MainTitle`) made as `facts` says.
+    fn of(
+        inp: &DeflineInput<'_>,
+        feats: Option<&dyn DeflineFeatures>,
+        main_title: &[u8],
+        facts: TitleFacts,
+    ) -> Self {
+        let prefix = set_prefix(inp, main_title, facts.multispecies);
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2886-2911,3029-3039
         let walked = if inp.is_delta
             && (inp.unordered
@@ -546,7 +734,13 @@ pub(crate) fn generate_defline_core(
             None
         };
         let gaps = walked.unwrap_or(inp.delta_gap_count);
-        let suffix = set_suffix(inp, &main_title, organelle, append_complete, gaps);
+        let suffix = set_suffix(
+            inp,
+            main_title,
+            facts.organelle,
+            facts.append_complete,
+            gaps,
+        );
         let mag: &[u8] = if !inp.metagenome_source.is_empty() {
             if prefix.is_empty() {
                 b"MAG: "
@@ -556,24 +750,61 @@ pub(crate) fn generate_defline_core(
         } else {
             b""
         };
-        if mag.is_empty() && prefix.is_empty() && suffix.is_empty() {
-            decoded
-        } else {
-            let mut out =
-                Vec::with_capacity(mag.len() + prefix.len() + decoded.len() + suffix.len());
-            out.extend_from_slice(mag);
-            out.extend_from_slice(prefix);
-            out.extend_from_slice(&decoded);
-            out.extend_from_slice(&suffix);
-            Cow::Owned(out)
+        Affixes {
+            mag,
+            prefix,
+            suffix,
         }
+    }
+
+    /// Whether none is put around the title.
+    fn is_empty(&self) -> bool {
+        self.mag.is_empty() && self.prefix.is_empty() && self.suffix.is_empty()
+    }
+
+    /// The title `decoded` with the affixes around it (not copied where there are none).
+    fn around<'t>(&self, decoded: Cow<'t, [u8]>) -> Cow<'t, [u8]> {
+        if self.is_empty() {
+            return decoded;
+        }
+        let mut out = Vec::with_capacity(
+            self.mag.len() + self.prefix.len() + decoded.len() + self.suffix.len(),
+        );
+        out.extend_from_slice(self.mag);
+        out.extend_from_slice(self.prefix);
+        out.extend_from_slice(&decoded);
+        out.extend_from_slice(&self.suffix);
+        Cow::Owned(out)
+    }
+}
+
+/// `GenerateDefline` from its main title `main_title` (made as `facts` says) on:
+/// `NStr::HtmlDecode`, the affixes of the flags 0 (none with `fLeavePrefixSuffix`,
+/// `leave_prefix_suffix`), `x_CleanAndCompress` and the capital.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4066-4107
+fn finish_defline(
+    inp: &DeflineInput<'_>,
+    feats: Option<&dyn DeflineFeatures>,
+    main_title: &[u8],
+    facts: TitleFacts,
+    leave_prefix_suffix: bool,
+) -> Result<Defline, UnknownEncoding> {
+    let (mut decoded, _) = html_decode(main_title)?;
+    trim_end_of(&mut decoded, b",;~ ");
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4066-4093
+    // `x_SetPrefix` and `x_SetSuffix` inspect pre-decoded `m_MainTitle`, while `decoded` is used
+    // only to assemble `penult`. Avoid cloning `decoded` when no prefix/suffix/MAG applies.
+    let penult = if !leave_prefix_suffix {
+        Affixes::of(inp, feats, main_title, facts).around(decoded)
     } else {
         decoded
     };
 
     let (mut text, reads_past_end) = clean_and_compress(&penult, inp.is_aa);
 
-    if !inp.is_pdb && !inp.is_patent && !inp.is_aa && !inp.is_seg && capitalize {
+    if !inp.is_pdb && !inp.is_patent && !inp.is_aa && !inp.is_seg && facts.capitalize {
         if let Some(first) = text.first_mut() {
             if first.is_ascii_lowercase() {
                 first.make_ascii_uppercase();
@@ -585,6 +816,51 @@ pub(crate) fn generate_defline_core(
         text,
         reads_past_end,
     })
+}
+
+/// Single-owner `CDeflineGenerator::GenerateDefline` implementation used by every caller
+/// (FASTA/DB search reports, `blastdbcmd`, and `makeblastdb -input_type asn1_txt|asn1_bin`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
+pub(crate) fn generate_defline_core(
+    inp: &DeflineInput<'_>,
+    feats: Option<&dyn DeflineFeatures>,
+) -> Result<Defline, UnknownEncoding> {
+    let title = build_main_title_before_decoding(inp, feats);
+    finish_defline(
+        inp,
+        feats,
+        &title.text,
+        title.facts,
+        inp.leave_prefix_suffix,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
+/// `generate_defline_core` of `inp` without features with the flags 0 (`BioseqTitles`'
+/// heading) and `fLeavePrefixSuffix` (its description; `inp.leave_prefix_suffix` is not read),
+/// in one pass: the flag changes only a protein's title suffix (`MainTitle::protein_suffix`),
+/// the TPA prefixes (`remove_tpa_prefixes`) and the affixes around the decoded title
+/// (`Affixes`), so a heading that none of them changes is the description.
+pub(crate) fn generate_defline_titles(inp: &DeflineInput<'_>) -> BioseqTitles {
+    let title = build_main_title_before_prefixes(inp, None, true);
+    let mut described = Cow::Borrowed(&*title.text);
+    remove_tpa_prefixes(&mut described, true);
+    let description = finish_defline(inp, None, &described, title.facts, true);
+    let heading = if title.protein_suffix {
+        let own = build_main_title_before_prefixes(inp, None, false);
+        let mut headed = Cow::Borrowed(&*own.text);
+        remove_tpa_prefixes(&mut headed, false);
+        finish_defline(inp, None, &headed, own.facts, false)
+    } else {
+        let mut headed = Cow::Borrowed(&*title.text);
+        remove_tpa_prefixes(&mut headed, false);
+        if headed == described && Affixes::of(inp, None, &headed, title.facts).is_empty() {
+            return BioseqTitles::one(&description);
+        }
+        finish_defline(inp, None, &headed, title.facts, false)
+    };
+    BioseqTitles::new(heading, description)
 }
 
 /// `GenerateDefline` of a Bioseq with the title `title` and the facts `ids` (`BioseqFacts`).
@@ -632,7 +908,9 @@ pub fn tabular_subject_id(
     title: &[u8],
     protein: bool,
 ) -> Result<Vec<u8>, UnknownEncoding> {
-    listed_subject_id(replaced_local_text(local_id, title, false), title, protein)
+    listed_subject_id(replaced_local_text(local_id, title, false), || {
+        generate_defline(title, protein, false).map(|defline| first_word(&defline.text).to_vec())
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
@@ -650,19 +928,18 @@ pub fn replaced_local_text<'a>(local_id: &'a [u8], title: &'a [u8], keep: bool) 
 
 /// The subject ID of the tabular formats of a subject whose local ID `s_ReplaceLocalId` made
 /// `replaced` (`tabular_subject_id`; blast_formatter's `-parse_deflines` keeps the local ID's
-/// text), its title `title`: `GetSeqIdList`'s first word of the title that `GenerateDefline`
-/// makes where `replaced` names a local `Subject_` ID, else `replaced`.
+/// text): `GetSeqIdList`'s first word of the title that `GenerateDefline` makes of the subject
+/// Bioseq (`generated`: that word, `first_word` of the title of the flags 0) where `replaced`
+/// names a local `Subject_` ID, else `replaced`.
 #[inline]
 pub fn listed_subject_id(
     replaced: &[u8],
-    title: &[u8],
-    protein: bool,
+    generated: impl FnOnce() -> Result<Vec<u8>, UnknownEncoding>,
 ) -> Result<Vec<u8>, UnknownEncoding> {
     if replaced.starts_with(b"Subject_") || contains_bytes(replaced, b"lcl|Subject_") {
-        let defline = generate_defline(title, protein, false)?.text;
-        let token = first_word(&defline);
+        let token = generated()?;
         if !token.is_empty() {
-            return Ok(token.to_vec());
+            return Ok(token);
         }
     }
     Ok(replaced.to_vec())
@@ -716,7 +993,8 @@ pub enum SubjectWord {
     Unknown,
 }
 
-fn first_word(text: &[u8]) -> &[u8] {
+/// The first word of `text` (`GetSeqIdList`'s token of a title).
+pub(crate) fn first_word(text: &[u8]) -> &[u8] {
     let end = text
         .iter()
         .position(|&byte| byte == b' ')

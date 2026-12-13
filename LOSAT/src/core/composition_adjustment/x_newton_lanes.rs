@@ -1050,7 +1050,10 @@ unsafe fn solve_lanes_avx2<O: BorrowMut<NewtonOutput>>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:752-752
 // No NCBI counterpart: the lane body without target features (Wasm, other targets,
-// LOSAT_X_NEWTONEXACT_LEVEL=0); it does not change any value NCBI computes.
+// LOSAT_X_NEWTONEXACT_LEVEL=0); it does not change any value NCBI computes. Not inlined (placement
+// only), as the AVX2 compilation is not, so that its locals are not a part of the frame of
+// `solve_batch_with`, which stays on the stack under the solver that runs.
+#[inline(never)]
 fn solve_lanes_plain<O: BorrowMut<NewtonOutput>>(
     inputs: &[NewtonInput],
     outputs: &mut [O],

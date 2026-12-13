@@ -29,6 +29,7 @@ fn tool(program: &'static str) -> Tool {
         refusal_name: "T",
         help,
         post_prefix: None,
+        ncbi_version: crate::wording::NCBI_VERSION,
         components: &[],
         help_full: None,
         short_description: None,

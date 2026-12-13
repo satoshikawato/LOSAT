@@ -2513,7 +2513,16 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
             .unwrap()
             .map(|path| String::from_utf8(path).unwrap())
     };
-    let at = |index: usize, name: &str| Some(format!("{}/{index}/{name}", host.display()));
+    // The host's folder of the index and the name in it, joined as the platform joins paths.
+    let at = |index: usize, name: &str| {
+        Some(
+            host.join(index.to_string())
+                .join(name)
+                .to_str()
+                .unwrap()
+                .to_string(),
+        )
+    };
     for name in [
         "db",
         "src/db",
@@ -2577,7 +2586,12 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         let _guard = files.enter_disk_guard();
         assert!(check_disk_path(&placed_dir.join("db.nin")).is_ok());
         let overflow_err = check_disk_path(&placed_dir.join("x".repeat(100))).unwrap_err();
-        assert!(overflow_err.raw_os_error().is_some());
+        // `ENAMETOOLONG` where the platform has it (its raw OS error), the same text elsewhere.
+        assert_eq!(overflow_err.to_string(), super::name_too_long().to_string());
+        assert_eq!(
+            overflow_err.raw_os_error(),
+            super::name_too_long().raw_os_error()
+        );
         let inside_overflow = format!("/work/{}db.nin", format!("{}/", "b".repeat(250)).repeat(17));
         assert!(check_disk_path(std::path::Path::new(&inside_overflow)).is_err());
     }

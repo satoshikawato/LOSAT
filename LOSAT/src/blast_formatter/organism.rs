@@ -16,7 +16,7 @@ use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
     BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, LOCAL_ELSEWHERE,
+    SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -329,14 +329,16 @@ pub(super) fn print_object(
     }
 
     // The subjects as the report shows them, checked as the search programs check the subjects
-    // that their organism reports show.
+    // that their organism reports show. The rows read no Bioseq's own taxid (a taxid comes from a
+    // Blast-def-line alone, taxFormat.cpp:959-964).
     let records = BioseqRecords::of(
         &subjects.sources,
         &scope,
         inputs.believe,
         db.is_some(),
-        true,
+        false,
         inputs.formats(),
+        TitlesRead::Every,
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
     for (at, source) in subjects.sources.iter().enumerate() {
@@ -362,6 +364,13 @@ pub(super) fn print_object(
                         "a subject Bioseq of another residue type than the program's subjects",
                     ));
                 }
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:926,1033-1035
+                // The report drops a Bioseq without a Blast-def-line (taxid 0) whatever its
+                // title, which decides only whether NCBI crashes, for a protein
+                // (`TaxDefline::of_record`): a title that LOSAT does not make is refused there.
+                if let Some(what) = records.title_refusal(at).filter(|_| protein) {
+                    return Err(refused(&format!("a subject Bioseq {what}")));
+                }
                 parsed.push(records.parsed[at].clone());
             }
         }
@@ -384,6 +393,18 @@ pub(super) fn print_object(
             .map(|taxdb| taxdb.report_names(None)),
     };
     let empty_source = SourceTaxname::default();
+    // The titles of a nucleotide Bioseq whose titles LOSAT does not make (above): the report
+    // drops it whatever they are.
+    let untitled = crate::report::defline::BioseqTitles::new(
+        Ok(crate::report::defline::Defline {
+            text: Vec::new(),
+            reads_past_end: false,
+        }),
+        Ok(crate::report::defline::Defline {
+            text: Vec::new(),
+            reads_past_end: false,
+        }),
+    );
     let plain = |s: usize| match &subjects.sources[s] {
         SubjectSource::Database {
             ordinal, header, ..
@@ -404,12 +425,16 @@ pub(super) fn print_object(
                 },
             }
         }
-        SubjectSource::Bioseq(_) | SubjectSource::Query(_) | SubjectSource::NoBioseq(_) => {
-            TaxPlain::Record {
-                local_id: records.records[s].local_id.as_bytes(),
-                title: &records.records[s].title,
-            }
-        }
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Bioseq {
+            local_id: records.records[s].local_id.as_bytes(),
+            title: &records.records[s].title,
+            titles: records.titles_of(s).unwrap_or(&untitled),
+        },
+        // No Bioseq to title: its parsed subject (above) gives its lines and its name.
+        SubjectSource::NoBioseq(_) => TaxPlain::Record {
+            local_id: records.records[s].local_id.as_bytes(),
+            title: &records.records[s].title,
+        },
     };
     let tax_queries: Vec<TaxQuery<'_>> = planned
         .into_iter()

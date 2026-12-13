@@ -1,0 +1,721 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastn",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 339,
+          strand unknown,
+          id other {
+            accession "NP_000009",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            embl {
+              name "LOCUS3"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUS3 first"
+                }
+              }
+            },
+            title "first"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1350,
+            seq-data ncbi2na '39679BBE034E38E392DC1BCE4BA36787D6CD005E6BE419D2
+0208119DEEBDC409D6E91EAFDE049B4715B7C40485EA700EDEF78587916F6C139B35E34E47987D
+9D101246B9DB46F00183A9CD7AFE40C7183A37ABC534035E4B1021051011C419F704036745EE45
+F40DF985E340DD25A7F5B4ABAFAAD600116FC5EBDE6E7AC105BF5604048DF4E496E45EBA5AFAD2
+796E79F7D15134080580183703D3520770779CEBE184181E8276D2061AF77A1377356367DD1F79
+0201797B94A03BDAC158182F4A1C4E4914BAE41DDE83DDD1DDB00E83901E351C79EB114D83DEB9
+3817A1ADE9D180D396021E85EB19E1456391AE145106103A780EBD87101BBCEF5EE41E6F6EF452
+AC5F6048D867856DF1F404716CE46115E46BE4DF413419D202700DDD26D26F70775A13B1BC004D
+BDB7BD16704DF52E61C459E106758D8616F9E60F5184583AE41DC048EADEE91E79EAF37785EC61
+EAB0'H
+          }
+        },
+        {
+          id {
+            genbank {
+              name "MIDDLE3"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb||MIDDLE3 mid"
+                }
+              }
+            },
+            title "mid"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1020,
+            seq-data ncbi2na '6E54DCAD20144AC0B9F90EA5DF7AED7EDE6DADC4B60ADB6B
+AE5465B256D2536B5352B7D2AC2B3E436B5F502DA5D9CB76EA1D9C71B0ABD93B37AD4965B5271F
+B6D6C0DAC7F94BEEB9E796DB7DFE9BDDC440711B5203AB51E94DC097641F712DE552DDAB02C513
+B2B9776C2850DAD45B511EBAB42425B2BEA1DB7FADFAC97E71B4E5F9C877021AF7851DEB6DCEB6
+479512B116F7451452AD301FB54B2D6D1413E5141F510DD2B14FB7B6CAF9DAB86C97E861B7EDD2
+977437E61E61DDC036021D907107DC6FA46D51246CE534407D3DE54B649C8427D4EA147EE7E6D0
+6ED7ECFB901349FAC0B6B012411452E91B25452D93AD4AD2025B1C091DADE92B50B1BADF'H
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCUS3"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUS3 first"
+                }
+              }
+            },
+            title "first"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1350,
+            seq-data ncbi2na '39679BBE034E38E392DC1BCE4BA36787D6CD005E6BE419D2
+0208119DEEBDC409D6E91EAFDE049B4715B7C40485EA700EDEF78587916F6C139B35E34E47987D
+9D101246B9DB46F00183A9CD7AFE40C7183A37ABC534035E4B1021051011C419F704036745EE45
+F40DF985E340DD25A7F5B4ABAFAAD600116FC5EBDE6E7AC105BF5604048DF4E496E45EBA5AFAD2
+796E79F7D15134080580183703D3520770779CEBE184181E8276D2061AF77A1377356367DD1F79
+0201797B94A03BDAC158182F4A1C4E4914BAE41DDE83DDD1DDB00E83901E351C79EB114D83DEB9
+3817A1ADE9D180D396021E85EB19E1456391AE145106103A780EBD87101BBCEF5EE41E6F6EF452
+AC5F6048D867856DF1F404716CE46115E46BE4DF413419D202700DDD26D26F70775A13B1BC004D
+BDB7BD16704DF52E61C459E106758D8616F9E60F5184583AE41DC048EADEE91E79EAF37785EC61
+EAB0'H
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCUS3"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUS3 first"
+                }
+              }
+            },
+            title "first"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1350,
+            seq-data ncbi2na '39679BBE034E38E392DC1BCE4BA36787D6CD005E6BE419D2
+0208119DEEBDC409D6E91EAFDE049B4715B7C40485EA700EDEF78587916F6C139B35E34E47987D
+9D101246B9DB46F00183A9CD7AFE40C7183A37ABC534035E4B1021051011C419F704036745EE45
+F40DF985E340DD25A7F5B4ABAFAAD600116FC5EBDE6E7AC105BF5604048DF4E496E45EBA5AFAD2
+796E79F7D15134080580183703D3520770779CEBE184181E8276D2061AF77A1377356367DD1F79
+0201797B94A03BDAC158182F4A1C4E4914BAE41DDE83DDD1DDB00E83901E351C79EB114D83DEB9
+3817A1ADE9D180D396021E85EB19E1456391AE145106103A780EBD87101BBCEF5EE41E6F6EF452
+AC5F6048D867856DF1F404716CE46115E46BE4DF413419D202700DDD26D26F70775A13B1BC004D
+BDB7BD16704DF52E61C459E106758D8616F9E60F5184583AE41DC048EADEE91E79EAF37785EC61
+EAB0'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 385956
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1838
+          },
+          {
+            id str "blast_score",
+            value int 1838
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 712605052816139, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 340
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 340
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NP_000009",
+                version 1
+              },
+              genbank {
+                name "LOCUS3"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 339,
+                strand unknown,
+                id other {
+                  accession "NP_000009",
+                  version 1
+                }
+              },
+              int {
+                from 0,
+                to 1019,
+                strand plus,
+                id genbank {
+                  name "LOCUS3"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 40
+          },
+          {
+            id str "blast_score",
+            value int 40
+          },
+          {
+            id str "e_value",
+            value real { 338376910340879, 10, -15 }
+          },
+          {
+            id str "bit_score",
+            value real { 200162153167381, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 9
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 17
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 107941176470588, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NP_000009",
+                version 1
+              },
+              genbank {
+                name "LOCUS3"
+              }
+            },
+            loc {
+              int {
+                from 226,
+                to 260,
+                strand unknown,
+                id other {
+                  accession "NP_000009",
+                  version 1
+                }
+              },
+              int {
+                from 677,
+                to 781,
+                strand minus,
+                id genbank {
+                  name "LOCUS3"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 31
+          },
+          {
+            id str "blast_score",
+            value int 31
+          },
+          {
+            id str "e_value",
+            value real { 439784282147101, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 16549419133482, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 12
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 27
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 169705882352941, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NP_000009",
+                version 1
+              },
+              genbank {
+                name "LOCUS3"
+              }
+            },
+            loc {
+              int {
+                from 100,
+                to 112,
+                strand unknown,
+                id other {
+                  accession "NP_000009",
+                  version 1
+                }
+              },
+              int {
+                from 646,
+                to 684,
+                strand plus,
+                id genbank {
+                  name "LOCUS3"
+                }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NP_000009",
+                version 1
+              },
+              genbank {
+                name "LOCUS3"
+              }
+            },
+            loc {
+              int {
+                from 113,
+                to 117,
+                strand unknown,
+                id other {
+                  accession "NP_000009",
+                  version 1
+                }
+              },
+              empty genbank {
+                name "LOCUS3"
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NP_000009",
+                version 1
+              },
+              genbank {
+                name "LOCUS3"
+              }
+            },
+            loc {
+              int {
+                from 118,
+                to 155,
+                strand unknown,
+                id other {
+                  accession "NP_000009",
+                  version 1
+                }
+              },
+              int {
+                from 685,
+                to 798,
+                strand plus,
+                id genbank {
+                  name "LOCUS3"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 558
+          },
+          {
+            id str "blast_score",
+            value int 558
+          },
+          {
+            id str "e_value",
+            value real { 15244211067638, 10, -86 }
+          },
+          {
+            id str "bit_score",
+            value real { 219549595641927, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 101
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 104
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 319705882352941, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NP_000009",
+                version 1
+              },
+              ddbj {
+                name "locus3"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 106,
+                strand unknown,
+                id other {
+                  accession "NP_000009",
+                  version 1
+                }
+              },
+              int {
+                from 417,
+                to 737,
+                strand plus,
+                id ddbj {
+                  name "locus3"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 560
+          },
+          {
+            id str "blast_score",
+            value int 560
+          },
+          {
+            id str "e_value",
+            value real { 483904582820329, 10, -86 }
+          },
+          {
+            id str "bit_score",
+            value real { 220319994793762, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 101
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 104
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 319705882352941, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NP_000009",
+                version 1
+              },
+              embl {
+                name "LOCUS3"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 106,
+                strand unknown,
+                id other {
+                  accession "NP_000009",
+                  version 1
+                }
+              },
+              int {
+                from 867,
+                to 1187,
+                strand plus,
+                id embl {
+                  name "LOCUS3"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 48
+          },
+          {
+            id str "blast_score",
+            value int 48
+          },
+          {
+            id str "e_value",
+            value real { 437566031825463, 10, -16 }
+          },
+          {
+            id str "bit_score",
+            value real { 23097811924077, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 8
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 15
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 844117647058824, 10, -14 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              other {
+                accession "NP_000009",
+                version 1
+              },
+              genbank {
+                name "MIDDLE3"
+              }
+            },
+            loc {
+              int {
+                from 212,
+                to 238,
+                strand unknown,
+                id other {
+                  accession "NP_000009",
+                  version 1
+                }
+              },
+              int {
+                from 17,
+                to 97,
+                strand minus,
+                id genbank {
+                  name "MIDDLE3"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 327289544524654, 10, -15 },
+        k { 137686358535746, 10, -15 },
+        h { 519769629728464, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 385956",
+      "Effective search space used: 385956",
+      "Length adjustment: 38"
+    }
+  }
+}

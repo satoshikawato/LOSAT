@@ -352,6 +352,39 @@ fn report_iteration(args: &ResolvedBlastpArgs, reports: &BlastpReports<'_>) -> O
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
+/// Whether the call's archive (outfmt 11) is its query batch's: deltablast's round 1, whose one
+/// archive `psi_round::write_delta_batch_archive` writes for the batch after the prefetch of all
+/// of its results (with one round, in place of their reports), so the call writes none
+/// (`report_call`). Its request is the batch's queries (`CObjMgr_QueryFactory`), not the CDD
+/// PSSM that round 1's arguments carry (`ResolvedBlastpArgs::psi_search`).
+pub(super) fn delta_batch_archive(args: &ResolvedBlastpArgs, reports: &BlastpReports<'_>) -> bool {
+    args.app == BlastpApp::Deltablast && reports.psi_round.is_some_and(|io| io.state.number() == 1)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:264-288
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:538-543
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:408-414
+/// Whether psiblast's or deltablast's archive of the call (outfmt 11) is NCBI's engine error
+/// (`psi_archive`): a PSSM search (`-in_pssm`, `-in_msa`, a later round) with `-subject`
+/// (`database` false), whose `CExportStrategy` throws `Empty reference for CSearchDatabase`. That
+/// archive lists no record and ends the run (exit 3) before any later read, so the refusals of
+/// the archive's lookups do not check its call (`prefetch_call`; line DBID s7dl fix 7, probes
+/// x.ps.i2.B and x.ps.i2.C of `blastdb-ids-20261021/R/ad77/s7dl/p/`). deltablast's round 1 is not
+/// one (`delta_batch_archive`): its batch's archive lists the records (line DBID s7dl review 5,
+/// B1).
+pub(super) fn psi_archive_fails(
+    args: &ResolvedBlastpArgs,
+    reports: &BlastpReports<'_>,
+    database: bool,
+) -> bool {
+    matches!(args.app, BlastpApp::Psiblast | BlastpApp::Deltablast)
+        && args.psi_search.is_some()
+        && !database
+        && !delta_batch_archive(args, reports)
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-271
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:525-561
@@ -376,7 +409,7 @@ fn psi_archive(
     let number = reports.psi_round.map_or(1, |io| io.state.number() as i32);
     let pssm = match (args.psi_search.as_deref(), karlin) {
         (Some(psi), Some(karlin)) => {
-            if !database {
+            if psi_archive_fails(args, reports, database) {
                 return Err(crate::blastinput::app::engine_error(
                     "Empty reference for CSearchDatabase.",
                 ));
@@ -1694,6 +1727,8 @@ pub(super) fn write_pairwise(
             .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
         unconverted: None,
         table_values: Vec::new(),
+        seq_scores: Vec::new(),
+        seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`

@@ -1487,6 +1487,42 @@ class XincludeFixtureTests(unittest.TestCase):
             # The `pssm` kind freezes every file, so the big one must be frozen too.
             self.assertFalse(xinclude.frozen_pssm_agrees({**row, "files": xinclude.PSSM}, frozen))
 
+    def test_a_near_row_takes_the_pssm_files_its_near_row_froze_even_none(self):
+        # `copy_near_pssm`: an `ncbi-near` row takes its near row's `side_sha256` and frozen PSSM files under its own
+        # names. Of the `pssm-both` kind a file over 64 KB is the cell's item alone (`freeze_pssm`), so a near run
+        # whose every file is larger froze none and the row takes the cell alone (deltablast's db.dl.ql.dd300.pssm:
+        # .asn 1,070,267 and .pssm 90,801 bytes, where `freeze` stopped); a near row without PSSM files in its cell,
+        # with frozen files that disagree with it, or of another kind stops the freeze.
+        big = b"x" * (xinclude.FREEZE_LIMIT + 1)
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(db_fixtures, "FROZEN", Path(tmp)):
+            frozen = Path(tmp)
+
+            def near(files: list[tuple[str, bytes]]) -> dict[str, str]:
+                for path in frozen.iterdir():
+                    path.unlink()
+                (frozen / "r.pssm").write_bytes(b"older freeze")
+                xinclude.freeze_pssm(xinclude.PssmResult(None, files), frozen, "s", xinclude.PSSM_BOTH)
+                return {"row_id": "s", "files": xinclude.PSSM_BOTH,
+                        "side_sha256": xinclude.pssm_cell(files, "s", xinclude.PSSM_BOTH)}
+
+            for files, kept in (([("s.asn", big), ("s.pssm", big)], {}),
+                                ([("s.asn", big), ("s.pssm", b"small")], {"r.pssm": b"small"})):
+                with self.subTest(kept=kept):
+                    source = near(files)
+                    row = {"row_id": "r", "files": xinclude.PSSM_BOTH, "side_sha256": ""}
+                    db_fixtures.copy_near_pssm(row, source)
+                    self.assertEqual(row["side_sha256"], source["side_sha256"])
+                    self.assertEqual(dict(xinclude.pssm_files(frozen, "r")[0]), kept)
+                    self.assertTrue(xinclude.frozen_pssm_agrees(row, frozen))
+            source = near([("s.pssm", b"small")])
+            (frozen / "s.pssm").unlink()
+            row = {"row_id": "r", "files": xinclude.PSSM_BOTH, "side_sha256": ""}
+            for bad in ({**source, "side_sha256": ""}, source):
+                with self.subTest(bad=bad), self.assertRaisesRegex(SystemExit, "r: ncbi-near s has no PSSM files that agree"):
+                    db_fixtures.copy_near_pssm(dict(row), bad)
+            with self.assertRaisesRegex(SystemExit, "r: ncbi-near s has other files"):
+                db_fixtures.copy_near_pssm(dict(row), {**source, "files": xinclude.PSSM_ASN})
+
     def test_pssm_pre_files_exist_before_the_run(self):
         # `{pre:<suffix>}` writes `<tmp>/<row_id><suffix>` before the run and is not passed on.
         check = "import sys; from pathlib import Path; assert not any('{pre' in a for a in sys.argv); " \

@@ -1039,12 +1039,13 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         Ok(out)
     }
 
-    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5859-5944
+    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5859-5946
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:6232-6273
     /// `MDB_NEXT` from the start to the end without a data argument, as `GetDBTaxIds` walks
-    /// `taxid2offset`: every key in tree order, a key with several duplicates once per
-    /// duplicate. A plain value is not read: LMDB reads a node's data only for a caller that
-    /// asks for it, so the overflow pages of an `F_BIGDATA` value are never opened.
+    /// `taxid2offset`: every key in tree order. A plain value is not read: LMDB reads a node's
+    /// data only for a caller that asks for it, so the overflow pages of an `F_BIGDATA` value
+    /// are never opened. LOSAT: a key with several duplicates, which no valid `taxid2offset`
+    /// has, comes once per duplicate (NCBI's walk of such a key is not ported).
     pub fn for_each_key(
         &self,
         db: &Db,

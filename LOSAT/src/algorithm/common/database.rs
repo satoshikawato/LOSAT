@@ -21,8 +21,9 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::NativeError;
 use crate::report::defline::SubjectWord;
 use crate::report::pairwise::{DatabaseInfo, PairwiseDatabase};
-use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
+use crate::seqdb::{BlockRange, SearchPath, SeqDb, SeqDbError, SeqType};
 use crate::sequence::packed_subject::PackedNucleotide;
+use crate::utils::threading::SearchPool;
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbi_system.cpp:620-621
 /// Parses Linux `/sys/devices/system/cpu/online` CPU lists (for example `0`, `0-31`, `0,2-5`).
@@ -946,6 +947,168 @@ impl XChecked {
         self.longest = self.longest.max(length);
         self.total += length;
     }
+
+    /// Adds the sequences that `next` sums up after those of `self`, as `add` of each of them in
+    /// their order would: the first length is `next`'s where `self` holds no sequence.
+    fn merge(&mut self, next: XChecked) {
+        if next.count == 0 {
+            return;
+        }
+        if self.count == 0 {
+            self.first = next.first;
+        }
+        self.count += next.count;
+        self.longest = self.longest.max(next.longest);
+        self.total += next.total;
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the blocks that `x_check_nucleotide_stores` lists at a
+/// time for each thread of its pool, the window whose blocks are checked together.
+const X_CHECK_WINDOW_PER_THREAD: usize = 8;
+
+/// What the check of one block gives (`x_check_block`): the lengths of its sequences summed up in
+/// their order, and whether NCBI's scan stops in it (after its sequences,
+/// `SequenceBlock::stopped_at_negative`; at its one sequence or before the block, the `None` of
+/// `SeqDb::x_nucleotide_search_check`), which ends the check.
+struct XBlockCheck {
+    checked: XChecked,
+    stopped: bool,
+}
+
+/// No NCBI counterpart (only where the bytes are read): the buffers that one check of a database
+/// (`x_check_nucleotide_stores`) reads its blocks of several sequences into
+/// (`SeqDb::x_read_nucleotide_search_block_into`), one for each block read at the same time, so at
+/// most one for each thread of the check. Each is made once, with room for a whole block, as a
+/// buffer that glibc maps and unmaps without moving its mmap threshold
+/// (`utils::x_mapped::x_unthresholded_capacity`): a read never takes a buffer of
+/// `utils::x_mapped::X_BYTES`, and only the bytes past the last block's are zeroed before a read
+/// writes them. They are freed with the check, never pooled or kept by a thread.
+#[derive(Default)]
+pub(crate) struct XCheckBuffers(std::sync::Mutex<Vec<Vec<u8>>>);
+
+impl XCheckBuffers {
+    /// A buffer for the read of one block: one that the read of a block before gave back, or a
+    /// new one.
+    fn take(&self) -> Vec<u8> {
+        let held = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        held.unwrap_or_else(|| {
+            Vec::with_capacity(crate::utils::x_mapped::x_unthresholded_capacity(
+                STORE_BLOCK_BYTES as usize,
+                1,
+            ))
+        })
+    }
+
+    /// Gives the buffer of a block back for the next read, unless a failed read dropped its bytes
+    /// (`kept` is then empty, without room).
+    fn give(&self, kept: Vec<u8>) {
+        if kept.capacity() >= STORE_BLOCK_BYTES as usize {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(kept);
+        }
+    }
+
+    /// The buffers held: the address of their bytes and their capacity.
+    #[cfg(test)]
+    pub(crate) fn x_held(&self) -> Vec<(usize, usize)> {
+        let held = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        held.iter()
+            .map(|kept| (kept.as_ptr() as usize, kept.capacity()))
+            .collect()
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
+/// The check of the block `range` of `x_check_nucleotide_stores`, with the reads, the checks and
+/// the first error that the copy (`read_nucleotide_stores`) meets in it, in its order: a block of
+/// one sequence by `SeqDb::x_nucleotide_search_check`, else the block's read
+/// (`SeqDb::x_read_nucleotide_search_block_into`, into a buffer of `buffers`, which gets its bytes
+/// back with `SequenceBlock::x_into_reader`), then the length of each of its sequences in order.
+fn x_check_block(
+    db: &SeqDb,
+    range: BlockRange,
+    program: &str,
+    buffers: &XCheckBuffers,
+) -> Result<XBlockCheck> {
+    let mut checked = XChecked::default();
+    if range.len() == 1 {
+        let found = db
+            .x_nucleotide_search_check(range)
+            .map_err(|error| search_read_error(error, program))?;
+        if let Some((length, _)) = &found {
+            checked.add(*length as u64);
+        }
+        return Ok(XBlockCheck {
+            checked,
+            stopped: found.is_none(),
+        });
+    }
+    let mut kept = buffers.take();
+    let read = db
+        .x_read_nucleotide_search_block_into(range, &mut kept)
+        .and_then(|block| {
+            let lengths = (0..block.len()).try_for_each(|i| {
+                checked.add(block.nucleotide_len(i)? as u64);
+                Ok(())
+            });
+            let stopped = block.stopped_at_negative();
+            block.x_into_reader(&mut kept);
+            lengths.map(|()| stopped)
+        });
+    buffers.give(kept);
+    let stopped = read.map_err(|error| search_read_error(error, program))?;
+    Ok(XBlockCheck { checked, stopped })
+}
+
+/// Adds the checks of consecutive blocks to `checked` in the blocks' order, as the copy reads
+/// the blocks one after the other: the first error is the check's, and a block where NCBI's scan
+/// stops ends the check after its sequences (`Ok(true)`). The checks of the blocks after it are
+/// not looked at: made at the same time, they change nothing.
+fn x_fold_block_checks(
+    checked: &mut XChecked,
+    checks: impl IntoIterator<Item = Result<XBlockCheck>>,
+) -> Result<bool> {
+    for check in checks {
+        let block = check?;
+        checked.merge(block.checked);
+        if block.stopped {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The checks of the blocks `ranges`, in their order, made on the threads of `pool`, one task for
+/// each block (`x_check_nucleotide_stores`, where the pool is enabled).
+#[cfg(feature = "parallel")]
+fn x_check_window(
+    pool: &SearchPool<'_>,
+    ranges: &[BlockRange],
+    check: impl Fn(&BlockRange) -> Result<XBlockCheck> + Send + Sync,
+) -> Vec<Result<XBlockCheck>> {
+    use rayon::prelude::*;
+    pool.install(|| ranges.par_iter().with_max_len(1).map(check).collect())
+}
+
+/// A build without `parallel` enables no pool (`SearchPool::enabled`): never called.
+#[cfg(not(feature = "parallel"))]
+fn x_check_window(
+    _pool: &SearchPool<'_>,
+    ranges: &[BlockRange],
+    check: impl Fn(&BlockRange) -> Result<XBlockCheck>,
+) -> Vec<Result<XBlockCheck>> {
+    ranges.iter().map(check).collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
@@ -963,14 +1126,92 @@ impl XChecked {
 /// the copy would fail, with the same text. A block of one sequence (one longer than a block, or
 /// the last of its volume) is checked without its 2-bit data where its offsets are in order
 /// (`SeqDb::x_nucleotide_search_check`): a human chromosome is not read here only to be dropped.
-pub(crate) fn x_check_nucleotide_stores(db: &SeqDb, program: &str) -> Result<XChecked> {
+///
+/// No NCBI counterpart (scheduling only; NCBI reads no sequence before its search threads
+/// start): the blocks are those of the copy, the chain of `SeqDb::next_block` from the first
+/// sequence, listed `X_CHECK_WINDOW_PER_THREAD` for each thread of `pool` at a time (from the
+/// index only). Where `pool` is enabled (the run's pool, `utils::threading::
+/// x_with_installed_run_pool`), the blocks of a window are checked on its threads, one task for
+/// each (`x_check_block`), each block with its reads and checks in the copy's order, a block of
+/// several sequences read into a buffer that its thread takes for the check (`XCheckBuffers`);
+/// then their results are folded in block order (`x_fold_block_checks`): the first error in that
+/// order is the check's, and the block where the scan stops ends it, so the result and the error
+/// are the copy's whatever the threads and their order. The blocks after the stop or the error
+/// in a window are read too, and their results dropped: they write nothing, and the error of a
+/// read is the result of its block alone. Without a pool (one thread, a build without
+/// `parallel`, a run of another size or none) the same windows are checked and folded in order
+/// on this thread, a block after the stop or the error never read.
+pub(crate) fn x_check_nucleotide_stores(
+    db: &SeqDb,
+    program: &str,
+    pool: &SearchPool<'_>,
+) -> Result<XChecked> {
+    x_check_nucleotide_stores_in(
+        db,
+        program,
+        pool,
+        STORE_BLOCK_BYTES,
+        X_CHECK_WINDOW_PER_THREAD * pool.threads().max(1),
+        &XCheckBuffers::default(),
+    )
+}
+
+/// `x_check_nucleotide_stores` in blocks of at most `block_bytes` of the sequence file, `window`
+/// blocks listed at a time, read into `buffers`.
+pub(crate) fn x_check_nucleotide_stores_in(
+    db: &SeqDb,
+    program: &str,
+    pool: &SearchPool<'_>,
+    block_bytes: u64,
+    window: usize,
+    buffers: &XCheckBuffers,
+) -> Result<XChecked> {
     // A list that includes no OID leaves no block, but NCBI's multithreaded scan still reads the
     // raw OIDs of the iteration range (`SeqDb::mt_check_scan_without_blocks`).
     db.mt_check_scan_without_blocks()
         .map_err(|error| search_read_error(error, program))?;
+    let check = |range: &BlockRange| x_check_block(db, *range, program, buffers);
+    let window = window.max(1);
+    let mut checked = XChecked::default();
+    let mut ranges = Vec::with_capacity(window);
+    let mut next_ordinal = 0u32;
+    loop {
+        ranges.clear();
+        while ranges.len() < window {
+            let Some(range) = db.next_block(next_ordinal, block_bytes) else {
+                break;
+            };
+            next_ordinal = range.end_ordinal();
+            ranges.push(range);
+        }
+        if ranges.is_empty() {
+            return Ok(checked);
+        }
+        let stopped = if pool.enabled() {
+            x_fold_block_checks(&mut checked, x_check_window(pool, &ranges, check))?
+        } else {
+            x_fold_block_checks(&mut checked, ranges.iter().map(check))?
+        };
+        if stopped {
+            return Ok(checked);
+        }
+    }
+}
+
+/// Dev's check before it was made on the run's threads (one thread, one block after the other,
+/// in blocks of at most `block_bytes`): the reference of the unit tests of
+/// `x_check_nucleotide_stores_in`.
+#[cfg(test)]
+pub(crate) fn x_check_nucleotide_stores_reference(
+    db: &SeqDb,
+    program: &str,
+    block_bytes: u64,
+) -> Result<XChecked> {
+    db.mt_check_scan_without_blocks()
+        .map_err(|error| search_read_error(error, program))?;
     let mut checked = XChecked::default();
     let mut next_ordinal = 0u32;
-    while let Some(range) = db.next_block(next_ordinal, STORE_BLOCK_BYTES) {
+    while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         if range.len() == 1 {
             let Some((length, _)) = db
                 .x_nucleotide_search_check(range)

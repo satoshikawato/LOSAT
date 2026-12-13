@@ -26,7 +26,14 @@
 //!   the index): a search reads the length of a sequence where it reads the sequence
 //!   (`XDbStream::length`), a report from the index and the sequence's last byte
 //!   (`XDbStream::read_length`), and TBLASTN's chunks of subjects are cut from the index's
-//!   approximate lengths (`XDbStream::x_approx_lengths`).
+//!   approximate lengths (`XDbStream::x_approx_lengths`). The check runs on the threads of the
+//!   run's pool (`utils::threading::with_run_pool`, which the command line's `-db` searches of
+//!   TBLASTN and TBLASTX start before the stream, as the library's runs do; no pool of its own):
+//!   the blocks of a window are checked at the same time, each with its reads and checks in the
+//!   copy's order, and their results are folded in block order, so the result and the error are
+//!   those of the copy at any number of threads; at one thread, or without the run's pool, the
+//!   same windows are checked one block after the other on the calling thread. The grid below is
+//!   listed while the check runs (`x_check_and_grid`).
 //! - The blocks of 256 KiB of the sequence file are fixed once, from the index alone
 //!   (`x_block_grid`), since `SeqDb::next_block` starts a block at the sequence asked for and
 //!   threads that ask for different sequences would cut different blocks. The search of a short
@@ -257,11 +264,14 @@ pub(crate) struct XDbStream<'a> {
 
 impl<'a> XDbStream<'a> {
     /// Checks `db` as the copy of the database was read (`common::database::x_check_nucleotide_stores`)
-    /// and fixes the blocks (`x_block_grid`). The errors name `program`.
+    /// and fixes the blocks (`x_block_grid`), on the threads of the run's pool where it has
+    /// `threads` (`x_check_and_grid`). The errors name `program`.
     pub(crate) fn new(db: &'a SeqDb, threads: usize, program: &'static str) -> Result<Self> {
         static STREAMS: AtomicU64 = AtomicU64::new(0);
-        let checked = shared::x_check_nucleotide_stores(db, program)?;
-        let grid = x_block_grid(db, PLAN_BLOCK_BYTES);
+        let (checked, grid) =
+            crate::utils::threading::x_with_installed_run_pool(threads, |pool| {
+                x_check_and_grid(db, program, pool)
+            })?;
         X_OPEN_STREAMS.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             db,
@@ -1056,6 +1066,30 @@ pub(crate) fn x_frames_pooled() -> bool {
 /// No NCBI counterpart: the bytes of the sequence file in a block of the grid
 /// (`XDbStream::with_block`; the blocks of BLASTX's `-db` stream are 256 KiB too).
 const PLAN_BLOCK_BYTES: u64 = 256 << 10;
+
+/// No NCBI counterpart (scheduling only): the check of `db` that `XDbStream::new` makes
+/// (`common::database::x_check_nucleotide_stores`) and its grid (`x_block_grid`). Where `pool` is
+/// enabled (the run's pool, `utils::threading::x_with_installed_run_pool`), the grid, read from
+/// the index alone without an error, is listed on one of its threads while the others check
+/// (`rayon::join`); else it is listed after the check, where the check passes.
+fn x_check_and_grid(
+    db: &SeqDb,
+    program: &str,
+    pool: &crate::utils::threading::SearchPool<'_>,
+) -> Result<(shared::XChecked, Vec<u32>)> {
+    #[cfg(feature = "parallel")]
+    if pool.enabled() {
+        let (checked, grid) = pool.install(|| {
+            rayon::join(
+                || shared::x_check_nucleotide_stores(db, program, pool),
+                || x_block_grid(db, PLAN_BLOCK_BYTES),
+            )
+        });
+        return Ok((checked?, grid));
+    }
+    let checked = shared::x_check_nucleotide_stores(db, program, pool)?;
+    Ok((checked, x_block_grid(db, PLAN_BLOCK_BYTES)))
+}
 
 /// No NCBI counterpart: where the reads of a stream start, and no value depends on them. The
 /// ordinal ids that the blocks of at most `max_bytes` of the sequence file start at, chained from

@@ -2502,7 +2502,8 @@ fn search(
                 .and_then(crate::algorithm::pssm_search::PsiSearch::request_pssm),
         )
     });
-    if batches.searched_done == 0 && batches.stop.is_some() {
+    let first_batch_stops = batches.searched_done == 0 && batches.stop.is_some();
+    if first_batch_stops {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
         // The first batch fails after the prologs (`formatter.PrintProlog()`; those of the first
         // report here). A first batch whose set-up fails has its search strategy request (NCBI's
@@ -2531,7 +2532,15 @@ fn search(
                 query_input.placements.get(span.start),
             )?;
         }
-    } else {
+    }
+    // No NCBI counterpart (scheduling only): a `-db` search, from the check of its database
+    // (`first_database_read`, `common::x_db_stream::XDbStream::new`) to its last batch, runs on one
+    // pool, the run's (`with_run_pool`, as the library's runs do): the check runs on its threads
+    // and every search of a batch takes it (`stage_d_pipeline`'s `with_search_pool`), so the run
+    // reports one pool, and nothing is written between its start and the first search's. A
+    // `-subject` search builds its pools for the searches alone.
+    let threads = resolved.num_threads;
+    let mut search_batches = || -> Result<()> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
         // `-db`: the database's sequences, checked once for every batch (`XDbStream::new`)
         // where NCBI reads them first, in the preliminary search of the first batch with a
@@ -3628,6 +3637,13 @@ fn search(
                 posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
             }
             return Err(error);
+        }
+        Ok(())
+    };
+    if !first_batch_stops {
+        match database {
+            Some(_) => crate::utils::threading::with_run_pool(threads, "tblastn", search_batches)?,
+            None => search_batches()?,
         }
     }
     // A batch whose set-up fails (every query without letters) has its search strategy request:

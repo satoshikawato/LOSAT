@@ -312,6 +312,27 @@ where
     work.take().expect("work not run")()
 }
 
+// No NCBI counterpart (scheduling only): NCBI reads no sequence before its search threads start;
+// LOSAT's check of a `-db` database before the first query batch
+// (`common::database::x_check_nucleotide_stores`) runs on the threads that the run has started.
+/// Runs `work` with the pool of the `with_run_pool` running on this thread when that pool has
+/// `requested` threads (`SearchPool::enabled`), else with no pool (`SearchPool::install` runs its
+/// work on this thread): one thread, a run of another size or none (the command line's `-subject`
+/// runs), a pool that could not be built, a build without `parallel`. It only reads the run's
+/// pool: it never builds or reports one, so its work adds no pool to the run's (the one
+/// `[losat-thread-pool]` line of the run, the thread workers that a browser holds for it).
+pub(crate) fn x_with_installed_run_pool<R>(
+    requested: usize,
+    work: impl FnOnce(&SearchPool<'_>) -> R,
+) -> R {
+    work(&SearchPool {
+        requested: &requested,
+        #[cfg(feature = "parallel")]
+        pool: run_pool(requested),
+        x_ext: None,
+    })
+}
+
 #[cfg(feature = "parallel")]
 thread_local! {
     /// The pool of the `with_run_pool` running on this thread, with its size.
@@ -319,7 +340,8 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// The pool of the `with_run_pool` running on this thread, if it has `requested` threads.
+/// The pool of the `with_run_pool` running on this thread, if it has `requested` threads (the
+/// searches' `with_search_pool`, the `-db` check's `x_with_installed_run_pool`).
 #[cfg(feature = "parallel")]
 fn run_pool<'a>(requested: usize) -> Option<&'a rayon::ThreadPool> {
     let (size, pool) = RUN_POOL.with(std::cell::Cell::get)?;

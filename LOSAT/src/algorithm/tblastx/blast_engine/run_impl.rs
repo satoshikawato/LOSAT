@@ -1911,109 +1911,124 @@ fn search(
     // such a batch never searches the file. A read that fails during a batch's search (a database
     // changed after the check) fails that batch in the same way (`XReadFailure`).
     let whole_subjects = Placements::default();
-    let (stream, stores_error) = match &source {
-        SubjectSource::Database(database) => {
-            let opened = if database.first_oid_read_fails() {
-                Err(
-                    crate::algorithm::common::database::PreliminaryReadError::from_static(
-                        "Database memory map file error",
+    // No NCBI counterpart (scheduling only): a `-db` search, from the check of its database
+    // (`TblastxDatabase::x_stream`, `common::x_db_stream::XDbStream::new`) to its last batch, runs
+    // on one pool, the run's (`with_run_pool`, as the library's runs do): the check runs on its
+    // threads and the search takes it (`with_search_pool` below), so the run reports one pool,
+    // and nothing is written between its start and the search's. A `-subject` search builds its
+    // pool for the search alone.
+    let threads = args.num_threads;
+    let from_database = matches!(source, SubjectSource::Database(_));
+    let run = || -> Result<()> {
+        let (stream, stores_error) = match &source {
+            SubjectSource::Database(database) => {
+                let opened = if database.first_oid_read_fails() {
+                    Err(
+                        crate::algorithm::common::database::PreliminaryReadError::from_static(
+                            "Database memory map file error",
+                        )
+                        .into(),
                     )
-                    .into(),
-                )
-            } else {
-                database.x_stream(args.num_threads, db_mask.as_ref())
-            };
-            match opened {
-                Ok(stream) => (Some(stream), None),
-                Err(error) => (None, Some(error)),
+                } else {
+                    database.x_stream(args.num_threads, db_mask.as_ref())
+                };
+                match opened {
+                    Ok(stream) => (Some(stream), None),
+                    Err(error) => (None, Some(error)),
+                }
             }
-        }
-        SubjectSource::Fasta { .. } => (None, None),
+            SubjectSource::Fasta { .. } => (None, None),
+        };
+        // EXPERIMENT (LOSAT_X_TBXSTORE): the reports read the stores by record.
+        let x_ordinals: Vec<u32> = match &source {
+            SubjectSource::Fasta {
+                x_stores: Some(stores),
+                ..
+            } => (0..stores.len() as u32).collect(),
+            _ => Vec::new(),
+        };
+        let (run_subjects, subject_placements) = match source {
+            SubjectSource::Fasta {
+                records,
+                placements,
+                x_stores: Some(stores),
+            } => (
+                RunSubjects {
+                    subjects: Subjects::Stored(stores),
+                    numbers: SubjectSetNumbers {
+                        total: stores.iter().map(|store| store.len() as i64).sum(),
+                        count: records.len() as i64,
+                        link_total: stores.iter().map(|store| store.len() as i64).sum(),
+                        average: None,
+                        dbsize: args.dbsize,
+                        searchsp: args.searchsp,
+                        statistics: None,
+                        program: args.app().name(),
+                    },
+                    shown: ShownSubjects::Fasta {
+                        records,
+                        x_stored: Some((stores, &x_ordinals)),
+                    },
+                },
+                placements,
+            ),
+            SubjectSource::Fasta {
+                records,
+                placements,
+                x_stores: None,
+            } => (
+                RunSubjects {
+                    subjects: Subjects::Fasta(records),
+                    numbers: SubjectSetNumbers::of_records(records, args.dbsize, args.app().name())
+                        .with_searchsp(args.searchsp),
+                    shown: ShownSubjects::Fasta {
+                        records,
+                        x_stored: None,
+                    },
+                },
+                placements,
+            ),
+            SubjectSource::Database(database) => (
+                RunSubjects {
+                    subjects: match &stream {
+                        Some(stream) => Subjects::Stream(stream),
+                        None => Subjects::Unreadable,
+                    },
+                    numbers: database.numbers(args.dbsize).with_searchsp(args.searchsp),
+                    shown: ShownSubjects::Database {
+                        database,
+                        pairwise: database.pairwise_database_masked(db_mask.as_ref()),
+                        stream: stream.as_ref(),
+                    },
+                },
+                &whole_subjects,
+            ),
+        };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
+        crate::utils::threading::with_search_pool(args.num_threads, "tblastx", |pool| {
+            run_in_pool(
+                args,
+                &QueryRuns {
+                    input_records,
+                    records: &query_records,
+                    input: &query_input,
+                    subject_placements,
+                    query_range,
+                },
+                reading,
+                &run_subjects,
+                stores_error,
+                outputs,
+                pool,
+                batch_size,
+            )
+        })
     };
-    // EXPERIMENT (LOSAT_X_TBXSTORE): the reports read the stores by record.
-    let x_ordinals: Vec<u32> = match &source {
-        SubjectSource::Fasta {
-            x_stores: Some(stores),
-            ..
-        } => (0..stores.len() as u32).collect(),
-        _ => Vec::new(),
-    };
-    let (run_subjects, subject_placements) = match source {
-        SubjectSource::Fasta {
-            records,
-            placements,
-            x_stores: Some(stores),
-        } => (
-            RunSubjects {
-                subjects: Subjects::Stored(stores),
-                numbers: SubjectSetNumbers {
-                    total: stores.iter().map(|store| store.len() as i64).sum(),
-                    count: records.len() as i64,
-                    link_total: stores.iter().map(|store| store.len() as i64).sum(),
-                    average: None,
-                    dbsize: args.dbsize,
-                    searchsp: args.searchsp,
-                    statistics: None,
-                    program: args.app().name(),
-                },
-                shown: ShownSubjects::Fasta {
-                    records,
-                    x_stored: Some((stores, &x_ordinals)),
-                },
-            },
-            placements,
-        ),
-        SubjectSource::Fasta {
-            records,
-            placements,
-            x_stores: None,
-        } => (
-            RunSubjects {
-                subjects: Subjects::Fasta(records),
-                numbers: SubjectSetNumbers::of_records(records, args.dbsize, args.app().name())
-                    .with_searchsp(args.searchsp),
-                shown: ShownSubjects::Fasta {
-                    records,
-                    x_stored: None,
-                },
-            },
-            placements,
-        ),
-        SubjectSource::Database(database) => (
-            RunSubjects {
-                subjects: match &stream {
-                    Some(stream) => Subjects::Stream(stream),
-                    None => Subjects::Unreadable,
-                },
-                numbers: database.numbers(args.dbsize).with_searchsp(args.searchsp),
-                shown: ShownSubjects::Database {
-                    database,
-                    pairwise: database.pairwise_database_masked(db_mask.as_ref()),
-                    stream: stream.as_ref(),
-                },
-            },
-            &whole_subjects,
-        ),
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
-    crate::utils::threading::with_search_pool(args.num_threads, "tblastx", |pool| {
-        run_in_pool(
-            args,
-            &QueryRuns {
-                input_records,
-                records: &query_records,
-                input: &query_input,
-                subject_placements,
-                query_range,
-            },
-            reading,
-            &run_subjects,
-            stores_error,
-            outputs,
-            pool,
-            batch_size,
-        )
-    })
+    if from_database {
+        crate::utils::threading::with_run_pool(threads, "tblastx", run)
+    } else {
+        run()
+    }
 }
 
 /// What every report of a run needs besides its HSPs.

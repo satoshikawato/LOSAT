@@ -1,5 +1,6 @@
 use super::*;
 use crate::seqdb::{DbList, SeqType, SeqidList, TaxidList};
+use crate::utils::threading::SearchPool;
 use std::path::Path;
 use std::sync::Barrier;
 
@@ -879,4 +880,406 @@ fn an_overrun_fails_only_the_reads_that_pass_its_reach() {
         assert_eq!(format!("{error:#}"), whole, "{ranges:?}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The check on the run's threads (`common::database::x_check_nucleotide_stores_in`).
+
+/// The thread counts of the check's tests: one (no pool), and runs of 2, 3 and 8 threads.
+const CHECK_THREADS: [usize; 4] = [1, 2, 3, 8];
+
+/// The bytes of the check's blocks in its tests: one sequence each, a few, every sequence of a
+/// fixture's volume.
+const CHECK_BLOCK_BYTES: [u64; 3] = [0, 64, 1 << 20];
+
+/// Runs `work` inside a run of `threads` (`utils::threading::with_run_pool`) with the pool that a
+/// `-db` search's check takes there (`x_with_installed_run_pool`): the run's pool, none at one
+/// thread.
+fn on_run_pool<R>(threads: usize, work: impl FnOnce(&SearchPool<'_>) -> R) -> R {
+    crate::utils::threading::with_run_pool(threads, "TBLASTX", || {
+        crate::utils::threading::x_with_installed_run_pool(threads, |pool| {
+            assert_eq!(
+                pool.enabled(),
+                threads > 1 && cfg!(feature = "parallel"),
+                "the run's pool of {threads}"
+            );
+            work(pool)
+        })
+    })
+}
+
+/// The check of `db` on `pool` in blocks of `block_bytes`, `window` blocks listed at a time.
+fn check_in(
+    db: &SeqDb,
+    pool: &SearchPool<'_>,
+    block_bytes: u64,
+    window: usize,
+) -> Result<shared::XChecked> {
+    shared::x_check_nucleotide_stores_in(
+        db,
+        "TBLASTX",
+        pool,
+        block_bytes,
+        window,
+        &shared::XCheckBuffers::default(),
+    )
+}
+
+/// Asserts that `check` is `reference`: the same sums, or the same error (its text, and whether
+/// it is a preliminary read error).
+fn assert_same_check<T: PartialEq + std::fmt::Debug>(
+    check: &Result<T>,
+    reference: &Result<T>,
+    what: &str,
+) {
+    match (check, reference) {
+        (Ok(check), Ok(reference)) => assert_eq!(check, reference, "{what}"),
+        (Err(check), Err(reference)) => {
+            assert_eq!(format!("{check:#}"), format!("{reference:#}"), "{what}");
+            assert_eq!(
+                check.is::<shared::PreliminaryReadError>(),
+                reference.is::<shared::PreliminaryReadError>(),
+                "{what}"
+            );
+        }
+        (check, reference) => panic!("{what}: check {check:?}, reference {reference:?}"),
+    }
+}
+
+/// Asserts that the check of `db` on `pool` is dev's check of one thread
+/// (`x_check_nucleotide_stores_reference`), with NCBI's scan stopping at a negative length and
+/// without, in blocks of each size of `CHECK_BLOCK_BYTES`, with windows of one block, of three
+/// (which cut a fixture's blocks) and of the pass (`X_CHECK_WINDOW_PER_THREAD` blocks for each
+/// thread); and that a stream opened in the run (`XDbStream::new`, which checks on the run's pool
+/// and lists its grid meanwhile) has that check and dev's grid. Returns whether the check fails.
+fn assert_check_on_pool(db: &mut SeqDb, pool: &SearchPool<'_>, what: &str) -> bool {
+    let mut fails = false;
+    for stop in [false, true] {
+        db.set_mt_stop_at_negative(stop);
+        for block_bytes in CHECK_BLOCK_BYTES {
+            let reference = shared::x_check_nucleotide_stores_reference(db, "TBLASTX", block_bytes);
+            fails |= reference.is_err();
+            for window in [1, 3, 8 * pool.threads()] {
+                let what = format!("{what}, stop {stop}, blocks of {block_bytes}, window {window}");
+                assert_same_check(&check_in(db, pool, block_bytes, window), &reference, &what);
+            }
+        }
+        let stream = XDbStream::new(db, pool.threads(), "TBLASTX")
+            .map(|stream| (stream.checked, stream.grid.clone()));
+        let reference = shared::x_check_nucleotide_stores_reference(db, "TBLASTX", 1 << 20)
+            .map(|checked| (checked, x_block_grid(db, PLAN_BLOCK_BYTES)));
+        assert_same_check(&stream, &reference, &format!("{what}, stop {stop}, stream"));
+    }
+    fails
+}
+
+/// The nucleotide fixture of taxids, cut by a list of two of them (`tests/windowmasker/in/
+/// tx_taxid.txt`: OIDs 0, 1, 5, 7, 8 and 9 of its 11).
+fn nucleotide_taxids() -> SeqDb {
+    let mut db = fixture("windowmasker/db/wm_tx", SeqType::Nucleotide);
+    db.restrict_taxids(&TaxidList::Positive([100001, 100003].into_iter().collect()))
+        .unwrap();
+    assert_eq!(db.num_seqs(), 6, "OIDs 0, 1, 5, 7, 8 and 9");
+    db
+}
+
+/// On the threads of a run, the check of a database is dev's check of one thread whatever the
+/// order in which the threads check its blocks: the same sums, or the same first error with its
+/// text and type, for every damage of `the_check_fails_where_the_copy_fails_with_its_error` (a
+/// sequence file missing, cut at every length or with any byte changed, an index with any byte
+/// changed) in one volume and in several (also without every third OID), and for the databases
+/// that a list of ids, of taxids or of OIDs cuts.
+#[test]
+fn the_check_on_threads_is_the_check_of_one_thread() {
+    for threads in CHECK_THREADS {
+        on_run_pool(threads, |pool| {
+            for (mut db, what) in [
+                (nucleotides("nucl_v4"), "nucl_v4"),
+                (nucleotides("nucl_mv"), "nucl_mv"),
+                (listed(), "nucl_v5 without mynuc6"),
+                (nucleotide_taxids(), "wm_tx with two taxids"),
+                (volumes_and_list(), "nucl_mv without every third OID"),
+            ] {
+                assert!(!assert_check_on_pool(&mut db, pool, what), "{what}");
+            }
+            let mut fails = 0;
+            for (name, files) in [
+                ("nucl_v4", &["nucl_v4.nsq", "nucl_v4.nin"][..]),
+                ("nucl_mv", &["nucl_mv.01.nsq", "nucl_mv.05.nsq"][..]),
+            ] {
+                let dir = copied(name, &format!("threads-{threads}-{name}"));
+                let path = dir.join(name);
+                let open = || SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide);
+                for file in files {
+                    let file = dir.join(file);
+                    let original = std::fs::read(&file).unwrap();
+                    let mut damaged = vec![None];
+                    damaged.extend((0..original.len()).map(|cut| Some(original[..cut].to_vec())));
+                    damaged.extend((0..original.len()).map(|at| {
+                        let mut bytes = original.clone();
+                        bytes[at] ^= 0xFF;
+                        Some(bytes)
+                    }));
+                    for (number, bytes) in damaged.iter().enumerate() {
+                        match bytes {
+                            None => std::fs::remove_file(&file).unwrap(),
+                            Some(bytes) => std::fs::write(&file, bytes).unwrap(),
+                        }
+                        let Ok(mut db) = open() else {
+                            continue;
+                        };
+                        let what = format!("{threads} threads, {} damage {number}", file.display());
+                        fails += usize::from(assert_check_on_pool(&mut db, pool, &what));
+                        if name == "nucl_mv" {
+                            let mut db = open().unwrap();
+                            db.x_keep_oids(|oid| oid % 3 != 2);
+                            let what = format!("{what}, without every third OID");
+                            assert_check_on_pool(&mut db, pool, &what);
+                        }
+                    }
+                    std::fs::write(&file, &original).unwrap();
+                }
+                std::fs::remove_dir_all(&dir).unwrap();
+            }
+            assert!(fails > 100, "{fails} damaged databases fail");
+        });
+    }
+}
+
+/// Two blocks far apart that fail (the sequence files of the second volume and of the last one
+/// cut): the check fails with the error of the first of them, as the check of one thread does,
+/// also on 8 threads that check the later block at the same time or before, again and again.
+/// The later block's error is another.
+#[test]
+fn of_two_failing_blocks_the_first_ones_error_is_the_checks() {
+    let dir = copied("nucl_mv", "two-failing");
+    let path = dir.join("nucl_mv");
+    let open = || SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide).unwrap();
+    let cut = |file: &str, keep: usize| {
+        let file = dir.join(file);
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &bytes[..keep]).unwrap();
+    };
+    cut("nucl_mv.05.nsq", 10);
+    let later = shared::x_check_nucleotide_stores_reference(&open(), "TBLASTX", 64).unwrap_err();
+    cut("nucl_mv.01.nsq", 100);
+    let mut db = open();
+    let first = shared::x_check_nucleotide_stores_reference(&db, "TBLASTX", 64).unwrap_err();
+    assert_ne!(format!("{first:#}"), format!("{later:#}"));
+    for threads in CHECK_THREADS {
+        on_run_pool(threads, |pool| {
+            for round in 0..if threads == 8 { 20 } else { 1 } {
+                let what = format!("{threads} threads, round {round}");
+                assert!(assert_check_on_pool(&mut db, pool, &what), "{what}");
+            }
+        });
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A block where NCBI's scan stops at a negative length and a block after it that fails (the
+/// sequence file cut at the start of the last sequence): the check of one thread stops before
+/// the failing block and passes with the sequences before the stop, and so does the check on
+/// threads, which may read the failing block first. Without the stop the check fails.
+#[test]
+fn a_stop_before_a_failing_block_passes() {
+    let count = nucleotides("nucl_v4").num_seqs() as usize;
+    let dir = copied("nucl_v4", "stop-then-fail");
+    let name = dir.join("nucl_v4");
+    let nin = dir.join("nucl_v4.nin");
+    let nsq = dir.join("nucl_v4.nsq");
+    let original = std::fs::read(&nin).unwrap();
+    // Nucleotide `.nin` ends with 3 arrays of (num_oids + 1) u32s: header, sequence, ambiguity.
+    let stride = 4 * (count + 1);
+    let seq_at = |ordinal: usize| original.len() - 2 * stride + 4 * ordinal;
+    let amb_at = |ordinal: usize| original.len() - stride + 4 * ordinal;
+    let start =
+        |ordinal: usize| u32::from_be_bytes(original[seq_at(ordinal)..][..4].try_into().unwrap());
+    let mut bytes = original.clone();
+    bytes[amb_at(3)..amb_at(3) + 4].copy_from_slice(&start(3).to_be_bytes());
+    std::fs::write(&nin, &bytes).unwrap();
+    let sequences = std::fs::read(&nsq).unwrap();
+    std::fs::write(&nsq, &sequences[..start(count - 1) as usize]).unwrap();
+    let mut db = SeqDb::open(name.to_str().unwrap(), SeqType::Nucleotide).unwrap();
+    for block_bytes in CHECK_BLOCK_BYTES {
+        shared::x_check_nucleotide_stores_reference(&db, "TBLASTX", block_bytes).unwrap_err();
+    }
+    db.set_mt_stop_at_negative(true);
+    for block_bytes in [0, 64] {
+        let reference = shared::x_check_nucleotide_stores_reference(&db, "TBLASTX", block_bytes);
+        assert_eq!(reference.unwrap().count, 3, "blocks of {block_bytes}");
+    }
+    for threads in CHECK_THREADS {
+        on_run_pool(threads, |pool| {
+            for round in 0..if threads == 8 { 20 } else { 1 } {
+                for block_bytes in [0, 64] {
+                    for window in [1, 3, 8 * threads] {
+                        let what = format!(
+                            "{threads} threads, round {round}, blocks of {block_bytes}, window {window}"
+                        );
+                        let checked = check_in(&db, pool, block_bytes, window).unwrap();
+                        assert_eq!(checked.count, 3, "{what}");
+                    }
+                }
+                let what = format!("{threads} threads, round {round}");
+                assert!(assert_check_on_pool(&mut db, pool, &what), "{what}");
+            }
+        });
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// With NCBI's scan stopping at a negative length on a database that a list cuts, a stop in the
+/// second volume ends the check before the reads that fail after it, in a later volume whose
+/// sequence file is missing: the scan's reads of the excluded OIDs before a later block
+/// (`SeqDb::mt_gap_stopped_before_at`; without every third OID) and of those after the last
+/// included one (`SeqDb::mt_check_trailing_excluded`; without the last volume). The check passes
+/// on threads that may check the later blocks first, as on one thread; without the negative
+/// length it fails.
+#[test]
+fn a_stop_before_the_scans_failing_reads_of_excluded_oids_passes() {
+    let volume = nucleotides("nucl_mv.01").num_seqs() as usize;
+    let last_volume = nucleotides("nucl_mv.05").num_seqs();
+    let num_oids = nucleotides("nucl_mv").num_seqs();
+    let dir = copied("nucl_mv", "stop-then-excluded");
+    let path = dir.join("nucl_mv");
+    let nin = dir.join("nucl_mv.01.nin");
+    let original = std::fs::read(&nin).unwrap();
+    let stride = 4 * (volume + 1);
+    let seq_at = original.len() - 2 * stride + 4;
+    let amb_at = original.len() - stride + 4;
+    let mut negative = original.clone();
+    negative.copy_within(seq_at..seq_at + 4, amb_at);
+    std::fs::remove_file(dir.join("nucl_mv.05.nsq")).unwrap();
+    let lists: [(&str, &dyn Fn(u32) -> bool); 2] = [
+        ("without every third OID", &|oid| oid % 3 != 2),
+        ("without the last volume", &|oid| {
+            oid < num_oids - last_volume
+        }),
+    ];
+    for (list, keep) in lists {
+        let open = |index: &[u8]| {
+            std::fs::write(&nin, index).unwrap();
+            let mut db = SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide).unwrap();
+            db.set_mt_stop_at_negative(true);
+            db.x_keep_oids(keep);
+            db
+        };
+        let unstopped = open(&original);
+        for block_bytes in CHECK_BLOCK_BYTES {
+            shared::x_check_nucleotide_stores_reference(&unstopped, "TBLASTX", block_bytes)
+                .unwrap_err();
+        }
+        let db = open(&negative);
+        for threads in CHECK_THREADS {
+            on_run_pool(threads, |pool| {
+                for round in 0..if threads == 8 { 20 } else { 1 } {
+                    for block_bytes in CHECK_BLOCK_BYTES {
+                        let reference = shared::x_check_nucleotide_stores_reference(
+                            &db,
+                            "TBLASTX",
+                            block_bytes,
+                        );
+                        assert!(reference.is_ok(), "{list}, blocks of {block_bytes}");
+                        for window in [1, 3, 8 * threads] {
+                            let what = format!(
+                                "{list}, {threads} threads, round {round}, blocks of \
+                                 {block_bytes}, window {window}"
+                            );
+                            let check = check_in(&db, pool, block_bytes, window);
+                            assert_same_check(&check, &reference, &what);
+                        }
+                    }
+                }
+            });
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Writes the version-4 nucleotide volume `{dir}/{name}` of sequences of `bytes` 2-bit bytes
+/// each, every byte 0 (`4 * (bytes - 1)` bases), without ambiguity data, its header file empty.
+fn write_v4_nucleotides(dir: &Path, name: &str, bytes: &[u32]) {
+    let mut offsets = vec![0u32];
+    for &length in bytes {
+        offsets.push(offsets.last().unwrap() + length);
+    }
+    let bases: Vec<u32> = bytes.iter().map(|&length| 4 * (length - 1)).collect();
+    let mut index = Vec::new();
+    // Version 4, nucleotide.
+    for word in [4u32, 0] {
+        index.extend_from_slice(&word.to_be_bytes());
+    }
+    for text in [&b"unit"[..], b"Jan 1, 2026  12:00 PM"] {
+        index.extend_from_slice(&(text.len() as u32).to_be_bytes());
+        index.extend_from_slice(text);
+    }
+    index.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    let total: u64 = bases.iter().map(|&length| u64::from(length)).sum();
+    index.extend_from_slice(&total.to_le_bytes());
+    index.extend_from_slice(&bases.iter().max().unwrap().to_be_bytes());
+    // The header, sequence and ambiguity offsets (the ambiguity data of each sequence end where
+    // they start, at the next sequence).
+    let ambiguity: Vec<u32> = offsets[1..].iter().chain(offsets.last()).copied().collect();
+    for word in std::iter::repeat_n(0, offsets.len())
+        .chain(offsets.iter().copied())
+        .chain(ambiguity)
+    {
+        index.extend_from_slice(&word.to_be_bytes());
+    }
+    std::fs::write(dir.join(format!("{name}.nin")), index).unwrap();
+    let sequences = vec![0u8; *offsets.last().unwrap() as usize];
+    std::fs::write(dir.join(format!("{name}.nsq")), sequences).unwrap();
+    std::fs::write(dir.join(format!("{name}.nhr")), b"").unwrap();
+}
+
+/// The check reads the blocks of several sequences into buffers of its own (`XCheckBuffers`),
+/// at most one for each thread, each made with room for a whole block as a buffer that glibc maps
+/// apart (`utils::x_mapped::x_unthresholded_capacity`), and gives none to the pool of
+/// `utils::x_mapped::X_BYTES`: also the buffer of a block of exactly 1 MiB (two sequences of
+/// 512 KiB), the size from which a worker's read gives its buffer to that pool.
+#[test]
+fn the_check_reads_into_its_own_buffers_and_gives_none_to_the_pool() {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-x-db-stream-check-buffers-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_v4_nucleotides(&dir, "mib", &[1 << 19, 1 << 19]);
+    let db = SeqDb::open(dir.join("mib").to_str().unwrap(), SeqType::Nucleotide).unwrap();
+    let block = db.next_block(0, 1 << 20).unwrap();
+    assert_eq!(block.len(), 2, "one block of 1 MiB");
+    let capacity = crate::utils::x_mapped::x_unthresholded_capacity(1 << 20, 1);
+    for threads in CHECK_THREADS {
+        on_run_pool(threads, |pool| {
+            for window in [1, 8 * threads] {
+                let what = format!("{threads} threads, window {window}");
+                let buffers = shared::XCheckBuffers::default();
+                let checked = shared::x_check_nucleotide_stores_in(
+                    &db,
+                    "TBLASTX",
+                    pool,
+                    1 << 20,
+                    window,
+                    &buffers,
+                )
+                .unwrap();
+                assert_eq!(
+                    checked,
+                    shared::x_check_nucleotide_stores_reference(&db, "TBLASTX", 1 << 20).unwrap(),
+                    "{what}"
+                );
+                assert_eq!(checked.count, 2, "{what}");
+                let held = buffers.x_held();
+                assert!((1..=threads).contains(&held.len()), "{what}: {held:?}");
+                for (addr, held_capacity) in held {
+                    assert_eq!(held_capacity, capacity, "{what}");
+                    assert!(
+                        !crate::utils::x_mapped::X_BYTES.contains_idle(addr),
+                        "{what}"
+                    );
+                }
+            }
+        });
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

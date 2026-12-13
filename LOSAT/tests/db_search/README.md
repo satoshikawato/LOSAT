@@ -3561,7 +3561,9 @@ frozen from NCBI BLAST+ 2.17.0 with `-evalue 1e-10 -parse_deflines` (three runs 
 of two records whose ids NCBI's scope matches to the id of a database sequence, which it finds as a query. NCBI takes
 the first added record that holds the id's own handle, else, of the records that match weakly, the one of the better
 version (`x_GetSeqMatch` skips a match that the current one is better than); LOSAT writes that record
-(`ScopeIndex::finds_added`) and refuses where no match is better than every other.
+(`ScopeIndex::finds_added`; where no match is better than every other, the record that NCBI's walk of the matches in
+the order of their packed numbers ends at, `seqid::relation::weak_match_choice`, decision KB-60-FOLD) and refuses where
+that walk can end at two records (their order in memory decides).
 
 - `qpp_wsev_v12.faa` and `v21` (`gb|KCW91004.1|` and `gb|KCW91004.2|`, in either order, against the unversioned
   `gb|KCW91004|` of `kcp`): the `.2` record. `v12` has the 19 formats of `sev` and `f6t`; `v21` and the cells below have `0`, `5`

@@ -150,14 +150,14 @@ test('checkWebDist enforces single-file size limit and warns at >= 85%', async (
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     writeFileSync(
       join(distDir, 'engine', THREADS_WASM),
-      Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d]), Buffer.alloc(900)]),
+      Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d]), Buffer.alloc(4500)]),
     );
 
-    const warned = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: 1000 });
+    const warned = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: 5000 });
     assert.equal(warned.ok, true, warned.errors.join('\n'));
     assert.ok(warned.warnings.some((w) => w.includes(THREADS_WASM)));
 
-    const failed = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: 500 });
+    const failed = checkWebDist(distDir, { headersPath: SOURCE_HEADERS, maxBytes: 2500 });
     assert.equal(failed.ok, false);
     assert.ok(failed.errors.some((e) => e.includes('exceeding limit')));
   });
@@ -232,6 +232,69 @@ test('checkWebDist reuses app/build/headers.ts and rejects duplicate _headers pa
     const result = checkWebDist(distDir);
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('duplicate _headers path rule')));
+  });
+});
+
+test('checkWebDist enforces immutable Cache-Control on /assets/* and /fonts/* and checks preload links', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  const rootSecurity = [
+    '/*',
+    '  Cross-Origin-Opener-Policy: same-origin',
+    '  Cross-Origin-Embedder-Policy: require-corp',
+    '  Cross-Origin-Resource-Policy: same-origin',
+    "  Content-Security-Policy: default-src 'self'",
+  ].join('\n');
+  const immutableHeader = '  Cache-Control: public, max-age=31536000, immutable';
+
+  const repoIndexHtml = readFileSync(join(REPO_ROOT, 'web', 'app', 'index.html'), 'utf8');
+  const preloadTags = [...repoIndexHtml.matchAll(/<link\b[^>]*>/gi)]
+    .map(([tag]) => tag)
+    .filter((tag) => /\brel=(?:"[^"]*\bpreload\b[^"]*"|'[^']*\bpreload\b[^']*')/i.test(tag));
+  assert.ok(preloadTags.length >= 2, 'web/app/index.html should preload primary Latin Inter fonts');
+  for (const tag of preloadTags) {
+    const href = tag.match(/\bhref=(?:"([^"]+)"|'([^']+)')/i);
+    const rawHref = href?.[1] ?? href?.[2];
+    assert.ok(rawHref && rawHref.startsWith('/'), `expected root-relative preload href in ${tag}`);
+    const publicPath = join(REPO_ROOT, 'web', 'app', 'public', rawHref.replace(/^\/+/, ''));
+    assert.ok(readFileSync(publicPath).length > 0, `preloaded public asset missing or empty: ${rawHref}`);
+    if (/\bas=(?:"font"|'font')/i.test(tag)) {
+      assert.match(tag, /\bcrossorigin\b/i, `font preload must carry crossorigin: ${tag}`);
+    }
+  }
+
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    writeFileSync(join(distDir, '_headers'), `${rootSecurity}\n/engine/*\n${immutableHeader}\n`);
+    const missingRules = checkWebDist(distDir);
+    assert.equal(missingRules.ok, false);
+    assert.ok(missingRules.errors.some((e) => e.includes('immutable Cache-Control rule on /assets/*')));
+    assert.ok(missingRules.errors.some((e) => e.includes('immutable Cache-Control rule on /fonts/*')));
+
+    writeFileSync(join(distDir, '_headers'), `${rootSecurity}\n${immutableHeader}\n`);
+    const rootImmutable = checkWebDist(distDir);
+    assert.equal(rootImmutable.ok, false);
+    assert.ok(rootImmutable.errors.some((e) => e.includes('must not mark /* as immutable')));
+
+    writeFileSync(join(distDir, '_headers'), readFileSync(SOURCE_HEADERS));
+    mkdirSync(join(distDir, 'fonts', 'inter'), { recursive: true });
+    writeFileSync(join(distDir, 'fonts', 'inter', 'inter-latin-400-normal.woff2'), Buffer.from('wOF2'));
+    const htmlWithPreload = (preloadTag) =>
+      `<!doctype html><html><head>${preloadTag}</head><body><div id="app"></div><script type="module" src="/assets/index-abc.js"></script></body></html>`;
+    writeFileSync(
+      join(distDir, 'index.html'),
+      htmlWithPreload('<link rel="preload" href="/fonts/inter/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />'),
+    );
+    const ok = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
+    assert.equal(ok.ok, true, ok.errors.join('\n'));
+
+    writeFileSync(
+      join(distDir, 'index.html'),
+      htmlWithPreload('<link rel="preload" href="/fonts/inter/missing.woff2" as="font" type="font/woff2" />'),
+    );
+    const bad = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.some((e) => e.includes('missing crossorigin attribute')));
+    assert.ok(bad.errors.some((e) => e.includes('preloads missing asset: /fonts/inter/missing.woff2')));
   });
 });
 

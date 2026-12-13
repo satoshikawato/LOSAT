@@ -31,12 +31,21 @@ describe('_headers', () => {
     );
   });
 
-  it('lets browsers keep the engine modules, whose names carry their digest, and nothing else', () => {
-    const engine = pathHeaders('/engine/losat-web-threads-0123456789abcdef.wasm');
-    expect(engine['Cache-Control']).toBe('public, max-age=31536000, immutable');
-    expect(engine['Cross-Origin-Embedder-Policy']).toBe('require-corp');
+  it('lets browsers keep immutable engine modules, hashed assets, and static fonts, while HTML and metadata revalidate', () => {
+    for (const path of [
+      '/engine/losat-web-threads-0123456789abcdef.wasm',
+      '/assets/index-01234567.js',
+      '/assets/index-01234567.css',
+      '/fonts/inter/inter-latin-400-normal.woff2',
+    ]) {
+      const headers = pathHeaders(path);
+      expect(headers['Cache-Control']).toBe('public, max-age=31536000, immutable');
+      expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
+    }
+
+    expect(pathHeaders('/')['Cache-Control']).toBeUndefined();
     expect(pathHeaders('/index.html')['Cache-Control']).toBeUndefined();
-    expect(pathHeaders('/assets/index.js')['Cache-Control']).toBeUndefined();
+    expect(pathHeaders('/manifest.webmanifest')['Cache-Control']).toBeUndefined();
   });
 
   it('applies the rules that match a path in file order: exact paths and prefixes before a final *', () => {

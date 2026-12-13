@@ -11,9 +11,8 @@
 //! The walks give the reference's result for every extension (the unit test of `search_init.rs`
 //! compares them with the reference in one process, with every matrix), so the property under test
 //! is that the report does not depend on the switch, with BLOSUM62 and with other matrices
-//! (BLOSUM45, PAM30: the side that a matrix without a byte table would have taken before the
-//! switch acted on every matrix); that reports equal NCBI's is the business of the fixture
-//! comparisons. `LOSAT_X_REACH` records no side of the switch. The input (the first 40 proteins of
+//! (BLOSUM45, PAM30, each with its own byte table); that reports equal NCBI's is the business of
+//! the fixture comparisons. `LOSAT_X_REACH` records no side of the switch. The input (the first 40 proteins of
 //! AvCLPV against its genome) gives extensions and HSPs.
 
 use std::path::{Path, PathBuf};
@@ -87,7 +86,7 @@ impl Inputs {
             .arg(fasta("AvCLPV.fasta"))
             .args(["-matrix", matrix])
             .args(if matrix == "BLOSUM45" {
-                // LOSAT's TBLASTN takes BLOSUM45 with these (its message for other values).
+                // The options this case has run with since the test was written.
                 &["-word_size", "2", "-comp_based_stats", "0"][..]
             } else {
                 &[][..]

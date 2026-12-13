@@ -1652,7 +1652,7 @@ enum SetUpRead {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-119
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_loc_mapper.cpp:100
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3135-3195
-// NCBI reference (598d8ae6): c++/src/objects/seqloc/seq_id_tree.cpp:1597-1603
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1597-1603
 /// BLASTN's test of a pair of an accession with and without a version in one query scope (item
 /// b5-2w of line RG-KB). NCBI's set-up of a batch masks each searched query with DUST, and only
 /// where DUST finds an interval maps the masks with a `CSeq_loc_Mapper`, which asks the scope for

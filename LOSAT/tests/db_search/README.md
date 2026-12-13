@@ -3567,10 +3567,13 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
 - `qnn_wsev_v12.fna` and `v21` (the same ids as DNA, against `gb|KCW91004|` of `kcn`): BLASTN writes the `.2` record
   (formats `0`, `5`, `f6t`); `qnn_wsev_v11.fna` (row `db.x73.bn.wsev.v11.f0`): NCBI fails as in `bn.sev.f0` (exit 3),
   and LOSAT fails alike. `db.x73.ps.wsev.v12.*` and `ps.wsev.u1.*` (`psiblast`, formats `0` and `f6t`): as in BLASTP.
-- Still refused, where NCBI writes the record: the same accession with and without its version in BLASTN (`u1`, `1u`),
-  a name with and without an accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, in any program), `pir||KCPIR7` beside
-  `gb|KCPIR7.1|` in BLASTP (handles of two trees), and these ids in `tblastn` and `blastx` (a protein query with the
-  id of a DNA database sequence, made-up input). No row is frozen for them.
+- Still refused, where NCBI writes the record: `pir||KCPIR7` beside `gb|KCPIR7.1|` in BLASTP (handles of two trees,
+  whose choice follows NCBI's heap addresses), and these ids in `tblastn` and `blastx` (a protein query with the id of a
+  DNA database sequence, made-up input). No row is frozen for them. Item b5-2w: two queries of a name with and without an
+  accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, cells `na`, `an`, in any program) and BLASTN's two queries of an
+  accession with and without its version (`u1`, `1u`) are two records, as NCBI writes them; BLASTN refuses such a pair
+  only where DUST masks letters of the searched record with the version (NCBI then writes a warning of its scope, or
+  reads the other record's letters and fails, by their order).
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 

@@ -670,11 +670,13 @@ fn a_refused_batch_knows_the_records_that_ncbis_set_up_reads_as_their_own() {
         setup_records("BLASTP", &[b">q1\nMK\n", b">q1\nMKV\n"]),
         None
     );
-    // A record with a new id and an earlier one, or an earlier one's name with an accession.
+    // A record with a new id and an earlier one.
     let batch: &[u8] = b">q1\nMKV\n>q2\nMKV\n>gi|5|lcl|q1\nMK\n";
     assert_eq!(setup_records("BLASTP", &[batch]), None);
+    // An earlier one's name with an accession: two records, each set up by its own handle (item
+    // b5-2w of line RG-KB): the batch is searched.
     let batch: &[u8] = b">gb||NAMEA\nMKV\n>gb|AAA00007.1|NAMEA\nMK\n";
-    assert_eq!(setup_records("BLASTP", &[batch]), None);
+    assert!(batch_refusal("BLASTP", &[batch]).is_none());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395

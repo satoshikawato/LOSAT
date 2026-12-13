@@ -81,8 +81,8 @@ pub fn print_summary() {
 /// `s_blast_aa_scan_subject_one_range` with the presence test
 /// made branch-free (see the module text). Same arguments, same result, same `s_range`;
 /// `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries. Unlike that function, this
-/// scan does not check that the scan range lies in `subject` or that its letter codes are below
-/// 28; the caller keeps both.
+/// scan does not check that the scan range lies in `subject`, and it reads the presence vector
+/// unchecked, so its letter codes must be below 28; the caller keeps both.
 pub(crate) fn x_scan_one_range_bf(
     lookup: &BlastAaLookupTable,
     subject: &[u8],

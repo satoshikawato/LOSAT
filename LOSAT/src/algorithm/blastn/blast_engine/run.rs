@@ -6370,7 +6370,7 @@ fn write_custom_tabular(
     warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
 ) -> Result<()> {
-    use super::super::tabular::{write_blastn_tabular, BlastnTabular};
+    use super::super::tabular::BlastnTabular;
     use crate::algorithm::common::tabular::TabularSubjects;
     let needs = spec.needs();
     let record_length = |s_idx: usize| {
@@ -6501,7 +6501,15 @@ fn write_custom_tabular(
         app: report.app,
         names: names.as_ref(),
     };
-    write_blastn_tabular(&tab, hit_lists, writer, warnings, probe)
+    super::super::x_tab_par::write_tabular(
+        report.x_tab_pool,
+        &tab,
+        hit_lists,
+        subject_ids,
+        writer,
+        warnings,
+        probe,
+    )
 }
 
 /// `settings` are the NCBI application settings that LOSAT reproduces

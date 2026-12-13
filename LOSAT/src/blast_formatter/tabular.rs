@@ -990,8 +990,11 @@ fn repeated_bioseq(
 /// (`relation::loaded_find`), and of several the one that the scope takes among the handles
 /// found (`relation::weak_match_choice`: an accession without a version finds its highest
 /// version, as the archive lists it, line DBID item s7wk-a11), a handle's Bioseq being the first
-/// added of its holders, of which equal copies are one (`scope_index`); several where that choice
-/// is not sure or two Bioseqs that are not equal hold one handle. A `pir` or `prf` accession alone
+/// added of its holders (`x_FindBestTSE`: equal copies are one, `scope_index`, and any other
+/// holder after the first is not the scope's, `first_added_finds`: probe of line WQA-AR item D75,
+/// NCBI BLAST+ 2.17.0 blast_formatter rc 0 in 15 formats for copies of one id that differ in the
+/// title or the letters, in either order, and for three copies); several where that choice is
+/// not sure. A `pir` or `prf` accession alone
 /// that packs, such as `pir|AB12|`, finds a Bioseq that holds that name alone (`gb||AB12`) where
 /// no handle of the name's tree holds an unpacked accession of its prefix at the lookup (line
 /// RG-F3 item WKF): NCBI's own archive carries such an id (its `-subject` run lists a record
@@ -1003,13 +1006,30 @@ fn repeated_bioseq(
 /// find, where none of its ids is surely found; of several, any such handle.
 fn subject_finds(
     index: &ScopeIndex,
+    added: &OnceCell<AddedHandles>,
     subjects: &[Bioseq<'_>],
     own: &OwnKeys,
     id: &ParsedSeqId,
     blockers: NameBlockers<'_>,
 ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
-    if let Some(found) = index.finds_itself(own) {
-        return Ok(Some(found));
+    match index.finds_itself(own) {
+        None => {}
+        // Two Bioseqs that are not equal hold the id's own key: the scope finds the first added,
+        // as for the query Bioseqs (`first_added_finds`).
+        Some(Finds::Several) => {
+            return Ok(first_added_finds(
+                index,
+                added,
+                subjects.iter().enumerate().flat_map(|(at, bioseq)| {
+                    bioseq.ids().map(move |id| (at, id))
+                }),
+                |at| subjects[at].ids(),
+                own,
+                id,
+                blockers,
+            ));
+        }
+        found => return Ok(found),
     }
     let found = index.found_weakly(id, blockers);
     if found.is_none() {
@@ -1042,10 +1062,10 @@ fn subject_finds(
                 LoadedFind::NotFound => continue,
                 LoadedFind::Unsure => return Err(subject_unsure()),
             }
-            match held.iter().find(|&&(other, _)| one_handle(other, id_held)) {
-                None => held.push((id_held, at)),
-                Some(&(_, first)) if subjects[first].value().value == bioseq.value().value => {}
-                Some(_) => return Ok(found),
+            // A handle that several Bioseqs hold is the first added one's (`x_FindBestTSE`),
+            // whether the others are equal to it or not.
+            if !held.iter().any(|&(other, _)| one_handle(other, id_held)) {
+                held.push((id_held, at));
             }
         }
     }
@@ -1053,6 +1073,36 @@ fn subject_finds(
         return Ok(None);
     }
     Ok(weak_match_choice(&held).map_or(found, |at| Some(Finds::One(at))))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-938
+/// What NCBI's scope finds for `id`, whose own keys are `own` ([`OwnKeys::of`]), among Bioseqs
+/// that `CScope::AddBioseq` added one by one (`index`: the request's query Bioseqs, or its
+/// `-subject` Bioseqs): of the Bioseqs that hold the id's own handle the first added
+/// (`x_FindBestTSE`: every added Bioseq's ids are resolved from its add, and the blob order of
+/// the static TSEs is the order of the adds, `x_IsBetter`), whether the others are equal to it or
+/// not (`ScopeIndex::finds_first_added_own`); where the keys find several, the holder of the
+/// handle or the better handle (`AddedHandles::finds`). `added` is made by the first lookup that
+/// needs it, of the `all` ids of the Bioseqs in the order added (`ids_of` gives those of one).
+fn first_added_finds<'i, I>(
+    index: &ScopeIndex,
+    added: &OnceCell<AddedHandles>,
+    all: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+    ids_of: impl Fn(usize) -> I,
+    own: &OwnKeys,
+    id: &ParsedSeqId,
+    blockers: NameBlockers<'_>,
+) -> Option<Finds>
+where
+    I: IntoIterator<Item = &'i ParsedSeqId>,
+{
+    match index.finds_first_added_own(own, id, blockers) {
+        Some(Finds::Several) => added
+            .get_or_init(|| AddedHandles::new(all, &ids_of))
+            .finds(id, blockers, ids_of),
+        found => found,
+    }
 }
 
 /// LOSAT's words for a `-subject` Bioseq that NCBI's scope finds for a Seq-id or not by the other
@@ -1093,7 +1143,8 @@ fn start_handles(
 /// earlier one that the scope finds for its first id adds none (`repeated_bioseq`), as the copy
 /// of an earlier record that NCBI's archive lists in the place of a record whose id finds it
 /// (`report::db_subject::archive_listed`, line DBID item s7wk-a11); any other two Bioseqs of one
-/// id stay several.
+/// id are both added, and the scope finds the first added of them (`subject_finds`,
+/// `first_added_finds`).
 /// Each id's own keys are made once, for the test and the add.
 pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
     let mut index = ScopeIndex::default();
@@ -1139,6 +1190,8 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The handles of the query Bioseqs' text ids, made by the first lookup whose keys find
     /// several of them (`queries_holding`).
     added_handles: OnceCell<AddedHandles>,
+    /// The same of the `-subject` Bioseqs (`subject_finds`).
+    added_subject_handles: OnceCell<AddedHandles>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
@@ -1286,6 +1339,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subjects,
             subject_ids,
             added_handles: OnceCell::new(),
+            added_subject_handles: OnceCell::new(),
             handles: handles.map(RefCell::new),
             bioseqs_found: Vec::new(),
         };
@@ -1415,15 +1469,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
-        match self.query_ids.finds_first_added_own(own, id, blockers) {
-            Some(Finds::Several) => self
-                .added_handles
-                .get_or_init(|| {
-                    AddedHandles::new(self.query_bioseq_ids(), |at| self.query_ids_of(at))
-                })
-                .finds(id, blockers, |at| self.query_ids_of(at)),
-            found => found,
-        }
+        first_added_finds(
+            &self.query_ids,
+            &self.added_handles,
+            self.query_bioseq_ids(),
+            |at| self.query_ids_of(at),
+            own,
+            id,
+            blockers,
+        )
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -1598,7 +1652,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
         self.with_blockers(|blockers| {
-            subject_finds(&self.subject_ids, self.subjects, own, id, blockers)
+            subject_finds(
+                &self.subject_ids,
+                &self.added_subject_handles,
+                self.subjects,
+                own,
+                id,
+                blockers,
+            )
         })
     }
 
@@ -4616,10 +4677,11 @@ pub(super) fn located_queries<'r>(
         let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
             NameBlockers::Known(held, held.now())
         });
+        let added = OnceCell::new();
         let mut out = Vec::new();
         for id in ids() {
             let id = id?;
-            match subject_finds(&index, subjects, &OwnKeys::of(id), id, blockers)
+            match subject_finds(&index, &added, subjects, &OwnKeys::of(id), id, blockers)
                 .map_err(|what| refused_in(format, &what))?
             {
                 Some(Finds::One(at)) => {

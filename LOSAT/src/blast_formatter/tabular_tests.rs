@@ -911,6 +911,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         let id = id(text);
         subject_finds(
             &scope_index(subjects),
+            &OnceCell::new(),
             subjects,
             &OwnKeys::of(&id),
             &id,
@@ -933,6 +934,78 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
     // GenBank v2 and EMBL v2 with other letters: neither is the better.
     let other = [bioseqs[0], bioseqs[2], bioseqs[5]];
     assert_eq!(finds(&other, "gb|LOCUSV|"), Ok(Some(Finds::Several)));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-938
+/// Line WQA-AR item D75 (2026-12-14, NCBI BLAST+ 2.17.0 blast_formatter, `tests/blast_formatter`
+/// rows `d75_*`, rc 0 in every format, each run twice with identical bytes): of two or three
+/// `-subject` Bioseqs of one Seq-id that are not equal (another title, other letters), in either
+/// order, the scope finds the first added, for the id itself, for the same id without its version
+/// and for another database's form of it (`gb||LOCUSY` and `emb||LOCUSY`; `gb|AB000011.3|`,
+/// `gb|AB000011|` and `emb|AB000011.3|`, one handle).
+#[test]
+fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {id} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+             \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let name = "genbank { name \"LOCUSY\" }";
+    let v3 = "genbank { accession \"AB000011\", version 3 }";
+    let e3 = "embl { accession \"AB000011\", version 3 }";
+    let seqs = [
+        seq(name, "MKVL"),
+        seq(name, "MKVA"),
+        seq(name, "MKVC"),
+        seq(v3, "MKVL"),
+        seq(v3, "MKVA"),
+        seq(e3, "MKVC"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let bioseqs: Vec<Bioseq<'_>> = (0..seqs.len())
+        .map(|n| {
+            let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+            Bioseq::of(item.choice().1)
+        })
+        .collect();
+    let finds = |at: &[usize], text: &str| {
+        let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
+        let id = seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .unwrap();
+        subject_finds(
+            &scope_index(&subjects),
+            &OnceCell::new(),
+            &subjects,
+            &OwnKeys::of(&id),
+            &id,
+            NameBlockers::Unknown,
+        )
+    };
+    for id in ["gb||LOCUSY", "emb||LOCUSY"] {
+        assert_eq!(finds(&[0, 1], id), Ok(Some(Finds::One(0))), "{id}");
+        assert_eq!(finds(&[1, 0], id), Ok(Some(Finds::One(0))), "{id}");
+        assert_eq!(finds(&[0, 1, 2], id), Ok(Some(Finds::One(0))), "{id}");
+        assert_eq!(finds(&[0, 0, 2], id), Ok(Some(Finds::One(0))), "{id}");
+    }
+    for id in ["gb|AB000011.3|", "gb|AB000011|", "emb|AB000011.3|"] {
+        assert_eq!(finds(&[3, 4], id), Ok(Some(Finds::One(0))), "{id}");
+        assert_eq!(finds(&[4, 3], id), Ok(Some(Finds::One(0))), "{id}");
+        assert_eq!(finds(&[3, 4, 5], id), Ok(Some(Finds::One(0))), "{id}");
+        assert_eq!(finds(&[5, 3], id), Ok(Some(Finds::One(0))), "{id}");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
@@ -988,6 +1061,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         let id = id(text);
         subject_finds(
             &scope_index(&subjects),
+            &OnceCell::new(),
             &subjects,
             &OwnKeys::of(&id),
             &id,

@@ -34,8 +34,9 @@ fn the_version_is_losat_s() {
     assert_eq!((status, err), (0, String::new()));
     assert!(
         out.starts_with(&format!(
-            "convert2blastmask: {}\n Package: LOSAT ",
-            crate::wording::LOSAT_VERSION
+            "convert2blastmask: {}{}\n Package: LOSAT ",
+            crate::wording::NCBI_VERSION,
+            crate::wording::VERSION_LINE_SUFFIX
         )),
         "{out}"
     );
@@ -53,7 +54,7 @@ fn the_full_versions_are_blast_s() {
     ] {
         assert_eq!(
             run_words(&["-out", word], b""),
-            (0, print(request, "convert2blastmask"), String::new()),
+            (0, print(request, &TOOL), String::new()),
             "{word}"
         );
     }

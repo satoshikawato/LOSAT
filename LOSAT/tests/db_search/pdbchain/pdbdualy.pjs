@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "pdbdualy",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pdbdualy",
+  "number-of-letters": 640,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-09T14:39:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1179,
+  "bytes-to-cache": 740,
+  "files": [
+    "pdbdualy.phr",
+    "pdbdualy.pin",
+    "pdbdualy.pog",
+    "pdbdualy.psd",
+    "pdbdualy.psi",
+    "pdbdualy.psq"
+  ]
+}

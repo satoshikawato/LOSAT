@@ -431,8 +431,9 @@ impl InitConfig {
         self.file.registry()
     }
 
-    /// Whether every call throws (`registry`: a file whose read throws), so that every id URL
-    /// of the report fails (`map_protocol`, `local_id_url`).
+    /// Whether the file's read throws (`registry`): then every id URL of the report throws
+    /// (`map_protocol`, `local_id_url`, `html_ids::id_url`), and every heading of a `-html`
+    /// pairwise report, whose ids are links.
     pub(crate) fn throws(&self) -> bool {
         matches!(self.file, ConfigFile::Throws { .. })
     }

@@ -43,8 +43,11 @@ export type SaveCountsResult =
 export interface CountsState {
   /** The saved copy of each taxonomy ID that was looked up (partial or complete); null when there is none. */
   readonly saved: Readonly<Record<string, CountsCopy | null>>;
-  /** The download in progress, or the one that failed. */
-  readonly load?: { readonly taxid: number; readonly progress: CountsLoad };
+  /**
+   * The download in progress, or the one that failed. `stopped`: Cancel (or another ID, or Delete) stopped it while
+   * it still writes what came; its progress stays, without Cancel, until it has read that part back.
+   */
+  readonly load?: { readonly taxid: number; readonly progress: CountsLoad; readonly stopped?: true };
   /** Browser-made counts saves currently being written by this tab, keyed by taxonomy ID. */
   readonly saving: Readonly<Record<string, { readonly run: number }>>;
   /** The taxonomy IDs whose file this tab holds and the browser does not keep (no OPFS or no Web Locks). */
@@ -131,6 +134,19 @@ export class CountsLoader {
   private listRead = 0;
   /** The number of the latest read or state update per taxonomy ID: an earlier read that ends later is dropped. */
   private readonly taxidRead = new Map<number, number>();
+  /**
+   * The line that a download shows (its progress, or its failure), until it ends. `held`: a read-back is still to come
+   * after a stop (the download sent its request, or it waits for a stopped download that has one to come), so a stop
+   * keeps the line and the end of the download takes it away.
+   */
+  private shown: { readonly op: AbortController; readonly load: NonNullable<CountsState['load']>; readonly held: boolean } | undefined;
+  /**
+   * The downloads whose last line was held: one stopped there still has a read-back to come. A stopped download shows
+   * no line any more, so its entry is final. Stopped in its request, it reads back what it saved; in its wait, it is in
+   * the set only when the download it waits for is, and it ends after that one; in its look-up before the request
+   * (even after a held wait), it reads nothing back and is not in the set.
+   */
+  private readonly heldOps = new WeakSet<AbortController>();
 
   constructor(private readonly deps: CountsDeps) {
     deps.changes?.subscribe((taxid) => this.onRemoteChange(taxid));
@@ -195,26 +211,48 @@ export class CountsLoader {
     this.cancel();
     const controller = new AbortController();
     this.running = controller;
-    // A download of the ID that was stopped (Cancel, another ID) still lets go of it: start after it.
-    const before = active?.kind === 'download' ? active.done : undefined;
-    if (before !== undefined) this.update({ load: { taxid, progress: { state: 'reading' } } });
+    // A download of the ID that was stopped (Cancel, another ID) still lets go of it: start after it. The wait is held
+    // only when that download was stopped on a held line, so that it has a read-back to come; one stopped in its
+    // look-up before the request reads nothing back, even when it waited on a held line before.
+    const before = active?.kind === 'download' ? active : undefined;
+    if (before !== undefined) this.show(taxid, controller, { state: 'reading' }, this.heldOps.has(before.op));
     const done: Promise<void> = (async () => {
-      if (before !== undefined) await before.catch(() => undefined);
-      if (controller.signal.aborted) {
-        this.releaseWriting(taxid, controller);
-        return;
+      try {
+        if (before !== undefined) await before.done.catch(() => undefined);
+        if (controller.signal.aborted) {
+          this.releaseWriting(taxid, controller);
+          return;
+        }
+        await this.load(taxid, controller);
+      } finally {
+        this.ended(controller);
       }
-      await this.load(taxid, controller);
     })();
     this.writing.set(taxid, { kind: 'download', op: controller, done });
     this.track(done);
   }
 
-  /** Stops the running download; what was saved stays. */
+  /**
+   * Stops the running download; what was saved stays. A download that sent its request (or waits for a
+   * stopped one that did) keeps its progress, without Cancel, until it has read back what it saved (`ended`), so
+   * that the line goes from the progress to the saved part and Continue in one change, and never shows
+   * the line of before ("Downloads …") for a moment. Any other line (the look-up before the request, a
+   * failure, a line no download shows any more) goes at once.
+   */
   cancel(): void {
     this.running?.abort();
     this.running = undefined;
-    if (this.state.get().load !== undefined) this.update({ load: undefined });
+    const load = this.state.get().load;
+    if (load === undefined) return;
+    const shown = this.shown;
+    if (shown === undefined || !shown.held || load !== shown.load) {
+      this.update({ load: undefined });
+      return;
+    }
+    if (load.stopped) return;
+    const stopped = { ...load, stopped: true as const };
+    this.shown = { ...shown, load: stopped };
+    this.update({ load: stopped });
   }
 
   /** Removes the saved copy of a taxonomy ID, here and in the other tabs. */
@@ -445,10 +483,17 @@ export class CountsLoader {
     try {
       const { signal } = controller;
       const url = countsUrl(taxid);
-      const progress = (next: CountsLoad) => {
-        if (!signal.aborted) this.update({ load: { taxid, progress: next } });
+      // Only the request has a read-back to come after a stop: the look-up before it and a failure go at once on Cancel.
+      const progress = (next: CountsLoad) => this.show(taxid, controller, next, next.state === 'downloading');
+      // A download that ended without the whole file: what it saved is read back before the failure is
+      // shown, so that the line goes from the progress to the failure with the saved part and Continue
+      // in one change, and never shows the failure beside the line of before ("Downloads …"). A stop
+      // (Cancel, or another download) shows no failure: what came stays, and the end of the download
+      // (`ended`) takes the progress away after this read.
+      const stopped = async (failure: string): Promise<void> => {
+        await this.reread(taxid);
+        progress({ state: 'failed', message: failure });
       };
-      const fail = (message: string) => progress({ state: 'failed', message });
       this.update({ note: undefined, ...(this.state.get().refusal?.taxid === taxid ? { refusal: undefined } : {}) });
       progress({ state: 'reading' });
       // A copy being deleted is gone first.
@@ -476,15 +521,13 @@ export class CountsLoader {
         );
       } catch (error) {
         releaseWriting();
-        // A stop (Cancel, or another download) left what came; a failure names the site.
-        if (!signal.aborted) fail(`The counts could not be downloaded from ${COUNTS_HOST}: ${failureText(error).message}`);
-        await this.reread(taxid);
+        // A failure names the site.
+        await stopped(`The counts could not be downloaded from ${COUNTS_HOST}: ${failureText(error).message}`);
         return;
       }
       releaseWriting();
       if (!result.ok) {
-        if (!signal.aborted) fail(problem(result, taxid));
-        await this.reread(taxid);
+        await stopped(problem(result, taxid));
         return;
       }
       if (!result.kept) {
@@ -495,6 +538,27 @@ export class CountsLoader {
     } finally {
       releaseWriting();
     }
+  }
+
+  /** Shows the progress or the failure of a download, unless it was stopped; `held` as in `shown`. */
+  private show(taxid: number, op: AbortController, progress: CountsLoad, held: boolean): void {
+    if (op.signal.aborted) return;
+    const load = { taxid, progress };
+    this.shown = { op, load, held };
+    if (held) this.heldOps.add(op);
+    else this.heldOps.delete(op);
+    this.update({ load });
+  }
+
+  /**
+   * A download ended. One that was stopped (Cancel, another ID, Delete) takes its progress away now,
+   * after it read back what it saved, unless the line shows something else since.
+   */
+  private ended(op: AbortController): void {
+    const shown = this.shown;
+    if (shown?.op !== op) return;
+    this.shown = undefined;
+    if (op.signal.aborted && this.state.get().load === shown.load) this.update({ load: undefined });
   }
 
   /** The file is whole: the draft reads it from here on. */

@@ -1774,6 +1774,72 @@ fn a_translated_rows_leading_gap_takes_the_rows_strand() {
     );
 }
 
+/// A TBLASTN row that runs past the end of the record it is given in (`blast_formatter`'s row of
+/// the protein Bioseq that NCBI's scope finds for a nucleotide row) rebuilds the Seq-align's
+/// segments in a record that ends with it, as the searched record's do. The numbers are those of
+/// query p2's section of `tests/blast_formatter/in/kb12h_tn_a700_db.asn` (NCBI BLAST+ 2.17.0,
+/// tblastn `-db`): the HSP of p2 (700 letters) on the minus strand of the database's p2 (1,100
+/// nucleotides) at 904..966 with a gap of 4 in the query, which outfmt 0 shows in frame +1
+/// (`s_GetFrame` of 965 in the 700 letters, `PairwiseHit::shown_subject_frame`).
+#[test]
+fn a_translated_row_past_its_records_end_keeps_the_seq_aligns_segments() {
+    use super::seqalign::{translated_row_segments, Segments, Strand};
+    let hit = crate::common::Hit {
+        identity: 0.0,
+        length: 21,
+        mismatch: 17,
+        gapopen: 1,
+        q_start: 398,
+        q_end: 414,
+        s_start: 966,
+        s_end: 904,
+        e_value: 0.8,
+        bit_score: 19.2,
+        num_ident: 0,
+        query_frame: 0,
+        query_length: 700,
+        q_idx: 1,
+        s_idx: 0,
+        raw_score: 38,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(vec![Sub(11), Del(4), Sub(6)]),
+        num_positives: 0,
+    };
+    let rebuilt = |subject: (i8, usize)| {
+        let mut segments = Segments::default();
+        translated_row_segments(&hit, None, Some(subject), &mut segments);
+        (
+            segments
+                .stored_starts()
+                .pairs()
+                .flatten()
+                .collect::<Vec<_>>(),
+            segments.lens().to_vec(),
+            segments.strands().to_vec(),
+        )
+    };
+    let (none, minus) = (Strand::Unknown, Strand::Minus);
+    let seq_align = (
+        vec![397, 933, -1, 921, 408, 903],
+        vec![11, 4, 6],
+        vec![none, minus, none, minus, none, minus],
+    );
+    // The frame that `hsp_core` gives the row (`GetFrame` of 965 in a record of 966), with the
+    // Bioseq's 700 letters, and the searched record's frame and 1,100 nucleotides.
+    assert_eq!(rebuilt((-1, 700)), seq_align);
+    assert_eq!(rebuilt((-3, 1100)), seq_align);
+    let mut shown = crate::report::pairwise::PairwiseHit::from(hit.clone());
+    shown.subject_frame = Some(-1);
+    shown.subject_length = Some(700);
+    assert_eq!(shown.shown_subject_frame(), Some(1));
+    shown.subject_length = Some(1100);
+    assert_eq!(shown.shown_subject_frame(), Some(-1));
+}
+
 #[test]
 fn gapped_row_range_and_aln_vec_row_gaps_only() {
     use super::seqalign::{aln_vec_row_gaps_only, gapped_row_range, AlignRow, RowRangeError};

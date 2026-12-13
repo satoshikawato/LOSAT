@@ -381,7 +381,7 @@ struct RoundsRun<'r> {
     modes: RoundModes,
     xml2_carries: &'r crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
-    record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
+    record_hits: &'r super::RunRecords,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -757,7 +757,7 @@ fn round_reports<'r>(
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
     xml2_carries: Option<&'r crate::algorithm::blastp::held_report::HeldCarries>,
-    record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
+    record_hits: &'r super::RunRecords,
 ) -> BlastpReports<'r> {
     BlastpReports {
         reader_warnings,
@@ -781,6 +781,7 @@ fn round_reports<'r>(
         x_plan_blocks: false,
         domain_results: None,
         record_hits: Some(record_hits),
+        delta_result: None,
         batch_pass: &[],
         pass_made: false,
         batch_others: super::BatchOthers::default(),
@@ -995,7 +996,8 @@ impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
 /// Writes one `Blast4-archive` for a deltablast round-1 query batch across all its `(query,
 /// subject)` calls: `ka-blocks` and `search-stats` come from the batch's first result
 /// (`(*results)[0]`), while `EffectiveSearchSpace` in `algorithm-options` is the space left in the
-/// shared options handle by the batch's last query (`prefetched.last()`).
+/// shared options handle by the batch's last query (`prefetched.last()`). Its `-subject` records
+/// are listed as `listing` (the run's, `RunRecords::listing`).
 #[allow(clippy::too_many_arguments)]
 fn write_delta_batch_archive(
     args: &ResolvedBlastpArgs,
@@ -1005,6 +1007,7 @@ fn write_delta_batch_archive(
     searched_queries: &[FastaRecord],
     query_input: &seq_range::QueryInput,
     subject_source: BlastpSubjectSource<'_>,
+    listing: &crate::report::db_subject::ArchiveListing,
     prefetched: &[(
         DeltaCall<'_>,
         super::SearchedCall<'_>,
@@ -1062,7 +1065,8 @@ fn write_delta_batch_archive(
         database.map(|db| db.pairwise_database_masked(args.db_mask_resolved.as_ref()));
     let db_title = pairwise_database.as_ref().map(|p| p.definition.as_slice());
     let request_subjects = database.is_none().then(|| subject_source.fasta_records());
-    let requests = super::super::archive::requests(request_subjects, args.lcase_masking, None);
+    let requests = super::super::archive::requests(request_subjects, args.lcase_masking, None)
+        .with_listing(listing);
     let first_placement = query_input.placements.get(batch_queries.start);
     let batch_slice = &searched_queries[batch_queries];
     for format in outputs.formats.iter_mut() {
@@ -1145,11 +1149,12 @@ impl DeltaCall<'_> {
 /// Seq-ids, and the subjects of the calls after it that its walk loads with its own
 /// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
 /// of the run is XML), and, for each call, what the other calls give the prefetch
-/// (`BlastpReports::batch_others`): their Seq-aligns, which its `PRE_FETCH_SEQS_LIMIT` counts
-/// with the call's own (`blastp_seq_aligns`), and whether a subject of theirs fails it (a lookup
-/// that throws on the id): NCBI decides once for the batch, and writes the warning of its failed
-/// prefetch once, which the batch's first call with a subject of parsed Seq-ids does
-/// (`shared::PrefetchWarning`). None and zeros where the batch's calls search no database or are
+/// (`BlastpReports::batch_others`): whether a subject of theirs fails it (a lookup that throws on
+/// the id): NCBI decides once for the batch, and writes the warning of its failed prefetch once,
+/// which the batch's first call with a subject of parsed Seq-ids does
+/// (`shared::PrefetchWarning`). The batch's count of Seq-aligns, which its
+/// `PRE_FETCH_SEQS_LIMIT` counts, is `DeltaResult::batch_seq_aligns` (`search_delta_batch`), for
+/// `-db` and `-subject` alike. None and `false` where the batch's calls search no database or are
 /// one.
 fn batch_pass(
     run: &RoundsRun<'_>,
@@ -1165,25 +1170,21 @@ fn batch_pass(
     let Some(database) = run.subject_source.database().filter(|_| held.len() > 1) else {
         return (0, Vec::new(), vec![Default::default(); held.len()]);
     };
-    let own: Vec<(usize, bool)> = held
+    let own: Vec<bool> = held
         .iter()
         .map(|(_, searched)| {
             let ranks = super::database::ListedTitles::reported_ranks(&searched.hit_lists);
-            let fails = searched.titles.as_ref().is_some_and(|titles| {
+            searched.titles.as_ref().is_some_and(|titles| {
                 BatchPrefetch::prefetch_fails_among(
                     ranks.map(|rank| titles.parsed().get(rank).and_then(Option::as_deref)),
                 )
-            });
-            let gapped = !searched.args.ungapped;
-            (super::blastp_seq_aligns(&searched.hit_lists, gapped), fails)
+            })
         })
         .collect();
-    let total: usize = own.iter().map(|&(seq_aligns, _)| seq_aligns).sum();
-    let failing = own.iter().filter(|&&(_, fails)| fails).count();
+    let failing = own.iter().filter(|&&fails| fails).count();
     let others: Vec<super::BatchOthers> = own
         .iter()
-        .map(|&(seq_aligns, fails)| super::BatchOthers {
-            seq_aligns: total - seq_aligns,
+        .map(|&fails| super::BatchOthers {
             prefetch_fails: failing > usize::from(fails),
         })
         .collect();
@@ -1266,7 +1267,7 @@ struct DomainCall<'d> {
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
     xml2_carries: &'d crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
-    record_hits: &'d std::sync::Mutex<crate::report::db_subject::RecordHits>,
+    record_hits: &'d super::RunRecords,
     /// Another query's report follows the section in its batch: with rounds, the first query's
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
@@ -1387,6 +1388,7 @@ impl DomainCall<'_> {
                 db_walk,
             }),
             record_hits: Some(self.record_hits),
+            delta_result: None,
             batch_pass: &[],
             pass_made: false,
             batch_others: super::BatchOthers::default(),
@@ -1702,6 +1704,9 @@ fn search_delta_batch(
             }
         };
         let mut pieces = subject_results(searched, results).into_iter();
+        // The result's index among its query's results is its index in `held` modulo `results`
+        // (the prefetch's `DeltaResult::first_subject`).
+        debug_assert_eq!(held.len() % results, 0);
         held.push((call, pieces.next().expect("a round's first result")));
         let records = subject_source.fasta_records();
         for (subject, searched) in pieces.enumerate().map(|(at, searched)| (at + 1, searched)) {
@@ -1710,6 +1715,7 @@ fn search_delta_batch(
                 BlastpSubjectSource::Fasta(&records[subject..subject + 1]),
                 seq_range::Placements(subjects.placements.get(subject).into_iter().collect()),
             );
+            debug_assert_eq!(held.len() % results, subject);
             held.push((call, searched));
         }
         if index == 0 {
@@ -1781,6 +1787,28 @@ fn search_delta_batch(
     // formatted before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
     let mut prefetched: Vec<(DeltaCall<'_>, _, _)> = Vec::with_capacity(held.len());
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+    // The round's prefetch is one of the batch's results, all of its queries' and subjects', whose
+    // Seq-aligns it counts together (`DeltaResult`; probes dlL4 and dlL5 of line DBID item
+    // s7wk-dl, `blastdb-ids-20261021/R/ad71/s7dl/probe/`: 5 Seq-aligns of two queries read one by
+    // one at a limit of 4, prefetch at 5).
+    let batch_seq_aligns: usize = held
+        .iter()
+        .map(|(_, searched)| super::blastp_seq_aligns(&searched.hit_lists, !searched.args.ungapped))
+        .sum();
+    // The ids of the run's records, which each result's call refuses by (`DeltaResult`), made
+    // once for the batch (line DBID item s7wk-dl, review 1 B1); none where the run's reads cannot
+    // be refused (`RunRecords::refusable`), whose calls refuse by no ids.
+    let run_believed: Vec<_> = if record_hits.refusable {
+        subject_source
+            .fasta_records()
+            .iter()
+            .map(FastaRecord::believed)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let phases = if one_round {
         [false, true]
     } else {
@@ -1813,6 +1841,7 @@ fn search_delta_batch(
             outputs.formats.iter().map(|format| format.outfmt),
         );
         let (pass_call, pass, others) = batch_pass(run, scope_records, &mut held, xml);
+        let last = held.len().saturating_sub(1);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
             // The first query's round-1 outcome, which its call's prefetch has made by now
@@ -1857,6 +1886,15 @@ fn search_delta_batch(
                 reports.pass_made = one_round && !args.parse_deflines;
             }
             reports.batch_others = others[at];
+            reports.delta_result = Some(super::DeltaResult {
+                batch_seq_aligns,
+                run_believed: &run_believed,
+                // `held` holds each query's `results` results in order (the first, then its later
+                // subjects'), so the result's index among its query's results is the run's index
+                // of its call's subject 0.
+                first_subject: at % results,
+                last: at == last,
+            });
             let done = prefetch_call(
                 searched,
                 record,
@@ -1929,6 +1967,7 @@ fn search_delta_batch(
         searched_queries,
         query_input,
         subject_source,
+        &record_hits.listing,
         &prefetched,
         last_searched,
         outputs,
@@ -2101,8 +2140,9 @@ fn run_queries(
     // sections theirs in a carry of their own (`HeldOf::Domain`: their `Hit`s are the domain
     // database's, which join their query's `-db` report, before its `Hit`s).
     let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
-    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
-    let record_hits = std::sync::Mutex::default();
+    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
+    // and the archive's listing of the records, made before the rounds' searches.
+    let record_hits = super::RunRecords::of_run(subject_source.fasta_records(), outputs);
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
     // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),

@@ -1022,7 +1022,10 @@ impl Document {
         let mut lookups = QueryLookups::new();
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
-        let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
+        let formats = inputs.formats();
+        let unheld = |id: &ParsedSeqId| -> Result<bool> {
+            Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
+        };
         let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
             matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
         };
@@ -1063,7 +1066,7 @@ impl Document {
                         // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
                         // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
                         if let HitSubject::Source(first) = group.subject {
-                            if inputs.database.is_none() && !unheld(sid) {
+                            if inputs.database.is_none() && !unheld(sid)? {
                                 let source = subjects.index_of(&inputs, &scope, sid)?;
                                 if source != first {
                                     group.own.push((group.aligns.len(), source));
@@ -1074,7 +1077,7 @@ impl Document {
                         group.rows.push(row);
                     }
                 } else {
-                    let source = if unheld(sid) {
+                    let source = if unheld(sid)? {
                         None
                     } else {
                         Some(subjects.index_of(&inputs, &scope, sid)?)

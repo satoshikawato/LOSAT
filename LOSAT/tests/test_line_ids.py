@@ -51,5 +51,12 @@ class LineMentionTest(unittest.TestCase):
         self.assertEqual(line_ids.ids_in("line NCBI's filtered header read"), set())  # not a line
 
 
+class FilesTest(unittest.TestCase):
+    def test_its_example_lines_are_not_citations(self) -> None:
+        # files() leaves this file out, as it leaves out the script itself: its example lines would
+        # count as citing lines in `list --all`.
+        self.assertEqual(line_ids.TESTS, Path(__file__).resolve())
+
+
 if __name__ == "__main__":
     unittest.main()

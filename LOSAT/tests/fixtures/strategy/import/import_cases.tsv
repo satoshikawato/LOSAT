@@ -866,6 +866,13 @@ D58.n__mol_other_autodef	blastn	-import_search_strategy {ss}/d58.n__mol_other_au
 D58.n__mol_notset_autodef	blastn	-import_search_strategy {ss}/d58.n__mol_notset_autodef.ss	0	88afd9d528bb594d	c7d9e175b47ef7bc
 D58.x__own_gb_tpa_tpg	blastp	-import_search_strategy {ss}/d58.x__own_gb_tpa_tpg.ss	0	77e8874221f300c4	1fc42b53917c7075
 D58.x__own_embl_tpa_tpe	blastp	-import_search_strategy {ss}/d58.x__own_embl_tpa_tpe.ss	0	472d2957fbc9ff80	1fc42b53917c7075
+# D58 rows (probe of 2026-12-13, NCBI BLAST+ 2.17.0, review r1 L1): an AutodefOptions user object on a titled query (its title
+# stays), and on untitled nucleotide queries that are a RefSeq contig (NT_) or TLS (GenerateDefline runs no CAutoDef).
+D58.n__autodef_own_title	blastn	-import_search_strategy {ss}/d58.n__autodef_own_title.ss	0	cb19348e908d5e4c	c7d9e175b47ef7bc
+D58.n__autodef_set_title	blastn	-import_search_strategy {ss}/d58.n__autodef_set_title.ss	0	9a750c5243a56950	c7d9e175b47ef7bc
+D58.x__autodef_own_title	blastp	-import_search_strategy {ss}/d58.x__autodef_own_title.ss	0	6c382af0d736e526	1fc42b53917c7075
+D58.n__autodef_nz_untitled	blastn	-import_search_strategy {ss}/d58.n__autodef_nz_untitled.ss	0	8f49167a0cff7038	c7d9e175b47ef7bc
+D58.n__autodef_tls_untitled	blastn	-import_search_strategy {ss}/d58.n__autodef_tls_untitled.ss	0	7286a175d337cf35	c7d9e175b47ef7bc
 # QT rows (probe of 2026-12-09, NCBI BLAST+ 2.17.0): query titles of the import that need the entry's index: delta
 # queries whose suffix counts the pieces of their map (HTGS-1, HTGS-2, the UNORDERED keyword), and `ref` queries
 # whose reference finds a Bioseq of their entry (its descriptors and its sets', without its source; no later title).

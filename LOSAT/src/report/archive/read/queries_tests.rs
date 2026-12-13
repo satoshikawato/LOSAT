@@ -366,31 +366,44 @@ fn a_query_whose_reference_finds_itself_is_refused() {
     }
 }
 
-/// A nucleotide query whose descriptors hold an `AutodefOptions` user object is titled by
-/// `CAutoDef` (probe of 2026-12-08 `n_set_autodef`: `Homo sapiens sequence`), which the import does not
-/// model: refused. A protein's is not read (`GenerateDefline` runs `CAutoDef` for nucleotides).
+/// A nucleotide query without a title whose descriptors hold an `AutodefOptions` user object is
+/// titled by `CAutoDef` (probe of 2026-12-08 `n_set_autodef`: `Homo sapiens sequence`), which the
+/// import does not model: refused. A titled one keeps its title, and a protein's object is not
+/// read (`GenerateDefline` runs `CAutoDef` for a nucleotide without a title; probe of 2026-12-13,
+/// rows `D58.n__autodef_set_title`, `D58.x__autodef_own_title`).
 #[test]
-fn an_autodef_user_object_is_refused_for_a_nucleotide_query_only() {
+fn an_autodef_user_object_is_refused_only_where_cautodef_titles_the_query() {
     const AUTODEF: &str = "user { type str \"AutodefOptions\", data { { label str \"FeatureListType\", data str \"List All Features\" } } }";
-    for (inst, want) in [
-        ("mol dna, length 4, seq-data iupacna \"ACGT\"", None),
+    for (descr, inst, want) in [
+        ("", "mol dna, length 4, seq-data iupacna \"ACGT\"", None),
         (
+            "descr { title \"t2\" }, ",
+            "mol dna, length 4, seq-data iupacna \"ACGT\"",
+            Some(">lcl|Q1 t2\nACGT\n"),
+        ),
+        (
+            "",
             "mol aa, length 4, seq-data ncbieaa \"ACDE\"",
             Some(">lcl|Q1 unnamed protein product\nACDE\n"),
         ),
+        (
+            "descr { title \"t3\" }, ",
+            "mol aa, length 4, seq-data ncbieaa \"ACDE\"",
+            Some(">lcl|Q1 t3\nACDE\n"),
+        ),
     ] {
         let text = format!(
-            "Bioseq-set ::= {{ seq-set {{ set {{ descr {{ {AUTODEF} }}, seq-set {{ seq {{ id {{ local str \"Q1\" }}, inst {{ repr raw, {inst} }} }} }} }} }} }}"
+            "Bioseq-set ::= {{ seq-set {{ set {{ descr {{ {AUTODEF} }}, seq-set {{ seq {{ id {{ local str \"Q1\" }}, {descr}inst {{ repr raw, {inst} }} }} }} }} }} }}"
         );
         match (render(text.as_bytes()), want) {
             (Err(RenderError::Unsupported(part)), None) => {
                 assert_eq!(
                     part,
-                    "a nucleotide query with an AutodefOptions user object"
+                    "a query title made from an AutodefOptions user object"
                 );
             }
             (Ok(bytes), Some(want)) => assert_eq!(String::from_utf8_lossy(&bytes), want),
-            (other, _) => panic!("{inst}: {other:?}"),
+            (other, _) => panic!("{descr}{inst}: {other:?}"),
         }
     }
 }

@@ -549,8 +549,10 @@ fn is_original_id_type(kind: &[u8]) -> bool {
 /// map for the HTGS and UNORDERED suffixes, the `ref` chain) and the descriptors of the Bioseq,
 /// of its parents and of the Bioseqs of its entry that its reference chain reaches
 /// (`TseFeatureIndex::ref_chain`), without features (`entry_bioseqs` refuses annotations).
-/// Refused, as not modelled without features: a nucleotide query with an `AutodefOptions` user
-/// object (`CAutoDef` titles it), and the titles the generator makes for segmented and map
+/// Refused, as not modelled without features: the title that `CAutoDef` makes, where the
+/// generator runs it (`MadeAsnTitle::autodef`: a nucleotide query with an `AutodefOptions` user
+/// object and no title that is neither TLS nor NZ; where the entry needs no index, every query has
+/// a title, `query_entry_index`), and the titles the generator makes for segmented and map
 /// Bioseqs without one (`x_SetTitleFromSegSeq`, `x_SetTitleFromMap`); a reference chain that
 /// comes back to a Bioseq (NCBI's descriptor iterator never ends). The generator's reading past
 /// the end of a title of punctuation is approved exception 2 of PD-LOSAT-NCBI-DEFECTS
@@ -602,9 +604,10 @@ fn query_title(
     .map_err(|_| {
         RenderError::Unsupported("a query title that LOSAT's makeblastdb does not make".into())
     })?;
-    if made.has_autodef && shape.is_na {
+    if made.autodef {
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
         return Err(RenderError::Unsupported(
-            "a nucleotide query with an AutodefOptions user object".into(),
+            "a query title made from an AutodefOptions user object".into(),
         ));
     }
     if !made.titled && matches!(repr, REPR_SEG | REPR_MAP) {

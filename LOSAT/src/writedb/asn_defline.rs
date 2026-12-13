@@ -7207,6 +7207,9 @@ struct BioseqFeatureView<'a> {
     /// whether a walk resolved the map's length (`Progress::maps`).
     map_uses: RefCell<Vec<(u32, bool)>>,
     autodef_ctx: Option<&'a AutoDefViewCtx<'a>>,
+    /// Whether the generator asked for the AutoDef title (`autodef_title`): it runs `CAutoDef`
+    /// for this Bioseq (`MadeAsnTitle::autodef`).
+    autodef_asked: Cell<bool>,
 }
 
 /// Where a walk of the sequence maps starts (`BioseqFeatureView::walk`): a Bioseq, over its
@@ -8502,6 +8505,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
     #[inline(never)]
     fn autodef_title(&self) -> Option<Vec<u8>> {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+        self.autodef_asked.set(true);
         if self.thrown.borrow().is_some() {
             return None;
         }
@@ -9242,15 +9246,16 @@ pub(crate) fn generate_asn_bioseq_title<'a>(
 /// One title of a Bioseq as `generate_asn_bioseq_title` makes it, before its ends: the text and
 /// whether NCBI's `x_CleanAndCompress` reads past its end (`Err(())` where `NStr::HtmlDecode`
 /// threw), the other texts that NCBI may make (`AsnTitle::alternatives`), the code of their tie,
-/// the posts that the title writes once it is made, and what the generator read of the
-/// descriptors: whether one is an `AutodefOptions` user object (`DeflineInput::has_autodef`) and
-/// whether a title descriptor gave the title (`DeflineInput::main_title`).
+/// the posts that the title writes once it is made, whether a pass of the generator asked the
+/// feature index for the AutoDef title (`DeflineFeatures::autodef_title`, where `GenerateDefline`
+/// runs `CAutoDef`: an `AutodefOptions` user object, no main title, a nucleotide Bioseq that is
+/// neither TLS nor NZ) and whether a title descriptor gave the title (`DeflineInput::main_title`).
 pub(crate) struct MadeAsnTitle {
     pub(crate) defline: Result<(Vec<u8>, bool), ()>,
     pub(crate) alternatives: Vec<Vec<u8>>,
     pub(crate) pick_order: Option<&'static str>,
     pub(crate) posts: Vec<Vec<u8>>,
-    pub(crate) has_autodef: bool,
+    pub(crate) autodef: bool,
     pub(crate) titled: bool,
 }
 
@@ -9337,6 +9342,8 @@ pub(crate) fn make_asn_bioseq_title<'a>(
     }
 
     let mut titled_by_pass = None;
+    // Without an index no pass asks for the AutoDef title.
+    let mut autodef = false;
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
         // The maps of Bioseqs of unset length that each pass built (`Progress::maps`).
@@ -9348,6 +9355,8 @@ pub(crate) fn make_asn_bioseq_title<'a>(
         });
         // Whether the first pass's input has a title descriptor (`MadeAsnTitle::titled`).
         let titled: Cell<Option<bool>> = Cell::new(None);
+        // Whether a pass ran `CAutoDef` (`MadeAsnTitle::autodef`).
+        let autodef_run = Cell::new(false);
         let make = || {
             let view = BioseqFeatureView {
                 index,
@@ -9358,6 +9367,7 @@ pub(crate) fn make_asn_bioseq_title<'a>(
                 walks: RefCell::new(Vec::new()),
                 map_uses: RefCell::new(Vec::new()),
                 autodef_ctx: autodef_ctx.as_ref(),
+                autodef_asked: Cell::new(false),
             };
             // A pass whose pick of a tie reaches other Bioseqs reads their descriptors; one that
             // finds an AutodefOptions user object or a NULL descriptor that the others do not is
@@ -9381,6 +9391,7 @@ pub(crate) fn make_asn_bioseq_title<'a>(
             let defline = generate_defline_core(pass_inp, Some(&view))
                 .map(|d| (d.text, d.reads_past_end))
                 .map_err(|_| ());
+            autodef_run.set(autodef_run.get() || view.autodef_asked.get());
             pass_maps.borrow_mut().push(view.map_uses.into_inner());
             (
                 defline,
@@ -9419,6 +9430,7 @@ pub(crate) fn make_asn_bioseq_title<'a>(
         }
         index.end_title();
         titled_by_pass = titled.get();
+        autodef = autodef_run.get();
         res
     } else {
         let defline = generate_defline_core(&inp, None)
@@ -9444,7 +9456,7 @@ pub(crate) fn make_asn_bioseq_title<'a>(
             .collect(),
         pick_order,
         posts,
-        has_autodef: inp.has_autodef,
+        autodef,
         titled: titled_by_pass.unwrap_or(!inp.main_title.is_empty()),
     })
 }

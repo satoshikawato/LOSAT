@@ -12,7 +12,8 @@
   extension refers to another Bioseq of its entry, as a query or in `makeblastdb` input, is titled
   through that Bioseq too, as NCBI BLAST+ 2.17.0 does: its molinfo, its title where the referring
   Bioseq has none, and on through its own reference, but not its BioSource. Still refused:
-  annotations in a query's entry, a nucleotide query with an `AutodefOptions` user object, a
-  segmented or map query without a title, a query whose title depends on which of two Bioseqs of
-  its entry a reference's Seq-id finds, and a query whose references come back to a Bioseq (NCBI
-  BLAST+ 2.17.0 stops with a segmentation fault).
+  annotations in a query's entry, a nucleotide query without a title whose title NCBI BLAST+
+  makes from an `AutodefOptions` user object (a titled query with one keeps its title, as in NCBI
+  BLAST+ 2.17.0), a segmented or map query without a title, a query whose title depends on which
+  of two Bioseqs of its entry a reference's Seq-id finds, and a query whose references come back to
+  a Bioseq (NCBI BLAST+ 2.17.0 stops with a segmentation fault).

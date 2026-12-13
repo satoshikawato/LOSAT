@@ -51,6 +51,8 @@ pub(crate) mod x_frame;
 pub mod x_logclone;
 pub(crate) mod x_mapped;
 pub(crate) mod x_order;
+// No NCBI counterpart: where the arrays of a lookup table lie (cited in the module).
+pub(crate) mod x_regions;
 pub mod x_seg_trim_memo;
 pub(crate) mod xahead;
 pub mod xdiag;

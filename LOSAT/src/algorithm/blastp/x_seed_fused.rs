@@ -4458,6 +4458,7 @@ pub(crate) struct XCandDiag<'t> {
 
 impl<'t> XCandDiag<'t> {
     /// The entries `entries` with the mask `mask` (every `(q - s) & mask` names an entry).
+    #[cfg(test)]
     pub(crate) fn new(entries: &'t mut [DiagStruct], mask: i32, diag_offset: i32) -> Self {
         assert!(mask >= 0 && entries.len() > mask as usize);
         Self {

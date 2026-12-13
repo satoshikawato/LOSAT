@@ -901,7 +901,8 @@ fn a_found_subject_reads_the_found_query_letters() {
             source: None,
         },
         false,
-    );
+    )
+    .expect("a FASTA record's titles");
     let mut own = Own;
     let mut letters = FoundLetters {
         letters: &mut own,

@@ -858,8 +858,8 @@ fn write_xml_of<const PHI: bool>(
             .psi_search
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
-        query_descriptors: args.psi_search.as_deref().and_then(|search| {
-            crate::report::query_bioseq::QuerySource::descriptors_of(search.query_source.as_deref())
+        query_titles: args.psi_search.as_deref().and_then(|search| {
+            crate::report::query_bioseq::QuerySource::titles_of(search.query_source.as_deref())
         }),
         query_scopes: reports.query_scopes,
         run_queries: reports.all_searched_queries,

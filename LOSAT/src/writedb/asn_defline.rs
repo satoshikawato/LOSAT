@@ -9447,11 +9447,10 @@ pub(super) fn lone_titles_without_index(
 }
 
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning
-/// `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`. Also the flags of
-/// a query Bioseq read from ASN.1 (`report::defline::BioseqFacts::descriptors`).
+/// `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:840-1150,1264-1406
-pub(crate) fn scan_descriptors_into<'a>(
+fn scan_descriptors_into<'a>(
     bio_descr: &'a [Value],
     ancestors: &[&'a [Value]],
     may_have_autodef: bool,

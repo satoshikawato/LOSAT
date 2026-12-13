@@ -1088,11 +1088,12 @@ fn a_missing_sequence_file_is_the_readers_database_error() {
     );
 }
 
-// NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.ox.save; rows db.x7.ps.ox.i1.save.reject and
+// NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.ox.save; rows db.x7.ps.ox.i1.save and
 // db.x7.ps.o.i1.save): one round with -save_pssm_after_last_round saves each query's PSSM after
 // its report. With qo, then qx, whose database copy lcl|Query_2 NCBI's scope finds as that query,
-// LOSAT writes both reports, saves qo's PSSM (NCBI's bytes of qo alone) and refuses where NCBI
-// makes qx's PSSM from the found query's letters (`algorithm::psiblast::pssm::PssmStop`).
+// LOSAT writes both reports and saves each query's PSSM in turn, as NCBI does: the file keeps the
+// last, qx's, made from the found query's letters (line PS item PS-FQB; LOSAT refused qx's PSSM
+// before).
 #[test]
 fn one_round_saves_the_pssm_of_the_query_before_a_found_query() {
     let (_base, dir, home) = scratch("x7r_ox");
@@ -1124,24 +1125,24 @@ fn one_round_saves_the_pssm_of_the_query_before_a_found_query() {
         .unwrap()
     };
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
         output.stdout,
-        losat::wording::losat_output_bytes(&frozen("db.x7.ps.ox.i1.save.reject.out")).into_owned()
+        losat::wording::losat_output_bytes(&frozen("db.x7.ps.ox.i1.save.out")).into_owned()
     );
-    assert!(stderr.contains("has the Seq-id lcl|Query_2"), "{stderr}");
     assert_eq!(
         std::fs::read(&file).unwrap(),
-        frozen("db.x7.ps.o.i1.save.pssm")
+        frozen("db.x7.ps.ox.i1.save.pssm")
     );
 }
 
-// NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.xo.save; row db.x7.ps.xo.i1.save.reject): with
-// the found query first (qx, whose database copy lcl|Query_1 NCBI's scope finds as that query),
-// then qo, LOSAT writes qx's report and refuses where NCBI makes qx's PSSM from the found query's
-// letters, before any PSSM is saved: the file is not made (review 1 of X7-1r).
+// NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.xo.save; row db.x7.ps.xo.i1.save): with the
+// found query first (qx, whose database copy lcl|Query_1 NCBI's scope finds as that query), then
+// qo, LOSAT writes both reports and saves each query's PSSM in turn, qx's from the found query's
+// letters, as NCBI does: the file keeps the last, qo's (line PS item PS-FQB; LOSAT refused qx's
+// PSSM before and made no file).
 #[test]
-fn one_round_saves_no_pssm_where_the_first_query_is_found() {
+fn one_round_saves_the_pssms_where_the_first_query_is_found() {
     let (_base, dir, home) = scratch("x7r_xo");
     let file = dir.join("xo.pssm");
     let output = losat_psiblast(&home)
@@ -1164,17 +1165,23 @@ fn one_round_saves_no_pssm_where_the_first_query_is_found() {
         .unwrap();
     let frozen = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search/db.x7.ps.xo.i1.save.reject.out"),
+            .join("tests/fixtures/db_search/db.x7.ps.xo.i1.save.out"),
     )
     .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
         output.stdout,
         losat::wording::losat_output_bytes(&frozen).into_owned()
     );
-    assert!(stderr.contains("has the Seq-id lcl|Query_1"), "{stderr}");
-    assert!(!file.exists(), "{}", file.display());
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/db_search/db.x7.ps.xo.i1.save.pssm"),
+        )
+        .unwrap()
+    );
 }
 
 /// The 2,023-byte PSSM of row db.ps15b.dlpost.last (`-in_pssm` of `ps9_xml_bin_dl_ctrl.asnb`,
@@ -2256,17 +2263,17 @@ fn a_refused_score_or_id_comes_after_round_1s_files_and_their_posts() {
     }
 }
 
-// NCBI 2.17.0 (probe d22.W of B-D48b2, line WQA D48, 2026-12-07; DECISIONS 153, row 22): the twin
-// of the `annot.xml` row of
+// NCBI 2.17.0 (probe d22.W of B-D48b2, line WQA D48, 2026-12-07; DECISIONS 153, row 22; its
+// standard output frozen again on 2026-12-13): the twin of the `annot.xml` row of
 // `a_refused_query_value_ends_with_ncbis_exception_where_the_request_throws` whose request NCBI
 // writes whole (`ps9_xml_dl_base.xml` without the query's title, a `prot` feature in its
 // annotations; -outfmt 5). NCBI writes the request and round 1's `-out_pssm` and
 // `-out_ascii_pssm`, then searches and names the query after the feature in its XML report
-// (status 0); LOSAT writes the same files and ends with its refusal of that report there, status
-// 1, with nothing on the standard output.
+// (`myprot`, status 0); LOSAT writes the same files and the same report, the query's definition
+// being the title of its whole Bioseq (`in_pssm::query_source`).
 #[cfg(target_os = "linux")]
 #[test]
-fn a_refused_query_definition_comes_after_round_1s_files() {
+fn a_query_definition_named_after_its_feature_comes_after_round_1s_files() {
     let (base, dir, home) = scratch("b2_annot_twin");
     let (file, asn, ascii) = (dir.join("s.asn"), dir.join("p.asn"), dir.join("a.txt"));
     let input = pssm_variant(
@@ -2284,15 +2291,15 @@ fn a_refused_query_definition_comes_after_round_1s_files() {
         .expect("run LOSAT CLI");
     assert_eq!(
         output.status.code(),
-        Some(1),
+        Some(0),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(output.stdout, b"");
     assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        "Error: XML and JSON output (formats 5 and 13 to 16) with a PSSM query without a title whose annot holds features (NCBI BLAST+ names the query in XML and JSON from those features, which LOSAT does not yet) is not supported by LOSAT's PSIBLAST\n"
+        output.stdout,
+        temp_support::expected_losat_bytes(ncbi_file("db.xml.ps.b2_annot_twin.out"))
     );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     assert_eq!(
         std::fs::read(&file).unwrap(),
         ncbi_file("db.xml.ps.b2_annot_twin.strat.asn")

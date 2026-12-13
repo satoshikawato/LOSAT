@@ -22,6 +22,4 @@
   database under the query's id as NCBI writes it (`lcl|Query_1`), also with an `X` in the query,
   or the query with more letters after it, and `rpsblast`'s and `rpstblastn`'s organism report of
   a profile with a taxid when no taxonomy database is found, which LOSAT refused before. The
-  refusal now comes after the reports of the query batches before, as NCBI writes them, and in
-  `psiblast`'s and `deltablast`'s rounds a refusal of the next or saved PSSM alone comes after the
-  round's or batch's report.
+  refusal now comes after the reports of the query batches before, as NCBI writes them.

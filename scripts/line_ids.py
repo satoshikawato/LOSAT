@@ -2,10 +2,10 @@
 """Line and stage IDs that the repository cites, and their rows in docs/decisions/ (LINE_IDS.md, LINE_IDS.d/).
 
 Code comments, tests, changelog fragments and documents cite the maintainer's work lines and their
-stages by short IDs ("line DBID, N1b", "DI-8f", "OF8a", "plan v4 line R", "SF S3"). The work records
-behind them are outside the repository; `docs/decisions/LINE_IDS.md` gives each ID one row, and so do
-its fragments `docs/decisions/LINE_IDS.d/<pull request number>.md`, where the rows a pull request adds
-go (docs/decisions/README.md).
+stages by short IDs ("line DBID, N1b", "line WQA's D10", "DI-8f", "OF8a", "plan v4 line R", "SF S3").
+The work records behind them are outside the repository; `docs/decisions/LINE_IDS.md` gives each ID
+one row, and so do its fragments `docs/decisions/LINE_IDS.d/<pull request number>.md`, where the rows
+a pull request adds go (docs/decisions/README.md).
 
 Usage:
   line_ids.py list [--all]   every cited ID with its number of citing lines and first location
@@ -48,7 +48,8 @@ LINES = {"SF", "NP", "DI", "DBID", "BDC", "OF", "CLI", "PS", "GZ", "WF", "WA", "
 
 
 def _line_mention(m: re.Match[str]) -> str | None:
-    """'line X', 'Line X, S1', '線 X', 'plan v4 line W', 'structural line S3'."""
+    """'line X', 'Line X, S1', '線 X', 'plan v4 line W', 'structural line S3', and the possessive
+    'line X's S1' and 'line X's sweep, S1' (one word between the line and its stage)."""
     pre, code, stage = m.group("pre") or "", m.group("code"), m.group("stage")
     if "structural" in pre and re.fullmatch(r"S[0-9]+", code):
         return "SF " + code
@@ -71,7 +72,8 @@ def _line_mention(m: re.Match[str]) -> str | None:
 _RAW: list[tuple[str, Callable[[re.Match[str]], str | None]]] = [
     (r"(?P<pre>(?:plan v4 |v4 |structural )?)(?:\b[Ll]ines?|線) `?(?P<code>[A-Z][A-Za-z0-9]*"
      r"(?:-[0-9]+[a-z]?|-[A-Z][A-Z0-9]*\b)?)`?"
-     r"(?:,? (?:item )?(?P<stage>[A-Z]{1,4}[0-9]+[a-z]?|s[0-9]+|session [0-9]+))?", _line_mention),
+     r"(?:(?:,? (?:item )?|'s (?:[a-z]+,? )?)(?P<stage>[A-Z]{1,4}[0-9]+[a-z]?|s[0-9]+|session [0-9]+))?",
+     _line_mention),
     (r"\bDI-?([0-9]+[a-z]?)\b", lambda m: "DI-" + m.group(1)),
     (r"\bDBID (?:item )?([A-Z]{1,2}[0-9]+[a-z]?)\b", lambda m: "DBID " + m.group(1)),
     (r"\bBDC([0-9]+[a-z]?)\b", lambda m: "BDC" + m.group(1)),
@@ -113,18 +115,18 @@ def files(whole_tree: bool) -> list[Path]:
     return sorted(set(out))
 
 
+def ids_in(line: str) -> set[str]:
+    """The IDs that one line of text cites."""
+    return {cid for rx, fn in PATTERNS for m in rx.finditer(line) if (cid := fn(m))}
+
+
 def cited(paths: list[Path]) -> dict[str, list[str]]:
     """ID -> ['path:line', ...] (one entry per citing line)."""
     found: dict[str, list[str]] = {}
     for path in paths:
         text = path.read_text(encoding="utf-8", errors="ignore")
         for number, line in enumerate(text.splitlines(), 1):
-            ids = set()
-            for rx, fn in PATTERNS:
-                for m in rx.finditer(line):
-                    if (cid := fn(m)):
-                        ids.add(cid)
-            for cid in ids:
+            for cid in ids_in(line):
                 found.setdefault(cid, []).append(f"{path.relative_to(ROOT).as_posix()}:{number}")
     return found
 

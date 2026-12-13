@@ -302,6 +302,8 @@ jobs:
       # warnings only.
       - name: Line IDs
         run: python3 scripts/line_ids.py check
+      - name: Line ID reader tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_line_ids.py'
       - run: cd LOSAT && cargo fmt --check
       - run: cd LOSAT && cargo clippy --locked --all-targets --all-features -- -D warnings
       # No NCBI counterpart: the crate's rustdoc builds without a warning (SWEBOK 2026-11-04 audit,

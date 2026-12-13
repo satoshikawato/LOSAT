@@ -21,6 +21,15 @@ const REACTORS = findReactors();
 export const BUILD_HAS_ENGINE = REACTORS !== undefined;
 
 /**
+ * Whether the engine of the build writes a search's archive (stream 13) beside its outputs, from which the Outputs and
+ * "Download All" make every other format of the program (WUX-3 design §5.4). The FakeEngine writes it for every search.
+ * The reactors write a search's archive only as its own -outfmt 11 until line WUX's WUX-3 step W1 (#2014), and a search
+ * whose engine wrote no archive offers only the outputs that it stored (line WUX's D-33-1, 2026-12-09). W1 makes this
+ * true for the reactors too.
+ */
+export const ENGINE_WRITES_ARCHIVE = !BUILD_HAS_ENGINE;
+
+/**
  * Text in the stored outfmt 7 of the BLASTN search of startSearch: the engine's header, or
  * the FakeEngine's marker.
  */

@@ -20,7 +20,7 @@ import { optionKey } from '../../src/domain/verification';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel, programFormats } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { BUILD_HAS_ENGINE, ENGINE_WRITES_ARCHIVE, sessionDirectories, sessionFiles } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { E2E_ORIGIN } from './support/origin';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
@@ -35,6 +35,12 @@ type Orientation = 'forward' | 'reverse' | 'unknown';
 type Tab = 'hits' | 'dotplot' | 'details' | 'outputs';
 
 const FORMATS = [0, 6, 7] as const satisfies readonly OutputFormat[];
+/**
+ * The formats that a search of program `id` without its own -outfmt offers in the Outputs and "Download All"
+ * (`formatChoices`): every format of the program where the engine writes the run's archive, those not stored made from
+ * it (WUX-3 design §5.4), else the formats that every run stores (FORMATS; line WUX's D-33-1).
+ */
+const offeredFormats = (id: string): readonly number[] => (ENGINE_WRITES_ARCHIVE ? programFormats(id) : FORMATS);
 const LABELS: Readonly<Record<ProgramId, string>> = { blastn: 'BLASTN', blastp: 'BLASTP', blastx: 'BLASTX', tblastn: 'TBLASTN', tblastx: 'TBLASTX' };
 /** The tabs' test IDs (the Hits view with its four sections including Dot Plot, Outputs, Run details). */
 const TABS: Readonly<Record<Exclude<Tab, 'dotplot'>, string>> = {
@@ -632,8 +638,8 @@ for (const c of PROGRAM_CASES) {
     for (const format of FORMATS) {
       await page.getByTestId('results-download-all').click();
       const menu = page.getByTestId('results-download-menu');
-      // Every format of the program (WUX-3 design §5.4): the stored ones as written, the others made from the run's archive.
-      await expect(menu.getByRole('button').filter({ hasText: /^\s*\d+ — / })).toHaveText(programFormats(c.id).map((number) => formatLabel(String(number))));
+      // The formats offered (`offeredFormats`): the stored ones as written, any other made from the run's archive.
+      await expect(menu.getByRole('button').filter({ hasText: /^\s*\d+ — / })).toHaveText(offeredFormats(c.id).map((number) => formatLabel(String(number))));
       await expect(menu.getByTestId('results-download-0')).toHaveText('0 — Pairwise');
       await expect(menu.getByTestId('results-download-6')).toHaveText('6 — Tabular');
       await expect(menu.getByTestId('results-download-7')).toHaveText('7 — Tabular with comment lines');
@@ -3017,12 +3023,12 @@ test("Additional options' -outfmt with fields adds its output to the Outputs, Do
   await page.getByTestId('results-view-outputs').click();
   const last = cases[cases.length - 1]![0];
   await expect(page.getByTestId('output-format')).toHaveValue('0');
-  await expect(page.getByTestId('output-format').locator('option')).toHaveText(programFormats(last).map((number) => formatLabel(String(number))));
+  await expect(page.getByTestId('output-format').locator('option')).toHaveText(offeredFormats(last).map((number) => formatLabel(String(number))));
   await page.getByTestId('results-download-all').click();
-  // Every format of the program, and the query and subject that were pasted: files of LOSAT's that the command names (line
-  // WQA's D22).
+  // The formats offered (`offeredFormats`), and the query and subject that were pasted: files of LOSAT's that the command
+  // names (line WQA's D22).
   await expect(page.getByTestId('results-download-menu').getByRole('button')).toHaveText([
-    ...programFormats(last).map((number) => formatLabel(String(number))),
+    ...offeredFormats(last).map((number) => formatLabel(String(number))),
     new RegExp(`^${madeName(cases.length + 1, cases[cases.length - 1]![0], 'query')} \\(-query\\)$`),
     new RegExp(`^${madeName(cases.length + 1, cases[cases.length - 1]![0], 'subject')} \\(-subject\\)$`),
   ]);
@@ -3280,7 +3286,10 @@ test("the output of a long -outfmt fits a phone's width", async ({ page }) => {
   await expect(page.getByTestId('results-download-custom')).toBeVisible();
   const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(wide[0], 'the page is wider than the window').toBeLessThanOrEqual(wide[1]!);
-  for (const id of ['output-format', 'column-picker', 'output-delimiter', 'export-output', 'results-download-custom', 'result-command']) {
+  // Columns and Delimiter make another value from the run's archive: offered only where the engine wrote one (D-33-1).
+  const made = ['column-picker', 'output-delimiter'];
+  if (!ENGINE_WRITES_ARCHIVE) for (const id of made) await expect(page.getByTestId(id), id).toHaveCount(0);
+  for (const id of ['output-format', ...(ENGINE_WRITES_ARCHIVE ? made : []), 'export-output', 'results-download-custom', 'result-command']) {
     const box = (await page.getByTestId(id).boundingBox())!;
     expect(box.x + box.width, id).toBeLessThanOrEqual(390);
   }

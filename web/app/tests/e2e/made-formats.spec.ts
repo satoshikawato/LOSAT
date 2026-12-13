@@ -198,9 +198,9 @@ test.fixme('blastn: a made 17 carries CL:losat blast_formatter and the Command: 
 });
 
 // Line WUX's D-33-1 (2026-12-09): on this branch the engine writes no archive (stream 13) for a run without -outfmt 11
-// (the adapter writes it in step W1), so a default run offers only the outputs that it stored: no format made from an
-// archive, no "Format archive…", no word of a lost archive, and Format Archive lists none of it. W1 turns this test into
-// a default run's made 5 == the two-step CLI (PLAN §4 W1).
+// (the adapter writes it in step W1; ENGINE_WRITES_ARCHIVE of support/browser.ts), so a default run offers only the
+// outputs that it stored: no format made from an archive, no "Format archive…", no word of a lost archive, and Format
+// Archive lists none of it. W1 turns this test into a default run's made 5 == the two-step CLI (PLAN §4 W1).
 test('blastn: a default run whose engine wrote no archive offers only its stored formats, and Format Archive lists none', async ({ page }) => {
   await program(page, 'blastn');
   await paste(page, 'query', NUCLEOTIDE.query);

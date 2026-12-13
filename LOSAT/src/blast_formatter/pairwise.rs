@@ -4575,7 +4575,9 @@ fn refuse_anchored_aborts(
             section,
             hits,
             subject_titles,
-            parsed,
+            // An archive's reports write no found query's record in a subject's place: the
+            // writers take none (`FoundRecords::default`).
+            (parsed, crate::report::pairwise::FoundRecords::default()),
             is_query,
             FoundMolecules {
                 query: Some(query_protein),

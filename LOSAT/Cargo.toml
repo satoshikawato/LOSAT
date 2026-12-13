@@ -143,7 +143,7 @@ libc = { version = "0.2.186", default-features = false }
 # the C runtime's `localtime` reads (`writedb::windows_zone`: `GetTimeZoneInformation`,
 # `GetStringTypeW`); only the features those need.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", default-features = false, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Time"] }
+windows-sys = { version = "0.101", default-features = false, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Time"] }
 
 # The local time zone on every target but Windows (`writedb::local_offset`; Owner 2026-11-20
 # 16:27 JST 「TZ=A」): jiff reads the zone file (TZif) or the POSIX rule that `TZ` gives, and

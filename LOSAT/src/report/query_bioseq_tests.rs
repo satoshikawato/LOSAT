@@ -2539,7 +2539,7 @@ const TITLE_WRITERS: [FoundWriter<'static>; 4] = [
 const UNTITLED_WRITERS: [FoundWriter<'static>; 2] = [FoundWriter::Table(None), FoundWriter::Annots];
 
 /// A PSSM query whose whole Bioseq's titles LOSAT does not make, found by its generated id
-/// (`note_untitled_generated`): refused where a report writes that title, whose reports would
+/// (`note_generated_titled`): refused where a report writes that title, whose reports would
 /// write the database sequence's own record in the query's place (also the organism report,
 /// which differs in nothing else for a sequence without a taxid); noted with the record of its
 /// title where no report writes it, the tables, Seq-annots and the archive.

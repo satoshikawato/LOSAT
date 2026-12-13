@@ -1,63 +1,100 @@
-name: Separate the bounded, PSI-only and reverted TBLASTX configurations
+name: Validate acyclic amino-acid search and build the candidate
 on:
   push:
     branches: [experiment/shared-amino-20261213]
-    paths: [.github/workflows/experimental-shared-amino.yml]
 permissions:
   contents: read
-  actions: read
 env:
-  LC_ALL: C
   CARGO_INCREMENTAL: "0"
+  LC_ALL: C
   BLAST_USAGE_REPORT: "false"
 jobs:
   graph:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Review existing module boundaries and dependency sites
+      - name: Audit whole source tree including all program dependencies
         run: |
-          cd LOSAT
-          python3 tests/check_program_edges.py --root .. --list
-          git grep -nE '(crate::algorithm::|super::(super::)+)blastp(::|\b)' -- src/algorithm/{psiblast,phi_search,pssm_search,rps_search} | cut -c1-210
-          git ls-files src/algorithm/{blastp,psiblast,pssm_search,phi_search,rps_search} | grep -v test
-          git grep -n 'blastp::' -- src/algorithm/{psiblast,phi_search,pssm_search,rps_search} | grep -vE 'crate::algorithm::blastp' | cut -c1-200 || true
-  split:
+          set -eo pipefail
+          git grep -nE 'blastp_hsp_from_preliminary|algorithm::psiblast::(pssm_save|in_pssm|in_msa)' -- LOSAT/src | head -150 || true
+          python3 LOSAT/tests/check_program_edges.py --root . --list
+          python3 - <<'PYGRAPH'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,'LOSAT/tests')
+          import check_program_edges as g
+          graph=g.scan(Path('.'))
+          for key,e in graph.edges.items():
+              if key not in g.load_listed(Path('LOSAT/tests/program_edges.tsv')) or g.is_upward(*key):
+                  for z in (e.code+e.test)[:80]: print("BROKEN",z.where(),z.reference())
+          PYGRAPH
+          failed=0
+          for test in check_program_edges check_foreign_quotes check_inline_test_modules check_pure_rust_runtime_boundary check_lint_allow_ratchet check_crate_test_files; do
+            python3 "LOSAT/tests/$test.py" --root . || failed=1
+          done
+          python3 LOSAT/tests/check_fp_contract.py source || failed=1
+          (cd LOSAT/tests && python3 -m unittest test_check_program_edges) || failed=1
+          exit "$failed"
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        stage: [psi, revert]
+        target: [release, units, wasi]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Select only the requested sources
-        run: |
-          base=f93ab2318ac9d138a25101823ac0dfe571c36914
-          trial=fd47e58f81c1485761f3e5b8a8edeafca5358e62
-          if [ "${{ matrix.stage }}" = psi ]; then
-            git restore --source="$base" -- LOSAT/src
-            git restore --source="$trial" -- LOSAT/src/algorithm/blastp LOSAT/src/algorithm/pssm_search LOSAT/src/core/composition_adjustment LOSAT/src/core/psi
-          else
-            git restore --source="$base" -- 'LOSAT/src/algorithm/tblastx/x_tbx_*.rs'
-          fi
-          git add -A -- LOSAT/src
-          git diff --stat --cached "$base" -- LOSAT/src
-          git write-tree
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.92.0
-      - run: |
+          components: rustfmt, clippy
+          targets: wasm32-wasip1
+      - name: Build unchanged release profile
+        if: matrix.target == 'release'
+        run: |
+          rustc -Vv
           cargo build --release --locked --manifest-path LOSAT/Cargo.toml --bin losat
           sha256sum LOSAT/target/release/losat
+          LOSAT/target/release/losat blastn -version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.target == 'release'
         with:
-          name: split-${{ matrix.stage }}
+          name: trial-losat
           path: LOSAT/target/release/losat
+          retention-days: 2
+      - name: Run the library tests with all features
+        if: matrix.target == 'units'
+        env:
+          LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+        run: |
+          set -euo pipefail
+          cd LOSAT
+          cargo test --locked --all-features --lib --quiet
+      - name: Check serial WASI and all native test targets
+        if: matrix.target == 'wasi'
+        run: |
+          set -eo pipefail
+          cd LOSAT
+          cargo check --lib --locked --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Record formatting differences
+        if: always() && matrix.target == 'wasi'
+        run: |
+          cargo fmt --manifest-path LOSAT/Cargo.toml
+          git diff -- LOSAT > rustfmt.patch
+          cat rustfmt.patch
+          git diff --stat -- LOSAT
+          git diff --exit-code --quiet -- LOSAT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && matrix.target == 'wasi'
+        with:
+          name: formatting
+          path: rustfmt.patch
           retention-days: 2

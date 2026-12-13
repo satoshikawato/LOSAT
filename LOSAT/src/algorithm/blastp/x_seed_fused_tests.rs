@@ -716,12 +716,8 @@ fn the_branch_free_test_gives_the_reference_outcomes_in_its_range() {
     // Just past the range the doubled difference wraps: a cleared entry at the offset 2^30 is
     // too far for the reference and an overlap for the test.
     let (window, word_size, diag_offset) = (40, 3, 1 << 30);
-    let bf = XHitBf {
-        diag_offset,
-        word2: 2 * word_size,
-        span2: 2 * (window - word_size) as u32,
-        window2: 2 * window,
-    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-551
+    let bf = XHitBf::in_range(diag_offset, window, word_size);
     let test = XDiagTest {
         diag_offset,
         window,

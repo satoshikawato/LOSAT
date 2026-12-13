@@ -1516,6 +1516,12 @@ fn flat_scans_give_the_reference_scans_hits() {
             if length < 5 {
                 continue;
             }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-396
+            let mut translated = Vec::new();
+            flat.visit_translated_words::<X_BLASTX>(subject, length, |q, s| {
+                translated.push((s as u32, q));
+            });
+            assert_eq!(Some(translated), expected, "subject {n}: translated");
             let want_list = cells.clone();
             let mut lean = Vec::new();
             // SAFETY: x_pairs_fit holds (asserted above).
@@ -3882,4 +3888,37 @@ fn translated_five_lane_lists_equal_the_rolling_scan() {
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-396
+// Cross the 4096-start boundary with a dense list, a sparse one and no
+// matches. Compare each offset pair, including a partial final block.
+#[test]
+fn translated_cell_hints_preserve_every_pair_across_blocks() {
+    fn check<H: XQueryOffset>(table: &XFlatCompressedLookup<H>, subject: &[u8]) {
+        for n in [1usize, 7, 8, 9, 15, 16, 17, 4095, 4096, 4097, 4111, 8205] {
+            let length = n + 4;
+            let mut expected = Vec::new();
+            let mut cells = Vec::new();
+            table.for_each_cell::<false, _>(subject, length, &mut cells, |s, hits| {
+                expected.extend(hits.iter().map(|&q| (q.offset(), s)));
+            });
+            let mut got = Vec::new();
+            table.visit_translated_words::<X_TBLASTN>(subject, length, |q, s| got.push((q, s)));
+            assert_eq!(got, expected, "starts {n}");
+        }
+    }
+
+    let query = [ncbistdaa::A; 17];
+    let wide = flat_table(x_try_build_flat_compressed_lookup(5, 0, &query, &[(0, 16)]));
+    let mut dense = vec![ncbistdaa::A; 8210];
+    let mut sparse = vec![0u8; dense.len()];
+    sparse[4090..4120].fill(ncbistdaa::A);
+    dense[8209] = 0;
+    assert!(wide.longest_chain > 5);
+    check(&wide, &dense);
+    check(&wide, &sparse);
+    let narrow = x_narrow_flat(wide);
+    check(&narrow, &dense);
+    check(&narrow, &sparse);
 }

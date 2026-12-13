@@ -718,7 +718,7 @@ fn take_pair_matches_both_diagonal_states_and_window_edges() {
                 for trial in 0..4096 {
                     state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                     let last = expected.last_hit();
-                    let here = match trial % 9 {
+                    let here = match trial % 12 {
                         0 => last.wrapping_add(window - 1),
                         1 => last.wrapping_add(window),
                         2 => last.wrapping_add(2),
@@ -727,6 +727,9 @@ fn take_pair_matches_both_diagonal_states_and_window_edges() {
                         5 => last - 1,
                         6 => i32::MIN,
                         7 => i32::MAX,
+                        8 => (1 << 30) - 1,
+                        9 => 1 << 30,
+                        10 => 0,
                         _ => state as i32,
                     };
                     let pair = previous(&mut expected, here, window);
@@ -739,6 +742,40 @@ fn take_pair_matches_both_diagonal_states_and_window_edges() {
                     }
                 }
             }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-1017
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
+// Keep the full signed score range, including a right step ending at
+// i32::MIN. A score tie after a long walk must keep the first position.
+#[test]
+fn score_step_keys_keep_signed_extremes_and_long_ties() {
+    let mut rows = vec![[0; 28]; 65_550];
+    let subject = vec![1; rows.len()];
+    let q = 65_540;
+    for (a, b, c, after) in [
+        (i32::MAX, 0, 0, i32::MIN),
+        (i32::MIN, 0, 0, 0),
+        (1, 0, 1, -2),
+        (0, i32::MAX - 1, 1, -1),
+        (5, -4, 5, i32::MIN),
+    ] {
+        rows[q][1] = a;
+        rows[q + 1][1] = b;
+        rows[q + 2][1] = c;
+        rows[q + 3][1] = after;
+        let view = RpsRows {
+            rows: &rows,
+            length: rows.len(),
+            past: None,
+        };
+        let whole = view.whole().unwrap();
+        let q = q as i32;
+        for x in [i32::MIN, 0, 1, 4, i32::MAX] {
+            let expected = pssm_extend_two_hit(&view, &subject, q, q, q, x, 3);
+            assert_eq!(whole.extend_pair(&subject, q, q, q, x), expected);
         }
     }
 }

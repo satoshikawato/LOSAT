@@ -8,6 +8,7 @@ use crate::algorithm::blastp::extension::{
     ChunkLetters,
 };
 use crate::algorithm::blastp::x_ungapped_fast;
+use crate::algorithm::common::diag_entry::{crosses_context, TwoHit};
 use crate::config::ScoringMatrix;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:142-163
@@ -810,28 +811,16 @@ impl<'a> XTwoHit<'a> {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-547
             let index = (q.wrapping_sub(s) & diagonals.mask) as usize;
             let cell = &mut cells[index];
-            let (last_hit, flag) = cell.get();
-            if flag {
-                let s_diag = s.wrapping_add(diagonals.offset);
-                if s_diag < last_hit {
-                    continue;
-                }
-                cell.set(s_diag, false);
+            let seed = TwoHit::new(s, diagonals.offset, word_size_i32);
+            let Some((previous, diff)) = seed.candidate(cell.get(), window, |here| {
+                cell.set(here, false);
+            }) else {
                 continue;
-            }
-            let previous = last_hit.wrapping_sub(diagonals.offset);
-            let diff = s.wrapping_sub(previous);
-            if diff >= window {
-                cell.set_last_hit(s.wrapping_add(diagonals.offset));
-                continue;
-            }
-            if diff < word_size_i32 {
-                continue;
-            }
+            };
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-579:
             // Unsigned comparison matches NCBI's Uint4 query offset check when diff exceeds q.
             let context = word_context(self.context_offsets, self.context_blocks, q);
-            if (q.wrapping_sub(diff) as u32) < self.context_offsets[context] as u32 {
+            if crosses_context(q as u32, diff, self.context_offsets[context] as u32) {
                 cell.set_last_hit(s.wrapping_add(diagonals.offset));
                 continue;
             }
@@ -890,17 +879,8 @@ impl<'a> XTwoHit<'a> {
                 });
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-607
-            if result.right_extend {
-                cell.set(
-                    result
-                        .s_last_off
-                        .wrapping_sub(word_size_i32 - 1)
-                        .wrapping_add(diagonals.offset),
-                    true,
-                );
-            } else {
-                cell.set_last_hit(s.wrapping_add(diagonals.offset));
-            }
+            let (last, flag) = seed.next(result.right_extend, result.s_last_off);
+            cell.set(last, flag);
         }
     }
 

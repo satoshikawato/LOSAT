@@ -43,7 +43,7 @@
 //! far and 14.5-17.4 % overlap, which of the two is hard to predict, and 1.2-1.4 % meet a flag-1
 //! cell and 2.1-2.8 % are candidates for the extension.
 //!
-//! The test is blastp's (`blastp::x_seed_fused::XHitBf`, whose module header gives the arithmetic):
+//! The test is shared with BLASTP (`common::diag_entry::XHitBf`):
 //! it reads the packed cell `raw` (`last_hit` in bits 0-30, the flag in bit 31) and works with
 //! twice the values, `d2 = 2 (s + diag_offset) - (raw << 1)` in wrapping `u32` arithmetic read as
 //! `i32`, which is twice the reference's `diff = s - (last_hit - diag_offset)` for a flag-0 cell
@@ -96,7 +96,7 @@
 use super::x_ungap_sent::{by_word_size, XSent};
 use super::*;
 use crate::algorithm::blastp::extension::BlastpTwoHitUngappedResult;
-use crate::algorithm::blastp::x_seed_fused::XHitBf;
+use crate::algorithm::common::diag_entry::XHitBf;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     XFlatCompressedLookup, XQueryOffset,
 };
@@ -631,28 +631,15 @@ where
             (result.ungapped_data, result.s_last_off, true)
         } else {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-551
-            if entry.flag() != 0 {
-                if s.wrapping_add(offset) < entry.last_hit() {
-                    return;
-                }
-                entry.set_last_hit(s.wrapping_add(offset));
-                entry.set_flag(0);
+            let Some((previous, diff)) = x_test_hit(entry, s, offset, options.window_size, word)
+            else {
                 return;
-            }
-            let previous = entry.last_hit().wrapping_sub(offset);
-            let diff = s.wrapping_sub(previous);
-            if diff >= options.window_size {
-                entry.set_last_hit(s.wrapping_add(offset));
-                return;
-            }
-            if diff < word {
-                return;
-            }
+            };
             context = context_of(q);
             let p = &parameters[context];
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-573
             // (unsigned, as in `seed::word_finder_over`)
-            if (q.wrapping_sub(diff) as u32) < batch.contexts[context].offset as u32 {
+            if crosses_context(q as u32, diff, batch.contexts[context].offset as u32) {
                 entry.set_last_hit(s.wrapping_add(offset));
                 return;
             }
@@ -684,11 +671,9 @@ where
         }
         if options.window_size == 0 {
             entry.set_last_hit((end - (word - 1)).wrapping_add(offset));
-        } else if extended {
-            entry.set_flag(1);
-            entry.set_last_hit((end - (word - 1)).wrapping_add(offset));
         } else {
-            entry.set_last_hit(s.wrapping_add(offset));
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
+            TwoHit::new(s, offset, word).finish(entry, extended, end);
         }
     };
     // Keep the common diagonal update small enough to inline into the cell loop.

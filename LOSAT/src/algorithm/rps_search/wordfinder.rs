@@ -26,6 +26,7 @@ use super::scan::{
 use super::score_rows::{PackedIndex, PackedScoreRows, SharedScoreRows};
 use super::RpsRows;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
+use crate::algorithm::common::diag_entry::{triplet_hit, DiagStruct, TwoHit};
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
 use crate::seqdb::rps::{RPS_BUCKET_BITS, RPS_BUCKET_SIZE, RPS_WORDSIZE};
@@ -379,29 +380,27 @@ fn advance_bucket_cold(table: &mut [u32], mask: usize, prev: &mut usize, bucket:
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
-// Every hit is processed in its original order. A post-extension cell
-// restarts on equality with its saved bound. An ordinary cell restarts
-// at the window, leaving only non-overlapping pairs to extend. Compare
-// the flagged bound directly, even at the ends of the signed Int4 range.
-// The ordinary subtraction keeps the original Int4 wrapping order.
+// In a bucket, here already includes the frame offset, so the shared
+// hit test receives an offset of zero and returns the previous position
+// including that same frame offset. A signed 31-bit cell subtracted from
+// a position in [0, 2^30) fits Int4. Use the full signed comparison and
+// wrapping distance outside this range, including negative positions.
 #[inline(always)]
 fn take_pair(entry: &mut u32, here: i32, window: i32) -> Option<i32> {
-    let raw = *entry;
-    let last = raw.last_hit();
-    let distance = here.wrapping_sub(last);
-    let flagged = raw.flag();
-    let restart = if flagged {
-        here >= last
+    const { assert!(RPS_WORDSIZE == 3) };
+    let pair = if (here as u32) < 1 << 30 {
+        let mut packed = DiagStruct::default();
+        packed.set_raw_bits(*entry);
+        let pair = triplet_hit(&mut packed, here, 0, window);
+        *entry = packed.raw_bits();
+        pair
     } else {
-        distance >= window
+        let cell = (entry.last_hit(), entry.flag());
+        TwoHit::new(here, 0, RPS_WORDSIZE as i32).candidate(cell, window, |pos| {
+            entry.set(pos, false);
+        })
     };
-    let extend = !flagged & !restart & (distance >= RPS_WORDSIZE as i32);
-    *entry = if restart {
-        here as u32 & 0x7fff_ffff
-    } else {
-        raw
-    };
-    extend.then_some(last)
+    pair.map(|(previous, _)| previous)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
@@ -463,11 +462,12 @@ fn two_hit_block<R: BucketRows>(
                 ungapped: hit.ungapped_data,
             });
         }
-        if hit.right_extend {
-            entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, true);
-        } else {
-            entry.set(here, false);
-        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:390-422
+        // The extension uses full offsets, so write back with the
+        // unsegmented frame offset even on the last block of a bucket.
+        let position = TwoHit::new(subject_offset, diag_offset, wordsize);
+        let (last, flagged) = position.next(hit.right_extend, hit.s_last_off);
+        entry.set(last, flagged);
     }
 }
 

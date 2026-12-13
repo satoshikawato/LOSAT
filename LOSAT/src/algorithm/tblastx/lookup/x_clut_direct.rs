@@ -6720,7 +6720,7 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
             for base in (0..count).step_by(BLOCK) {
                 let span = (length - base).min(BLOCK + word - 1);
                 let bytes = &subject[base..];
-                let mut emit = |s: i32, offsets: &[H]| {
+                let emit = |s: i32, offsets: &[H]| {
                     let s = base as i32 + s;
                     for &q in offsets {
                         visit(q.offset(), s);
@@ -6732,7 +6732,7 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-396
                 // For five-letter words, gather the presence bits together.
-                // Keep the same cell order and prefetch distances as the rolling loop.
+                // Consume the packed list in the same order as the rolling loop.
                 #[cfg(target_arch = "x86_64")]
                 if word == 5
                     && span >= word
@@ -6749,19 +6749,11 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                             &mut cells,
                         )
                     };
-                    const INDEX: u32 = (1 << 20) - 1;
-                    for window in list.windows(X_STARTS_AHEAD + 1) {
-                        let ahead = (window[X_STARTS_AHEAD] & INDEX) as usize;
-                        let later = (window[X_HITS_AHEAD] & INDEX) as usize;
-                        x_prefetch(self.starts.as_ptr().wrapping_add(ahead));
-                        let first = self.starts[later] as usize;
-                        x_prefetch(self.hits.as_ptr().wrapping_add(first));
-                        let position = window[0];
-                        emit(
-                            (position >> 20) as i32,
-                            self.cell((position & INDEX) as usize),
-                        );
-                    }
+                    self.visit_translated_list(
+                        list,
+                        |packed| ((packed >> 20) as i32, packed & 0x000f_ffff),
+                        emit,
+                    );
                     continue;
                 }
                 // SAFETY: x_pairs_fit checked the subject, index range and presence bits.
@@ -6770,17 +6762,47 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                 // inspect them. The first element of every window is a real
                 // position, so even an empty list emits exactly its own hits.
                 cells.extend_from_slice(&[(0, 0); X_STARTS_AHEAD]);
-                let starts = &self.starts;
-                for window in cells.windows(X_STARTS_AHEAD + 1) {
-                    let ahead = window[X_STARTS_AHEAD].1 as usize;
-                    let later = window[X_HITS_AHEAD].1 as usize;
-                    x_prefetch(starts.as_ptr().wrapping_add(ahead));
-                    x_prefetch(self.hits.as_ptr().wrapping_add(starts[later] as usize));
-                    let (s, index) = window[0];
-                    emit(s, self.cell(index as usize));
-                }
+                self.visit_translated_list(cells.as_slice(), std::convert::identity, emit);
             }
         });
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-396
+    // Both the scalar and packed scans supply the same ordered (subject, cell)
+    // pairs, with X_STARTS_AHEAD trailing zero entries for the cache hints.
+    // Start the two prefetch streams before the first hit in each block.
+    // Otherwise its first cells have no hints, even on repeated short scans.
+    // The hints only read offsets. A window delivers just its first pair, so
+    // no padding or prefetched cell can contribute a hit out of order.
+    #[inline(always)]
+    fn visit_translated_list<T: Copy>(
+        &self,
+        list: &[T],
+        decode: impl Fn(T) -> (i32, u32),
+        mut emit: impl FnMut(i32, &[H]),
+    ) {
+        let starts = &self.starts;
+        let hint_cell = |item| x_prefetch(starts.as_ptr().wrapping_add(decode(item).1 as usize));
+        let hint_hits = |item| {
+            let first = starts[decode(item).1 as usize] as usize;
+            x_prefetch(self.hits.as_ptr().wrapping_add(first));
+        };
+        #[cfg(target_arch = "x86_64")]
+        {
+            let entries = &list[..list.len() - X_STARTS_AHEAD];
+            for &item in entries.iter().take(X_STARTS_AHEAD) {
+                hint_cell(item);
+            }
+            for &item in entries.iter().take(X_HITS_AHEAD) {
+                hint_hits(item);
+            }
+        }
+        for window in list.windows(X_STARTS_AHEAD + 1) {
+            hint_cell(window[X_STARTS_AHEAD]);
+            hint_hits(window[X_HITS_AHEAD]);
+            let (s, index) = decode(window[0]);
+            emit(s, self.cell(index as usize));
+        }
     }
 
     #[inline]

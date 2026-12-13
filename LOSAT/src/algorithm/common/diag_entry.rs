@@ -154,6 +154,182 @@ impl DiagCell for (i32, bool) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-510,566-573
+/// Check the first hit in the query batch's unsigned coordinates. Underflow
+/// wraps, including the case of a previous hit in an earlier hard chunk.
+/// A single PSSM with its own signed offset check does not use this guard.
+#[inline(always)]
+pub(crate) fn crosses_context(q: u32, diff: i32, start: u32) -> bool {
+    q.wrapping_sub(diff as u32) < start
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-606
+/// Subject coordinates of one two-hit decision. The caller supplies the
+/// context, the extension and the cell representation. In particular, a
+/// frame's compact table need not acquire a second, unpacked table.
+#[derive(Clone, Copy)]
+pub(crate) struct TwoHit {
+    s: i32,
+    offset: i32,
+    word: i32,
+}
+
+impl TwoHit {
+    #[inline(always)]
+    pub(crate) fn new(s: i32, offset: i32, word: i32) -> Self {
+        Self { s, offset, word }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552
+    /// The signed diagonal test. A reset stores the new position and
+    /// clears the flag. Neither an overlap nor a candidate writes a cell.
+    #[inline(always)]
+    pub(crate) fn candidate(
+        self,
+        (last, flagged): (i32, bool),
+        window: i32,
+        restart: impl FnOnce(i32),
+    ) -> Option<(i32, i32)> {
+        let here = self.s.wrapping_add(self.offset);
+        if flagged {
+            if here >= last {
+                restart(here);
+            }
+            return None;
+        }
+        let previous = last.wrapping_sub(self.offset);
+        let diff = self.s.wrapping_sub(previous);
+        if diff >= window {
+            restart(here);
+            return None;
+        }
+        if diff < self.word {
+            return None;
+        }
+        Some((previous, diff))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
+    /// Record a right extension even if its score did not reach the
+    /// reporting cutoff. A left-only extension keeps this seed as a hit.
+    #[inline(always)]
+    pub(crate) fn next(self, right: bool, end: i32) -> (i32, bool) {
+        let last = if right {
+            end.wrapping_sub(self.word.wrapping_sub(1))
+        } else {
+            self.s
+        };
+        (last.wrapping_add(self.offset), right)
+    }
+
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-61
+    /// Commit the signed 31-bit position and the flag in a single store.
+    #[inline(always)]
+    pub(crate) fn finish(self, entry: &mut DiagStruct, right: bool, end: i32) {
+        let (last, flag) = self.next(right, end);
+        entry.set_raw_bits((last as u32 & DiagStruct::LAST_HIT_MASK) | (u32::from(flag) << 31));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+/// EXPERIMENT (LOSAT_X_BPHITBF, LOSAT_X_BXHITBF): the constants of the branch-free two-hit test
+/// ([`XHitBf::test`]) for one subject: the diagonal offset, `2 wordsize`, `2 (window - wordsize)`
+/// and `2 window`. blastp's per-hit loop, blastx's direct loop (`blastx/x_seed_scan.rs`) and
+/// blastp-fast's loop on the flat compressed table (`x_seed_fused_clut.rs`) use it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct XHitBf {
+    diag_offset: i32,
+    word2: i32,
+    span2: u32,
+    window2: i32,
+}
+
+impl XHitBf {
+    // No NCBI counterpart: the range in which LOSAT's branch-free test gives the reference's
+    // outcomes; it does not change any value NCBI computes.
+    /// Whether the test gives the reference's outcomes for a subject of `length` letters scanned
+    /// at `diag_offset` (BLASTP scan proof): `1 <= word_size < window`, `0 <= diag_offset` and
+    /// `diag_offset + length + 2 window < 2^30`.
+    pub(crate) fn fits(diag_offset: i32, length: usize, window: i32, word_size: i32) -> bool {
+        let room = (1i64 << 30) - i64::from(diag_offset) - 2 * i64::from(window);
+        1 <= word_size
+            && word_size < window
+            && 0 <= diag_offset
+            && i64::try_from(length).is_ok_and(|n| n < room)
+    }
+
+    /// The test for a subject of `length` letters scanned at `diag_offset` where
+    /// [`XHitBf::fits`] holds; `None` elsewhere.
+    pub(crate) fn new(
+        diag_offset: i32,
+        length: usize,
+        window: i32,
+        word_size: i32,
+    ) -> Option<Self> {
+        Self::fits(diag_offset, length, window, word_size)
+            .then(|| Self::in_range(diag_offset, window, word_size))
+    }
+
+    /// The constants for a caller that checked [`XHitBf::fits`] for the subject: there `2 window
+    /// < 2^30`, so they do not overflow. The test is exact only there.
+    #[inline(always)]
+    pub(crate) fn in_range(diag_offset: i32, window: i32, word_size: i32) -> Self {
+        Self {
+            diag_offset,
+            word2: word_size.wrapping_mul(2),
+            span2: window.wrapping_sub(word_size).wrapping_mul(2) as u32,
+            window2: window.wrapping_mul(2),
+        }
+    }
+
+    /// The subject offset plus the diagonal offset, the `here` of [`XHitBf::test`].
+    #[inline(always)]
+    pub(crate) fn here(self, subject_offset: i32) -> u32 {
+        subject_offset.wrapping_add(self.diag_offset) as u32
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-551
+    /// The two-hit test of one hit on `entry`, with `here` = [`XHitBf::here`]: when the entry's
+    /// flag is 0 and the hit is too far or overlaps, stores what [`x_test_hit`] stores and returns
+    /// `true`; otherwise (a flag-1 entry or a candidate) leaves the entry and returns `false`.
+    /// Exact where [`XHitBf::fits`] holds for the subject.
+    #[inline(always)]
+    pub(crate) fn test(self, entry: &mut DiagStruct, here: u32) -> bool {
+        let raw = entry.raw_bits();
+        let d2 = here.wrapping_mul(2).wrapping_sub(raw << 1) as i32;
+        let candidate = (d2.wrapping_sub(self.word2) as u32) < self.span2;
+        // `|`, not `||`: both tests are taken without a branch.
+        if ((raw as i32) < 0) | candidate {
+            return false;
+        }
+        entry.set_raw_bits(if d2 >= self.window2 { here } else { raw });
+        true
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+// Called only where XHitBf::fits bounds here to [0, 2^30). With a signed
+// 31-bit last hit, the difference fits i32, even for a cleared entry.
+// A flagged cell restarts at distance zero, an ordinary cell at the
+// window. A distance of at least three that did not restart can therefore
+// only be an unflagged, non-overlapping pair. Return that pair directly,
+// without loading or testing its diagonal a second time.
+#[inline(always)]
+pub(crate) fn triplet_hit(
+    entry: &mut DiagStruct,
+    s: i32,
+    offset: i32,
+    window: i32,
+) -> Option<(i32, i32)> {
+    let here = s + offset;
+    let diff = here - entry.last_hit();
+    let limit = if entry.flag() == 0 { window } else { 0 };
+    let restart = diff >= limit;
+    let raw = entry.raw_bits();
+    entry.set_raw_bits(if restart { here as u32 } else { raw });
+    ((diff >= 3) & !restart).then_some((s - diff, diff))
+}
+
 /// The diagonal test of one word hit as NCBI applies it before an extension, on the hit's own
 /// entry. Returns `Some((last_hit, diff))` when the hit needs the rest of the test.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
@@ -170,24 +346,11 @@ pub(crate) fn x_test_hit<C: DiagCell>(
     window: i32,
     word_size: i32,
 ) -> Option<(i32, i32)> {
-    if entry.flag() != 0 {
-        let subject_plus_offset = subject_offset.wrapping_add(diag_offset);
-        if subject_plus_offset >= entry.last_hit() {
-            entry.set_last_hit(subject_plus_offset);
-            entry.set_flag(0);
-        }
-        return None;
-    }
-    let last_hit = entry.last_hit().wrapping_sub(diag_offset);
-    let diff = subject_offset.wrapping_sub(last_hit);
-    if diff >= window {
-        entry.set_last_hit(subject_offset.wrapping_add(diag_offset));
-        return None;
-    }
-    if diff < word_size {
-        return None;
-    }
-    Some((last_hit, diff))
+    let cell = (entry.last_hit(), entry.flag() != 0);
+    TwoHit::new(subject_offset, diag_offset, word_size).candidate(cell, window, |here| {
+        entry.set_last_hit(here);
+        entry.set_flag(0);
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-518, 776-779
@@ -250,9 +413,13 @@ impl DiagTable for DiagRing<'_> {
 /// both (a context lies at or after the start of its batch).
 #[inline(always)]
 pub(crate) fn batch_context_distance(q: i32, diff: i32, batch_start: i32) -> i32 {
-    if (q.wrapping_sub(diff) as u32) < batch_start as u32 {
+    if crosses_context(q as u32, diff, batch_start as u32) {
         q.wrapping_add(1)
     } else {
         diff
     }
 }
+
+#[cfg(test)]
+#[path = "diag_entry_tests.rs"]
+mod tests;

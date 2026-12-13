@@ -14,7 +14,8 @@
 //!   past the list, or where an ungapped one-hit chunk merge divides by zero.
 
 use super::diag_entry::{
-    batch_context_distance, x_test_hit, DiagCell, DiagRing, DiagStruct, DiagTable,
+    batch_context_distance, crosses_context, x_test_hit, DiagCell, DiagRing, DiagStruct, DiagTable,
+    TwoHit,
 };
 use crate::utils::matrix::ScoreRows;
 
@@ -134,7 +135,7 @@ impl OneWord<'_> {
             };
             let found = context(q);
             let diff = batch_context_distance(q, diff, batch_start);
-            if (q.wrapping_sub(diff) as u32) < found.start as u32 {
+            if crosses_context(q as u32, diff, found.start as u32) {
                 entry.set_last_hit(offset);
                 continue;
             }
@@ -148,16 +149,11 @@ impl OneWord<'_> {
             if seed.score >= found.cutoff {
                 save(q, seed);
             }
-            if seed.right_extend {
-                entry.set_flag(1);
-                entry.set_last_hit(
-                    seed.s_last_off
-                        .wrapping_sub(self.word - 1)
-                        .wrapping_add(offset),
-                );
-            } else {
-                entry.set_last_hit(offset);
-            }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
+            let (last, flag) =
+                TwoHit::new(0, offset, self.word).next(seed.right_extend, seed.s_last_off);
+            entry.set_last_hit(last);
+            entry.set_flag(u32::from(flag));
         }
     }
 

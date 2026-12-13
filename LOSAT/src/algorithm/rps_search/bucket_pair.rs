@@ -5,6 +5,7 @@
 use super::super::score_rows::{PackedIndex, PackedScoreRows};
 use super::{pssm_extend_two_hit, PssmRows, RpsRows, SharedScoreRows, RPS_WORDSIZE};
 use crate::algorithm::blastp::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
+use crate::algorithm::common::x_key_walk::best_of;
 use crate::core::blast_util::BLASTAA_SIZE;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
@@ -77,6 +78,52 @@ impl BucketRows for RpsRows<'_> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-1017
+// Use the same score/step ordering and best_of decoder as the other
+// protein word finders. A PSSM can have any signed Int4 score. Start at
+// a low half of u32::MAX instead of zero so even i32::MIN keeps its sign
+// after the step decrement. Each step consumes one letter and both walks
+// are bounded by the subject's Int4 length. The low half never borrows
+// from the score. A tie therefore keeps the earliest step.
+//
+// The best always comes from this or an earlier step. Subtracting the
+// current key leaves exactly the Int4 score difference in the high half
+// (wrapping as for the score), and a nonnegative step difference below.
+// Subtract the bias only from the winning key, whose score is at least
+// the nonnegative starting score.
+struct Walk {
+    current: i64,
+    best: i64,
+}
+
+impl Walk {
+    const BIAS: i64 = u32::MAX as i64;
+
+    #[inline(always)]
+    fn new(score: i32) -> Self {
+        let current = (i64::from(score) << 32) | Self::BIAS;
+        Self {
+            current,
+            best: current,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-1017
+    #[inline(always)]
+    fn step(&mut self, score: i32, drop: i64) -> bool {
+        let increment = (i64::from(score) << 32).wrapping_sub(1);
+        self.current = self.current.wrapping_add(increment);
+        self.best = self.best.max(self.current);
+        self.best.wrapping_sub(self.current) >= drop
+    }
+
+    #[inline(always)]
+    fn finish(self) -> (i32, u32) {
+        best_of(self.best - Self::BIAS)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-1017
 // The hit lies wholly in the supplied rows. The first strictly maximal
 // prefix determines the turning point. The reverse walk scores that prefix
 // again in reverse order, including the drop test after every letter.
@@ -106,96 +153,58 @@ fn extend_whole<R: BucketRows>(
     };
     let q_turn = q + prefix;
     let s_turn = s + prefix;
-    let mut score = 0;
-    let mut best = 0;
-    let mut start = s_turn;
+    let drop = i64::from(dropoff) << 32;
+    let mut reverse = Walk::new(0);
     'left: {
-        // Each selected letter was read above, with its original score.
-        // A score tie keeps the start nearer the turning point.
-        if prefix == 3 {
-            score = c;
-            if score > best {
-                best = score;
-                start = s + 2;
-            }
-            if best - score >= dropoff {
-                break 'left;
-            }
+        if prefix == 3 && reverse.step(c, drop) {
+            break 'left;
         }
-        if prefix >= 2 {
-            score += b;
-            if score > best {
-                best = score;
-                start = s + 1;
-            }
-            if best - score >= dropoff {
-                break 'left;
-            }
+        if prefix >= 2 && reverse.step(b, drop) {
+            break 'left;
         }
-        if prefix != 0 {
-            score += a;
-            if score > best {
-                best = score;
-                start = s;
-            }
-            if best - score >= dropoff {
-                break 'left;
-            }
+        if prefix != 0 && reverse.step(a, drop) {
+            break 'left;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:986-1017
         // Two adjacent positions share one loop bound. Stop on the
-        // first drop, before consulting the second position. A remaining
-        // position at the beginning belongs to the final partial block.
+        // first drop, before consulting the second position.
         let (tail, pairs) = subject[s.saturating_sub(q)..s].as_rchunks::<2>();
         let mut pos = q;
-        let mut cursor = s;
         for &[earlier, later] in pairs.iter().rev() {
-            score += rows.score_at(pos - 1, later);
-            if score > best {
-                best = score;
-                start = cursor - 1;
-            }
-            if best - score >= dropoff {
+            if reverse.step(rows.score_at(pos - 1, later), drop) {
                 break 'left;
             }
             pos -= 2;
-            cursor -= 2;
-            score += rows.score_at(pos, earlier);
-            if score > best {
-                best = score;
-                start = cursor;
-            }
-            if best - score >= dropoff {
+            if reverse.step(rows.score_at(pos, earlier), drop) {
                 break 'left;
             }
         }
         if let Some(&letter) = tail.first() {
-            score += rows.score_at(pos - 1, letter);
-            if score > best {
-                best = score;
-                start = cursor - 1;
-            }
-            // The left bound is reached regardless of the final drop.
+            reverse.step(rows.score_at(pos - 1, letter), drop);
         }
     }
-    let left = s_turn - start;
+    let (mut best, left) = reverse.finish();
+    let left = left as usize;
+    let start = s_turn - left;
     let right_extend = left as i32 >= s_turn as i32 - first_end;
     let mut right = 0;
     let mut last = s_turn;
     if right_extend {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-975
+        // The high half is the signed running score. Count the stopping
+        // position in the maximum but not in the diagonal's last offset.
         let span = (rows.len() - q_turn).min(subject.len() - s_turn);
-        score = best;
+        let mut forward = Walk::new(best);
         for (offset, &letter) in subject[s_turn..s_turn + span].iter().enumerate() {
-            score += rows.score_at(q_turn + offset, letter);
-            if score > best {
-                best = score;
-                right = offset + 1;
-            }
-            if score <= 0 || best - score >= dropoff {
+            let dropped = forward.step(rows.score_at(q_turn + offset, letter), drop);
+            if dropped | (forward.current <= Walk::BIAS) {
                 break;
             }
             last += 1;
         }
+        let (score, length) = forward.finish();
+        best = score;
+        right = length as usize;
     }
     BlastpTwoHitUngappedResult {
         ungapped_data: BlastpUngappedData {

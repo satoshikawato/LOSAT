@@ -425,3 +425,80 @@ fn scaling_tables_preserve_the_original_sums() {
         assert_eq!(actual.get_prob(i).to_bits(), expected.to_bits());
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1580-1639,1785-1871
+// Compare a fresh normalization at every position with the retained sums.
+// Alternate equal-sized row sets and include a gap, an X and a skipped column.
+#[test]
+fn identical_weight_inputs_preserve_every_column() {
+    let mut input = aligned_msa(&[
+        &[1, 3, 4, 5, 6, 7, 8, 9, X, 1],
+        &[1, 3, GAP, 1, 6, 7, 8, 9, 9, 1],
+        &[3, 3, 3, 3, 3, 3, 3, 3, 3, 3],
+        &[1, 3, 4, 5, 6, 7, 8, 9, 9, 1],
+    ]);
+    for pos in 0..10 {
+        input.rows[2][pos].is_aligned = pos < 4;
+        input.rows[3][pos].is_aligned = pos > 4;
+    }
+    input.rows[1][4].is_aligned = false;
+    for group in [false, true] {
+        let mut msa = Msa::new(&PackedMsa::new(input.clone()));
+        if group {
+            msa.structure_group_customization();
+        }
+        let mut blocks = AlignedBlock::new(msa.query_length);
+        compute_alignment_blocks(&mut msa, &mut blocks);
+        // Force matching extents on either side of a change of row IDs,
+        // then change just the extent without changing the IDs.
+        blocks.pos_extnt.fill((0, 9));
+        blocks.pos_extnt[8..].fill((6, 9));
+        let mut expected = SequenceWeights::new(msa.num_seqs, msa.query_length);
+        let mut active = Vec::new();
+        for pos in 0..msa.query_length {
+            get_aligned_sequences_for_position(&msa, pos, &mut active);
+            if active.len() as u32 <= expected_matching_seqs(group) {
+                continue;
+            }
+            expected.norm_seq_weights.fill(0.0);
+            expected.row_sigma.fill(0.0);
+            calculate_normalized_sequence_weights(&msa, &blocks, pos, &active, &mut expected);
+            expected.pos_num_participating[pos] = active.len() as i32;
+            calculate_match_weights(&msa, pos, &active, &mut expected);
+        }
+        spread_gap_weights(&msa, &mut expected, group);
+        let mut got = SequenceWeights::new(msa.num_seqs, msa.query_length);
+        compute_sequence_weights(&msa, &blocks, group, &mut got).unwrap();
+        assert_eq!(got.pos_distinct_distrib, expected.pos_distinct_distrib);
+        assert_eq!(got.pos_num_participating, expected.pos_num_participating);
+        assert_eq!(got.sigma, expected.sigma);
+        assert_eq!(got.gapless_column_weights, expected.gapless_column_weights);
+        for (a, b) in got.match_weights.iter().zip(expected.match_weights) {
+            assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits));
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2409-2469
+// Single-row conversions cannot reuse earlier rows. Include both aligned
+// and unaligned occurrences of the same residue.
+#[test]
+fn borrowed_ratios_match_independent_column_conversions() {
+    let sbp = blosum62();
+    let std = crate::stats::karlin_calc::compute_std_aa_composition();
+    let query = [1, 1, X, 1, 3, 1, X, 3, 1];
+    let mut ratios = [[0.0; BLASTAA_SIZE]; 9];
+    ratios[1] = std;
+    ratios[4][1] = 0.1;
+    ratios[7][3] = 0.2;
+    let scores = scores_from_ratios(&query, &ratios, &sbp, &std);
+    assert_eq!(scores.freq_ratios.capacity(), 0);
+    assert_eq!(scores.pseudocounts.capacity(), 0);
+    for (i, &letter) in query.iter().enumerate() {
+        let mut single = InternalPssm::new(1);
+        single.freq_ratios[0] = ratios[i];
+        convert_freq_ratios_to_pssm(&mut single, &[letter], &sbp, &std);
+        assert_eq!(scores.pssm[i], single.pssm[0]);
+        assert_eq!(scores.scaled_pssm[i], single.scaled_pssm[0]);
+    }
+}

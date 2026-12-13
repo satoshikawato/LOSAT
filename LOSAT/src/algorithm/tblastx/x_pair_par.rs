@@ -226,6 +226,7 @@
 //! `[X_STATS] TBXUNITMASK` line counts the units with a masked table.
 
 use super::*;
+use crate::algorithm::common::diag_entry::{crosses_context, TwoHit};
 use crate::algorithm::common::x_context_table::XContextTable;
 use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
@@ -3430,8 +3431,8 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         let query = &query_full[1..query_full.len() - 1];
 
         // Reject hits whose earlier partner lies before the start of the current query context.
-        let q_minus_diff = query_offset.wrapping_sub(diff as u32);
-        if q_minus_diff < ctx.frame_base as u32 {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-573
+        if crosses_context(query_offset, diff, ctx.frame_base as u32) {
             diag_entry.set_last_hit(subject_offset.wrapping_add(*diag_offset as u32) as i32);
             return XHit::ContextBoundary;
         }
@@ -3512,12 +3513,12 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         // On a right extension, set `flag` to 1 and `last_hit` to the extension end `s_last_off`
         // less `wordsize - 1`, biased by `diag_offset`; otherwise `last_hit` is the subject offset
         // biased by `diag_offset` and `flag` stays 0.
-        if right_extend {
-            diag_entry.set_flag(1);
-            diag_entry.set_last_hit(s_last_off - (wordsize - 1) + *diag_offset);
-        } else {
-            diag_entry.set_last_hit(subject_offset.wrapping_add(*diag_offset as u32) as i32);
-        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
+        TwoHit::new(subject_offset as i32, *diag_offset, wordsize).finish(
+            diag_entry,
+            right_extend,
+            s_last_off,
+        );
 
         // Save the initial HSP (as `BlastSaveInitHsp`) whenever `score` meets or exceeds the context cutoff.
         if score >= cutoff {

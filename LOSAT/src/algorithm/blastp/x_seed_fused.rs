@@ -313,7 +313,7 @@
 //! With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints `[X_STATS] BPHITBF subjects=N` at
 //! exit when N is not zero, N the subjects the loop with the test scanned.
 
-use crate::algorithm::tblastx::blast_extend::DiagStruct;
+use crate::algorithm::common::diag_entry::DiagStruct;
 use crate::algorithm::tblastx::lookup::{
     BlastAaLookupTable, XCell, XHit, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
@@ -563,81 +563,6 @@ pub(crate) fn x_bp_hit_bf() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BPHITBF"))
-}
-
-/// EXPERIMENT (LOSAT_X_BPHITBF, LOSAT_X_BXHITBF): the constants of the branch-free two-hit test
-/// ([`XHitBf::test`]) for one subject: the diagonal offset, `2 wordsize`, `2 (window - wordsize)`
-/// and `2 window`. blastp's per-hit loop, blastx's direct loop (`blastx/x_seed_scan.rs`) and
-/// blastp-fast's loop on the flat compressed table (`x_seed_fused_clut.rs`) use it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct XHitBf {
-    diag_offset: i32,
-    word2: i32,
-    span2: u32,
-    window2: i32,
-}
-
-impl XHitBf {
-    // No NCBI counterpart: the range in which LOSAT's branch-free test gives the reference's
-    // outcomes; it does not change any value NCBI computes.
-    /// Whether the test gives the reference's outcomes for a subject of `length` letters scanned
-    /// at `diag_offset` (module header): `1 <= word_size < window`, `0 <= diag_offset` and
-    /// `diag_offset + length + 2 window < 2^30`.
-    pub(crate) fn fits(diag_offset: i32, length: usize, window: i32, word_size: i32) -> bool {
-        let room = (1i64 << 30) - i64::from(diag_offset) - 2 * i64::from(window);
-        1 <= word_size
-            && word_size < window
-            && 0 <= diag_offset
-            && i64::try_from(length).is_ok_and(|n| n < room)
-    }
-
-    /// The test for a subject of `length` letters scanned at `diag_offset` where
-    /// [`XHitBf::fits`] holds; `None` elsewhere.
-    pub(crate) fn new(
-        diag_offset: i32,
-        length: usize,
-        window: i32,
-        word_size: i32,
-    ) -> Option<Self> {
-        Self::fits(diag_offset, length, window, word_size)
-            .then(|| Self::in_range(diag_offset, window, word_size))
-    }
-
-    /// The constants for a caller that checked [`XHitBf::fits`] for the subject: there `2 window
-    /// < 2^30`, so they do not overflow. The test is exact only there.
-    #[inline(always)]
-    pub(crate) fn in_range(diag_offset: i32, window: i32, word_size: i32) -> Self {
-        Self {
-            diag_offset,
-            word2: word_size.wrapping_mul(2),
-            span2: window.wrapping_sub(word_size).wrapping_mul(2) as u32,
-            window2: window.wrapping_mul(2),
-        }
-    }
-
-    /// The subject offset plus the diagonal offset, the `here` of [`XHitBf::test`].
-    #[inline(always)]
-    pub(crate) fn here(self, subject_offset: i32) -> u32 {
-        subject_offset.wrapping_add(self.diag_offset) as u32
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-551 (cited at `x_test_hit`)
-    /// The two-hit test of one hit on `entry`, with `here` = [`XHitBf::here`]: when the entry's
-    /// flag is 0 and the hit is too far or overlaps, stores what [`x_test_hit`] stores and returns
-    /// `true`; otherwise (a flag-1 entry or a candidate) leaves the entry and returns `false`.
-    /// Exact where [`XHitBf::fits`] holds for the subject (module header).
-    #[inline(always)]
-    pub(crate) fn test(self, entry: &mut DiagStruct, here: u32) -> bool {
-        let raw = entry.raw_bits();
-        let d2 = here.wrapping_mul(2).wrapping_sub(raw << 1) as i32;
-        let candidate = (d2.wrapping_sub(self.word2) as u32) < self.span2;
-        // `|`, not `||`: both tests are taken without a branch.
-        if ((raw as i32) < 0) | candidate {
-            return false;
-        }
-        entry.set_raw_bits(if d2 >= self.window2 { here } else { raw });
-        true
-    }
 }
 
 /// How the fused loop tests the hits of one lookup cell.
@@ -1130,7 +1055,7 @@ pub fn x_bp_hit_bf_print_summary() {
 
 // The two-hit diagonal test of one hit (`common::diag_entry`, shared with the one word of a
 // hard chunk shorter than the word).
-pub(crate) use crate::algorithm::common::diag_entry::x_test_hit;
+pub(crate) use crate::algorithm::common::diag_entry::{x_test_hit, XHitBf};
 
 /// Scans `subject` with `lookup` (two-hit mode) and applies the diagonal test to every word hit
 /// in scan order; `candidate(query_offset, subject_offset, last_hit, diff, entry)` receives each
@@ -2283,10 +2208,9 @@ fn x_call_candidates<H: XHit, F>(
 /// entry is stored, then the candidates are called in order. Returns the number of candidates.
 ///
 /// With `flag` the entry's bit 31, `last` its sign-extended 31-bit `last_hit`,
-/// `sum = s + diag_offset` and `diff = s - (last - diag_offset)` (wrapping, as in `x_test_hit`):
+/// `sum` the offset-adjusted subject position and `diff` its wrapping distance from `last`:
 /// - write when `flag` is set and `sum >= last`, or `flag` is clear and `diff >= window`; the new entry is then `sum` truncated to 31
-///   bits with the flag cleared (`set_last_hit` + `set_flag(0)`, or `set_last_hit` on an entry
-///   without the flag), otherwise the old entry;
+///   bits with the flag cleared, otherwise the old entry;
 /// - candidate = !flag && word_size <= diff < window (its entry is not written).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
 #[inline(always)]

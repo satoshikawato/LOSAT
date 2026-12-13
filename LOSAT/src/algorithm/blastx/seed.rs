@@ -6,10 +6,10 @@ use crate::algorithm::blastp::extension::{
     extend_one_hit_blosum62, extend_one_hit_of, extend_two_hit_blosum62, extend_two_hit_table,
     BlastpOneHitUngappedResult, BlastpTwoHitUngappedResult,
 };
+use crate::algorithm::common::diag_entry::{crosses_context, x_test_hit, DiagStruct, TwoHit};
 use crate::algorithm::tblastx::blast_aascan::s_blast_aa_scan_subject_one_range;
 use crate::algorithm::tblastx::blast_aascan::x_blast_aa_scan_subject_cells;
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair as OffsetPair;
-use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_bx_build_compressed_lookup, x_bx_clut_pool, x_give_back_flat, x_give_back_wide_flat,
     XBxCompressedLookup, X_BLASTX,
@@ -203,7 +203,8 @@ impl Diagonals {
             x_db_masks: None,
         })
     }
-    /// `diag_array_length` above: the power of two just at least `qlen + window_size`. A negative
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
+    /// The smallest power of two covering the query length plus the window. A negative
     /// window (a search strategy's) makes it shorter than the query, down to one entry: NCBI's
     /// loop starts at 1 and never doubles for a sum of 1 or less.
     fn array_length(query_length: usize, window: i32) -> Result<usize> {
@@ -1084,30 +1085,19 @@ pub(super) fn word_finder_over<S: BxScoring>(
                 };
                 (result.ungapped_data, result.s_last_off, true)
             } else {
-                if entry.flag() != 0 {
-                    if s.wrapping_add(diagonals.offset) < entry.last_hit() {
-                        continue;
-                    }
-                    entry.set_last_hit(s.wrapping_add(diagonals.offset));
-                    entry.set_flag(0);
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-551
+                let Some((previous, diff)) =
+                    x_test_hit(entry, s, diagonals.offset, options.window_size, word)
+                else {
                     continue;
-                }
-                let previous = entry.last_hit().wrapping_sub(diagonals.offset);
-                let diff = s.wrapping_sub(previous);
-                if diff >= options.window_size {
-                    entry.set_last_hit(s.wrapping_add(diagonals.offset));
-                    continue;
-                }
-                if diff < word {
-                    continue;
-                }
+                };
                 context = context_of(q);
                 let p = &parameters[context];
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-510, 566-573
                 // The scan's query offset is unsigned: the context test subtracts the distance in
                 // unsigned arithmetic, and a distance past the query's start (an entry of an
                 // earlier hard chunk of the sequence, series NP, M4b-3b) passes it.
-                if (q.wrapping_sub(diff) as u32) < batch.contexts[context].offset as u32 {
+                if crosses_context(q as u32, diff, batch.contexts[context].offset as u32) {
                     entry.set_last_hit(s.wrapping_add(diagonals.offset));
                     continue;
                 }
@@ -1141,11 +1131,9 @@ pub(super) fn word_finder_over<S: BxScoring>(
             if one_hit {
                 // The 31-bit field keeps the low bits of the sum.
                 entry.set_last_hit((i64::from(end - (word - 1)) + diag_offset) as i32);
-            } else if extended {
-                entry.set_flag(1);
-                entry.set_last_hit((end - (word - 1)).wrapping_add(diagonals.offset));
             } else {
-                entry.set_last_hit(s.wrapping_add(diagonals.offset));
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
+                TwoHit::new(s, diagonals.offset, word).finish(entry, extended, end);
             }
         }
     };

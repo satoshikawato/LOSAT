@@ -812,3 +812,63 @@ fn a_sentinel_anywhere_stops_the_walks_as_the_reference_does() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921,1089-1138
+// Exercise every triple of BLOSUM62 scores, plus sentinel and other matrix
+// extremes. After the word, the left walk sees positive and negative steps
+// so both its running score and the length of a tied best matter.
+#[test]
+fn three_letter_seed_reuses_the_exact_reverse_prefix() {
+    let encoded = |score: i32| (i64::from(score) << 32) - 1;
+    let mut keys = [encoded(-128); KEY_TABLE_LEN];
+    let codes = [0u8, 6, 5, 4, 1, 2, 3, 0];
+    let set = |i: usize| (i << 5) | i;
+    keys[set(4)] = encoded(4);
+    keys[set(5)] = encoded(-4);
+    keys[set(6)] = encoded(11);
+    let scores = [
+        -128, -17, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 42,
+    ];
+    for a in scores {
+        for b in scores {
+            for c in scores {
+                keys[set(1)] = encoded(a);
+                keys[set(2)] = encoded(b);
+                keys[set(3)] = encoded(c);
+                let mut sum = 0;
+                let mut best = 0;
+                let mut prefix = 0;
+                for (i, delta) in [a, b, c].into_iter().enumerate() {
+                    sum += delta;
+                    if sum > best {
+                        best = sum;
+                        prefix = i + 1;
+                    }
+                }
+                for drop in [1, 2, 3, 4, 5, 8, 9, 16, 17, 34, 83, 127] {
+                    let mut sum = 0;
+                    let mut score = 0;
+                    let mut len = 0u32;
+                    let path = [11, -4, 4, a, b, c];
+                    for (i, &delta) in path[..3 + prefix].iter().rev().enumerate() {
+                        sum += delta;
+                        if sum > score {
+                            score = sum;
+                            len = i as u32 + 1;
+                        }
+                        if score - sum >= drop {
+                            break;
+                        }
+                    }
+                    // SAFETY: starts at index 4 of an eight-byte buffer with
+                    // sentinel at each end, and all codes are below 32.
+                    let got = unsafe {
+                        let p = codes.as_ptr().add(4);
+                        seed_left::<3, u8>(keys.as_ptr(), p, p, drop)
+                    };
+                    assert_eq!(got, (prefix, score, len), "{a} {b} {c} {drop}");
+                }
+            }
+        }
+    }
+}

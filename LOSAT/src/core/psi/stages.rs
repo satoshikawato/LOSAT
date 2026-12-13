@@ -533,9 +533,12 @@ fn compute_aligned_region_lengths(msa: &Msa, aligned_blocks: &mut AlignedBlock) 
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1580-1639
-// `last_calc_pos` is set to `pos` just before the test, so it always differs from one less than
-// `pos`: the test always holds and the weights are computed at every position: the `else` branch is
-// never taken. Without the structure group compatibility mode, `kExpectedNumMatchingSeqs` is 1.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1785-1871,1888-1900
+// NCBI sets last_calc_pos before the test and so normalizes at every position.
+// Its two inputs are the inclusive extent and the ordered participating rows
+// of this immutable MSA. For identical inputs, reuse the exact row sums and
+// weights left in scratch, and copy the two per-position outputs. The match
+// and gap weights still depend on this position's letters and run every time.
 pub(super) fn compute_sequence_weights(
     msa: &Msa,
     aligned_blocks: &AlignedBlock,
@@ -544,18 +547,41 @@ pub(super) fn compute_sequence_weights(
 ) -> Result<(), PsiError> {
     let expected_num_matching_seqs = expected_matching_seqs(nsg_compatibility_mode);
     let mut aligned_seqs: Vec<usize> = Vec::with_capacity(msa.num_seqs + 1);
+    let mut normalized: Option<usize> = None;
     for pos in 0..msa.query_length {
         if aligned_blocks.size[pos] == 0 || msa.num_matching_seqs[pos] <= expected_num_matching_seqs
         {
             continue;
         }
-        get_aligned_sequences_for_position(msa, pos, &mut aligned_seqs);
-        if aligned_seqs.len() as u32 <= expected_num_matching_seqs {
-            continue;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:1915-1928
+        // Check the row identities, not just their count. Keeping the previous
+        // vector intact also avoids allocating a second row list.
+        if let Some(last) = normalized.filter(|&last| {
+            aligned_blocks.pos_extnt[pos] == aligned_blocks.pos_extnt[last]
+                && msa
+                    .cell
+                    .iter()
+                    .all(|row| row[pos].is_aligned == row[last].is_aligned)
+        }) {
+            seq_weights.sigma[pos] = seq_weights.sigma[last];
+            seq_weights.pos_distinct_distrib[pos] = seq_weights.pos_distinct_distrib[last];
+        } else {
+            get_aligned_sequences_for_position(msa, pos, &mut aligned_seqs);
+            if aligned_seqs.len() as u32 <= expected_num_matching_seqs {
+                normalized = None;
+                continue;
+            }
+            seq_weights.norm_seq_weights.fill(0.0);
+            seq_weights.row_sigma.fill(0.0);
+            calculate_normalized_sequence_weights(
+                msa,
+                aligned_blocks,
+                pos,
+                &aligned_seqs,
+                seq_weights,
+            );
+            normalized = Some(pos);
         }
-        seq_weights.norm_seq_weights.fill(0.0);
-        seq_weights.row_sigma.fill(0.0);
-        calculate_normalized_sequence_weights(msa, aligned_blocks, pos, &aligned_seqs, seq_weights);
         seq_weights.pos_num_participating[pos] = aligned_seqs.len() as i32;
         calculate_match_weights(msa, pos, &aligned_seqs, seq_weights);
     }
@@ -956,19 +982,69 @@ pub(super) fn convert_freq_ratios_to_pssm(
     sbp: &PsiScoreBlk,
     std_probs: &[f64; BLASTAA_SIZE],
 ) {
+    convert_ratio_rows(
+        query,
+        &internal.freq_ratios,
+        sbp,
+        std_probs,
+        &mut internal.pssm,
+        &mut internal.scaled_pssm,
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:355-378,399-414
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:715-743
+// Redo and file inputs already own the ratios. After conversion, the
+// scaling stages read only the two integer matrices. No alignment or
+// diagnostic buffers are needed in these paths.
+fn scores_from_ratios(
+    query: &[u8],
+    freq_ratios: &[[f64; BLASTAA_SIZE]],
+    sbp: &PsiScoreBlk,
+    std_probs: &[f64; BLASTAA_SIZE],
+) -> InternalPssm {
+    assert_eq!(query.len(), freq_ratios.len());
+    let mut pssm = vec![[0; BLASTAA_SIZE]; query.len()];
+    let mut scaled_pssm = vec![[0; BLASTAA_SIZE]; query.len()];
+    convert_ratio_rows(
+        query,
+        freq_ratios,
+        sbp,
+        std_probs,
+        &mut pssm,
+        &mut scaled_pssm,
+    );
+    InternalPssm {
+        pssm,
+        scaled_pssm,
+        freq_ratios: Vec::new(),
+        pseudocounts: Vec::new(),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2409-2469
+fn convert_ratio_rows(
+    query: &[u8],
+    freq_ratios: &[[f64; BLASTAA_SIZE]],
+    sbp: &PsiScoreBlk,
+    std_probs: &[f64; BLASTAA_SIZE],
+    pssm: &mut [[i32; BLASTAA_SIZE]],
+    scaled_pssm: &mut [[i32; BLASTAA_SIZE]],
+) {
     let ideal_lambda = sbp.ideal_lambda;
+    let mut unaligned = [usize::MAX; BLASTAA_SIZE];
     for (i, &residue) in query.iter().enumerate() {
         let k_residue = residue as usize;
         let mut is_unaligned_column = true;
         for j in 0..BLASTAA_SIZE {
             let mut q_over_p_estimate = 0.0;
             if std_probs[j] > K_EPSILON {
-                q_over_p_estimate = internal.freq_ratios[i][j] / std_probs[j];
+                q_over_p_estimate = freq_ratios[i][j] / std_probs[j];
             }
             if is_unaligned_column && q_over_p_estimate != 0.0 {
                 is_unaligned_column = false;
             }
-            internal.scaled_pssm[i][j] = if q_over_p_estimate == 0.0 || std_probs[j] < K_EPSILON {
+            scaled_pssm[i][j] = if q_over_p_estimate == 0.0 || std_probs[j] < K_EPSILON {
                 BLAST_SCORE_MIN
             } else {
                 let tmp = q_over_p_estimate.glibc_ln() / ideal_lambda;
@@ -977,14 +1053,22 @@ pub(super) fn convert_freq_ratios_to_pssm(
             if (j == X as usize || j == STAR as usize)
                 && sbp.matrix[k_residue][X as usize] != BLAST_SCORE_MIN
             {
-                internal.scaled_pssm[i][j] = sbp.matrix[k_residue][j] * K_PSI_SCALE_FACTOR;
+                scaled_pssm[i][j] = sbp.matrix[k_residue][j] * K_PSI_SCALE_FACTOR;
             }
         }
         if is_unaligned_column {
-            for j in 0..BLASTAA_SIZE {
-                internal.pssm[i][j] = sbp.matrix[k_residue][j];
-                let ratio = sbp.freq_ratios[k_residue][j];
-                internal.scaled_pssm[i][j] = if ratio != 0.0 {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:2444-2469
+            // Only the query letter selects this entire row. Reuse the
+            // rounded scores in this matrix, never across score blocks.
+            pssm[i] = sbp.matrix[k_residue];
+            let previous = unaligned[k_residue];
+            if previous != usize::MAX {
+                scaled_pssm[i] = scaled_pssm[previous];
+                continue;
+            }
+            unaligned[k_residue] = i;
+            for (score, &ratio) in scaled_pssm[i].iter_mut().zip(&sbp.freq_ratios[k_residue]) {
+                *score = if ratio != 0.0 {
                     let tmp = (K_PSI_SCALE_FACTOR * sbp.bit_scale_factor) as f64 * ratio.glibc_ln()
                         / NCBIMATH_LN2;
                     blast_nint(tmp) as i32
@@ -1233,9 +1317,7 @@ pub(super) fn pssm_from_freq_ratios(
     sbp: &PsiScoreBlk,
 ) -> Result<(Vec<[i32; BLASTAA_SIZE]>, KarlinBlk), PsiError> {
     let std_probs = crate::stats::karlin_calc::compute_std_aa_composition();
-    let mut internal = InternalPssm::new(query.len());
-    internal.freq_ratios.copy_from_slice(freq_ratios);
-    convert_freq_ratios_to_pssm(&mut internal, query, sbp, &std_probs);
+    let mut internal = scores_from_ratios(query, freq_ratios, sbp, &std_probs);
     let ungapped = scale_matrix(query, &std_probs, &mut internal, sbp, None)?;
     Ok((internal.into_scores(), ungapped))
 }
@@ -1256,9 +1338,7 @@ pub(super) fn pssm_from_freq_ratios_engine(
     impala_scaling_factor: f64,
 ) -> Result<(Vec<[i32; BLASTAA_SIZE]>, KarlinBlk), PsiError> {
     let std_probs = crate::stats::karlin_calc::compute_std_aa_composition();
-    let mut internal = InternalPssm::new(query.len());
-    internal.freq_ratios.copy_from_slice(freq_ratios);
-    convert_freq_ratios_to_pssm(&mut internal, query, sbp, &std_probs);
+    let mut internal = scores_from_ratios(query, freq_ratios, sbp, &std_probs);
     let ungapped = if impala_scaling_factor == 1.0 {
         scale_matrix(query, &std_probs, &mut internal, sbp, Some(kbp_psi))?
     } else {
@@ -1471,9 +1551,7 @@ pub(super) fn scale_pos_matrix(
     scaling_factor: f64,
 ) -> (Vec<[i32; BLASTAA_SIZE]>, Option<KarlinBlk>) {
     let std_probs = crate::stats::karlin_calc::compute_std_aa_composition();
-    let mut internal = InternalPssm::new(query.len());
-    internal.freq_ratios.copy_from_slice(freq_ratios);
-    convert_freq_ratios_to_pssm(&mut internal, query, sbp, &std_probs);
+    let mut internal = scores_from_ratios(query, freq_ratios, sbp, &std_probs);
     let factor = 1.0;
     for (pssm, scaled) in internal.pssm.iter_mut().zip(&internal.scaled_pssm) {
         for (score, &scaled) in pssm.iter_mut().zip(scaled) {

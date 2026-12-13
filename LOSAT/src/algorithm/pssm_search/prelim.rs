@@ -25,11 +25,11 @@ use crate::algorithm::blastp::hsp::{
     link_hsp_list, reap_hsplist_by_evalue, update_best_evalue, BlastpHspList,
 };
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
-use crate::algorithm::blastp::x_seed_fused::{x_bp_hit_bf, x_test_hit, XHitBf};
+use crate::algorithm::blastp::x_seed_fused::x_bp_hit_bf;
+use crate::algorithm::common::diag_entry::{triplet_hit, x_test_hit, DiagStruct, TwoHit, XHitBf};
 use crate::algorithm::tblastx::blast_aascan::{
     s_blast_aa_scan_subject_one_range, BlastOffsetPair as OffsetPair,
 };
-use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::{BackboneCell16, BlastAaLookupTable, XCell, XHit};
 use crate::core::blast_util::BLASTAA_SIZE;
 use crate::core::link_hsps::{EvenGapLinkParams, LinkContext};
@@ -40,24 +40,6 @@ use crate::stats::KarlinParams;
 mod joined;
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 pub(crate) use joined::{JoinedPssm, OwnedPssmPrelim};
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
-// Called only where XHitBf::fits bounds here to [0, 2^30). With a signed
-// 31-bit last hit, the difference fits i32, even for a cleared entry.
-// A flagged cell restarts at distance zero, an ordinary cell at the
-// window. A distance of at least three that did not restart can therefore
-// only be an unflagged, non-overlapping pair. Return that pair directly,
-// without loading or testing its diagonal a second time.
-#[inline(always)]
-fn triplet_hit(entry: &mut DiagStruct, s: i32, offset: i32, window: i32) -> Option<(i32, i32)> {
-    let here = s + offset;
-    let diff = here - entry.last_hit();
-    let limit = if entry.flag() == 0 { window } else { 0 };
-    let restart = diff >= limit;
-    let raw = entry.raw_bits();
-    entry.set_raw_bits(if restart { here as u32 } else { raw });
-    ((diff >= 3) & !restart).then_some((s - diff, diff))
-}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
 // The first PSI iteration may use 16-bit offsets, subsequent iterations
@@ -589,12 +571,12 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         if hit.ungapped_data.score >= cutoff {
             save_init_hsp(init_hsps, hit.ungapped_data, query_offset, subject_offset);
         }
-        if hit.right_extend {
-            diag_entry.set_flag(1);
-            diag_entry.set_last_hit(hit.s_last_off - (word_size - 1) + diag_offset);
-        } else {
-            diag_entry.set_last_hit(subject_offset + diag_offset);
-        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
+        TwoHit::new(subject_offset, diag_offset, word_size).finish(
+            diag_entry,
+            hit.right_extend,
+            hit.s_last_off,
+        );
     }
 
     /// `s_BlastAaWordFinder_TwoHit` (with a window) or `s_BlastAaWordFinder_OneHit` with

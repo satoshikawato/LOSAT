@@ -52,11 +52,12 @@ use crate::algorithm::blastp::hsp::{reap_hsplist_by_evalue, update_best_evalue};
 use crate::algorithm::blastp::kappa::{blastp_trace_hsp_target, blastp_trace_matches_pair};
 use crate::algorithm::blastp::x_seed_fused::XContextTable;
 use crate::algorithm::blastp::x_ungapped_sent::XSentQuery;
-use crate::algorithm::common::diag_entry::{DiagRing, DiagTable};
+use crate::algorithm::common::diag_entry::{
+    crosses_context, DiagRing, DiagStruct, DiagTable, TwoHit,
+};
 use crate::algorithm::common::hard_chunk_walk::HardTable;
 use crate::algorithm::common::query_batch_tables::QueryBatchTables;
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair as OffsetPair;
-use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{X_BLASTP, X_BLASTP_MATRIX};
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::config::ScoringMatrix;
@@ -313,7 +314,7 @@ impl BlastpPrelimKernel<'_> {
                             );
                             (idx, contexts[idx].frame_base)
                         });
-                    if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+                    if crosses_context(query_offset as u32, diff, frame_base as u32) {
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                         return;
                     }
@@ -348,14 +349,12 @@ impl BlastpPrelimKernel<'_> {
                             ungapped_hit.ungapped_data.score,
                         );
                     }
-                    if ungapped_hit.right_extend {
-                        diag_entry.set_flag(1);
-                        diag_entry.set_last_hit(
-                            ungapped_hit.s_last_off - (word_size - 1) + subject_diag_offset,
-                        );
-                    } else {
-                        diag_entry.set_last_hit(subject_offset + subject_diag_offset);
-                    }
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
+                    TwoHit::new(subject_offset, subject_diag_offset, word_size).finish(
+                        diag_entry,
+                        ungapped_hit.right_extend,
+                        ungapped_hit.s_last_off,
+                    );
                 }
             };
         }
@@ -483,7 +482,7 @@ impl BlastpPrelimKernel<'_> {
                             );
                             (idx, contexts[idx].frame_base)
                         });
-                    if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+                    if crosses_context(query_offset as u32, diff, frame_base as u32) {
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                         return;
                     }
@@ -524,14 +523,12 @@ impl BlastpPrelimKernel<'_> {
                             ungapped_hit.ungapped_data.score,
                         );
                     }
-                    if ungapped_hit.right_extend {
-                        diag_entry.set_flag(1);
-                        diag_entry.set_last_hit(
-                            ungapped_hit.s_last_off - (word_size - 1) + subject_diag_offset,
-                        );
-                    } else {
-                        diag_entry.set_last_hit(subject_offset + subject_diag_offset);
-                    }
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
+                    TwoHit::new(subject_offset, subject_diag_offset, word_size).finish(
+                        diag_entry,
+                        ungapped_hit.right_extend,
+                        ungapped_hit.s_last_off,
+                    );
                 }
             };
         }

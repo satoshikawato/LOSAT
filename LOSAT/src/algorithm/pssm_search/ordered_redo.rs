@@ -10,8 +10,7 @@ use rayon::prelude::*;
 // might be full, the last conjunct of the early stop must be false. Use
 // the original test, including its NaN semantics.
 fn must_visit(heap: &BlastCompoHeap, index: usize, value: f64) -> bool {
-    index < heap.heap_threshold
-        || !crate::common::evalue_not_at_most(value, COMPO_HEAP_EVALUE_STRETCH * heap.ecutoff)
+    index < heap.heap_threshold || !beyond_stretch(heap, value)
 }
 
 impl PssmRedo1<'_> {
@@ -51,90 +50,57 @@ impl PssmRedo1<'_> {
                 return None;
             }
         }
-        let ctx = self.context;
-        let query = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
-        let unmasked = ctx.aa_seq_nomask.as_deref().unwrap_or(&ctx.aa_seq);
-        let query_nomask = &unmasked[1..unmasked.len() - 1];
-        let karlin = KarlinParams {
-            lambda: self.karlin.lambda / SCALING_FACTOR,
-            k: self.info.gapped_k,
-            ..*self.karlin
-        };
-        let log_k = self.info.gapped_k.glibc_ln();
-        let gaps = (self.gap_open, self.gap_extend);
-        let dropoffs = (self.x_drop_final_bits, self.x_drop_final);
-        let pssm = self.pssm;
+        let setup = self.redo_setup(SCALING_FACTOR);
         let subjects = self.subjects;
-        let redo = RedoMatch {
-            info: self.info,
-            stats: self.stats,
-            expect_value: self.expect_value,
-            query_length: ctx.aa_len as i32,
-            rps_roles: false,
-            matrix: self.matrix,
-            link: self.link,
-        };
+        let redo = self.match_parameters();
         let prepared = PreparedPssmScale::new(self.info).map(std::sync::Arc::new);
-        // Retain a bounded window of ordinary HSPs. A worker's DP
-        // scratch is local to its block and never crosses a thread.
+        // Read the unchanged input directly. A block only expands its current
+        // subject, so the whole wave never owns a second copy of all its HSPs.
+        let item = |index: usize| {
+            if let Some(l) = compact {
+                let list = l.hsplist_array.get(index)?;
+                Some((list.oid, Preliminary::Compact(&list.hsps)))
+            } else {
+                let list = full.as_ref()?.hsplist_array.get(index)?;
+                Some((list.oid, Preliminary::Full(&list.hsps)))
+            }
+        };
         for base in (0..count).step_by(WAVE) {
             let end = count.min(base + WAVE);
-            let mut jobs = Vec::with_capacity(end - base);
-            for index in base..end {
-                let (oid, hsps): (_, Vec<_>) = if let Some(l) = compact {
-                    let item = l.hsplist_array.get(index)?;
-                    let hsps = item.hsps.iter().map(|h| h.hsp).collect();
-                    (item.oid, hsps)
-                } else {
-                    let item = full.as_ref()?.hsplist_array.get(index)?;
-                    let hsps = item
-                        .hsps
-                        .iter()
-                        .map(super::super::traceback0::preliminary_hsp)
-                        .collect();
-                    (item.oid, hsps)
-                };
-                if !hsps.is_empty() {
-                    jobs.push((oid, hsps));
-                }
-            }
             let blocks: Vec<_> = pool.install(|| {
-                jobs.par_chunks(BLOCK)
-                    .map(|group| {
-                        let mut run = RedoRun::new(
-                            query,
-                            query_nomask,
-                            karlin,
-                            log_k,
-                            gaps,
-                            dropoffs,
-                            pssm.clone(),
-                            PssmGapScratch::new(),
-                        );
+                (0..(end - base).div_ceil(BLOCK))
+                    .into_par_iter()
+                    .map(|block| {
+                        let mut run = setup.run();
                         run.independent = true;
                         run.prepared.clone_from(&prepared);
-                        let mut results = Vec::with_capacity(group.len());
-                        for (oid, hsps) in group {
-                            let subject = subjects.read(*oid).ok()?;
-                            let found = redo.redo_match(&mut run, *oid, hsps, subject.residues());
+                        let begin = base + block * BLOCK;
+                        let stop = end.min(begin + BLOCK);
+                        let mut results = Vec::with_capacity(stop - begin);
+                        let mut hsps = Vec::new();
+                        for index in begin..stop {
+                            let (oid, input) = item(index)?;
+                            input.expand(&mut hsps);
+                            if hsps.is_empty() {
+                                continue;
+                            }
+                            let subject = subjects.read(oid).ok()?;
+                            let found = redo.redo_match(&mut run, oid, &hsps, subject.residues());
                             if run.needs_previous {
                                 return None;
                             }
-                            if let Some((list, score, value)) = found {
-                                results.push((list, score, value, *oid));
+                            if let Some(result) = found {
+                                results.push((oid, result));
                             }
                         }
                         Some(results)
                     })
                     .collect()
             });
-            // par_chunks is indexed. Collection and this drain keep
-            // OID ties, rejections and heap updates in preliminary order.
+            // The parallel range is indexed. Drain in order even for OID ties.
             for block in blocks {
-                for (list, score, value, oid) in block? {
-                    if heap.would_insert(value, score, oid) {
-                        heap.insert(list, value, score, oid);
-                    }
+                for (oid, result) in block? {
+                    commit_redo(&mut heap, oid, result);
                 }
             }
         }

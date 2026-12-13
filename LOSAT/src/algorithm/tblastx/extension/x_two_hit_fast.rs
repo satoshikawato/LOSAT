@@ -130,7 +130,7 @@
 use super::get_score;
 #[cfg(test)]
 use super::two_hit::extend_hit_two_hit_reference;
-use crate::algorithm::common::x_key_walk::{best_of, walk, KeyTable, KEY_TABLE_LEN};
+use crate::algorithm::common::x_key_walk::{seed_left, walk, KeyTable, KEY_TABLE_LEN};
 use crate::config::ScoringMatrix;
 use crate::utils::matrix::BLAST_SCORE_MIN;
 use std::cell::UnsafeCell;
@@ -939,24 +939,13 @@ unsafe fn two_hit_sent_on<const W: usize>(
     let qb = q_full.as_ptr().add(1);
     let sb = s_full.as_ptr().add(1);
 
-    // The best end of the word at R (two_hit.rs, the `k_size` loop; inside both sequences).
-    let qw = qb.add(q_right_off);
-    let sw = sb.add(s_right_off);
-    let mut key = 0i64;
-    let mut seed = 0i64;
-    for i in 0..W {
-        key += *tab.add((*qw.add(i) as usize) << 5 | *sw.add(i) as usize);
-        if key > seed {
-            seed = key;
-        }
-    }
-    let right_d = best_of(seed).1 as usize;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921,1089-1138
+    // SAFETY: both words fit and each buffer has a leading sentinel. The
+    // common walk can reuse the word's keys when returning over its prefix.
+    let (right_d, left_score, left_disp) =
+        unsafe { seed_left::<W, u8>(tab, qb.add(q_right_off), sb.add(s_right_off), x_drop) };
     let q_r = q_right_off + right_d;
     let s_r = s_right_off + right_d;
-
-    // left: from (q_r - 1, s_r - 1) down to the first sentinel (index -1 of the shorter side)
-    let (left_score, left_disp, _) =
-        walk::<false, u8>(tab, qb.add(q_r).sub(1), sb.add(s_r).sub(1), x_drop, 0);
     let left_disp = left_disp as usize;
 
     let reached_first_hit = left_disp >= s_r.saturating_sub(s_left_off);

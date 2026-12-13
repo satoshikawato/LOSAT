@@ -78,8 +78,97 @@ pub(crate) unsafe fn walk<const RIGHT: bool, Q: XQueryCode>(
     dropoff: i32,
     maxscore: i32,
 ) -> (i32, u32, usize) {
-    let mut key = (maxscore as i64) << 32;
-    let mut best = key;
+    let key = i64::from(maxscore) << 32;
+    // SAFETY: the caller supplies both sentinel walks, no steps taken yet.
+    unsafe { walk_from::<RIGHT, Q>(keys, qp, sp, dropoff, key, key) }
+}
+
+/// Select the best prefix of the second word and walk back from its end.
+/// Returns (prefix length, best left score, left length from that end).
+///
+/// SAFETY: the word at `qw`, `sw` has W readable positions. The conditions
+/// of the left `walk` hold from each end of a prefix (including length zero,
+/// so the positions just before the word are readable). Every step is a
+/// signed byte score in the high part of a key, with -1 for the step.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921,1089-1138
+#[inline(always)]
+pub(crate) unsafe fn seed_left<const W: usize, Q: XQueryCode>(
+    keys: *const i64,
+    qw: *const Q,
+    sw: *const u8,
+    dropoff: i32,
+) -> (usize, i32, u32) {
+    const { assert!(W >= 1 && W <= 4) };
+    let step = |i: usize| {
+        // SAFETY: 0 <= i < W, and codes lie in the caller's key table.
+        unsafe { *keys.add((*qw.add(i)).row() | usize::from(*sw.add(i))) }
+    };
+    let (seed, key, best) = if W == 3 {
+        // Forward prefix keys are 0, a, ab, abc. Their maximum breaks ties
+        // toward the shortest prefix. Walking that prefix backwards gives
+        // the same sum, and a best of seed minus the smallest earlier key.
+        // A tie for that minimum picks the latest start, as the reverse
+        // walk requires. When ab wins it is positive, so including ab in
+        // the minimum is harmless. For lengths 0 and 1 the best is seed.
+        let a = step(0);
+        let b = step(1);
+        let ab = a + b;
+        let abc = ab + step(2);
+        let early = a.max(0);
+        let late = ab.max(abc);
+        let seed = early.max(late);
+        // An X-drop can only come from an interval strictly before the
+        // winning last step: every suffix ending at that step is positive.
+        // Those intervals have keys a, b or ab. Include equality in the
+        // refusal (a key subtracts its length). If uncertain, start the
+        // same walk at the selected end with empty state.
+        if a.min(b).min(ab) <= -(i64::from(dropoff) << 32) {
+            (seed, 0, 0)
+        } else {
+            let min = if late > early { a.min(ab).min(0) } else { 0 };
+            (seed, seed, seed - min)
+        }
+    } else {
+        let mut key = 0i64;
+        let mut seed = 0i64;
+        for i in 0..W {
+            key += step(i);
+            seed = seed.max(key);
+        }
+        (seed, 0, 0)
+    };
+    let right = best_of(seed).1 as usize;
+    let pending = right - best_of(key).1 as usize;
+    // SAFETY: pending is either the selected length or zero. The keys
+    // account for exactly the steps already taken, none past an X-drop.
+    let (score, len, _) = unsafe {
+        walk_from::<false, Q>(
+            keys,
+            qw.add(pending).sub(1),
+            sw.add(pending).sub(1),
+            dropoff,
+            key,
+            best,
+        )
+    };
+    (right, score, len)
+}
+
+/// Continue a walk with the current and best keys at the preceding step.
+/// The returned step count is relative to the new start, the best length
+/// is relative to the original start. Only the left walk resumes mid-way.
+///
+/// SAFETY: `walk`'s conditions, including all steps already in the keys.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883,886-921
+#[inline(always)]
+unsafe fn walk_from<const RIGHT: bool, Q: XQueryCode>(
+    keys: *const i64,
+    qp: *const Q,
+    sp: *const u8,
+    dropoff: i32,
+    mut key: i64,
+    mut best: i64,
+) -> (i32, u32, usize) {
     let drop = (dropoff as i64) << 32;
     let mut off: isize = 0;
     let dir: isize = if RIGHT { 1 } else { -1 };

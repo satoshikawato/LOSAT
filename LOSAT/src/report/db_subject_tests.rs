@@ -11348,6 +11348,15 @@ fn walk_of_a_and_b_in(
     keeps_scope: bool,
     call_only: bool,
 ) -> HitLoads {
+    walk_of_a_and_b_by(reports, (keeps_scope, call_only), &CallReads::default())
+}
+
+/// [`walk_of_a_and_b_in`] of the call `call` (a held one: `CallReads::held`).
+fn walk_of_a_and_b_by(
+    reports: &[(usize, &[usize])],
+    (keeps_scope, call_only): (bool, bool),
+    call: &CallReads,
+) -> HitLoads {
     let a = sequence(vec![gb("AA000001", 1)], 0);
     let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
         .in_database(DbSequence::of_unrestricted(1));
@@ -11375,7 +11384,7 @@ fn walk_of_a_and_b_in(
         reports,
         parsed,
         |_, _| 0,
-        (&CallReads::default(), NO_HOLDER_LINES),
+        (call, NO_HOLDER_LINES),
         (false, !call_only),
     )
     .0
@@ -11445,6 +11454,119 @@ fn a_walk_of_two_batches_keeps_a_record_of_each_scope() {
     assert_eq!(call.scoped.scopes.capacity(), 0);
     assert_eq!(call.load(0), loads.load(0));
     assert!(scopes_answer_as_the_call(&call, 2, &[0, 1]));
+}
+
+// Line DBID hlb step 2d-1 (D-2d-1): a held report (`CallReads::held`, psiblast's XML2 and JSON)
+// is of the scope of its making, not of its arrival. NCBI makes query k's report at query k+1's
+// arrival, after `ResetScopeHistory` and that batch's prefetch, and the last at the epilog in a
+// scope of its own (psiblast_app.cpp:509-517, blast_format.cpp:2358-2399). A is B's (B's blob
+// registers A's id) where B's `Hit` loads first in the scope that makes the report.
+
+/// A held call whose last report is made at the epilog, in a scope of its own or not.
+fn held_call(epilog_in_scope: bool) -> CallReads {
+    CallReads {
+        held: true,
+        epilog: true,
+        epilog_in_scope,
+        ..CallReads::default()
+    }
+}
+
+/// [`walk_of_a_and_b_by`] of a held call whose epilog makes the last report in a scope of its own.
+fn held_walk_of_a_and_b(reports: &[(usize, &[usize])]) -> HitLoads {
+    walk_of_a_and_b_by(reports, (false, false), &held_call(false))
+}
+
+// Shape A q12: query 1's report (B, A) is made in batch 2's scope, which gives B's record for A;
+// query 2's (A, B) at the epilog, where A is its own. The arrival map gave A's holder record to
+// query 2's report (defect D2 of line DBID hlb 2d).
+#[test]
+fn a_held_report_is_of_the_scope_of_its_making_q12() {
+    let b = DbSequence::of_unrestricted(1);
+    let loads = held_walk_of_a_and_b(&[(0, &[1, 0]), (1, &[0, 1])]);
+    assert!(loads.scoped.split);
+    assert_eq!((loads.scope_of(0), loads.scope_of(1)), (1, 2));
+    assert_eq!(
+        (
+            loads.scope_reports(0),
+            loads.scope_reports(1),
+            loads.scope_reports(2)
+        ),
+        (0..0, 0..1, 1..2)
+    );
+    assert!(matches!(loads.load_in(0, 0), HitLoad::Shown(_)));
+    assert_eq!(
+        loads.written_holder_in(0, 0).map(|(holder, _)| holder),
+        Some(b)
+    );
+    assert_eq!(loads.load_in(1, 0), HitLoad::Loaded);
+    assert_eq!(loads.written_holder_in(1, 0), None);
+    assert_eq!(
+        record_scopes(&loads, 0, 0..2),
+        [(Some(1), Some(b)), (Some(2), None)]
+    );
+    // B is its own in each making's scope.
+    assert_eq!(
+        (loads.load_in(0, 1), loads.load_in(1, 1)),
+        (HitLoad::Loaded, HitLoad::Loaded)
+    );
+    // The same reports not held keep the arrival map: each report is of its batch's scope.
+    let arrival = walk_of_a_and_b(&[(0, &[1, 0]), (1, &[0, 1])], false);
+    assert!(arrival.scoped.split);
+    assert_eq!((arrival.scope_of(0), arrival.scope_of(1)), (0, 1));
+    assert_eq!(
+        (arrival.scope_reports(0), arrival.scope_reports(1)),
+        (0..1, 1..2)
+    );
+    assert!(matches!(arrival.load_in(0, 0), HitLoad::Shown(_)));
+    assert_eq!(arrival.load_in(1, 0), HitLoad::Loaded);
+}
+
+// Shape A q21: query 1's report (A, B) is made in batch 2's scope, where A is its own; query 2's
+// (B, A) at the epilog, which gives B's record for A. The arrival map gave the epilog's scope no
+// report, so no check saw A's holder record and the writer's guard failed (defect D1).
+#[test]
+fn a_held_report_is_of_the_scope_of_its_making_q21() {
+    let b = DbSequence::of_unrestricted(1);
+    let loads = held_walk_of_a_and_b(&[(0, &[0, 1]), (1, &[1, 0])]);
+    assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
+    assert_eq!((loads.scope_of(0), loads.scope_of(1)), (1, 2));
+    assert_eq!(
+        (loads.scope_reports(1), loads.scope_reports(2)),
+        (0..1, 1..2)
+    );
+    assert_eq!(loads.load_in(0, 0), HitLoad::Loaded);
+    assert_eq!(loads.written_holder_in(0, 0), None);
+    assert!(matches!(loads.load_in(1, 0), HitLoad::Shown(_)));
+    assert_eq!(
+        loads.written_holder_in(1, 0).map(|(holder, _)| holder),
+        Some(b)
+    );
+    assert_eq!(
+        record_scopes(&loads, 0, 0..2),
+        [(Some(1), None), (Some(2), Some(b))]
+    );
+    // The call's record writes no holder (A was read as itself before): the scope's does.
+    assert_eq!(loads.written_holder(0), None);
+}
+
+// A held call of one batch: unsplit where the epilog makes the last report in the batch's scope;
+// else the reports before the last are of the first scope (made at the arrivals in it), the last
+// of the epilog's.
+#[test]
+fn a_held_call_of_one_batch_splits_only_at_an_epilog_of_its_own_scope() {
+    let reports: [(usize, &[usize]); 2] = [(0, &[0, 1]), (0, &[1, 0])];
+    let kept = walk_of_a_and_b_by(&reports, (false, false), &held_call(true));
+    assert!(!kept.scoped.split && kept.scoped.entries.is_empty());
+    assert_eq!(kept.scoped.scopes.capacity(), 0);
+    assert_eq!((kept.scope_of(0), kept.scope_of(1)), (0, 0));
+    assert_eq!(kept.scope_reports(0), 0..2);
+    let own = held_walk_of_a_and_b(&reports);
+    assert!(own.scoped.split);
+    assert_eq!((own.scope_of(0), own.scope_of(1)), (0, 1));
+    assert_eq!((own.scope_reports(0), own.scope_reports(1)), (0..1, 1..2));
+    assert_eq!(own.load_in(0, 0), HitLoad::Loaded);
+    assert!(matches!(own.load_in(1, 0), HitLoad::Shown(_)));
 }
 
 // The copies of a record that load one Bioseq join their rows in each scope's record: a join

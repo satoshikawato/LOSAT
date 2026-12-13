@@ -9956,16 +9956,30 @@ struct ScopeEntry {
     loader_holds: bool,
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2399
 /// The records of the scopes of a call's walk ([`HitLoads::scope_of`]), the scopes that the walk
 /// empties at a batch change (`ScopeWalk::enter`): none where the call's reports are of one scope
 /// (one batch, or a run that keeps one scope, outfmt 5), whose record is [`HitLoads`]'s
 /// per-subject maps, so that such a call keeps nothing more. Once the walk enters a second scope,
 /// each scope's own entries ([`ScopeEntry`]), the first's copied from those maps as it ends; the
 /// maps go on merging every scope's loads (the record of the call that the writers read).
+///
+/// A report is of the scope whose loads write it, that of its making: of its arrival, but for
+/// the held reports (`CallReads::held`, psiblast's and deltablast's XML2 and JSON documents),
+/// which NCBI makes at a later query's arrival, after the formatter emptied the scope
+/// (`ResetScopeHistory`), or at the epilog (`HitLoads::make_held`), or which a later call makes
+/// (`HitLoads::hand_held_on`): each making maps the reports held since the one before to its
+/// scope (`CallScopes::made`), line DBID hlb step 2d-1.
 #[derive(Debug, Default)]
 struct CallScopes {
     /// The walk's current scope (0: the scope of the call's first report).
     current: u32,
+    /// Whether the call's reports are held (`CallReads::held`): mapped to their scopes at their
+    /// makings (`CallScopes::made`), not as their scopes take entries (`CallScopes::entry`).
+    by_making: bool,
+    /// The first report of a held call that no making made yet (`by_making`).
+    unmade: u32,
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
     /// Each scope's record of a subject, by scope and key.
@@ -10014,14 +10028,18 @@ impl CallScopes {
     }
 
     /// The entry of `key` in the current scope, noting the scope's first report where it is its
-    /// first entry.
+    /// first entry (a held call's reports map to their makings' scopes, `CallScopes::made`).
     fn entry(&mut self, key: usize) -> &mut ScopeEntry {
         let current = self.current;
-        if self
+        let mapped = self
             .scopes
             .last()
-            .is_none_or(|&(_, scope)| scope != current)
-        {
+            .is_some_and(|&(_, scope)| scope == current);
+        debug_assert!(
+            !self.by_making || mapped,
+            "a held call's scopes record its makings' loads alone"
+        );
+        if !mapped && !self.by_making {
             self.scopes.push((self.start, current));
         }
         let keyed = &mut self.keyed;
@@ -10029,6 +10047,25 @@ impl CallScopes {
             keyed.insert(key);
             ScopeEntry::default()
         })
+    }
+
+    /// A making of a held call's reports (`by_making`) before the report `next`, in the current
+    /// scope: the reports held since the making before (`unmade`) map to it, joined to the scope
+    /// before where the making before was in the same scope. Before the walk enters a second
+    /// scope, the reports made map to the first scope, as every report then does.
+    fn made(&mut self, next: usize) {
+        let next = next as u32;
+        let current = self.current;
+        if self.split
+            && self.unmade < next
+            && self
+                .scopes
+                .last()
+                .is_none_or(|&(_, scope)| scope != current)
+        {
+            self.scopes.push((self.unmade, current));
+        }
+        self.unmade = self.unmade.max(next);
     }
 
     /// The records with the keys that `key` gives the subjects (`HitLoads::renamed`): the
@@ -10828,6 +10865,7 @@ impl HitLoads {
         let keeps_scopes = scopes.is_some();
         loads.scoped.watched = scopes.unwrap_or_default();
         loads.scoped.end = reports.len() as u32;
+        loads.scoped.by_making = call.held;
         let run = match run {
             FormatThrow::Writes(run) => Some(run),
             FormatThrow::Refused(why) => {
@@ -11573,8 +11611,9 @@ impl HitLoads {
         records.current += 1;
         records.start = report as u32;
         records.own.clear();
-        if held {
-            // The reports of this scope map to it, not to the scope before.
+        if held && !records.by_making {
+            // The reports of this scope map to it, not to the scope before (a held call's, to
+            // the scopes of their makings, `CallScopes::made`).
             records.scopes.push((records.start, records.current));
         }
     }
@@ -11652,6 +11691,8 @@ impl HitLoads {
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
+        // The reports held since the making before are of this scope (`CallScopes::made`).
+        self.scoped.made(at);
         // A held report without `Hit`s loads nothing.
         if pending.is_empty() {
             return;
@@ -11788,6 +11829,10 @@ impl HitLoads {
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) -> rustc_hash::FxHashSet<usize> {
+        // The reports held since the last making (to the call's end) are of the scope in which
+        // the loads here are noted (`CallScopes::made`): the call's last.
+        let end = self.scoped.end as usize;
+        self.scoped.made(end);
         let mut made = run.map(|run| (run, walk.made_later(call.dropped)));
         let mut reads = rustc_hash::FxHashSet::default();
         let mut thrown = false;

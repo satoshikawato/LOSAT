@@ -275,8 +275,9 @@ struct CmdRequest {
     batch_numeric: bool,
     /// An `-entry_batch` file whose ids are not read: the run asks every kind
     /// ([`crate::blastdbcmd::EntryKinds::ALL`]). The check reads the file only where `-logfile`
-    /// names a file that its kinds decide ([`super::PendingRead::EntryBatch`]), so that a run
-    /// reads it once otherwise.
+    /// names a file that its kinds decide ([`super::PendingRead::EntryBatch`]), or a taxonomy file
+    /// that the run looks for where they reach a sequence ([`super::EntryReach::Batch`]), so that
+    /// a run reads it once otherwise.
     batch: bool,
     /// `-get_dups`.
     get_dups: bool,

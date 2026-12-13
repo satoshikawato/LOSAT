@@ -2019,13 +2019,53 @@ pub(crate) struct DbReadPaths {
     /// The files of what the resolution found that the run reads only if what the check has not
     /// read says so ([`PendingRead`]), none of them in `files`.
     pub(crate) pending: Vec<PendingRead>,
+    /// Whether reading the database reaches a sequence, as the run's retrieval by ids decides it
+    /// ([`EntryReach`], line WQA D35, WQA DECISIONS 198).
+    pub(crate) reach: EntryReach,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:375-485
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:436-451
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1465-1466
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
+// `blastdbcmd`'s retrieval writes each OID that its ids find (`fmt.Write`), and the writing
+// looks the taxonomy names of that sequence up (`GetBioseq`, `x_GetTaxonomy`, `GetTaxNames`),
+// whose first call opens `taxdb.bti` (`static CTaxDBFileInfo`): an id that finds no OID is
+// skipped before it, so a run whose ids find none opens no taxonomy file.
+/// Whether reading a database reaches a sequence, as far as the run's retrieval by ids decides it
+/// ([`DbReadPaths::reach`]): a run whose ids no volume can yield looks no taxonomy name up for the
+/// database (line WQA D35, WQA DECISIONS 198).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum EntryReach {
+    /// The run can reach a sequence: it reads otherwise than by ids alone, a volume found can
+    /// yield one of its ids, or no volume was found.
+    #[default]
+    Sequences,
     /// The run retrieves sequences by their ids alone and no volume found can yield one
     /// ([`DbUse::volume_can_yield_entries`]: `blastdbcmd -entry` of an ordinal id on version 5
-    /// volumes, of an id kind whose index the volumes lack): reading the database reaches no
-    /// sequence, so the run looks no taxonomy name up for it (line WQA D35, WQA DECISIONS 198).
-    /// `false` where the run reads otherwise, where no volume was found, and with an
-    /// `-entry_batch` whose ids are not read (every kind: an upper bound).
-    pub(crate) yields_no_entry: bool,
+    /// volumes, of an id kind whose index the volumes lack).
+    NoSequence,
+    /// The run's `-entry_batch`, whose ids are not read, decides: a volume can yield a sequence
+    /// where the batch asks every kind and none where it asks none, as for
+    /// [`PendingRead::EntryBatch`]. The `-logfile` check reads the batch only where its `-logfile`
+    /// names a taxonomy file that the run looks for if the batch reaches a sequence.
+    Batch,
+}
+
+impl EntryReach {
+    /// The reach of a reading whose volumes yield no entry where `yields_no_entry` says so.
+    fn of(yields_no_entry: bool) -> Self {
+        if yields_no_entry {
+            Self::NoSequence
+        } else {
+            Self::Sequences
+        }
+    }
+
+    /// Whether the reading can reach a sequence: where the batch decides, the most it reads.
+    pub(crate) fn can_reach(self) -> bool {
+        self != Self::NoSequence
+    }
 }
 
 /// A file of a database that the run reads only if what the check does not read unless
@@ -2523,7 +2563,7 @@ impl SeqDb {
                     files: recorded,
                     error: Some(error),
                     pending: Vec::new(),
-                    yields_no_entry: false,
+                    reach: EntryReach::Sequences,
                 }
             }
         };
@@ -2532,11 +2572,17 @@ impl SeqDb {
             Self::sort_volume_set(std::mem::take(&mut tree.volumes).into_iter().collect());
         let (mut found, mut pending, yields_no_entry) =
             Self::found_files(&tree, &volumes, seqtype, path, db_use);
+        let mut reach = EntryReach::of(yields_no_entry);
         if db_use.has_unread_entry_batch() {
             // What the run reads where its batch asks every kind and not where it asks none
-            // waits for the batch (`PendingRead::EntryBatch`).
+            // waits for the batch (`PendingRead::EntryBatch`), and so does whether it reaches a
+            // sequence where those two answers differ (`EntryReach::Batch`).
             let floor = db_use.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
-            let (floor, _, _) = Self::found_files(&tree, &volumes, seqtype, path, floor);
+            let (floor, _, floor_yields_no_entry) =
+                Self::found_files(&tree, &volumes, seqtype, path, floor);
+            if floor_yields_no_entry != yields_no_entry {
+                reach = EntryReach::Batch;
+            }
             pending.extend(
                 found
                     .difference(&floor)
@@ -2555,7 +2601,7 @@ impl SeqDb {
             looked_up,
             error: masks.err(),
             pending,
-            yields_no_entry,
+            reach,
         }
     }
 
@@ -2573,7 +2619,7 @@ impl SeqDb {
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
     /// names beside the volume are counted. With them, whether `volumes` are some and none of
-    /// them can yield a sequence ([`DbReadPaths::yields_no_entry`]).
+    /// them can yield a sequence ([`EntryReach::NoSequence`]).
     fn found_files(
         tree: &alias::AliasTree,
         volumes: &[Vec<u8>],

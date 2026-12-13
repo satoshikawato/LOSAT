@@ -8,7 +8,8 @@
   first), for `dustmasker`, `segmasker`, `windowmasker` and `makembindex` with a database, for
   `blastdbcheck` with a database (also each one that `-dir` finds), and for `blastdbcmd` where it
   prints taxonomy names (`-tax_info`, FASTA, `%S`-like letters; not `-info` or `%a`, nor an `-entry`
-  that no volume can answer, such as `gnl|BL_ORD_ID|N` of a version 5 database), with the
+  or `-entry_batch` whose ids no volume can answer, such as `gnl|BL_ORD_ID|N` of a version 5
+  database), with the
   `taxdb.btd` beside the one found where the run looks names up (not for `sscinames`-like fields of
   a `-subject` search, nor for `-filtering_db` without `-db`); `taxonomy4blast.sqlite3` with `-db`
   and `-taxids`, `-taxidlist`, `-negative_taxids` or `-negative_taxidlist`, and with `blastdbcmd

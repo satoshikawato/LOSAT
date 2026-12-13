@@ -2603,6 +2603,83 @@ fn blastdbcmd_looks_for_the_taxonomy_files_where_its_mode_reads_them() {
     assert_eq!(list.walked().database_taxonomy(), TaxonomyRead::None);
 }
 
+// Line WQA D35 (I-D35e4): `blastdbcmd -entry_batch` looks up the taxonomy names of the sequences
+// that its ids find (blastdbcmd.cpp:375-485; `taxdb.bti` opens at the first lookup,
+// seqdbtax.cpp:217-220), so a `-logfile` named like `taxdb.bti` is refused where a volume can
+// yield one id of the batch, and not where none can (an ordinal id of a version 5 volume, no id).
+// The reading of the database waits for the batch (`EntryReach::Batch`), which the check reads
+// only for a `-logfile` that names a taxonomy file.
+#[test]
+fn blastdbcmd_entry_batch_looks_names_up_where_a_volume_yields_one_of_its_ids() {
+    let dir = fresh_dir("d35-entry-batch-taxonomy");
+    let batch = dir.join("ids.txt");
+    let batch_words = |db: &str| {
+        db_words(
+            &idlist_fixtures().join(db),
+            &["-entry_batch", batch.to_str().unwrap()],
+        )
+    };
+    for (db, ids, refuses) in [
+        ("g", "gnl|BL_ORD_ID|0\n", false),
+        ("g", "", false),
+        ("g", "gnl|BL_ORD_ID|0\nn3\n", true),
+        ("g4", "gnl|BL_ORD_ID|0\n", true),
+    ] {
+        std::fs::write(&batch, ids).unwrap();
+        assert_eq!(
+            refused(
+                "blastdbcmd",
+                &batch_words(db),
+                std::path::Path::new("taxdb.bti")
+            ),
+            refuses,
+            "{db} {ids:?}"
+        );
+    }
+    let g = idlist_fixtures().join("g");
+    let words = batch_words("g");
+    let (run_use, _) = db_use("blastdbcmd", &words[..]);
+    let search_path = SearchPath::from_environment(None);
+    let read = SeqDb::read_paths(
+        g.as_os_str().as_encoded_bytes(),
+        SeqType::Protein,
+        &search_path,
+        run_use,
+    );
+    assert_eq!(read.reach, EntryReach::Batch);
+    let mut inputs = RunInputs::new(run_use);
+    inputs.databases.push(g.into_os_string());
+    let log = |path: PathBuf| [LogTarget::new(path)];
+    let unread = |_: usize| -> bool { panic!("the batch was read") };
+    assert!(!names_taxonomy_file(
+        &log(dir.join("run.log")),
+        &search_path,
+        &inputs,
+        &mut [true],
+        &[0],
+        unread,
+    ));
+    let taxdb = std::env::current_dir().unwrap().join("taxdb.bti");
+    let mut reads = 0;
+    for reaches in [false, true] {
+        let named = names_taxonomy_file(
+            &log(taxdb.clone()),
+            &search_path,
+            &inputs,
+            &mut [true],
+            &[0],
+            |at| {
+                assert_eq!(at, 0);
+                reads += 1;
+                reaches
+            },
+        );
+        assert_eq!(named, reaches);
+    }
+    assert_eq!(reads, 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D35 (WQA DECISIONS 187, R-D35r1a M2): a search whose JSON or XML2 report goes to the
 // standard output ends at NCBI's XInclude error before it runs (`UseXInclude`), so it looks no
 // taxonomy name up; its own taxonomy filter is made before (`taxonomy4blast.sqlite3`).

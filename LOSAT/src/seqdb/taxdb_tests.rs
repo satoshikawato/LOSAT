@@ -985,7 +985,9 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     let dir = TempDir::unique("taxdb-read-dir");
     let search = SearchPath::new(&cwd, Some(dir.as_os_str()), None);
     let bytes = |path: PathBuf| path.into_os_string().into_encoded_bytes();
-    let at = |root: &Path, name: &str| bytes(root.join(name));
+    // The search path's directories with their links followed (`NormalizePath`, `ncbi_dir`:
+    // under `/private/var` on macOS).
+    let at = |root: &Path, name: &str| bytes(crate::utils::test_dir::ncbi_dir(root).join(name));
     // What the walk hands over: each path, with whether it read no regular file there.
     let read = |db_use: DbUse, database: TaxonomyRead| {
         let mut out = Vec::new();

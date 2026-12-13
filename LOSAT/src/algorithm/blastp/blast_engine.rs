@@ -12756,12 +12756,15 @@ fn search_call<'a>(
 /// takes them, `db_subject::CallReads::batch_pass`) that the call's own prefetch would load from
 /// `-db` (`ListedTitles::pass_subjects`), but those of ordinal ids in `skip` (taken by a call
 /// before), which it takes. The call's finds are the call's own steps' (`resolve_seen_queries`,
-/// `report_prep::note_generated_ids`, `ListedTitles::found_keys`, `ListedTitles::domain_shown`,
-/// as `prefetch_call` and `report_prep::call_domain_records` ask them), asked before them on the
-/// same values (`xml`: whether a format of the run is XML, as `prefetch_call` gives it); the
-/// query Bioseqs they note are given back after (`ListedTitles::restore_seen`),
-/// so that the call's own steps run as before. Where one of them refuses, the call's own step
-/// refuses the same before any report: no subject of the call is taken.
+/// `report_prep::note_generated_ids`, `ListedTitles::found_keys`, and
+/// `ListedTitles::domain_served`, the walk of the `ListedTitles::domain_shown` that
+/// `report_prep::call_domain_records` asks, without its asks of the run's `LoaderAnswers`, which
+/// that call records once), asked before them on the same values (`xml`: whether a format of the
+/// run is XML, as `prefetch_call` gives it); the query Bioseqs they note are given back after
+/// (`ListedTitles::restore_seen`), so that the call's own steps run as before. Where one of them
+/// refuses, the call's own step refuses the same before any report: no subject of the call is
+/// taken. LOSAT's refusal where an earlier ask of a subject's handle shows another sequence
+/// (`ListedTitles::joined_ask`) is the call's report's alone.
 fn pass_subjects(
     searched: &mut SearchedCall<'_>,
     query_records: &[FastaRecord],
@@ -12800,7 +12803,7 @@ fn pass_subjects(
         let found = titles.found_keys(hit_lists, &[]);
         let (records, ordinals) = match args.delta.as_deref().and_then(DeltaRun::scope_domain) {
             Some(side) => {
-                titles.domain_shown(hit_lists, (&[], &[]), (side.database(), database))?
+                titles.domain_served(hit_lists, (&[], &[]), (side.database(), database))?
             }
             None => Default::default(),
         };

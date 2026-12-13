@@ -218,7 +218,8 @@ impl BlastpDatabase {
     /// The texts of the loads of a held report's `Hit`s (`hits`, the subjects of `made.hits` in
     /// order) where NCBI makes the report (`made`, `HitLoads::made`: the arrival of a report of the
     /// call, after its batch's prefetch, or the epilog): each `Hit` loads its subject, up to the
-    /// one whose load throws (`made.thrown`), and the first that asks the taxonomy database opens
+    /// one whose load throws and fails the report (`made.thrown`; a `Hit` that the `catch` writes
+    /// goes on to the next), and the first that asks the taxonomy database opens
     /// it where the run's lookups have not (`shared::RowLookups::Taxids`). The run's record takes
     /// those loads with the call's own, in the order of the call's walk
     /// (`BlastpDatabase::note_call_loads`).
@@ -294,7 +295,8 @@ impl BlastpDatabase {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410 (cited at
-    // `report::db_subject::HitLoads::make_held`: the `Hit`s load in order until one throws)
+    // `report::db_subject::HitLoads::make_held`: the `Hit`s load in order until a throw fails
+    // the report)
     /// LOSAT's refusal of a `Hit` of the held report that the calls before handed on (`held_in`,
     /// `CallReads::held_in`) whose load where this call made the report (`loads`,
     /// `HitLoads::made`) does not give the record that the call of its report wrote for it
@@ -306,16 +308,19 @@ impl BlastpDatabase {
     /// show the taxonomy); one that finds the subject (checked in the call of its report) where
     /// that call wrote a holder's record is refused as the subject's own load where its lookup
     /// refuses it, else as a load of that holder (`HeldHitCheck::Fetched`). Where
-    /// a later `Hit` of the report throws, the report fails and no record of it is written (no
+    /// a later `Hit`'s throw fails the report (`HeldMade::thrown`), no record of it is written (no
     /// check of which record a load gives; a `Hit` before the throw that the scope finds as a
     /// query still gets that query's record, which the writer asks for). In
     /// both, the load of another sequence is its blob, whose taxonomy texts can differ from the
     /// subject's (`shared::check_prefetched_parsed`, as a batch's prefetch's load of such a
-    /// subject; `HeldArrival` writes the subject's texts). The `Hit`s after the one that throws
-    /// load nothing. `others_made` (the program that LOSAT's refusal names): the report's other
-    /// `Hit`s were made before this walk (deltablast's domain section, whose report's `-db` `Hit`s
-    /// the batch's `-db` calls made first): a carried `Hit` whose load throws here fails NCBI's
-    /// report before them, so that NCBI loads none of them, which LOSAT refuses.
+    /// subject; `HeldArrival` writes the subject's texts). The `Hit`s after the one whose throw
+    /// fails the report load nothing; a `Hit` that the `catch` writes (`HitLoad::Throws`, the
+    /// Bioseq's build alone throwing) is checked as the subject's own load (the record that its
+    /// call wrote), and the next `Hit` loads. `others_made` (the program that LOSAT's refusal
+    /// names): the report's other `Hit`s were made before this walk (deltablast's domain
+    /// section, whose report's `-db` `Hit`s the batch's `-db` calls made first): a carried `Hit`
+    /// whose throw here fails NCBI's report before them, so that NCBI loads none of them,
+    /// which LOSAT refuses.
     /// Returns, where `making` is given (a call's walk), the records of the queries that the
     /// scope there finds for `Hit`s (`HeldMaking::arrival`, `MadeRecord::of_found`); a load that
     /// gives another record than the one that the call of its report wrote is refused.
@@ -4060,11 +4065,7 @@ impl ListedTitles<'_> {
             // included Seq-aligns takes letters (`PssmAlignment::subject_end`), and the letters
             // that its reads take (`pssm_subject_end`).
             let mut order = Vec::new();
-            for (index, hsp_list) in hit_list.hsplist_array[..count]
-                .iter()
-                .enumerate()
-                .filter(|(_, hsp_list)| pssm_includes(hsp_list, inclusion_ethresh))
-            {
+            for (index, hsp_list) in pssm_included(hit_list, inclusion_ethresh) {
                 let parsed = self.parsed_subject(hsp_list.oid as usize).is_some();
                 if parsed || domain {
                     let reach = hsp_list
@@ -5741,6 +5742,22 @@ fn pssm_includes(
         .hsps
         .iter()
         .any(|hsp| super::psi_round::included(hsp.e_value, inclusion_ethresh))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:296-316
+/// The subjects of `hit_list` that psiblast's PSSM includes (`pssm_includes`), each with its index
+/// in the list, in the Seq-aligns' order, in which the PSSM reads them by their Seq-align ids: the
+/// one producer of the PSSM's reads, of a database's subjects (`ListedTitles::pssm_reads`) and of
+/// the `-subject` records (`report_prep::RecordReads`).
+pub(super) fn pssm_included(
+    hit_list: &BlastpHitList,
+    inclusion_ethresh: f64,
+) -> impl Iterator<Item = (usize, &crate::algorithm::blastp::hsp::BlastpHspList)> + '_ {
+    let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+    hit_list.hsplist_array[..count]
+        .iter()
+        .enumerate()
+        .filter(move |(_, hsp_list)| pssm_includes(hsp_list, inclusion_ethresh))
 }
 
 impl PssmReads {

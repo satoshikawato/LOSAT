@@ -30,6 +30,9 @@
 
 use std::process::{Command, Stdio};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// The cases: name, taxonomy database (under `tests/seqdb/taxdb`), program, database and query
@@ -584,9 +587,8 @@ fn merged(case: &(&str, &str, &str, &str, &str, &[&str], &str), threads: &str) -
     }
     command
         .env("BLASTDB", format!("../seqdb/taxdb/{taxdb}"))
-        .env("PRE_FETCH_SEQS_LIMIT", "0")
-        .env("HOME", &dir)
-        .env("USERPROFILE", &dir);
+        .env("PRE_FETCH_SEQS_LIMIT", "0");
+    empty_home(&mut command, &dir);
     let status = command.status().expect("run LOSAT CLI");
     let bytes = std::fs::read(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -684,11 +686,10 @@ fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
                 command.env_remove(variable);
             }
         }
+        empty_home(&mut command, &home);
         let output = command
             .env("BLASTDB", "../seqdb/taxdb/bad_magic")
             .env("BATCH_SIZE", "1")
-            .env("HOME", &home)
-            .env("USERPROFILE", &home)
             .output()
             .expect("run LOSAT CLI");
         std::fs::remove_dir_all(&home).unwrap();
@@ -758,11 +759,10 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
                 command.env_remove(variable);
             }
         }
+        empty_home(&mut command, &home);
         let output = command
             .env("BLASTDB", "../seqdb/taxdb/bad_magic")
             .env("BATCH_SIZE", "1")
-            .env("HOME", &home)
-            .env("USERPROFILE", &home)
             .output()
             .expect("run LOSAT CLI");
         std::fs::remove_dir_all(&home).unwrap();

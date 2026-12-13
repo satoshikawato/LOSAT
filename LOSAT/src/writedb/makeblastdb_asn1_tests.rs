@@ -1319,7 +1319,10 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
                                 stderr: &str,
                                 err: &str| {
         assert_eq!((rc, stderr), (0, err), "{label}");
-        assert_eq!(stdout, head(out_db, "t"), "{label}");
+        // `CreateAbsolutePath` (`NormalizePath`) joins the name's parts with the platform's
+        // separator.
+        let db_name = crate::utils::test_dir::ncbi_platform_path(out_db);
+        assert_eq!(stdout, head(&db_name, "t"), "{label}");
         assert!(db_files(dir).is_empty(), "{label}");
     };
 

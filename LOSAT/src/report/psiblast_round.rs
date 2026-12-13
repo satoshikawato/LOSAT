@@ -403,7 +403,7 @@ impl<'a> RoundSections<'a> {
             },
             self.config.line_length,
             &hsps,
-            &crate::report::query_anchored::OfQuery { sequences, q_idx },
+            &crate::report::query_anchored::OfQuery::new(sequences, q_idx),
             decoration,
         )
     }
@@ -431,6 +431,15 @@ impl QuerySections for RoundSections<'_> {
 
     fn sort(&self) -> (crate::report::hit_sort::ReportSort, bool) {
         (self.config.sort, false)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
+    /// `BlastpSections::seq_scores`: blast_formatter sorts an archive's psiblast round as any
+    /// other report (`CBlastFormat::PrintOneResultSet`), `-sorthits 3` by the `seq_` scores of
+    /// its Seq-aligns; a search's rounds carry none.
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
     }
 
     /// `BlastpSections::joins`.

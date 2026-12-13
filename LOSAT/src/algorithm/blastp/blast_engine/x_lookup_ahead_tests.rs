@@ -120,10 +120,10 @@ fn nested_work(block: usize) -> u64 {
         .sum()
 }
 
-/// How `fake_loop` builds a block's "table": inline, ahead in one task
-/// (`x_run_with_build_ahead`), or ahead in two parts (`x_run_with_split_build_ahead`, item SC2d)
-/// with the vectors given after the block's nested work (part 1 may end before or after), before
-/// part 1 starts (the vectors come first), or once part 1 has ended (part 1 comes first, mostly).
+/// How `fake_loop` builds a block's "table": inline, ahead in one task (`x_run_with_build_ahead`,
+/// exact blastp's), or ahead in two phases (`x_run_with_two_phase_ahead`, blastp-fast's) with the
+/// block's table given back after the block's nested work (Phase 1 may end before or after), before
+/// Phase 1 starts (the table comes first and starts it), or once Phase 1 has ended.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -132,9 +132,9 @@ fn nested_work(block: usize) -> u64 {
 enum XFakeAhead {
     Inline,
     Whole,
-    Split,
-    SplitVectorsFirst,
-    SplitPartFirst,
+    TwoPhase,
+    TwoPhaseTableFirst,
+    TwoPhasePass1First,
 }
 
 /// Sets the flag when dropped (also on a panic).
@@ -142,24 +142,51 @@ enum XFakeAhead {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-struct XSetOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
+struct XEndedOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
 
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-impl Drop for XSetOnDrop<'_> {
+impl Drop for XEndedOnDrop<'_> {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Release);
     }
 }
 
+/// Waits on this thread, without taking a task of the pool, until `flag` is set.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_wait_for(flag: &std::sync::atomic::AtomicBool) {
+    while !flag.load(Ordering::Acquire) {
+        std::thread::yield_now();
+    }
+}
+
+/// `x_wait_for` for at most `seconds`: whether `flag` was set.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_waited_for(flag: &std::sync::atomic::AtomicBool, seconds: u64) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while !flag.load(Ordering::Acquire) {
+        if std::time::Instant::now() > end {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
 /// A block loop with fake blocks, as `search` drives the blocks: block b's "table" is `build(b)`
 /// (an `Err` for a failing or refused build; it may panic), made by its search inline, or ahead,
-/// during block b - 1, as `ahead` says (in two parts: `build(b)` in part 1, nested work in part
-/// 2); the search then starts the next block's build, runs nested parallel work (its "scan"),
-/// gives the vectors to part 2 of a split build, fails where `fails` says, and writes its row to
-/// `rows`. Returns the loop's outcome (the first error ends it); a panic leaves the loop.
+/// during block b - 1, as `ahead` says (in two phases: `build(b)` in Phase 1, nested work in Phase
+/// 2); the search then starts the next block's build, runs nested parallel work (its "scan"), gives
+/// a flat table back to Phase 2 of a build in two phases, fails where `fails` says, and writes its
+/// row to `rows`. Returns the loop's outcome (the first error ends it); a panic leaves the loop.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -173,43 +200,47 @@ fn fake_loop(
     rows: &Mutex<Vec<String>>,
 ) -> Result<(), String> {
     use std::sync::atomic::AtomicBool;
-    crate::utils::threading::with_search_pool(threads, "blastp", |_pool| {
+    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
         let mut next: Option<XBuilt<u64>> = None;
+        let largest_hits = Cell::new(0);
         for block in 0..blocks {
             let prebuilt = x_take_built(next.take());
             let took = prebuilt.is_some();
-            let part_ended = AtomicBool::new(false);
-            // `spawn`: the build's start, and for a split build the vectors' hand-over.
-            let search = |spawn: Option<(&dyn Fn(), Option<&dyn Fn()>)>| -> Result<(), String> {
-                let table = match prebuilt {
-                    Some(table) => table,
+            let phase1_ended = AtomicBool::new(false);
+            // `spawn`: the build's start, and for a build in two phases the hand-back of the
+            // block's flat table (`start_phase2`).
+            type Give<'g> = &'g dyn Fn(XFlatCompressedLookup);
+            let search = |spawn: Option<(&dyn Fn(), Option<Give<'_>>)>| -> Result<(), String> {
+                let value = match prebuilt {
+                    Some(value) => value,
                     None => build(block)?,
                 };
-                let (start, vectors) = spawn.unzip();
-                let vectors = vectors.flatten();
-                if let (XFakeAhead::SplitVectorsFirst, Some(vectors)) = (ahead, vectors) {
-                    vectors();
+                let (start, give) = spawn.unzip();
+                let give = give.flatten();
+                let give_back = || {
+                    if let Some(give) = give {
+                        give(table(vec![0; 4]));
+                    }
+                };
+                if ahead == XFakeAhead::TwoPhaseTableFirst {
+                    give_back();
                 }
                 if let Some(start) = start {
                     start();
                 }
-                if ahead == XFakeAhead::SplitPartFirst && vectors.is_some() {
-                    while !part_ended.load(Ordering::Acquire) {
-                        if !matches!(rayon::yield_now(), Some(rayon::Yield::Executed)) {
-                            std::thread::yield_now();
-                        }
-                    }
+                if ahead == XFakeAhead::TwoPhasePass1First && give.is_some() {
+                    x_wait_for(&phase1_ended);
                 }
                 let work = nested_work(block);
-                if let (true, Some(vectors)) = (ahead != XFakeAhead::SplitVectorsFirst, vectors) {
-                    vectors();
+                if ahead != XFakeAhead::TwoPhaseTableFirst {
+                    give_back();
                 }
                 if fails == Some(block) {
                     return Err(format!("block {block} failed"));
                 }
                 rows.lock()
                     .unwrap()
-                    .push(format!("block {block} table {table} work {work}"));
+                    .push(format!("block {block} table {value} work {work}"));
                 Ok(())
             };
             let outcome = match ahead {
@@ -226,22 +257,27 @@ fn fake_loop(
                     next = built;
                     outcome
                 }
-                XFakeAhead::Split | XFakeAhead::SplitVectorsFirst | XFakeAhead::SplitPartFirst => {
-                    let part_ended = &part_ended;
-                    let (outcome, built) = x_run_with_split_build_ahead(
+                XFakeAhead::TwoPhase
+                | XFakeAhead::TwoPhaseTableFirst
+                | XFakeAhead::TwoPhasePass1First => {
+                    let phase1_ended = &phase1_ended;
+                    let (outcome, built) = x_run_with_two_phase_ahead(
+                        pool,
+                        &largest_hits,
+                        |_: &u64| 0,
                         move || {
-                            let _ended = XSetOnDrop(part_ended);
+                            let _ended = XEndedOnDrop(phase1_ended);
                             nested_work(block + 1);
                             build(block + 1).ok()
                         },
-                        |table| {
+                        |value| {
                             nested_work(block + 2);
-                            Some(table)
+                            Some(value)
                         },
-                        |start, vectors| search(Some((start, Some(vectors)))),
+                        |start, give| Ok(search(Some((start, Some(give))))),
                     );
                     next = built;
-                    outcome
+                    outcome.expect("the fake search's own outcome")
                 }
             };
             assert!(!took || block > 0, "the first block is never built ahead");
@@ -254,7 +290,7 @@ fn fake_loop(
     .expect("pool")
 }
 
-/// The loop of `fake_loop` without and with the builds ahead (whole and split, item SC2d): the
+/// The loop of `fake_loop` without and with the builds ahead (in one task and in two phases): the
 /// rows written, the outcome, and a panic's message (`None` without one); all runs must agree.
 #[cfg(all(
     feature = "parallel",
@@ -287,9 +323,9 @@ fn same_loops(
     let off = run(XFakeAhead::Inline);
     for ahead in [
         XFakeAhead::Whole,
-        XFakeAhead::Split,
-        XFakeAhead::SplitVectorsFirst,
-        XFakeAhead::SplitPartFirst,
+        XFakeAhead::TwoPhase,
+        XFakeAhead::TwoPhaseTableFirst,
+        XFakeAhead::TwoPhasePass1First,
     ] {
         let on = run(ahead);
         assert_eq!(
@@ -434,118 +470,260 @@ fn the_build_ahead_is_spawned_once_when_asked() {
     .expect("pool");
 }
 
-// Item SC2d: the hand-off of a split build ahead starts part 2 exactly once, on the side that
-// comes second, in either order: part 1's values first (the vectors take them), or the vectors
-// first (part 1's task goes on); a second call of the vectors, and the vectors after part 1 gave
-// no values, start nothing.
+// Item 3a: `x_run_with_two_phase_ahead` (blastp-fast's build ahead) runs Phase 1 and Phase 2 once
+// each, Phase 2 with Phase 1's values, whatever the order of Phase 1's end and the block's table
+// coming back (`start_phase2`): Phase 1 ended first, the table while Phase 1 runs, the table first
+// (it starts Phase 1), or no table (Phase 2 then runs once the scope has ended); a second call of
+// either start starts nothing. Where the table comes back before Phase 1 ends and the next table's
+// hits pass the room of the table given back while their own room (1.25 times them, 4 bytes each)
+// stays below `X_MAPPED_BYTES` (`needs_main_hits_grow`: 1,000 hits, and the most below the bound),
+// Phase 2 runs on the calling thread once `run` has returned; where they fit (no hits) or their
+// room reaches `X_MAPPED_BYTES` (one hit more than the most below it), it runs in Phase 1's task
+// while `run` goes on. No values where Phase 1 or Phase 2 gives none; a panic of either phase is
+// kept; no outcome where Phase 1 is not started, or where `run` fails before the table comes.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
-fn the_hand_off_starts_part_two_once_on_the_side_that_comes_second() {
-    let slot = Mutex::new(XHandoff::Empty);
-    assert_eq!(XHandoff::part(&slot, 7u8), None, "part 1 first: kept");
-    assert_eq!(
-        XHandoff::vectors(&slot),
-        Some(7),
-        "then the vectors start part 2"
-    );
-    assert_eq!(
-        XHandoff::vectors(&slot),
-        None,
-        "a second call starts nothing"
-    );
-    let slot = Mutex::new(XHandoff::Empty);
-    assert_eq!(XHandoff::vectors(&slot), None, "the vectors first: kept");
-    assert_eq!(XHandoff::vectors(&slot), None);
-    assert_eq!(
-        XHandoff::part(&slot, 9u8),
-        Some(9),
-        "then part 1's task starts part 2"
-    );
-    assert_eq!(XHandoff::vectors(&slot), None);
-    let slot = Mutex::new(XHandoff::<u8>::Empty);
-    XHandoff::close(&slot);
-    assert_eq!(XHandoff::vectors(&slot), None, "part 1 gave no values");
-    assert!(matches!(slot.into_inner().unwrap(), XHandoff::Closed));
-}
-
-// Item SC2d: `x_run_with_split_build_ahead` runs each part once, with part 1's values, in either
-// order of the hand-over; gives no values where part 1 or part 2 gives none or the vectors never
-// come (part 1's values dropped), keeps a panic of either part, and gives no outcome when part 1
-// is not started.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-#[test]
-fn the_split_build_ahead_runs_each_part_once_and_keeps_its_outcome() {
-    use std::sync::atomic::AtomicUsize;
-    crate::utils::threading::with_search_pool(3, "blastp", |_pool| {
-        for vectors_first in [false, true] {
-            let (firsts, seconds) = (AtomicUsize::new(0), AtomicUsize::new(0));
-            let (result, built) = x_run_with_split_build_ahead(
-                || Some(10 + firsts.fetch_add(1, Ordering::Relaxed)),
-                |part| Some(part * 100 + seconds.fetch_add(1, Ordering::Relaxed)),
-                |start, vectors| {
-                    if vectors_first {
-                        vectors();
-                    }
-                    start();
-                    start();
-                    nested_work(3);
-                    vectors();
-                    vectors();
-                    5
-                },
-            );
-            assert_eq!(result, 5);
-            assert!(
-                matches!(built, Some(XBuilt::Values(1000))),
-                "{vectors_first}"
-            );
-            assert_eq!(firsts.load(Ordering::Relaxed), 1);
-            assert_eq!(seconds.load(Ordering::Relaxed), 1);
+fn the_two_phase_build_ahead_runs_each_phase_once_and_keeps_its_outcome() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Order {
+        Pass1First,
+        TableWhilePass1,
+        TableFirst,
+        NoTable,
+    }
+    fn hits_of(next_hits: &usize) -> usize {
+        *next_hits
+    }
+    fn no_hits(_: &u8) -> usize {
+        0
+    }
+    crate::utils::threading::with_search_pool(3, "blastp", |pool| {
+        let caller = std::thread::current().id();
+        let largest_hits = Cell::new(0);
+        // The most hits whose room (`x_ensure_hits_room`: 1.25 times them, 4 bytes each) stays
+        // below `X_MAPPED_BYTES`.
+        let room_bytes = |hits: usize| (hits + hits / 4) * std::mem::size_of::<i32>();
+        let mut most_below = X_MAPPED_BYTES / 5;
+        while room_bytes(most_below + 1) < X_MAPPED_BYTES {
+            most_below += 1;
         }
-        let both = |start: &dyn Fn(), vectors: &dyn Fn()| {
-            start();
-            vectors();
+        assert!(room_bytes(most_below) < X_MAPPED_BYTES);
+        // Whether Phase 2 waits for `run` (on the calling thread, to grow the hits there): no hits
+        // fit the table given back (4 hits); the others pass it, the last with a room of
+        // `X_MAPPED_BYTES`.
+        for (next_hits, waits) in [
+            (0usize, false),
+            (1000, true),
+            (most_below, true),
+            (most_below + 1, false),
+        ] {
+            for order in [
+                Order::Pass1First,
+                Order::TableWhilePass1,
+                Order::TableFirst,
+                Order::NoTable,
+            ] {
+                let what = format!("{order:?}, next hits {next_hits}");
+                let (firsts, seconds) = (AtomicUsize::new(0), AtomicUsize::new(0));
+                let (started, ended, given, returned, second_ran) = (
+                    AtomicBool::new(false),
+                    AtomicBool::new(false),
+                    AtomicBool::new(false),
+                    AtomicBool::new(false),
+                    AtomicBool::new(false),
+                );
+                let phase1_on = Mutex::new(None);
+                let phase2_on = Mutex::new(None);
+                let (result, built) = x_run_with_two_phase_ahead(
+                    pool,
+                    &largest_hits,
+                    hits_of,
+                    || {
+                        let _ended = XEndedOnDrop(&ended);
+                        *phase1_on.lock().unwrap() = Some(std::thread::current().id());
+                        started.store(true, Ordering::Release);
+                        if order == Order::TableWhilePass1 {
+                            x_wait_for(&given);
+                        }
+                        firsts.fetch_add(1, Ordering::Relaxed);
+                        Some(next_hits)
+                    },
+                    |next| {
+                        *phase2_on.lock().unwrap() = Some((
+                            std::thread::current().id(),
+                            returned.load(Ordering::Acquire),
+                        ));
+                        let value = next + 7 + 10 * seconds.fetch_add(1, Ordering::Relaxed);
+                        second_ran.store(true, Ordering::Release);
+                        Some(value)
+                    },
+                    |start_phase1, start_phase2| {
+                        match order {
+                            Order::Pass1First => {
+                                start_phase1();
+                                start_phase1();
+                                x_wait_for(&ended);
+                                nested_work(3);
+                                start_phase2(table(vec![0; 4]));
+                                start_phase2(table(vec![0; 4]));
+                            }
+                            Order::TableWhilePass1 => {
+                                start_phase1();
+                                x_wait_for(&started);
+                                start_phase2(table(vec![0; 4]));
+                                given.store(true, Ordering::Release);
+                                x_wait_for(&ended);
+                            }
+                            Order::TableFirst => {
+                                start_phase2(table(vec![0; 4]));
+                                start_phase1();
+                                x_wait_for(&ended);
+                            }
+                            Order::NoTable => {
+                                start_phase1();
+                                start_phase1();
+                                x_wait_for(&ended);
+                            }
+                        }
+                        // Where Phase 2 does not wait, it runs in Phase 1's task during the block.
+                        let during = matches!(order, Order::TableWhilePass1 | Order::TableFirst);
+                        if !waits && during {
+                            assert!(
+                                x_waited_for(&second_ran, 30),
+                                "{what}: Phase 2 waited for the block"
+                            );
+                        }
+                        returned.store(true, Ordering::Release);
+                        Ok(5)
+                    },
+                );
+                assert_eq!(result.expect("run's own result"), 5, "{what}");
+                match built {
+                    Some(XBuilt::Values(value)) => assert_eq!(value, next_hits + 7, "{what}"),
+                    _ => panic!("{what}: no values"),
+                }
+                assert_eq!(firsts.load(Ordering::Relaxed), 1, "{what}: Phase 1 runs");
+                assert_eq!(seconds.load(Ordering::Relaxed), 1, "{what}: Phase 2 runs");
+                let phase1_on = phase1_on.into_inner().unwrap().expect("Phase 1's thread");
+                let (phase2_thread, after_run) = phase2_on.into_inner().unwrap().expect("Phase 2");
+                assert_ne!(
+                    phase1_on, caller,
+                    "{what}: Phase 1 ran on the block's thread"
+                );
+                match order {
+                    // The scope's end runs what is left: on the calling thread, after `run`.
+                    Order::NoTable => {
+                        assert!(after_run, "{what}");
+                        assert_eq!(phase2_thread, caller, "{what}");
+                    }
+                    Order::TableWhilePass1 | Order::TableFirst if waits => {
+                        assert!(after_run, "{what}: Phase 2 did not wait for the block");
+                        assert_eq!(
+                            phase2_thread, caller,
+                            "{what}: Phase 2 not on the block's thread"
+                        );
+                    }
+                    Order::TableWhilePass1 | Order::TableFirst => {
+                        assert!(!after_run, "{what}: Phase 2 waited for the block");
+                        assert_eq!(phase2_thread, phase1_on, "{what}: not in Phase 1's task");
+                    }
+                    Order::Pass1First => {}
+                }
+            }
+        }
+        let both = |start_phase1: &dyn Fn(), start_phase2: &dyn Fn(XFlatCompressedLookup)| {
+            start_phase1();
+            start_phase2(table(vec![0; 4]));
+            Ok(())
         };
-        let (_, built) = x_run_with_split_build_ahead(|| None::<u8>, Some, both);
-        assert!(matches!(built, Some(XBuilt::Dropped)), "part 1 gives none");
-        let (_, built) = x_run_with_split_build_ahead(|| Some(1u8), |_| None::<u8>, both);
-        assert!(matches!(built, Some(XBuilt::Dropped)), "part 2 gives none");
-        let (_, built) = x_run_with_split_build_ahead(|| Some(1u8), Some, |start, _| start());
-        assert!(matches!(built, Some(XBuilt::Dropped)), "no vectors");
-        let (_, built) = x_run_with_split_build_ahead(|| Some(1u8), Some, |_, vectors| vectors());
-        assert!(built.is_none(), "part 1 not started");
+        let (_, built) =
+            x_run_with_two_phase_ahead(pool, &largest_hits, no_hits, || None, Some, both);
+        assert!(matches!(built, Some(XBuilt::Dropped)), "Phase 1 gives none");
+        let (_, built) = x_run_with_two_phase_ahead(
+            pool,
+            &largest_hits,
+            no_hits,
+            || Some(1),
+            |_| None::<u8>,
+            both,
+        );
+        assert!(matches!(built, Some(XBuilt::Dropped)), "Phase 2 gives none");
+        let seconds = AtomicUsize::new(0);
+        let (_, built) = x_run_with_two_phase_ahead(
+            pool,
+            &largest_hits,
+            no_hits,
+            || Some(1),
+            |value| {
+                seconds.fetch_add(1, Ordering::Relaxed);
+                Some(value)
+            },
+            |_, _| Ok(()),
+        );
+        assert!(built.is_none(), "Phase 1 not started");
+        let (result, built) = x_run_with_two_phase_ahead(
+            pool,
+            &largest_hits,
+            no_hits,
+            || Some(1),
+            |value| {
+                seconds.fetch_add(1, Ordering::Relaxed);
+                Some(value)
+            },
+            |start_phase1, _| -> anyhow::Result<()> {
+                start_phase1();
+                anyhow::bail!("block failed")
+            },
+        );
+        assert!(result.is_err());
+        assert!(
+            built.is_none(),
+            "a failed block before its table: nothing built"
+        );
+        assert_eq!(
+            seconds.load(Ordering::Relaxed),
+            0,
+            "Phase 2 ran without the table"
+        );
         let panics = |built: Option<XBuilt<u8>>, what: &str| match built {
             Some(XBuilt::Panicked(payload)) => {
                 assert_eq!(payload.downcast_ref::<&str>(), Some(&what));
             }
             _ => panic!("{what}: no panic kept"),
         };
-        let (_, built) = x_run_with_split_build_ahead(
-            || -> Option<u8> { panic!("part 1 panicked") },
-            Some,
-            both,
-        );
-        panics(built, "part 1 panicked");
-        for vectors_first in [false, true] {
-            let (_, built) = x_run_with_split_build_ahead(
-                || Some(1u8),
-                |_| -> Option<u8> { panic!("part 2 panicked") },
-                |start, vectors| {
-                    if vectors_first {
-                        vectors();
+        for table_first in [false, true] {
+            let in_order =
+                |start_phase1: &dyn Fn(), start_phase2: &dyn Fn(XFlatCompressedLookup)| {
+                    if table_first {
+                        start_phase2(table(vec![0; 4]));
                     }
-                    start();
+                    start_phase1();
                     nested_work(2);
-                    vectors();
-                },
+                    start_phase2(table(vec![0; 4]));
+                    Ok(())
+                };
+            let (_, built) = x_run_with_two_phase_ahead(
+                pool,
+                &largest_hits,
+                no_hits,
+                || -> Option<u8> { panic!("Phase 1 panicked") },
+                Some,
+                in_order,
             );
-            panics(built, "part 2 panicked");
+            panics(built, "Phase 1 panicked");
+            let (_, built) = x_run_with_two_phase_ahead(
+                pool,
+                &largest_hits,
+                no_hits,
+                || Some(1u8),
+                |_| -> Option<u8> { panic!("Phase 2 panicked") },
+                in_order,
+            );
+            panics(built, "Phase 2 panicked");
         }
         Ok(())
     })
@@ -774,17 +952,12 @@ fn own_build(
     }
 }
 
-// A block's values built ahead (as tasks of the pool, on the second spare's vectors made ready
-// as the block loop makes them) are the values the block's own search builds: the query frames,
-// the table and the contexts, with the Karlin blocks bit for bit, on a pool of three threads, SEG
-// masks included. Exact blastp: `x_build_ahead`, once the block before it has its table.
-// blastp-fast (item SC2d): part 1 (`x_flat_ahead_appends`) and part 2 (`x_flat_ahead_table`) on
-// the vectors of the first block's table, given to the second spare as after its preliminary
-// stage (`x_make_room_flat`; the table holds its `starts` buffer): part 1 before the vectors,
-// the vectors before part 1, and both through `x_run_with_split_build_ahead`; for BLOSUM62 and
-// (item SC2d-2) for other search matrices, whose contexts have their Karlin blocks before the
-// build. The next block holds a batch that NCBI splits, whose words neither table holds
-// (`CallTableWords`).
+// Exact blastp: a block's values built ahead (`x_build_ahead`, a task of the pool, on the spare
+// vectors that `x_make_room` made ready once the block before it had its table) are the values the
+// block's own search builds: the query frames, the table and the contexts, with the Karlin blocks
+// bit for bit, on a pool of three threads, SEG masks included. The next block holds a batch that
+// NCBI splits, whose words neither table holds (`CallTableWords`). blastp-fast's blocks:
+// `blocks_closed_in_the_build_hold_the_values_each_block_builds_itself`.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -792,189 +965,735 @@ fn own_build(
 #[test]
 fn values_built_ahead_are_the_values_the_block_builds_itself() {
     let batch_size = 3000;
-    for (task, matrix, order) in [
-        ("blastp-fast", None, 0),
-        ("blastp-fast", None, 1),
-        ("blastp-fast", None, 2),
-        ("blastp-fast", Some("BLOSUM45"), 0),
-        ("blastp-fast", Some("BLOSUM45"), 1),
-        ("blastp-fast", Some("PAM250"), 2),
-        ("blastp", None, 0),
-    ] {
-        let args = test_args_of(task, matrix);
-        let task = format!("{task} {matrix:?}");
-        let first = protein_records(0x9e37_79b9_7f4a_7c15, 24);
-        let next = protein_records_with_split(0xd1b5_4a32_d192_ed03, 30);
-        let next_lengths: Vec<usize> = next.iter().map(|record| record.seq().len()).collect();
-        let next_input = seq_range::QueryInput::whole(&next);
-        let next_batches = next_input.batches(batch_size);
+    let (task, matrix) = ("blastp", None::<&str>);
+    let args = test_args_of(task, matrix);
+    let task = format!("{task} {matrix:?}");
+    let first = protein_records(0x9e37_79b9_7f4a_7c15, 24);
+    let next = protein_records_with_split(0xd1b5_4a32_d192_ed03, 30);
+    let next_lengths: Vec<usize> = next.iter().map(|record| record.seq().len()).collect();
+    let next_input = seq_range::QueryInput::whole(&next);
+    let next_batches = next_input.batches(batch_size);
+    assert!(
+        super::super::CallTableWords::of(&args, &next_batches, &next_lengths, false)
+            .expect("split sizes")
+            .splits(),
+        "{task}: no split batch in the fixture"
+    );
+    crate::utils::threading::with_search_pool(3, "blastp", |pool| {
+        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let pool = pool.x_with_ext(&subjects);
+        let no_spares = "no spares in the pool (LOSAT_X_BPCLUT or LOSAT_X_BPLKPFLAT is \
+                             set to 0)";
+        // The block loop: the first block's own table is ready.
+        let first_frames = blastp_query_frames(&args, &first);
+        let (first_lookup, _) = own_build(&args, &first, &first_frames, batch_size, &pool);
+        // The vectors for the next block's table are made ready, and its build is spawned.
         assert!(
-            super::super::CallTableWords::of(&args, &next_batches, &next_lengths, false)
-                .expect("split sizes")
-                .splits(),
-            "{task}: no split batch in the fixture"
+            x_make_room(&pool, &first_lookup, &Cell::new(0), 0),
+            "{no_spares}"
         );
+        let built = x_run_with_build_ahead(
+            || x_build_ahead(&args, &next, &next_input, batch_size, &pool),
+            |spawn| spawn(),
+        )
+        .1;
+        let Some(XBuilt::Values(ahead)) = built else {
+            panic!(
+                "{task}: no values built ahead (LOSAT_X_BPLKPAHEAD is 0, LOSAT_X_BPQBLOCK \
+                     is changed or LOSAT_DIAGNOSTICS is set)"
+            );
+        };
+        // The next block's own search.
+        let frames = blastp_query_frames(&args, &next);
+        assert!(
+            frames
+                .iter()
+                .flatten()
+                .any(|frame| !frame.seg_masks.is_empty()),
+            "{task}: no SEG mask in the fixture"
+        );
+        if let Some(difference) = x_frames_difference(&ahead.query_frames, &frames) {
+            panic!("{task}: {difference}");
+        }
+        let (table, contexts) = own_build(&args, &next, &frames, batch_size, &pool);
+        assert!(!contexts.is_empty(), "{task}: no contexts");
+        match (&ahead.table, &table) {
+            (BlastpRuntimeLookup::Aa(got), BlastpRuntimeLookup::Aa(want)) => {
+                assert!(
+                    want.backbone.iter().any(|cell| cell.num_used > 0) || !want.overflow.is_empty(),
+                    "{task}: the table has no hits"
+                );
+                if !x_same_table(got, want) {
+                    x_assert_same_table_as("ahead:", got, want);
+                    panic!("{task}: the tables differ");
+                }
+            }
+            // LOSAT_X_BPLK16: the tables of 16-bit hits, field by field as
+            // `x_same_table`.
+            (BlastpRuntimeLookup::Aa16(got), BlastpRuntimeLookup::Aa16(want)) => {
+                assert!(
+                    want.backbone.iter().any(|cell| cell.num_used > 0) || !want.overflow.is_empty(),
+                    "{task}: the table has no hits"
+                );
+                assert!(
+                    got.backbone.len() == want.backbone.len()
+                        && got
+                            .backbone
+                            .iter()
+                            .zip(&want.backbone)
+                            .all(|(a, b)| { a.num_used == b.num_used && a.entries == b.entries })
+                        && got.overflow == want.overflow
+                        && got.pv == want.pv
+                        && got.frame_bases == want.frame_bases
+                        && got.num_contexts == want.num_contexts
+                        && got.query_length == want.query_length
+                        && got.word_length == want.word_length
+                        && got.alphabet_size == want.alphabet_size
+                        && got.charsize == want.charsize
+                        && got.mask == want.mask
+                        && got.longest_chain == want.longest_chain
+                        && got.threshold == want.threshold
+                        && got.row_max == want.row_max,
+                    "{task}: the tables of 16-bit hits differ"
+                );
+            }
+            _ => panic!("{task}: the tables are of different kinds"),
+        }
+        if !x_same_contexts(&ahead.contexts, &contexts) {
+            x_assert_same_contexts_as("ahead:", &ahead.contexts, &contexts);
+            panic!("{task}: the contexts differ");
+        }
+        Ok(())
+    })
+    .expect("pool");
+}
+
+// blastp-fast: the blocks of the block search closed in their builds (`run_compressed_blocks`:
+// Block 0 built from the default state, every later block built ahead in two phases from the state
+// its block before left, `all_batches`, the record fill on the spare's vectors) hold the values
+// each block's own search builds: the query frames, the table and the contexts, with the Karlin
+// blocks bit for bit, on a pool of three threads, SEG masks included, a batch that NCBI splits
+// among the queries (41,812 letters in 8 batches; the split batch holds 21,005). BLOSUM62 at a
+// threshold of 14 passes the words of a block (4 hits per cell of the 15^5 cells and the largest
+// batch) in the other batches' 20,807 letters, so its blocks close on their words: with no letter
+// bound (two blocks or more), and with blocks of 7,000 letters (letter windows of 3, 1, 3 and 1
+// batches), whose leftover windows are topped up. BLOSUM45 and PAM250 (their contexts have their
+// Karlin blocks before the build) close at least on the letters: the windows before the split
+// batch, with it and after it. Every block after the first takes the values built ahead for it, on
+// the vectors of the table before it.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn blocks_closed_in_the_build_hold_the_values_each_block_builds_itself() {
+    let batch_size = 3000;
+    let records = protein_records_with_split(0xd1b5_4a32_d192_ed03, 150);
+    let all_batches = seq_range::QueryInput::whole(&records).batches(batch_size);
+    for (matrix, threshold, block_letters, fewest_blocks) in [
+        (None, Some(14.0), usize::MAX, 2),
+        (None, Some(14.0), 7_000, 3),
+        (Some("BLOSUM45"), None, 7_000, 3),
+        (Some("PAM250"), None, 7_000, 3),
+    ] {
+        let mut args = test_args_of("blastp-fast", matrix);
+        if let Some(threshold) = threshold {
+            args.threshold = threshold;
+        }
+        let what = format!("{matrix:?} threshold {threshold:?} blocks of {block_letters} letters");
         crate::utils::threading::with_search_pool(3, "blastp", |pool| {
             let subjects = XBlockSubjects::new(&[], Vec::new());
             let pool = pool.x_with_ext(&subjects);
-            let no_spares = "no spares in the pool (LOSAT_X_BPCLUT or LOSAT_X_BPLKPFLAT is \
-                                 set to 0)";
-            // The block loop: the first block's own table is ready.
-            let first_frames = blastp_query_frames(&args, &first);
-            let (first_lookup, _) = own_build(&args, &first, &first_frames, batch_size, &pool);
-            let mut first_starts = None;
-            let built = match first_lookup {
-                BlastpRuntimeLookup::CompressedFlat(first_table) => {
-                    first_starts = Some(first_table.starts.as_ptr() as usize);
-                    let largest = Cell::new(0);
-                    let values = |built: Option<XAheadLookup>| {
-                        Some(built.map_or(XBuilt::Dropped, XBuilt::Values))
-                    };
-                    match order {
-                        // Part 1, then the first table's vectors, then part 2.
-                        0 => {
-                            let part =
-                                x_flat_ahead_appends(&args, &next, &next_input, batch_size, &pool);
-                            assert!(
-                                x_make_room_flat(&pool, first_table, &largest, 0),
-                                "{no_spares}"
-                            );
-                            values(part.and_then(|part| x_flat_ahead_table(part, &pool)))
-                        }
-                        // The vectors, then part 1 and part 2.
-                        1 => {
-                            assert!(
-                                x_make_room_flat(&pool, first_table, &largest, 0),
-                                "{no_spares}"
-                            );
-                            let part =
-                                x_flat_ahead_appends(&args, &next, &next_input, batch_size, &pool);
-                            values(part.and_then(|part| x_flat_ahead_table(part, &pool)))
-                        }
-                        _ => {
-                            x_run_with_split_build_ahead(
-                                || {
-                                    x_flat_ahead_appends(
-                                        &args,
-                                        &next,
-                                        &next_input,
-                                        batch_size,
-                                        &pool,
-                                    )
-                                },
-                                |part| x_flat_ahead_table(part, &pool),
-                                |start, vectors| {
-                                    start();
-                                    assert!(
-                                        x_make_room_flat(&pool, first_table, &largest, 0),
-                                        "{no_spares}"
-                                    );
-                                    vectors();
-                                },
-                            )
-                            .1
-                        }
-                    }
-                }
-                // Exact blastp: the vectors for the next block's table are made ready, and its
-                // build is spawned.
-                first_lookup => {
-                    assert!(
-                        x_make_room(&pool, &first_lookup, &Cell::new(0), 0),
-                        "{no_spares}"
-                    );
-                    x_run_with_build_ahead(
-                        || x_build_ahead(&args, &next, &next_input, batch_size, &pool),
-                        |spawn| spawn(),
-                    )
-                    .1
-                }
-            };
-            let Some(XBuilt::Values(ahead)) = built else {
-                panic!(
-                    "{task}: no values built ahead (LOSAT_X_BPLKPAHEAD is 0, LOSAT_X_BPQBLOCK \
-                         is changed or LOSAT_DIAGNOSTICS is set)"
-                );
-            };
-            // The next block's own search.
-            let frames = blastp_query_frames(&args, &next);
+            let mut ahead = XLookupAhead::new(&args, &pool, batch_size);
             assert!(
-                frames
-                    .iter()
-                    .flatten()
-                    .any(|frame| !frame.seg_masks.is_empty()),
-                "{task}: no SEG mask in the fixture"
+                ahead.acts,
+                "{what}: no build ahead (LOSAT_X_BPLKPAHEAD, LOSAT_X_BPFFILL, LOSAT_X_BPCLUT or \
+                 LOSAT_X_BPLKPFLAT is set to 0)"
             );
-            if let Some(difference) = x_frames_difference(&ahead.query_frames, &frames) {
-                panic!("{task}: {difference}");
-            }
-            let (table, contexts) = own_build(&args, &next, &frames, batch_size, &pool);
-            assert!(!contexts.is_empty(), "{task}: no contexts");
-            match (&ahead.table, &table) {
-                (
-                    BlastpRuntimeLookup::CompressedFlat(got),
-                    BlastpRuntimeLookup::CompressedFlat(want),
-                ) => {
-                    assert!(!want.hits.is_empty(), "{task}: the flat table has no hits");
+            let mut blocks: Vec<std::ops::Range<usize>> = Vec::new();
+            let mut last_starts = 0usize;
+            ahead.run_compressed_blocks(
+                None,
+                &records,
+                &all_batches,
+                block_letters,
+                |index, block, is_last, mut x_block| {
+                    let what = format!("{what}, block {index} ({block:?})");
+                    let queries = &records[block.clone()];
+                    assert_eq!(is_last, block.end == records.len(), "{what}");
                     assert_eq!(
-                        Some(got.starts.as_ptr() as usize),
-                        first_starts,
-                        "{task}, order {order}: the table is not on the first table's vectors"
+                        x_block.counted_prebuilt,
+                        index > 0,
+                        "{what}: not built ahead"
                     );
+                    let built = x_block.take_prebuilt(queries).expect("the block's values");
+                    let frames = blastp_query_frames(&args, queries);
+                    if let Some(difference) = x_frames_difference(&built.query_frames, &frames) {
+                        panic!("{what}: {difference}");
+                    }
+                    let (table, contexts) = own_build(&args, queries, &frames, batch_size, &pool);
+                    let (
+                        BlastpRuntimeLookup::CompressedFlat(got),
+                        BlastpRuntimeLookup::CompressedFlat(want),
+                    ) = (&built.table, &table)
+                    else {
+                        panic!("{what}: not flat tables");
+                    };
+                    if index > 0 {
+                        assert_eq!(
+                            got.starts.as_ptr() as usize,
+                            last_starts,
+                            "{what}: the table is not on the vectors of the table before it"
+                        );
+                    }
+                    last_starts = got.starts.as_ptr() as usize;
                     if !x_same_flat_tables(got, want) {
                         x_assert_same_flat_tables_as("ahead:", got, want);
-                        panic!("{task}: the tables differ");
+                        panic!("{what}: the tables differ");
                     }
-                }
-                (BlastpRuntimeLookup::Aa(got), BlastpRuntimeLookup::Aa(want)) => {
-                    assert!(
-                        want.backbone.iter().any(|cell| cell.num_used > 0)
-                            || !want.overflow.is_empty(),
-                        "{task}: the table has no hits"
-                    );
-                    if !x_same_table(got, want) {
-                        x_assert_same_table_as("ahead:", got, want);
-                        panic!("{task}: the tables differ");
+                    if !x_same_contexts(&built.contexts, &contexts) {
+                        x_assert_same_contexts_as("ahead:", &built.contexts, &contexts);
+                        panic!("{what}: the contexts differ");
                     }
-                }
-                // LOSAT_X_BPLK16: the tables of 16-bit hits, field by field as
-                // `x_same_table`.
-                (BlastpRuntimeLookup::Aa16(got), BlastpRuntimeLookup::Aa16(want)) => {
-                    assert!(
-                        want.backbone.iter().any(|cell| cell.num_used > 0)
-                            || !want.overflow.is_empty(),
-                        "{task}: the table has no hits"
-                    );
-                    assert!(
-                        got.backbone.len() == want.backbone.len()
-                            && got.backbone.iter().zip(&want.backbone).all(|(a, b)| {
-                                a.num_used == b.num_used && a.entries == b.entries
-                            })
-                            && got.overflow == want.overflow
-                            && got.pv == want.pv
-                            && got.frame_bases == want.frame_bases
-                            && got.num_contexts == want.num_contexts
-                            && got.query_length == want.query_length
-                            && got.word_length == want.word_length
-                            && got.alphabet_size == want.alphabet_size
-                            && got.charsize == want.charsize
-                            && got.mask == want.mask
-                            && got.longest_chain == want.longest_chain
-                            && got.threshold == want.threshold
-                            && got.row_max == want.row_max,
-                        "{task}: the tables of 16-bit hits differ"
-                    );
-                }
-                _ => panic!("{task}: the tables are of different kinds"),
-            }
-            if !x_same_contexts(&ahead.contexts, &contexts) {
-                x_assert_same_contexts_as("ahead:", &ahead.contexts, &contexts);
-                panic!("{task}: the contexts differ");
-            }
+                    // The block's search: its table starts the next block's build, its scan
+                    // runs, and its table goes back to the spare for the next block's Phase 2.
+                    x_block.lookup_ready(&built.table);
+                    nested_work(index);
+                    let _ = x_block.after_prelim(built.table);
+                    blocks.push(block);
+                    Ok(())
+                },
+            )?;
+            let starts: Vec<usize> = blocks.iter().map(|block| block.start).collect();
+            let ends: Vec<usize> = blocks.iter().map(|block| block.end).collect();
+            assert_eq!(starts[0], 0, "{what}");
+            assert_eq!(&starts[1..], &ends[..ends.len() - 1], "{what}: {blocks:?}");
+            assert_eq!(ends.last(), Some(&records.len()), "{what}");
+            assert!(blocks.len() >= fewest_blocks, "{what}: {blocks:?}");
             Ok(())
         })
         .expect("pool");
     }
+}
+
+// Item X-wasmcell of line RG-X: the allocator's refusal of the build of a block closed in the
+// build (`X_TEST_REFUSED_BYTES`, set on this thread, which makes every build of a one-thread
+// search: from the start, or once block 0 is searched) ends the block search with the
+// out-of-memory error after the blocks before it: no block is searched without its values (the
+// queries left as one block whose own build may take the reference builder). Limits 4^1..4^13
+// bytes; without a refusal the blocks tile the queries. A one-thread search builds each block
+// itself (no build ahead); a refused build ahead:
+// `a_refused_build_ahead_leaves_the_block_to_build_its_own_table`.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_block_build_ends_the_block_search_out_of_memory() {
+    use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::X_TEST_REFUSED_BYTES;
+    let batch_size = 3000;
+    let records = protein_records_with_split(0xd1b5_4a32_d192_ed03, 150);
+    let all_batches = seq_range::QueryInput::whole(&records).batches(batch_size);
+    let mut args = test_args_of("blastp-fast", None);
+    args.threshold = 14.0;
+    let out_of_memory = crate::cli::NativeError::out_of_memory().to_string();
+    let mut refusals = [0usize; 2];
+    for refused_from in [0usize, 1] {
+        for limit in (1..=13).map(|k| 4usize.pow(k)).chain([usize::MAX]) {
+            let what = format!("refused from block {refused_from} at {limit} bytes");
+            X_TEST_REFUSED_BYTES.set(if refused_from == 0 { limit } else { usize::MAX });
+            let mut blocks: Vec<std::ops::Range<usize>> = Vec::new();
+            let result = crate::utils::threading::with_search_pool(1, "blastp", |pool| {
+                let subjects = XBlockSubjects::new(&[], Vec::new());
+                let pool = pool.x_with_ext(&subjects);
+                let mut ahead = XLookupAhead::new(&args, &pool, batch_size);
+                Ok(ahead.run_compressed_blocks(
+                    None,
+                    &records,
+                    &all_batches,
+                    usize::MAX,
+                    |index, block, _, mut x_block| {
+                        assert!(
+                            x_block.take_prebuilt(&records[block.clone()]).is_some(),
+                            "{what}: block {index} ({block:?}) without its values"
+                        );
+                        blocks.push(block);
+                        if index + 1 == refused_from {
+                            X_TEST_REFUSED_BYTES.set(limit);
+                        }
+                        Ok(())
+                    },
+                ))
+            })
+            .expect("pool");
+            X_TEST_REFUSED_BYTES.set(usize::MAX);
+            match result {
+                Ok(()) => {
+                    let ends: Vec<usize> = blocks.iter().map(|block| block.end).collect();
+                    assert!(
+                        blocks.len() >= 2
+                            && blocks[0].start == 0
+                            && blocks[1..]
+                                .iter()
+                                .map(|block| block.start)
+                                .eq(ends[..ends.len() - 1].iter().copied())
+                            && ends.last() == Some(&records.len()),
+                        "{what}: {blocks:?}"
+                    );
+                }
+                Err(error) => {
+                    assert_eq!(error.to_string(), out_of_memory, "{what}");
+                    assert!(blocks.len() >= refused_from, "{what}: {blocks:?}");
+                    refusals[refused_from] += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        refusals.iter().all(|&count| count > 0),
+        "no refusal reached: {refusals:?}"
+    );
+}
+
+/// A copy of `table` (`XFlatCompressedLookup` has no `Clone`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_flat_copy(table: &XFlatCompressedLookup) -> XFlatCompressedLookup {
+    XFlatCompressedLookup {
+        word_length: table.word_length,
+        compressed_alphabet_size: table.compressed_alphabet_size,
+        reciprocal_alphabet_size: table.reciprocal_alphabet_size,
+        longest_chain: table.longest_chain,
+        pv: table.pv.clone(),
+        pv_array_bts: table.pv_array_bts,
+        scaled_compress_table_u8: table.scaled_compress_table_u8,
+        starts: table.starts.clone(),
+        hits: table.hits.clone(),
+    }
+}
+
+// Item X-wasmcell of line RG-X (review REV3AM finding 1): the allocator's refusal of a build ahead
+// does not end the block search; as item SC2d's rule for a refused build ahead, the block builds
+// its table itself once the block before it is done, and only the refusal of that build ends the
+// search out of memory. On a pool of three threads, each block's search runs the build
+// ahead of the next block on its own thread while the pool's two other threads are held (Phase 1
+// where this thread takes it, `rayon::yield_local`, then Phase 2 likewise), with the refusal
+// (`X_TEST_REFUSED_BYTES`, 4^1..4^13 bytes) set on this thread for Phase 1 alone or for both
+// phases: the search ends with the blocks and the values (tables and contexts) of the search
+// without a refusal, in which every block after the first is built ahead, and some limit refuses
+// a build ahead (its block is then not counted as built ahead). With the refusal left on this
+// thread after the build ahead of block 1 (so the block's own build meets it too), the search ends
+// so or with the out-of-memory error after block 0, and some limit ends it. blastp-fast at a
+// threshold of 14 (the queries of
+// `blocks_closed_in_the_build_hold_the_values_each_block_builds_itself`), with no letter bound and
+// with blocks of 7,000 letters: the builds ahead start from a window that carries records of the
+// block before it, from a window that is topped up and from a new window, which the blocks' own
+// builds one after the other show.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_refused_build_ahead_leaves_the_block_to_build_its_own_table() {
+    use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::X_TEST_REFUSED_BYTES;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Armed {
+        Nothing,
+        Pass1,
+        BothPhases,
+        AndOwnBuild,
+    }
+    type XValues = (
+        std::ops::Range<usize>,
+        XFlatCompressedLookup,
+        Vec<QueryContext>,
+    );
+    let (threads, batch_size) = (3, 3000);
+    let records = protein_records_with_split(0xd1b5_4a32_d192_ed03, 150);
+    let all_batches = seq_range::QueryInput::whole(&records).batches(batch_size);
+    let mut args = test_args_of("blastp-fast", None);
+    args.threshold = 14.0;
+    let out_of_memory = crate::cli::NativeError::out_of_memory().to_string();
+    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let pool = pool.x_with_ext(&subjects);
+        // Where the builds after the first start: a window carrying records, a window topped up,
+        // a new window.
+        let mut starts_seen = [false; 3];
+        for block_letters in [usize::MAX, 7_000] {
+            let mut own_blocks = Vec::new();
+            let mut state = XCompressedBlockState::default();
+            loop {
+                let built = x_build_next_compressed_block(
+                    &args,
+                    &records,
+                    &all_batches,
+                    block_letters,
+                    &pool,
+                    state,
+                )
+                .expect("the block's values")
+                .expect("no refusal");
+                own_blocks.push(built.block_range);
+                state = built.next_state;
+                if !state.has_more(&all_batches) {
+                    break;
+                }
+                match &state.active {
+                    Some(window) => {
+                        let letters: usize = records[window.queries_range.clone()]
+                            .iter()
+                            .map(|record| record.seq().len())
+                            .sum();
+                        starts_seen[0] |= window.carry.is_some();
+                        starts_seen[1] |=
+                            letters < block_letters && state.next_batch < all_batches.len();
+                    }
+                    None => starts_seen[2] = true,
+                }
+            }
+            // The block search with the refusal `armed` at `limit` bytes: its outcome, whether
+            // each block searched was built ahead, and (with no values to match, `want` empty)
+            // each block's values.
+            let search = |limit: usize, armed: Armed, want: &[XValues]| {
+                let what = format!("{block_letters} letters, {armed:?} at {limit} bytes");
+                let mut ahead = XLookupAhead::new(&args, &pool, batch_size);
+                assert!(
+                    ahead.acts,
+                    "{what}: no build ahead (LOSAT_X_BPLKPAHEAD, LOSAT_X_BPFFILL, LOSAT_X_BPCLUT \
+                     or LOSAT_X_BPLKPFLAT is set to 0)"
+                );
+                let mut built_ahead: Vec<bool> = Vec::new();
+                let mut values: Vec<XValues> = Vec::new();
+                let result = ahead.run_compressed_blocks(
+                    None,
+                    &records,
+                    &all_batches,
+                    block_letters,
+                    |index, block, is_last, mut x_block| {
+                        let what = format!("{what}, block {index} ({block:?})");
+                        let built = x_block
+                            .take_prebuilt(&records[block.clone()])
+                            .unwrap_or_else(|| panic!("{what}: without its values"));
+                        let BlastpRuntimeLookup::CompressedFlat(table) = &built.table else {
+                            panic!("{what}: not a flat table");
+                        };
+                        if want.is_empty() {
+                            values.push((
+                                block.clone(),
+                                x_flat_copy(table),
+                                built.contexts.clone(),
+                            ));
+                        } else {
+                            let (range, want_table, want_contexts) =
+                                want.get(index).unwrap_or_else(|| {
+                                    panic!("{what}: more blocks than {}", want.len())
+                                });
+                            assert_eq!(&block, range, "{what}");
+                            if !x_same_flat_tables(table, want_table) {
+                                x_assert_same_flat_tables_as("refused:", table, want_table);
+                                panic!("{what}: the tables differ");
+                            }
+                            if !x_same_contexts(&built.contexts, want_contexts) {
+                                x_assert_same_contexts_as(
+                                    "refused:",
+                                    &built.contexts,
+                                    want_contexts,
+                                );
+                                panic!("{what}: the contexts differ");
+                            }
+                        }
+                        built_ahead.push(x_block.counted_prebuilt);
+                        if is_last {
+                            let _ = x_block.after_prelim(built.table);
+                            return Ok(());
+                        }
+                        let release = x_hold_other_threads(threads);
+                        let _release = XEndedOnDrop(&release);
+                        if armed != Armed::Nothing {
+                            X_TEST_REFUSED_BYTES.set(limit);
+                        }
+                        x_block.lookup_ready(&built.table);
+                        let ran = rayon::yield_local();
+                        assert!(
+                            matches!(ran, Some(rayon::Yield::Executed)),
+                            "{what}: Phase 1 did not run here ({ran:?})"
+                        );
+                        if armed == Armed::Pass1 {
+                            X_TEST_REFUSED_BYTES.set(usize::MAX);
+                        }
+                        let _ = x_block.after_prelim(built.table);
+                        let ran = rayon::yield_local();
+                        assert!(
+                            matches!(ran, Some(rayon::Yield::Executed)),
+                            "{what}: Phase 2 did not run here ({ran:?})"
+                        );
+                        if armed != Armed::AndOwnBuild {
+                            X_TEST_REFUSED_BYTES.set(usize::MAX);
+                        }
+                        Ok(())
+                    },
+                );
+                X_TEST_REFUSED_BYTES.set(usize::MAX);
+                (result, built_ahead, values)
+            };
+            let (result, built_ahead, want) = search(usize::MAX, Armed::Nothing, &[]);
+            result.expect("the block search without a refusal");
+            let blocks: Vec<std::ops::Range<usize>> =
+                want.iter().map(|(block, ..)| block.clone()).collect();
+            assert_eq!(blocks, own_blocks, "{block_letters} letters");
+            assert!(
+                blocks.len() >= 2 && !built_ahead[0] && built_ahead[1..].iter().all(|&a| a),
+                "{block_letters} letters: built ahead {built_ahead:?}"
+            );
+            for armed in [Armed::Pass1, Armed::BothPhases, Armed::AndOwnBuild] {
+                let mut reached = 0usize;
+                for limit in (1..=13).map(|k| 4usize.pow(k)) {
+                    let what = format!("{block_letters} letters, {armed:?} at {limit} bytes");
+                    let (result, built_ahead, _) = search(limit, armed, &want);
+                    match result {
+                        Ok(()) => {
+                            assert_eq!(built_ahead.len(), want.len(), "{what}");
+                            // At the smallest limit every build ahead is refused, so each kind of
+                            // start (carry, topped-up and new window) goes through the restored path.
+                            assert!(
+                                limit != 4
+                                    || armed == Armed::AndOwnBuild
+                                    || built_ahead[1..].iter().all(|&ahead| !ahead),
+                                "{what}: built ahead {built_ahead:?}"
+                            );
+                            if armed != Armed::AndOwnBuild
+                                && built_ahead[1..].iter().any(|&ahead| !ahead)
+                            {
+                                reached += 1;
+                            }
+                        }
+                        Err(error) => {
+                            assert_eq!(armed, Armed::AndOwnBuild, "{what}: {error}");
+                            assert_eq!(error.to_string(), out_of_memory, "{what}");
+                            assert!(!built_ahead.is_empty(), "{what}: {built_ahead:?}");
+                            reached += 1;
+                        }
+                    }
+                }
+                assert!(
+                    reached > 0,
+                    "{block_letters} letters, {armed:?}: no refusal reached"
+                );
+            }
+        }
+        assert_eq!(
+            starts_seen, [true; 3],
+            "builds ahead from [a window carrying records, a window topped up, a new window]"
+        );
+        Ok(())
+    })
+    .expect("pool");
+}
+
+/// Holds the pool's threads but this one (`threads` in all) in tasks that wait until the returned
+/// flag is set, so that a task spawned on this thread runs only where this thread takes it
+/// (`rayon::yield_local`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_hold_other_threads(threads: usize) -> Arc<std::sync::atomic::AtomicBool> {
+    let held = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for _ in 1..threads {
+        let (held, release) = (Arc::clone(&held), Arc::clone(&release));
+        rayon::spawn(move || {
+            held.fetch_add(1, Ordering::AcqRel);
+            x_wait_for(&release);
+        });
+    }
+    while held.load(Ordering::Acquire) + 1 < threads {
+        std::thread::yield_now();
+    }
+    release
+}
+
+// Item 3a: blastp-fast's build ahead in two phases with the real phases (Phase 1
+// x_prepare_compressed_block, Phase 2 x_finish_compressed_block, as run_compressed_block drives
+// them through x_run_with_two_phase_ahead), in each order that the block loop leaves to its timing,
+// forced: Phase 1 ends before the table comes back (its records are done: the block's thread grows
+// the hits to the next table's, x_ensure_hits_room, and Phase 2 runs on them), the table comes back
+// while Phase 1 runs, the table comes back before Phase 1 starts. The next table's hits pass the
+// room of the table given back and stay below X_MAPPED_BYTES, so in the last two orders Phase 2
+// runs on the block's thread after the block's search (needs_main_hits_grow): at a threshold of 20
+// (about 0.6 million hits a batch of 3,000 letters), Block 0 is closed at 3,000 letters (one batch
+// of the three) and the next block at 7,000 (the two others). The values must be the ones the block
+// builds itself, on the `starts` of the table given back. The pool's two other threads are held, so
+// that Phase 1 runs where this thread takes it (yield_local), not when a thread happens to take it.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itself() {
+    use std::sync::atomic::AtomicBool;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Order {
+        Pass1First,
+        TableWhilePass1,
+        TableFirst,
+    }
+    let (threads, batch_size) = (3, 3000);
+    let (first_letters, block_letters) = (3_000, 7_000);
+    let records = protein_records(0x9e37_79b9_7f4a_7c15, 60);
+    let all_batches = seq_range::QueryInput::whole(&records).batches(batch_size);
+    let mut args = test_args_of("blastp-fast", None);
+    args.threshold = 20.0;
+    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+        let caller = std::thread::current().id();
+        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let pool = pool.x_with_ext(&subjects);
+        assert!(
+            x_bp_lookup_spare(&pool).is_some(),
+            "no spare (LOSAT_X_BPCLUT or LOSAT_X_BPLKPFLAT is set to 0)"
+        );
+        for order in [Order::Pass1First, Order::TableWhilePass1, Order::TableFirst] {
+            let what = format!("{order:?}");
+            let XCompressedBlockBuilt {
+                lookup, next_state, ..
+            } = x_build_next_compressed_block(
+                &args,
+                &records,
+                &all_batches,
+                first_letters,
+                &pool,
+                XCompressedBlockState::default(),
+            )
+            .expect("block 0's values")
+            .expect("no refusal");
+            assert!(next_state.has_more(&all_batches), "{what}: one block");
+            let BlastpRuntimeLookup::CompressedFlat(given) = lookup.table else {
+                panic!("{what}: block 0's table is not flat");
+            };
+            let (given_starts, given_hits, given_room) = (
+                given.starts.as_ptr() as usize,
+                given.hits.len(),
+                given.hits.capacity(),
+            );
+            let largest_hits = Cell::new(0);
+            let next_hits = Mutex::new(None);
+            let phase2_on = Mutex::new(None);
+            let (ended, returned) = (AtomicBool::new(false), AtomicBool::new(false));
+            let (result, built) = x_run_with_two_phase_ahead(
+                &pool,
+                &largest_hits,
+                XPreparedCompressedBlock::next_hits_len,
+                || {
+                    let _ended = XEndedOnDrop(&ended);
+                    let prepared = x_prepare_compressed_block(
+                        &args,
+                        &records,
+                        &all_batches,
+                        block_letters,
+                        &pool,
+                        next_state,
+                    );
+                    *next_hits.lock().unwrap() = prepared
+                        .as_ref()
+                        .map(XPreparedCompressedBlock::next_hits_len);
+                    prepared
+                },
+                |prepared| {
+                    *phase2_on.lock().unwrap() = Some((
+                        std::thread::current().id(),
+                        returned.load(Ordering::Acquire),
+                    ));
+                    x_finish_compressed_block(prepared, &args, &records, &pool)
+                },
+                |start_phase1, start_phase2| {
+                    let release = x_hold_other_threads(threads);
+                    let _release = XEndedOnDrop(&release);
+                    let phase1 = || {
+                        let ran = rayon::yield_local();
+                        assert!(
+                            matches!(ran, Some(rayon::Yield::Executed))
+                                && ended.load(Ordering::Acquire),
+                            "{what}: Phase 1 did not run here ({ran:?})"
+                        );
+                    };
+                    match order {
+                        Order::Pass1First => {
+                            start_phase1();
+                            phase1();
+                            start_phase2(given);
+                        }
+                        Order::TableWhilePass1 => {
+                            start_phase1();
+                            start_phase2(given);
+                            phase1();
+                        }
+                        Order::TableFirst => {
+                            start_phase2(given);
+                            phase1();
+                        }
+                    }
+                    returned.store(true, Ordering::Release);
+                    Ok(())
+                },
+            );
+            result.expect("the block's own result");
+            let next_hits = next_hits.into_inner().unwrap().expect("Phase 1's values");
+            assert!(
+                next_hits > given_room
+                    && (next_hits + next_hits / 4) * std::mem::size_of::<i32>() < X_MAPPED_BYTES,
+                "{what}: the fixture: the next table's {next_hits} hits against the room of \
+                 {given_room} given back"
+            );
+            let (phase2_thread, after_run) = phase2_on.into_inner().unwrap().expect("Phase 2 ran");
+            if order == Order::Pass1First {
+                assert_eq!(
+                    largest_hits.get(),
+                    next_hits,
+                    "{what}: the table was not given back with the next table's hits"
+                );
+            } else {
+                assert_eq!(largest_hits.get(), given_hits, "{what}");
+                assert!(
+                    after_run && phase2_thread == caller,
+                    "{what}: Phase 2 did not wait for the block's search (after it: {after_run})"
+                );
+            }
+            let Some(XBuilt::Values(Ok(next))) = built else {
+                panic!("{what}: no values built ahead");
+            };
+            let queries = &records[next.block_range.clone()];
+            let frames = blastp_query_frames(&args, queries);
+            if let Some(difference) = x_frames_difference(&next.lookup.query_frames, &frames) {
+                panic!("{what}: {difference}");
+            }
+            let (table, contexts) = own_build(&args, queries, &frames, batch_size, &pool);
+            let (
+                BlastpRuntimeLookup::CompressedFlat(got),
+                BlastpRuntimeLookup::CompressedFlat(want),
+            ) = (&next.lookup.table, &table)
+            else {
+                panic!("{what}: not flat tables");
+            };
+            assert_eq!(
+                got.starts.as_ptr() as usize,
+                given_starts,
+                "{what}: the table is not on the vectors given back"
+            );
+            if !x_same_flat_tables(got, want) {
+                x_assert_same_flat_tables_as("ahead:", got, want);
+                panic!("{what}: the tables differ");
+            }
+            if !x_same_contexts(&next.lookup.contexts, &contexts) {
+                x_assert_same_contexts_as("ahead:", &next.lookup.contexts, &contexts);
+                panic!("{what}: the contexts differ");
+            }
+        }
+        Ok(())
+    })
+    .expect("pool");
 }
 
 // The room that the next block's words give its exact table (`x_make_room`: `next_words`, the most
@@ -1048,6 +1767,7 @@ fn values_built_ahead_are_taken_only_by_their_block() {
     };
     let mut block = XAheadBlock {
         prebuilt: Some(values(x_key(&records))),
+        counted_prebuilt: true,
         start_next: None,
         after_prelim_flat: None,
         table_taken_later: true,
@@ -1055,6 +1775,7 @@ fn values_built_ahead_are_taken_only_by_their_block() {
     assert!(block.take_prebuilt(&records[..1]).is_none());
     let mut block = XAheadBlock {
         prebuilt: Some(values(x_key(&records))),
+        counted_prebuilt: true,
         start_next: None,
         after_prelim_flat: None,
         table_taken_later: true,

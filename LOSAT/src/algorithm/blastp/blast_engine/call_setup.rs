@@ -521,7 +521,11 @@ pub(super) fn call_lookup(
     // whole batches, each block a call of its own with its own lookup table (`PrelimOnly::Block`,
     // `x_prelim_block_plan`); `None`: one table for all queries. Planned only by the search of all
     // queries (`BlastpReports::x_plan_blocks`).
-    let x_blocks = if prelim.is_none() && reports.x_plan_blocks && args.phi.is_none() {
+    let x_blocks = if prelim.is_none()
+        && reports.x_plan_blocks
+        && args.phi.is_none()
+        && x_prebuilt.is_none()
+    {
         x_prelim_block_plan(
             args,
             query_records,

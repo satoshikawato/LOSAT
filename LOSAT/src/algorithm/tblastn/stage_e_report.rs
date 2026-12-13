@@ -42,6 +42,9 @@ pub(super) enum ShownSubjects<'a> {
         /// (`SubjectFound::check`, line RG-XT item X7-6), by the run's searched query and the
         /// record's subject index; the default asks nothing.
         seen: crate::report::query_bioseq::FoundFrom<'a>,
+        /// The archive's listing of the records (`db_subject::archive_listed`), made once by the
+        /// run before its search.
+        listing: &'a crate::report::db_subject::ArchiveListing,
     },
     /// `-db`: the `-db` value (outfmt 7's `# Database:` line), the database's `Database:`
     /// lines (outfmt 0) and the reported sequences by rank (their tabular ids).
@@ -179,6 +182,14 @@ impl ShownSubjects<'_> {
 }
 
 impl<'a> ShownSubjects<'a> {
+    /// The archive's listing of the run's `-subject` records; each its own for a database.
+    pub(super) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
+        match *self {
+            Self::Fasta { listing, .. } => listing,
+            Self::Database { .. } => crate::report::db_subject::ArchiveListing::own(),
+        }
+    }
+
     /// The reported database sequence of rank `rank` when it has parsed Seq-ids, or the record
     /// of index `rank` whose ids `-parse_deflines` read.
     pub(super) fn parsed_subject(

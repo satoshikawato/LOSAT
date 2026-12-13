@@ -2547,10 +2547,14 @@ fn help_and_version_words_print_the_command_lines_text() {
             let text = stream_text(&streams, crate::emit::STREAM_PRINTED);
             let expected = match word {
                 // NCBI's forms with LOSAT's values (`ncbi_version::print`; v_abi.js compares the
-                // bytes with the command line's).
+                // bytes with the command line's): NCBI's first line, then LOSAT's name and
+                // version (the Owner 2026-12-10 「Q-VERLINE=A」).
                 "-version" | "-version-full" => {
-                    let version = losat::web_adapter::LOSAT_VERSION;
-                    assert!(text.starts_with(&format!("{program}: {version}\n Package: LOSAT ")));
+                    let suffix = losat::web_adapter::VERSION_LINE_SUFFIX;
+                    assert!(
+                        text.starts_with(&format!("{program}: 2.17.0+{suffix}\n Package: LOSAT ")),
+                        "{text}"
+                    );
                     text.clone()
                 }
                 "-version-full-xml" => assert_xml(&text),
@@ -2603,9 +2607,9 @@ fn a_version_comes_before_the_configuration_and_the_help_after_it() {
     validate(&version).unwrap();
     let (result, streams) = printing_run(&version);
     result.unwrap();
-    let losat_version = losat::web_adapter::LOSAT_VERSION;
+    let suffix = losat::web_adapter::VERSION_LINE_SUFFIX;
     assert!(stream_text(&streams, crate::emit::STREAM_PRINTED)
-        .starts_with(&format!("blastn: {losat_version}\n")));
+        .starts_with(&format!("blastn: 2.17.0+{suffix}\n")));
     let help = argv("blastn", &["-h", "-conffile", "d14_missing.ini"]);
     let critical = "Critical: (106.23) Registry file \"d14_missing.ini\" not found, aborting.";
     assert_eq!(validate(&help).unwrap_err(), critical);

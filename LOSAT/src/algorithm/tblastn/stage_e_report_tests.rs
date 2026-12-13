@@ -192,6 +192,7 @@ fn initial_tabular_oracle_bytes() {
                 path: subject_path,
                 parsed: &[],
                 seen: Default::default(),
+                listing: crate::report::db_subject::ArchiveListing::own(),
             },
             SubjectSetNumbers::default(),
             &mut results,

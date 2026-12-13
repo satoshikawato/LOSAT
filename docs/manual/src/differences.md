@@ -332,6 +332,13 @@ These are error paths: when the output can be written, the output matches NCBI's
 
 Records: [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md) and [the decision record on database search](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md).
 
+### `makeprofiledb`: keeping a database found only in `BLASTDB`
+
+- **What you see.** When you build a profile database with a relative output name (`-out NAME`, or `-in` used as the name) and no database of that name exists at that path, LOSAT builds the new database there and leaves any database of that name found only through `BLASTDB` or the `[BLAST] BLASTDB` entry of the configuration file untouched, with no deletion message. NCBI BLAST+ 2.17.0 deletes files from that other database and prints `Deleted existing BLAST database with identical name.` For a profile database, it deletes only some of its files (`.rps`, `.loo`, `.aux` and `.freq` stay behind), so a later `rpsblast -db NAME` fails with `Cannot retrieve path to RPS database` (exit status 3).
+- **When.** `makeprofiledb` with a relative output name when no database exists at that path, while a directory named by `BLASTDB` or by the `[BLAST] BLASTDB` entry of the configuration file holds a protein or profile database of that name. An existing database at the output path itself (in the current directory, or in a named directory such as `-out dir/db` or `/abs/db`) is replaced and prints the deletion message, as in NCBI BLAST+.
+- **Why.** Running `makeprofiledb` with a relative name does not delete a database in a directory you did not name, and avoids NCBI BLAST+'s partial deletion that leaves a profile database broken.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception #2082.
+
 ### `blastdbcmd`
 
 LOSAT writes correct output where NCBI's `blastdbcmd` writes letters or sequences that do not belong to the header or id you asked for. The six cases are `-long_seqids` with `-range` on the minus strand; `gnl|BL_ORD_ID|N` in a version 4 database of several volumes; `-mask_sequence_with` with `-strand minus`; two or more `%m` in one `-outfmt`; `-mask_sequence_with` on a protein without a range; a batch line without masks after a line with masks for the same sequence. In each, LOSAT's output is NCBI's own output for the neighbouring input that does not reach the defect.

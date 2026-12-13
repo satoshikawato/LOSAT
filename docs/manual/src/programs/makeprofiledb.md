@@ -2,7 +2,7 @@
 
 `losat makeprofiledb` builds a profile database, the kind of database that [rpsblast](rpsblast.md), [rpstblastn](rpstblastn.md) and DELTA-BLAST search, from a list of PSSM files. CDD is such a database: NCBI builds it from CDD's `.smp` files with `makeprofiledb`, and you can build it, a part of it, or a database of your own profiles the same way.
 
-It writes the same files as NCBI's `makeprofiledb` 2.17.0 with `-dbtype rps` and `-dbtype delta`, byte for byte, with the same messages and exit statuses, except where an output cannot be written (see Differences below).
+It writes the same files as NCBI's `makeprofiledb` 2.17.0 with `-dbtype rps` and `-dbtype delta`, byte for byte, with the same messages and exit statuses, except as noted under Differences below.
 
 ## Synopsis
 
@@ -24,7 +24,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | --- | --- | --- |
 | `-in` | none | The list of PSSM files. |
 | `-binary` | off | Read the PSSM files as ASN.1 binary (BER) instead of ASN.1 text. |
-| `-out` | the `-in` name | The name of the database. Directories in it are created. An existing database of that name is replaced. |
+| `-out` | the `-in` name | The name of the database. Directories in it are created. An existing database in the current directory, or in a directory given in the name, is replaced; one found only through `BLASTDB` or the `[BLAST] BLASTDB` entry of the configuration file is kept untouched (see [`makeprofiledb`: keeping a database found only in `BLASTDB`](../differences.md#makeprofiledb-keeping-a-database-found-only-in-blastdb)). |
 | `-title` | the `-in` name | The title of the database. |
 | `-threshold` | `9.82` | The word score threshold of the word table, multiplied by the scale factor. A profile's own `wordScoreThreshold` is used instead when it has one, unless `-force` is given. |
 | `-force` | off | Use `-threshold` for every profile. |
@@ -55,13 +55,13 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `NAME.obsr` | (`-dbtype delta`) The run-length compressed effective observations of every profile. |
 | `NAME.pin`, `.phr`, `.psq`, ... | The protein BLAST database of the profiles' sequences (version 5: also `.pdb`, `.pos`, `.pot`, `.ptf`, `.pto`; version 4: `.psd`, `.psi`). |
 
-With several volumes the files are `NAME.00.rps`, `NAME.01.rps`, ... and `NAME.pal` lists the volumes; the standard error then shows `Created protein BLAST (alias) database NAME with N sequences`. When an existing database is replaced, the standard output shows `Deleted existing BLAST database with identical name.`
+With several volumes the files are `NAME.00.rps`, `NAME.01.rps`, ... and `NAME.pal` lists the volumes; the standard error then shows `Created protein BLAST (alias) database NAME with N sequences`. An existing database in the current directory, or at a path with a directory (`-out dir/db`, `/abs/db`), is replaced and the standard output then shows `Deleted existing BLAST database with identical name.` A database of the same name found only through `BLASTDB` or the `[BLAST] BLASTDB` entry of the configuration file is kept untouched, with nothing printed about it (see [`makeprofiledb`: keeping a database found only in `BLASTDB`](../differences.md#makeprofiledb-keeping-a-database-found-only-in-blastdb)).
 
 After an error the RPS (and for `-dbtype delta`, `.wcounts` and `.obsr`) files are removed and the sequences already added stay in the protein database files, as NCBI leaves them.
 
 ## Differences from NCBI BLAST+
 
-None in the files or the messages of a normal run, or of a run that NCBI's `makeprofiledb` ends with an error message. When its log or standard output cannot be written (a full disk, a pipe whose reader has closed it), or a volume file cannot be renamed from its numbered name, LOSAT ends with `BLAST failed to write output` (exit status 6), where NCBI ends with exit status 0 or the signal (141). A profile with scores near the limits of 32-bit integers, or a word score threshold (times the scale factor) beyond them, gets the table of words of the exact values, where NCBI's sums overflow. The inputs below, on which NCBI's `makeprofiledb` crashes, aborts, never ends or has no defined result, are refused with a message.
+When a relative output name has no database at that path, LOSAT leaves any database of that name found only through `BLASTDB` or the `[BLAST] BLASTDB` entry of the configuration file untouched and writes no deletion message, where NCBI's `makeprofiledb` deletes files from that other directory (see [`makeprofiledb`: keeping a database found only in `BLASTDB`](../differences.md#makeprofiledb-keeping-a-database-found-only-in-blastdb)). Otherwise, the files and messages of a normal run, or of a run that NCBI's `makeprofiledb` ends with an error message, match NCBI's. When its log or standard output cannot be written (a full disk, a pipe whose reader has closed it), or a volume file cannot be renamed from its numbered name, LOSAT ends with `BLAST failed to write output` (exit status 6), where NCBI ends with exit status 0 or the signal (141). A profile with scores near the limits of 32-bit integers, or a word score threshold (times the scale factor) beyond them, gets the table of words of the exact values, where NCBI's sums overflow. The inputs below, on which NCBI's `makeprofiledb` crashes, aborts, never ends or has no defined result, are refused with a message.
 
 When an alias file of the database cannot be written, as on a full disk, or when a message to a `-logfile` that is a pipe whose reader has closed it meets the closed pipe, LOSAT ends with `BLAST failed to write output` (exit status 6) where NCBI ends with exit status 0 (or, at a closed pipe, by SIGPIPE). See [A write that fails, a closed pipe, memory](../differences.md#a-write-that-fails-a-closed-pipe-memory) and [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 10.
 

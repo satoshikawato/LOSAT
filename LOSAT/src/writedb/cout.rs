@@ -76,11 +76,8 @@ impl CoutBuf<'_> {
         self.held = all.split_off(total - keep);
         // A made buffer is filled and written first, then the insertion's whole blocks that
         // follow, in a write of their own (each of the writes NCBI makes, line RG KD-11b2).
-        let fill = match self.buffer.stream() {
-            NcbiStdio::Cout {
-                block,
-                lines: false,
-            } if made => block.min(all.len()),
+        let fill = match self.buffer.stream().cout_block() {
+            Some((block, false)) if made => block.min(all.len()),
             _ => all.len(),
         };
         self.write_out(&all[..fill]) && (fill == all.len() || self.write_out(&all[fill..]))

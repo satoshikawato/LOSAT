@@ -1,0 +1,1 @@
+- ci: separate `.github/workflows/auto-merge.yml` privilege boundary onto `workflow_run` from `main` (`.github/workflows/auto-merge-trigger.yml` carries no permissions or secrets), refuse automatic arming on pull requests that touch `.github/`, and support short-lived GitHub App installation tokens alongside the `automerge` environment.

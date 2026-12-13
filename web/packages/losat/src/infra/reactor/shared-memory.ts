@@ -60,7 +60,8 @@ function formatGib(value: number): string {
 }
 
 /**
- * The cells of the waits of the threaded module (the shared-memory guard,
+ * Byte offsets from `cellsBase` (or low-memory addresses when `__losat_wasm_guard_cells` is not
+ * exported) of the wait cells of the threaded module (the shared-memory guard,
  * LOSAT/tests/wasi_shared_memory.js: WAITS_ENDING, WAIT_TABLE, WAIT_SLOTS). A wait records its
  * address plus 1 in the table while it waits (0 is a free cell); once WAITS_ENDING is set, waits wait in slices with a
  * call of the host between them. WebKit (JavaScriptCore, webkit-2311) never ends a worker
@@ -81,26 +82,27 @@ const END_WAITS_MS = 1_000;
  * table is empty: a woken thread waits again, now in slices, and its worker ends in the host call
  * between two of them. A thread that took its cell but has not begun its wait is woken by a later
  * round. It stops early only when nothing changed in the table and no thread was woken for
- * `deadlineMs` (a cell that stays set without a waiter, after an overflow of the main thread's
- * stack into the cells). The web build serves the threaded module only with the guard's waits
+ * `deadlineMs` (a cell that stays set without a waiter). The web build serves the threaded module only with the guard's waits
  * (web/app/build/reactors.ts); a memory whose buffer is not shared or too small for the cells is left as
  * it is.
  */
-export function endWaits(memory: WebAssembly.Memory, deadlineMs = END_WAITS_MS): void {
+export function endWaits(memory: WebAssembly.Memory, deadlineMs = END_WAITS_MS, cellsBase = 0): void {
+  const endingAddress = cellsBase + WAITS_ENDING_ADDRESS;
+  const tableAddress = cellsBase + WAIT_TABLE_ADDRESS;
   let until = performance.now() + deadlineMs;
   let last = '';
   const pause = new Int32Array(new SharedArrayBuffer(4));
   for (;;) {
     const buffer = memory.buffer as ArrayBufferLike;
-    if (!(buffer instanceof SharedArrayBuffer) || buffer.byteLength < WAIT_TABLE_ADDRESS + 4 * WAIT_TABLE_SLOTS) return;
+    if (!(buffer instanceof SharedArrayBuffer) || buffer.byteLength < tableAddress + 4 * WAIT_TABLE_SLOTS) return;
     // A view of the current size: the memory may have grown since the last round.
     const view = new Int32Array(buffer);
-    Atomics.store(view, WAITS_ENDING_ADDRESS / 4, 1);
+    Atomics.store(view, endingAddress / 4, 1);
     const cells: number[] = [];
     let woken = 0;
     for (let slot = 0; slot < WAIT_TABLE_SLOTS; slot++) {
       // The address of the wait, plus 1 (0 is a free cell).
-      const cell = Atomics.load(view, WAIT_TABLE_ADDRESS / 4 + slot);
+      const cell = Atomics.load(view, tableAddress / 4 + slot);
       if (cell === 0) continue;
       cells.push(slot, cell);
       const index = ((cell >>> 0) - 1) >>> 2;

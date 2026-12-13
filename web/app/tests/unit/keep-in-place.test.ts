@@ -1,17 +1,45 @@
 // What is read keeps its place in the window (ui/keep-in-place.ts): the page scrolls by as much as the change moved it,
-// once per update, and not while a press keeps the pressed control in its place. The reader's place (the Dot Plot under
-// the pointer or with the focus, its canvas on the screen) is kept before the caller's.
+// once per update, to where it is drawn where it was (press-hold.ts's scrollToDraw), and not while a press keeps the
+// pressed control in its place. The reader's place (the Dot Plot under the pointer or with the focus, its canvas on the
+// screen) is kept before the caller's.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRenderer, defineComponent, h, nextTick } from 'vue';
 import { Store } from '../../src/application/store';
-import { keepInPlace, NOWHERE, preferPlace, readerPlace, topOf } from '../../src/ui/keep-in-place';
+import { keepInPlace, NOWHERE, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
 import { useStore } from '../../src/ui/useStore';
 
 // vi.mock and vi.hoisted run before the imports.
 const press = vi.hoisted(() => ({ held: false }));
-vi.mock('../../src/ui/press-hold', () => ({ pressHeld: () => press.held }));
+vi.mock('../../src/ui/press-hold', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/ui/press-hold')>()),
+  pressHeld: () => press.held,
+}));
 
-const scrollBy = vi.fn();
+/** Where the page goes for a scroll to `top`: Chromium to the nearest whole px; WebKit drops the fraction; Firefox to `top`. */
+const CHROMIUM = (top: number) => Math.round(top);
+const WEBKIT = (top: number) => Math.trunc(top);
+const FIREFOX = (top: number) => top;
+/** Chromium at a zoom of 80 % and at a display scale of 125 %: to the nearest device px, 1.25 px and 0.8 px. */
+const CHROMIUM_80 = (top: number) => Math.round(top / 1.25) * 1.25;
+const CHROMIUM_125 = (top: number) => Math.round(top * 1.25) / 1.25;
+/** Chromium at a display scale of 200 %: to the nearest device px, half a px. */
+const CHROMIUM_200 = (top: number) => Math.round(top * 2) / 2;
+/**
+ * The window: scrolled 1000 px down at first, where `lands` takes a scroll, never above the page's top nor past its end
+ * (`end`, its last scroll). Its page is drawn at device px: a box at the device px nearest its top in the layout (drawn()).
+ */
+const win = {
+  scrollY: 0,
+  innerHeight: 800,
+  devicePixelRatio: 1,
+  end: Infinity,
+  lands: CHROMIUM,
+  scrollTo: vi.fn((options: ScrollToOptions) => {
+    win.scrollY = Math.min(win.end, Math.max(0, win.lands(options.top!)));
+  }),
+};
+/** Where a box whose top is `top` in the window is drawn: the device px nearest it. */
+const drawn = (top: number) => Math.round(top * win.devicePixelRatio) / win.devicePixelRatio;
 /** The page's listeners (the reader's acts), by event type. */
 const listeners = new Map<string, (event: unknown) => void>();
 const page = { activeElement: null as unknown };
@@ -20,13 +48,29 @@ const stops: (() => void)[] = [];
 
 beforeEach(() => {
   press.held = false;
-  scrollBy.mockClear();
+  win.scrollY = 1000;
+  win.devicePixelRatio = 1;
+  win.end = Infinity;
+  win.lands = CHROMIUM;
+  win.scrollTo.mockClear();
   listeners.clear();
   page.activeElement = null;
-  vi.stubGlobal('window', { scrollBy, innerHeight: 800 });
+  vi.stubGlobal('window', win);
   vi.stubGlobal('document', {
     get activeElement() {
       return page.activeElement;
+    },
+    // The page's scrolling element: the window's scroll, and its length as far as its end.
+    scrollingElement: {
+      get scrollTop() {
+        return win.scrollY;
+      },
+      get clientHeight() {
+        return win.innerHeight;
+      },
+      get scrollHeight() {
+        return win.end + win.innerHeight;
+      },
     },
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
     removeEventListener: (type: string) => listeners.delete(type),
@@ -37,37 +81,164 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A place in the window that `move` changes. */
+/** The scrolls asked, as their tops. */
+const scrolls = () => win.scrollTo.mock.calls.map(([options]) => options.top);
+
+/**
+ * A place in the page whose top is `y` in the window, which a scroll moves; `move` takes it to `to` in the window at the
+ * scroll it is then (nothing: it leaves the page), `at` is where it is.
+ */
 function placeAt(y: number) {
-  let at: number | undefined = y;
+  let laid: number | undefined = y + win.scrollY;
   return {
-    place: () => at,
+    place: () => (laid === undefined ? undefined : laid - win.scrollY),
     move: (to: number | undefined) => () => {
-      at = to;
+      laid = to === undefined ? undefined : to + win.scrollY;
     },
+    at: () => laid! - win.scrollY,
   };
 }
 
 describe('keepInPlace', () => {
-  it('scrolls the page by as much as the change moved the place, after the update', async () => {
+  it('scrolls the page by as much as the change moved the place, after the update, to the whole px that draws it where it was', async () => {
     const p = placeAt(226);
     const kept = keepInPlace(p.place, p.move(697.75));
-    expect(scrollBy).not.toHaveBeenCalled();
+    expect(win.scrollTo).not.toHaveBeenCalled();
     await kept;
-    expect(scrollBy).toHaveBeenCalledTimes(1);
-    expect(scrollBy).toHaveBeenCalledWith(0, 471.75);
+    expect(win.scrollTo).toHaveBeenCalledTimes(1);
+    expect(win.scrollTo).toHaveBeenCalledWith({ top: 1472, behavior: 'instant' });
+    expect(p.at()).toBe(225.75);
+    expect(drawn(p.at())).toBe(226);
   });
 
   it('keeps a place that moved up too', async () => {
     const p = placeAt(500);
     await keepInPlace(p.place, p.move(380));
-    expect(scrollBy).toHaveBeenCalledWith(0, -120);
+    expect(scrolls()).toEqual([880]);
+    expect(p.at()).toBe(500);
   });
 
-  it('does not scroll for less than a pixel', async () => {
+  // Review r1 of #2013, M1 (2026-12-09): a place left within half a px was drawn a px off where the fraction took it past
+  // the middle of a px (100.375, drawn at 100, to 100.625, drawn at 101).
+  it('scrolls for a fraction of a px that draws the place at another px, and for none that does not', async () => {
+    const p = placeAt(100.375);
+    await keepInPlace(p.place, p.move(100.4375));
+    expect(win.scrollTo).not.toHaveBeenCalled();
+    await keepInPlace(p.place, p.move(100.625));
+    expect(scrolls()).toEqual([1001]);
+    expect(p.at()).toBe(99.625);
+    expect(drawn(p.at())).toBe(100);
+  });
+
+  // A subject chosen in the plot brings its heading, then its alignment, above it (WebKit, dev run 48221752632): the plot
+  // went 0.5 px, then 0.75 px down (301.28125). The scroll nearest the place, 2378.5, drew it a px lower in each browser
+  // (WebKit took it down to 2378, Firefox went there; review r1 of #2013, M1).
+  for (const [browser, lands] of [
+    ['Chromium', CHROMIUM],
+    ['WebKit', WEBKIT],
+    ['Firefox', FIREFOX],
+  ] as const) {
+    it(`draws a place moved by fractions of a px where it was, each time: nothing adds up (a page that scrolls as ${browser}'s)`, async () => {
+      win.lands = lands;
+      const p = placeAt(300.03125);
+      await keepInPlace(p.place, p.move(300.03125 + 1378.5));
+      expect(p.at()).toBe(299.53125);
+      await keepInPlace(p.place, p.move(299.53125 + 471.75));
+      expect(p.at()).toBe(300.28125);
+      expect(scrolls()).toEqual([2379, 2850]);
+      expect(drawn(p.at())).toBe(300);
+    });
+  }
+
+  // Review r1 of #2013, H1 (2026-12-09): the place that the page could not keep at its top was taken back to where it
+  // had been at the next change, 200 px down under the pointer.
+  it('leaves a place that the page could not keep, at its top, where the page left it', async () => {
+    win.scrollY = 100;
+    const p = placeAt(500);
+    // What is above shrinks by 300 px: the page goes to its top, the place to 300.
+    await keepInPlace(p.place, p.move(200));
+    expect(p.at()).toBe(300);
+    // It grows back by 300 px: the place stays at 300.
+    await keepInPlace(p.place, p.move(600));
+    expect(p.at()).toBe(300);
+    expect(scrolls()).toEqual([0, 300]);
+  });
+
+  // Review r3 of #2013, L5 (2026-12-10): a place that the page's top moved up by less than a step was carried, so the
+  // next change aimed it back at its old row: drawn at 300 after the page went to its top, then at 301 again.
+  it('leaves a place that the page could not keep by less than a step, at its top, where the page left it', async () => {
+    for (const [dpr, lands, start] of [
+      [1, CHROMIUM, 300.59375],
+      [1, WEBKIT, 300.59375],
+      [2, WEBKIT, 300.28125],
+    ] as const) {
+      win.devicePixelRatio = dpr;
+      win.lands = lands;
+      win.scrollY = 0;
+      const p = placeAt(start);
+      await keepInPlace(p.place, p.move(p.at() - 0.75));
+      const clamped = drawn(p.at());
+      expect(clamped).toBe(drawn(start) - 1);
+      await keepInPlace(p.place, p.move(p.at() + 5));
+      expect([dpr, drawn(p.at())]).toEqual([dpr, clamped]);
+    }
+  });
+
+  // Likewise at the page's end: Chromium at a display scale of 200 % goes to the device px 1000.5, which the end (1000)
+  // stops; the place is drawn half a px down, and stays there when the page can keep it again.
+  it('leaves a place that the page could not keep by less than a step, at its end, where the page left it', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = CHROMIUM_200;
+    win.end = 1000;
+    const p = placeAt(300.75);
+    await keepInPlace(p.place, p.move(p.at() + 0.625));
+    expect([scrolls(), win.scrollY, drawn(p.at())]).toEqual([[1000.5], 1000, 301.5]);
+    // What is below grows: the page can keep the place again.
+    win.end = Infinity;
+    await keepInPlace(p.place, p.move(p.at() + 5));
+    expect([win.scrollY, drawn(p.at())]).toEqual([1005, 301.5]);
+  });
+
+  it('goes to a whole px from a page that Firefox left at a fraction of one, and nowhere for no move', async () => {
+    win.lands = FIREFOX;
+    win.scrollY = 1000.4;
+    const p = placeAt(300);
+    await keepInPlace(p.place, () => undefined);
+    expect(win.scrollTo).not.toHaveBeenCalled();
+    await keepInPlace(p.place, p.move(310.5));
+    expect(scrolls()).toEqual([1011]);
+    expect(p.at()).toBeCloseTo(299.9, 9);
+    expect(drawn(p.at())).toBe(300);
+  });
+
+  it('goes to the device px that draws the place where it was, where that is longer than a px (Chromium at a zoom of 80 %)', async () => {
+    win.devicePixelRatio = 0.8;
+    win.lands = CHROMIUM_80;
     const p = placeAt(100);
-    await keepInPlace(p.place, p.move(100.6));
-    expect(scrollBy).not.toHaveBeenCalled();
+    // Drawn at the same device px (80): no scroll.
+    await keepInPlace(p.place, p.move(100.546875));
+    expect(win.scrollTo).not.toHaveBeenCalled();
+    await keepInPlace(p.place, p.move(119.40625));
+    expect(scrolls()).toEqual([1020]);
+    expect(p.at()).toBe(99.40625);
+    expect(drawn(p.at())).toBe(drawn(100));
+  });
+
+  it('goes to the device px where the page lands there, and else to the whole px (DPR 2 in WebKit, 125 % in Chromium)', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    const p = placeAt(300.03125);
+    await keepInPlace(p.place, p.move(300.03125 + 1378.5));
+    // The device px 2378.5 went down to 2378: the whole px, which draws it at the device px nearest its top, 300.
+    expect(scrolls()).toEqual([2378.5, 2379]);
+    expect(Math.round(p.at())).toBe(300);
+    win.devicePixelRatio = 1.25;
+    win.lands = CHROMIUM_125;
+    win.scrollTo.mockClear();
+    const q = placeAt(300.03125);
+    await keepInPlace(q.place, q.move(300.03125 + 1378.5));
+    expect(scrolls()).toHaveLength(1);
+    expect(drawn(q.at())).toBe(drawn(300.03125));
   });
 
   it('applies the change and leaves the page when there is nothing to measure, before or after', async () => {
@@ -76,7 +247,7 @@ describe('keepInPlace', () => {
     expect(change).toHaveBeenCalledTimes(1);
     const p = placeAt(100);
     await keepInPlace(p.place, p.move(undefined));
-    expect(scrollBy).not.toHaveBeenCalled();
+    expect(win.scrollTo).not.toHaveBeenCalled();
   });
 
   it('keeps two changes of one update with one scroll, measured from the first place', async () => {
@@ -86,32 +257,29 @@ describe('keepInPlace', () => {
     const two = keepInPlace(second.place, second.move(900));
     expect(two).toBe(one);
     await two;
-    expect(scrollBy).toHaveBeenCalledTimes(1);
-    expect(scrollBy).toHaveBeenCalledWith(0, 60);
+    expect(scrolls()).toEqual([1060]);
+    expect(first.at()).toBe(100);
     // The next update is kept again.
-    await keepInPlace(first.place, first.move(200));
-    expect(scrollBy).toHaveBeenCalledTimes(2);
-    expect(scrollBy).toHaveBeenLastCalledWith(0, 40);
+    await keepInPlace(first.place, first.move(140));
+    expect(scrolls()).toEqual([1060, 1100]);
+    expect(first.at()).toBe(100);
   });
 
   it('leaves the page to a press that keeps the pressed control in its place', async () => {
     const p = placeAt(100);
     press.held = true;
     await keepInPlace(p.place, p.move(400));
-    expect(scrollBy).not.toHaveBeenCalled();
+    expect(win.scrollTo).not.toHaveBeenCalled();
   });
 
   it('measures after the page update, not before', async () => {
-    let at = 50;
-    const kept = keepInPlace(
-      () => at,
-      () => undefined,
-    );
+    const p = placeAt(50);
+    const kept = keepInPlace(p.place, () => undefined);
     // Changed by the update itself (Vue's render), after the change ran.
-    at = 80;
+    p.move(80)();
     await nextTick();
     await kept;
-    expect(scrollBy).toHaveBeenCalledWith(0, 30);
+    expect(scrolls()).toEqual([1030]);
   });
 });
 
@@ -168,7 +336,8 @@ describe('keepInPlace with a view of the store', () => {
     let kept: Promise<void> | undefined;
     store.subscribe(() => {
       kept = keepInPlace(
-        () => view.props.top as number,
+        // Where the view says, less the scroll.
+        () => (view.props.top as number) - (win.scrollY - 1000),
         () => undefined,
       );
     });
@@ -177,8 +346,7 @@ describe('keepInPlace with a view of the store', () => {
     expect(view.props.top).toBe(100);
     await kept;
     expect(view.props.top).toBe(571);
-    expect(scrollBy).toHaveBeenCalledTimes(1);
-    expect(scrollBy).toHaveBeenCalledWith(0, 471);
+    expect(scrolls()).toEqual([1471]);
     app.unmount();
   });
 });
@@ -196,7 +364,7 @@ function element(box: () => { top: number; bottom: number; left?: number; right?
 function plot(top: { at: number }) {
   const focusable = { name: 'canvas' };
   const region = element(() => ({ top: top.at, bottom: top.at + 600 }), [focusable]);
-  const canvas = element(() => ({ top: top.at + 100, bottom: top.at + 500 }));
+  const canvas = Object.assign(element(() => ({ top: top.at + 100, bottom: top.at + 500 })), { localName: 'canvas' });
   stops.push(preferPlace({ region: () => region, anchor: () => canvas }));
   return { region, canvas, focusable };
 }
@@ -211,7 +379,146 @@ describe('the reader’s place', () => {
     // A Range above the plot is read: the plot moves down by 471 px.
     await keepInPlace(place, () => (top.at += 471));
     expect(place).not.toHaveBeenCalled();
-    expect(scrollBy).toHaveBeenCalledWith(0, 471);
+    expect(scrolls()).toEqual([1471]);
+  });
+
+  // WebKit draws a canvas at the whole px nearest its top, at DPR 2 too, and scrolls by whole px; Chromium at a display
+  // scale scrolls by device px and draws it at the device px nearest its top, and Firefox scrolls to a fraction and draws
+  // the page as scrolled to the whole px below (dpflake/f2d-probe, 2026-12-09). The canvas at 299.53125 px, 471.75 px
+  // grown above it: the device px 1472 draws it at 299 in WebKit, the whole px 1471 at 300 (review of #2013, F2d).
+  for (const [browser, lands, asked, top] of [
+    ['WebKit', WEBKIT, [1471.5], 300.28125],
+    ['Chromium at a display scale of 200 %', CHROMIUM_200, [1471.5, 1472], 299.28125],
+    ['Firefox', FIREFOX, [1471.5, 1472], 299.28125],
+  ] as const) {
+    it(`draws the plot's canvas where it was at DPR 2, at the px of the steps the page scrolls by (${browser})`, async () => {
+      win.devicePixelRatio = 2;
+      win.lands = lands;
+      // The plot's top in the window, which a scroll moves.
+      const at = {
+        laid: 199.53125 + win.scrollY,
+        get at() {
+          return this.laid - win.scrollY;
+        },
+        set at(y: number) {
+          this.laid = y + win.scrollY;
+        },
+      };
+      const { canvas } = plot(at);
+      act('pointermove', { clientX: 300, clientY: 400 });
+      const before = canvas.getBoundingClientRect().top;
+      await keepInPlace(NOWHERE, () => (at.at += 471.75));
+      expect(scrolls()).toEqual(asked);
+      expect(canvas.getBoundingClientRect().top).toBe(top);
+      // Where it is drawn: WebKit at the whole px nearest its top; Chromium at the device px nearest it; Firefox at the
+      // device px nearest its place in the page, less the whole px below the scroll.
+      const drawnAt = (y: number) =>
+        browser === 'WebKit' ? Math.round(y) : browser === 'Firefox' ? drawn(y + win.scrollY) - Math.floor(win.scrollY) : drawn(y);
+      expect(drawnAt(canvas.getBoundingClientRect().top)).toBe(browser === 'Firefox' ? drawn(before + 1000) - 1000 : drawnAt(before));
+    });
+  }
+
+  // Review r3 of #2013, L5: WebKit at DPR 2 draws the canvas at the whole px nearest its top, which at the page's top went
+  // from 300 to 299, though the device px nearest it stayed; aimed back at its old place, it went to 300 again.
+  it('leaves the canvas that the page could not keep at its top where the page left it, at the whole px of WebKit', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    win.scrollY = 0;
+    const at = {
+      laid: 199.609375,
+      get at() {
+        return this.laid - win.scrollY;
+      },
+      set at(y: number) {
+        this.laid = y + win.scrollY;
+      },
+    };
+    const { canvas } = plot(at);
+    act('pointermove', { clientX: 300, clientY: 400 });
+    const drawnAt = () => Math.round(canvas.getBoundingClientRect().top);
+    await keepInPlace(NOWHERE, () => (at.at -= 0.21875));
+    expect([win.scrollY, drawnAt()]).toEqual([0, 299]);
+    await keepInPlace(NOWHERE, () => (at.at += 5));
+    expect([win.scrollY, drawnAt()]).toEqual([5, 299]);
+  });
+
+  // Review r4 of #2013, L6: the same for the canvas at the page's end, which stopped the scroll half a px short.
+  it('leaves the canvas that the page could not keep at its end where the page left it (Chromium at 200 %)', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = CHROMIUM_200;
+    win.end = 1471;
+    const at = {
+      laid: 199.53125 + win.scrollY,
+      get at() {
+        return this.laid - win.scrollY;
+      },
+      set at(y: number) {
+        this.laid = y + win.scrollY;
+      },
+    };
+    const { canvas } = plot(at);
+    act('pointermove', { clientX: 300, clientY: 400 });
+    await keepInPlace(NOWHERE, () => (at.at += 471.75));
+    const left = drawn(canvas.getBoundingClientRect().top);
+    expect([scrolls(), win.scrollY, left]).toEqual([[1471.5], 1471, 300.5]);
+    win.end = Infinity;
+    await keepInPlace(NOWHERE, () => (at.at += 5));
+    expect([win.scrollY, drawn(canvas.getBoundingClientRect().top)]).toEqual([1476, left]);
+  });
+
+  it('goes to the device px for what is no canvas, which WebKit draws at the device px nearest its top at DPR 2', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    const p = placeAt(299.53125);
+    await keepInPlace(p.place, p.move(299.53125 + 471.75));
+    expect(scrolls()).toEqual([1472]);
+    expect(drawn(p.at())).toBe(drawn(299.53125));
+  });
+
+  // Review r2 of #2013, M3 (2026-12-09): WebKit at DPR 2 scrolls by whole px and draws a box at the device px nearest its
+  // top, so at some changes no scroll draws the Range block where it was, and it is drawn half a px off. Measured afresh
+  // at each keeping, those half px added up: 2.5 px off after 60 changes, 9 px after 300 (dpflake/rv2-probe). Kept where
+  // the first keeping kept it, it stays within a device px of where it was drawn, and goes from one row to the next by no
+  // more than that, at changes that the page can keep (here no top or end stops it; a place that they move stays where
+  // they left it: the cases above).
+  it('keeps a box within a device px of where it was drawn at first, change after change, in WebKit at DPR 2', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    win.scrollY = 50000;
+    let seed = 2;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (const start of [300.03125, 300.28125]) {
+      const p = placeAt(start);
+      const first = drawn(p.at());
+      const rows: number[] = [];
+      for (let change = 0; change < 60; change += 1) {
+        const was = drawn(p.at());
+        // A line or two, or a section read, above it: whole px and 64ths.
+        const grow = (random() < 0.5 ? Math.floor(random() * 7) - 3 : Math.floor(random() * 1200) - 300) + Math.floor(random() * 64) / 64;
+        await keepInPlace(p.place, p.move(p.at() + grow));
+        rows.push(drawn(p.at()) - first);
+        expect(Math.abs(drawn(p.at()) - was)).toBeLessThanOrEqual(0.5);
+      }
+      expect(Math.max(...rows.map(Math.abs))).toBe(0.5);
+    }
+  });
+
+  it('measures afresh a place that a scroll moved since the last keeping, and one that something else moved', async () => {
+    win.devicePixelRatio = 2;
+    win.lands = WEBKIT;
+    const p = placeAt(400.28125);
+    await keepInPlace(p.place, p.move(p.at() + 35.5));
+    expect(p.at()).toBe(399.78125);
+    // A scroll of half a px (Chromium at a display scale) takes it to 399.28125, drawn at 399.5: kept there, not taken
+    // back to 400.5 where the first keeping kept it.
+    win.scrollY += 0.5;
+    await keepInPlace(p.place, p.move(p.at() + 35.5));
+    expect(p.at()).toBe(399.28125);
+    // A change that no keeping kept takes it 62/64 px down, drawn at 400.5: kept there, not taken back to 399.5.
+    p.move(p.at() + 62 / 64)();
+    await keepInPlace(p.place, p.move(p.at() + 36));
+    expect(p.at()).toBe(400.25);
+    expect(drawn(p.at())).toBe(400.5);
   });
 
   it('measures the canvas after the change wherever it went, off the screen too', async () => {
@@ -219,18 +526,18 @@ describe('the reader’s place', () => {
     plot(top);
     act('wheel', { clientX: 300, clientY: 750 });
     await keepInPlace(NOWHERE, () => (top.at += 900));
-    expect(scrollBy).toHaveBeenCalledWith(0, 900);
+    expect(scrolls()).toEqual([1900]);
   });
 
   it('is not the plot once a scroll took it from under the pointer, nor before the pointer comes over it', () => {
     const top = { at: 200 };
     plot(top);
     act('pointermove', { clientX: 300, clientY: 100 });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     act('pointermove', { clientX: 300, clientY: 250 });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
     top.at = -700;
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 
   it('is not the plot that a change brought under a pointer left over something else', () => {
@@ -238,13 +545,13 @@ describe('the reader’s place', () => {
     const { region } = plot(top);
     const elsewhere = element(() => ({ top: 0, bottom: 100 }));
     act('pointermove', { clientX: 300, clientY: 250, target: elsewhere });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     act('pointermove', { clientX: 310, clientY: 250, target: region });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
     // What the pointer was over left the page: the plot's box decides.
     Object.assign(elsewhere, { isConnected: false });
     act('pointermove', { clientX: 320, clientY: 250, target: elsewhere });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
   });
 
   it('is not the plot that a scroll brought under a still pointer, until the pointer moves', () => {
@@ -256,13 +563,13 @@ describe('the reader’s place', () => {
     page.activeElement = { name: 'button' };
     act('keydown');
     page.activeElement = { name: 'label' };
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     // The scroll brought the plot under the still pointer, and the browser sent a move where the pointer was.
     act('pointermove', { clientX: 300, clientY: 400, target: region });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     // The reader moves the pointer over the plot.
     act('pointermove', { clientX: 300, clientY: 401, target: region });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
   });
 
   it('is not the plot that a scroll brought under a still pointer at the first move the page hears', () => {
@@ -273,10 +580,10 @@ describe('the reader’s place', () => {
     // but no movement either.
     page.activeElement = { name: 'label' };
     act('pointermove', { clientX: 300, clientY: 400, movementX: 0, movementY: 0, target: region });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     // The reader moves the pointer over the plot.
     act('pointermove', { clientX: 300, clientY: 401, movementX: 0, movementY: 1, target: region });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
   });
 
   it('is the plot that the wheel brought under the pointer, though the wheel was over something else before its scroll', () => {
@@ -284,11 +591,11 @@ describe('the reader’s place', () => {
     plot(top);
     const range = element(() => ({ top: 0, bottom: 800 }));
     act('pointermove', { clientX: 300, clientY: 400, movementX: 4, movementY: 2, target: range });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     // The wheel over a Range scrolls the page by 600 px: the plot comes under the still pointer.
     act('wheel', { clientX: 300, clientY: 400, target: range });
     top.at = 300;
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
   });
 
   it('goes with the focus once the focus moved from where the pointer left it (a jump to a Range)', () => {
@@ -296,10 +603,10 @@ describe('the reader’s place', () => {
     const { focusable } = plot(top);
     page.activeElement = focusable;
     act('pointerup', { clientX: 300, clientY: 400 });
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
     // The jump focuses the Range's label, above the plot; the pointer is still over the plot.
     page.activeElement = { name: 'label' };
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 
   it('goes with the focus after a key, wherever the pointer is', () => {
@@ -308,10 +615,10 @@ describe('the reader’s place', () => {
     act('pointermove', { clientX: 300, clientY: 50 });
     page.activeElement = focusable;
     act('keydown');
-    expect(readerPlace()).toBeDefined();
+    expect(readerAnchor()).toBeDefined();
     page.activeElement = { name: 'a field elsewhere' };
     act('keydown');
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 
   it('is not a canvas off the screen, nor one out of the page', () => {
@@ -320,12 +627,12 @@ describe('the reader’s place', () => {
     page.activeElement = focusable;
     act('keydown');
     top.at = 700; // the canvas starts at 800, the window's end
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     top.at = -500; // it ends at 0
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
     top.at = 200;
     Object.assign(canvas, { isConnected: false });
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 
   it('ends with the last place preferred: the page stops listening and forgets the last act', () => {
@@ -335,7 +642,7 @@ describe('the reader’s place', () => {
     expect([...listeners.keys()].sort()).toEqual(['keydown', 'pointerdown', 'pointermove', 'pointerup', 'wheel']);
     for (const stop of stops.splice(0)) stop();
     expect(listeners.size).toBe(0);
-    expect(readerPlace()).toBeUndefined();
+    expect(readerAnchor()).toBeUndefined();
   });
 });
 

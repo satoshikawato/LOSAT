@@ -10,13 +10,18 @@
 //! 48470506653). libc++'s buffer holds 4,096 bytes, its put area one byte less: the first byte
 //! inserted goes alone to the `FILE` (one `fwrite` of 1 byte), then every 4,096 bytes go in one
 //! `fwrite` at the insertion of the last of them (a full put area and the byte that overflowed
-//! it), however the bytes were inserted. The `FILE` is fully buffered, its buffer the size of the
-//! descriptor's `st_blksize` (Apple's `__smakebuf`: 4,096 bytes on a regular file of the runners,
-//! 16,384 on a pipe), and Apple's `__sfvwrite` writes it as FreeBSD's stdio does: bytes that
-//! overflow what the buffer holds fill it and the full buffer is written; with nothing held, a
-//! write of a buffer or more goes out directly in whole buffers; anything else is held. So a file
-//! of 4,096-byte blocks holds `4096 * ((n - 1) / 4096)` bytes after `n` bytes, and a pipe of
-//! 16,384-byte blocks gets its first bytes, 16,384 of them, at the 16,385th byte.
+//! it), however the bytes were inserted. That holds for the libc++ of LLVM 17.0.6 to 21.1.0
+//! (`fstream` read at llvmorg-17.0.6, 19.1.7, 20.1.8 and 21.1.0), whose `basic_filebuf` has no
+//! `xsputn` of its own, so every insertion goes through the put area; LLVM 22's (libc++ commit
+//! c5949f74bf, `ofstream::write`) passes the first insertion, and each one of a put area or more,
+//! to the `FILE` in one `fwrite` of its own, which this rule does not model. The `FILE` is fully
+//! buffered, its buffer the size of the descriptor's `st_blksize` (Apple's `__smakebuf`: 4,096
+//! bytes on a regular file of the runners, 16,384 on a pipe), and Apple's `__sfvwrite` writes it as
+//! FreeBSD's stdio does: bytes that overflow what the buffer holds fill it and the full buffer is
+//! written; with nothing held, a write of a buffer or more goes out directly in whole buffers;
+//! anything else is held. So a file of 4,096-byte blocks holds `4096 * ((n - 1) / 4096)` bytes
+//! after `n` bytes, and a pipe of 16,384-byte blocks gets its first bytes, 16,384 of them, at the
+//! 16,385th byte.
 #![cfg(unix)]
 
 /// libc++'s file buffer (`basic_filebuf`) of NCBI's macOS builds: 4,096 bytes per `fwrite` after
@@ -85,12 +90,13 @@ impl File {
 
 /// A file that NCBI's macOS build leaves otherwise than its Linux build where a test's run ends with
 /// the file's stream unflushed: the run (a row of the test), the file, the bytes inserted into the
-/// file's stream when NCBI ended, and the FNV-1a 64 of NCBI's first `written` bytes of the file.
-pub(crate) type MacFile = (&'static str, &'static str, usize, u64);
+/// file's stream when NCBI ended, the `st_blksize` of the file the hash was made for, and the
+/// FNV-1a 64 of NCBI's first `written` bytes of a file of that block.
+pub(crate) type MacFile = (&'static str, &'static str, usize, usize, u64);
 
 /// NCBI's size and FNV-1a 64 on this host of the file `name` (at `path`) that the run `row` leaves:
-/// `linux` (NCBI's Linux build), or on macOS that of the run's file in `mac`, whose size is
-/// `written` of the file's `st_blksize`.
+/// `linux` (NCBI's Linux build), or on macOS that of the run's file in `mac`, whose `st_blksize`
+/// must write as many bytes as the block its hash was made for (`mac_file_of_block`).
 pub(crate) fn ncbi_file_on_this_host(
     mac: &[MacFile],
     row: &str,
@@ -101,14 +107,29 @@ pub(crate) fn ncbi_file_on_this_host(
     use std::os::unix::fs::MetadataExt;
     let file = mac
         .iter()
-        .find(|&&(mac_row, file, _, _)| mac_row == row && file == name);
+        .find(|&&(mac_row, file, _, _, _)| mac_row == row && file == name);
     match file {
-        Some(&(_, _, inserted, hash)) if cfg!(target_os = "macos") => {
-            let block = std::fs::metadata(path).unwrap().blksize() as usize;
-            (written(inserted, block) as u64, hash)
+        Some(file) if cfg!(target_os = "macos") => {
+            mac_file_of_block(file, std::fs::metadata(path).unwrap().blksize() as usize)
         }
         _ => linux,
     }
+}
+
+/// NCBI's size and FNV-1a 64 of the macOS file `file` on a file of `block`-byte blocks: its first
+/// `written` bytes, whose hash is known for every block that writes as many bytes as the block the
+/// hash was made for (the same first bytes). A block that writes another number of bytes has no
+/// known hash, so the test stops there and names both blocks.
+fn mac_file_of_block(file: &MacFile, block: usize) -> (u64, u64) {
+    let &(row, name, inserted, hashed, hash) = file;
+    let (size, known) = (written(inserted, block), written(inserted, hashed));
+    assert_eq!(
+        size, known,
+        "{row}: {name}: this host's file has {block}-byte blocks (`st_blksize`), on which NCBI's \
+         macOS build writes {size} bytes of it, but the hash is of the {known} bytes it writes on \
+         {hashed}-byte blocks"
+    );
+    (size as u64, hash)
 }
 
 /// The `st_blksize` of a pipe of this host (Linux 4,096, macOS 16,384).
@@ -143,4 +164,29 @@ fn a_pipe_of_16384_byte_blocks_writes_first_at_the_16385th_byte() {
     assert_eq!(written(32_769, 16_384), 32_768);
     assert_eq!(kept(16_384), 16_384);
     assert_eq!(kept(4096), 4096);
+}
+
+#[test]
+fn a_mac_file_is_known_for_the_block_its_hash_was_made_for() {
+    let file: MacFile = ("row", "d.00.nsq", 6405, 4096, 0x3240_51d0_fcc6_901c);
+    assert_eq!(
+        mac_file_of_block(&file, 4096),
+        (4096, 0x3240_51d0_fcc6_901c)
+    );
+    // 2,048-byte blocks write the same 4,096 bytes of it (two blocks), so the hash holds there too.
+    assert_eq!(
+        mac_file_of_block(&file, 2048),
+        (4096, 0x3240_51d0_fcc6_901c)
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "row: d.00.nsq: this host's file has 16384-byte blocks (`st_blksize`), on which \
+                NCBI's macOS build writes 0 bytes of it, but the hash is of the 4096 bytes it \
+                writes on 4096-byte blocks"
+)]
+fn a_mac_file_of_another_block_names_both_blocks() {
+    let file: MacFile = ("row", "d.00.nsq", 6405, 4096, 0x3240_51d0_fcc6_901c);
+    mac_file_of_block(&file, 16_384);
 }

@@ -1244,32 +1244,13 @@ fn a_mapped_record_block_takes_no_huge_pages() {
     if !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
         return;
     }
-    let flags_at = |address: usize| -> Vec<String> {
-        let smaps = std::fs::read_to_string("/proc/self/smaps").expect("smaps");
-        let mut inside = false;
-        for line in smaps.lines() {
-            let range = line
-                .split_once(' ')
-                .and_then(|(range, _)| range.split_once('-'));
-            if let Some((lo, hi)) = range {
-                if let (Ok(lo), Ok(hi)) =
-                    (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16))
-                {
-                    inside = lo <= address && address < hi;
-                    continue;
-                }
-            }
-            if let Some(flags) = line.strip_prefix("VmFlags:").filter(|_| inside) {
-                return flags.split_whitespace().map(str::to_owned).collect();
-            }
-        }
-        panic!("no mapping holds {address:#x}");
-    };
     let mut record = XRecord::<X_RECORD_BLOCK>::new(x_mapped_record_entries());
     record.one(7);
     let first = record.last.as_ptr() as usize + (1 << 20);
     assert!(
-        flags_at(first).iter().any(|flag| flag == "nh"),
+        crate::utils::x_mapped::x_vm_flags_at(first)
+            .iter()
+            .any(|flag| flag == "nh"),
         "first block"
     );
 }

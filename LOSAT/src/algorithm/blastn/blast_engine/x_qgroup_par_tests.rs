@@ -156,6 +156,7 @@ fn run_makes_a_state_only_in_a_job_that_takes_a_query() {
 
 /// No NCBI counterpart (test input): xorshift64, so the tests below draw the same values on
 /// every run.
+#[cfg(feature = "parallel")]
 fn draw(seed: &mut u64, bound: u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
@@ -165,6 +166,7 @@ fn draw(seed: &mut u64, bound: u64) -> u64 {
 
 /// No NCBI counterpart (test input): `rounds` steps of a hash, the work of one task (and a
 /// short sleep for every seventh, so that the threads take the jobs in changing orders).
+#[cfg(feature = "parallel")]
 fn busy(rounds: u64) -> u64 {
     if rounds % 7 == 3 {
         std::thread::sleep(std::time::Duration::from_micros(rounds % 50));
@@ -172,8 +174,9 @@ fn busy(rounds: u64) -> u64 {
     (0..rounds).fold(rounds, |acc, x| acc.wrapping_mul(31).wrapping_add(x))
 }
 
-/// No NCBI counterpart (test input): the values of `items` folded in their order, so that a value
+/// No NCBI counterpart (test input): `values` folded in their order, so that a value
 /// in the wrong place changes the result.
+#[cfg(feature = "parallel")]
 fn fold_in_order(values: impl IntoIterator<Item = u64>) -> u64 {
     values.into_iter().fold(17u64, |acc, value| {
         acc.wrapping_mul(1_000_003).wrapping_add(value)

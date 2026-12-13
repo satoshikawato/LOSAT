@@ -1634,11 +1634,11 @@ where
 /// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` the sequences are handed out from an atomic
 /// counter, the largest `weight` (its kept HSPs) first and ties in listed order
 /// (`x_qgroup_par::run`, `Stage::Listed`), so that a heavy sequence deep in the list does not
-/// start last and end the stage alone; each claim job makes one scratch at its first claim (at
-/// most one per thread). Every sequence is traced, and the results, put back at their listed
-/// places, are walked in listed order (`put_in_order`): the results and the first error come in
-/// the order of `listed`, as with the parallel iterator and its idle scratches that
-/// `LOSAT_X_BNQGANY=0` runs.
+/// start last and end the stage alone; each claim job makes one scratch at its first claim (there
+/// are at most as many jobs as the pool has threads). Every sequence is traced, and the results,
+/// put back at their listed places, are walked in listed order (`put_in_order`): the results and
+/// the first error come in the order of `listed`, as with the parallel iterator and its idle
+/// scratches that `LOSAT_X_BNQGANY=0` runs.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn traceback_listed<T, P, R, I, K, S, L, W>(
     database: &BlastnDatabase,

@@ -8,7 +8,6 @@ use crate::algorithm::blastp::extension::{
     ChunkLetters,
 };
 use crate::algorithm::blastp::x_ungapped_fast;
-use crate::algorithm::common::diag_entry::DiagStruct;
 use crate::config::ScoringMatrix;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:142-163
@@ -41,7 +40,7 @@ pub(super) struct Diagonals {
 /// in bits 0-30, flag in bit 31, `x_tbn_hitbf::XDiagCell`), or the eight of `(last_hit, flag)`.
 #[derive(Debug, PartialEq)]
 pub(super) enum XDiagCells {
-    Packed(Vec<DiagStruct>),
+    Packed(Vec<u32>),
     Pair(Vec<(i32, bool)>),
 }
 
@@ -64,7 +63,7 @@ impl XDiagCells {
     // both lie at least a full window behind every hit when `offset == window`.
     fn clear(&mut self, window: i32) {
         match self {
-            Self::Packed(cells) => cells.fill(DiagStruct::default()),
+            Self::Packed(cells) => cells.fill(0),
             Self::Pair(cells) => cells.fill((-window, false)),
         }
     }
@@ -115,7 +114,7 @@ impl Diagonals {
         let size = cell_count(query_length, window);
         Self {
             entries: if packed {
-                XDiagCells::Packed(vec![DiagStruct::default(); size])
+                XDiagCells::Packed(vec![0; size])
             } else {
                 XDiagCells::Pair(vec![(0, false); size])
             },
@@ -802,7 +801,8 @@ impl<'a> XTwoHit<'a> {
         hits: &mut Vec<InitHsp>,
     ) {
         let window = self.window;
-        let word_size_i32 = self.word_size as i32;
+        let word_size = self.word_size;
+        let word_size_i32 = word_size as i32;
         let diagonals = &self.diagonals;
         for pair in pairs {
             let q = pair.q_off as i32;
@@ -828,75 +828,18 @@ impl<'a> XTwoHit<'a> {
             if diff < word_size_i32 {
                 continue;
             }
-            self.candidate_on(
-                walks,
-                cell,
-                frame,
-                chunk_offset,
-                subject_sequence,
-                q,
-                s,
-                previous,
-                diff,
-                hits,
-            );
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-607
-    /// The context check and extension after either diagonal test. A candidate
-    /// reads and writes its own entry only, including a context rejection.
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    fn candidate_on<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks>(
-        &self,
-        walks: W,
-        cell: &mut C,
-        frame: i8,
-        chunk_offset: u32,
-        subject_sequence: &[u8],
-        q: i32,
-        s: i32,
-        previous: i32,
-        diff: i32,
-        hits: &mut Vec<InitHsp>,
-    ) {
-        let word_size = self.word_size;
-        let word_size_i32 = word_size as i32;
-        let diagonals = &self.diagonals;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-579:
-        // Unsigned comparison matches NCBI's Uint4 query offset check when diff exceeds q.
-        let context = word_context(self.context_offsets, self.context_blocks, q);
-        if (q.wrapping_sub(diff) as u32) < self.context_offsets[context] as u32 {
-            cell.set_last_hit(s.wrapping_add(diagonals.offset));
-            return;
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-583,1089-1155:
-        let s_left_off = previous.wrapping_add(word_size_i32);
-        let reference = || {
-            extend_two_hit(
-                self.matrix,
-                self.query_sequence,
-                subject_sequence,
-                s_left_off,
-                s as usize,
-                q as usize,
-                self.x_dropoffs[context],
-                word_size,
-            )
-        };
-        // Only a second hit before the chunk (`s` negative, masks stored out of order with
-        // `-db_soft_mask`) needs the letters around the chunk (`x_two_hit_around`). When `s`
-        // is inside the chunk and `s_left_off` is negative (also reached after overlapping
-        // hard masks where `x_around` is none), `extend_two_hit` and the fast walks handle
-        // negative `s_left_off` directly on `subject_sequence`.
-        // EXPERIMENT (LOSAT_X_TBNUNGAP): the byte-table walks (`x_tbn_ungap`); `None` = an
-        // extension outside the table's range, which runs the reference.
-        let result = if s < 0 {
-            self.x_two_hit_around(walks, s_left_off, s, q, self.x_dropoffs[context])
-        } else if self.x_ungap_fast {
-            walks
-                .two_hit(
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-579:
+            // Unsigned comparison matches NCBI's Uint4 query offset check when diff exceeds q.
+            let context = word_context(self.context_offsets, self.context_blocks, q);
+            if (q.wrapping_sub(diff) as u32) < self.context_offsets[context] as u32 {
+                cell.set_last_hit(s.wrapping_add(diagonals.offset));
+                continue;
+            }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-583,1089-1155:
+            let s_left_off = previous.wrapping_add(word_size_i32);
+            let reference = || {
+                extend_two_hit(
+                    self.matrix,
                     self.query_sequence,
                     subject_sequence,
                     s_left_off,
@@ -905,37 +848,59 @@ impl<'a> XTwoHit<'a> {
                     self.x_dropoffs[context],
                     word_size,
                 )
-                .unwrap_or_else(reference)
-        } else {
-            reference()
-        };
-        let Some(result) = result else {
-            return;
-        };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
-        if result.ungapped_data.score >= self.cutoff_scores[context] {
-            hits.push(InitHsp {
-                frame,
-                chunk_offset,
-                q_seed: q as u32,
-                s_seed: s as u32,
-                q_start: result.ungapped_data.q_start,
-                s_start: result.ungapped_data.s_start,
-                length: result.ungapped_data.length,
-                score: result.ungapped_data.score,
-            });
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-607
-        if result.right_extend {
-            cell.set(
-                result
-                    .s_last_off
-                    .wrapping_sub(word_size_i32 - 1)
-                    .wrapping_add(diagonals.offset),
-                true,
-            );
-        } else {
-            cell.set_last_hit(s.wrapping_add(diagonals.offset));
+            };
+            // Only a second hit before the chunk (`s` negative, masks stored out of order with
+            // `-db_soft_mask`) needs the letters around the chunk (`x_two_hit_around`). When `s`
+            // is inside the chunk and `s_left_off` is negative (also reached after overlapping
+            // hard masks where `x_around` is none), `extend_two_hit` and the fast walks handle
+            // negative `s_left_off` directly on `subject_sequence`.
+            // EXPERIMENT (LOSAT_X_TBNUNGAP): the byte-table walks (`x_tbn_ungap`); `None` = an
+            // extension outside the table's range, which runs the reference.
+            let result = if s < 0 {
+                self.x_two_hit_around(walks, s_left_off, s, q, self.x_dropoffs[context])
+            } else if self.x_ungap_fast {
+                walks
+                    .two_hit(
+                        self.query_sequence,
+                        subject_sequence,
+                        s_left_off,
+                        s as usize,
+                        q as usize,
+                        self.x_dropoffs[context],
+                        word_size,
+                    )
+                    .unwrap_or_else(reference)
+            } else {
+                reference()
+            };
+            let Some(result) = result else {
+                continue;
+            };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
+            if result.ungapped_data.score >= self.cutoff_scores[context] {
+                hits.push(InitHsp {
+                    frame,
+                    chunk_offset,
+                    q_seed: pair.q_off,
+                    s_seed: pair.s_off,
+                    q_start: result.ungapped_data.q_start,
+                    s_start: result.ungapped_data.s_start,
+                    length: result.ungapped_data.length,
+                    score: result.ungapped_data.score,
+                });
+            }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-607
+            if result.right_extend {
+                cell.set(
+                    result
+                        .s_last_off
+                        .wrapping_sub(word_size_i32 - 1)
+                        .wrapping_add(diagonals.offset),
+                    true,
+                );
+            } else {
+                cell.set_last_hit(s.wrapping_add(diagonals.offset));
+            }
         }
     }
 
@@ -998,85 +963,6 @@ impl<'a> XTwoHit<'a> {
         self.diagonals.entries = entries;
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-110
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:472-606
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:494-607
-    /// For a dense standard table, apply the shared AVX2 two-hit test to
-    /// each cell in place of copying its hits into the offset-pair buffer.
-    /// Each query position occurs at most once per cell (the exact word
-    /// and neighbour cases are disjoint). As the diagonal ring covers the
-    /// query, the hits at one subject position touch distinct entries.
-    /// Only candidates need the context check and extension, in cell order
-    /// before the next subject position. A refusal leaves the ring alone.
-    #[cfg(target_arch = "x86_64")]
-    pub(super) fn try_aa_two_hit(
-        &mut self,
-        lookup: &super::search_seed::XPlanLookup,
-        ranges: &[(i32, i32)],
-        frame: i8,
-        chunk_offset: u32,
-        subject: &[u8],
-        hits: &mut Vec<InitHsp>,
-    ) -> bool {
-        use super::search_seed::XPlanLookup;
-        use crate::algorithm::blastp::x_seed_fused::{x_scan_two_hit_with, XCellTest, XDiagMode};
-        use crate::algorithm::tblastx::x_scan_byte::{x_scan_byte, XScanByte};
-
-        let XPlanLookup::Aa(table) = lookup else {
-            return false;
-        };
-        // One overflow entry per backbone slot on average, a constant-time
-        // lower bound on density. Sparse tables keep the presence-byte scan.
-        if table.word_length != 3
-            || self.word_size != 3
-            || table.overflow.len() < table.backbone.len()
-            || subject.len() < self.word_size
-            || !matches!(ranges, [(0, end)] if *end == subject.len() as i32)
-            || self.matrix != ScoringMatrix::Blosum62
-            || !self.diagonals.entries.packed()
-            || !super::x_tbn_hitbf::fits(self.window, self.word_size)
-            || !super::x_tbn_hitbf::x_hit_steps()
-            || !matches!(x_scan_byte(), XScanByte::On { avx2: true })
-            || crate::algorithm::tblastx::x_aascan_bf::x_stats()
-        {
-            return false;
-        }
-
-        let mut entries =
-            std::mem::replace(&mut self.diagonals.entries, XDiagCells::Pair(Vec::new()));
-        let XDiagCells::Packed(cells) = &mut entries else {
-            unreachable!("checked packed diagonal ring");
-        };
-        x_scan_two_hit_with(
-            XCellTest::Diag(XDiagMode::Avx2DeferMasked),
-            true,
-            table.as_ref(),
-            subject,
-            subject.len(),
-            cells,
-            self.diagonals.mask,
-            self.diagonals.offset,
-            self.window,
-            self.word_size as i32,
-            |q, s, previous, diff, cell| {
-                self.candidate_on(
-                    XBlosum62Walks,
-                    cell,
-                    frame,
-                    chunk_offset,
-                    subject,
-                    q,
-                    s,
-                    previous,
-                    diff,
-                    hits,
-                );
-            },
-        );
-        self.diagonals.entries = entries;
-        true
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606
     /// Leave the rare flagged entry or extension candidate out of the per-hit
     /// loop shared by both scanners. The call processes precisely this pair
@@ -1127,6 +1013,8 @@ impl<'a> XTwoHit<'a> {
         use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
             XBxCompressedLookup, X_TBLASTN,
         };
+        // Standard tables keep x_scan_unit's buffered scan and its batched
+        // two-hit loop, including the normal statistics and resume handling.
         let XPlanLookup::Compressed(lookup) = lookup else {
             return false;
         };

@@ -1443,27 +1443,7 @@ fn x_preliminary_protein_hsps_by_unit<
                                 probe_seeds(unit, frame.frame, chunk_offset, _filled);
                             },
                         );
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:494-607
-                    // A seed probe needs every word before the diagonal test.
-                    #[cfg(all(target_arch = "x86_64", test))]
-                    let tracing = with_probe(|_| ()).is_some();
-                    #[cfg(all(target_arch = "x86_64", not(test)))]
-                    let tracing = false;
-                    #[cfg(target_arch = "x86_64")]
-                    let fused = !streamed
-                        && !tracing
-                        && x_lead == 0
-                        && two_hit.try_aa_two_hit(
-                            &plan.lookup,
-                            ranges,
-                            frame.frame,
-                            chunk_offset,
-                            subject_sequence,
-                            hits,
-                        );
-                    #[cfg(not(target_arch = "x86_64"))]
-                    let fused = false;
-                    if !streamed && !fused {
+                    if !streamed {
                         x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
                             #[cfg(test)]
                             probe_seeds(unit, frame.frame, chunk_offset, filled);

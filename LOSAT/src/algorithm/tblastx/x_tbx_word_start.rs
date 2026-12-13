@@ -1,5 +1,6 @@
 //! A three-letter lookup occurrence fixes both words of the second hit.
-//! Store one byte per occurrence to resume the left walk *after* the word.
+//! Pack the relative position, context and reverse-prefix state together.
+//! Only a candidate decodes the two selectors from the current record.
 //! The subject position, prior diagonal, context boundary, X-drop, cutoffs,
 //! and the decision to extend right all remain live search inputs.
 
@@ -102,67 +103,78 @@ impl Tables {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:337-360
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-243
-// The position array remains the only list of diagonals to visit. Keep
-// selectors separate so that non-candidates do not load them. Context
-// numbers are relative to the group's first context, not the query file.
+// Each occurrence fits one 32-bit load. The query offset is relative
+// to q_min and the context number to the group's first context. No
+// additional lookup by query offset or occurrence index is needed.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct Entry(u32);
+
+impl Entry {
+    #[inline(always)]
+    fn new(offset: u16, context: u8, code: u8) -> Self {
+        Self(u32::from(offset) | (u32::from(context) << 16) | (u32::from(code) << 24))
+    }
+
+    #[inline(always)]
+    fn offset(self) -> u16 {
+        self.0 as u16
+    }
+
+    #[inline(always)]
+    fn context(self) -> u8 {
+        (self.0 >> 16) as u8
+    }
+
+    #[inline(always)]
+    fn code(self) -> u8 {
+        (self.0 >> 24) as u8
+    }
+}
+
 pub(super) struct Starts {
     table: &'static Tables,
-    codes: Vec<u8>,
+    entries: Vec<Entry>,
     first_ctx: usize,
-    contexts: Vec<u8>,
 }
 
 impl Starts {
-    pub(super) fn build<M: TbxScore>(
-        chains: &ShortChains,
-        q_min: u32,
+    pub(super) fn new<M: TbxScore>(
+        group: &XGroup,
         h: &XHitCtx<'_, M>,
+        count: usize,
     ) -> Option<Self> {
-        let first_ctx = h.context_of(q_min);
-        let last_ctx = h.context_of(q_min + chains.span as u32);
+        let first_ctx = h.context_of(group.q_min);
+        let last_ctx = h.context_of(group.q_max);
         u8::try_from(last_ctx.checked_sub(first_ctx)?).ok()?;
-        let table = Tables::shared();
-        let mut contexts = vec![0u8; chains.span + 1];
-        let mut codes = Vec::with_capacity(chains.offsets.len());
-        // A word may be scattered only if no two positions alias. Test
-        // this once per table; repeated entries keep the ordered scanner.
-        let mut seen = vec![u16::MAX; chains.span + 1];
-        for (key, &run) in chains.directory.iter().enumerate() {
-            if run == 0 {
-                continue;
-            }
-            // A populated key is the exact subject triple, including
-            // any ambiguity letter, against each individual query word.
-            let word = [(key >> 10) as u8, ((key >> 5) & 31) as u8, (key & 31) as u8];
-            if codes.len() != (run & START_MASK) as usize {
-                return None;
-            }
-            for &offset in chains.hits(key) {
-                let tag = &mut seen[usize::from(offset)];
-                if *tag == key as u16 {
-                    return None;
-                }
-                *tag = key as u16;
-                let q = q_min + u32::from(offset);
-                let idx = h.context_of(q);
-                contexts[usize::from(offset)] = u8::try_from(idx.checked_sub(first_ctx)?).ok()?;
-                let ctx = h.contexts.get(idx)?;
-                let start = q.checked_sub(ctx.frame_base as u32)? as usize + 1;
-                if start + 3 >= ctx.aa_seq.len() {
-                    return None;
-                }
-                codes.push(table.code(&ctx.aa_seq[start..start + 3], word));
-            }
-        }
-        if codes.len() != chains.offsets.len() {
+        Some(Self {
+            table: Tables::shared(),
+            entries: Vec::with_capacity(count),
+            first_ctx,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:337-360
+    // Append in lookup order, including repeated positions. A populated
+    // key fixes the three subject codes against this individual position.
+    pub(super) fn push<M: TbxScore>(
+        &mut self,
+        h: &XHitCtx<'_, M>,
+        key: usize,
+        q: u32,
+        offset: u16,
+    ) -> Option<()> {
+        let idx = h.context_of(q);
+        let rel = u8::try_from(idx.checked_sub(self.first_ctx)?).ok()?;
+        let ctx = h.contexts.get(idx)?;
+        let start = q.checked_sub(ctx.frame_base as u32)? as usize + 1;
+        if start + 3 >= ctx.aa_seq.len() {
             return None;
         }
-        Some(Self {
-            table,
-            codes,
-            first_ctx,
-            contexts,
-        })
+        let word = [(key >> 10) as u8, ((key >> 5) & 31) as u8, (key & 31) as u8];
+        let code = self.table.code(&ctx.aa_seq[start..start + 3], word);
+        self.entries.push(Entry::new(offset, rel, code));
+        Some(())
     }
 }
 
@@ -210,20 +222,18 @@ impl Starts {
     // Called on an unmarked, non-overlapping hit inside the window. The
     // precomputed state replaces only the initial word and its reverse
     // prefix. The first hit changes the test for continuing to the right.
-    #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     fn candidate<M: TbxScore, S: XInitSink>(
         &self,
         old: u16,
-        at: usize,
-        offset: u16,
+        entry: Entry,
         q_min: u32,
         s: u32,
         h: &XHitCtx<'_, M>,
         sink: &mut S,
     ) -> u16 {
-        let q = q_min + u32::from(offset);
-        let idx = self.first_ctx + usize::from(self.contexts[usize::from(offset)]);
+        let q = q_min + u32::from(entry.offset());
+        let idx = self.first_ctx + usize::from(entry.context());
         let ctx = &h.contexts[idx];
         let reset = s + h.window as u32;
         let diff = reset - u32::from(old);
@@ -231,7 +241,7 @@ impl Starts {
             return reset as u16;
         }
         let x_drop = h.x_dropoff_per_context[idx];
-        let code = self.codes[at];
+        let code = entry.code();
         if code == 0 || !(9..=127).contains(&x_drop) {
             return extend_short::<S, M, 3>(old, q, s, h, sink);
         }
@@ -298,75 +308,32 @@ impl Starts {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552
-// Four independent diagonals in the four 16-bit fields of a u64. Let L
-// be the low 15 bits, either the previous hit + window or the reset
-// position of a marked cell. Keep the old cell when L > s. Candidates
-// are unmarked and also satisfy L <= s + window - 3. Both subtractions
-// have a guard bit in each minuend, with subtrahends below 32768. Thus
-// no borrow crosses a field. Each selected bit times 65535 produces a
-// disjoint full-lane mask. Empty and marked cells follow the same rule.
-const ONES: u64 = 0x0001_0001_0001_0001;
-const FLAGS: u64 = ONES << 15;
-
-#[derive(Clone, Copy)]
-struct Sweep {
-    first: u64,
-    last: u64,
-    reset: u64,
-}
-
-impl Sweep {
-    #[inline(always)]
-    fn new(s: u32, window: u32) -> Self {
-        let reset = u64::from(s + window) * ONES;
-        Self {
-            first: u64::from(s + 1) * ONES,
-            last: (reset - 3 * ONES) | FLAGS,
-            reset,
+// Advance each diagonal exactly once in chain order. flat_step updates
+// expired cells and leaves a candidate in its prior state. Resolve it
+// before the next record even if both refer to the same position.
+//
+// SAFETY: the entries have been checked against the query span and
+// diag includes that span plus at least one cell after the shift.
+#[inline(always)]
+unsafe fn visit(
+    entries: &[Entry],
+    diag: &mut [u16],
+    s: u32,
+    window: u32,
+    mut resolve: impl FnMut(u16, Entry) -> u16,
+) {
+    for &entry in entries {
+        // SAFETY: offset <= the checked span < diag.len().
+        let cell = unsafe { diag.get_unchecked_mut(usize::from(entry.offset())) };
+        if flat_step(cell, s, window) {
+            *cell = resolve(*cell, entry);
         }
-    }
-
-    #[inline(always)]
-    fn update(self, raw: u64) -> (u64, u64) {
-        let low = raw & !FLAGS;
-        let keep = ((low | FLAGS) - self.first) & FLAGS;
-        let candidates = keep & (self.last - low) & !raw;
-        let selected = (keep >> 15) * 65535;
-        (self.reset ^ ((self.reset ^ raw) & selected), candidates)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-518
-    // SAFETY: all four offsets are in diag and distinct. Each word has
-    // a common s, so distinct offsets mean distinct unmasked diagonals.
-    #[inline(always)]
-    unsafe fn scatter(self, diag: &mut [u16], offsets: &[u16; 4]) -> u64 {
-        let [a, b, c, d] = offsets.map(usize::from);
-        // SAFETY: the caller checks all offsets before beginning a scan.
-        let raw = unsafe {
-            u64::from(*diag.get_unchecked(a))
-                | (u64::from(*diag.get_unchecked(b)) << 16)
-                | (u64::from(*diag.get_unchecked(c)) << 32)
-                | (u64::from(*diag.get_unchecked(d)) << 48)
-        };
-        let (next, candidates) = self.update(raw);
-        // SAFETY: same four checked positions. A candidate keeps its
-        // old value for the full two-hit check in the ordered drain.
-        unsafe {
-            *diag.get_unchecked_mut(a) = next as u16;
-            *diag.get_unchecked_mut(b) = (next >> 16) as u16;
-            *diag.get_unchecked_mut(c) = (next >> 32) as u16;
-            *diag.get_unchecked_mut(d) = (next >> 48) as u16;
-        }
-        candidates
     }
 }
 
 impl Starts {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-130
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-606
-    // Every candidate reads and writes only its own cell. Drain in
-    // increasing lane order and finish before the next subject word.
-    // The X-drop extensions and HSP pushes are in original scan order.
     #[inline(never)]
     pub(super) fn scan<M: TbxScore, S: XInitSink>(
         &self,
@@ -384,29 +351,15 @@ impl Starts {
             let run = chains.directory[key];
             let first = (run & START_MASK) as usize;
             let count = (run >> START_BITS) as usize;
-            let (quads, tail) = chains.offsets[first..first + count].as_chunks::<4>();
+            let entries = &self.entries[first..first + count];
             let shifted = &mut diag[h.subject.len() - 1 - s..];
             let s = s as u32;
-            let sweep = Sweep::new(s, window);
-            for (k, quad) in quads.iter().enumerate() {
-                // SAFETY: the group checked all offsets <= span, we
-                // have at least span + 1 entries after the shift, and
-                // Starts::build checked uniqueness within each chain.
-                let mut pending = unsafe { sweep.scatter(shifted, quad) };
-                while pending != 0 {
-                    let lane = (pending.trailing_zeros() >> 4) as usize;
-                    pending &= pending - 1;
-                    let offset = quad[lane];
-                    let cell = &mut shifted[usize::from(offset)];
-                    let at = first + 4 * k + lane;
-                    *cell = self.candidate(*cell, at, offset, q_min, s, h, sink);
-                }
-            }
-            for (at, &offset) in (first + 4 * quads.len()..).zip(tail) {
-                let cell = &mut shifted[usize::from(offset)];
-                if flat_step(cell, s, window) {
-                    *cell = self.candidate(*cell, at, offset, q_min, s, h, sink);
-                }
+            // SAFETY: ShortChains::build checked every offset <= span;
+            // the assertion above leaves at least span + 1 cells.
+            unsafe {
+                visit(entries, shifted, s, window, |old, entry| {
+                    self.candidate(old, entry, q_min, s, h, sink)
+                });
             }
         }
     }

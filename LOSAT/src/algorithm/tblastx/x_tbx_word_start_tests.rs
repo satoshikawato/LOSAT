@@ -1,25 +1,58 @@
 use super::*;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552
-// Every state occurs in each of the four fields. Permute the other
-// fields so a borrow into the next lane will change its result.
+// Check every offset including the highest one and both selector bytes.
 #[test]
-fn four_cells_match_the_ordered_state_machine() {
-    for (s, window) in [(0, 4), (19, 40), (113, 200), (30000, 2767), (2, 32765)] {
-        let sweep = Sweep::new(s, window);
+fn packed_records_recover_all_three_fields() {
+    assert_eq!(std::mem::size_of::<Entry>(), 4);
+    for offset in 0..=u16::MAX {
+        let context = !offset as u8;
+        let code = (offset >> 8) as u8;
+        let entry = Entry::new(offset, context, code);
+        assert_eq!(entry.offset(), offset);
+        assert_eq!(entry.context(), context);
+        assert_eq!(entry.code(), code);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-606
+// The second occurrence of offset 1 sees the first one's extension,
+// while a different cell is extended between them. Compare all initial
+// states of offset 1 with independent single-cell transitions.
+#[test]
+fn packed_scan_resolves_repeated_positions_in_order() {
+    let entries = [
+        Entry::new(1, 4, 5),
+        Entry::new(0, 0, 1),
+        Entry::new(1, 4, 5),
+        Entry::new(2, 3, 7),
+        Entry::new(0, 0, 1),
+    ];
+    for (s, window) in [(0u32, 4u32), (19, 40), (113, 200), (30000, 2767)] {
         for i in 0..=u16::MAX {
-            let mut cells = [i, !i, i.rotate_left(9), i.wrapping_mul(173)];
-            let mut scalar = cells;
-            let mut mask = 0;
-            for (lane, at) in [3, 1, 0, 2].into_iter().enumerate() {
-                if flat_step(&mut scalar[at], s, window) {
-                    mask |= 1u64 << (16 * lane + 15);
+            let mut actual = [s as u16 + 1, i, !i];
+            let mut expected = actual;
+            let mut got = 0u64;
+            let mut want = 0u64;
+            for entry in entries {
+                let cell = &mut expected[usize::from(entry.offset())];
+                let last = u32::from(*cell & (SHORT_FLAG - 1));
+                if s >= last {
+                    *cell = (s + window) as u16;
+                } else if *cell & SHORT_FLAG == 0 && last <= s + window - 3 {
+                    want = (want << 8) | u64::from(entry.code());
+                    *cell = SHORT_FLAG | (s + 2) as u16;
                 }
             }
-            // SAFETY: the four distinct indices cover the array.
-            let got = unsafe { sweep.scatter(&mut cells, &[3, 1, 0, 2]) };
-            assert_eq!(got, mask);
-            assert_eq!(cells, scalar);
+            // SAFETY: all five records name cells 0..=2.
+            unsafe {
+                visit(&entries, &mut actual, s, window, |_, entry| {
+                    got = (got << 8) | u64::from(entry.code());
+                    SHORT_FLAG | (s + 2) as u16
+                });
+            }
+            assert_eq!(got, want);
+            assert_eq!(actual, expected);
         }
     }
 }

@@ -7,10 +7,10 @@
 //! scaling factor and the K of the factor-1 PSSM (`PosMatrixInfo::gapped_k`); the report's
 //! footer keeps the file's values (`s_RestoreSearch`).
 //!
-//! The matches are redone in the order of the preliminary hit list, one after the other, at
-//! every thread count: NCBI's one-thread loop, whose early termination test and heap insertions
-//! read the matches before (DECISIONS 13 of line PS). The PSSM that the last adjustment left
-//! stays for the next match, as NCBI's thread-local copy does.
+//! The matches are committed in preliminary hit-list order. NCBI's one-thread loop reads
+//! the preceding matches at the early termination test and at heap insertion (DECISIONS
+//! 13 of line PS). Parallel batches require a proof that no match can terminate early.
+//! A dependency on a preceding adjusted PSSM returns the list to the sequential loop.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3058-3066
 
@@ -176,7 +176,10 @@ pub(crate) struct RedoRun<'a> {
     /// The PSSM of NCBI's thread-local copy: what the last adjustment left.
     matrix: QueryPssm,
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1104-1158
-    prepared: Option<PreparedPssmScale<'a>>,
+    // A speculative worker stops before reading an earlier match's matrix.
+    independent: bool,
+    needs_previous: bool,
+    prepared: Option<std::sync::Arc<PreparedPssmScale<'a>>>,
     scratch: PssmGapScratch,
     /// RPS-BLAST: whether each adjusted matrix is checked against `INT4_MAX` (the sum of its
     /// rows' best scores), and the first sum that was above it.
@@ -314,6 +317,8 @@ impl<'a> RedoRun<'a> {
             near_identical_cutoff: (NEAR_IDENTICAL_BITS_PER_POSITION * std::f64::consts::LN_2)
                 / lambda,
             matrix,
+            independent: false,
+            needs_previous: false,
             prepared: None,
             scratch,
             bound_check: false,
@@ -493,7 +498,34 @@ impl<'a> RedoRun<'a> {
     }
 }
 
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[path = "ordered_redo.rs"]
+mod ordered_redo;
+
 impl PssmRedo1<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110,3670-3733
+    pub(crate) fn run_in_pool(
+        &self,
+        full: &mut [Option<BlastpHitList>],
+        compact: &mut [Option<BlastpHitList<XPrelimHsp>>],
+        pool: &crate::utils::threading::SearchPool<'_>,
+    ) -> Result<Vec<Option<BlastpHitList>>> {
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        if pool.enabled() && full.len() == 1 && compact.len() == 1 {
+            if let Some(heap) = self.ordered_heap(&full[0], &compact[0], pool) {
+                if compact[0].take().is_none() {
+                    full[0] = None;
+                }
+                let mut heaps = [heap];
+                (self.redone)(&heaps)?;
+                return Ok(fill_results_from_compo_heaps(self.hitlist_size, &mut heaps));
+            }
+        }
+        let _ = pool;
+        self.run(full, compact)
+    }
+
+
     /// The final hit lists of the queries from their preliminary lists, which it takes.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110
@@ -528,7 +560,7 @@ impl PssmRedo1<'_> {
             // Keep early termination, the previous adjusted matrix and heap
             // updates on the original, sequential path.
             if count > 1 && run.prepared.is_none() {
-                run.prepared = PreparedPssmScale::new(self.info);
+                run.prepared = PreparedPssmScale::new(self.info).map(std::sync::Arc::new);
             }
             let mut redo = |oid, best_evalue, hsps: &[BlastpPreliminaryHsp]| -> Result<()> {
                 if hsps.is_empty() || early_termination(best_evalue, &heaps) {
@@ -1153,6 +1185,14 @@ impl RedoMatch<'_> {
                     if run.query_true_amino_acids == 0
                         || subject_composition.num_true_amino_acids == 0
                     {
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1173-1286
+                        // No first adjustment: a subsequent HSP of this subject
+                        // could read the previous subject's adjusted matrix.
+                        if run.independent && hsp_index == 0 && hsps.len() > 1 {
+                            run.needs_previous = true;
+                            X_BYTES.give(&mut subject_data);
+                            return Vec::new();
+                        }
                         adjust_search_failed = true;
                     } else {
                         matrix_adjust_rule = EMatrixAdjustRule::CompoScaleOldMatrix;

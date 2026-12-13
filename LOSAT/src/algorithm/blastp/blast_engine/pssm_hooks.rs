@@ -714,6 +714,7 @@ pub(super) fn pssm_traceback(
         let redone =
             |heaps: &[crate::algorithm::blastp::hsp::BlastCompoHeap]| fetch_notes.pssm_redo(heaps);
         return pssm_redo(
+            pool,
             args,
             psi,
             &contexts[0],
@@ -842,6 +843,7 @@ fn pssm_redo_matrix_info(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn pssm_redo(
+    pool: &crate::utils::threading::SearchPool<'_>,
     args: &ResolvedBlastpArgs,
     psi: &PsiSearch,
     context: &QueryContext,
@@ -887,7 +889,7 @@ fn pssm_redo(
         link,
         redone,
     }
-    .run(preliminary_hit_lists, compact_hit_lists)
+    .run_in_pool(preliminary_hit_lists, compact_hit_lists, pool)
 }
 
 /// The position-based Smith-Waterman redo of a PSSM search (`-use_sw_tback`, modes 0 to 3;

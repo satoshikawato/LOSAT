@@ -1,7 +1,7 @@
 //! A wave of independent single-query rounds. The original round driver still decides
 //! when to rebuild the PSSM and when to stop. DELTA lanes share one database
-//! scan. Two independent PSI drivers share the original pool without a barrier
-//! between their rounds, so a serial redo can overlap another query's scan.
+//! scan. Two independent PSI drivers take the next query as soon as either
+//! finishes. Completed reports wait in input order up to a memory budget.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
 //! NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242,291-447
@@ -11,6 +11,7 @@
 
 use std::io::{self, Write};
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use anyhow::Result;
@@ -27,14 +28,40 @@ use crate::utils::threading::SearchPool;
 const MAX_LANES: usize = 4;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
-// The reports are always consumed in input order. Keep the *same* pool
-// for both searches, including nested work on their database blocks.
-fn psi_pair<T: Send>(
+// Limit the number of *completed* queries retained even for empty reports.
+// Stop assigning new work after reaching the byte budget. Each of the two
+// active queries has its own bounded recorder, released before the next
+// wave. No search ever waits for another lane to free up space.
+const PSI_QUERIES: usize = 32;
+const PSI_RETAINED: usize = 512 * 1024;
+
+fn psi_wave<T: Send>(
     pool: &SearchPool<'_>,
-    work: impl Fn(usize, &SearchPool<'_>) -> T + Sync,
+    count: usize,
+    work: impl Fn(usize, &SearchPool<'_>) -> (T, usize) + Sync,
 ) -> Vec<T> {
-    let (left, right) = pool.install(|| rayon::join(|| work(0, pool), || work(1, pool)));
-    vec![left, right]
+    let next = AtomicUsize::new(0);
+    let retained = AtomicUsize::new(0);
+    let lane = || {
+        let mut done = Vec::new();
+        while retained.load(Ordering::SeqCst) < PSI_RETAINED {
+            let index = next.fetch_add(1, Ordering::SeqCst);
+            if index >= count {
+                break;
+            }
+            // The same pool also performs each query's database blocks.
+            // Neither the recorder nor the scheduling state is locked
+            // across nested Rayon work.
+            let (report, bytes) = work(index, pool);
+            retained.fetch_add(bytes, Ordering::SeqCst);
+            done.push((index, report));
+        }
+        done
+    };
+    let (mut left, right) = pool.install(|| rayon::join(&lane, &lane));
+    left.extend(right);
+    left.sort_unstable_by_key(|entry| entry.0);
+    left.into_iter().map(|(_, report)| report).collect()
 }
 
 /// A plain BL_ORD_ID database has no parsed subject identifiers for the run's scope
@@ -88,9 +115,15 @@ pub(super) fn eligible(
     let [format] = outputs.formats.as_slice() else {
         return false;
     };
+    // The first query runs alone, then two independent PSI queries suffice.
+    let needed = if args.app == BlastpApp::Psiblast {
+        2
+    } else {
+        pool.threads().min(MAX_LANES)
+    };
     pool.enabled()
         && pool.threads() >= 2
-        && batches.starts.len() > pool.threads().min(MAX_LANES)
+        && batches.starts.len() > needed
         && matches!(args.app, BlastpApp::Psiblast | BlastpApp::Deltablast)
         && plan.num_iterations > 1
         && plan.input.is_none()
@@ -138,6 +171,7 @@ struct Report {
     // diagnostics) use a separate length in the same order.
     actions: Vec<(Action, u8)>,
     long_lengths: Vec<u32>,
+    psi: bool,
     overflow: bool,
     converged: bool,
 }
@@ -154,10 +188,21 @@ impl Report {
     const MAX_BYTES: usize = 256 * 1024;
     const MAX_ACTIONS: usize = 120 * 1024;
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
+    // PSI uses only two live recorders. A report can span many HSPs of
+    // each subject in each round. Give it room for 1 MiB of text and
+    // 480 Ki insertions without reserving that much for ordinary reports.
+    fn retained(&self) -> usize {
+        self.bytes.capacity()
+            + self.actions.capacity() * std::mem::size_of::<(Action, u8)>()
+            + self.long_lengths.capacity() * std::mem::size_of::<u32>()
+    }
+
     fn record(&mut self, action: Action, bytes: &[u8]) {
+        let factor = if self.psi { 4 } else { 1 };
         if self.overflow
-            || bytes.len() > Self::MAX_BYTES - self.bytes.len()
-            || self.actions.len() == Self::MAX_ACTIONS
+            || bytes.len() > factor * Self::MAX_BYTES - self.bytes.len()
+            || self.actions.len() == factor * Self::MAX_ACTIONS
         {
             self.overflow = true;
             return;
@@ -266,13 +311,12 @@ pub(super) fn drive(
         return run(first..batches, pool, outputs, files, None);
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
-    // Keep at most one subsequent FASTA query live beside the oldest.
-    // Each gets its own tables, heaps and stopping decisions. No lane
-    // coordinates its iterations with another, so the first scan (a matrix
-    // search) and later PSSM searches can both use the same Rayon workers.
+    // PSI keeps at most two sets of live query tables and heaps. When the
+    // faster query finishes, reuse that lane immediately, retaining only
+    // its report. One long redo can now overlap several shorter queries.
     let psi = args.app == BlastpApp::Psiblast;
     let width = if psi {
-        2
+        PSI_QUERIES
     } else {
         pool.threads().min(MAX_LANES)
     };
@@ -283,7 +327,10 @@ pub(super) fn drive(
         }
         let work = |index: usize, workers: &SearchPool<'_>| {
             let batch = first + index;
-            let report = Mutex::new(Report::default());
+            let report = Mutex::new(Report {
+                psi,
+                ..Report::default()
+            });
             let mut stdout = Recorder {
                 report: &report,
                 diagnostic: false,
@@ -319,20 +366,40 @@ pub(super) fn drive(
             drop(buffered);
             let mut report = report.into_inner().expect("round output");
             report.converged = converged;
-            (!report.overflow).then_some(report)
+            if report.overflow {
+                // An oversized PSI report requires only this query to be
+                // replayed by the original driver. Preserve DELTA's retry
+                // of the entire remaining span.
+                return psi.then_some(Report {
+                    overflow: true,
+                    ..Report::default()
+                });
+            }
+            Some(report)
         };
         let reports = if psi {
-            psi_pair(pool, work)
+            psi_wave(pool, count, |index, workers| {
+                let report = work(index, workers);
+                let bytes = match &report {
+                    Some(done) if !done.overflow => done.retained(),
+                    _ => PSI_RETAINED,
+                };
+                (report, bytes)
+            })
         } else {
             pssm_hooks::joined::coordinate(database, pool, count, work)
         };
-        assert_eq!(reports.len(), count);
+        debug_assert!(!reports.is_empty() && reports.len() <= count);
         for report in reports {
             let Some(report) = report.filter(|_| !crate::ncbi_exception::main_diag_failbit())
             else {
                 return run(first..batches, pool, outputs, files, None);
             };
-            report.replay(outputs)?;
+            if report.overflow {
+                run(first..first + 1, pool, outputs, files, None)?;
+            } else {
+                report.replay(outputs)?;
+            }
             first += 1;
         }
     }

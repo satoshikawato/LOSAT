@@ -1874,3 +1874,50 @@ fn the_found_querys_held_hit_is_titled_as_its_whole_bioseq() {
         SubjectNames::of_found_query(search.query_ref(), true, b"lcl|Query_1".to_vec()).unwrap();
     assert_eq!(names.title, b"rnd random");
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1977-2077
+// An untitled PSSM query whose annotations hold a `prot` feature is named after it, as
+// makeblastdb names that Bioseq as an entry of its own (`lone_bioseq_titles` with the feature
+// index): NCBI BLAST+ 2.17.0 writes `hemoglobin feature protein` (and `... [Homo sapiens]` with
+// a BioSource) for the database sequence that its scope finds as that query, in the description
+// and alignment heading of outfmt 0 and the `Hit` of outfmt 15 (probe `sp_feat`, `sp_feat_src`
+// of the fold of the PSSM query's titles; LOSAT's makeblastdb titles both Bioseqs alike).
+#[test]
+fn the_found_querys_held_hit_is_named_after_its_prot_feature() {
+    use crate::report::blast_xml::subjects::SubjectNames;
+    const ID: &str = "swissprot { name \"HBA_HUMAN\", accession \"P69905\", version 2 }";
+    const SOURCE: &str =
+        "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    let text = String::from_utf8(fixture("db_search/db.ps.asn.rnd.6.asn")).unwrap();
+    let end_of_inst = "080A14160F'H\n      }\n    },";
+    assert_eq!(text.matches(end_of_inst).count(), 1);
+    let annotated = text.replace("local str \"Query_1\"", ID).replace(
+        end_of_inst,
+        "080A14160F'H\n      },\n      annot { { data ftable { { data prot { name { \
+         \"hemoglobin feature protein\" } }, location whole swissprot { accession \"P69905\", \
+         version 2 } } } } }\n    },",
+    );
+    for (descr, title) in [
+        ("", &b"hemoglobin feature protein"[..]),
+        (SOURCE, &b"hemoglobin feature protein [Homo sapiens]"[..]),
+    ] {
+        let text = annotated.replace("title \"rnd random\"", descr);
+        let text = if descr.is_empty() {
+            text.replace("      descr {\n        \n      },\n", "")
+        } else {
+            text
+        };
+        let pssm =
+            crate::blastinput::pssm_text::read_pssm_with_parameters(text.as_bytes()).unwrap();
+        let search = psi_search_of(pssm).unwrap();
+        assert!(search.query_ref().believed.is_some());
+        let names =
+            SubjectNames::of_found_query(search.query_ref(), true, b"sp|P69905.2|".to_vec())
+                .unwrap();
+        assert_eq!(
+            names.descriptions[0].title.as_deref(),
+            Some(title),
+            "{descr}"
+        );
+    }
+}

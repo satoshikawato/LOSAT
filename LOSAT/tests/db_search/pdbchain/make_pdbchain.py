@@ -75,6 +75,13 @@ query for that sequence in `pdbonly` and `pdbtwo`.
 `pdb|1AB1|A` of `pdbdual`'s first record, so NCBI's scope finds the query for that sequence in the reports of PSIBLAST and
 DELTABLAST (rows `db.fqb.*`).
 
+`q_pdb1ab1_n0.faa` (line PS, PS-FQB-O3) is `q_pdb1ab1.faa`'s query followed by `q_norm0.faa`'s (`qn0`, whose hits
+include the dual record), `q_n0_pdb1ab1.faa` the same two queries the other way round, and `q_pdb1ab1_z.faa` and
+`q_z_pdb1ab1.faa` that query with `qz`, letters with no hit in `pdbdual`: PSIBLAST reads them in batches of one query,
+so the prefetch of `qn0`'s batch loads the dual record without the query that holds its Seq-align id and stops the run
+(exit 2), while with `qz` the query's report writes the dual record's `Hit` as the catch of its load (rows
+`db.fqb.o3.*`).
+
 `q_pdbonly_two.faa` (line RG-KB item 12-exc, review L1) holds two queries: `qd4`, the letters of `pdbonly`'s `1AB4` record
 (chain 65, which loads), whose best hit is that record, then `pdq`, the duplicated record's letters, whose best hit is
 `1AB3` (chain 383, an empty Bioseq handle): with `-max_target_seqs 1` the first query's report is written in full before
@@ -529,6 +536,13 @@ def main(ncbi_bin, names):
     with open(os.path.join(HERE, "q_gbpdb1ab1_n0.faa"), "w") as f:
         f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
         f.write(">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n")
+    pdb_query = ">pdb|1AB1|A query title\n" + seq + "\n"
+    for name, other in (("n0", ">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n"),
+                        ("z", ">qz a query of no hit\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n")):
+        for query_file, records in ((f"q_pdb1ab1_{name}.faa", pdb_query + other),
+                                    (f"q_{name}_pdb1ab1.faa", other + pdb_query)):
+            with open(os.path.join(HERE, query_file), "w") as f:
+                f.write(records)
     with open(os.path.join(HERE, "q_pdb1ab1.fna"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_pdbn_minus.faa"), "w") as f:

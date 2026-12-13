@@ -598,12 +598,12 @@ pub(crate) fn search_cuts(
 ) -> Vec<crate::algorithm::blastp::args::ListCut> {
     use crate::algorithm::blastp::args::{BlastpApp, ListCut};
     match command {
-        Commands::Psiblast(args) => BlastpApp::Psiblast.search_cuts(numbers, |first| {
+        Commands::Psiblast(args) => BlastpApp::Psiblast.search_cuts(numbers, || {
             args.clone()
                 .into_blastp_args()
-                .is_ok_and(|args| args.archive_joins(first))
+                .is_ok_and(|args| args.archive_joins())
         }),
-        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, |_| false),
+        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, || false),
         _ => vec![ListCut::Uncut; numbers.len()],
     }
 }

@@ -985,6 +985,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         )
         .unwrap()
     };
+    let ranks = HandleRanks::default();
     let finds = |subjects: &[Bioseq<'_>], text: &str| {
         let id = id(text);
         subject_finds(
@@ -993,7 +994,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
             &OwnKeys::of(&id),
             &id,
             NameBlockers::Unknown,
-            HandleRanks::default,
+            || &ranks,
         )
     };
     // v1, v3, v2 and the copy of v3: v3.
@@ -1062,6 +1063,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         )
         .unwrap()
     };
+    let ranks = HandleRanks::default();
     let finds_with = |at: &[usize], text: &str, blockers: NameBlockers<'_>| {
         let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
         let id = id(text);
@@ -1071,7 +1073,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
             &OwnKeys::of(&id),
             &id,
             blockers,
-            HandleRanks::default,
+            || &ranks,
         )
     };
     let finds = |at: &[usize], text: &str| finds_with(at, text, NameBlockers::Unknown);

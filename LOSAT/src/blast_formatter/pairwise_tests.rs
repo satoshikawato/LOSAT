@@ -1,8 +1,24 @@
 use super::*;
 use crate::blast_formatter::tabular::LoaderRun;
 
+/// `stored_gap_columns` of the row `letters` of `row` on the map that `hsp_core` makes of `ds`
+/// (reversed where its first strand is minus).
+fn stored_gaps_on_map(ds: &PairDenseg, letters: &[u8], row: usize) -> Vec<u32> {
+    let mut scratch = HspScratch::new();
+    scratch.denseg.set_pair(
+        ds.stored_starts(),
+        ds.lens().iter().copied(),
+        ds.strands,
+        ds.widths,
+        ds.first_minus,
+    );
+    let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map).expect("a map");
+    stored_gap_columns(&aln, letters, row)
+}
+
 // A stored gap residue is a `-` at a column where the row has letters; a gap column's `-` is
-// not one.
+// not one. The columns are the map's: a Dense-seg whose first strand is minus (a minus-strand
+// BLASTN HSP) shows its segments in the other order.
 #[test]
 fn stored_gap_columns_are_letters_shown_as_gaps() {
     let ds = PairDenseg::new(
@@ -12,10 +28,121 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
         [1, 1],
     );
     // Query row: letters, then a gap of 2, then letters; its `-` at column 1 is a residue.
-    assert_eq!(stored_gap_columns(&ds, b"A-C--DE", 0), vec![1]);
+    assert_eq!(stored_gaps_on_map(&ds, b"A-C--DE", 0), vec![1]);
     // Subject row: letters everywhere; its `-` at columns 3 and 6 are residues.
-    assert_eq!(stored_gap_columns(&ds, b"ACD-EF-", 1), vec![3, 6]);
-    assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
+    assert_eq!(stored_gaps_on_map(&ds, b"ACD-EF-", 1), vec![3, 6]);
+    assert!(stored_gaps_on_map(&ds, b"ACDEFGH", 1).is_empty());
+
+    // Segments of 3, 2 (a gap of the query) and 5 columns, shown as 5, 2 and 3: the query row's
+    // `-` at columns 5 and 6 is the gap, at column 9 a residue (in the Dense-seg's order the
+    // segment of 5 would hold columns 5..=9, all three).
+    let mut ds = PairDenseg::new(
+        &[5, 0, -1, 3, 0, 5],
+        [3, 2, 5],
+        [Strand::Minus, Strand::Plus],
+        [1, 1],
+    );
+    ds.first_minus = true;
+    assert_eq!(stored_gaps_on_map(&ds, b"ACGTA--CG-", 0), vec![9]);
+    assert!(stored_gaps_on_map(&ds, b"TTTTTTTTTT", 1).is_empty());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
+// A BLASTN query row that runs past the end of the record that the formatter reads for its
+// Seq-id (8 positions aligned, 7 held: a found database record shorter than the searched query)
+// shows `-` at its last column, a residue of the row's Dense-seg. A mask of that position goes to
+// that column (`x_FillLocList` by the map), not to the row's last letter: on the plus strand and
+// on the minus strand (the Dense-seg reversed for the display). Before the fix, `pairwise_hit`
+// gave a nucleotide row no stored gaps, so `set_row_masks` counted 7 residues and put the mask of
+// position 7 on the last one (column 8, `g`); a walk in the Dense-seg's order would also take the
+// minus HSP's gap columns 5 and 6 for residues.
+#[test]
+fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    use crate::report::tabular_seqalign::{RowSequence, RowSource};
+    const QUERY: &[u8] = b"ACGTACG";
+    const SUBJECT: &[u8] = b"ACGTAAACGT";
+    let codes = GeneticCodes::new(1, 1);
+    // Plus: segments of 5, 2 (a gap of the query) and 3. Minus: BLAST's order of the same HSP on
+    // the query's minus strand (`nucleotide_row_segments`), shown reversed.
+    let cases = [
+        ("plus", "{ 0, 0, -1, 5, 5, 7 }", "{ 5, 2, 3 }", "plus, plus"),
+        (
+            "minus",
+            "{ 5, 0, -1, 3, 0, 5 }",
+            "{ 3, 2, 5 }",
+            "minus, plus",
+        ),
+    ];
+    for (case, starts, lens, strands) in cases {
+        let text = format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 7 }}, \
+             {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, {{ id str \"bit_score\", \
+             value real {{ 1105, 10, -1 }} }}, {{ id str \"num_ident\", value int 5 }} }}, segs \
+             denseg {{ dim 2, numseg 3, ids {{ local str \"q1\", local str \"s1\" }}, starts \
+             {starts}, lens {lens}, strands {{ {strands}, {strands}, {strands} }} }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{case}: {posts:?}");
+        let value = value.expect("a Seq-align");
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &value)], false);
+        let ds = read[0].dense_seg(false).expect("a Dense-seg");
+        assert_eq!(ds.first_minus, case == "minus", "{case}");
+        let context = HitContext {
+            nucleotide: true,
+            rows_nucleotide: true,
+            matrix: ScoringMatrix::Blosum62,
+            query_length: QUERY.len(),
+            subject_length: SUBJECT.len(),
+            title: b"",
+            translated: None,
+            table: None,
+        };
+        let letters = RowLetters {
+            query: RowSequence {
+                letters: RowSource::Held(QUERY, 0),
+                size: QUERY.len() as u64,
+                protein: false,
+            },
+            subject: RowSequence {
+                letters: RowSource::Held(SUBJECT, 0),
+                size: SUBJECT.len() as u64,
+                protein: false,
+            },
+            codes: codes.display_for_widths(ds.widths),
+        };
+        let mut scratch = HspScratch::new();
+        let hit = pairwise_hit(&read[0], &ds, 0, 0, &context, Some(&letters), &mut scratch)
+            .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
+        assert_eq!((hit.hit.q_start, hit.hit.q_end), (1, 8), "{case}");
+        assert_eq!(hit.query_seq.as_deref(), Some("ACGTA--CG-"), "{case}");
+        assert_eq!(hit.query_stored_gaps, vec![9], "{case}");
+        assert!(hit.subject_stored_gaps.is_empty(), "{case}");
+
+        let mut hits = vec![hit];
+        let no_subject_masks = HashMap::new();
+        let mut html = Vec::new();
+        crate::algorithm::blastp::blast_engine::set_row_masks(
+            &mut hits,
+            Some(&[vec![(7, 7)]][..]),
+            [&no_subject_masks, &no_subject_masks],
+            &crate::seqid::relation::RowPairs::default(),
+            Some(&mut html),
+        );
+        // The `-` stays `-` in lower case; under `-html` the mask's span is its column.
+        assert_eq!(hits[0].query_seq.as_deref(), Some("ACGTA--CG-"), "{case}");
+        let columns = html[0].row(0).map(|(list, _)| {
+            list.iter()
+                .map(|&(from, to, _)| (from, to))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(columns, Some(vec![(9, 9)]), "{case}");
+    }
 }
 
 // `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a

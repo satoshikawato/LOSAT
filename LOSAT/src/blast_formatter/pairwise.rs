@@ -6390,14 +6390,12 @@ fn pairwise_hit(
         };
         let positives = (!context.nucleotide)
             .then(|| row_positives(&query_row, &subject_row, context.matrix, query_case));
-        let [q_gaps, s_gaps] = if context.rows_nucleotide {
-            [Vec::new(), Vec::new()]
-        } else {
-            [
-                stored_gap_columns(ds, &query_row, 0),
-                stored_gap_columns(ds, &subject_row, 1),
-            ]
-        };
+        // The rows' residues shown as `-`, of every program's rows: a nucleotide row past the end
+        // of the Bioseq that NCBI's scope finds for it shows them too (`stored_gap_columns`).
+        let [q_gaps, s_gaps] = [
+            stored_gap_columns(&core.aln, &query_row, 0),
+            stored_gap_columns(&core.aln, &subject_row, 1),
+        ];
         let q_seq = String::from_utf8_lossy(&query_row).into_owned();
         let s_seq = String::from_utf8_lossy(&subject_row).into_owned();
         (
@@ -6498,27 +6496,38 @@ fn pairwise_hit(
     })
 }
 
-/// The columns (0-based) of the alignment of `ds` where the row `letters` of `row` shows a
-/// residue that is the gap character (`-`: a PSSM query's gap residue, a database protein's
-/// stored gap): a `-` in a segment where the row has letters.
-fn stored_gap_columns(ds: &PairDenseg, letters: &[u8], row: usize) -> Vec<u32> {
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-557
+/// The columns (0-based) of the alignment `aln` (the map whose row `letters` of `row` is,
+/// `read_aln_rows`) where the row shows a residue as the gap character (`-`): a `-` in a segment
+/// where the row has letters. That is a PSSM query's gap residue, a database protein's stored
+/// gap, or a position that the row's Bioseq does not hold: `GetWholeAlnSeqString` fills the rest
+/// of a segment past the Bioseq's end with the gap character (a found record shorter than the
+/// Seq-align's row, as a database's record of an archive query's Seq-id). `x_FillLocList` places
+/// a mask by the map (`GetAlnPosFromSeqPos`, the row's starts and lengths), where these columns
+/// are residues (`blast_engine::set_row_masks`). The segments are the map's, in its order: those
+/// of the Dense-seg reversed where its first strand is minus (`hsp_core`, a minus-strand BLASTN
+/// HSP).
+fn stored_gap_columns(aln: &AlnMap<'_>, letters: &[u8], row: usize) -> Vec<u32> {
     if !letters.contains(&b'-') {
         return Vec::new();
     }
-    // The display's segments run in the order of the reversed Dense-seg where its first strand
-    // is minus (a protein row has none).
     let mut columns = Vec::new();
-    let mut column = 0usize;
-    for (seg, &len) in ds.lens().iter().enumerate() {
-        let len = len as usize;
-        if ds.has_letters(seg * 2 + row) {
-            for at in column..column + len {
-                if letters.get(at) == Some(&b'-') {
-                    columns.push(at as u32);
-                }
-            }
+    for (start, len) in aln.letter_segments(row) {
+        let start = (start as usize).min(letters.len());
+        let end = start.saturating_add(len as usize).min(letters.len());
+        let segment = &letters[start..end];
+        if !segment.contains(&b'-') {
+            continue;
         }
-        column += len;
+        columns.extend(
+            segment
+                .iter()
+                .enumerate()
+                .filter(|&(_, &letter)| letter == b'-')
+                .map(|(at, _)| (start + at) as u32),
+        );
     }
     columns
 }

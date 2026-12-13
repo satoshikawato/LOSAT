@@ -1153,6 +1153,18 @@ impl<'d> AlnMap<'d> {
         self.aln_seq_string(row, 0, Some(letters), FnScreenSink(|_, _| {}))
     }
 
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:481-485
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:612-624
+    /// The segments of a map without an anchor where row `row` has letters (`GetStart` is not
+    /// -1), in the map's order: each one's first column (`GetAlnStart`) and its columns
+    /// (`GetLen`).
+    pub(crate) fn letter_segments(&self, row: usize) -> impl Iterator<Item = (u32, u32)> + '_ {
+        debug_assert!(self.anchor.is_none(), "a map without an anchor");
+        (0..self.num_segs)
+            .filter(move |&seg| self.raw_start(row, seg) >= 0)
+            .map(move |seg| (self.aln_start(seg), self.ds.lens[seg]))
+    }
+
     /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular
     /// formats'): `GetSeqString` of each segment that the row is in, in order, from its start to
     /// its start plus its length less 1 (`seq_from - 1` for a segment of 0 letters, in the

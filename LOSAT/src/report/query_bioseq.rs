@@ -2213,7 +2213,8 @@ pub(crate) enum DroppedHit {
     /// The names that the `catch` of the `Hit` writes where its scope's handle or
     /// `GenerateDefline` threw (`Hit` of its Seq-align id alone; `SubjectNames::of_unknown`), with
     /// the sequence's length: the scope no longer holds the query's Bioseq for the id, or the
-    /// load of the id throws (`DroppedLoad::Throws`; `DroppedReport::hit`).
+    /// load of the id throws (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`;
+    /// `DroppedReport::hit`).
     Caught,
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may
@@ -2352,7 +2353,8 @@ impl DroppedReport<'_> {
     /// `blastp::held_report::MadeRecord::of_found`, which takes this answer's place):
     /// - [`DroppedHit::Domain`] where the domain database's data loader may serve a sequence for
     ///   the Seq-align id, or LOSAT cannot tell whether it does (`ScopeDatabase::serves` with
-    ///   `LoaderLoads::Domain`, other than `Served::Nothing` and `Unsure::Utf8`; `x_GetOid`'s rule
+    ///   `LoaderLoads::Domain`, other than `Served::Nothing`, `Served::Throws` of a sequence that
+    ///   the query's catch shows (below) and `Unsure::Utf8`; `x_GetOid`'s rule
     ///   is `ListedTitles::domain_shown`'s, `common::database::loader_oid`; asked only for a
     ///   sequence that the scope of the query's batch found as a query,
     ///   `ListedTitles::refuse_dropped_hits`): NCBI shows the domain database's sequence once
@@ -2379,22 +2381,33 @@ impl DroppedReport<'_> {
     ///   the loader again for the sequence's id, whose load throws as well (probes `o3.*` of line
     ///   PS item PS-FQB-O3; with two batches `two.ps.pz.*`, `two.ps.zp.*`, `two.dl.zp.*`, NCBI
     ///   BLAST+ 2.17.0: the `Hit` of `dual`, Seq-align id `pdb|1AB1|A`, for the query
-    ///   `pdb|1AB1|A`).
+    ///   `pdb|1AB1|A`). So too where the domain loader's load of the Seq-align id throws
+    ///   (`Served::Throws` with `LoaderLoads::Domain`): the scope asks that loader first, the throw
+    ///   ends its walk of the loaders, and the `Hit`'s `catch` writes the sequence (probes
+    ///   `dom.dl.q.*` of PS-FQB-O3: deltablast `-show_domain_hits` with a domain database of
+    ///   `pdbdual`'s sequences, the same `Hit` of `dual`). The report's writer makes the catch's
+    ///   names by the query's own catch alone (`SubjectNameCache::caught`), so such a sequence is
+    ///   refused ([`DroppedHit::Domain`]) where that catch does not hold (a Seq-align id that is
+    ///   the query's by a weak key alone, or a query with a find).
     /// - Else the database's ([`DroppedHit::Database`]).
     pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
         let keys = subject.reported_keys();
+        let caught = self.query.is_some_and(|query| {
+            query.find.is_none() && query.own.is_some_and(|own| keys.own.contains(&own))
+        });
         if let Some(domain) = self.domain {
             match domain.serves(subject.alignment_id(), LoaderLoads::Domain) {
                 Ok(Served::Nothing) => {}
+                // The catch of the domain loader's throw: the query's catch below writes it
+                // (`SubjectNameCache::caught`, which asks no domain database).
+                Ok(Served::Throws(_)) if caught => {}
                 Ok(Served::Unsure(Unsure::Utf8(record))) => {
                     return DroppedHit::DomainUtf8(domain.seqdb.record_oid(record));
                 }
                 _ => return DroppedHit::Domain,
             }
         }
-        if self.query.is_some_and(|query| {
-            query.find.is_none() && query.own.is_some_and(|own| keys.own.contains(&own))
-        }) {
+        if caught {
             return DroppedHit::Caught;
         }
         DroppedHit::Database

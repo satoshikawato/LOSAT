@@ -845,4 +845,4 @@ impl RedoMatch<'_> {
 
 #[cfg(test)]
 #[path = "smith_waterman_tests.rs"]
-mod tests;
+pub(super) mod tests;

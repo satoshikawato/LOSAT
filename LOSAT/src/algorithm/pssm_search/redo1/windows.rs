@@ -10,13 +10,13 @@
 //! `RedoRun` per task, the largest subjects first, with `x_redo_par`'s `x_lpt_order` and
 //! `x_compute_window_lpt`; without the pool, on the calling thread's run, in order), and then the
 //! calling thread replays the window in the loop's order (`replay`). Why the output is the loop's:
-//! - The early termination test. A heap's `ecutoff` is fixed, `n` only grows, and a heap filled
-//!   to its cutoff stays so (`x_redo_par`'s header): for a match's fixed best e-value the test is
-//!   monotone over the replay. A match whose test is true at a window's start is not computed,
-//!   and the replay skips it (asserted). A window of query q changes no heap but q's, and only by
-//!   `would_insert`/`insert`: before the first of them the heaps are those of the window's start,
-//!   where the test was false; after it the replay runs the test again and drops the result of a
-//!   match that it ends, an error included.
+//! - The early termination test. A window is built on the heaps of its start, the loop's there:
+//!   a match with HSPs whose test is false is computed, the others are left out. Only
+//!   `would_insert`/`insert` of the replay change a heap: until the first of them the heaps are
+//!   those of the window's start; after it the replay runs the test on each match with HSPs again,
+//!   as the loop does, drops the result of a computed match that it ends, an error included, and
+//!   redoes a left-out match that it no longer ends on the calling thread on the loop's matrix
+//!   (`WindowJobs::redo_on`).
 //! - The first error. The replay reads the results in the loop's order and returns the first
 //!   error of a match that the test does not end; it reads nothing after it.
 //! - The PSSM that a match finds. NCBI's thread-local copy holds the matrix of the last
@@ -40,10 +40,13 @@
 //! cap of matches at risk (computed while the test may end them at their replay: `may_be_ended`):
 //! `threads` at first, grown by a window's matches at risk after a window that dropped none, and
 //! `threads` again after one that dropped a result (`x_redo_par`'s rule). At one thread a window
-//! computes one match, which its replay never drops, on the calling thread's run in the loop's
-//! order, so the run holds the loop's matrix: the loop's work, no match redone twice. Memory: a
-//! PSSM copy and a gap scratch per task of a window and one for the calling thread, and a window's
-//! results.
+//! computes one match and its other matches with HSPs come before it, so the replay tests no match
+//! again and drops none; the match runs on the calling thread's run in the loop's order, so the
+//! run holds the loop's matrix: the loop's work, one test per match, no match redone twice.
+//! Memory: a PSSM copy and a gap scratch per task of a window and one for the calling thread, a
+//! window's results, and the HSPs of the matches not yet replayed.
+
+use std::ops::Range;
 
 use anyhow::Result;
 
@@ -122,10 +125,11 @@ pub(super) struct Window {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3447-3449,3735-3738
 /// Redoes the matches of query `q_idx` (`matches`, in the order of its preliminary hit list)
-/// window by window with `jobs`, each window replayed in order into `heaps`. `carried` is the
-/// matrix of the one-thread loop's run, kept from one query to the next.
+/// window by window with `jobs`, each window replayed in order into `heaps`; a window's HSPs are
+/// freed after its replay. `carried` is the matrix of the one-thread loop's run, kept from one
+/// query to the next.
 pub(super) fn redo_query(
-    matches: &[Match],
+    matches: &mut [Match],
     q_idx: usize,
     heaps: &mut [BlastCompoHeap],
     limits: WindowLimits,
@@ -156,6 +160,10 @@ pub(super) fn redo_query(
             "one result per computed match"
         );
         let dropped = replay(matches, start..end, q_idx, heaps, carried, window, jobs)?;
+        // The loop frees a match's HSPs after its redo; no window reads them again.
+        for (_, _, hsps) in &mut matches[start..end] {
+            *hsps = Vec::new();
+        }
         cap = if dropped {
             limits.at_risk_jobs
         } else {
@@ -172,7 +180,7 @@ pub(super) fn redo_query(
 /// computes: those with HSPs whose early termination test is false now, at most `jobs`, and a
 /// match at risk only while the window holds fewer than `cap` of them (a window computes at least
 /// one match). A match with HSPs is tested once here, unless it is at risk and goes to the next
-/// window.
+/// window (and again at the replay once a heap may have changed).
 fn build_window(
     matches: &[Match],
     start: usize,
@@ -230,7 +238,7 @@ fn may_be_ended(best_evalue: f64, q_idx: usize, heaps: &[BlastCompoHeap], before
 /// whether it dropped a computed result.
 fn replay(
     matches: &[Match],
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
     q_idx: usize,
     heaps: &mut [BlastCompoHeap],
     carried: &mut MatrixOf,
@@ -242,50 +250,80 @@ fn replay(
     let mut dropped = false;
     let mut from = range.start;
     for (&position, computed) in window.computed.iter().zip(window.results.drain(..)) {
-        debug_assert!(
-            skipped_by_the_loop(&matches[from..position], heaps),
-            "a match that the window did not compute is one that the loop skips"
-        );
+        let left_out = from..position;
+        replay_left_out(matches, left_out, q_idx, heaps, carried, &mut changed, jobs)?;
         from = position + 1;
         let matched = &matches[position];
-        let (oid, best_evalue, _) = *matched;
+        let &(oid, best_evalue, _) = matched;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3532
         if changed && early_termination(best_evalue, heaps) {
             dropped = true;
             continue;
         }
-        let Computed {
-            redone, adjusted, ..
-        } = if computed.read_found && !same_matrix(computed.found, *carried) {
+        let computed = if computed.read_found && !same_matrix(computed.found, *carried) {
             jobs.redo_on(matched, *carried)
         } else {
             computed
         };
-        let redone = redone?;
-        *carried = adjusted.or(*carried);
-        let Some((hsp_list, best_score, best_evalue)) = redone else {
-            continue;
-        };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3705-3720
-        let heap = &mut heaps[q_idx];
-        changed = true;
-        if heap.would_insert(best_evalue, best_score, oid) {
-            heap.insert(hsp_list, best_evalue, best_score, oid);
-        }
+        take_redo(computed, oid, &mut heaps[q_idx], carried, &mut changed)?;
     }
-    debug_assert!(
-        skipped_by_the_loop(&matches[from..range.end], heaps),
-        "a match that the window did not compute is one that the loop skips"
-    );
+    let left_out = from..range.end;
+    replay_left_out(matches, left_out, q_idx, heaps, carried, &mut changed, jobs)?;
     Ok(dropped)
 }
 
-/// Whether the one-thread loop skips each of `matches` on `heaps`: no HSPs, or the early
-/// termination test true. No NCBI counterpart: a check of the windows.
-fn skipped_by_the_loop(matches: &[Match], heaps: &[BlastCompoHeap]) -> bool {
-    matches
-        .iter()
-        .all(|(_, best_evalue, hsps)| hsps.is_empty() || early_termination(*best_evalue, heaps))
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3532
+/// The replay of `left_out`, matches of the window that it did not compute (their test was true
+/// at its start): once a heap may have changed, the loop tests a match with HSPs again, and one
+/// that the test no longer ends is redone on the calling thread on the loop's matrix. Before, the
+/// heaps are those of the window's start, and nothing is tested.
+fn replay_left_out(
+    matches: &[Match],
+    left_out: Range<usize>,
+    q_idx: usize,
+    heaps: &mut [BlastCompoHeap],
+    carried: &mut MatrixOf,
+    changed: &mut bool,
+    jobs: &mut dyn WindowJobs,
+) -> Result<()> {
+    if !*changed {
+        return Ok(());
+    }
+    for matched in &matches[left_out] {
+        let (oid, best_evalue, hsps) = matched;
+        if hsps.is_empty() || early_termination(*best_evalue, heaps) {
+            continue;
+        }
+        let computed = jobs.redo_on(matched, *carried);
+        take_redo(computed, *oid, &mut heaps[q_idx], carried, changed)?;
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3705-3720
+/// Takes the redo of a match of subject `oid` in the loop's order: its error ends the redo; its
+/// matrix becomes the loop's (`carried`); its list goes into the query's `heap` where
+/// `would_insert` says so, after which a heap may have changed (`changed`).
+fn take_redo(
+    computed: Computed,
+    oid: u32,
+    heap: &mut BlastCompoHeap,
+    carried: &mut MatrixOf,
+    changed: &mut bool,
+) -> Result<()> {
+    let Computed {
+        redone, adjusted, ..
+    } = computed;
+    let redone = redone?;
+    *carried = adjusted.or(*carried);
+    let Some((hsp_list, best_score, best_evalue)) = redone else {
+        return Ok(());
+    };
+    *changed = true;
+    if heap.would_insert(best_evalue, best_score, oid) {
+        heap.insert(hsp_list, best_evalue, best_score, oid);
+    }
+    Ok(())
 }
 
 /// Whether two matrices are the same: the same probabilities, bit for bit.

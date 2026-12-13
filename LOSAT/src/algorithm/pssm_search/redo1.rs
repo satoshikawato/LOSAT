@@ -530,12 +530,12 @@ impl PssmRedo1<'_> {
         for q_idx in 0..preliminary_hit_lists.len() {
             // A list's HSPs as the redo reads them (`s_ResultHspToDistinctAlign`), with its
             // subject and best e-value, in the order of the sorted preliminary hit list.
-            let matches = take_preliminary_matches(
+            let mut matches = take_preliminary_matches(
                 &mut preliminary_hit_lists[q_idx],
                 &mut compact_hit_lists[q_idx],
             );
             windows::redo_query(
-                &matches,
+                &mut matches,
                 q_idx,
                 &mut heaps,
                 limits,

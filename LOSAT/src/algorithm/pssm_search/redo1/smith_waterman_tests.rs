@@ -21,12 +21,12 @@ use crate::stats::KarlinParams;
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 
-fn encode(text: &str) -> Vec<u8> {
+pub(in super::super) fn encode(text: &str) -> Vec<u8> {
     text.bytes().map(aa_char_to_ncbistdaa).collect()
 }
 
 /// The matrix information of a profile whose frequency ratios are all 0.
-fn info_of(consensus: &[u8]) -> PosMatrixInfo {
+pub(in super::super) fn info_of(consensus: &[u8]) -> PosMatrixInfo {
     let sbp = crate::algorithm::pssm_search::in_pssm::score_block(
         ScoringMatrix::Blosum62,
         KarlinBlk {
@@ -646,7 +646,9 @@ fn the_evalue_of_a_score_is_karlin_altschuls() {
 
 /// BLOSUM62's rows of `consensus`'s letters: the PSSM as psiblast's redo reads it without
 /// composition-based statistics (the search's rows, unscaled).
-fn blosum62_rows(consensus: &[u8]) -> Vec<[i32; crate::core::blast_util::BLASTAA_SIZE]> {
+pub(in super::super) fn blosum62_rows(
+    consensus: &[u8],
+) -> Vec<[i32; crate::core::blast_util::BLASTAA_SIZE]> {
     consensus
         .iter()
         .map(|&q| {
@@ -857,7 +859,10 @@ fn psiblast_redo_fails_or_never_ends_at_both_scales() {
 
 /// A subject list of the redo's stream (`BlastpHspList`, 1-based starts as the search hands them
 /// over) with one HSP per pair of query and subject ranges.
-fn prelim_list(oid: u32, ranges: &[((i32, i32), (i32, i32))]) -> BlastpHspList {
+pub(in super::super) fn prelim_list(
+    oid: u32,
+    ranges: &[((i32, i32), (i32, i32))],
+) -> BlastpHspList {
     BlastpHspList {
         oid,
         query_index: 0,

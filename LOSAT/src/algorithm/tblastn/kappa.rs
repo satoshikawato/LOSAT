@@ -103,8 +103,8 @@ pub(super) fn reap_contained_postredo_hsps(hsps: &mut Vec<(usize, GappedHsp)>) -
         return (0..hsps.len()).collect();
     }
     // No NCBI counterpart: LOSAT_X_TBNREAPIDX gives the same answers from an index by subject start
-    // for a list of `X_REAP_INDEX_FROM` HSPs or more (`kappa/x_reap_index.rs`).
-    let keep = if x_reap_index::x_indexed(hsps.len()) {
+    // (`kappa/x_reap_index.rs`); `=0` runs NCBI's loop.
+    let keep = if x_reap_index::x_reap_idx_on() {
         x_reap_index::x_reap_keep(hsps)
     } else {
         reap_keep(hsps)

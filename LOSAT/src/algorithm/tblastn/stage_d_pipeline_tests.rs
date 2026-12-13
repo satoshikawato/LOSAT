@@ -3598,16 +3598,28 @@ fn the_redo_lpt_order_takes_the_wanted_matches_largest_first() {
 // EXPERIMENT (LOSAT_X_TBNREDOLPT): the scope returns what the `par_iter` path returns for the
 // same chunk (`Some(run(match))` where wanted, `None` elsewhere, by index), runs each wanted
 // match once, and gives each task one worker of its own; also when a match runs nested
-// parallel work, where a thread that waits in it may run another task's loop.
+// parallel work, where a thread that waits in it may run another task's loop. The chunks
+// include those with no match and with one match to redo (which took the `par_iter` until
+// 2026-12-13).
 #[cfg(feature = "parallel")]
 #[test]
 fn the_redo_lpt_scope_returns_the_par_iter_results_by_index() {
     let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
     for threads in [2, 3, 7, 17] {
         crate::utils::threading::with_search_pool(threads, "tblastn", |pool| {
-            for matches in [0_usize, 1, 2, 5, 40, 256] {
+            let chunks = [0_usize, 1, 2, 5, 40, 256].into_iter().flat_map(|matches| {
+                // Random wanted matches, none, and only the middle one.
+                [0, 1, 2].map(|pattern| (matches, pattern))
+            });
+            for (matches, pattern) in chunks {
                 let hsps: Vec<usize> = (0..matches).map(|_| rng.below(50)).collect();
-                let wanted: Vec<bool> = (0..matches).map(|_| rng.below(5) != 0).collect();
+                let wanted: Vec<bool> = (0..matches)
+                    .map(|index| match pattern {
+                        0 => rng.below(5) != 0,
+                        1 => false,
+                        _ => index == matches / 2,
+                    })
+                    .collect();
                 let order = x_redo_lpt_order(&wanted, |index| hsps[index]);
                 // Each worker records the matches it ran.
                 let workers: Vec<std::sync::Mutex<Vec<usize>>> =
@@ -3628,7 +3640,10 @@ fn the_redo_lpt_scope_returns_the_par_iter_results_by_index() {
                         .map(|(index, &wanted)| wanted.then(|| run(index)))
                         .collect()
                 });
-                assert_eq!(results, par_iter, "threads {threads} matches {matches}");
+                assert_eq!(
+                    results, par_iter,
+                    "threads {threads} matches {matches} pattern {pattern}"
+                );
                 let ran: Vec<Vec<usize>> = workers
                     .into_iter()
                     .map(|worker| worker.into_inner().unwrap())
@@ -3684,4 +3699,23 @@ fn a_panicking_redo_match_propagates_and_the_pool_stays_usable() {
         })
         .expect("a pool");
     }
+}
+
+// LOSAT_X_TBNLOOPFREE: the serial loop over the subjects (one thread, one subject, a query batch
+// beside others, a build without threads) frees what its thread kept between subjects when it
+// ends, as the flow's loops do (x_oid_flow_tests.rs); with `=0` the thread keeps it.
+#[test]
+fn a_serial_loop_frees_its_kept_frames_when_it_ends() {
+    use crate::algorithm::tblastn::x_subject_translate::{x_kept_frames, x_reuse_frame};
+    std::thread::spawn(|| {
+        x_reuse_frame(vec![0; 64]);
+        assert_eq!(x_kept_frames(), 1);
+        x_loop_free();
+        assert_eq!(x_kept_frames(), usize::from(!x_loop_free_on()));
+        // A thread that kept nothing (and holds no block) frees nothing.
+        x_loop_free();
+        assert_eq!(x_kept_frames(), usize::from(!x_loop_free_on()));
+    })
+    .join()
+    .unwrap();
 }

@@ -207,7 +207,8 @@ fn a_nested_call_does_not_disturb_the_block_of_the_outer_one() {
 }
 
 /// A thread that searches a chunk of subjects lets its block go with the chunk, and so does an
-/// inner chunk; the block is the grid's whole block wherever the chunk ends, and while another
+/// inner chunk and the end of a loop over the subjects (`x_plan_release`, also when the thread
+/// holds no block); the block is the grid's whole block wherever the chunk ends, and while another
 /// thread holds it a chunk takes it again without a read.
 #[test]
 fn a_block_goes_with_the_chunk_of_its_thread() {
@@ -234,14 +235,14 @@ fn a_block_goes_with_the_chunk_of_its_thread() {
         seen
     };
     let reads = || stream.block_reads.load(Ordering::Relaxed);
-    // Outside a chunk the block stays.
+    // Outside a chunk the block stays until the thread lets it go (the end of its loop over the
+    // subjects).
     ask(first);
     assert!(held().is_some());
-    X_PLAN_BLOCK.with(std::cell::Cell::take);
-    // `None` with LOSAT_X_TBNPLANCUT=0, as in the gate's arm of the switches off.
-    let Some(chunk) = x_plan_chunk() else {
-        return;
-    };
+    x_plan_release();
+    assert!(held().is_none(), "the end of a loop lets the block go");
+    x_plan_release();
+    let chunk = x_plan_chunk();
     let before = reads();
     ask(first);
     let other = held().expect("the chunk's block");
@@ -255,7 +256,6 @@ fn a_block_goes_with_the_chunk_of_its_thread() {
     assert!(Arc::ptr_eq(&held().unwrap(), &other));
     drop(chunk);
     assert!(held().is_none());
-    assert_eq!(X_PLAN_CHUNKS.with(std::cell::Cell::get), 0);
     assert_eq!(reads(), before + 1, "taken from the thread that holds it");
     drop(other);
     ask(first);

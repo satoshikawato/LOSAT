@@ -509,7 +509,6 @@ export LOSAT_X_TBNLOOPFREE=1
 export LOSAT_X_TBNLUTLEAN=1
 export LOSAT_X_TBNOWNPOOLS=1
 export LOSAT_X_TBNPAIRCAP=1
-export LOSAT_X_TBNPLANCUT=1
 export LOSAT_X_TBNREAPIDX=1
 export LOSAT_X_TBNREDOLPT=1
 export LOSAT_X_TBNSCANBYTE=1
@@ -6030,9 +6029,9 @@ Scheduling (each value computed by one thread with the original function; order 
   AVX2 form of the loop (`vpgatherdd` of the presence words) cut instructions by a third but was 2-7
   % slower (IPC 3.6 -> 2.3) and is not used.
 - `LOSAT_X_TBNFLOWHELP=1` tblastn (speed; in the strict set from the pull request that added it, 2026-10-23;
-  `=0` turns it off; a number from 2 to 1,000,000 sets the wait below in microseconds;
-  acts where the subject flow of `TBNOIDNEXT` runs: 2+ threads and several subjects; `tblastn/x_oid_flow.rs`
-  `wait`): a thread that waits in the flow after the start runs the pool's jobs meanwhile (`rayon::yield_now`)
+  `=0` turns it off; every wait of the subject flow of `TBNOIDNEXT` (2+ threads and several subjects; outside the
+  flow no thread waits); `tblastn/x_oid_flow.rs` `wait`; class always since 2026-12-13, when the number variable
+  (2 to 1,000,000 us) of the wait below became the constant `X_FLOW_HELP_WAIT`, 100 us): a thread that waits in the flow after the start runs the pool's jobs meanwhile (`rayon::yield_now`)
   instead of sleeping on the flow's condition: the thread that owns the search when the next chunk in OID order
   is not finished and every chunk it could take is taken, and a thread of the pool when the window of
   `4 * threads` chunks is full. When the pool has no pending job the thread waits for a change of the flow (a
@@ -6157,9 +6156,11 @@ Scheduling (each value computed by one thread with the original function; order 
   reports are the same (unit tests `the_redo_lpt_order_takes_the_wanted_matches_largest_first`,
   `the_redo_lpt_scope_returns_the_par_iter_results_by_index`, `a_panicking_redo_match_propagates_and_the_pool_stays_usable`;
   `tests/tblastn_redo_lpt.rs`). NCBI runs the same matches in one `omp for schedule(static)` (`blast_kappa.c`
-  3448-3451), whose fixed shares have the same problem. Conditional: two or more threads and two or more matches,
-  on each chunk with two or more matches to redo (`x_reach!`); one thread (also each query batch searched side by
-  side with others, on one thread) keeps the loop on the calling thread. Until 2026-10-27 a pool of more than 16
+  3448-3451), whose fixed shares have the same problem. Every chunk of the redo on the pool (two or more threads and
+  two or more matches) runs it since 2026-12-13, also a chunk with no match or one match to redo (no task or one
+  task, as the `par_iter` had; until then such a chunk kept the `par_iter`, the reference side of `x_reach!`); one
+  thread or one match (also each query batch searched side by side with others, on one thread) keeps the loop on the
+  calling thread, the redo's own choice of no pool, not this switch's. Until 2026-10-27 a pool of more than 16
   threads kept the `par_iter` too (the last part of this entry). Measured 2026-10-25 on the workstation (2x Xeon
   Gold 6338, cores warmed 3 s before each run, pairs alternating in order, `perf stat` walls; the first commit of
   the pull request that added it against its base 313fd4e7; every output of a case the same bytes in both arms),
@@ -6356,8 +6357,9 @@ Scheduling (each value computed by one thread with the original function; order 
   every subject, about 800), the 16S set 134 -> 19 and 152 -> 38 MiB (NCBI 9 and 11), the 5,000
   cDNAs at 8 threads 70 -> 37 MiB (NCBI 16). Before (dev 23db0a4f, `TBNSSIDE=0` (a variable that graduated 2026-10-22) against the
   default, 38 pairs): x0.980-0.994 at 4, 8 and 16 threads on the two large sets, no pair slower.
-- `LOSAT_X_TBNPLANCUT=1` tblastn (memory; in the strict set from the pull request that added it, 2026-11-01; `=0`
-  turns it off; `common/x_db_stream.rs` `x_plan_chunk`, `XDbStream::with_block`; `tblastn/x_oid_flow.rs` `search_chunk`):
+- `LOSAT_X_TBNPLANCUT` (removed 2026-12-13: merged into `LOSAT_X_TBNLOOPFREE`, whose `=0` now also keeps the block
+  past the chunk; a run ignores the variable. Before: tblastn, memory; in the strict set from the pull request that
+  added it, 2026-11-01; `=0` turned it off; `common/x_db_stream.rs` `x_plan_chunk`, `XDbStream::with_block`; `tblastn/x_oid_flow.rs` `search_chunk`):
   a thread that searches a chunk of subjects of a `-db` stream lets its block of 256 KiB of the sequence file go when
   the chunk is searched. A chunk holds the file's bytes / (16 x the threads), about 40 KiB at 48 threads on a 30 MB
   sequence file, and a thread's next chunk is about a sixteenth of the file further on: past 4 MiB of file it is
@@ -6369,8 +6371,9 @@ Scheduling (each value computed by one thread with the original function; order 
   block cut at a chunk's end would be the thread's own read again, so the block is the grid's whole block.
   The sequences are the same bytes wherever the block ends, so no report changes; outside a chunk (one thread, one
   subject) nothing changes. Unit test `a_block_goes_with_the_chunk_of_its_thread`;
-  `tests/tblastn_db_stream.rs` `a_block_that_goes_with_its_chunk_gives_the_same_reports`.
-  Reach: `-db` with 2+ threads and several subjects, the block reads of a chunk.
+  `tests/tblastn_db_stream.rs` `buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports` (until 2026-12-13
+  `a_block_that_goes_with_its_chunk_gives_the_same_reports`, merged into it).
+  Reach until 2026-12-13: `-db` with 2+ threads and several subjects, the block reads of a chunk.
   Measured 2026-11-02 on the workstation (2x Xeon Gold 6338; base dev 71837aa5; every output of a case the same
   bytes in every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, at most 16
   CPUs for every run, medians of the pairs in rotating order, NCBI BLAST+ 2.17.0 in the same rounds): `dmel_b4.faa` x
@@ -6388,10 +6391,13 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.9941; AP027131 `-subject`, which does not run this code, at 1 / 16 / 32 x0.9994 / x1.0007 / x1.0072 (`=0` x0.9983 /
   x0.9979 / x1.0115; cycles x0.9986 / x0.9983 / x1.0004).
 - `LOSAT_X_TBNLOOPFREE=1` tblastn (memory; in the strict set from the pull request that added it, 2026-11-02; `=0`
-  turns it off; `tblastn/x_oid_flow.rs` `x_loop_free`, called where `XOidFlow::work` returns and after the owner's
-  reduction in `stage_d_pipeline.rs`): where the subject flow runs (2+ threads and several subjects: `-db`, or
-  `-subject` with several subjects), a thread whose loop over the chunks of subjects ends frees the buffers it kept from
-  one subject to the next: the unit path's diagonal table, offset pairs, initial hits and gapped alignment scratch
+  turns it off; `tblastn/stage_d_pipeline.rs` `x_loop_free`, called where `XOidFlow::work` returns, after the owner's
+  reduction and after the serial loop of `run_preliminary_subjects_into`): every loop over the subjects (since
+  2026-12-13; until then only where the subject flow runs, 2+ threads and several subjects, the reference side of
+  `x_reach!` being one thread, one subject, a query batch beside others and builds without threads) ends with its
+  thread freeing its block of a `-db` stream's sequence file (`x_db_stream::x_plan_release`; the block that went with
+  each chunk of the flow under `LOSAT_X_TBNPLANCUT`, merged here 2026-12-13, goes with it under this switch,
+  `x_plan_chunk`) and the buffers it kept from one subject to the next: the unit path's diagonal table, offset pairs, initial hits and gapped alignment scratch
   (`search_gapped.rs` `XUnitBuffers`), the frames kept for the next plan (`x_subject_translate.rs`) and the letter
   buffer (`x_subject_store.rs`). Kept, they stayed in the thread's heap through the
   query batch's redo (or traceback), under its blocks, until the next batch's loop made use of them again (48 threads
@@ -6404,9 +6410,10 @@ Scheduling (each value computed by one thread with the original function; order 
   the same table, and building them again in each flow cost more than they hold (`dmel_b4.faa` x 81 KB at 32 threads:
   instructions x1.012 and 1,600 more voluntary context switches, wall about 10 ms of 90). One flow runs per query batch searched on a pool (per query chunk of a split batch), so a thread frees
   and makes its buffers once per batch. Unit test `a_thread_frees_its_kept_frames_when_its_loop_ends`;
-  `tests/tblastn_db_stream.rs` `buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports` (query batches
+  `a_serial_loop_frees_its_kept_frames_when_it_ends`;
+  `tests/tblastn_db_stream.rs` `buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports` (one thread; query batches
   searched one after another on one pool, side by side, and on their own pools).
-  Reach: where the subject flow runs (new) or not (ref), recorded where the flow is chosen.
+  Reach: class always since 2026-12-13 (every loop over the subjects frees; no `x_reach!`).
   Measured 2026-11-02 on the workstation (2x Xeon Gold 6338; base dev d955d8df; every output of a case the same bytes
   in every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, at most 16 CPUs for
   every run, medians of the pairs in rotating order, NCBI BLAST+ 2.17.0 in the same rounds): `dmel_b4.faa` x zebrafish
@@ -6791,7 +6798,7 @@ Scheduling (each value computed by one thread with the original function; order 
   HSP against every earlier one, so a match with tens of thousands of HSPs costs the square of that: the B11h probe
   (35 human proteins x the human genome `-db` at 8 threads, session 10 of v4-B10) counted 21.11 G iterations, 3.48 ns
   each (73.6 thread-s, about 10 % of the user time once `TBNLINKSETS` had cut the linking). With the switch a list of
-  32 HSPs or more (`X_REAP_INDEX_FROM`) keeps the HSPs it has kept so far in a `BTreeSet` of (context, frame, subject
+  32 HSPs or more (`X_REAP_INDEX_FROM`; every list since 2026-12-13) keeps the HSPs it has kept so far in a `BTreeSet` of (context, frame, subject
   start, position), and each HSP tests only those whose subject start lies in [max(start, end) - dmax, min(start,
   end)] (dmax: the largest `s_end - s_start` kept so far), with NCBI's whole test, the score included: an HSP that
   contains both end points starts at or before both and ends at or after both, so it lies in that range. The answer
@@ -6805,9 +6812,9 @@ Scheduling (each value computed by one thread with the original function; order 
   same answers: an HSP inside a reaped one is inside the HSP that reaped it; `tests/tblastn_reap_idx.rs`: four
   AP027131 proteins with long redo lists and one with a short list against the AP027133 genome, the switch on and
   off at 1 and 2 threads, both sides reached). The probe's shadow of this index (the same range and order, lowest
-  start first) visited 6,326 candidates in 0.30 thread-s with no answer differing. Shorter lists keep NCBI's loop.
-  Conditional: the new side is a match whose redo gives 32 HSPs or more (`x_reach!`, once per match), the reference
-  side one with 2 to 31. Cost and floor: the reap was 73.6 thread-s (the probe) of the 706-730 s of user time of the
+  start first) visited 6,326 candidates in 0.30 thread-s with no answer differing. Every list runs the index since
+  2026-12-13; until then a list shorter than 32 HSPs (`X_REAP_INDEX_FROM`) kept NCBI's loop (the reference side of
+  `x_reach!`), a threshold never measured around 32; `=0` keeps NCBI's loop for every list. Cost and floor: the reap was 73.6 thread-s (the probe) of the 706-730 s of user time of the
   35 proteins at 8 threads after `TBNLINKSETS` (here user 730 -> 662 s); the floor is the index, about 0.3 thread-s.
   Measured 2026-10-26 on the workstation (2x Xeon Gold 6338, cores warmed 3 s
   before each run, pairs alternating in order, `perf stat` walls; base f5326a59; every output of a case the same

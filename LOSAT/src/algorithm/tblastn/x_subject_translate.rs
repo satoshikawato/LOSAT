@@ -456,9 +456,8 @@ thread_local! {
     static X_FRAMES: std::cell::RefCell<Vec<Vec<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Frees the frames this thread keeps for its next plan, at the end of its loop over the chunks
-/// of the subject flow (`x_oid_flow::x_loop_free`, LOSAT_X_TBNLOOPFREE).
-#[cfg(feature = "parallel")]
+/// Frees the frames this thread keeps for its next plan, at the end of its loop over the
+/// subjects (`stage_d_pipeline::x_loop_free`, LOSAT_X_TBNLOOPFREE).
 pub(super) fn x_free_kept_frames() {
     let _ = X_FRAMES.try_with(|frames| {
         if let Ok(mut frames) = frames.try_borrow_mut() {
@@ -468,7 +467,7 @@ pub(super) fn x_free_kept_frames() {
 }
 
 /// The number of frames this thread keeps for its next plan.
-#[cfg(all(test, feature = "parallel"))]
+#[cfg(test)]
 pub(super) fn x_kept_frames() -> usize {
     X_FRAMES.with(|frames| frames.borrow().len())
 }

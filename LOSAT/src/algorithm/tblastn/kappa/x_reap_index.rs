@@ -9,37 +9,24 @@
 //! thread-s with the same answers. The answer for an HSP is whether some earlier HSP still kept,
 //! of the same context and frame, contains both of its end points (`CONTAINED_IN_HSP`,
 //! `blast_hits_priv.h` 65-70) and scores at least as much; it does not depend on the order the
-//! earlier HSPs are met in, so the index may meet them in any order. Lists shorter than
-//! `X_REAP_INDEX_FROM` HSPs keep NCBI's loop.
+//! earlier HSPs are met in, so the index may meet them in any order. Every list of two HSPs or
+//! more takes the index (since 2026-12-13; until then lists shorter than 32 HSPs kept NCBI's loop);
+//! `LOSAT_X_TBNREAPIDX=0` runs NCBI's loop (`reap_keep` in `kappa.rs`).
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use super::GappedHsp;
 
-/// The list length from which the reap takes the index.
-pub(super) const X_REAP_INDEX_FROM: usize = 32;
-
 // No NCBI counterpart: reads the switch once; it does not change any value NCBI computes.
 /// Whether the reap takes the index (`LOSAT_X_TBNREAPIDX`, read once; a unit test sets it per test
 /// thread).
-fn x_reap_idx_on() -> bool {
+pub(super) fn x_reap_idx_on() -> bool {
     #[cfg(test)]
     if let Some(on) = tests::X_ON.get() {
         return on;
     }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNREAPIDX"))
-}
-
-/// Whether the reap of a list of `len` HSPs takes the index (the switch on and `len` at least
-/// `X_REAP_INDEX_FROM`); records the side with `LOSAT_X_REACH`.
-pub(super) fn x_indexed(len: usize) -> bool {
-    if !x_reap_idx_on() {
-        return false;
-    }
-    let indexed = len >= X_REAP_INDEX_FROM;
-    crate::utils::xreach::x_reach!("LOSAT_X_TBNREAPIDX", indexed);
-    indexed
 }
 
 /// `CONTAINED_IN_HSP` of both end points of `inner` in `outer`, and `inner.score <= outer.score`

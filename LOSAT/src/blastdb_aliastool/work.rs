@@ -635,7 +635,8 @@ pub(crate) fn alias_mode(
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:519-546
 // An empty list posts a warning, which blastdb_aliastool's post level does not show, and writes
-// nothing. A file that does not open drops the writes.
+// nothing. A file that does not open drops the writes. The `CNcbiOfstream` is in text mode
+// (blastdb_aliastool.cpp:531): on Windows each line ends in `\r\n`.
 /// `x_AddVDBsToAliasFile`: the VDB names appended to the alias file `filename` (`append`), or a
 /// new VDB alias file with its header and `title` (none when empty).
 fn add_vdbs(
@@ -670,7 +671,7 @@ fn add_vdbs(
         .append(append)
         .truncate(!append)
         .open(path_of_bytes(filename))
-        .and_then(|mut file| file.write_all(&text));
+        .and_then(|mut file| file.write_all(&LineEnds::HOST.text_file_bytes(&text)));
     // NCBI's `ofstream` drops a failure (a closed pipe ends it by SIGPIPE); the run's end reports
     // both (`OpenFiles::note_write`).
     let _ = args.files().note_write(written);

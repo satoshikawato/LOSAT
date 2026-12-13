@@ -360,7 +360,10 @@ fn new_style(
             return Ok(1);
         }
         let super_header = SuperHeader { num_seq, num_vol };
-        match super_header.save(&[dbv_name.as_slice(), b".shd"].concat()) {
+        match super_header.save(
+            &[dbv_name.as_slice(), b".shd"].concat(),
+            options.text_line_ends,
+        ) {
             StreamEnd::Written => {}
             StreamEnd::Closed => return Err(Failure::ClosedPipe),
             StreamEnd::Failed => args.files().note_failed_write(),

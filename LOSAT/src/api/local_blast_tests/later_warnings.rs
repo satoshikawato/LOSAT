@@ -75,7 +75,7 @@ impl Search {
         } = crate::api::input::read_search_inputs(
             program,
             &command(),
-            Some(false),
+            Some(crate::api::input::RecordFiles::default()),
             true,
             &std::fs::read(&self.query.0).expect("query"),
             &std::fs::read(&self.subject.0).expect("subject"),

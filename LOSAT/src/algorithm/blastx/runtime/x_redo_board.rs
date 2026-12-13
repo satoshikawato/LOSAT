@@ -280,19 +280,19 @@ impl XRedoBoard {
                 worker.0.x_rebind(template);
                 worker
             }
-            None => super::XKappaWorker(Box::new(template.build())),
+            None => super::XKappaWorker(template.build()),
         }
     }
 
     /// Moves the batch owner's already-initialized `KappaState` into the current pool thread's
     /// slot if that slot is still empty (otherwise drops `state` immediately so it does not sit
     /// unused alongside the thread's already-grown worker).
-    pub(super) fn seed_thread_worker(&self, mut state: KappaState) {
+    pub(super) fn seed_thread_worker(&self, mut state: Box<KappaState>) {
         if let Some((_, slot)) = self.current_thread_slot() {
             let mut guard = slot.lock();
             if guard.is_none() {
                 state.x_set_matrix(None);
-                *guard = Some(super::XKappaWorker(Box::new(state)));
+                *guard = Some(super::XKappaWorker(state));
             }
         }
     }

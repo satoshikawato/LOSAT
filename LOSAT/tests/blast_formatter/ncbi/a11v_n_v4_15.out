@@ -1,0 +1,125 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "subjects": [
+          "LOCUSV.1",
+          "LOCUSV.3",
+          "LOCUSV.2",
+          "LOCUSV.3"
+        ]
+      },
+      "params": {
+        "expect": 10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "L;m;"
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "nql",
+            "query_title": "local query",
+            "query_len": 1020,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb|LOCUSV.2|",
+                    "accession": "LOCUSV",
+                    "title": "second version"
+                  }
+                ],
+                "len": 1020,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 1884.7,
+                    "score": 1020,
+                    "evalue": 0,
+                    "identity": 1020,
+                    "query_from": 1,
+                    "query_to": 1020,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 1020,
+                    "hit_strand": "Plus",
+                    "align_len": 1020,
+                    "gaps": 0,
+                    "qseq": "TTCTGGTGCATGAACCTGGACGGTCTGGCTCACGAAATCATGCCGAAAGACTGGACCTGGTACGCTGACCACCCGATGCACGGTGACCACCACAACGACAAATGGCTGAAATGGTTCGACTACAAACGTGTTATGTTCCTGTGCAACTGCGTTCGTGTTCACCAGGGTACCTTCGAACAGATCGACGCTGACCCGTCTTACTTCAAACACTACCGTATGCACGACACCCTGCACGGTTGCATCTTCAACATCAACGCTCAGAAAGCTAAAATCTCTCAGCGTCAGCGTTCTAACTCTCCGGACTCTGTTCTGCAGCAGGTTCCGATGCAGTGGGCTCGTTGGATGCTGTCTGTTACCATGGACTCTAACACCTTCAACCACCGTTACAACCACTGCCTGATGACCCTGTTCAAATACTGGGACCACCACCACTCTTGCCACATGGACACCCGTCACGCTGGTATCTGCTGGTCTCACCAGTCTTGGCAGAAATCTCAGATCGTTCCGTACTGCATCGTTCCGATGGTTCTGGTTTCTGCTCAGGGTTGGATGCCGAACGAACTGGGTGGTCACACCTGCCACCTGGCTAACCAGGAATGCTCTCCGTGGATGTACACCATGAAATGGGCTCTGACCCCGTCTGACATCTTCAACGCTCCGAAATCTACCGGTCACCTGGGTAAAGACCTGCACATCAAACACATCTCTTGCGGTTTCTTCTGCTGCCGTCGTCGTGGTGTTGACCGTTTCATGGCTAAATGCCTGCTGTTCATCGACCTGCCGCCGACCTGGTCTATGTACGCTTGGGAATGCATCATCGCTCAGGGTGCTCTGATCGCTCCGGCTGAAACCTTCCTGGCTAACGTTATGGAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTGCTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAAATGGACACCAAAGACTGGATCTACCCGTGC",
+                    "hseq": "TTCTGGTGCATGAACCTGGACGGTCTGGCTCACGAAATCATGCCGAAAGACTGGACCTGGTACGCTGACCACCCGATGCACGGTGACCACCACAACGACAAATGGCTGAAATGGTTCGACTACAAACGTGTTATGTTCCTGTGCAACTGCGTTCGTGTTCACCAGGGTACCTTCGAACAGATCGACGCTGACCCGTCTTACTTCAAACACTACCGTATGCACGACACCCTGCACGGTTGCATCTTCAACATCAACGCTCAGAAAGCTAAAATCTCTCAGCGTCAGCGTTCTAACTCTCCGGACTCTGTTCTGCAGCAGGTTCCGATGCAGTGGGCTCGTTGGATGCTGTCTGTTACCATGGACTCTAACACCTTCAACCACCGTTACAACCACTGCCTGATGACCCTGTTCAAATACTGGGACCACCACCACTCTTGCCACATGGACACCCGTCACGCTGGTATCTGCTGGTCTCACCAGTCTTGGCAGAAATCTCAGATCGTTCCGTACTGCATCGTTCCGATGGTTCTGGTTTCTGCTCAGGGTTGGATGCCGAACGAACTGGGTGGTCACACCTGCCACCTGGCTAACCAGGAATGCTCTCCGTGGATGTACACCATGAAATGGGCTCTGACCCCGTCTGACATCTTCAACGCTCCGAAATCTACCGGTCACCTGGGTAAAGACCTGCACATCAAACACATCTCTTGCGGTTTCTTCTGCTGCCGTCGTCGTGGTGTTGACCGTTTCATGGCTAAATGCCTGCTGTTCATCGACCTGCCGCCGACCTGGTCTATGTACGCTTGGGAATGCATCATCGCTCAGGGTGCTCTGATCGCTCCGGCTGAAACCTTCCTGGCTAACGTTATGGAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTGCTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAAATGGACACCAAAGACTGGATCTACCCGTGC",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 560.655,
+                    "score": 303,
+                    "evalue": 7.16696e-163,
+                    "identity": 76,
+                    "query_from": 1,
+                    "query_to": 303,
+                    "query_strand": "Plus",
+                    "hit_from": 418,
+                    "hit_to": 720,
+                    "hit_strand": "Plus",
+                    "align_len": 303,
+                    "gaps": 0,
+                    "qseq": "TTCTGGTGCATGAACCTGGACGGTCTGGCTCACGAAATCATGCCGAAAGACTGGACCTGGTACGCTGACCACCCGATGCACGGTGACCACCACAACGACAAATGGCTGAAATGGTTCGACTACAAACGTGTTATGTTCCTGTGCAACTGCGTTCGTGTTCACCAGGGTACCTTCGAACAGATCGACGCTGACCCGTCTTACTTCAAACACTACCGTATGCACGACACCCTGCACGGTTGCATCTTCAACATCAACGCTCAGAAAGCTAAAATCTCTCAGCGTCAGCGTTCTAACTCTCCGGAC",
+                    "hseq": "TCTCGTAAGGACCAATCGGTCCACCGTCCACACTGGTGGGTCAAGCAAGCCGTAGGTTGGGACTCGTCTTTGGTCTTGGTAGCCTTGCTACGTCATGCCTTGCTAGACTCTAAAGACGGTTCTGACCACTCTGGTCGTCTATGGTCGCACTGCCCACAGGTACACCGTTCTCACCACCACCAGGGTCATAAACTTGTCCCAGTAGTCCGTCACCAACATTGCCACCAACTTCCACAATCTCAGGTACCATTGTCTGTCGTAGGTTGCTCGGGTGACGTAGCCTTGGACGACGTCTTGTCTCAG",
+                    "midline": "|   |        |   || |   |   | |||       |   | ||| |      ||| || |           ||   |     |  |   | | |                 ||  |   | |    |      || ||      |   |        ||  || |   | | ||    |    | | |         |    |   |||       | ||   || |     |      |     |    |                            |        ||   |  | "
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "gb|LOCUSV.1|",
+                    "accession": "LOCUSV",
+                    "title": "first version"
+                  }
+                ],
+                "len": 1350,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 560.655,
+                    "score": 303,
+                    "evalue": 7.16696e-163,
+                    "identity": 303,
+                    "query_from": 1,
+                    "query_to": 303,
+                    "query_strand": "Plus",
+                    "hit_from": 868,
+                    "hit_to": 1170,
+                    "hit_strand": "Plus",
+                    "align_len": 303,
+                    "gaps": 0,
+                    "qseq": "TTCTGGTGCATGAACCTGGACGGTCTGGCTCACGAAATCATGCCGAAAGACTGGACCTGGTACGCTGACCACCCGATGCACGGTGACCACCACAACGACAAATGGCTGAAATGGTTCGACTACAAACGTGTTATGTTCCTGTGCAACTGCGTTCGTGTTCACCAGGGTACCTTCGAACAGATCGACGCTGACCCGTCTTACTTCAAACACTACCGTATGCACGACACCCTGCACGGTTGCATCTTCAACATCAACGCTCAGAAAGCTAAAATCTCTCAGCGTCAGCGTTCTAACTCTCCGGAC",
+                    "hseq": "TTCTGGTGCATGAACCTGGACGGTCTGGCTCACGAAATCATGCCGAAAGACTGGACCTGGTACGCTGACCACCCGATGCACGGTGACCACCACAACGACAAATGGCTGAAATGGTTCGACTACAAACGTGTTATGTTCCTGTGCAACTGCGTTCGTGTTCACCAGGGTACCTTCGAACAGATCGACGCTGACCCGTCTTACTTCAAACACTACCGTATGCACGACACCCTGCACGGTTGCATCTTCAACATCAACGCTCAGAAAGCTAAAATCTCTCAGCGTCAGCGTTCTAACTCTCCGGAC",
+                    "midline": "|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 14,
+              "eff_space": 4259404,
+              "kappa": 0.46,
+              "lambda": 1.28,
+              "entropy": 0.85
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

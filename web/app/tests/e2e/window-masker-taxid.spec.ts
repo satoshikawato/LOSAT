@@ -337,13 +337,17 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(COUNTS));
 });
 
-/** The BroadcastChannel whose message lets the Data worker take its session's lock (holdStorage). */
+/** The BroadcastChannel whose message lets the Data worker open the site's storage (holdStorage). */
 const STORAGE_GATE = 'losat-e2e-storage-gate';
 
 /**
- * Holds the Data worker's storage closed until openStorage: every Web Lock it asks for, the session's first, waits for a
- * message on STORAGE_GATE, so the session neither reaches the storage nor starts, and the stores of saved copies stay
- * unopened. The worker is served with that wait in front of it, as private-window.spec.ts serves a refused storage.
+ * Holds the site's storage closed in the Data worker until openStorage: every `getDirectory()` it asks for, the session's
+ * first, waits for a message on STORAGE_GATE. The session takes its lock, which the engine's describe and the reading of
+ * a source wait for (DATA_WORKER_NEEDS), but neither reaches the storage nor starts, and the stores of saved copies stay
+ * unopened: the browser opening the storage is the wait of a loaded Firefox (wmflake D2: the lock <= 16 ms, the first
+ * `getDirectory()` up to 2.5 s). The worker is served with that wait in front of it, as private-window.spec.ts serves a
+ * refused storage. Holding the Web Locks instead held the describe of a build with the engine (Web CI's browser-engine
+ * jobs, 2026-12-09): its form never came.
  */
 async function holdStorage(page: Page): Promise<void> {
   await page.context().route('**/assets/data-worker-*.js', async (route) => {
@@ -351,8 +355,9 @@ async function holdStorage(page: Page): Promise<void> {
     const hold =
       `{ const gate = new Promise((resolve) => { const channel = new BroadcastChannel('${STORAGE_GATE}'); ` +
       'channel.onmessage = () => { channel.close(); resolve(); }; }); ' +
-      'const request = LockManager.prototype.request; ' +
-      'LockManager.prototype.request = function (...args) { return gate.then(() => request.apply(this, args)); }; }\n';
+      'const open = StorageManager.prototype.getDirectory; ' +
+      "if (typeof open === 'function') " +
+      'StorageManager.prototype.getDirectory = function (...args) { return gate.then(() => open.apply(this, args)); }; }\n';
     await route.fulfill({ response, body: hold + (await response.text()) });
   });
 }

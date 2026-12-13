@@ -1288,17 +1288,13 @@ fn cut_check(
     let (_, reads, loads) = report_loads(database, titles, &cut, reading, &batches, has_nullb)?;
     let shown = reading.formats.prefetch.shown;
     let taxdb = shown.pairwise && database.db.taxdb_found();
-    let facts = (
-        ordinal,
-        taxdb,
-        scope_finds(reading.seen, &cut, ordinal).every,
-    );
+    let every = scope_finds(reading.seen, &cut, ordinal).every;
+    let (load, seen_by_scope) = loads.load_seen(ordinal as usize, every);
+    let facts = (ordinal, taxdb, seen_by_scope);
     let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The subject's own record: `title_stop` runs before the holders are known
     // (`ShownHolders::shown` in `reported_subjects`).
-    let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
-        loads.load_seen(ordinal as usize, facts.2)
-    });
+    let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || load);
     let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
     let refusal = check_parsed(database, written, (shown, lookups), &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
@@ -1511,15 +1507,21 @@ fn parsed_shown(
 pub(super) fn prefetch_format(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> shared::PrefetchFormat {
-    let number =
-        formats
-            .first()
-            .map_or(crate::blastinput::app::output_format::PAIRWISE, |format| {
-                match super::stage_e_report::format_number(format.outfmt) {
-                    10 | 18 | 20 => 6,
-                    number => number,
-                }
-            });
+    formats.first().map_or(
+        shared::PrefetchFormat::of(crate::blastinput::app::output_format::PAIRWISE, false),
+        format_prefetch,
+    )
+}
+
+/// The format `format` as NCBI's prefetch of each query batch of its run asks it
+/// (`prefetch_format`): outfmt 10, 18 and 20 as the tabular 6.
+pub(super) fn format_prefetch(
+    format: &crate::api::local_blast::FormatOutput<'_>,
+) -> shared::PrefetchFormat {
+    let number = match super::stage_e_report::format_number(format.outfmt) {
+        10 | 18 | 20 => 6,
+        number => number,
+    };
     shared::PrefetchFormat::of(number, false)
 }
 
@@ -1779,6 +1781,7 @@ pub(super) fn reported_subjects(
                 let taxdb =
                     shown.pairwise && *taxdb_found.get_or_insert_with(|| database.db.taxdb_found());
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
+                let (load, seen_by_scope) = loads.load_seen(ordinal as usize, finds.every);
                 let shown_bioseq = holders.shown(
                     loads.merged(),
                     ordinal as usize,
@@ -1789,7 +1792,7 @@ pub(super) fn reported_subjects(
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load_seen(ordinal as usize, finds.every),
+                    || load,
                 );
                 read_ordinal = written.ordinal;
                 // Outfmt 0 to 4 and the tables that print the search's identities without rows
@@ -1812,7 +1815,7 @@ pub(super) fn reported_subjects(
                         (letters, shown.holder_tables),
                     )?;
                 }
-                let facts = (ordinal, taxdb, finds.every);
+                let facts = (ordinal, taxdb, seen_by_scope);
                 let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
                 check_parsed(database, written, (shown, lookups), &reads, facts)?;
                 if parsed.is_empty() {

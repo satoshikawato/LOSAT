@@ -439,12 +439,15 @@ fn the_stages_fail_an_overrun_subject_only_where_ncbi_reads_past_its_reach() {
 }
 
 /// The error of the traceback's fetch of the whole subject of `overrun_70k` in `dir` (the text of
-/// every fetch of it before RG-D2 pf DESIGN 5).
+/// every fetch of it before RG-D2 pf DESIGN 5): the volume's file as the database reader names it
+/// (`ncbi_dir`: under `/private/var` on macOS).
 fn overrun_refusal(dir: &std::path::Path) -> String {
     format!(
         "the ambiguity data of database sequence 0 cannot be read ({}: sequence 0: the ambiguity \
          data are shorter than their count); this database is not supported by LOSAT's TBLASTN",
-        dir.join("swap.nsq").display()
+        crate::utils::test_dir::ncbi_dir(dir)
+            .join("swap.nsq")
+            .display()
     )
 }
 

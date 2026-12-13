@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT_PATH = Path(__file__).with_name("audit_blastp_v010.py")
@@ -56,6 +58,24 @@ class BlastpAuditClassifierTests(unittest.TestCase):
         classification, metrics = self.classify(first + second, first)
         self.assertEqual(classification, "MISSING")
         self.assertEqual(metrics["missing_key_count"], 1)
+
+    # AGENTS.md rule 8: LOSAT's output is compared with LOSAT's text of NCBI's
+    # (`losat_wording.losat_output_bytes`), and ncbi_sha256 stays the hash of NCBI's file. `-outfmt 6` rows
+    # hold none of NCBI's words (the map is the identity there), so a stand-in map shows the path.
+    def test_ncbi_output_is_read_through_the_wording_map(self) -> None:
+        ncbi = "q\tncbi_words\t100.000\t4\t0\t0\t1\t4\t1\t4\t1e-05\t20.0\n"
+        losat = ncbi.replace("ncbi_words", "losat_words")
+        unmapped, _ = self.classify(ncbi, losat)
+        self.assertEqual(unmapped, "HSP_SET_DIFF")
+        with mock.patch.object(
+            AUDIT.losat_wording,
+            "losat_output_bytes",
+            lambda data: data.replace(b"ncbi_words", b"losat_words"),
+        ):
+            classification, metrics = self.classify(ncbi, losat)
+        self.assertEqual(classification, "EXACT_TEXT")
+        self.assertEqual(metrics["ncbi_sha256"], hashlib.sha256(ncbi.encode()).hexdigest())
+        self.assertEqual(metrics["losat_sha256"], hashlib.sha256(losat.encode()).hexdigest())
 
 
 class BlastpAuditManifestTests(unittest.TestCase):

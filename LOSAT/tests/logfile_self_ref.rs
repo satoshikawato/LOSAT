@@ -15,6 +15,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::SystemTime;
 
+use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
+
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 const NUCL_FASTA: &[u8] = b">seq1\nATGCGTACGTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAG\n";
@@ -36,8 +41,8 @@ fn run_in(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
         .env_remove("NCBI_DONT_USE_NCBIRC")
         .env_remove("NCBI_DONT_USE_LOCAL_CONFIG")
         .env_remove("BLAST_USAGE_REPORT")
-        .env_remove("BLASTDB")
-        .env("HOME", dir);
+        .env_remove("BLASTDB");
+    empty_home(&mut cmd, dir);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -91,7 +96,7 @@ fn search_programs_refuse_self_referencing_logfile() {
     let nucl_s = dir.join("ns.fa");
     let prot_q = dir.join("pq.fa");
     let prot_s = dir.join("ps.fa");
-    let ncbirc = dir.join(if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" });
+    let ncbirc = dir.join(SYSTEM_WIDE_REGISTRY);
     let conf = dir.join("custom.ini");
     let list = dir.join("ids.list");
     let pssm = dir.join("check.pssm");
@@ -173,10 +178,17 @@ fn search_programs_refuse_self_referencing_logfile() {
             &format!("{prog} -logfile subject"),
         );
 
-        let rc_name = if cfg!(windows) { "ncbi.ini" } else { ".ncbirc" };
         let out_rc = run_in(
             &dir,
-            &[prog, "-query", q, "-subject", s, "-logfile", rc_name],
+            &[
+                prog,
+                "-query",
+                q,
+                "-subject",
+                s,
+                "-logfile",
+                SYSTEM_WIDE_REGISTRY,
+            ],
             &[],
         );
         assert_refused_and_unchanged(
@@ -1299,9 +1311,9 @@ fn a_logfile_naming_what_an_imported_strategy_reads_is_refused() {
             "stdin.log",
         ])
         .env_remove("BLASTDB")
-        .env_remove("BLAST_USAGE_REPORT")
-        .env("HOME", &dir)
-        .stdin(fs::File::open(dir.join("blastp.db.ss")).unwrap());
+        .env_remove("BLAST_USAGE_REPORT");
+    empty_home(&mut cmd, &dir);
+    cmd.stdin(fs::File::open(dir.join("blastp.db.ss")).unwrap());
     let piped = cmd.output().unwrap();
     assert_eq!(
         piped.status.code(),
@@ -1618,9 +1630,9 @@ fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
         ])
         .env_remove("NCBI_CONFIG_PATH")
         .env_remove("BLAST_USAGE_REPORT")
-        .env_remove("BLASTDB")
-        .env("HOME", &dir)
-        .stdin(Stdio::piped())
+        .env_remove("BLASTDB");
+    empty_home(&mut cmd, &dir);
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
@@ -2141,7 +2153,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
         let (id, class, form, edits, argv) = (f[0], f[1], f[2], f[3], f[4]);
         let runs: usize = f[5].parse().unwrap();
         let dir = fresh_dir(&format!("id-isam-{id}"));
-        let run = fs::canonicalize(&dir).unwrap();
+        let run = canonical(&dir);
         prepare_id_isam_row(&fix, form, edits, &run);
         let words: Vec<&str> = argv.split(' ').collect();
         let log = words[words.iter().position(|w| *w == "-logfile").unwrap() + 1];
@@ -2166,6 +2178,16 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
             }
             out
         };
+        // NCBI's frozen bytes with the paths in the run's folder written as on the platform
+        // (`ncbi_windows_paths::ncbi_paths_on_windows`: `<RUN>\db` on Windows).
+        let want_on_platform = |want: Vec<u8>| -> String {
+            let text = String::from_utf8_lossy(&want);
+            if cfg!(windows) {
+                ncbi_paths_on_windows(&text, &["<RUN>"])
+            } else {
+                text.into_owned()
+            }
+        };
         for n in 1..=runs {
             let before = id_isam_tree(&run);
             let out = run_in(&run, &words, &[]);
@@ -2182,7 +2204,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                         let want = fs::read(ncbi.join(format!("{what}{n}"))).unwrap();
                         assert_eq!(
                             String::from_utf8_lossy(&mask(got)),
-                            String::from_utf8_lossy(&want),
+                            want_on_platform(want),
                             "{label}: standard {what}"
                         );
                     }
@@ -2190,7 +2212,7 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                     match fs::read(ncbi.join(format!("log{n}"))) {
                         Ok(want) => assert_eq!(
                             String::from_utf8_lossy(&mask(&fs::read(&made).unwrap())),
-                            String::from_utf8_lossy(&want),
+                            want_on_platform(want),
                             "{label}: the log {log}"
                         ),
                         Err(_) => assert!(!made.exists(), "{label}: {log} was made"),
@@ -2328,7 +2350,12 @@ fn a_logfile_that_a_directory_walk_or_the_default_database_reads_is_refused() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for line in ["T/new Protein", "T/p1 Protein"] {
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:3043-3049
+    // NCBI's walk of `T` (`FindFilesInDir`) names each database `T` joined to it with the
+    // separator of the platform (`AddTrailingPathSeparator`): `T\new` on Windows.
+    let sep = std::path::MAIN_SEPARATOR;
+    for name in ["new", "p1"] {
+        let line = format!("T{sep}{name} Protein");
         assert!(stdout.lines().any(|got| got == line), "{label}: {stdout}");
     }
     assert!(new.exists(), "{label}: T/new.pal was not made");
@@ -2656,5 +2683,189 @@ fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
         names.sort();
         assert_eq!(names, ["X.pal", "d", "q.fa"], "{args:?}");
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A small program of the system that, run with these arguments and given these bytes on its
+/// standard input, writes `running` on its standard output and then waits until its standard input
+/// closes. A copy of it is the running executable of
+/// [`a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says`]: a small one, as
+/// the `-logfile` check reads that file as the alias file where its open to write fails. It is the
+/// system's shell, not `/bin/cat`: Ubuntu 26.04's `/bin/cat` is the uutils coreutils 0.10
+/// multi-call program, which takes its tool from the name of its executable file and ends with
+/// status 1 ("Security violation: Requested utility `made` does not match executable name") when
+/// run as a copy named `made.nal`, whatever `argv[0]` says; a shell runs the same under any name.
+#[cfg(not(windows))]
+fn small_waiting_program() -> (PathBuf, &'static [&'static str], &'static [u8]) {
+    (
+        PathBuf::from("/bin/sh"),
+        &["-c", "echo running; read line"],
+        b"",
+    )
+}
+
+/// [`small_waiting_program`] on Windows: `find /v ""` writes every line of its standard input
+/// that does not hold the empty string, so every line, as it reads it.
+#[cfg(windows)]
+fn small_waiting_program() -> (PathBuf, &'static [&'static str], &'static [u8]) {
+    let root = std::env::var_os("SystemRoot").expect("SystemRoot names the Windows folder");
+    (
+        Path::new(&root).join("System32").join("find.exe"),
+        &["/v", ""],
+        b"running\r\n",
+    )
+}
+
+/// A copy of `program` at `image` that runs and that the test's process may write by its mode:
+/// the program's bytes in a new file of the test's own, with `rwxr-xr-x` on Unix. Not `fs::copy`,
+/// which on macOS keeps the file system's compression of the system's program and its
+/// modification time (`fcopyfile` with `COPYFILE_ALL`; macOS 15's `/bin/sh` is
+/// `restricted,compressed`): an open to write decompresses such a file and gives it a new
+/// modification time, so this test's own opens would change the file that it compares. The
+/// `-logfile` check opened such a copy before #2036 and the refused run changed it (Platform
+/// checks 48611872526 and, for `/bin/cat`, 48512510158; probe 48708324566); it now asks the
+/// system instead (`run_creates`, src/seqdb/alias.rs), checked by the crate's unit test
+/// `run_creates_opens_an_existing_file_to_write_as_the_run_does`.
+fn copy_program(program: &Path, image: &Path) {
+    let bytes = fs::read(program).unwrap_or_else(|error| panic!("{}: {error}", program.display()));
+    fs::write(image, bytes).unwrap_or_else(|error| panic!("{}: {error}", image.display()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(image, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|error| panic!("{}: {error}", image.display()));
+    }
+}
+
+// Line WQA D26 review r7 L1, moved here by #2036 from the crate's unit test of `run_creates`
+// (src/seqdb/alias_tests.rs): a check that starts a process stays out of the crate's sources,
+// which check_pure_rust_runtime_boundary.py reads as the program's. The `-logfile` check reads the
+// alias file that blastdb_aliastool writes as the run writes it where the run's write opens the
+// file (`run_creates`), and as it is on the disk where it does not: a file that the process may
+// write by its mode, which the system may not let it open to write, is a running executable
+// (Linux: `ETXTBSY`, where access(2) says yes; Windows: a sharing violation; macOS opens it). The
+// open with no write leaves it unchanged. The running executable is a copy of a small program of
+// the system named as the alias file ([`small_waiting_program`]): never the test executable
+// itself, as macOS lets the open succeed, and on Apple silicon every later process of the image
+// that was opened then died by `SIGKILL` (Platform checks 48460095397: the 1,267 unit tests that
+// started after the old check, which opened the test executable); and not a copy of the test
+// executable (hundreds of MB), which Linux and Windows read here as the alias file.
+#[test]
+fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
+    const RUNS: &[u8] = b"running";
+    let dir = fresh_dir("alias-image");
+    for ext in ["nin", "nhr", "nsq"] {
+        fs::write(dir.join(format!("rcdb.{ext}")), b"x").unwrap();
+    }
+    fs::write(dir.join("list.txt"), b"rcdb\n").unwrap();
+    let (program, args, ask) = small_waiting_program();
+    let image = dir.join("made.nal");
+    copy_program(&program, &image);
+    let before = fs::metadata(&image).unwrap();
+    let unchanged = || {
+        let after = fs::metadata(&image).unwrap();
+        (after.len(), after.modified().unwrap()) == (before.len(), before.modified().unwrap())
+    };
+    // `-dblist_file` names databases that the run opens only through the alias file that it
+    // writes: `rcdb.nin` is read, so refused, where the check reads the file as the run writes it.
+    let refused = || {
+        let words = [
+            "blastdb_aliastool",
+            "-dblist_file",
+            "list.txt",
+            "-out",
+            "made",
+            "-dbtype",
+            "nucl",
+            "-title",
+            "t",
+            "-logfile",
+            "rcdb.nin",
+        ];
+        let out = run_in(&dir, &words, &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let said = format!(
+            "{}: the run ended with {:?}, standard error {stderr:?}",
+            image.display(),
+            out.status.code()
+        );
+        (
+            out.status.code() == Some(1) && stderr.contains("Error: a -logfile file"),
+            said,
+        )
+    };
+    // Not running, the copy opens to write: the run is refused, and the check's open left the file
+    // unchanged.
+    if let Err(error) = fs::OpenOptions::new().write(true).open(&image) {
+        panic!(
+            "{}: the copy does not open to write: {error}",
+            image.display()
+        );
+    }
+    let (refused_control, said) = refused();
+    assert!(refused_control, "{said}");
+    assert!(unchanged(), "{}", image.display());
+    let mut running = Command::new(&image)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap_or_else(|error| panic!("{}: {error}", image.display()));
+    let mut stdin = running.stdin.take().unwrap();
+    std::io::Write::write_all(&mut stdin, ask).unwrap_or_else(|error| {
+        panic!(
+            "{} ({}) did not take its input ({error}); it {:?}",
+            image.display(),
+            program.display(),
+            running.try_wait()
+        )
+    });
+    // The copy runs, and waits, before the checks. A thread reads its answer, so that a copy that
+    // stays alive without answering ends the test at the bound (and is killed) and not at the
+    // job's limit.
+    let mut stdout = running.stdout.take().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut said = Vec::new();
+        while !said.windows(RUNS.len()).any(|window| window == RUNS) {
+            let mut byte = [0];
+            match std::io::Read::read(&mut stdout, &mut byte) {
+                Ok(1) => said.push(byte[0]),
+                _ => break,
+            }
+        }
+        let _ = sender.send(said);
+    });
+    match receiver.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(said) if said.windows(RUNS.len()).any(|window| window == RUNS) => {}
+        Ok(said) => panic!(
+            "{} ({}) ended before it waited: {:?}, it {:?}",
+            image.display(),
+            program.display(),
+            String::from_utf8_lossy(&said),
+            running.try_wait()
+        ),
+        Err(_) => {
+            let _ = running.kill();
+            let _ = running.wait();
+            panic!(
+                "{} ({}) did not answer within 60 s",
+                image.display(),
+                program.display()
+            );
+        }
+    }
+    let opens = fs::OpenOptions::new().write(true).open(&image).is_ok();
+    let (refused_running, said) = refused();
+    assert_eq!(refused_running, opens, "{said}");
+    // Where the run is not refused, it goes on as NCBI's does: its write of the alias file fails
+    // (writedb.cpp:374), and it removes the file, which names no database that it can open
+    // (writedb.cpp:396-400) where the system lets a running file be removed (Linux does).
+    if refused_running {
+        assert!(unchanged(), "{}", image.display());
+    }
+    drop(stdin);
+    let _ = running.wait();
     let _ = fs::remove_dir_all(&dir);
 }

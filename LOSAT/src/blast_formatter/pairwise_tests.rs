@@ -1188,3 +1188,40 @@ fn run_parsed_gives_another_text_of_a_no_bioseq_id_its_own_subject() {
     };
     assert!(run_parsed(&unparsed, &local(b"NOWHERE")).is_none());
 }
+
+#[test]
+fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
+    // A Bioseq (a `-subject` record or a query) with the ids `ref|NM_000001.1|` and
+    // `gb|AB000001.1|` is parsed as its best id, `gb|AB000001.1|`; a run whose first Seq-align id
+    // is `ref|NM_000001.1|` has NCBI's line in place of each alignment name `NM_000001`
+    // (showalign.cpp:1976-1981): the report holds the Seq-align ids. Row 6hd_la_b_0h.
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use std::sync::LazyLock;
+    fn text(accession: &[u8]) -> crate::seqid::model::TextseqId {
+        crate::seqid::model::TextseqId {
+            accession: Some(accession.to_vec()),
+            version: Some(1),
+            ..Default::default()
+        }
+    }
+    static NM: LazyLock<ParsedSeqId> = LazyLock::new(|| ParsedSeqId::Other(text(b"NM_000001")));
+    static AB: LazyLock<ParsedSeqId> = LazyLock::new(|| ParsedSeqId::Genbank(text(b"AB000001")));
+    let ids = BelievedIds::new(vec![NM.clone(), AB.clone()], SeqLocStrand::Unknown);
+    let record = Some(Arc::new(ParsedSubject::of_record(&ids, b"t")));
+    assert_eq!(
+        record.as_deref().map(ParsedSubject::alignment_id),
+        Some(&*AB)
+    );
+    let gi = Some(Arc::new(ParsedSubject::no_bioseq(ParsedSeqId::Gi(1))));
+    let mut plan = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    // Each run's first id (`RUN_ID`, gi 1) is its subject's, or the subject has no parsed id.
+    assert!(!plan.runs_differ(&[gi.clone(), gi.clone()]));
+    assert!(!plan.runs_differ(&[gi.clone(), None]));
+    // The run 1 of the record found by its best id: the same text.
+    plan.run_ids[1] = &AB;
+    assert!(!plan.runs_differ(&[gi.clone(), record.clone()]));
+    // Found by its other id.
+    plan.run_ids[1] = &NM;
+    assert!(plan.runs_differ(&[gi, record]));
+}

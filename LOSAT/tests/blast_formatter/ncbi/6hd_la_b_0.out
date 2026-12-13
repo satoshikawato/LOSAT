@@ -1,0 +1,67 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 240 total letters
+
+
+
+Query= NM_000001.1 t
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NM_000001.1 t                                                         444     9e-130
+
+
+>NM_000001.1 t
+Length=240
+
+ Score = 444 bits (240),  Expect = 9e-130
+ Identities = 240/240 (100%), Gaps = 0/240 (0%)
+ Strand=Plus/Plus
+
+Query  1    TTAGATTGTTCGCTAACGCTTGACAGCCTGGCGAACCCTGGTTACAGTATACGTAGTACG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTAGATTGTTCGCTAACGCTTGACAGCCTGGCGAACCCTGGTTACAGTATACGTAGTACG  60
+
+Query  61   TTGCCCACGCAGCATGAGGGCCCGGATTAGTTGCATCGCACGCAACGCTCCCGGGCTGCA  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGCCCACGCAGCATGAGGGCCCGGATTAGTTGCATCGCACGCAACGCTCCCGGGCTGCA  120
+
+Query  121  ATAAGGACAGATACCTTCGGGCCACGGACCCGCTCCGACTTGGCTAATGACCCCGCCAAC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATAAGGACAGATACCTTCGGGCCACGGACCCGCTCCGACTTGGCTAATGACCCCGCCAAC  180
+
+Query  181  ACTACTTGGGTTACTGGATAAGACGTTTCAGGCCTTTGTCATTGCGTCAACGACGGTTAG  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACTACTTGGGTTACTGGATAAGACGTTTCAGGCCTTTGTCATTGCGTCAACGACGGTTAG  240
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 53361
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

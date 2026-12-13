@@ -357,11 +357,10 @@ struct PlannedQuery<'a> {
     /// Whether a run's subject id can `Match` one of an earlier run (`MatchingRuns`): the writer's
     /// headings then compare the HSPs' Seq-align ids (`seq_align_ids`).
     ids_shared: bool,
-    /// Whether a Seq-align's subject id is another text than its subject's parsed id: than the
-    /// Seq-align's before it in its run (`lcl|AB` after `lcl|ab`), or than the parsed id of the
-    /// subject it finds (`Subjects::other_ids`: `gi|900011` of a database sequence parsed as
-    /// `gb|AB000011.1|`). NCBI's lines in place of the alignments then name the Seq-aligns' own
-    /// ids (`seq_align_ids`, `report::pairwise::AlignIds`).
+    /// Whether a Seq-align's subject id is another text than the Seq-align's before it in its run
+    /// (`lcl|AB` after `lcl|ab`). NCBI's lines in place of the alignments then name the
+    /// Seq-aligns' own ids (`seq_align_ids`, `report::pairwise::AlignIds`), as where a run's first
+    /// id is another text than its subject's parsed id (`runs_differ`).
     ids_differ: bool,
     /// Whether `table_steps` held and `table_end` was deferred because the query had neither
     /// discontinuous segments nor an `end` (`validate_object_hits` reads every Seq-align's
@@ -417,20 +416,40 @@ impl PlannedQuery<'_> {
 
     /// The Seq-align ids that the writer compares (`PairwiseConfig::seq_align_ids`) where a
     /// run's id can `Match` one of an earlier run (`ids_shared`), or that NCBI's lines in place
-    /// of the alignments name where one is another text than its subject's (`ids_differ`), else
-    /// none: each stretch of equal ids once, by the index of its first Seq-align, which is its
-    /// HSP's index in the query's hits (`build_query_hits` makes one hit of each Seq-align, in
-    /// order).
+    /// of the alignments name where one is another text than its subject's (`ids_differ`,
+    /// `runs_differ` of the runs' subjects as the report shows them, `parsed`), else none: each
+    /// stretch of equal ids once, by the index of its first Seq-align, which is its HSP's index
+    /// in the query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
     /// (Most queries share no ids: their call leaves `out` empty, inlined.)
     #[inline(always)]
-    fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
-        if !self.ids_shared && !self.ids_differ {
+    fn seq_align_ids(
+        &self,
+        parsed: &[Option<Arc<ParsedSubject>>],
+        out: &mut Vec<(u32, ParsedSeqId)>,
+    ) {
+        if !self.ids_shared && !self.ids_differ && !self.runs_differ(parsed) {
             if !out.is_empty() {
                 out.clear();
             }
             return;
         }
         self.shared_seq_align_ids(out);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+    /// Whether the first Seq-align id of a run is another text than the parsed id of the run's
+    /// subject (`parsed`, by run: `subjects_parsed`), whatever its source: a database sequence
+    /// found by another of its ids (`gi|900011` of one parsed as `gb|AB000011.1|`), a `-subject`
+    /// or query Bioseq found by another id than its best one (`ref|NM_000001.1|` of a Bioseq
+    /// parsed as `gb|AB000001.1|`), whose lines in place of the alignments NCBI names by each
+    /// Seq-align's own id, not by the subject's. One compare per run; the later Seq-aligns of a
+    /// run are `ids_differ`'s.
+    fn runs_differ(&self, parsed: &[Option<Arc<ParsedSubject>>]) -> bool {
+        self.run_ids.iter().zip(parsed).any(|(&id, subject)| {
+            subject
+                .as_deref()
+                .is_some_and(|subject| subject.alignment_id() != id)
+        })
     }
 
     fn shared_seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
@@ -1384,7 +1403,7 @@ pub(super) fn print_object(
             query_id: first_query_id,
             run_ids,
             ids_shared: matching.take(),
-            ids_differ: ids_differ || subjects.other_ids,
+            ids_differ,
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             sort_unchecked: sort.sorts() && !sort_checked,
             table_rows: if table_steps { num_descriptions } else { 0 },
@@ -1722,6 +1741,8 @@ pub(super) fn print_object(
         if let Some(report) = blastn_report.as_mut().filter(|_| swap_blastn) {
             report.subject_oids = subject_oids.clone();
         }
+        // Before the swap: `q_run_parsed` holds this query's runs' subjects.
+        pq.seq_align_ids(&q_run_parsed, &mut config.seq_align_ids);
         swap_run_values(
             (
                 blastn_report.as_mut().filter(|_| swap_blastn),
@@ -1740,7 +1761,6 @@ pub(super) fn print_object(
             .end
             .as_deref()
             .map(|(_, exception)| Box::new(exception.clone()));
-        pq.seq_align_ids(&mut config.seq_align_ids);
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();

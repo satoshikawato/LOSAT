@@ -2724,12 +2724,6 @@ pub(super) struct Subjects<'db> {
     /// The subjects that `index_unread` admitted, whose load neither the loaders nor the handles
     /// have noted: their first read notes it (`subject_index`).
     unnoted: FxHashSet<usize>,
-    /// Whether a Seq-align subject id found (`admit`) is another text than the parsed id of its
-    /// subject (`ParsedSubject::alignment_id`): a database sequence found by another of its ids
-    /// (`gi|900011` of one parsed as `gb|AB000011.1|`), a subject that no Bioseq holds by another
-    /// text of its id. From then on the pairwise reports hold the Seq-align ids
-    /// (`pairwise::PlannedQuery::ids_differ`).
-    pub(super) other_ids: bool,
 }
 
 impl<'db> Subjects<'db> {
@@ -3056,15 +3050,6 @@ impl<'db> Subjects<'db> {
     ) -> Result<usize> {
         let note = if load_noted { Note::Noted } else { Note::Load };
         let index = self.subject_index(inputs, scope, source, note)?;
-        let parsed = match &self.sources[index] {
-            SubjectSource::Database {
-                header: ReportedHeader::Parsed(subject),
-                ..
-            }
-            | SubjectSource::NoBioseq(subject) => Some(subject),
-            _ => None,
-        };
-        self.other_ids |= parsed.is_some_and(|subject| subject.alignment_id() != id);
         let key_at = self.keys.len();
         self.key_at.insert(id.clone(), key_at);
         self.keys.push((id.clone(), index));

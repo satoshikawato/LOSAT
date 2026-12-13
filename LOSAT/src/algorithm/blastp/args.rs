@@ -1446,7 +1446,7 @@ impl BlastpArgs {
                 // round 1's files (line WQA DECISIONS 153, row 22). The format is the command
                 // line's, or one of the library API's, which `blast_engine::resolve_for_formats`
                 // resolves apart.
-                crate::algorithm::pssm_search::in_pssm::refuse_unmade_query_title(
+                crate::algorithm::pssm_search::in_pssm::refuse_unmade_pssm_title(
                     &mut search,
                     &[choice.number],
                     "PSIBLAST",

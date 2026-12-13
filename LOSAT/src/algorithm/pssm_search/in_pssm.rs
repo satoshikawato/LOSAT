@@ -1350,7 +1350,7 @@ fn refuse_after_request(slot: &mut Option<StopError>, refusal: anyhow::Error) {
 /// after the later rounds' files, which LOSAT does not write then. The refusal names no one
 /// format: psiblast's library API resolves each format of a search apart, and its search options
 /// (`PsiSearch` among them) must be one for all.
-pub(crate) fn refuse_unmade_query_title(search: &mut PsiSearch, outfmts: &[i32], program: &str) {
+pub(crate) fn refuse_unmade_pssm_title(search: &mut PsiSearch, outfmts: &[i32], program: &str) {
     if !outfmts.iter().any(|outfmt| matches!(outfmt, 5 | 13..=16)) {
         return;
     }

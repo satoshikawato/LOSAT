@@ -123,7 +123,7 @@ pub struct PsiSearch {
     /// invalid residues, `in_pssm::query_residues`), or LOSAT's refusal of a value that only the
     /// search or its reports read (`StopError::Refused`: the query's Seq-ids and titles, the
     /// query's definition that the XML and JSON reports write where LOSAT does not make it
-    /// (`in_pssm::refuse_unmade_query_title`), the scores' range and sums, and for a PSSM with scores
+    /// (`in_pssm::refuse_unmade_pssm_title`), the scores' range and sums, and for a PSSM with scores
     /// the query's coding, letters, sizes and Seq-inst, which `CPsiBlastImpl`'s constructor does
     /// not read; psiblast's ASCII PSSM of round 1 may read them first,
     /// `in_pssm::InPssmFile::ascii_refusal`). A PSSM of frequency ratios only meets that set-up

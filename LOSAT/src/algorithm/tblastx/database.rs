@@ -1192,12 +1192,21 @@ pub(crate) fn report_loads(
 
 /// The Seq-aligns of the hits `ordered` (in report order) that NCBI's prefetch counts against
 /// `PRE_FETCH_SEQS_LIMIT` (`shared::prefetch_off`): one for each subject of each query (TBLASTX's
-/// search is ungapped), whose HSPs follow each other.
+/// search is ungapped), whose HSPs follow each other (`subject_hsps`).
 pub(crate) fn seq_aligns_of(ordered: &[TblastxHsp]) -> usize {
-    ordered
-        .chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx && a.hit.s_idx == b.hit.s_idx)
+    subject_hsps(ordered)
         .map(|hsps| shared::subject_seq_aligns(hsps.len(), false))
         .sum()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1417-1446 (cited at
+// `shared::subject_seq_aligns`)
+/// The HSPs of each Seq-align of the hits `ordered` (in report order, by query), in that order:
+/// those of one subject of one query, which follow each other. The one walk of the Seq-aligns of
+/// TBLASTX's reports: their count (`seq_aligns_of`) and the records that a batch reads one by one
+/// in their order (`db_subject::SeqAlignReads`, `run_impl::write_tblastx_outputs`).
+pub(crate) fn subject_hsps(ordered: &[TblastxHsp]) -> impl Iterator<Item = &[TblastxHsp]> {
+    ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx && a.hit.s_idx == b.hit.s_idx)
 }
 
 /// The hits of `ordered` (in report order, by query) of the queries `queries`.
@@ -1560,6 +1569,7 @@ pub(crate) fn reported_subjects(
                 // with parsed Seq-ids that outfmt 0 shows (once for the run, `taxdb_found`).
                 let taxdb = shown.pairwise && database.taxdb_found();
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
+                let (load, seen_by_scope) = loads.load_seen(ordinal as usize, finds.every);
                 let shown_bioseq = holders.shown(
                     loads.merged(),
                     ordinal as usize,
@@ -1570,7 +1580,7 @@ pub(crate) fn reported_subjects(
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load_seen(ordinal as usize, finds.every),
+                    || load,
                 );
                 read_ordinal = written.ordinal;
                 if let Some(bioseq) = &shown_bioseq {
@@ -1597,7 +1607,7 @@ pub(crate) fn reported_subjects(
                         lookups,
                         loads.prefetched_batches(ordinal as usize),
                     ),
-                    written.seen_by_scope(finds.every),
+                    written.seen_by_scope(seen_by_scope),
                     database.program,
                 )?;
                 if parsed.is_empty() {

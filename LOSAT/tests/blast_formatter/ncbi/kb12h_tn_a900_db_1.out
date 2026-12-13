@@ -1,0 +1,120 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12h_db8.fna
+           2 sequences; 2,100 total letters
+
+
+
+Query= no own record
+
+Length=250
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+z1 other                                                              289     4e-102
+
+
+
+p3  1    MKRKRXXVFFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+z1  1    .....**...................................**................  180
+z1  135          .................A................**................  290
+z1  396                                                   ......       413
+
+p3  61   FLLFLQKCsrgkngxngkgskffsrssksxkksIXASFYIFLYEKFILssksxkksIXAS  120
+z1  181  ..............*..............*....*.................*....*..  360
+z1  291  ..H.                                                          302
+z1  60                                    .*......                     83
+
+p3  121  FCIFLYEKVILssksxkkmkikPVYFTCLIPSESIDLXHSFKRKCMKSSIYVLQFEKLNS  180
+z1  361  ...............*.....................*......................  540
+
+p3  181  TNNLXKKCFXSALFLHTLFLKTXSQTHIREiifyyliyihifEKSSFTIXYIHRYVERDY  240
+z1  541  ....*....*............*..........................*..........  720
+z1  654                          H.....                                671
+
+p3  241  TSFSMIQL  248
+z1  721  ........  744
+
+
+Lambda      K        H
+   0.333    0.142    0.423 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 139722
+
+
+Query= prot 900
+
+Length=900
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p2 prot 900                                                           21.6    0.19 
+z1 other                                                              19.2    0.94 
+
+
+
+p2  148  GRLYCKMTRHLTKAAAFVKQFIHQSCVWYKCQQWDPHWVNNPWGAFACDQVHPENHLKVS  207
+p2  205  XXXXXXXXXXX                                                   173
+
+p2  208  YYEHVYPWIDQNMDMFDLLGQNGAHSYRSGCYMRIMEIANNKHQLITFTMGTRPYTIRRC  267
+
+p2  268  IQVPTRCEVWLNAMSNLGFSIVFKSCQNLQYLPYMFFKCYPQQYKMQPSPPGGHKEKTCN  327
+p2  48        XXXXXSXXXXXXXXXX                                         1
+
+p2  328  LFLHAVLCAGHGHLHGLVAYENSVHRETAFPTSLRNPQTAKAFSNEQVPYNDFNCIEQDC  387
+
+p2  388  AIAEWYAWIWSHRMQVMIPDYMCNFLESYFKAHIESQMPMMYPSMHYVYNDIMPKYWFVR  447
+z1  404                                                    .FEL.MT.SY  375
+
+p2  448  KKMQEEWSGNVFYYWKPMLNNMTYRDGYPHMYNYNFLMMPCTMVDTEKGSDLGRILDIHH  507
+z1  374  R...K.AQIDF..DFE-LKM.FS..                                     303
+
+p2  508  KEHWGSLRFSPRRPNKHIWTSTYMNPLFADLPLSFTQWMGKQQCFCRETLIGHEVPTSLY  567
+p2  270        XXXXXXXXXXXXX                                           232
+
+p2  568  DHFIPTKTNHFHVEIKCVVRESYTGWCQLASPNPDDVTRVVPVATNQFAMDTYKLILQKT  627
+
+p2  628  PTDCLNLNDECEFDYFFTVGGVNIPAFLRWRMGKALQQHGAYNNLEYSNQNMCWLVTYVA  687
+
+p2  688  LYVMFCMIVHEDDYGQMKCQINMMCMSHIYDESSGTHRVPMHFWGTSRFEHQHGKYDMSR  747
+
+p2  748  TDQPHGWGWFDVGMWGCISSFGDRYVVIFSFKTVYITKKDPGVKVWAQYCRTFHQVGCAA  807
+z1  711                        E.LYI..NDS.L-.IQF*.NTSDFS..NII..NINSIS  821
+
+p2  808  EVF  810
+z1  822  NF.  830
+
+
+Lambda      K        H
+   0.333    0.142    0.423 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 139722
+
+
+  Database: in/kb12h_db8.fna
+    Posted date:  Dec 5, 2026  2:26 PM
+  Number of letters in database: 2,100
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -162,7 +162,9 @@ pub(super) fn refuse_anchored_reports(
     // for a reported sequence (line RG item X7-3, `pairwise::Rows::found_at`, which the rows of
     // outfmt 0 to 4 read: that sequence's rows in the query's section are the query's,
     // `anchored::AnchoredSequences`); asked only where the scope finds some reported sequence
-    // (`found`, the records of those sequences).
+    // (`found`, the records of those sequences). The model reads `found` in those sequences'
+    // places as the section's writer does (`blastn_section_hsps`): a sequence whose own record
+    // finds no Bioseq but whose Bioseq the scope finds as the query is in the section.
     let own_found = report
         .database_ordinals
         .and(rows)
@@ -205,7 +207,7 @@ pub(super) fn refuse_anchored_reports(
                     crate::report::pairwise::blastn_section_hsps(
                         report.num_alignments,
                         group,
-                        (report.database_parsed, None),
+                        (report.database_parsed, found, None),
                         is_query,
                         |_| crate::report::query_anchored::SeqKey::Query,
                     )

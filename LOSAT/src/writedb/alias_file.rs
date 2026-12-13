@@ -4,13 +4,15 @@
 //! date, `TITLE`, `DBLIST`, the key of a list (`GILIST`, `SEQIDLIST`, `TAXIDLIST`) or of an OID
 //! mask (`OIDLIST`, `OID_MASK_TYPE`), and the counts `NSEQ` and `LENGTH` that the reader finds
 //! when it opens the new alias file. A write that fails is not reported, as NCBI's `ofstream`
-//! does not report it: the reader's open of the new file then fails.
+//! does not report it: the reader's open of the new file then fails. NCBI's `ofstream` is in text
+//! mode, so on Windows each line of the file ends in `\r\n` (`text_file`).
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 
 use super::dir_entry;
 use super::time::LocalTime;
+use crate::ncbi_app::files::LineEnds;
 use crate::report::run_files::OpenFiles;
 use crate::seqdb::alias::{path_base_name, WrittenAlias};
 use crate::seqdb::oid_mask;
@@ -138,6 +140,13 @@ fn alias_body(databases: &[&[u8]], title: &[u8], list_file: &[u8], filter: Filte
     text
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:374
+/// The bytes that NCBI's `ofstream` of an alias file, in text mode, writes to the file for
+/// `text` on LOSAT's platform (`LineEnds::text_file_bytes`).
+fn text_file(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    LineEnds::HOST.text_file_bytes(text)
+}
+
 /// The alias file `<file_name>.pal` (or `.nal`) of `seqtype`, as its bytes.
 fn alias_file_name(file_name: &[u8], seqtype: SeqType) -> Vec<u8> {
     [file_name, alias_extension(seqtype).as_bytes()].concat()
@@ -196,7 +205,7 @@ pub(crate) fn create_alias_file(
     let fname = path_from_bytes(alias_file_name(file_name, seqtype));
     let mut text = header(&now).into_bytes();
     text.extend_from_slice(&alias_body(databases, title, list_file, filter));
-    let _ = files.note_write(std::fs::write(&fname, text));
+    let _ = files.note_write(std::fs::write(&fname, text_file(&text)));
     let counts = totals(file_name, seqtype, path, cerr).inspect_err(|_| {
         dir_entry::remove(&fname);
     })?;
@@ -215,7 +224,10 @@ pub(crate) fn create_alias_file(
     let appended = OpenOptions::new()
         .append(true)
         .open(&fname)
-        .and_then(|mut file| write!(file, "NSEQ {num_seqs}\nLENGTH {length}\n"));
+        .and_then(|mut file| {
+            let counts = format!("NSEQ {num_seqs}\nLENGTH {length}\n");
+            file.write_all(&text_file(counts.as_bytes()))
+        });
     let _ = files.note_write(appended);
     Ok([
         b"Created ".as_slice(),
@@ -282,7 +294,7 @@ pub(crate) fn create_volumes_alias_file(
     text.push(b'\n');
     text.extend_from_slice(format!("NSEQ {num_seqs}\nLENGTH {length}\n").as_bytes());
     let fname = path_from_bytes([file_name, alias_extension(seqtype).as_bytes()].concat());
-    let _ = files.note_write(std::fs::write(fname, text));
+    let _ = files.note_write(std::fs::write(fname, text_file(&text)));
     Ok([
         b"Created ".as_slice(),
         molecule(seqtype).as_bytes(),
@@ -396,7 +408,7 @@ pub(crate) fn create_oid_mask_db(
     let create = |name: &[u8]| files.note_write(File::create(path_from_bytes(name))).ok();
     let write = |file: &mut Option<File>, text: &[u8]| {
         if let Some(file) = file {
-            let _ = files.note_write(file.write_all(text));
+            let _ = files.note_write(file.write_all(&text_file(text)));
         }
     };
     let mut ofs = create(&alias_file_name(output_db, seqtype));

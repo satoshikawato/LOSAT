@@ -14,6 +14,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::empty_home;
+
 /// The rows: `id set program db query words file how fmt status stdout stderr`. A text field
 /// escapes `\\`, `\n` and `\t`; `\e` is empty; `{W}` is the run's directory.
 const ROWS: &str = include_str!("seqdb/expected/unreadable_files.tsv");
@@ -154,9 +157,9 @@ fn run(dir: &Path, set: &str, row: &[String]) -> (String, String, i32) {
     if set == "TF" {
         command.env("BLASTDB", dir);
     }
+    command.current_dir(dir);
+    empty_home(&mut command, dir.join("home"));
     let output = command
-        .current_dir(dir)
-        .env("HOME", dir.join("home"))
         .args([&row[2], "-db", &row[3]])
         .args(
             ["-query", &row[4]]

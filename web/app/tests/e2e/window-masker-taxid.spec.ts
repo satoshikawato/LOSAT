@@ -424,6 +424,9 @@ test('an ID typed before the storage opens: the line opens the saved counts, and
   }
 
   await openStorage(page);
+  // A found copy waits for the session's check of the storage (saved-store.ts), which a loaded Firefox takes more than
+  // an expect's 5 s to end once the storage opens: the line goes on saying "Opening…" until then.
+  await storageOpened(page);
   await expect(note(page)).toHaveText(saved);
   await expect(page.getByTestId(backend === 'opfs' ? 'counts-continue' : 'counts-download')).toBeVisible();
   expect(await notesSeen(page)).toEqual(['Opening the saved counts…', saved]);

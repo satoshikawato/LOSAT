@@ -1510,6 +1510,29 @@ describe('OpfsCountsStore', () => {
     expect(meta().complete).toBe(true);
   });
 
+  it('opens the file and meta.json once per writing, however many parts, and closes both at its end', async () => {
+    const { opfs, store } = await make();
+    const handles = () => [opfs.handles(['9606', 'wmasker.obinary']), opfs.handles(['9606', 'meta.json'])];
+    const token = (await store.beginCounts(HUMAN, start()))!;
+    for (let at = 0; at < 4000; at += 1000) await store.appendCounts(token, COUNTS.bytes.slice(at, at + 1000));
+    expect(handles()).toEqual([{ opens: 1, open: true }, { opens: 1, open: true }]);
+    // The look-up reads the copy while it is written.
+    expect(await store.readCounts(HUMAN)).toMatchObject({ copy: { savedBytes: 4000, complete: false } });
+    await store.appendCounts(token, COUNTS.bytes.slice(4000));
+    expect((await store.finishCounts(token)).copy).toMatchObject({ savedBytes: 5000, complete: true });
+    expect(handles()).toEqual([{ opens: 1, open: false }, { opens: 1, open: false }]);
+
+    // A download that stops (closeCounts) closes both too, and a Continue opens them again.
+    const cut = (await store.beginCounts(HUMAN, start()))!;
+    await store.appendCounts(cut, COUNTS.bytes.slice(0, 2000));
+    await store.closeCounts(cut);
+    expect(handles()).toEqual([{ opens: 2, open: false }, { opens: 2, open: false }]);
+    const rest = (await store.beginCounts(HUMAN, start(2000)))!;
+    await store.appendCounts(rest, COUNTS.bytes.slice(2000));
+    expect(new Uint8Array(await (await store.finishCounts(rest)).file!.arrayBuffer())).toEqual(COUNTS.bytes);
+    expect(handles()).toEqual([{ opens: 3, open: false }, { opens: 3, open: false }]);
+  });
+
   it('reads a WW2 meta.json (without made) as a download without rewriting it', async () => {
     const { opfs, store } = await make();
     const dir = await opfs.root.getDirectoryHandle('9606', { create: true });

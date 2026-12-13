@@ -2032,6 +2032,13 @@ fn bioseq_subject_names(
     if !written {
         return Ok((SubjectNames::of_unloaded(Vec::new()), len));
     }
+    // NCBI reference (2.17.0): c++/src/algo/blast/format/blastxml_format.cpp:559,705
+    // The `Hit_id` and `Hit_def` of a Bioseq with definition lines of its own are theirs.
+    match crate::writedb::deflines::request_deflines(bioseq.value().value) {
+        None => {}
+        Some(Err(what)) => return Err(refused(&format!("a subject Bioseq {what}"))),
+        Some(Ok(_)) => return Err(refused(super::tabular::UNREAD_DEFLINES)),
+    }
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     let title = bioseq.title().unwrap_or_default();
     let titles = super::tabular::bioseq_titles(bioseq, &ids)

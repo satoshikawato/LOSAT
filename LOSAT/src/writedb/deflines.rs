@@ -604,6 +604,70 @@ fn binary_header(descr: &[Seqdesc]) -> Result<Option<&[u8]>, BioseqDeflinesError
     Ok(None)
 }
 
+// NCBI reference (2.17.0): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
+/// `CSeqDB::ExtractBlastDefline` of the Bioseq `bioseq` of a request (`s_ExtractBlastDefline`):
+/// the octet strings of the first user descriptor of type string `ASN1_BlastDefLine` whose first
+/// field is an `oss`, joined (`s_OssToDefline`), decoded as a `Blast-def-line-set`. The
+/// formatters' rule differs from `binary_header`'s (`x_GetBioseqBinaryHeader` of makeblastdb):
+/// the field's label is not checked and every octet string is read, not the first.
+/// `None` where the Bioseq has no such object; `Err` with LOSAT's reason where the octets are no
+/// set that LOSAT reads as NCBI does (a stream that NCBI's reader throws on, or a line or Seq-id
+/// stated as `NULL`).
+pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, &'static str>> {
+    let descr = bioseq.member(member::bioseq::DESCR.index());
+    let Some(Value::List(descr)) = descr else {
+        return None;
+    };
+    for descriptor in descr {
+        let Value::Choice(index, object) = descriptor else {
+            continue;
+        };
+        if *index != member::seqdesc::USER.at {
+            continue;
+        }
+        if object
+            .member(member::user_object::TYPE.index())
+            .and_then(object_id_str)
+            != Some(ASN_DEFLINE_OBJ_LABEL)
+        {
+            continue;
+        }
+        let Some(Value::List(fields)) = object.member(member::user_object::DATA.index()) else {
+            continue;
+        };
+        let Some(field) = fields.first() else {
+            continue;
+        };
+        let Some(Value::Choice(index, data)) = field.member(member::user_field::DATA.index())
+        else {
+            continue;
+        };
+        if *index != member::user_field::data::OSS.at {
+            continue;
+        }
+        let mut octets = Vec::new();
+        if let Value::List(strings) = data.as_ref() {
+            for string in strings {
+                if let Value::Octets(bytes) = string {
+                    octets.extend_from_slice(bytes);
+                }
+            }
+        }
+        let (decoded, _posts) = decode_binary_deflines(&octets);
+        return Some(match decoded {
+            Ok(decoded) if decoded.null_defline || !decoded.null_seqids.is_empty() => {
+                Err("whose definition lines hold a NULL line or Seq-id")
+            }
+            Ok(mut decoded) => {
+                strip_empty_lists(&mut decoded.set);
+                Ok(decoded.set)
+            }
+            Err(_) => Err("whose definition lines NCBI BLAST+'s reader throws on"),
+        });
+    }
+    None
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:560-589
 /// `s_CheckEmptyLists`: clears empty `memberships` and `links` lists on every definition line.
 pub(crate) fn strip_empty_lists(set: &mut DeflineSet) {

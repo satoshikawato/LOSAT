@@ -3398,6 +3398,11 @@ pub(super) struct BioseqRecords {
     ids: Vec<SubjectId>,
     pub(super) lengths: Vec<usize>,
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
+    /// The definition lines that a Bioseq carries in its own `ASN1_BlastDefLine` user object
+    /// (`request_deflines`) as a database sequence's record, by subject index; `None` for a
+    /// Bioseq without them and for one whose rows do not print (the tabular rows read them
+    /// only).
+    deflines: Vec<Option<Arc<ParsedSubject>>>,
     /// The tabular rows' forms of a Bioseq with a local id among several ids (`ReplacedLocals`).
     replaced: Vec<Option<ReplacedLocals>>,
     pub(super) records: Vec<FastaRecord>,
@@ -3418,6 +3423,13 @@ pub(super) struct BioseqRecords {
     /// id they print: `TitlesRead::SubjectIds`).
     pub(super) title_refusals: Vec<TitleRefusal>,
 }
+
+/// LOSAT's reason where an outfmt 0 to 4, XML, JSON or organism report shows a subject Bioseq with
+/// definition lines of its own (an `ASN1_BlastDefLine` user object), which NCBI's formatters
+/// write in place of the Bioseq's ids and titles.
+pub(super) const UNREAD_DEFLINES: &str = "a subject Bioseq with definition lines of its own (an \
+     ASN1_BlastDefLine user object), whose description, heading and Hit lines this report \
+     does not write as NCBI BLAST+ does";
 
 /// A Bioseq whose titles LOSAT does not make (`BioseqRecords::title_refusals`).
 #[derive(Clone, Copy, Debug)]
@@ -3587,6 +3599,7 @@ impl BioseqRecords {
             ids: Vec::with_capacity(count),
             lengths: Vec::with_capacity(count),
             parsed: Vec::with_capacity(count),
+            deflines: Vec::with_capacity(count),
             replaced: Vec::with_capacity(count),
             records: Vec::with_capacity(count),
             length_of: Box::new(|_| 0),
@@ -3599,6 +3612,7 @@ impl BioseqRecords {
                 SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => {
                     records.ids.push(None);
                     records.parsed.push(None);
+                    records.deflines.push(None);
                     records.replaced.push(None);
                     records
                         .records
@@ -3638,6 +3652,47 @@ impl BioseqRecords {
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
             let mut titles = made.then(|| bioseq_titles(bioseq, &ids));
+            // NCBI reference (2.17.0): c++/src/objtools/align_format/tabular.cpp:534-596
+            // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the
+            // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject. The
+            // tabular rows take them (`sall` ids, titles, taxid); the other reports' (outfmt 0 to
+            // 4, XML, JSON, organism) writers of them are not made: LOSAT refuses.
+            let request = if made || row {
+                crate::writedb::deflines::request_deflines(bioseq.value().value)
+            } else {
+                None
+            };
+            let request = match request {
+                None => None,
+                Some(Err(what)) => return Err(refused(&format!("a subject Bioseq {what}"))),
+                Some(Ok(_)) if !matches!(read, TitlesRead::SubjectIds { .. }) => {
+                    return Err(refused(UNREAD_DEFLINES));
+                }
+                Some(Ok(set)) => Some(set),
+            };
+            let request = match request {
+                None => None,
+                Some(set) => {
+                    let replaces = set
+                        .deflines
+                        .iter()
+                        .any(|defline| crate::report::db_subject::replaces_an_id(&defline.ids));
+                    if replaces && titles.is_none() {
+                        titles = Some(bioseq_titles(bioseq, &ids));
+                    }
+                    if let (true, Some(&Err(what))) = (replaces, titles.as_ref()) {
+                        return Err(refused(&format!("a subject Bioseq {what}")));
+                    }
+                    let subject = ParsedSubject::new(set).map_err(|problem| {
+                        refused(&format!("a subject Bioseq whose definition lines {problem}"))
+                    })?;
+                    Some(Arc::new(match titles.as_ref() {
+                        Some(Ok(titles)) if replaces => subject.with_bioseq_titles(titles.clone()),
+                        _ => subject,
+                    }))
+                }
+            };
+            records.deflines.push(request);
             let locals = ids
                 .iter()
                 .filter(|id| matches!(id, ParsedSeqId::Local(_)))
@@ -3872,8 +3927,33 @@ fn subject_entries<'d>(
                             )
                         };
                         let shown = values(subject)?;
-                        match replaced.and_then(|forms| forms.all.as_deref()) {
+                        let shown = match replaced.and_then(|forms| forms.all.as_deref()) {
                             Some(all) => shown.with_all_ids_of(values(all)?),
+                            None => shown,
+                        };
+                        match records.deflines[index].as_deref() {
+                            Some(own) => {
+                                let taxonomy = if needs.taxonomy {
+                                    TabularTaxonomy::of_deflines(own.deflines())
+                                } else {
+                                    TabularTaxonomy::default()
+                                };
+                                shown.with_deflines_of(SubjectValues::of_parsed(
+                                    own,
+                                    spec,
+                                    records.lengths[index],
+                                    std::borrow::Cow::Owned(taxonomy),
+                                    protein,
+                                    true,
+                                    index,
+                                    |problem| {
+                                        refused(&format!(
+                                            "a subject Bioseq whose definition lines have \
+                                             {problem}"
+                                        ))
+                                    },
+                                )?)
+                            }
                             None => shown,
                         }
                     }

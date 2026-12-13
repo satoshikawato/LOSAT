@@ -1365,11 +1365,9 @@ pub(super) fn print_object(
         let ended = end.is_some();
         let hits = runs.len();
         let (held_in_hits, refusal) =
-            hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
-                sorted_hits_join(sort_inputs)
-            });
+            hits_of_one_subject((&runs, &joined), &subjects.sources, view);
         // As every error of the plan: the deferred tables before it first (NCBI's table of
-        // this query and of the earlier ones comes before the rows or the sort's joins).
+        // this query and of the earlier ones comes before the rows).
         if held_in_hits || refusal.is_err() {
             catch_up_tables!(runs.len());
             refusal?;
@@ -2687,16 +2685,16 @@ fn write_query_range(
 /// sources, and the `-subject` Bioseqs `joined` shown in them, as `CAlnMix` makes one sequence per
 /// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
 /// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
-/// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
-/// `sort` if so, else, under a sort and with a subject in two hits, the join of two hits that
-/// `sorted_join` finds (`sorted_hits_join`). A subject that no sequence holds
-/// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
-/// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
+/// line DBID), and the refusal of the query's report for `view` if so (`refuse_bioseq_in_hits`).
+/// A subject that no sequence holds (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes
+/// rows (its query-anchored display mixes only the Seq-aligns whose subject a sequence holds), so
+/// it is not counted as held. Under a sort, the writer reads the hits again by their Seq-align ids
+/// as NCBI does (`x_pairwise_par::hit_continues`), joining the hits of one id that the sort puts
+/// next to each other, whichever Bioseq or source they show.
 fn hits_of_one_subject(
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     sources: &[SubjectSource],
-    (view, sort): (PairwiseView, crate::report::hit_sort::ReportSort),
-    sorted_join: impl FnOnce() -> bool,
+    view: PairwiseView,
 ) -> (bool, Result<()>) {
     let held = |source: u32| {
         !matches!(
@@ -2711,24 +2709,12 @@ fn hits_of_one_subject(
             .chain(joined.hit_sources())
             .filter(|&(_, source)| held(source)),
     );
-    if held_in_hits {
-        return (
-            true,
-            refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort),
-        );
-    }
-    if sort.sorts() && bioseq_in_hits(runs.iter().copied().enumerate()) && sorted_join() {
-        return (
-            false,
-            Err(refused(
-                "a query in which a subject that no sequence holds (a local or SRA Seq-id) is in \
-                 two hits, with two hits of matching subject ids that the sort of -sorthits or \
-                 -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
-                 hit",
-            )),
-        );
-    }
-    (false, Ok(()))
+    let refusal = if held_in_hits {
+        refuse_bioseq_in_hits(view != PairwiseView::Pairwise)
+    } else {
+        Ok(())
+    };
+    (held_in_hits, refusal)
 }
 
 /// Whether one subject is in several of a query's hits: `hit_sources` gives (hit, source) pairs,
@@ -2746,7 +2732,6 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:160-180
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
 /// Refuses the reports in which one Bioseq in two of a query's hits (ids of it that do not match,
 /// other hits between them, or a `-subject` Bioseq shown in the hit of another whose ids match and
 /// in a hit of its own: `bioseq_in_hits`; `PlannedQuery::hits_by_runs`) does not stay in the hits
@@ -2755,27 +2740,17 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 /// whose first row takes the segment that its sort by length places first; LOSAT's rows are per
 /// hit, in the hits' order: NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`,
 /// AB000013 of a database, whose second AB000013 segment is the longer, shows it first; review 16
-/// B1 of line DBID ad-DBID-96), and the sorts (`-sorthits`, `-sorthsps` 1 to 4,
-/// `ReportSort::sorts`), after which NCBI's description table and alignments join the Seq-aligns
-/// that follow each other where their ids match, which can make those hits one (NCBI BLAST+ 2.17.0
+/// B1 of line DBID ad-DBID-96). The pairwise format shows each hit as NCBI does, sorted too: the
+/// sorts (`-sorthits`, `-sorthsps` 1 to 4) join the Seq-aligns of matching ids that follow each
+/// other, which the writer does by their ids (`x_pairwise_par::hit_continues`; NCBI BLAST+ 2.17.0
 /// on an archive of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with
-/// `-sorthits 4`; review 3 S1 of line DBID s7wk-a11). The pairwise format unsorted shows each hit
-/// as NCBI does.
-fn refuse_bioseq_in_hits(
-    apart_in_rows: bool,
-    sort: crate::report::hit_sort::ReportSort,
-) -> Result<()> {
+/// `-sorthits 4`, review 3 S1 of line DBID s7wk-a11, and on the runs of one id that `-sorthits 1`
+/// puts next to each other, line WQA D63-sh1).
+fn refuse_bioseq_in_hits(apart_in_rows: bool) -> Result<()> {
     if apart_in_rows {
         return Err(refused(
             "a query with one subject Bioseq in two hits, whose query-anchored rows NCBI BLAST+ \
              makes per Bioseq",
-        ));
-    }
-    if sort.sorts() {
-        return Err(refused(
-            "a query with one subject Bioseq in two hits under a sort of -sorthits or -sorthsps \
-             (1 to 4), after which NCBI BLAST+ joins the Seq-aligns of matching ids that follow \
-             each other",
         ));
     }
     Ok(())
@@ -3766,7 +3741,7 @@ impl SortFailures {
 }
 
 /// One query's inputs to its sort under `-sorthits` or `-sorthsps` (`sorted_order`,
-/// `sorted_first_global`, `sorted_hits_join`, `sorted_conversions`): its Seq-aligns `aligns` with
+/// `sorted_first_global`, `sorted_conversions`): its Seq-aligns `aligns` with
 /// their runs `s_idxs`, the reads of the sort that fail (`failed`), the sort and whether the
 /// program is TBLASTX (`tblastx`). Made once per query after its plan's loop, and of a planned
 /// query by its deferred check (`check_deferred`) and of a query's hits by `sorted_read_hits`.
@@ -5828,28 +5803,6 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
         tblastx,
     )?;
     read.is_none().then_some(groups)
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
-/// Under `-sorthits` or `-sorthsps`, whether NCBI's description table and alignments join two of
-/// one query's hits after the sort (`sorted_order` of the same inputs): the last Seq-align of a
-/// hit in the sorted order and the first of the next have subject ids that match (`CSeq_id::Match`
-/// of the Seq-aligns that follow each other). NCBI BLAST+ 2.17.0 joins the two hits of
-/// `lcl|nowhere` that a database holds none of, apart in the archive, where `-sorthits` 1 to 4
-/// puts them next to each other (review 15 B1 of line DBID ad-DBID-94). Where the sort does not
-/// reach its end, the report ends there, before any join.
-fn sorted_hits_join(inputs: SortInputs<'_, '_>) -> bool {
-    let Some(groups) = sorted_order(inputs) else {
-        return false;
-    };
-    let subject_id = |at: Option<&usize>| at.and_then(|&at| inputs.aligns[at].seq_id(1).ok());
-    groups.windows(2).any(|pair| {
-        matches!(
-            (subject_id(pair[0].last()), subject_id(pair[1].first())),
-            (Some(last), Some(first)) if compare(last, first) == Sic::Yes
-        )
-    })
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its

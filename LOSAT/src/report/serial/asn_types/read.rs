@@ -820,27 +820,44 @@ impl Classes for NoClasses {
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1292-1294
 /// The registry of the reader of makeblastdb's `-mask_data` files: the classes of the values it
-/// reads are noted in the run's registry (the `Built` it holds, which the program lends it for
-/// each read), which the entries read after the mask data look in, as NCBI's mask reader builds
-/// them in its process's registry before the entries are read; a value of another type than the
-/// declared one in the mask data itself is refused as by a reader that keeps none (`KEPT`
-/// false).
-#[derive(Clone, Debug, Default)]
-pub(crate) struct NotingClasses(pub(crate) Built);
+/// reads, noted as [`Built`] notes them, which the run's registry takes after each read
+/// ([`noted`](Self::noted), `Built::note_set`: the program's `MaskFileReader::noting`), so that
+/// the entries read after the mask data look in them, as NCBI's mask reader builds them in its
+/// process's registry before the entries are read. The reader itself looks in no registry: a
+/// value of another type than the declared one in the mask data is refused as by a reader that
+/// keeps none (`KEPT` false). So the run's registry holds the same classes whenever it is looked
+/// in, and the reader keeps only the classes (not `Built::passed`, the hand grammar's).
+#[derive(Clone, Debug)]
+pub(crate) struct NotingClasses(ClassSet);
+
+impl Default for NotingClasses {
+    fn default() -> Self {
+        NotingClasses(ClassSet::EMPTY)
+    }
+}
+
+impl NotingClasses {
+    /// The classes noted by the reads so far.
+    pub(crate) fn noted(&self) -> &ClassSet {
+        &self.0
+    }
+}
 
 impl Classes for NotingClasses {
     const KEPT: bool = false;
     #[inline(always)]
     fn resolve(&mut self, ty: u16) {
-        self.0.resolve(ty);
+        self.0.insert(super::class(ty));
     }
     #[inline(always)]
     fn value(&mut self, ty: u16) {
-        self.0.value(ty);
+        self.0.insert(super::element_class(ty));
     }
     #[inline(always)]
     fn missing(&mut self, member: &Member) {
-        self.0.missing(member);
+        if missing_asks_type(member) {
+            self.resolve(member.ty);
+        }
     }
     fn class_named(&self, _: &[u8]) -> Option<u16> {
         None
@@ -973,6 +990,14 @@ fn set(words: &mut [u64; BUILT_WORDS], class: u16) {
     }
 }
 
+/// Whether a read that passes the absent member `member` asks for its type
+/// (`ReadMissingMember`): an OPTIONAL `CRef<>` member is reset to its type's default, which asks
+/// for the type; another holds its value in place, untouched.
+#[inline(always)]
+fn missing_asks_type(member: &Member) -> bool {
+    member.optional() && member.is_ref()
+}
+
 impl Built {
     /// The registry of a process that has built the classes of the types `start` (`Names::start`)
     /// before it reads its input: each noted as NCBI's reader notes it (`resolve`), so that the
@@ -1018,11 +1043,10 @@ impl Built {
         self.note(super::element_class(ty));
     }
 
-    /// The member `member` absent where a read passes it (`ReadMissingMember`): an OPTIONAL
-    /// `CRef<>` member is reset to its type's default, which asks for the type; another holds its
-    /// value in place, untouched.
+    /// The member `member` absent where a read passes it (`ReadMissingMember`): its type, if that
+    /// asks for it (`missing_asks_type`).
     pub(crate) fn missing(&mut self, member: &Member) {
-        if member.optional() && member.is_ref() {
+        if missing_asks_type(member) {
             self.resolve(member.ty);
         }
     }
@@ -1133,6 +1157,13 @@ pub(crate) struct ClassSet([u64; BUILT_WORDS]);
 impl ClassSet {
     /// No class (a build point that builds nothing: blast_formatter's error archive).
     pub(crate) const EMPTY: ClassSet = ClassSet([0; BUILT_WORDS]);
+
+    /// The class `class` added ([`NO_TYPE`] adds none): a class noted by the mask reader
+    /// ([`NotingClasses`]).
+    #[inline(always)]
+    fn insert(&mut self, class: u16) {
+        set(&mut self.0, class);
+    }
 
     /// The classes of the types under a Seq-entry: makeblastdb's walk of each entry it reads
     /// (`CSeqEntrySource`, `writedb::asn_source`), the 176 named classes of the table that the walk

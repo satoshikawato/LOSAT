@@ -600,8 +600,8 @@ type MaskReader<I> = TypedReader<I, Vec<Post>, NotingClasses>;
 
 /// Where the objects of a mask file come from: one stream for all objects of the file (only the
 /// bytes of the object being read are kept), each object read by a new state of NCBI's stream
-/// (`ObjectStream`), which notes the classes of what it reads in the registry it holds
-/// ([`NotingClasses`]: the run's for a read of [`MaskFileReader::noting`]).
+/// (`ObjectStream`), which notes the classes of what it reads ([`NotingClasses`]: the run's
+/// registry takes them after each read, [`MaskFileReader::noting`]).
 enum Source {
     /// ASN.1 text.
     Text(Box<ObjectStream<TextInput<FileSource>, Vec<Post>, NotingClasses>>),
@@ -731,23 +731,19 @@ impl MaskFileReader {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1292-1294
-    /// `read` of the reader (`next_info`, `next_list`) with the run's registry of classes `built`
-    /// as the stream's: the classes of the values read are noted in it, as NCBI's mask reader
-    /// builds them in its process's registry before makeblastdb reads the entries.
+    /// `read` of the reader (`next_info`, `next_list`), after which the run's registry of classes
+    /// `built` takes the classes of the values the stream has read (also when the read failed), as
+    /// NCBI's mask reader builds them in its process's registry before makeblastdb reads the
+    /// entries. The stream looks in no registry while it reads ([`NotingClasses`]), so the run's
+    /// registry holds the classes of every value read whenever it is looked in.
     pub(crate) fn noting<T>(&mut self, built: &mut Built, read: impl FnOnce(&mut Self) -> T) -> T {
-        self.swap_classes(built);
         let read = read(self);
-        self.swap_classes(built);
-        read
-    }
-
-    /// Swaps the stream's registry of classes with `built`.
-    fn swap_classes(&mut self, built: &mut Built) {
         let classes = match &mut self.source {
             Source::Text(stream) => stream.classes_mut(),
             Source::Binary(stream) => stream.classes_mut(),
         };
-        std::mem::swap(&mut classes.0, built);
+        built.note_set(classes.noted());
+        read
     }
 
     /// The messages that NCBI's reader posted while it read the objects returned so far (and the

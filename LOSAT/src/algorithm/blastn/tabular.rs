@@ -104,7 +104,7 @@ pub(crate) fn write_blastn_tabular(
     probe: Option<&mut FormatProbe<'_>>,
 ) -> Result<()> {
     check_refusals(tab, hit_lists)?;
-    let version = format!("BLASTN {}", crate::wording::REPORT_VERSION);
+    let version = report_version();
     let mut lines = TabularLines::new(tab, &version);
     let mut sink = SerialLines {
         writer,
@@ -116,16 +116,15 @@ pub(crate) fn write_blastn_tabular(
         sink.before_query(&lines, q_idx)?;
         lines.write_query_lines(q_idx, hit_list.as_ref(), QueryPart::WHOLE, None, &mut sink)?;
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
-    if let (TabularKind::Commented, Some(num_queries)) = (tab.spec.kind, tab.epilog) {
-        let SerialLines {
-            writer, warnings, ..
-        } = sink;
-        lines.warn(&mut *writer, warnings)?;
-        lines.table.epilog(&mut *writer, num_queries)?;
-        writer.ncbi_flush()?;
-    }
-    Ok(())
+    let SerialLines {
+        writer, warnings, ..
+    } = sink;
+    lines.write_epilog(writer, warnings)
+}
+
+/// The `# BLASTN 2.17.0+` line's program and version (`TabularLines::new`).
+pub(crate) fn report_version() -> String {
+    format!("BLASTN {}", crate::wording::REPORT_VERSION)
 }
 
 /// The refusals of `sall*` (`ParsedSubject::all_tabular_ids`) of the subjects of `hit_lists`,
@@ -268,6 +267,20 @@ impl SerialLines<'_, '_, '_> {
         }
         lines.warn(&mut *self.writer, self.warnings.as_deref_mut())
     }
+
+    /// The texts of a row's lookups `lookups` (`TabularNames::row_lookups`) in `names`, after
+    /// the report written before them (`LineSink::lookups`; a pool's piece replays them here).
+    pub(crate) fn lookup_texts(&mut self, names: &TabularNames, lookups: &[i32]) -> Result<()> {
+        if let Some(warnings) = self.warnings.as_deref_mut() {
+            let text = names.lookup_messages(lookups);
+            if !text.is_empty() {
+                self.writer.flush()?;
+                warnings.sink.write_all(&text)?;
+                warnings.sink.flush()?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl LineSink for SerialLines<'_, '_, '_> {
@@ -318,13 +331,8 @@ impl LineSink for SerialLines<'_, '_, '_> {
         spec: &TabularSpec,
         taxonomy: &TabularTaxonomy,
     ) -> Result<()> {
-        if let Some(warnings) = self.warnings.as_deref_mut() {
-            let text = names.row_messages(spec, taxonomy);
-            if !text.is_empty() {
-                self.writer.flush()?;
-                warnings.sink.write_all(&text)?;
-                warnings.sink.flush()?;
-            }
+        if self.warnings.is_some() {
+            self.lookup_texts(names, &TabularNames::row_lookups(spec, taxonomy))?;
         }
         Ok(())
     }
@@ -411,6 +419,22 @@ impl<'t, 'a> TabularLines<'t, 'a> {
             writer.flush()?;
             warnings.sink.write_all(line.as_bytes())?;
             warnings.sink.flush()?;
+        }
+        Ok(())
+    }
+
+    /// Writes outfmt 7's last line after the last query's lines where the report has it
+    /// (`BlastnTabular::epilog`), after the warning of its formatter (`warn`).
+    pub(crate) fn write_epilog(
+        &mut self,
+        writer: &mut dyn crate::report::ostream::ReportWrite,
+        warnings: Option<&mut QueryWarnings<'_>>,
+    ) -> Result<()> {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
+        if let (TabularKind::Commented, Some(num_queries)) = (self.tab.spec.kind, self.tab.epilog) {
+            self.warn(&mut *writer, warnings)?;
+            self.table.epilog(&mut *writer, num_queries)?;
+            writer.ncbi_flush()?;
         }
         Ok(())
     }

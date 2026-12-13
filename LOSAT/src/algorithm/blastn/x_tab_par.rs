@@ -27,8 +27,9 @@
 //! a piece ends with the row that reaches them, and has one row at least). A row is estimated at
 //! the query's id, the subject's id and `RowBytes::fixed` (`ROW_BYTES` for 12 fields, scaled
 //! by the number of fields, and `TITLE_BYTES` more for each field that shows a definition line),
-//! and `RowBytes::letters` times the HSP's length for each of `qseq` and `sseq`; the first piece of a
-//! report with header lines counts `HEADER_BYTES` and the subject title (or the database's name). The pieces are taken in windows
+//! and `RowBytes::letters` times the HSP's length for each of `qseq`, `sseq` and `btop`; the first
+//! piece of a report with header lines counts `HEADER_BYTES` and the subject title (or the
+//! database's name). The pieces are taken in windows
 //! (`Pieces::window`) of at least `WINDOW_BYTES` estimated bytes per thread of the pool (a piece
 //! counts a row's bytes at least), and the pool formats each piece of a window into a buffer of
 //! its own (`PieceLines`). The calling thread then replays the window's pieces in order, before
@@ -86,9 +87,16 @@
 //! piece, about 4.5 MiB at 32 threads with the ~100-byte rows of the cDNA input, whose estimate is
 //! near the real bytes), also for one query of many rows or many queries without rows, and the
 //! ends of their writes, one byte for each of the ~25 writes of a row (`CutBuffer::of_writes`),
-//! about a quarter more; with `qseq` or `sseq` the window is cut by the HSPs' lengths, so it
-//! holds about as many bytes, in fewer rows. The coverages of `qcovs` and `qcovus` of the queries
-//! in the window.
+//! about a quarter more; with `qseq`, `sseq` or `btop` the window is cut by the HSPs' lengths, so
+//! it holds about as many bytes, in fewer rows (`btop` up to twice its estimate, for alignments
+//! whose columns differ side by side). The lists of a row (`staxids`, `sscinames`, `scomnames`,
+//! `sblastnames`, `sskingdoms`, `salltitles`, `sallseqid`) are estimated at a fixed size: a
+//! window whose subjects have long lists holds their bytes beyond the estimate, at worst the
+//! window's rows (`WINDOW_BYTES` per thread over the smallest row estimate, the fixed bytes and
+//! the two ids; ~970 rows per thread for a row of 152 bytes) times the longest row, e.g. ~9.5 MiB per
+//! thread for rows of 10 KiB of titles. That is memory only: the cut chooses where a piece ends,
+//! and the replay writes the same bytes in the same order whatever the pieces are. The
+//! coverages of `qcovs` and `qcovus` of the queries in the window.
 //!
 //! With LOSAT_X_REACH the decision is recorded once per report call of at least one query
 //! (`x_reach!`, in `write_output` and in `write_tabular`; the call of the epilog alone formats no
@@ -339,8 +347,8 @@ impl Piece {
     }
 }
 
-/// The estimated bytes of a report's rows (`Pieces`): `fixed` and the two ids, and about the
-/// HSP's length for each of the `letters` fields that show an alignment row (`qseq`, `sseq`).
+/// The estimated bytes of a report's rows (`Pieces`): `fixed` and the two ids, and the HSP's
+/// length for each of the `letters` fields that grow with the alignment (`qseq`, `sseq`, `btop`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RowBytes {
     fixed: usize,
@@ -354,8 +362,17 @@ impl RowBytes {
         letters: 0,
     };
 
-    /// The rows of the fields of `spec`: `ROW_BYTES` for 12 fields, and `TITLE_BYTES` more for
-    /// each field that shows a definition line (the default fields' rows are `STD`).
+    /// The rows of the fields of `spec`: `ROW_BYTES` for 12 fields, `TITLE_BYTES` more for each
+    /// field that shows a definition line (the default fields' rows are `STD`), and the HSP's
+    /// length for each of `qseq`, `sseq` and `btop`. `qseq` and `sseq` write one letter for each
+    /// column of the alignment; `btop` (`report::tabular::write_btop`) writes the number of each
+    /// run of identities and two letters for each other column, so at most two bytes a column
+    /// (every column a mismatch or a gap) and less than one where the columns that differ are two
+    /// identities or more apart, as in the HSPs of a BLASTN score. The lists of the taxonomy
+    /// (`staxids`, `sscinames`, ...), `salltitles` and `sallseqid` stay in `fixed`: a row of a
+    /// subject with many of them is larger than its estimate, which only makes its piece and its
+    /// window hold more bytes than estimated (memory); the cut chooses where a piece ends, never
+    /// a byte of the report.
     fn of_spec(spec: &TabularSpec) -> RowBytes {
         let count = |wanted: &[TabularField]| {
             spec.fields
@@ -368,7 +385,11 @@ impl RowBytes {
                 + TITLE_BYTES
                     * count(&[TabularField::SubjectTitle, TabularField::SubjectAllTitles]))
             .max(1),
-            letters: count(&[TabularField::QuerySeq, TabularField::SubjectSeq]),
+            letters: count(&[
+                TabularField::QuerySeq,
+                TabularField::SubjectSeq,
+                TabularField::Btop,
+            ]),
         }
     }
 }

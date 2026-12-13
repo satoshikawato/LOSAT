@@ -376,6 +376,7 @@ fn pieces_take_every_row_once_in_order() {
         fixed: 30,
         letters: 2,
     };
+    let btop = row_bytes("qseqid sseqid evalue btop");
     for (queries, max_rows) in [(0usize, 0u64), (30, 0), (40, 7), (12, 1500), (3, 5000)] {
         let case = case(&mut rng, queries, max_rows);
         for (row, header_bytes, piece_bytes) in [
@@ -384,6 +385,7 @@ fn pieces_take_every_row_once_in_order() {
             (RowBytes::STD, 400, 2000),
             (letters, 0, PIECE_BYTES),
             (letters, 400, 5000),
+            (btop, 400, 3000),
         ] {
             let what = format!("{queries} {max_rows} {row:?} {header_bytes} {piece_bytes}");
             let mut seen = vec![0usize; queries];
@@ -455,6 +457,45 @@ fn pieces_take_every_row_once_in_order() {
             }
         }
     }
+}
+
+/// The row estimate of the field list `fields` (`RowBytes::of_spec`).
+fn row_bytes(fields: &str) -> RowBytes {
+    RowBytes::of_spec(&TabularSpec {
+        kind: TabularKind::Tabular,
+        fields: crate::report::tabular::parse_fields(fields),
+        delimiter: b"\t".to_vec(),
+    })
+}
+
+// `btop` grows with the alignment as `qseq` and `sseq` do (`write_btop`: at most two bytes a
+// column), so a row estimates it at the HSP's length like either of them: a `btop` field list
+// cuts the same pieces as the same list with `qseq`. The lists of a row (`staxids`,
+// `salltitles`, `sallseqid`) stay fixed estimates, `TITLE_BYTES` for each title field.
+#[test]
+fn a_btop_row_is_estimated_like_a_qseq_row() {
+    let qseq = row_bytes("qseqid sseqid evalue qseq");
+    assert_eq!(qseq.letters, 1);
+    assert_eq!(row_bytes("qseqid sseqid evalue btop"), qseq);
+    assert_eq!(row_bytes("qseqid sseqid evalue sseq"), qseq);
+    assert_eq!(row_bytes("qseqid qseq sseq btop").letters, 3);
+    assert_eq!(
+        row_bytes("qseqid staxids sallseqid salltitles stitle evalue"),
+        RowBytes {
+            fixed: ROW_BYTES * 6 / 12 + 2 * TITLE_BYTES,
+            letters: 0,
+        }
+    );
+    let case = case(&mut Rng(0xb7_0b), 30, 300);
+    let cut = |row: RowBytes| {
+        pieces(&case, 0, row, 3000)
+            .map(|p| (p.q_idx, p.header, p.last, p.list, p.hsp, p.rows, p.bytes))
+            .collect::<Vec<_>>()
+    };
+    let by_btop = cut(row_bytes("qseqid sseqid evalue btop"));
+    assert_eq!(by_btop, cut(qseq));
+    // The HSPs' lengths cut the pieces: more of them than the same rows without the letters.
+    assert!(by_btop.len() > cut(row_bytes("qseqid sseqid evalue")).len());
 }
 
 /// Counts the rows a format observer is told of.

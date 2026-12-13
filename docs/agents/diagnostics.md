@@ -3357,7 +3357,10 @@ Rebuilding less:
   piece of a query with its outfmt 7 header; a query without rows is one piece), each of about 36,864 estimated bytes
   (a piece ends with the row that reaches them; a row is estimated at its query's id, its subject's id and 72 bytes
   for 12 fields, scaled by the number of fields, +80 for each of `stitle` and `salltitles`, + the HSP's length for
-  each of `qseq` and `sseq`), the pieces are taken in windows of at least 147,456 estimated bytes per thread (a piece
+  each of `qseq`, `sseq` and `btop`; `btop` writes at most two bytes a column, less than one where the columns that
+  differ are two identities apart; the lists `staxids`, `sscinames`, `salltitles`, `sallseqid` and the like stay at
+  the fixed estimate, so a window of subjects with long lists holds more bytes than estimated, memory only), the
+  pieces are taken in windows of at least 147,456 estimated bytes per thread (a piece
   counts a row's bytes at least), each piece of a window is formatted into a buffer of its own (the default fields by
   `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one query, `write_query_rows`,
   `blastn/hsp.rs`; a field list by the serial writer's own function of a query's lines,
@@ -3376,7 +3379,9 @@ Rebuilding less:
   and a `-db` HSP starting left of its query's record; for a field list a subject whose lookups do not all find what
   they ask (`SubjectValues::finds_every_lookup`, checked on the pool before the report). Memory: the rows of one
   window (about 4.5 MiB at 32 threads with ~100-byte rows), also for one query of many rows or many queries without
-  rows, and about a quarter more for the ends of the writes. `LOSAT_X_REACH` records the decision once per report
+  rows, and about a quarter more for the ends of the writes; with long lists, at worst the window's rows (147,456
+  bytes per thread over the smallest row estimate) times the longest row (~9.5 MiB per thread for rows of 10 KiB of
+  titles). `LOSAT_X_REACH` records the decision once per report
   call of at least one query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests (random hit
   lists, outfmt 6 and 7, with and without the epilog, warnings, 2 / 3 / 8 threads, several byte cuts, a query larger
   than a window: the serial writer's report, flushes and warnings in the same order; every row in exactly one piece,

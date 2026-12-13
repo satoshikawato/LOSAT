@@ -1386,7 +1386,10 @@ pub(crate) const UNSURE_FIND: &str = "whose Bioseq NCBI BLAST+'s scope gets for 
 /// `gb|AB34|NAMEX` is reported in the same run). Where the lookup knows the handles' unpacked
 /// accessions (`blockers`: `NameBlockers::Known`, which hold those of `registered`; line RG-F3
 /// item WKF), they decide that skipped match ([`weak_match_holds_with`]), and nothing is
-/// `Unsure`; the other callers ask with `NameBlockers::Unknown`.
+/// `Unsure`; the other callers ask with `NameBlockers::Unknown`. Both answers take the one owner
+/// of the blocker rule, `mask_handle::UnpackedAccessions` (line RG-KB item 12i-d, decision
+/// KB-12id-1): an `Unknown` lookup asks it of the handles of `registered` alone, which are a part
+/// of the run's at any lookup: a block there is sure, an open tree is not.
 pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     bioseq: &[ParsedSeqId],
     registered: impl Fn() -> I,
@@ -1394,6 +1397,8 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     blockers: NameBlockers<'_>,
 ) -> LoadedFind {
     let mut unsure = false;
+    // The unpacked accessions of `registered`, made at the first lookup that asks them.
+    let mut own_handles: Option<UnpackedAccessions> = None;
     for held in bioseq {
         match scope_find_keys(held, id) {
             KeysFind::None => {}
@@ -1405,11 +1410,16 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
             // `eOnlyName` match of a packed `pir` or `prf` accession, which the tree's handles
             // decide (known handles have decided it above).
             KeysFind::Weak if matches!(blockers, NameBlockers::Known(..)) => {}
+            // Not known: the sequence's own handles (`registered`) are held at the lookup. Where
+            // the match holds with them alone, the rest of the run's handles decide (`Unsure`);
+            // where they block it, or the pair has no such match, it is not found.
             KeysFind::Weak => {
-                if let Some(prefix) = skipped_name_prefix(id, held) {
-                    let tree = super::mask_handle::handle_tree(held);
-                    unsure |= !registered().any(|other| holds_unpacked_prefix(other, tree, prefix));
-                }
+                let own: &UnpackedAccessions = own_handles.get_or_insert_with(|| {
+                    UnpackedAccessions::of(
+                        registered().filter_map(super::mask_handle::unpacked_accession),
+                    )
+                });
+                unsure |= weak_match_holds_with(id, held, NameBlockers::Known(own, own.now()));
             }
         }
     }
@@ -1418,44 +1428,6 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     } else {
         LoadedFind::NotFound
     }
-}
-
-/// The prefix of the packed accession of `id` where the weak keys find `held` for `id` only by
-/// NCBI's match of a `pir` or `prf` accession alone that packs with an id of that name and
-/// nothing else (`eOnlyName`), which the tree of `held` skips where it holds an unpacked
-/// accession of that prefix ([`loaded_find`]); `None` for any other pair.
-fn skipped_name_prefix<'i>(id: &'i ParsedSeqId, held: &ParsedSeqId) -> Option<&'i [u8]> {
-    let (text, held_text) = (id.textseq()?, held.textseq()?);
-    let only_name = held_text.accession.is_none()
-        && held_text.version.is_none()
-        && held_text.release.is_none()
-        && held_text.name.as_deref().is_some_and(|name| {
-            text.accession
-                .as_deref()
-                .is_some_and(|accession| accession.eq_ignore_ascii_case(name))
-        });
-    if !matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
-        || text.version.is_some()
-        || !only_name
-    {
-        return None;
-    }
-    // Where the accession does not pack, `weak_match_holds` takes the pair.
-    super::mask_handle::textseq_pack_prefix(text)
-}
-
-/// Whether `id` is a Seq-id of the handle tree `tree` (`mask_handle::handle_tree`) with an
-/// accession that does not pack and starts with `prefix` in any letter case: a key of that tree's
-/// map of unpacked accessions (`m_ByAcc`) that `GoodPrefix` takes.
-fn holds_unpacked_prefix(id: &ParsedSeqId, tree: u8, prefix: &[u8]) -> bool {
-    super::mask_handle::handle_tree(id) == tree
-        && id.textseq().is_some_and(|text| {
-            !super::mask_handle::textseq_packs(text)
-                && text.accession.as_deref().is_some_and(|accession| {
-                    accession.len() >= prefix.len()
-                        && accession[..prefix.len()].eq_ignore_ascii_case(prefix)
-                })
-        })
 }
 
 /// [`KeysFind`] of `held` for `id`.

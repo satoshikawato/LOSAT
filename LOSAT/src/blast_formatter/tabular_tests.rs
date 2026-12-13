@@ -1020,6 +1020,23 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     );
     assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
     assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));
+    // NCBI's own archive of `blastp -subject` with `-parse_deflines` (probe n_s1 of line DBID item
+    // s7dl: records `lcl|AB12|gb||AB12` and `pir|AB12|`) lists the Bioseq of the name twice, the
+    // second in the place of `pir|AB12|`; its Seq-aligns name `pir|AB12|` and `gb||AB12`. The run
+    // knows every handle there (line RG-KB item 12i-d, decision KB-12id-1): the equal copy is one
+    // Bioseq, which both ids find, as NCBI's blast_formatter writes both rows of it (rc 0); a
+    // query `gb|AB34|NAMEX` (probe c_s1q) blocks the name, and `pir|AB12|` finds none. Not known,
+    // the find is refused, as dev did before line RG-F3 item WKF.
+    assert_eq!(
+        finds_with(&[0, 0], "pir|AB12|", known(&open)),
+        Ok(Some(Finds::One(0)))
+    );
+    assert_eq!(
+        finds_with(&[0, 0], "gb||AB12", known(&open)),
+        Ok(Some(Finds::One(0)))
+    );
+    assert_eq!(finds_with(&[0, 0], "pir|AB12|", known(&blocked)), Ok(None));
+    assert_eq!(finds(&[0, 0], "pir|AB12|"), unsure);
 }
 
 /// Review 1 of line RG-KB item 12i-c, L2: an unresolved Seq-align id that the loads' keys find by

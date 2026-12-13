@@ -1017,6 +1017,53 @@ fn a_packed_pir_accession_finds_a_name_alone_as_the_tree_decides() {
     assert_eq!(loaded(&["gb||AB12"], &[], "gb|AB12|"), NotFound);
 }
 
+// Line RG-KB item 12i-d (decision KB-12id-1): `loaded_find` asks the one owner of NCBI's blocker
+// rule, `mask_handle::UnpackedAccessions`, in both its answers. Not known, the sequence's own
+// handles block the name (`NotFound`) exactly where the owner's set of them blocks it, and leave
+// it to the rest of the run (`Unsure`) where it does not; known, a set that blocks gives
+// `NotFound`, an open one `Found`.
+#[test]
+fn a_loaded_find_asks_the_one_owner_of_the_blocker_rule() {
+    use crate::seqid::mask_handle::{handle_tree, textseq_pack_prefix, UnpackedAccessions};
+    use LoadedFind::{Found, NotFound, Unsure};
+    let line: Vec<ParsedSeqId> = ["lcl|AB12", "gb||AB12"]
+        .iter()
+        .map(|&text| id(text))
+        .collect();
+    let asked = id("pir|AB12|");
+    let prefix = textseq_pack_prefix(asked.textseq().unwrap()).unwrap();
+    let tree = handle_tree(&line[1]);
+    let open = UnpackedAccessions::of([]);
+    for (other, blocks) in [
+        ("gb|AB34|NAMEX", true),
+        ("dbj|ab34|NAMEX", true),
+        ("gb|AB34|", false),
+        ("gb|AC34|NAMEX", false),
+        ("pir|AB34|NAMEX", false),
+        ("ref|AB34|NAMEX", false),
+    ] {
+        let others = [id("pir|AB12|"), id(other)];
+        let registered = || line.iter().chain(&others);
+        let set = UnpackedAccessions::of_ids(registered());
+        assert_eq!(set.blocks(tree, prefix), blocks, "{other}");
+        let unknown = loaded_find(&line, registered, &asked, NameBlockers::Unknown);
+        assert_eq!(unknown, if blocks { NotFound } else { Unsure }, "{other}");
+        let known = loaded_find(
+            &line,
+            registered,
+            &asked,
+            NameBlockers::Known(&set, set.now()),
+        );
+        assert_eq!(known, if blocks { NotFound } else { Found }, "{other}");
+        let opened = NameBlockers::Known(&open, open.now());
+        assert_eq!(
+            loaded_find(&line, registered, &asked, opened),
+            Found,
+            "{other}"
+        );
+    }
+}
+
 // The generated ids of a run without `-parse_deflines` (`Query_N`, `Subject_N`) are local ids;
 // a database sequence without parsed Seq-ids is `gnl|BL_ORD_ID|n`.
 #[test]

@@ -5279,7 +5279,9 @@ Scheduling (each value computed by one thread with the original function; order 
   stays. The chunk's ungapped hits are grouped by query in place (counting-sort destinations, 4
   bytes per hit, applied by swaps), so the stage holds no second copy. In the per-query form the `[TIMING]` steps inside
   the stages (`traceback_alignment`, the purge passes, `reevaluate_ambiguities`, the final tree) are sums over the
-  threads, while `gapped_extend` and `traceback_prune` stay the stages' wall times. The one-thread path's instructions
+  threads, while `gapped_extend` and `traceback_prune` stay the stages' wall times; with `LOSAT_X_BNQGANY`, inside
+  subjects searched in parallel (and a long subject's chunk tasks) these two are sums over the threads too, since each
+  call adds its own wall time while other subjects' stages run. The one-thread path's instructions
   did not change (workstation, 1,775 cDNAs: blastn +0.003 %, megablast +0.001 %, dc-megablast -0.4 %).
   `LOSAT_X_STATS`: `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries=
   owner=` when a stage was planned (`owner=` counts the stages with HSPs that kept the owner loop); with
@@ -5326,7 +5328,9 @@ Scheduling (each value computed by one thread with the original function; order 
   every query taken makes none). `LOSAT_X_REACH`: the new side where a batch searches subjects in parallel within the
   gate (`subject_env`) or a chunk task groups its hits by query (`prelim_hsp_list`), the ref side where a batch within
   the gate searches one subject at a time. `LOSAT_X_STATS`: the stages it adds count in `QGROUPPAR`'s `prelim=` and
-  `traceback=` (the listed sequences do not count); `LOSAT_WASI_THREADS_DEBUG=1`: `stage=traceback_listed`. Tests:
+  `traceback=` (the listed sequences do not count); `LOSAT_WASI_THREADS_DEBUG=1`: `stage=traceback_listed`.
+  `LOSAT_TIMING`: inside subjects searched in parallel `gapped_extend` and `traceback_prune` are sums over the threads
+  (each call adds its own wall time), as noted under `LOSAT_X_QGROUPPAR`. Tests:
   `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers),
   `database_tests.rs` (the traceback by weight against the parallel iterator and the serial loop, the scratch bound,
   the first error in listed order), `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the

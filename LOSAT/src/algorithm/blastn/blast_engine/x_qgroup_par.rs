@@ -85,10 +85,13 @@
 //! `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries= owner=` when a stage
 //! was planned: the stages run per query, the query tasks they ran and the stages with HSPs that
 //! kept the owner loop by the rule. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
-//! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. In the
+//! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries` (and a
+//! `-db` traceback's listed sequences under LOSAT_X_BNQGANY `stage=traceback_listed`). In the
 //! per-query form the `[TIMING]` steps inside the stages (alignment, purge passes, re-evaluation,
 //! final tree) are sums over the threads, while `gapped_extend` and `traceback_prune` stay the
-//! stages' wall times.
+//! stages' wall times; with LOSAT_X_BNQGANY, inside subjects searched in parallel (and a long
+//! subject's chunk tasks) these are sums over the threads too, since each call adds its own wall
+//! time (`gapped_ns` is added once per call) while other subjects' stages run.
 //!
 //! The chunk's ungapped hits are grouped by query in place (a counting sort's destinations, 4
 //! bytes per hit, applied by swaps), so the stage holds no second copy of them.

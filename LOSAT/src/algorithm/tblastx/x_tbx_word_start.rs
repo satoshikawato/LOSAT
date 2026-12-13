@@ -113,7 +113,8 @@ struct Entry(u32);
 impl Entry {
     #[inline(always)]
     fn new(offset: u16, context: u8, code: u8) -> Self {
-        Self(u32::from(offset) | (u32::from(context) << 16) | (u32::from(code) << 24))
+        let selectors = (u32::from(context) << 16) | (u32::from(code) << 24);
+        Self(selectors | u32::from(offset))
     }
 
     #[inline(always)]
@@ -136,6 +137,7 @@ pub(super) struct Starts {
     table: &'static Tables,
     entries: Vec<Entry>,
     first_ctx: usize,
+    q_min: u32,
 }
 
 impl Starts {
@@ -151,6 +153,7 @@ impl Starts {
             table: Tables::shared(),
             entries: Vec::with_capacity(count),
             first_ctx,
+            q_min: group.q_min,
         })
     }
 
@@ -227,12 +230,11 @@ impl Starts {
         &self,
         old: u16,
         entry: Entry,
-        q_min: u32,
         s: u32,
         h: &XHitCtx<'_, M>,
         sink: &mut S,
     ) -> u16 {
-        let q = q_min + u32::from(entry.offset());
+        let q = self.q_min + u32::from(entry.offset());
         let idx = self.first_ctx + usize::from(entry.context());
         let ctx = &h.contexts[idx];
         let reset = s + h.window as u32;
@@ -338,7 +340,6 @@ impl Starts {
     pub(super) fn scan<M: TbxScore, S: XInitSink>(
         &self,
         chains: &ShortChains,
-        q_min: u32,
         h: &XHitCtx<'_, M>,
         diag: &mut [u16],
         sink: &mut S,
@@ -358,7 +359,7 @@ impl Starts {
             // the assertion above leaves at least span + 1 cells.
             unsafe {
                 visit(entries, shifted, s, window, |old, entry| {
-                    self.candidate(old, entry, q_min, s, h, sink)
+                    self.candidate(old, entry, s, h, sink)
                 });
             }
         }

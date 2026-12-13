@@ -841,7 +841,7 @@ fn short_chains<S: XInitSink, M: TbxScore, const SENT: usize>(
     if let Some(chains) = group.short.get_or_init(build) {
         if let Some(starts) = &chains.starts {
             if prepare {
-                return starts.scan(chains, group.q_min, h, diag, sink);
+                return starts.scan(chains, h, diag, sink);
             }
         } else {
             return scan_flat::<S, M, SENT>(chains, group.q_min, h, diag, sink);

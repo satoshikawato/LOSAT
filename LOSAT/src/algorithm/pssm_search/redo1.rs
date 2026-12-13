@@ -525,7 +525,6 @@ impl PssmRedo1<'_> {
         self.run(full, compact)
     }
 
-
     /// The final hit lists of the queries from their preliminary lists, which it takes.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110

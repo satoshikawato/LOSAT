@@ -58,7 +58,7 @@ fn psi_wave<T: Send>(
         }
         done
     };
-    let (mut left, right) = pool.install(|| rayon::join(&lane, &lane));
+    let (mut left, right) = pool.install(|| rayon::join(lane, lane));
     left.extend(right);
     left.sort_unstable_by_key(|entry| entry.0);
     left.into_iter().map(|(_, report)| report).collect()
@@ -188,16 +188,17 @@ impl Report {
     const MAX_BYTES: usize = 256 * 1024;
     const MAX_ACTIONS: usize = 120 * 1024;
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
-    // PSI uses only two live recorders. A report can span many HSPs of
-    // each subject in each round. Give it room for 1 MiB of text and
-    // 480 Ki insertions without reserving that much for ordinary reports.
+    // Stop claiming queries based on the actual buffer capacities.
     fn retained(&self) -> usize {
         self.bytes.capacity()
             + self.actions.capacity() * std::mem::size_of::<(Action, u8)>()
             + self.long_lengths.capacity() * std::mem::size_of::<u32>()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
+    // PSI uses only two live recorders. A report can span many HSPs of
+    // each subject in each round. Give it room for 1 MiB of text and
+    // 491,520 insertions without reserving that much for ordinary reports.
     fn record(&mut self, action: Action, bytes: &[u8]) {
         let factor = if self.psi { 4 } else { 1 };
         if self.overflow

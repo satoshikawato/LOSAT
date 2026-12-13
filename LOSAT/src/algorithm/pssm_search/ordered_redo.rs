@@ -39,6 +39,18 @@ impl PssmRedo1<'_> {
             return None;
         }
         let mut heap = BlastCompoHeap::new(self.hitlist_size, self.inclusion_ethresh);
+        // Check the suffix up front. A late uncertain item must not
+        // force another pass over thousands of earlier subjects.
+        for index in heap.heap_threshold..count {
+            let value = if let Some(l) = compact {
+                l.hsplist_array.get(index)?.best_evalue
+            } else {
+                full.as_ref()?.hsplist_array.get(index)?.best_evalue
+            };
+            if !must_visit(&heap, index, value) {
+                return None;
+            }
+        }
         let ctx = self.context;
         let query = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
         let unmasked = ctx.aa_seq_nomask.as_deref().unwrap_or(&ctx.aa_seq);
@@ -69,10 +81,10 @@ impl PssmRedo1<'_> {
             let end = count.min(base + WAVE);
             let mut jobs = Vec::with_capacity(end - base);
             for index in base..end {
-                let (oid, value, hsps): (_, _, Vec<_>) = if let Some(l) = compact {
+                let (oid, hsps): (_, Vec<_>) = if let Some(l) = compact {
                     let item = l.hsplist_array.get(index)?;
                     let hsps = item.hsps.iter().map(|h| h.hsp).collect();
-                    (item.oid, item.best_evalue, hsps)
+                    (item.oid, hsps)
                 } else {
                     let item = full.as_ref()?.hsplist_array.get(index)?;
                     let hsps = item
@@ -80,11 +92,8 @@ impl PssmRedo1<'_> {
                         .iter()
                         .map(super::super::traceback0::preliminary_hsp)
                         .collect();
-                    (item.oid, item.best_evalue, hsps)
+                    (item.oid, hsps)
                 };
-                if !must_visit(&heap, index, value) {
-                    return None;
-                }
                 if !hsps.is_empty() {
                     jobs.push((oid, hsps));
                 }

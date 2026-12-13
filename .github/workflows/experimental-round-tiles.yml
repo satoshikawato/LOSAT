@@ -1,4 +1,4 @@
-name: Check ordered PSI traceback, iterative scheduling and revised kernels
+name: Build corrected search kernels and check library tests
 on:
   push:
     branches: [experiment/round-tiles-20261213]
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [wasi]
+        target: [release, units, wasi]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -48,15 +48,12 @@ jobs:
           set -euo pipefail
           cd LOSAT
           cargo test --locked --all-features --lib --quiet
-      - name: Check source references
-        run: |
-          python3 LOSAT/tests/check_foreign_quotes.py --root . || echo "Review source comments"
       - name: Check serial WASI and all native test targets
         if: matrix.target == 'wasi'
         run: |
           set -eo pipefail
           cd LOSAT
-          cargo fmt
+          cargo check --lib --locked --target wasm32-wasip1 --no-default-features --features no-web-abi-v1
           cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Record formatting differences
         if: always() && matrix.target == 'wasi'

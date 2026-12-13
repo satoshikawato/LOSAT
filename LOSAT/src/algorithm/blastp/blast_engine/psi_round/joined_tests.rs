@@ -97,20 +97,114 @@ fn excessive_output_or_empty_flushes_require_a_retry() {
 #[test]
 fn psi_queries_keep_the_pool_and_replay_unequal_round_counts_in_input_order() {
     crate::utils::threading::with_search_pool(2, "blastp", |pool| {
-        let rounds = psi_pair(pool, |index, workers| {
+        let counts = [3, 1, 6, 2, 5, 1, 3];
+        let rounds = psi_wave(pool, counts.len(), |index, workers| {
             assert!(std::ptr::eq(pool, workers));
             assert_eq!(rayon::current_num_threads(), workers.threads());
-            let count = [3, 1][index];
-            (0..count)
+            let results = (0..counts[index])
                 .map(|round| {
                     let total = workers.install(|| (0..100).into_par_iter().sum::<i32>());
                     (index, round, total)
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (results, 0)
         });
-        assert_eq!(rounds[0], [(0, 0, 4950), (0, 1, 4950), (0, 2, 4950)]);
-        assert_eq!(rounds[1], [(1, 0, 4950)]);
+        assert_eq!(rounds.len(), counts.len());
+        for (index, count) in counts.into_iter().enumerate() {
+            let expected: Vec<_> = (0..count).map(|round| (index, round, 4950)).collect();
+            assert_eq!(rounds[index], expected);
+        }
         Ok(())
     })
     .unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
+#[test]
+fn psi_stops_claiming_work_at_the_byte_budget_then_resumes_in_order() {
+    crate::utils::threading::with_search_pool(2, "blastp", |pool| {
+        let mut seen = Vec::new();
+        let count = 2 * PSI_QUERIES + 1;
+        while seen.len() < count {
+            let first = seen.len();
+            let remaining = (count - first).min(PSI_QUERIES);
+            let wave = psi_wave(pool, remaining, |index, _| {
+                // Three completed reports fill the budget, and at most one
+                // more query can have been started by the other lane.
+                (first + index, PSI_RETAINED / 3 + 1)
+            });
+            assert!((remaining.min(3)..=remaining.min(4)).contains(&wave.len()));
+            seen.extend(wave);
+        }
+        assert_eq!(seen, (0..count).collect::<Vec<_>>());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_large_psi_report_uses_only_its_own_recorder_budget() {
+    let mut report = Report {
+        psi: true,
+        ..Report::default()
+    };
+    assert_eq!(report.retained(), 0);
+    let chunk = vec![b'x'; Report::MAX_BYTES];
+    for _ in 0..4 {
+        report.record(Action::Output, &chunk);
+    }
+    assert!(!report.overflow);
+    assert!(report.retained() >= 4 * Report::MAX_BYTES);
+    report.record(Action::Diagnostic, b"!");
+    assert!(report.overflow);
+    assert_eq!(report.bytes.len(), 4 * Report::MAX_BYTES);
+    assert_eq!(report.actions.len(), 4);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
+#[test]
+fn psi_a_failed_wave_does_not_leave_tickets_or_reports_for_the_next_run() {
+    crate::utils::threading::with_search_pool(2, "blastp", |pool| {
+        let failed = psi_wave(pool, PSI_QUERIES, |index, _| (index, PSI_RETAINED));
+        // One failure stops assignment. The other lane may already be running.
+        assert!((1..=2).contains(&failed.len()));
+        assert_eq!(failed[0], 0);
+        let fresh = psi_wave(pool, 3, |index, _| (index, 0));
+        assert_eq!(fresh, [0, 1, 2]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn psi_a_failed_write_stops_before_later_diagnostics_and_convergence() {
+    struct Broken;
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut report = Report {
+        psi: true,
+        converged: true,
+        ..Report::default()
+    };
+    report.record(Action::Diagnostic, b"before");
+    report.record(Action::Output, b"row");
+    report.record(Action::Diagnostic, b"after");
+    let mut broken = Broken;
+    let mut diagnostics = Vec::new();
+    let mut outputs = ReportOutputs::single(
+        b"6",
+        OutputSink::Writer(&mut broken),
+        &mut diagnostics,
+    );
+    assert!(report.replay(&mut outputs).is_err());
+    drop(outputs);
+    assert_eq!(diagnostics, b"before");
 }

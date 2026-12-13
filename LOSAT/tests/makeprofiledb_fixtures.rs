@@ -1192,8 +1192,8 @@ fn rpsblast_reads_an_aux_that_is_a_directory_as_ncbis_stream_does() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10, 「Q-D41-OA=A」)
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-713,1331-1333
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
 /// makeprofiledb keeps a database of its relative `-out` name that only a folder of `BLASTDB` or

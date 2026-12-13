@@ -1888,3 +1888,26 @@ fn the_lmdb_name_is_joined_to_the_volume_s_directory_as_ncbi_joins_it() {
         );
     }
 }
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:284-295
+/// makeprofiledb's removal takes the database that NCBI's whole search path finds only for a
+/// rooted output name (`SearchPath::profile_removal_takes_whole_path`), one that
+/// `SeqDB_CombinePath` takes alone in every directory of the path: with its delimiters fixed
+/// (`/` and `\` alike), a name from the root, and on Windows a disk with a root (`C:\x\db`,
+/// `C:/x/db`). Any other name (`C:db`, a disk without a root, included) is looked for in the
+/// working directory first, and a database of it found beyond is kept.
+#[test]
+fn profile_removal_takes_the_whole_path_for_a_rooted_name_only() {
+    let whole = |name: &str| super::SearchPath::profile_removal_takes_whole_path(name.as_bytes());
+    for name in ["/x/db", r"\x\db", "/db"] {
+        assert!(whole(name), "{name}");
+    }
+    for name in ["db", "b/db", r"b\db", "./db", "../db", "C:db"] {
+        assert!(!whole(name), "{name}");
+    }
+    for name in [r"C:\x\db", "C:/x/db", r"c:\db"] {
+        assert_eq!(whole(name), cfg!(windows), "{name}");
+    }
+}

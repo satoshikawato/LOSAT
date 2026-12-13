@@ -2926,6 +2926,7 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
             BlastpSubjectSource::Database(database),
             &outputs,
             10000,
+            false,
         )
         .map(|(_, blocks, _)| blocks.len())
     };

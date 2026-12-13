@@ -1,0 +1,627 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "qx"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qx"
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 200,
+              seq-data ncbieaa "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMF
+LCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTMDSNT
+FNHRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSAQGWMPNELGGHTCHLANQEC"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            embl {
+              name "LOCUSZ"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUSZ part Y"
+                }
+              }
+            },
+            title "part Y"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 140,
+            seq-data ncbieaa "SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVD
+RFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPG
+NVREMDTKDWIYPC"
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCUSZ"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUSZ part Y"
+                }
+              }
+            },
+            title "part Y"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 140,
+            seq-data ncbieaa "SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVD
+RFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPG
+NVREMDTKDWIYPC"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 51392
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1086
+          },
+          {
+            id str "blast_score",
+            value int 1086
+          },
+          {
+            id str "e_value",
+            value real { 475774340164205, 10, -172 }
+          },
+          {
+            id str "bit_score",
+            value real { 42293497172629, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "qx",
+            genbank {
+              name "LOCUSZ"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 21
+          },
+          {
+            id str "blast_score",
+            value int 21
+          },
+          {
+            id str "e_value",
+            value real { 917776694146619, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 126974233743084, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 3
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 5
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 4, 10, 0 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "qx",
+            embl {
+              name "LOCUSZ"
+            }
+          },
+          starts {
+            156,
+            63
+          },
+          lens {
+            7
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 326543368485154, 10, -15 },
+        k { 135353108271153, 10, -15 },
+        h { 503943314825611, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 51392",
+      "Effective search space used: 51392",
+      "Length adjustment: 24"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "qy3"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qy3"
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 290,
+              seq-data ncbieaa "SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRG
+VDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSS
+PGNVREMDTKDWIYPCSANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSGAI
+NGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQNDSYMQYAMDFLIGRATHSVNH
+DQMAPRHYGV"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            embl {
+              name "LOCUSZ"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUSZ part Y"
+                }
+              }
+            },
+            title "part Y"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 140,
+            seq-data ncbieaa "SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVD
+RFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPG
+NVREMDTKDWIYPC"
+          }
+        },
+        {
+          id {
+            embl {
+              name "LOCUSZ"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb||LOCUSZ part Y"
+                }
+              }
+            },
+            title "part Y"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 140,
+            seq-data ncbieaa "SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVD
+RFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPG
+NVREMDTKDWIYPC"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 75218
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 751
+          },
+          {
+            id str "blast_score",
+            value int 751
+          },
+          {
+            id str "e_value",
+            value real { 158858083933415, 10, -120 }
+          },
+          {
+            id str "bit_score",
+            value real { 293893113793976, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 140
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 140
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 487758620689655, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "qy3",
+            embl {
+              name "LOCUSZ"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            140
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 27
+          },
+          {
+            id str "blast_score",
+            value int 27
+          },
+          {
+            id str "e_value",
+            value real { 264015868605437, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 150086208298125, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 7
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 13
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 601724137931035, 10, -14 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 3,
+          ids {
+            local str "qy3",
+            genbank {
+              name "LOCUSZ"
+            }
+          },
+          starts {
+            248,
+            87,
+            -1,
+            98,
+            259,
+            100
+          },
+          lens {
+            11,
+            2,
+            5
+          },
+          strands {
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 27
+          },
+          {
+            id str "blast_score",
+            value int 27
+          },
+          {
+            id str "e_value",
+            value real { 273584573241296, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 150086208298125, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 7
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 10
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 808620689655172, 10, -14 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "qy3",
+            genbank {
+              name "LOCUSZ"
+            }
+          },
+          starts {
+            125,
+            7
+          },
+          lens {
+            22
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 325343467412861, 10, -15 },
+        k { 137986429895584, 10, -15 },
+        h { 516191093466378, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 75218",
+      "Effective search space used: 75218",
+      "Length adjustment: 27"
+    }
+  }
+}

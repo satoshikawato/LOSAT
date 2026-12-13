@@ -35,6 +35,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::empty_home;
+
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROT: &str = ">sp|P12345|AAA_HUMAN Alpha protein\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n>sp|Q99999|BBB_HUMAN Beta protein\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNA\n>sp|P55555|CCC_HUMAN Gamma\nMSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSERSQPRGRRQPIPKARR\n";
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
@@ -586,11 +589,11 @@ fn run(case_name: &str, kind: Kind, setup: Option<&Setup>) -> Outcome {
         }
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command.current_dir(&tmp.0);
+    // `$HOME/.ncbirc` is read like the one of the current directory: it would change the
+    // search path that the messages name.
+    empty_home(&mut command, &tmp.0);
     command
-        .current_dir(&tmp.0)
-        // `$HOME/.ncbirc` is read like the one of the current directory: it would change the
-        // search path that the messages name.
-        .env("HOME", &tmp.0)
         .arg("makeblastdb")
         .args(["-in", "in.fa"])
         .args(args)
@@ -787,8 +790,10 @@ fn the_lock_files_makeblastdb_leaves_hold_the_bytes_of_an_unused_lock_region() {
             unreachable!()
         };
         names.iter().for_each(|n| blocked(&d.join(n)));
-        let status = Command::new(env!("CARGO_BIN_EXE_losat"))
-            .current_dir(&tmp.0)
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command.current_dir(&tmp.0);
+        empty_home(&mut command, &tmp.0);
+        let status = command
             .args([
                 "makeblastdb",
                 "-in",
@@ -800,7 +805,6 @@ fn the_lock_files_makeblastdb_leaves_hold_the_bytes_of_an_unused_lock_region() {
             ])
             .arg(d.join("db"))
             .env_remove("BLASTDB")
-            .env("HOME", &tmp.0)
             .output()
             .unwrap()
             .status

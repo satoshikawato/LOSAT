@@ -424,6 +424,13 @@ struct Header {
     past: Option<HeaderPast>,
 }
 
+impl VolumeHeader {
+    /// `CSeqDBIdxFile::GetNumOIDs` of the header (the free `ncbi_num_oids`).
+    pub(crate) fn ncbi_num_oids(&self) -> i32 {
+        ncbi_num_oids(self.num_oids)
+    }
+}
+
 /// The big-endian offsets in `bytes`.
 fn decode_words(bytes: &[u8], out: &mut [u32]) {
     for (word, raw) in out.iter_mut().zip(bytes.chunks_exact(4)) {
@@ -999,10 +1006,15 @@ impl IndexFile {
         Ok(self.max_length)
     }
 
-    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:544-548
-    /// `CSeqDBIdxFile::GetNumOIDs`: the stored count as NCBI's `int`, negative for a count of
-    /// 2^31 or more.
+    /// `CSeqDBIdxFile::GetNumOIDs`: the stored count as NCBI's `int` (the free `ncbi_num_oids`).
     pub fn ncbi_num_oids(&self) -> i32 {
-        self.num_oids as i32
+        ncbi_num_oids(self.num_oids)
     }
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:544-548
+/// The stored count of sequences `stored` as NCBI's `int` (`CSeqDBIdxFile::GetNumOIDs`),
+/// negative for a count of 2^31 or more.
+fn ncbi_num_oids(stored: u32) -> i32 {
+    stored as i32
 }

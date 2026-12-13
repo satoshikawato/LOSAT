@@ -26,6 +26,7 @@ import { E2E_ORIGIN } from './support/origin';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, commandPattern, fasta, inputNames, madeName, openFiles, openParameters, openSearch, paste, program, showDotPlot, showOutput, submit, task, waitStatus } from './support/search';
 import { repeats } from './support/synthetic';
+import { parseShellWords } from './walk/model';
 import { axeViolations } from './support/axe';
 
 type ProgramId = 'blastn' | 'blastp' | 'blastx' | 'tblastn' | 'tblastx';
@@ -3176,6 +3177,86 @@ test("Additional options' -outfmt of another format adds its output to the Outpu
       `losat ${id} -query ${names.query} -subject ${names.subject} -outfmt ${outfmt.includes(' ') ? `'${outfmt}'` : outfmt}${files ? ' -out results' : ''}`,
     );
   }
+});
+
+// A format made from the run's archive (WUX-3 design §5.4; PR-2 review round 1, B M1, B L3-L5; line WUX's D-33-2,
+// 2026-12-09): before it is made the Outputs say that Download makes it; Download shows its progress, which Cancel ends
+// with nothing to tell; a second Download of a made format saves it at once. SAM's tags go in the order they were ticked.
+// The made bytes are made-formats.spec.ts's (engine build); here the FakeEngine's tool run waits on the page's timers.
+test('a made format: Download shows its progress, Cancel ends it, a second Download is at once, and tags keep their order', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+  await page.clock.install();
+  await openSearch(page);
+  // Run 1 writes -outfmt 5 as its own value (stored, served as written); run 2 is a default run, whose archive the
+  // FakeEngine writes (stream 13), and from which 5 is made.
+  for (const run of [1, 2]) {
+    if (run > 1) await page.getByTestId('tab-search').click();
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1 first query\n${A}\n`);
+    await paste(page, 'subject', `>s1 first subject\n${S1}\n`);
+    await openParameters(page);
+    await page.getByTestId('param-extra').fill(run === 1 ? '-outfmt 5' : '');
+    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+    await submit(page);
+    await waitStatus(page, run, 'completed');
+  }
+  const format = page.getByTestId('output-format');
+  const progress = page.getByTestId('format-progress');
+  const notMade = page.getByTestId('outputs-not-made');
+  const download = page.getByTestId('export-output');
+
+  // B L5: each run's Outputs open on the run's own value, not on the value chosen for another run: run 1's 5, chosen
+  // first; run 2's first, 0.
+  await chooseRun(page, 2);
+  await page.getByTestId('results-view-outputs').click();
+  await expect(format).toHaveValue('0');
+  await format.selectOption('6');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  await expect(format).toHaveValue('own');
+  await chooseRun(page, 2);
+  await page.getByTestId('results-view-outputs').click();
+  await expect(format).toHaveValue('0');
+  await expect(notMade).toHaveCount(0);
+
+  // D-33-2: a format that the run did not store says that Download makes it, in place of its text.
+  await format.selectOption('5');
+  await expect(notMade).toHaveText("Download makes this format from the search's archive.");
+  await expect(page.getByTestId('result-output')).toHaveCount(0);
+
+  // B M1: the making holds while the page's clock does: its progress line shows, and Cancel ends it.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await download.click();
+  await expect(progress).toBeVisible();
+  await expect(page.getByTestId('format-progress-phase')).toHaveText('Formatting outfmt 5…');
+  await expect(page.getByTestId('format-progress-elapsed')).toBeVisible();
+  await expect(notMade).toHaveCount(0);
+  await page.getByTestId('format-progress-cancel').click();
+  await expect(progress).toHaveCount(0);
+  await expect(notMade).toBeVisible();
+  // The user's Cancel is no failure: no "Not saved: run <id> was cancelled".
+  await expect(page.getByTestId('outputs-problem')).toHaveCount(0);
+
+  // Download makes it, then a second Download saves it at once: with the clock held, nothing is made again.
+  await page.clock.resume();
+  const [first] = await Promise.all([page.waitForEvent('download'), download.click()]);
+  await expect(progress).toHaveCount(0);
+  await expect(notMade).toHaveCount(0);
+  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '2:5');
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  const [second] = await Promise.all([page.waitForEvent('download'), download.click()]);
+  await expect(progress).toHaveCount(0);
+  expect(readFileSync((await second.path())!).equals(readFileSync((await first.path())!))).toBe(true);
+  await page.clock.resume();
+
+  // B L3, B L4: SAM's tags are a group named Tags, and go into the command in the order they were ticked.
+  await format.selectOption('17');
+  const tags = page.getByRole('group', { name: 'Tags' });
+  await tags.getByTestId('output-tag-SR').check();
+  await tags.getByTestId('output-tag-SQ').check();
+  const steps = ((await page.getByTestId('result-command').textContent()) ?? '').trim().split(' && ').map((step) => parseShellWords(step));
+  expect(steps).toHaveLength(2);
+  expect(steps[1]![steps[1]!.indexOf('-outfmt') + 1]).toBe('17 SR SQ');
 });
 
 // On a phone's width, the output of a long -outfmt (fields, and one long delim= token) wraps in its tab, its command,

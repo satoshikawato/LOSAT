@@ -197,6 +197,27 @@ test.fixme('blastn: a made 17 carries CL:losat blast_formatter and the Command: 
   expect(line).toContain(`\tCL:losat blast_formatter ${words.map((word) => `${word} `).join('')}\t`);
 });
 
+// Line WUX's D-33-1 (2026-12-09): on this branch the engine writes no archive (stream 13) for a run without -outfmt 11
+// (the adapter writes it in step W1), so a default run offers only the outputs that it stored: no format made from an
+// archive, no "Format archive…", no word of a lost archive, and Format Archive lists none of it. W1 turns this test into
+// a default run's made 5 == the two-step CLI (PLAN §4 W1).
+test('blastn: a default run whose engine wrote no archive offers only its stored formats, and Format Archive lists none', async ({ page }) => {
+  await program(page, 'blastn');
+  await paste(page, 'query', NUCLEOTIDE.query);
+  await paste(page, 'subject', NUCLEOTIDE.subject);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  const values = await page.getByTestId('output-format').locator('option').evaluateAll((list) => list.map((option) => (option as HTMLOptionElement).value));
+  expect(values).toEqual(['0', '6', '7']);
+  await expect(page.getByTestId('outputs-not-made')).toHaveCount(0);
+  await expect(page.getByTestId('outputs-archive-lost')).toHaveCount(0);
+  await expect(page.getByTestId('format-archive-action')).toHaveCount(0);
+  await openToolTab(page, 'blast-formatter');
+  await expect(page.getByTestId('bf-session-count')).toHaveText('(0)');
+});
+
 test('blastp: a made 1 of a -num_alignments 3 run is the bytes of its Command: line on the CLI', async ({ page }) => {
   await archiveRun(page, 1, 'blastp', PROTEIN, { num_alignments: '3' });
   const pairwise = await made(page, 1, 'blastp', PROTEIN, () => page.getByTestId('output-format').selectOption('1'), '1');

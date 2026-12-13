@@ -940,6 +940,7 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
     let req = RequestInputs {
         queries: RequestQueries::Bioseqs(&query),
         subjects: &[],
+        listed_subjects: crate::report::db_subject::ArchiveListing::own(),
         required: None,
         lcase_masks: &[],
     };
@@ -961,7 +962,11 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
     // 2. Failing strategy stream (batch 0 Close 4-line chain, batch 1 write fault) flushes
     // buffered report bytes BEFORE each failure diagnostic reaches the merged stream.
     let failing_export = StrategyExport::new(
-        Box::new(StrategyStream::new(Box::new(AlwaysFail), "blastp")),
+        Box::new(StrategyStream::new(
+            Box::new(AlwaysFail),
+            crate::cli::NcbiStdio::File,
+            "blastp",
+        )),
         &opts,
         None,
         OptionsHandle::default(),

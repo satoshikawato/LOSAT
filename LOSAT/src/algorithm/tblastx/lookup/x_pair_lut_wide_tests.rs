@@ -10,8 +10,8 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
     let lo = bounds[g];
     let hi = bounds.get(g + 1).copied().unwrap_or(i32::MAX);
     let mut table = BlastAaLookupTable {
-        backbone: vec![BackboneCell::default(); full.backbone.len()],
-        overflow: Vec::new(),
+        backbone: vec![BackboneCell::default(); full.backbone.len()].into(),
+        overflow: Vec::new().into(),
         pv: vec![0u32; full.pv.len()],
         frame_bases: full.frame_bases.clone(),
         num_contexts: full.num_contexts,
@@ -24,6 +24,7 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
         threshold: full.threshold,
         row_max: full.row_max.clone(),
     };
+    let mut overflow: Vec<i32> = Vec::new();
     let (mut q_min, mut q_max) = (u32::MAX, 0u32);
     for idx in 0..full.backbone.len() {
         let chain: Vec<i32> = full
@@ -40,8 +41,8 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
         if chain.len() <= AA_HITS_PER_CELL {
             table.backbone[idx].entries[..chain.len()].copy_from_slice(&chain);
         } else {
-            table.backbone[idx].set_cursor(table.overflow.len());
-            table.overflow.extend_from_slice(&chain);
+            table.backbone[idx].set_cursor(overflow.len());
+            overflow.extend_from_slice(&chain);
         }
         table.longest_chain = table.longest_chain.max(chain.len() as i32);
         for &q in &chain {
@@ -49,6 +50,7 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
             q_max = q_max.max(q as u32);
         }
     }
+    table.overflow = overflow.into();
     XPairLutGroup {
         q_min: if table.longest_chain > 0 { q_min } else { 0 },
         q_max,
@@ -118,14 +120,19 @@ fn check(
     let locations = q
         .x_group_locations(&starts)
         .expect("every location inside one group");
-    let wide = q.x_build_tables_wide(&locations, pool, true);
+    let wide = q.x_build_tables_wide(&locations, pool, &XRegions::new());
     assert_eq!(wide.len(), starts.len());
     // Stripes of 32 cells (as many as the backbone holds) and of 2^16 cells (one for words of up
     // to 3 letters, 14 for 4): the same tables.
     let stripe_bits: &[u32] = &[5, 16];
     for &bits in stripe_bits {
-        let striped =
-            q.x_build_tables_wide_with(&locations, XWideOn::Pool(pool), true, Some(bits), true);
+        let striped = q.x_build_tables_wide_with(
+            &locations,
+            XWideOn::Pool(pool),
+            Some(&XRegions::new()),
+            Some(bits),
+            true,
+        );
         for (g, (a, b)) in wide.iter().zip(&striped).enumerate() {
             assert_eq!(
                 a.rank, b.rank,
@@ -147,7 +154,7 @@ fn check(
     for (g, table) in wide.iter().enumerate() {
         assert_same(g, table, filtered(&full, &bounds, g));
         if x_direct_covers(word) {
-            let direct = q.x_build_group(&locations[g], true);
+            let direct = q.x_build_group(&locations[g], &XRegions::new());
             assert_eq!(
                 direct.rank, table.rank,
                 "table {g}: rank differs from x_build_group"
@@ -475,7 +482,7 @@ fn blastx_s_full_table_of_four_letters_is_the_reference_table() {
                             q.x_build_tables_wide_with(
                                 &tables,
                                 XWideOn::Here(parts),
-                                false,
+                                None,
                                 Some(bits),
                                 false,
                             )

@@ -1,0 +1,1 @@
+- TBLASTN and TBLASTX `-db` searches: before the first query batch, LOSAT checks the database's sequence files on all the threads of `-num_threads` instead of one (on core_nt this check took 38-59 s with the files in memory and 252 s from disk on one thread), so the search starts sooner; the reports, messages and exit statuses do not change.

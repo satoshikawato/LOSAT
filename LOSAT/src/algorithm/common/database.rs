@@ -948,8 +948,9 @@ impl XChecked {
         self.total += length;
     }
 
-    /// Adds the sequences that `next` sums up after those of `self`, as `add` of each of them in
-    /// their order would: the first length is `next`'s where `self` holds no sequence.
+    /// No NCBI counterpart (LOSAT's scheduling). Adds the sequences that `next` sums up after
+    /// those of `self`, as `add` of each of them in their order would: the first length is
+    /// `next`'s where `self` holds no sequence.
     fn merge(&mut self, next: XChecked) {
         if next.count == 0 {
             return;
@@ -1015,16 +1016,14 @@ impl XCheckBuffers {
         }
     }
 
-    /// The buffers held: the address of their bytes and their capacity.
+    /// The capacities of the buffers held.
     #[cfg(test)]
-    pub(crate) fn x_held(&self) -> Vec<(usize, usize)> {
+    pub(crate) fn x_held(&self) -> Vec<usize> {
         let held = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        held.iter()
-            .map(|kept| (kept.as_ptr() as usize, kept.capacity()))
-            .collect()
+        held.iter().map(Vec::capacity).collect()
     }
 }
 
@@ -1071,10 +1070,11 @@ fn x_check_block(
     Ok(XBlockCheck { checked, stopped })
 }
 
-/// Adds the checks of consecutive blocks to `checked` in the blocks' order, as the copy reads
-/// the blocks one after the other: the first error is the check's, and a block where NCBI's scan
-/// stops ends the check after its sequences (`Ok(true)`). The checks of the blocks after it are
-/// not looked at: made at the same time, they change nothing.
+/// No NCBI counterpart (LOSAT's scheduling). Adds the checks of consecutive blocks to
+/// `checked` in the blocks' order, as the copy reads the blocks one after the other: the first
+/// error is the check's, and a block where NCBI's scan stops ends the check after its sequences
+/// (`Ok(true)`). The checks of the blocks after it are not looked at: made at the same time, they
+/// change nothing.
 fn x_fold_block_checks(
     checked: &mut XChecked,
     checks: impl IntoIterator<Item = Result<XBlockCheck>>,
@@ -1089,8 +1089,9 @@ fn x_fold_block_checks(
     Ok(false)
 }
 
-/// The checks of the blocks `ranges`, in their order, made on the threads of `pool`, one task for
-/// each block (`x_check_nucleotide_stores`, where the pool is enabled).
+/// No NCBI counterpart (LOSAT's scheduling). The checks of the blocks `ranges`, in their order,
+/// made on the threads of `pool`, one task for each block (`x_check_nucleotide_stores`, where the
+/// pool is enabled).
 #[cfg(feature = "parallel")]
 fn x_check_window(
     pool: &SearchPool<'_>,
@@ -1101,7 +1102,8 @@ fn x_check_window(
     pool.install(|| ranges.par_iter().with_max_len(1).map(check).collect())
 }
 
-/// A build without `parallel` enables no pool (`SearchPool::enabled`): never called.
+/// No NCBI counterpart (LOSAT's scheduling). A build without `parallel` enables no pool
+/// (`SearchPool::enabled`): never called.
 #[cfg(not(feature = "parallel"))]
 fn x_check_window(
     _pool: &SearchPool<'_>,

@@ -18,14 +18,19 @@ fn nucleotides(name: &str) -> SeqDb {
 /// The nucleotide fixture of parsed ids without the sequence `mynuc6`, in the middle of it: a
 /// block is cut there as a volume ends (`SeqDb::included_end`).
 fn listed() -> SeqDb {
-    let mut db = fixture("db_search/ids/nucl_v5", SeqType::Nucleotide);
+    without_mynuc6(fixture("db_search/ids/nucl_v5", SeqType::Nucleotide)).unwrap()
+}
+
+/// `db` without the sequence `mynuc6`, as `listed` cuts its fixture; `None` where the list
+/// cannot cut it (a damaged copy).
+fn without_mynuc6(mut db: SeqDb) -> Option<SeqDb> {
     let mut warnings = Vec::new();
     let list = SeqidList {
         negative: true,
         file: crate::seqdb::seqidlist::read_si_list(b"mynuc6\n", &mut warnings).unwrap(),
     };
-    db.restrict(&DbList::Seqids(list), &mut Vec::new()).unwrap();
-    db
+    db.restrict(&DbList::Seqids(list), &mut Vec::new()).ok()?;
+    Some(db)
 }
 
 /// The fixture with NCBI's OIDs of a taxid list (`tests/seqdb/lmdb/expected/tx_oracle.txt`:
@@ -550,7 +555,15 @@ fn a_table_lets_go_of_what_nothing_holds() {
 /// The files of the fixture `seqdb/db/{name}` copied into a directory of their own (`tag`), for
 /// a test that damages them.
 fn copied(name: &str, tag: &str) -> std::path::PathBuf {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    copied_from("seqdb/db", name, tag)
+}
+
+/// The files of the fixture `{from}/{name}` (under `tests`) copied into a directory of their own
+/// (`tag`), for a test that damages them.
+fn copied_from(from: &str, name: &str, tag: &str) -> std::path::PathBuf {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(from);
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-x-db-stream-{tag}-{}",
         crate::utils::test_dir::process_id()
@@ -975,11 +988,17 @@ fn assert_check_on_pool(db: &mut SeqDb, pool: &SearchPool<'_>, what: &str) -> bo
 /// The nucleotide fixture of taxids, cut by a list of two of them (`tests/windowmasker/in/
 /// tx_taxid.txt`: OIDs 0, 1, 5, 7, 8 and 9 of its 11).
 fn nucleotide_taxids() -> SeqDb {
-    let mut db = fixture("windowmasker/db/wm_tx", SeqType::Nucleotide);
-    db.restrict_taxids(&TaxidList::Positive([100001, 100003].into_iter().collect()))
-        .unwrap();
+    let db = of_two_taxids(fixture("windowmasker/db/wm_tx", SeqType::Nucleotide)).unwrap();
     assert_eq!(db.num_seqs(), 6, "OIDs 0, 1, 5, 7, 8 and 9");
     db
+}
+
+/// `db` cut by the two taxids of `nucleotide_taxids`; `None` where the list cannot cut it (a
+/// damaged copy).
+fn of_two_taxids(mut db: SeqDb) -> Option<SeqDb> {
+    db.restrict_taxids(&TaxidList::Positive([100001, 100003].into_iter().collect()))
+        .ok()?;
+    Some(db)
 }
 
 /// On the threads of a run, the check of a database is dev's check of one thread whatever the
@@ -987,7 +1006,7 @@ fn nucleotide_taxids() -> SeqDb {
 /// text and type, for every damage of `the_check_fails_where_the_copy_fails_with_its_error` (a
 /// sequence file missing, cut at every length or with any byte changed, an index with any byte
 /// changed) in one volume and in several (also without every third OID), and for the databases
-/// that a list of ids, of taxids or of OIDs cuts.
+/// that a list of ids, of taxids or of OIDs cuts (their damages: the next test).
 #[test]
 fn the_check_on_threads_is_the_check_of_one_thread() {
     for threads in CHECK_THREADS {
@@ -1045,23 +1064,78 @@ fn the_check_on_threads_is_the_check_of_one_thread() {
     }
 }
 
+/// The damages that reach the check of a database that a list of ids or of taxids cuts (any byte
+/// of the index changed, the sequence file missing or of no bytes; a cut of the sequence file
+/// that keeps a byte leaves its reads in the mapped last page, which NCBI reads as zeros, and
+/// fails no read), on the fixtures of `listed` and `nucleotide_taxids` cut as they are: on the
+/// threads of a run, the check is dev's check of one thread. A list of OIDs on several volumes
+/// takes every damage of the test above (`volumes_and_list`, nucl_mv without every third OID).
+#[test]
+fn the_check_on_threads_of_a_damaged_list_is_the_check_of_one_thread() {
+    let lists: [(&str, &str, fn(SeqDb) -> Option<SeqDb>); 2] = [
+        ("db_search/ids", "nucl_v5", without_mynuc6),
+        ("windowmasker/db", "wm_tx", of_two_taxids),
+    ];
+    for threads in CHECK_THREADS {
+        on_run_pool(threads, |pool| {
+            let mut fails = 0;
+            for (from, name, cut) in lists {
+                let dir = copied_from(from, name, &format!("list-threads-{threads}-{name}"));
+                let path = dir.join(name);
+                let open = || {
+                    SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide)
+                        .ok()
+                        .and_then(cut)
+                };
+                let nin = dir.join(format!("{name}.nin"));
+                let nsq = dir.join(format!("{name}.nsq"));
+                let index = std::fs::read(&nin).unwrap();
+                let sequences = std::fs::read(&nsq).unwrap();
+                let mut damaged: Vec<(&Path, Option<Vec<u8>>)> = (0..index.len())
+                    .map(|at| {
+                        let mut bytes = index.clone();
+                        bytes[at] ^= 0xFF;
+                        (nin.as_path(), Some(bytes))
+                    })
+                    .collect();
+                damaged.extend([(nsq.as_path(), None), (nsq.as_path(), Some(Vec::new()))]);
+                for (number, (file, bytes)) in damaged.iter().enumerate() {
+                    match bytes {
+                        None => std::fs::remove_file(file).unwrap(),
+                        Some(bytes) => std::fs::write(file, bytes).unwrap(),
+                    }
+                    if let Some(mut db) = open() {
+                        let what = format!("{threads} threads, {} damage {number}", file.display());
+                        fails += usize::from(assert_check_on_pool(&mut db, pool, &what));
+                    }
+                    std::fs::write(&nin, &index).unwrap();
+                    std::fs::write(&nsq, &sequences).unwrap();
+                }
+                std::fs::remove_dir_all(&dir).unwrap();
+            }
+            assert!(
+                fails > 50,
+                "{threads} threads: {fails} damaged databases fail"
+            );
+        });
+    }
+}
+
 /// Two blocks far apart that fail (the sequence files of the second volume and of the last one
-/// cut): the check fails with the error of the first of them, as the check of one thread does,
-/// also on 8 threads that check the later block at the same time or before, again and again.
-/// The later block's error is another.
+/// emptied: NCBI maps a file of no bytes as a null pointer, `Volume::x_empty_file_crash`; a cut
+/// that keeps a byte leaves the reads in the mapped last page, which NCBI reads as zeros and the
+/// check passes): the check fails with the error of the first of them, as the check of one thread
+/// does, also on 8 threads that check the later block at the same time or before, again and
+/// again. The later block's error is another (it names its own file).
 #[test]
 fn of_two_failing_blocks_the_first_ones_error_is_the_checks() {
     let dir = copied("nucl_mv", "two-failing");
     let path = dir.join("nucl_mv");
     let open = || SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide).unwrap();
-    let cut = |file: &str, keep: usize| {
-        let file = dir.join(file);
-        let bytes = std::fs::read(&file).unwrap();
-        std::fs::write(&file, &bytes[..keep]).unwrap();
-    };
-    cut("nucl_mv.05.nsq", 10);
+    let empty = |file: &str| std::fs::write(dir.join(file), b"").unwrap();
+    empty("nucl_mv.05.nsq");
     let later = shared::x_check_nucleotide_stores_reference(&open(), "TBLASTX", 64).unwrap_err();
-    cut("nucl_mv.01.nsq", 100);
+    empty("nucl_mv.01.nsq");
     let mut db = open();
     let first = shared::x_check_nucleotide_stores_reference(&db, "TBLASTX", 64).unwrap_err();
     assert_ne!(format!("{first:#}"), format!("{later:#}"));
@@ -1076,17 +1150,18 @@ fn of_two_failing_blocks_the_first_ones_error_is_the_checks() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A block where NCBI's scan stops at a negative length and a block after it that fails (the
-/// sequence file cut at the start of the last sequence): the check of one thread stops before
-/// the failing block and passes with the sequences before the stop, and so does the check on
-/// threads, which may read the failing block first. Without the stop the check fails.
+/// A block where NCBI's scan stops at a negative length (the fourth sequence's ambiguity offset
+/// at its start) and a block after it that fails (the index's end of the last sequence moved
+/// past the sequence file's mapped last page; a cut of the file inside that page fails no read):
+/// the check of one thread stops before the failing block and passes with the sequences before
+/// the stop, and so does the check on threads, which may read the failing block first. Without
+/// the stop the check fails: one thread skips the negative length and reads the failing block.
 #[test]
 fn a_stop_before_a_failing_block_passes() {
     let count = nucleotides("nucl_v4").num_seqs() as usize;
     let dir = copied("nucl_v4", "stop-then-fail");
     let name = dir.join("nucl_v4");
     let nin = dir.join("nucl_v4.nin");
-    let nsq = dir.join("nucl_v4.nsq");
     let original = std::fs::read(&nin).unwrap();
     // Nucleotide `.nin` ends with 3 arrays of (num_oids + 1) u32s: header, sequence, ambiguity.
     let stride = 4 * (count + 1);
@@ -1096,9 +1171,8 @@ fn a_stop_before_a_failing_block_passes() {
         |ordinal: usize| u32::from_be_bytes(original[seq_at(ordinal)..][..4].try_into().unwrap());
     let mut bytes = original.clone();
     bytes[amb_at(3)..amb_at(3) + 4].copy_from_slice(&start(3).to_be_bytes());
+    bytes[seq_at(count)..seq_at(count) + 4].copy_from_slice(&(1u32 << 16).to_be_bytes());
     std::fs::write(&nin, &bytes).unwrap();
-    let sequences = std::fs::read(&nsq).unwrap();
-    std::fs::write(&nsq, &sequences[..start(count - 1) as usize]).unwrap();
     let mut db = SeqDb::open(name.to_str().unwrap(), SeqType::Nucleotide).unwrap();
     for block_bytes in CHECK_BLOCK_BYTES {
         shared::x_check_nucleotide_stores_reference(&db, "TBLASTX", block_bytes).unwrap_err();
@@ -1236,7 +1310,11 @@ fn write_v4_nucleotides(dir: &Path, name: &str, bytes: &[u32]) {
 /// at most one for each thread, each made with room for a whole block as a buffer that glibc maps
 /// apart (`utils::x_mapped::x_unthresholded_capacity`), and gives none to the pool of
 /// `utils::x_mapped::X_BYTES`: also the buffer of a block of exactly 1 MiB (two sequences of
-/// 512 KiB), the size from which a worker's read gives its buffer to that pool.
+/// 512 KiB), the size from which a worker's read gives its buffer to that pool. What carries the
+/// claim: after the pass the check's list holds between one buffer and one for each thread (a
+/// read that kept the block's bytes elsewhere, in that pool or dropped, leaves the list empty:
+/// `XCheckBuffers::give` keeps only a buffer with room for a block), each of the capacity the
+/// check makes. The pool's idle count is not read: other tests use the pool at the same time.
 #[test]
 fn the_check_reads_into_its_own_buffers_and_gives_none_to_the_pool() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
@@ -1271,12 +1349,8 @@ fn the_check_reads_into_its_own_buffers_and_gives_none_to_the_pool() {
                 assert_eq!(checked.count, 2, "{what}");
                 let held = buffers.x_held();
                 assert!((1..=threads).contains(&held.len()), "{what}: {held:?}");
-                for (addr, held_capacity) in held {
+                for held_capacity in held {
                     assert_eq!(held_capacity, capacity, "{what}");
-                    assert!(
-                        !crate::utils::x_mapped::X_BYTES.contains_idle(addr),
-                        "{what}"
-                    );
                 }
             }
         });

@@ -9,9 +9,11 @@
 //! each thread taking the next subject (`LOSAT_X_TBXNEXT`), with the board of the pairs
 //! (`LOSAT_X_TBXBOARD`) and with the batches searched while the one before is reported
 //! (`LOSAT_X_TBXPIPE`) and without; a custom tabular report that reads no letters gives the
-//! columns of one that reads them; and a damaged database fails the same batch with the same error
-//! at every thread count. The database has several volumes, a sequence with N blocks and single
-//! ambiguity codes in a block of its own, and short ones in blocks of several.
+//! columns of one that reads them; a damaged database fails the same batch with the same error
+//! at every thread count; the run reports one thread pool (`LOSAT_WASI_THREADS_DEBUG=1`), from
+//! the check of the database to the last batch; and a thread count that the run refuses is
+//! refused before the database is read. The database has several volumes, a sequence with N
+//! blocks and single ambiguity codes in a block of its own, and short ones in blocks of several.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -314,6 +316,135 @@ fn a_damaged_database_fails_the_same_batch_with_the_same_error() {
             }
         }
         std::fs::write(&last, &original).unwrap();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The `[losat-thread-pool]` lines of a run's standard error (`LOSAT_WASI_THREADS_DEBUG=1`): one
+/// for each pool that the run starts, or for each search of one thread.
+fn pool_lines(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter(|line| line.starts_with("[losat-thread-pool] "))
+        .collect()
+}
+
+/// The standard error of a run without its lines of `LOSAT_WASI_THREADS_DEBUG=1`.
+fn without_thread_lines(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter(|line| !line.starts_with("[losat-thread-"))
+        .collect()
+}
+
+/// The pool line of a TBLASTX run of `threads` threads, with the fields of dev's (the line of a
+/// search of one thread names no pool).
+fn pool_line(threads: u32) -> String {
+    let pool = if threads > 1 { threads } else { 0 };
+    format!(
+        "[losat-thread-pool] program=tblastx requested_threads={threads} pool_threads={pool} \
+         caller_participates={} measured_activity=null",
+        threads > 1
+    )
+}
+
+/// The last volume's sequence file of `inputs` in `dir` cut in its 2-bit data (as
+/// `a_damaged_database_fails_the_same_batch_with_the_same_error`'s "cut in the 2-bit data").
+fn cut_last_volume(dir: &Path) {
+    let last = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().ends_with(".nsq"))
+        .max()
+        .unwrap();
+    let original = std::fs::read(&last).unwrap();
+    let ambiguity = 1 + mela_with_codes().0.len() / 4 + 1;
+    std::fs::write(&last, &original[..ambiguity / 2]).unwrap();
+}
+
+// No NCBI counterpart (LOSAT's diagnostics): a `-db` search runs on one pool from the check of its
+// database to its last batch (`utils::threading::with_run_pool` in `run_impl::search`), so with
+// `LOSAT_WASI_THREADS_DEBUG=1` it reports one pool line with dev's fields at 1, 2 and 4 threads,
+// also where a damaged database fails a later batch of one query, and the variable changes
+// neither the report, nor the exit status, nor the other lines of the standard error. An empty
+// query file ends the run before the search (`Query is Empty!`): no pool line, as dev.
+#[test]
+fn a_db_search_reports_one_pool_from_its_check_to_its_last_batch() {
+    let dir = temp_dir("one-pool");
+    let (db, query) = inputs(&dir);
+    let debug = ("LOSAT_WASI_THREADS_DEBUG", "1");
+    let (mela, _) = mela_with_codes();
+    let mela3k = dir.join("mela3k.fna");
+    std::fs::write(&mela3k, record("mela3k", &mela[100_000..103_000])).unwrap();
+    let batches = ("BATCH_SIZE", "1");
+    for (what, query, env, status) in [
+        ("whole", &mela3k, None, Some(0)),
+        ("damaged", &query, Some(batches), Some(1)),
+    ] {
+        if what == "damaged" {
+            cut_last_volume(&dir);
+        }
+        for threads in [1, 2, 4] {
+            let what = format!("{what}, {threads} threads");
+            let env: Vec<_> = env.into_iter().collect();
+            let plain = tblastx(query, &db, "6", threads, &env);
+            assert_eq!(plain.0, status, "{what}: {}", plain.2);
+            let env: Vec<_> = env.into_iter().chain([debug]).collect();
+            let debugged = tblastx(query, &db, "6", threads, &env);
+            assert!(
+                (debugged.0, &debugged.1) == (plain.0, &plain.1)
+                    && without_thread_lines(&debugged.2) == without_thread_lines(&plain.2),
+                "{what}: {}",
+                debugged.2
+            );
+            assert_eq!(pool_lines(&debugged.2), [pool_line(threads)], "{what}");
+        }
+    }
+    let empty = dir.join("empty.fna");
+    std::fs::write(&empty, b"").unwrap();
+    for threads in [1, 4] {
+        assert_eq!(
+            tblastx(&empty, &db, "6", threads, &[debug]),
+            (
+                Some(0),
+                Vec::new(),
+                "Warning: [tblastx] Query is Empty!\n".to_string()
+            ),
+            "empty query file, {threads} threads"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// LOSAT's refusals of a thread count (`utils::threading::validate_threads`, before any thread is
+// made and before the database is read): above Rayon's maximum (65,535 threads on 64-bit targets)
+// and over `LOSAT_WASI_THREAD_CAP`, with a damaged database, the standard output, the standard
+// error and the exit status are dev's (observed with dev 00377569). A count that the validation
+// lets through and the system cannot start (Rayon's maximum itself) is not run: it would start
+// tens of thousands of threads.
+#[test]
+fn a_thread_count_the_run_refuses_is_refused_before_the_damaged_database() {
+    let dir = temp_dir("refused-threads");
+    let (db, query) = inputs(&dir);
+    cut_last_volume(&dir);
+    for (threads, env, error) in [
+        (
+            65_536,
+            &[("BATCH_SIZE", "1")][..],
+            "Error: requested 65536 threads exceeds Rayon maximum 65535, which is not supported by \
+             LOSAT\n",
+        ),
+        (
+            4,
+            &[("BATCH_SIZE", "1"), ("LOSAT_WASI_THREAD_CAP", "2")][..],
+            "Error: requested 4 threads exceeds LOSAT_WASI_THREAD_CAP=2\n",
+        ),
+    ] {
+        assert_eq!(
+            tblastx(&query, &db, "6", threads, env),
+            (Some(1), Vec::new(), error.to_string()),
+            "{threads} threads {env:?}"
+        );
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

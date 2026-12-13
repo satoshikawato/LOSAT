@@ -1,0 +1,301 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastn",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "p6"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">p6 split diagonal"
+                  }
+                }
+              },
+              title "split diagonal"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 550,
+              seq-data ncbieaa "MYPWCNCMGWNHWCPPCHCNPWGCHGWGGPQQQQQQQQQQQQQQQQ
+QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQAKAITRQTISLRIT
+SLLKESISLALKVIQEVLVERKTKSLLATDILILLLFLFLLLLACCLAVFLYNMYAPAAPSLELDISFFPFINCFSFR
+DAVSFTLLERLLLLLLLLLLLLVVVSCFKMCDKLRFVSSALLLAASLTISLFLFSLVMAALSSLFSISLLSLVSLSSL
+YRSFEAFSLSSLSLLSLSILLASSSSSSSSSLFSEAKFFLLLFMSGESSSSSSSSSSDPLIGKSSFRIILIDMIKAVA
+VAIRKPQYVYASKAVFIAIATFTITYIYILFSTIMKAMVHIFAYNEAKYVKMLIENIVSNRGAKAYFYIYIHIYIQTY
+LIYIFILAKIYNHSGAYSYYEATRNYMYIYIYTRYLIRALLAIIPIPSRNAACIKEAHQLASVKQAARPLRRNHNLQE
+IYPSLPKQAKRGIKHPIQRRRTDKQPIKGIYPNHNL"
+            }
+          }
+        }
+      },
+      subject database "in/db/kb12h_db6",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 214140
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 233
+          },
+          {
+            id str "blast_score",
+            value int 233
+          },
+          {
+            id str "e_value",
+            value real { 394799575162478, 10, -41 }
+          },
+          {
+            id str "bit_score",
+            value real { 943597334687873, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 30
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 30
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 595454545454545, 10, -14 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "p6",
+              local str "p6"
+            },
+            loc {
+              int {
+                from 0,
+                to 29,
+                strand unknown,
+                id local str "p6"
+              },
+              int {
+                from 0,
+                to 89,
+                strand plus,
+                id local str "p6"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 174
+          },
+          {
+            id str "blast_score",
+            value int 174
+          },
+          {
+            id str "e_value",
+            value real { 424235658959067, 10, -33 }
+          },
+          {
+            id str "bit_score",
+            value real { 716329584896635, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 39
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 39
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 759090909090909, 10, -14 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "p6",
+              local str "p6"
+            },
+            loc {
+              int {
+                from 110,
+                to 148,
+                strand unknown,
+                id local str "p6"
+              },
+              int {
+                from 330,
+                to 446,
+                strand plus,
+                id local str "p6"
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 30,
+              to 109,
+              id local str "p6"
+            },
+            {
+              from 149,
+              to 174,
+              id local str "p6"
+            },
+            {
+              from 208,
+              to 223,
+              id local str "p6"
+            },
+            {
+              from 235,
+              to 257,
+              id local str "p6"
+            },
+            {
+              from 262,
+              to 279,
+              id local str "p6"
+            },
+            {
+              from 282,
+              to 322,
+              id local str "p6"
+            },
+            {
+              from 327,
+              to 336,
+              id local str "p6"
+            },
+            {
+              from 373,
+              to 386,
+              id local str "p6"
+            },
+            {
+              from 471,
+              to 482,
+              id local str "p6"
+            }
+          }
+        },
+        frame notset
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 326507830315962, 10, -15 },
+        k { 137521396470366, 10, -15 },
+        h { 436461341037264, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 214140",
+      "Effective search space used: 214140",
+      "Length adjustment: 34"
+    }
+  }
+}

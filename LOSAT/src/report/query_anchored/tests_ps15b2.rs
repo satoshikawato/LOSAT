@@ -123,6 +123,21 @@ fn line_feed() -> Result<Vec<u8>, MergeFailure> {
     Ok(b"\n".to_vec())
 }
 
+/// The widths of the merged Dense-seg of `hsps` with one gapless HSP of 10 letters added, whose
+/// subject's Bioseq NCBI's scope finds a protein or not (`found`, `Hsps::set_subject_proteins`;
+/// `None`: the program's). None: empty.
+fn merged_widths(mut hsps: Hsps, found: Option<bool>) -> Vec<u32> {
+    push_btop(&mut hsps, 0, 1, 1, "10");
+    if let Some(found) = found {
+        hsps.set_subject_proteins(&[found]);
+    }
+    aln_mix::merge(&hsps, &[0])
+        .ok()
+        .flatten()
+        .expect("the merge returns")
+        .widths
+}
+
 /// `hsps` with one HSP of query row `query` and subject 0 (one segment of 10).
 fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
     hsps.push_dense_seg(
@@ -137,27 +152,54 @@ fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
     hsps
 }
 
-/// The widths of the query row `query` and of subject 0 in the merge of `hsps`' HSPs, and
-/// whether its Dense-seg has widths.
-fn widths_of(hsps: &Hsps, query: SeqKey) -> (u32, u32, bool) {
-    let group: Vec<usize> = (0..hsps.hsps.len()).collect();
-    let widths = hsps.mix_widths(&group);
-    (
-        widths.of(0, query),
-        widths.of(1, SeqKey::Subject(0)),
-        widths.set,
-    )
+/// Each row's sequence and width in the merged Dense-seg of the HSPs `group` of `hsps`
+/// (`aln_mix::merge`, whose `x_Merge` sets the widths by each sequence's molecule); `None` where
+/// the merged Dense-seg has no widths (the mix holds one kind: the Dense-segs' widths stay).
+fn row_widths(hsps: &Hsps, group: &[usize]) -> Option<Vec<(SeqKey, u32)>> {
+    let merged = aln_mix::merge(hsps, group)
+        .ok()
+        .flatten()
+        .expect("the merge returns");
+    if merged.widths.is_empty() {
+        return None;
+    }
+    Some(merged.ids.iter().copied().zip(merged.widths).collect())
+}
+
+/// The width of the first row of the sequence `key` in `widths` (`row_widths`).
+fn width_of(widths: &[(SeqKey, u32)], key: SeqKey) -> u32 {
+    widths
+        .iter()
+        .find(|&&(row, _)| row == key)
+        .map(|&(_, width)| width)
+        .expect("a row of the sequence")
 }
 
 #[test]
-fn widths_of_a_query_that_is_not_a_protein() {
-    let mut protein = with_hsp(Hsps::default(), SeqKey::Query);
-    assert_eq!(widths_of(&protein, SeqKey::Query), (1, 1, false));
-    protein.set_query_not_protein();
-    assert_eq!(widths_of(&protein, SeqKey::Query), (3, 1, true));
-    let mut translated = with_hsp(Hsps::of_translated_subjects(), SeqKey::Query);
-    translated.set_query_not_protein();
-    assert_eq!(widths_of(&translated, SeqKey::Query), (1, 3, true));
+fn widths_follow_each_sequences_molecule() {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1230-1238
+    // Proteins only (BLASTP): the Dense-seg's widths stay, and the merged one has none.
+    assert_eq!(merged_widths(Hsps::default(), None), Vec::<u32>::new());
+    // A query whose Bioseq is not a protein with protein subjects (psiblast's PSSM query of the
+    // molecule `other`): 3 for the query's row, 1 for the subject's.
+    let mut other = Hsps::default();
+    other.set_query_not_protein();
+    assert_eq!(merged_widths(other, None), [3, 1]);
+    // The same with nucleotide subjects (TBLASTN's): nucleotides only, so none.
+    let mut other = Hsps::of_translated_subjects();
+    other.set_query_not_protein();
+    assert_eq!(merged_widths(other, None), Vec::<u32>::new());
+    // A BLASTP subject whose Bioseq NCBI's scope finds a nucleotide sequence: 1 for the query's
+    // row, 3 for the subject's.
+    assert_eq!(merged_widths(Hsps::default(), Some(false)), [1, 3]);
+    // A BLASTN subject whose Bioseq is a protein: 3 for the query's row, 1 for the subject's.
+    assert_eq!(merged_widths(Hsps::of_nucleotides(), Some(true)), [3, 1]);
+    // A BLASTN subject found as a nucleotide sequence: the program's, none.
+    assert_eq!(
+        merged_widths(Hsps::of_nucleotides(), Some(false)),
+        Vec::<u32>::new()
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
@@ -170,15 +212,16 @@ fn widths_of_a_query_that_is_not_a_protein() {
 #[test]
 fn widths_of_a_protein_query_row_in_a_blastn_section() {
     let protein_row = SeqKey::Row(1);
-    let mut hsps = with_hsp(with_hsp(Hsps::default(), SeqKey::Query), protein_row);
-    assert_eq!(widths_of(&hsps, protein_row), (1, 1, false));
+    let mut hsps = with_hsp(with_hsp(Hsps::of_nucleotides(), SeqKey::Query), protein_row);
+    assert_eq!(row_widths(&hsps, &[0, 1]), None);
     hsps.set_other_query_row(protein_row, true);
-    assert_eq!(widths_of(&hsps, protein_row), (1, 3, true));
-    assert_eq!(widths_of(&hsps, SeqKey::Query), (3, 3, true));
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, protein_row), 1);
+    assert_eq!(width_of(&widths, SeqKey::Subject(0)), 3);
+    assert_eq!(width_of(&widths, SeqKey::Query), 3);
     assert_eq!(hsps.query_rows(), vec![SeqKey::Query, protein_row]);
     // A group without the protein row holds nucleotides only: the widths stay.
-    let widths = hsps.mix_widths(&[0]);
-    assert_eq!((widths.of(0, SeqKey::Query), widths.set), (1, false));
+    assert_eq!(row_widths(&hsps, &[0]), None);
 }
 
 /// The other direction (item L2Q, agent L2Q-5): a BLASTP archive's Seq-align whose query id finds
@@ -191,15 +234,53 @@ fn widths_of_a_nucleotide_query_row_in_a_blastp_section() {
     let nucleotide_row = SeqKey::Row(1);
     let mut hsps = with_hsp(with_hsp(Hsps::default(), SeqKey::Query), nucleotide_row);
     hsps.set_other_query_row(nucleotide_row, false);
-    assert_eq!(widths_of(&hsps, nucleotide_row), (3, 1, true));
-    assert_eq!(widths_of(&hsps, SeqKey::Query), (1, 1, true));
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, nucleotide_row), 3);
+    assert_eq!(width_of(&widths, SeqKey::Subject(0)), 1);
+    assert_eq!(width_of(&widths, SeqKey::Query), 1);
     // A group without the nucleotide row holds proteins only: the widths stay.
-    let widths = hsps.mix_widths(&[0]);
-    assert_eq!((widths.of(0, SeqKey::Query), widths.set), (1, false));
+    assert_eq!(row_widths(&hsps, &[0]), None);
     // The result's own query when its Bioseq is the nucleotide one (`l2q_bpn1`).
     let mut own = with_hsp(Hsps::default(), SeqKey::Query);
     own.set_other_query_row(SeqKey::Query, false);
-    assert_eq!(widths_of(&own, SeqKey::Query), (3, 1, true));
+    assert_eq!(
+        row_widths(&own, &[0]),
+        Some(vec![(SeqKey::Query, 3), (SeqKey::Subject(0), 1)])
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+/// A query row of the other molecule than the section's rows whose block's subjects are all of
+/// its own molecule (tests/blast_formatter rows
+/// `l2q_bnn_*`: a BLASTP archive whose block of the protein query 1 holds a Seq-align of query 1
+/// and one whose query id names the nucleotide query 2, both against the nucleotide query 3 as
+/// subject): blast_formatter marks the row by its own Bioseq (`other_query_rows`), so the mix
+/// gives it the width 3, as NCBI's `IsProtein` does, and not the section's 1.
+#[test]
+fn widths_of_a_query_row_of_its_subjects_molecule() {
+    let nucleotide_row = SeqKey::Row(1);
+    let mut hsps = with_hsp(with_hsp(Hsps::default(), SeqKey::Query), nucleotide_row);
+    hsps.set_subject_proteins(&[false]);
+    // Unmarked, the row takes the section's molecule (`Hsps::hsp`).
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, nucleotide_row), 1);
+    hsps.set_other_query_row(nucleotide_row, false);
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, SeqKey::Query), 1);
+    assert_eq!(width_of(&widths, nucleotide_row), 3);
+    assert_eq!(width_of(&widths, SeqKey::Subject(0)), 3);
+    // Without query 1's Seq-align, nucleotides only: the widths stay.
+    assert_eq!(row_widths(&hsps, &[1]), None);
+    // The mirror (BLASTN): a protein query row against subjects found proteins.
+    let protein_row = SeqKey::Row(1);
+    let mut hsps = with_hsp(with_hsp(Hsps::of_nucleotides(), SeqKey::Query), protein_row);
+    hsps.set_subject_proteins(&[true]);
+    hsps.set_other_query_row(protein_row, true);
+    let widths = row_widths(&hsps, &[0, 1]).expect("the mix holds both kinds");
+    assert_eq!(width_of(&widths, SeqKey::Query), 3);
+    assert_eq!(width_of(&widths, protein_row), 1);
+    assert_eq!(width_of(&widths, SeqKey::Subject(0)), 1);
+    assert_eq!(row_widths(&hsps, &[1]), None);
 }
 
 /// The sequences of a section whose merge fails before any row is read.

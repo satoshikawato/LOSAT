@@ -4609,3 +4609,63 @@ fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
         "with a letter outside NCBIstdaa",
     );
 }
+
+/// A dropped query whose Seq-id the loader keeps in a sequence none of whose definition lines
+/// holds the id (`ScopeDatabase::served`, `Served::Throws`; line PS item PS-FQB-O3): `pdbdual`'s
+/// `dual` record (OID 1, the 1AB1 chains 321 and 65 without chain-ids) is the lookup's first OID
+/// for `pdb|1AB1|A` and `x_GetOid` keeps it, but its load throws (NCBI BLAST+ 2.17.0, probes
+/// `o3.*` and `dl.*`: psiblast and deltablast `-query q_pdb1ab1.faa -parse_deflines -db pdbdual`
+/// write the catch form, exit 0), with one query batch or several. `found_dropped_query` answers
+/// `DroppedLoad::Throws` with the database's index and that OID, and the throw ends the walk of
+/// the scope's loaders: with the domain database first (deltablast's `-show_domain_hits`), its
+/// throw is the answer and `-db` is not asked.
+#[test]
+fn a_dropped_querys_load_that_throws_ends_the_walk_of_the_loaders() {
+    let dual = open_protein_db("pdbchain/pdbdual");
+    let lookup = dual.seqid_lookup().unwrap();
+    let query = id("pdb|1AB1|A");
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &dual,
+        lookup: Some(&lookup),
+        indexed: None,
+        other_database: None,
+    };
+    for several_batches in [false, true] {
+        assert_eq!(
+            database
+                .serves(&query, LoaderLoads::of_batches(several_batches))
+                .unwrap(),
+            Served::Throws(1),
+            "several batches: {several_batches}"
+        );
+    }
+    let alone = [database];
+    let with_domain = [
+        ScopeDatabase {
+            sequence: DOMAIN_DATABASE_SEQUENCE,
+            seqdb: &dual,
+            lookup: Some(&lookup),
+            indexed: None,
+            other_database: Some(&dual),
+        },
+        ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            seqdb: &dual,
+            lookup: Some(&lookup),
+            indexed: None,
+            other_database: Some(&dual),
+        },
+    ];
+    for batches in [1, 2] {
+        for databases in [&alone[..], &with_domain[..]] {
+            assert_eq!(
+                found_dropped_query(&query, None, databases, batches, "PSIBLAST")
+                    .map_err(|error| error.to_string()),
+                Ok(Some(DroppedLoad::Throws(0, 1))),
+                "batches: {batches}, databases: {}",
+                databases.len()
+            );
+        }
+    }
+}

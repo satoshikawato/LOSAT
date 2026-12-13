@@ -10,6 +10,9 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import losat_wording  # noqa: E402  (LOSAT's words in NCBI's output, AGENTS.md rule 8)
+
 
 # NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
 DEFAULT_FIELDS = (
@@ -162,11 +165,14 @@ def _coord_key(fields: list[bytes]) -> tuple[bytes, ...]:
 # NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2268-2387
 # The comparator returns equality without examining gap_info. Certification
 # therefore permits only the four reviewed edit-script-derived output fields;
-# coordinates, scores, order, headers, delimiters, and line endings stay exact.
+# coordinates, scores, order, headers (in LOSAT's words), delimiters, and line
+# endings stay exact.
 def certify_source_exception(
     exception: SourceException, ncbi_path: Path, losat_path: Path
 ) -> CaseResult:
-    ncbi_lines = ncbi_path.read_bytes().splitlines(keepends=True)
+    # LOSAT's text of NCBI's output (AGENTS.md rule 8): `-outfmt 7` names the program in LOSAT's
+    # words (`# BLASTN (LOSAT 0.2.0)` where NCBI writes `# BLASTN 2.17.0+`); NCBI's file stays as written.
+    ncbi_lines = losat_wording.losat_output_bytes(ncbi_path.read_bytes()).splitlines(keepends=True)
     losat_lines = losat_path.read_bytes().splitlines(keepends=True)
     if len(ncbi_lines) != len(losat_lines):
         raise CertificationError(
@@ -301,11 +307,13 @@ def certify_suite(
         missing = [str(path) for path in (ncbi_path, losat_path) if not path.is_file()]
         if missing:
             raise CertificationError(f"{case_id}: missing paired output: {missing}")
-        bytes_equal = ncbi_path.read_bytes() == losat_path.read_bytes()
+        # LOSAT's output against LOSAT's text of NCBI's (AGENTS.md rule 8, `losat_wording`).
+        bytes_equal = losat_wording.losat_output_bytes(ncbi_path.read_bytes()) == losat_path.read_bytes()
         if case_id in exceptions and not bytes_equal:
             # A declared source exception is consulted only when the bytes
-            # differ; byte-equal output is exact whether or not the case is
-            # declared (the exception went stale once LOSAT matched NCBI).
+            # (LOSAT's text of NCBI's) differ; byte-equal output is exact
+            # whether or not the case is declared (the exception went stale
+            # once LOSAT matched NCBI).
             results.append(
                 certify_source_exception(exceptions[case_id], ncbi_path, losat_path)
             )

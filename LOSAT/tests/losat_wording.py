@@ -16,6 +16,7 @@ writes LOSAT's bytes of NCBI's output file to standard output (`map-message` for
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -95,6 +96,9 @@ LOSAT_VERSION = f"LOSAT {LOSAT_CRATE_VERSION}".encode()
 VERSION_NUMBER = LOSAT_CRATE_VERSION.encode()  # `wording::VERSION_NUMBER`
 REPORT_VERSION = b"(" + LOSAT_VERSION + b")"
 NCBI_VERSION = f"{NCBI_RELEASE}+".encode()
+# `wording::VERSION_LINE_SUFFIX`: what follows NCBI's version on the first line of `-version`
+# (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`; the Owner 2026-12-10 「Q-VERLINE=A」).
+VERSION_LINE_SUFFIX = b" compatible " + REPORT_VERSION
 ERROR_PREFIXES = [(_C[f"NCBI_{name}_ERROR"].encode(), _C[f"{name}_ERROR"].encode()) for name in _PREFIX_NAMES]
 QUERY_ERROR = _C["QUERY_ERROR"].encode()  # `wording::QUERY_ERROR`, the query reader's prefix
 _RPSBPROC_TITLE = _C["RPSBPROC_TITLE"].encode()
@@ -398,6 +402,19 @@ def _internal_name_starts(text: bytes) -> dict[int, tuple[bytes, bytes]]:
     return starts
 
 
+# The letters of a program's name at the start of the first line of `-version` (`version_line_head`).
+_VERSION_LINE_NAME = frozenset(b"abcdefghijklmnopqrstuvwxyz0123456789_-.")
+
+
+def _version_line_head(out: bytearray) -> bool:
+    """Whether `out` ends with the start of the first line of `-version`, `<program>: ` at the start of a
+    line (`wording::version_line_head`)."""
+    if not out.endswith(b": "):
+        return False
+    line = bytes(out[:-2]).rsplit(b"\n", 1)[-1]
+    return bool(line) and all(byte in _VERSION_LINE_NAME for byte in line)
+
+
 def losat_bytes(text: bytes) -> bytes:
     """LOSAT's text of NCBI's `text` (`wording::losat_bytes`)."""
     needles = (NCBI_USER_MANUAL_FOOTER, _HEADER, _NCBI_POSITION, b"::", NCBI_VERSION, b" error:", _RPSBPROC_TITLE,
@@ -429,6 +446,18 @@ def losat_bytes(text: bytes) -> bytes:
             out += LOSAT_VERSION
             i += len(NCBI_VERSION)
             continue
+        # The first line of `-version`: NCBI's version stays, LOSAT's words follow it; a line that has them
+        # already is LOSAT's.
+        if text.startswith(NCBI_VERSION, i) and _version_line_head(out):
+            after = i + len(NCBI_VERSION)
+            if text.startswith(VERSION_LINE_SUFFIX, after):
+                out += text[i : after + len(VERSION_LINE_SUFFIX)]
+                i = after + len(VERSION_LINE_SUFFIX)
+                continue
+            if after == len(text) or text[after] in b" \t\n\x0c\r":
+                out += NCBI_VERSION + VERSION_LINE_SUFFIX
+                i = after
+                continue
         if text.startswith(NCBI_VERSION, i) and (not out or out[-1:] in (b"\n", b"\t", b'"', b">", b":", b" ")):
             out += REPORT_VERSION if _after_program_name(out) else LOSAT_VERSION
             i += len(NCBI_VERSION)
@@ -850,6 +879,8 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
         out = _error_archive_faults(_move_positions(out, -IDENT_GROWTH), losat_bytes, _same)
     out = out.replace(bytes([_BER_VISIBLE_STRING, len(LOSAT_VERSION)]) + LOSAT_VERSION,
                       bytes([_BER_VISIBLE_STRING, len(NCBI_VERSION)]) + NCBI_VERSION)
+    # The first line of `-version` is NCBI's, then LOSAT's words (`VERSION_LINE_SUFFIX`), which go.
+    out = out.replace(VERSION_LINE_SUFFIX, b"")
     out = out.replace(REPORT_VERSION, NCBI_VERSION).replace(LOSAT_VERSION, NCBI_VERSION)
     for ncbi, ours in ERROR_PREFIXES:
         out = out.replace(ours, ncbi)
@@ -880,10 +911,29 @@ def names_ncbi(output: bytes) -> bytes | None:
         for needle in (NCBI_VERSION, NCBI_USER_MANUAL_FOOTER, *(ncbi for ncbi, _ in ERROR_PREFIXES),
                        *(ncbi for ncbi, _ in INTERNAL_NAMES)):
             at = part.find(needle)
-            # NCBI's package names (`ncbi-blast-2.17.0+-x64-linux.tar.gz`) are not version statements.
-            if at >= 0 and not (needle == NCBI_VERSION and part[max(0, at - 11) : at] == b"ncbi-blast-"):
+            while at >= 0 and needle == NCBI_VERSION and _losats_version_place(part, at):
+                at = part.find(needle, at + 1)
+            if at >= 0:
                 return needle
     return None
+
+
+def _losats_version_place(part: bytes, at: int) -> bool:
+    """Whether NCBI's version at `at` of `part` is not a statement of LOSAT's version in NCBI's words: a
+    package name (`ncbi-blast-2.17.0+-x64-linux.tar.gz`) or the first line of `-version`, where LOSAT's
+    words follow it (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`, `VERSION_LINE_SUFFIX`)."""
+    return part[max(0, at - 11) : at] == b"ncbi-blast-" or part.startswith(VERSION_LINE_SUFFIX,
+                                                                          at + len(NCBI_VERSION))
+
+
+def ncbi_words_sha256(output: bytes) -> str:
+    """What a harness that holds only a hash frozen from LOSAT's output in NCBI's words (v0.1.x, before
+    LOSAT wrote its own version line) compares with that hash: the SHA-256 of `ncbi_hash_form(output)`, or
+    `ncbi-words:<words>` (which matches no hash) when the output still writes NCBI's words (`names_ncbi`)."""
+    found = names_ncbi(output)
+    if found is not None:
+        return "ncbi-words:" + found.decode("ascii", "replace")
+    return hashlib.sha256(ncbi_hash_form(output)).hexdigest()
 
 
 def unescape_sample(field: str) -> str:

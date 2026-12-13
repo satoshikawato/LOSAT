@@ -21,7 +21,9 @@ use crate::library_examples::example_binary;
 use crate::masker_fixtures::{
     shell_words, take_variables, GAP_MODIFIER_FASTA, NCBI_GAP_MODIFIER_WARNINGS,
 };
-use crate::ncbi_windows_paths::{alias_list_path_on_windows, ncbi_paths_on_windows};
+use crate::ncbi_windows_paths::{
+    alias_list_path_on_windows, ncbi_paths_on_windows, text_file_as_on_linux_or_marked,
+};
 
 /// `tests/makembindex`.
 fn fixtures() -> PathBuf {
@@ -314,7 +316,7 @@ fn run(binary: &Path, case: &Case, tag: &str) -> (Run, PathBuf) {
         if before.contains(&path) {
             continue;
         }
-        let bytes = fs::read(dir.join(&path)).unwrap();
+        let bytes = as_on_linux(&path, fs::read(dir.join(&path)).unwrap(), case);
         files.push_str(&format!(
             "{path}\t{}\t{:016x}\n",
             bytes.len(),
@@ -328,6 +330,28 @@ fn run(binary: &Path, case: &Case, tag: &str) -> (Run, PathBuf) {
         files,
     );
     (run, dir)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:241-252
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1408-1414
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1744-1758
+/// The bytes `bytes` of the file `path` that the run of `case` made, as NCBI's Linux build writes
+/// them (the frozen digests'). NCBI writes the super header `.shd`, the `.map` of `-idmap` and the
+/// `-stat` file through streams opened without `ios::binary`, whose text mode writes each byte
+/// 0x0A (`\n`) as `\r\n` on Windows: they are read back here, and such a file with a 0x0A that no
+/// 0x0D comes before gets `NOT_NCBIS_WINDOWS_LINE_ENDS` in front (`text_file_as_on_linux_or_marked`). The
+/// index volumes `.NN.idx` are written in binary mode, as they are.
+fn as_on_linux(path: &str, bytes: Vec<u8>, case: &Case) -> Vec<u8> {
+    let stat = case
+        .words
+        .windows(2)
+        .find(|pair| pair[0] == "-stat")
+        .map(|pair| pair[1].as_str());
+    let text = path.ends_with(".shd") || path.ends_with(".map") || Some(path) == stat;
+    if !cfg!(windows) || !text {
+        return bytes;
+    }
+    text_file_as_on_linux_or_marked(&bytes)
 }
 
 /// The rows whose error quotes the missing `OIDLIST` of `in/olmiss.nal` or `in/olmissl.nal`

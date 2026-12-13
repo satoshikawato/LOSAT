@@ -21,7 +21,7 @@ use std::process::Command;
 
 mod reach_support;
 mod temp_support;
-use temp_support::InLosatWords;
+use temp_support::{empty_home, InLosatWords};
 use temp_support::{worker_log_if_unset, TempFile, TempPath};
 
 fn fixture(name: &str) -> PathBuf {
@@ -921,9 +921,9 @@ fn blastp_args(
         std::process::id()
     )));
     std::fs::create_dir_all(&home).unwrap();
+    command.current_dir(env!("CARGO_MANIFEST_DIR"));
+    empty_home(&mut command, &*home);
     let output = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env("HOME", &*home)
         .arg("blastp")
         .arg("-query")
         .arg(query)

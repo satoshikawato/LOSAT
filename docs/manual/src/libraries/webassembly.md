@@ -3,7 +3,7 @@
 LOSAT runs as WebAssembly in two forms, built from the same code as the native `losat`:
 
 1. **WASI command modules (`losat.wasm`).** The command line for WASI runtimes such as Node.js, in a serial (`wasm32-wasip1`) and a threaded (`wasm32-wasip1-threads`) build. Both are release files on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases).
-2. **The npm package `losat`, for web pages.** It runs `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` in the user's browser, so sequences never leave the user's machine. LOSAT Web runs its searches through this package, and the browser version of [gbdraw](https://github.com/satoshikawato/gbdraw) uses the same WebAssembly engine.
+2. **The npm package `losat`, for web pages.** It runs `blastn`, `blastp`, `blastx`, `psiblast`, `tblastn` and `tblastx` in the user's browser, so sequences never leave the user's machine. LOSAT Web runs its searches through this package, and the browser version of [gbdraw](https://github.com/satoshikawato/gbdraw) uses the same WebAssembly engine.
 
 ## WASI command modules (`losat.wasm`)
 
@@ -26,7 +26,7 @@ The package holds two WebAssembly builds of the engine and the TypeScript host t
 - `losat-web-serial.wasm` runs one thread and works in any browser and in Node.js.
 - `losat-web-threads.wasm` runs a search on several threads. It needs a cross-origin isolated page.
 
-A search takes an argv, as on the command line, and FASTA sequences that the page gives it. It writes `-outfmt 0`, `6` and `7` byte for byte as the command line does, and an HSP record for each hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine and the npm package read BLAST databases from the run's `files` (`EngineRunRequest.files`), while LOSAT Web's browser form refuses both.
+A search takes an argv, as on the command line, and FASTA sequences (or `-in_pssm`/`-in_msa` files in the run directory) that the page gives it. It writes `-outfmt 0`, `6` and `7` byte for byte as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, and an HSP record for each hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine, the npm package and LOSAT Web read local BLAST databases in place from the run's `files` (`EngineRunRequest.files`); remote NCBI options (`-remote`, `-entrez_query`) are refused.
 
 `engine.runTool(argv, options)` runs `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker` and `convert2blastmask` with the command line's words on the files of `options.directory`, and gives the exit status, standard output, standard error and the files that the command line writes (for `makeblastdb`, the database files that it leaves in the run's directory, dated in the browser's time zone as the command line dates them in the user's).
 

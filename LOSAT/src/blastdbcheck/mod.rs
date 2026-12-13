@@ -37,6 +37,7 @@ pub(crate) static TOOL: Tool = Tool {
     refusal_name: PROGRAM,
     help: HELP,
     post_prefix: Some("blastdbcheck"),
+    ncbi_version: crate::wording::NCBI_VERSION,
     components: &[],
     help_full: None,
     short_description: None,

@@ -59,7 +59,7 @@ pub struct FoundQuery {
     all_ids: Vec<DeflineIds>,
     /// `slen`: the letters of the whole record.
     length: usize,
-    /// `staxid` and `staxids`: of the record's Bioseq's descriptors
+    /// `staxid` and `staxids`: of the descriptors of the record's Bioseq
     /// (`report::query_bioseq::QuerySource`; none for a FASTA query's, as a FASTA subject's).
     taxonomy: TabularTaxonomy,
     /// The record's one line in the organism report (outfmt 18): its best id, the title made
@@ -90,7 +90,7 @@ impl FoundBioseq {
     /// second maker here cost a copy of every Bioseq made).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
         let believed = record.believed?;
-        let subject = record.bioseq_record(believed);
+        let subject = record.bioseq_record(believed)?;
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
         if failed {
@@ -122,8 +122,15 @@ impl FoundBioseq {
     /// `s_ReplaceLocalId`, `FastaRecord::shown_id`; probe `bp.qid.f6c` of line RG item X7-1:
     /// `Query_1`, `pq`), `sgi` 0, no title (`N/A`), the taxonomy of the Bioseq's descriptors
     /// (`FoundBioseq::taxonomy`); the organism report its one line of that id and the record's
-    /// generated title (`TaxDefline::of_record`).
-    pub(crate) fn of_generated(record: QueryRecordRef<'_>, protein: bool) -> Self {
+    /// generated title (`TaxDefline::of_record`). `None` where LOSAT does not make the titles of
+    /// the query's whole Bioseq (`QueryRecordRef::bioseq_record`), which the caller does not note.
+    pub(crate) fn of_generated(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
+        let bioseq = record.bioseq_record(
+            &crate::blastinput::fasta_reader::believed::BelievedIds::new(
+                crate::blastinput::fasta_reader::believed::generated_ids(record.local_id),
+                crate::report::archive::bioseq::SeqLocStrand::Unknown,
+            ),
+        )?;
         let id = record.local_id.as_bytes();
         let word = crate::blastinput::fasta_reader::RecordNames {
             local_id: record.local_id,
@@ -133,10 +140,6 @@ impl FoundBioseq {
             bioseq_ids: None,
         }
         .shown_id();
-        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-            crate::blastinput::fasta_reader::believed::generated_ids(record.local_id),
-            crate::report::archive::bioseq::SeqLocStrand::Unknown,
-        );
         let source = FoundQuery {
             tabular: [id.to_vec(), id.to_vec(), id.to_vec()],
             gi: 0,
@@ -150,17 +153,17 @@ impl FoundBioseq {
             tax_deflines: std::sync::OnceLock::from(vec![
                 crate::report::tax_report::TaxDefline::of_record(
                     id,
-                    record.generated_bioseq_title(protein, false),
+                    record.generated_bioseq_title(protein, false)?,
                     protein,
                 ),
             ]),
             protein,
             letters: bioseq_letters(record.letters),
         };
-        ShownBioseq {
-            record: Arc::new(record.bioseq_record(&ids)),
+        Some(ShownBioseq {
+            record: Arc::new(bioseq),
             source,
-        }
+        })
     }
 
     /// `sseqid`, `sacc` and `saccver`.

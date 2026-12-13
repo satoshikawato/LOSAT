@@ -457,6 +457,20 @@ pub(crate) enum LoneTitleEnd {
     Makeblastdb,
 }
 
+impl LoneTitleEnd {
+    /// LOSAT's reason for the end, after "a Bioseq" or "a PSSM query", which the caller raises
+    /// only where the report uses the title.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            LoneTitleEnd::NullDescriptor => "with a descriptor stated as NULL",
+            LoneTitleEnd::Makeblastdb => {
+                "whose title LOSAT's makeblastdb does not make either (it refuses that Bioseq \
+                 as an entry of its own, or ends there)"
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:466-548
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
@@ -467,10 +481,8 @@ pub(crate) enum LoneTitleEnd {
 /// table; their posts are not written, as the formatters' other titles write none. One input
 /// makes both titles without a feature index (`lone_titles_without_index`) unless the index can
 /// answer them (`LoneBioseq::index_answers`): they are made then with the index that makeblastdb
-/// builds (`lone_index_titles`). A PSSM's query Bioseq of `-in_pssm`, which the PSSM reader keeps
-/// typed rather than as this value, is titled by the same NCBI call of a narrower input: its
-/// descriptors with the Seq-id flags of `report::defline::BioseqFacts`, without the `inst` or a
-/// feature index (`report::defline::Descriptors`).
+/// builds (`lone_index_titles`). A PSSM's query Bioseq of `-in_pssm` is titled here as well, of
+/// the value its PSSM reader rebuilds without letters (`PssmQuery::bioseq_value_without_letters`).
 pub(crate) fn lone_bioseq_titles(
     bio: &Value,
     ids: &[ParsedSeqId],

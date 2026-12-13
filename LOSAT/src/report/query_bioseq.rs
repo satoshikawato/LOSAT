@@ -39,8 +39,9 @@ use crate::report::shown_bioseq::FoundBioseq;
 /// A query record as the programs give it to [`FoundShown::note_found`] and
 /// [`FoundShown::note_generated`]: its ids (`-parse_deflines`; `None` without the option: its
 /// generated local id `local_id` then, `Query_N` or a PSSM query's local id), title, the length
-/// and the letters of the whole record (empty where the caller has none), and what its Bioseq's
-/// descriptors give ([`QuerySource`]; `None` for a FASTA record, whose Bioseq has none).
+/// and the letters of the whole record (empty where the caller has none), and what its Bioseq
+/// gives beyond its letters and titles ([`QuerySource`]; `None` for a FASTA record, whose Bioseq
+/// has none).
 #[derive(Clone, Copy, Debug)]
 pub struct QueryRecordRef<'r> {
     pub believed: Option<&'r BelievedIds>,
@@ -64,8 +65,8 @@ impl<'r> QueryRecordRef<'r> {
         }
     }
 
-    /// This record with what its Bioseq's descriptors give, `source` (the PSSM's query of
-    /// `-in_pssm`: `pssm_search::PsiSearch::query_source`, the one query of its scope).
+    /// This record with what its Bioseq gives beyond its letters and titles, `source` (the PSSM's
+    /// query of `-in_pssm`: `pssm_search::PsiSearch::query_source`, the one query of its scope).
     pub fn with_source(self, source: Option<&'r QuerySource>) -> Self {
         QueryRecordRef { source, ..self }
     }
@@ -74,62 +75,88 @@ impl<'r> QueryRecordRef<'r> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
     /// The Bioseq of this query with the Seq-ids `ids` as NCBI's scope holds it for a database
     /// sequence that the scope finds it for: a record without a Blast-def-line
-    /// (`ParsedSubject::of_record`) whose titles `GenerateDefline` makes of its title and of the
-    /// descriptors of its Bioseq (`ParsedSubject::with_descriptors`). The one maker of the found
-    /// query's record and titles in every report: `report::shown_bioseq::FoundBioseq` and the
-    /// held XML2 and JSON `Hit` of `report::blast_xml::SubjectNames::of_found_query`
+    /// (`ParsedSubject::of_record`) whose titles `GenerateDefline` makes of the whole Bioseq
+    /// (`ParsedSubject::with_bioseq_titles`, [`QuerySource::titles`]) where it holds more than
+    /// titles, else of its title. The one maker of the found query's record and titles in every
+    /// report: `report::shown_bioseq::FoundBioseq` and the held XML2 and JSON `Hit` of
+    /// `report::blast_xml::SubjectNames::of_found_query`
     /// ([`QueryRecordRef::generated_bioseq_title`] is its title where the ids are generated).
-    pub(crate) fn bioseq_record(self, ids: &BelievedIds) -> ParsedSubject {
-        ParsedSubject::of_record(ids, self.title)
-            .with_descriptors(QuerySource::descriptors_of(self.source))
+    /// `None` where LOSAT does not make those titles ([`QuerySource::titles`] `Err`).
+    pub(crate) fn bioseq_record(self, ids: &BelievedIds) -> Option<ParsedSubject> {
+        let record = ParsedSubject::of_record(ids, self.title);
+        Some(match self.bioseq_titles().ok()? {
+            Some(titles) => record.with_bioseq_titles(titles.clone()),
+            None => record,
+        })
     }
 
     /// `GenerateDefline` of this query's Bioseq whose one Seq-id is generated (`believed`
     /// `None`; a local id sets none of the generator's flags): the title of
     /// [`QueryRecordRef::bioseq_record`] of that id (`bioseq_title`), for the alignment heading
     /// (`leave_prefix_suffix` false, no flags) or the description table (true,
-    /// `fLeavePrefixSuffix`), without making the record.
+    /// `fLeavePrefixSuffix`), without making the record. `None` where LOSAT does not make it
+    /// ([`QuerySource::titles`] `Err`).
     pub(crate) fn generated_bioseq_title(
         self,
         protein: bool,
         leave_prefix_suffix: bool,
-    ) -> Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding> {
-        crate::report::defline::generate_bioseq_defline(
-            self.title,
-            protein,
-            leave_prefix_suffix,
-            &crate::report::defline::BioseqFacts {
-                descriptors: QuerySource::descriptors_of(self.source).cloned(),
-                ..crate::report::defline::BioseqFacts::default()
-            },
-        )
+    ) -> Option<Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>>
+    {
+        Some(match self.bioseq_titles().ok()? {
+            Some(titles) => titles.get(leave_prefix_suffix),
+            None => crate::report::defline::generate_bioseq_defline(
+                self.title,
+                protein,
+                leave_prefix_suffix,
+                &crate::report::defline::BioseqFacts::default(),
+            ),
+        })
+    }
+
+    /// The titles of this query's whole Bioseq ([`QuerySource::titles`]): `Ok(None)` where they
+    /// are those of its title (a FASTA record's, or a Bioseq of titles alone), `Err` with LOSAT's
+    /// reason where LOSAT does not make them.
+    fn bioseq_titles(
+        self,
+    ) -> Result<Option<&'r crate::report::defline::BioseqTitles>, &'static str> {
+        self.source
+            .and_then(|source| source.titles.as_ref())
+            .map(|titles| titles.as_ref().map_err(|reason| *reason))
+            .transpose()
     }
 }
 
-/// What the descriptors of a query Bioseq give the reports of a database sequence that NCBI's
-/// scope finds it for (`FoundBioseq`) and the reports' titles of that query: a PSSM's query of
-/// `-in_pssm` may hold a BioSource or an Org-ref, whose taxids NCBI's tables read
-/// (`writedb::deflines::descr_taxonomy`), and descriptors from which NCBI makes its titles; a
-/// FASTA query's Bioseq holds none.
+/// What a query Bioseq that holds more than its letters and titles gives the reports of a
+/// database sequence that NCBI's scope finds it for (`FoundBioseq`) and the reports' titles of
+/// that query: a PSSM's query of `-in_pssm` may hold a BioSource or an Org-ref, whose taxids
+/// NCBI's tables read (`writedb::deflines::descr_taxonomy`), and other descriptors or
+/// annotations from which NCBI makes its titles; a FASTA query's Bioseq holds none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuerySource {
     /// `staxid` and `staxids` of the Bioseq.
     pub taxonomy: crate::report::tabular::TabularTaxonomy,
-    /// The descriptors from which `GenerateDefline` makes the Bioseq's titles
-    /// (`report::defline::BioseqFacts::descriptors`): the found record's in every report
-    /// (`ParsedSubject::with_descriptors`) and the query's own in the XML and JSON reports; `None`
-    /// where they hold titles alone, which make the titles of the record's title as a FASTA
-    /// record's.
-    pub descriptors: Option<crate::report::defline::Descriptors>,
+    /// The titles that `GenerateDefline` makes of the whole Bioseq
+    /// (`writedb::asn_source::lone_bioseq_titles`, the one maker of a Bioseq of a request's
+    /// titles): the found record's in every report (`ParsedSubject::with_bioseq_titles`) and the
+    /// query's own in the XML and JSON reports. `None` where the Bioseq holds titles alone,
+    /// whose titles are those of the record's title as a FASTA record's; `Err` with LOSAT's
+    /// reason (`LoneTitleEnd::reason`, after "a PSSM query") where LOSAT does not make them.
+    pub titles: Option<Result<crate::report::defline::BioseqTitles, &'static str>>,
 }
 
 impl QuerySource {
-    /// The descriptors of the query Bioseq of `source`, where it has some that make its titles
-    /// (`QuerySource::descriptors`).
-    pub fn descriptors_of(
+    /// The titles of the whole query Bioseq of `source`, where LOSAT makes them and they are not
+    /// those of its title ([`QuerySource::titles`]).
+    pub fn titles_of(
         source: Option<&QuerySource>,
-    ) -> Option<&crate::report::defline::Descriptors> {
-        source.and_then(|source| source.descriptors.as_ref())
+    ) -> Option<&crate::report::defline::BioseqTitles> {
+        source.and_then(|source| source.titles.as_ref()?.as_ref().ok())
+    }
+
+    /// LOSAT's reason where it does not make the titles of the whole query Bioseq of `source`
+    /// ([`QuerySource::titles`] `Err`).
+    pub fn titles_refusal(source: Option<&QuerySource>) -> Option<&'static str> {
+        source.and_then(|source| source.titles.as_ref()?.as_ref().err().copied())
     }
 }
 
@@ -335,7 +362,12 @@ impl FoundShown {
         let made = match self.made_generated.get(found.local_id) {
             Some(made) => made.clone(),
             None => {
-                let made = Arc::new(FoundBioseq::of_generated(found, protein));
+                // No pair where LOSAT does not make the query's titles: `check` gives the
+                // effects of a generated-id find without a kept Bioseq.
+                let Some(made) = FoundBioseq::of_generated(found, protein) else {
+                    return;
+                };
+                let made = Arc::new(made);
                 self.made_generated
                     .insert(found.local_id.into(), made.clone());
                 made

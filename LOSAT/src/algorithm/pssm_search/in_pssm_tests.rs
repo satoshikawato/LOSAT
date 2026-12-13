@@ -1834,13 +1834,14 @@ fn ratios_only_pssm_records_search_gap_costs_and_orders_allx_error_first() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
 // The held XML2 and JSON `Hit` of a database sequence that NCBI's scope finds as the PSSM's
 // query (`SubjectNames::of_found_query`) is titled as the found query's other reports are, by
-// `GenerateDefline` of the query Bioseq with its descriptors (`QueryRecordRef::bioseq_record`,
+// `GenerateDefline` of the whole query Bioseq (`writedb::asn_source::lone_bioseq_titles` in
+// `in_pssm::query_source`, read by `QueryRecordRef::bioseq_record` and
 // `generated_bioseq_title`): NCBI BLAST+ 2.17.0 writes `unnamed protein product [Homo sapiens]`
 // for an untitled PSSM query with a BioSource (outfmt 15, probe `srcnt.15` of the review of the
 // found PSSM query), of a generated id and of a believed one alike; a query with a title alone
 // keeps that title.
 #[test]
-fn the_found_querys_held_hit_is_titled_by_its_descriptors() {
+fn the_found_querys_held_hit_is_titled_as_its_whole_bioseq() {
     use crate::report::blast_xml::subjects::SubjectNames;
     const SOURCE: &str =
         "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";

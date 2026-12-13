@@ -1304,42 +1304,34 @@ pub(crate) fn psi_search_and_object_of(
     Ok((search, file))
 }
 
-/// What the descriptors of the PSSM's query Bioseq `query` give the reports of a database
-/// sequence that NCBI's scope finds it for and the reports' titles of the query
-/// (`PsiSearch::query_source`): its taxids (`writedb::deflines::descr_taxonomy`) and, where a
-/// descriptor other than a title is there, the descriptors from which `GenerateDefline` makes
-/// its titles (`QuerySource::descriptors`); `None` where it has neither.
+/// What the PSSM's query Bioseq `query` gives beyond its letters and titles to the reports of a
+/// database sequence that NCBI's scope finds it for and to the reports' titles of the query
+/// (`PsiSearch::query_source`): its taxids (`writedb::deflines::descr_taxonomy`) and, where it
+/// holds a descriptor other than a title or an annotation, the titles that `GenerateDefline`
+/// makes of the whole Bioseq (`QuerySource::titles`), made by the one maker of a request's
+/// Bioseq's titles (`writedb::asn_source::lone_bioseq_titles`) of its value without letters,
+/// once a run (`PssmQuery::bioseq_value_without_letters`); `None` where it has neither. A
+/// descriptor stated as NULL makes no titles: NCBI's query set-up stops at it first.
 fn query_source(
     query: &crate::report::serial::pssm::PssmQuery,
 ) -> Option<std::sync::Arc<crate::report::query_bioseq::QuerySource>> {
-    use crate::report::serial::asn_types::{table::member, Value};
     use crate::report::serial::pssm::Seqdesc;
-    let descr = query.descr.as_deref()?;
+    use crate::writedb::asn_source::{lone_bioseq_titles, LoneTitleEnd};
+    let descr = query.descr.as_deref().unwrap_or_default();
     let taxonomy = crate::writedb::deflines::descr_taxonomy(descr);
-    let descriptors = descr
+    let more_than_titles = descr
         .iter()
         .any(|descriptor| !matches!(descriptor, Seqdesc::Title(_)))
-        .then(|| {
-            crate::report::defline::Descriptors(
-                descr
-                    .iter()
-                    .map(|descriptor| match descriptor {
-                        Seqdesc::Title(title) => Value::Choice(
-                            member::seqdesc::TITLE.at,
-                            Box::new(Value::Str(title.clone())),
-                        ),
-                        Seqdesc::Other(value) => value.clone(),
-                        Seqdesc::Empty => Value::Null,
-                    })
-                    .collect(),
-            )
+        || query.annot.as_ref().is_some_and(|annot| !annot.is_empty());
+    let titles = more_than_titles
+        .then(|| lone_bioseq_titles(&query.bioseq_value_without_letters(), &query.ids))
+        .and_then(|titles| match titles {
+            Ok(titles) => Some(Ok(titles)),
+            Err(LoneTitleEnd::NullDescriptor) => None,
+            Err(end @ LoneTitleEnd::Makeblastdb) => Some(Err(end.reason())),
         });
-    (taxonomy.taxid != 0 || !taxonomy.taxids.is_empty() || descriptors.is_some()).then(|| {
-        std::sync::Arc::new(crate::report::query_bioseq::QuerySource {
-            taxonomy,
-            descriptors,
-        })
-    })
+    (taxonomy.taxid != 0 || !taxonomy.taxids.is_empty() || titles.is_some())
+        .then(|| std::sync::Arc::new(crate::report::query_bioseq::QuerySource { taxonomy, titles }))
 }
 
 /// Records LOSAT's refusal `refusal` of a value of the PSSM that NCBI reads only after the search
@@ -1399,16 +1391,27 @@ fn defline_reads_annot(query: &crate::report::serial::pssm::PssmQuery) -> bool {
 /// a stop is there already. NCBI's XML and JSON reports of psiblast with more than one round read
 /// it after the later rounds' files, which LOSAT does not write then. The refusal names no one
 /// format: psiblast's library API resolves each format of a search apart, and its search options
-/// (`PsiSearch` among them) must be one for all.
+/// (`PsiSearch` among them) must be one for all. The same stop refuses those reports of a PSSM
+/// query whose whole Bioseq's title LOSAT does not make (`QuerySource::titles` `Err`), which
+/// they write as the query definition.
 pub(crate) fn refuse_annot_defline(search: &mut PsiSearch, outfmts: &[i32], program: &str) {
-    if search.defline_reads_annot && outfmts.iter().any(|outfmt| matches!(outfmt, 5 | 13..=16)) {
-        refuse_after_request(
-            &mut search.setup_error,
-            anyhow::anyhow!(
-                "XML and JSON output (formats 5 and 13 to 16) with a PSSM query without a title whose annot holds features (NCBI BLAST+ names the query in XML and JSON from those features, which LOSAT does not yet) is not supported by LOSAT's {program}"
-            ),
-        );
+    if !outfmts.iter().any(|outfmt| matches!(outfmt, 5 | 13..=16)) {
+        return;
     }
+    let refusal = if search.defline_reads_annot {
+        anyhow::anyhow!(
+            "XML and JSON output (formats 5 and 13 to 16) with a PSSM query without a title whose annot holds features (NCBI BLAST+ names the query in XML and JSON from those features, which LOSAT does not yet) is not supported by LOSAT's {program}"
+        )
+    } else if let Some(reason) =
+        crate::report::query_bioseq::QuerySource::titles_refusal(search.query_source.as_deref())
+    {
+        anyhow::anyhow!(
+            "XML and JSON output (formats 5 and 13 to 16) with a PSSM query {reason} is not supported by LOSAT's {program}"
+        )
+    } else {
+        return;
+    };
+    refuse_after_request(&mut search.setup_error, refusal);
 }
 
 /// The scores and gapped Karlin-Altschul block that `CPsiBlastImpl`'s constructor computes for a

@@ -403,7 +403,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606 and 310-332: Expect(n)
 // for a Seq-align's "sum_n" score n above 0 (a search's linked set of two or more, an archive's
-// score of 1), both frames, no Strand line.
+// score of 1), the method of a "comp_adjustment_method" score, both frames, no Strand line.
 #[test]
 fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     let mut out = Vec::new();
@@ -427,6 +427,17 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect(1) = 2e-30\n"));
+    // blast_formatter's row of an archive's Seq-align with a "comp_adjustment_method" score:
+    // the score line ends with its method, as every program's does.
+    let mut out = Vec::new();
+    let adjusted = PairwiseHit {
+        comp_adjust_method: Some(2),
+        ..tblastx_hit(4)
+    };
+    write_tblastx_hsp_info(&mut out, &adjusted, false).unwrap();
+    assert!(String::from_utf8(out).unwrap().starts_with(
+        " Score = 120 bits (255),  Expect(4) = 2e-30, Method: Compositional matrix adjust.\n"
+    ));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:230,305,358 and c++/src/objtools/align_format/showalign.cpp:1598-1626: 60

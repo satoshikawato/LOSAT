@@ -6,6 +6,13 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Whether LOSAT_X_STATS is set, read once: the counters that cost anything where it is not set
+/// are kept only then.
+pub(crate) fn on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some())
+}
+
 macro_rules! counters {
     ($($name:ident),* $(,)?) => {
         $(pub static $name: AtomicU64 = AtomicU64::new(0);)*

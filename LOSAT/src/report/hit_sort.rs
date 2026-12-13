@@ -85,6 +85,10 @@ pub(crate) struct HspScores {
     /// row of Seq-ids that are not one, or of no letters): the sorts that read such a row record
     /// it (`SortedHits::unconverted_read`); its range here is then not read by anything.
     pub(crate) unread_rows: [bool; 2],
+    /// The `seq_` scores of the HSP's Seq-align do not read (`GetSeqAlignSetCalcParamsFromASN`
+    /// throws: `blast_formatter`'s `ReadAlign::table_values`): the sort by percent identity, which
+    /// reads those of each hit's first HSP, records it (`SortedHits::unconverted_read`).
+    pub(crate) unread_table: bool,
 }
 
 /// What a sort's comparator read of an HSP where NCBI's read throws (`SortedHits::unconverted_read`).
@@ -96,6 +100,9 @@ pub(crate) enum FailedRead {
     /// `GetSeqRange` of the row (0 the query's, 1 the subject's) that does not read
     /// (`HspScores::unread_rows`): that range's error.
     Range(usize),
+    /// `GetSeqAlignSetCalcParamsFromASN` of a hit whose first HSP's `seq_` scores do not read
+    /// (`HspScores::unread_table`): their error.
+    Scores,
 }
 
 impl HspScores {
@@ -158,6 +165,7 @@ impl HspScores {
             unconverted: false,
             untranslated: false,
             unread_rows: [false; 2],
+            unread_table: false,
         }
     }
 
@@ -204,6 +212,7 @@ impl HspScores {
             unconverted: false,
             untranslated: false,
             unread_rows: [false; 2],
+            unread_table: false,
         }
     }
 
@@ -592,7 +601,8 @@ fn hit_by_score_descending(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4473-4488
 /// `SortHitByPercentIdentityDescendingEx` of hits `a` and `b`. The Seq-aligns of a BLAST+ search
 /// carry none of the "seq_*" scores that `GetSeqAlignSetCalcParamsFromASN` reads, so both
-/// E-values and percentages start at -1: the comparison sorts both hits' HSPs by percent
+/// E-values and percentages start at -1 (of a BLAST archive's, only whether they read is known
+/// here, `HspScores::unread_table`): the comparison sorts both hits' HSPs by percent
 /// identity (kept) and takes their `GetSeqAlignSetCalcPercentIdent`; equal percentages, or one
 /// not above 0, compare their E-values of -1 (`-1 < -1`, false).
 fn hit_by_percent_identity_descending(
@@ -604,6 +614,14 @@ fn hit_by_percent_identity_descending(
     translation: bool,
 ) -> bool {
     let (evalue1, evalue2) = (-1.0f64, -1.0f64);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1572-1573
+    // `GetSeqAlignSetCalcParamsFromASN` of `a`'s, then `b`'s, first HSP reads its `seq_` scores.
+    for hit in [a, b] {
+        let k = orders[hit][0];
+        if read.get().is_none() && hits[hit][k].unread_table {
+            read.set(Some((hit, k, FailedRead::Scores)));
+        }
+    }
     for hit in [a, b] {
         let hsps = &hits[hit];
         list_sort(&mut orders[hit], |&x, &y| {

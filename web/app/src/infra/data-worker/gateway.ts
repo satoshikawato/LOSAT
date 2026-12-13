@@ -28,7 +28,7 @@ export function startDataWorker(onEnd?: (error: Error) => void): DataWorkerApi {
     ended,
     ...(onEnd === undefined ? {} : { onEnd }),
   });
-  // A run's sink posts its output messages to the worker beside the calls (data-worker.ts), with a chunk's bytes moved.
+  // A run's sink posts its output messages to the worker beside the calls (serve.ts), with a chunk's bytes moved.
   const openRun = data.openRun.bind(data);
   data.openRun = async (runId, outputs) => {
     await openRun(runId, outputs);

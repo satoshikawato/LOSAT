@@ -170,10 +170,11 @@ pub(crate) struct CallBatches<'a> {
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
     pub query_masks: &'a [Vec<MaskedInterval>],
-    /// The DUST-only masks of the call's queries (plus strand, in the searched letters),
-    /// made for every query; with `-window_masker_db` (`window_masker`) the WindowMasker masks.
-    /// Only the archive reads them (empty without it).
-    pub dust_masks: &'a [Vec<MaskedInterval>],
+    /// The masks from which the archive writes each query's `LCaseMask` (plus strand, in the
+    /// searched letters): its DUST masks, with `-window_masker_db` (`window_masker`) the
+    /// WindowMasker masks, or the search's masks where they give the same (`DustMasks`). Only the
+    /// archive reads them (none without it).
+    pub dust_masks: DustMasks<'a>,
     /// With `-filtering_db`, the repeat hits of the call's queries (0-based, inclusive, in the
     /// searched letters) that their batch's set-up found
     /// (`repeat_filter::RepeatFilter::add_masks`), empty for a query without one.
@@ -189,6 +190,91 @@ pub(crate) struct CallBatches<'a> {
     /// The search is not `-ungapped`: an ungapped search has no gapped Karlin-Altschul block
     /// (`ka-blocks`) and its Seq-aligns are Dense-diags (`RunRecord::gapped`).
     pub gapped: bool,
+}
+
+/// The masks from which the archive writes the `LCaseMask` of a call's queries
+/// (`CallBatches::dust_masks`): those of `masks`, by query, except the queries of `again` (sorted
+/// by query), whose DUST masks are there.
+///
+/// EXPERIMENT (LOSAT_X_ARCHDUST): `masks` are the search's masks of the queries, read where they
+/// are (not copied), and `again` the DUST masks made again for the queries whose search masks do
+/// not serve (`search_masks_serve`, `dust_again`); with `=0`, `masks` are the DUST masks made
+/// again for every query and `again` is empty. No NCBI counterpart (where LOSAT keeps the masks).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DustMasks<'a> {
+    pub masks: &'a [Vec<MaskedInterval>],
+    pub again: &'a [(usize, Vec<MaskedInterval>)],
+}
+
+impl<'a> DustMasks<'a> {
+    /// The masks of query `index` from which the archive writes its `LCaseMask`: its DUST masks
+    /// (WindowMasker's), or its search masks where they give the same.
+    pub(crate) fn of(&self, index: usize) -> &'a [MaskedInterval] {
+        match self.again.binary_search_by_key(&index, |(query, _)| *query) {
+            Ok(at) => &self.again[at].1,
+            Err(_) => &self.masks[index],
+        }
+    }
+}
+
+// No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST) chooses which of LOSAT's masks the archive
+// reads; the `LCaseMask` it writes is the same (archive_tests.rs, the proofs).
+/// EXPERIMENT (LOSAT_X_ARCHDUST): whether the search's masks of a query (`coordination::query_masks`:
+/// DUST's, joined with the lower case of its searched letters and the repeat hits) give the
+/// archive's `LCaseMask` as its DUST masks do (`lcase_mask_intervals`, `repeat_mask_intervals`).
+/// They do without `-lcase_masking` and with `-window_masker_db` (whose masks the search holds as
+/// they are), and with `-lcase_masking` where the searched letters are the record's own at
+/// `offset`, so their lower case lies inside the record's (`archive_lowercase_runs`), which the
+/// archive joins anyway. They do not for a query whose view holds an earlier record's letters
+/// (`RecordSource::own_runs`, a repeated id) nor for a record cut to a range without its whole
+/// letters kept (no `RecordSource::uncut`, `offset` not 0), whose lower case the archive reads in
+/// the cut letters.
+pub(crate) fn search_masks_serve(
+    record: &FastaRecord,
+    offset: usize,
+    lcase_masking: bool,
+    window_masker: bool,
+) -> bool {
+    if !lcase_masking || window_masker {
+        return true;
+    }
+    match record.source.as_deref() {
+        Some(source) => source.own_runs().is_none() && (source.uncut.is_some() || offset == 0),
+        None => offset == 0,
+    }
+}
+
+// No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST); the masks are those of
+// `coordination::apply_dust_masking`, which `=0` makes for every query.
+/// EXPERIMENT (LOSAT_X_ARCHDUST): the DUST masks of the `queries` whose search masks do not serve
+/// the archive (`search_masks_serve`; `placements` give their offsets), by query index, sorted:
+/// DUST run again on those queries' letters only, as `=0` runs it on every query.
+pub(crate) fn dust_again(
+    args: &BlastnArgs,
+    queries: &[FastaRecord],
+    placements: &Placements,
+    pool: &crate::utils::threading::SearchPool<'_>,
+) -> Vec<(usize, Vec<MaskedInterval>)> {
+    let window_masker = args.window_masker.is_some();
+    let again: Vec<usize> = (0..queries.len())
+        .filter(|&index| {
+            !search_masks_serve(
+                &queries[index],
+                placements.offset(index),
+                args.lcase_masking,
+                window_masker,
+            )
+        })
+        .collect();
+    if again.is_empty() {
+        return Vec::new();
+    }
+    let letters: Vec<&[u8]> = again
+        .iter()
+        .map(|&index| queries[index].sequence.as_slice())
+        .collect();
+    let masks = super::coordination::apply_dust_masking(args, letters.as_slice(), pool);
+    again.into_iter().zip(masks).collect()
 }
 
 /// What the archive of a call needs: the call's batches and their results.
@@ -407,7 +493,7 @@ pub(crate) fn for_each_batch(
                 if !shown.is_empty() {
                     masks.push(MaskEntry {
                         id: record.local_id.clone(),
-                        best: record.believed().map(|ids| ids.best.clone()),
+                        best: record.seq_loc_believed().map(|ids| ids.best.clone()),
                         frame: Frame::Plus1,
                         intervals: shown,
                     });
@@ -418,14 +504,14 @@ pub(crate) fn for_each_batch(
             let intervals = match call.repeat_hits.get(index).filter(|hits| !hits.is_empty()) {
                 Some(hits) => repeat_mask_intervals(
                     record,
-                    &call.dust_masks[index],
+                    call.dust_masks.of(index),
                     offset,
                     call.lcase_masking,
                     hits,
                 ),
                 None => lcase_mask_intervals(
                     record,
-                    &call.dust_masks[index],
+                    call.dust_masks.of(index),
                     offset,
                     call.lcase_masking,
                     call.window_masker,
@@ -436,7 +522,7 @@ pub(crate) fn for_each_batch(
             if !intervals.is_empty() {
                 lcase_masks.push(MaskEntry {
                     id: record.local_id.clone(),
-                    best: record.believed().map(|ids| ids.best.clone()),
+                    best: record.seq_loc_believed().map(|ids| ids.best.clone()),
                     frame: Frame::Plus1,
                     intervals,
                 });

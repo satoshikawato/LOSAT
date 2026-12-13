@@ -28,7 +28,7 @@ const HELP: &str = include_str!("help.txt");
 
 /// makeprofiledb as NCBI's application runs it (`ncbi_app`): no prefix on its diagnostics; its
 /// `Init` reads its parameters (`work::dry_run` with `-dryrun`).
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "makeprofiledb",
     refusal_name: PROGRAM,
     help: HELP,

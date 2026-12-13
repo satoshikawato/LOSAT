@@ -161,7 +161,7 @@ impl HeldRecord {
         } else {
             Vec::new()
         };
-        let uncut = source.is_some_and(|source| source.uncut.is_some());
+        let uncut = source.is_some_and(|source| source.uncut_letters().is_some());
         let offset = first.placement().offset;
         let around = around.then(|| Around {
             offset: to_u32(offset),
@@ -358,7 +358,7 @@ fn whole_letters(record: &FastaRecord) -> Cow<'_, [u8]> {
     let kept_whole = record
         .source
         .as_deref()
-        .is_some_and(|source| source.uncut.is_some());
+        .is_some_and(|source| source.uncut_letters().is_some());
     if kept_whole || record.lowercase_masks.is_empty() {
         return Cow::Borrowed(record.archive_letters());
     }

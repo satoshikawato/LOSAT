@@ -1,8 +1,8 @@
 //! `losat makeblastdb -mask_data`, `-mask_id` and `-mask_desc` through the command line: the
-//! words go through the parser and `makeblastdb::run_with` (the entry point of the command and of
-//! the library's `run_makeblastdb`), and the exit status, the log on the standard output and the
-//! text on the standard error stream are compared with what NCBI BLAST+ 2.17.0's makeblastdb wrote
-//! for the same words.
+//! words go through the parser and `makeblastdb::run_with` (which the command's `makeblastdb::run`
+//! calls; it calls `makeblastdb::run_in`, where the library's `run_makeblastdb` and LOSAT Web
+//! enter), and the exit status, the log on the standard output and the text on the standard error
+//! stream are compared with what NCBI BLAST+ 2.17.0's makeblastdb wrote for the same words.
 //!
 //! * `the_command_line_matches_makeblastdb_on_the_cases_of_the_writer_fixtures`: the 36 cases of
 //!   `tests/seqdb/mask_writer` (`expected/<case>.{rc,stderr,stdout}`), and the database each one

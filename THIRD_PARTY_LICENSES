@@ -190,7 +190,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-anyhow 1.0.104
+anyhow 1.0.105
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/dtolnay/anyhow
 Linked into: losat CLI (all 7 targets); pylosat wheel (all 5 targets); LOSAT Web (both reactors)
@@ -596,7 +596,7 @@ THE SOFTWARE.
 ~~~~
 
 ================================================================================
-clap 4.6.9
+clap 4.6.10
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/clap-rs/clap
 Linked into: losat CLI (WASI targets: WASI, WASI threads); LOSAT Web (both reactors)
@@ -624,7 +624,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-clap_builder 4.6.7
+clap_builder 4.6.10
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/clap-rs/clap
 Linked into: losat CLI (WASI targets: WASI, WASI threads); LOSAT Web (both reactors)
@@ -1560,44 +1560,10 @@ bzip2/libbzip2 version 1.1.0 of 6 September 2010
 --------------------------------------------------------------------------
 
 ================================================================================
-libc 0.2.186
-License: MIT OR Apache-2.0 (used under MIT)
-Repository: https://github.com/rust-lang/libc
-Linked into: losat CLI (all 7 targets); LOSAT Web (both reactors)
-
---- LICENSE-MIT ---
-
-Copyright (c) The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-================================================================================
 libc 0.2.191
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/rust-lang/libc
-Linked into: pylosat wheel (all 5 targets)
+Linked into: losat CLI (all 7 targets); pylosat wheel (all 5 targets); LOSAT Web (both reactors)
 
 --- LICENSE-MIT ---
 

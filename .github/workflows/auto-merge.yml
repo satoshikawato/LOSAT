@@ -19,12 +19,13 @@ name: Auto-merge
 # 2026-12-02 (changelog of 2026-11-02), and from 2026-12-03 every run of this file on it ended in
 # startup_failure. A pull_request run takes this file from the pull request's merge commit, that is,
 # as it is on the base branch (with any change the branch makes to it): a pull request into dev
-# follows dev's copy whatever the age of its branch, and one into main follows main's copy, which
-# gets this change with the promotion of dev (the promotion's pull request already runs it). From
-# then on a Dependabot pull request into main is skipped; one armed before then keeps its
-# auto-merge. A pull request opened or marked ready before this change reached its base got no
-# run: arm it by hand. Until the promotion, main's old copy still starts a pull_request_target run
-# for every pull request, which ends in startup_failure and does nothing. GitHub starts no
+# follows dev's copy whatever the age of its branch, and one into main follows main's copy. This
+# change reached dev on 2026-12-05 (#1940) and main by a pull request of its own ahead of the
+# promotion of dev: GitHub takes the file of a pull_request_target run from the default branch
+# (main) whatever the pull request's base, so until then main's old copy started a run for every
+# pull request, which ended in startup_failure. From then on a Dependabot pull request into main
+# is skipped; one armed before then keeps its auto-merge. A pull request opened or marked ready
+# before this change reached its base got no run: arm it by hand. GitHub starts no
 # pull_request run while a pull request has a merge conflict: one opened or marked ready with a
 # conflict is armed by hand once the conflict is resolved (`gh pr merge --auto --merge <number>`).
 # The token of a run that Dependabot started is read-only unless the workflow asks for more, as

@@ -1402,6 +1402,28 @@ fn integrity_errors_are_ncbis_seqdb_exceptions_and_refusals_are_not() {
     assert!(text.contains("seqdbatlas.cpp\", line 77"), "{text}");
     assert!(text.contains("Validation failed: [start < end]"), "{text}");
     assert!(text.contains("seqdbfile.hpp:128"), "{text}");
+    // The check whose NCBI text a frozen file holds keeps NCBI's text, which the report writes in
+    // the word table's words; another check is `Validation failed: ` and its sentence.
+    let what = String::from_utf8(exc.what()).unwrap();
+    assert!(
+        what.contains("Validation failed: a range of bytes read from a database file is empty"),
+        "{what}"
+    );
+    assert!(!what.contains("[start < end]"), "{what}");
+    let other = SeqDbError::Integrity {
+        path: PathBuf::from("h4.msk"),
+        message: "header alone".to_string(),
+        assert: Some(super::SeqDbAssert {
+            cond: "m_Length >= end",
+            file: "include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp",
+            line: 129,
+        }),
+    };
+    let exc = other.integrity_exception().unwrap();
+    let text = String::from_utf8(exc.ncbi_what()).unwrap();
+    assert!(text.contains("Validation failed: header alone\n"), "{text}");
+    assert!(!text.contains("[m_Length"), "{text}");
+    assert!(!text.contains("seqdbfile.hpp"), "{text}");
     let refusal = SeqDbError::NcbiCrashes {
         path: PathBuf::from("e.msk"),
         message: "empty".to_string(),

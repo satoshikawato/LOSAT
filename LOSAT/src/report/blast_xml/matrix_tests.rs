@@ -164,3 +164,29 @@ fn all_nine_ncbi_matrices_have_a_formatting_matrix() {
     );
     assert_eq!(pam30.score(b'O', b'A'), -17);
 }
+
+/// NCBI's table of every byte pair: each pair of IUPACaa letters has its packed score, every pair
+/// with another byte `i32::MIN` (`x_FillScoreMatrix`). The table keeps the letters' scores
+/// alone (26 x 26, not 256 x 256) and reads each byte pair as NCBI's does.
+#[test]
+fn every_byte_pair_reads_as_the_table_of_every_byte() {
+    for matrix in ScoringMatrix::ALL {
+        let formatting = FormattingMatrix::new(matrix.ncbi_name()).expect("built in");
+        for query in 0..=u8::MAX {
+            for subject in 0..=u8::MAX {
+                let letters =
+                    IUPACAA_LETTERS.contains(&query) && IUPACAA_LETTERS.contains(&subject);
+                let expected = match letters {
+                    true => packed_score(matrix, query, subject),
+                    false => i32::MIN,
+                };
+                assert_eq!(
+                    formatting.score(query, subject),
+                    expected,
+                    "{matrix:?} {query} {subject}"
+                );
+            }
+        }
+        assert_eq!(std::mem::size_of_val(&*formatting.scores), 26 * 26 * 4);
+    }
+}

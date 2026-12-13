@@ -1539,7 +1539,7 @@ fn makedb_logged(input: &str, base: &str, log: &mut dyn std::io::Write) -> (i32,
     (status, err)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1440-1467
 /// A pipe whose reader has closed ends the build at the line of the log that meets it, with
 /// LOSAT's text of a failed write and exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception

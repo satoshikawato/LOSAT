@@ -1,0 +1,4 @@
+Error: (802.5) [psiblast] CObjectOStream: error at line 170: Blast4-request.body.queue-search.queries.pssm.pssm.query.seq.descr.E: cannot write unassigned member NULL element while writing container 
+Error: NCBI C++ Exception:
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 597: Error: (CUnassignedMember::eWrite) ncbi::CObjectOStreamAsn::WriteContainer() - line 170: cannot write unassigned member NULL element while writing container  ( at Blast4-request.body.queue-search.queries.pssm.pssm.query.seq.descr.[].[])
+

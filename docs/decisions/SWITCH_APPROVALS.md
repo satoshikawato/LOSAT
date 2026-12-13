@@ -23,6 +23,9 @@ rules; their rows end the table, with `BNRANKONCE` (#1218, 2026-11-16), `TBXSCAN
   of it was found. The pull requests record Owner-delegated decisions, which are not that approval
   (Owner, 2026-11-05). The Owner chose to fold these into the default form in structural line SF,
   stage S3, not to approve them as deadline fallbacks (Owner, 2026-11-05).
+- (iv) The Owner approved it as a lasting rule-limited path, not a deadline fallback: its rule is a
+  boundary where NCBI's own output can differ, not a tuned threshold, capacity or thread split, and it
+  has no deadline. The Owner's words and date are given.
 - Paths in the table are under `LOSAT/src/algorithm/`. The line is the switch's `x_reach!` mark or
   the named constant.
 - The Owner's words quoted here have rows, with their sources, in

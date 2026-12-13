@@ -57,8 +57,10 @@ use anyhow::Result;
 use super::options::OptionInputs;
 use super::writer::{encode_strategy_request, EncodedStrategyRequest, RequestInputs};
 use super::{ArchiveHandle, ArchiveRequest, HandleCarry, OptionsHandle, SearchedContext0};
-use crate::report::diag_log::{Posts, ERROR};
-use crate::report::ostream::{emit_strategy_posts, CoutStrategy, RequestPoint, StrategyStream};
+use crate::report::diag_log::Posts;
+use crate::report::ostream::{
+    emit_strategy_posts, CoutStrategy, DocumentEnd, RequestPoint, StrategyStream,
+};
 use crate::report::run_files::{
     Opening, RunFileName, RunFiles, SharedOpening, StrategyTarget as Target,
 };
@@ -84,11 +86,16 @@ pub trait StrategySink: Send {
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()>;
 
-    /// Writes the partial bytes flushed before a `NullElement` throw (`encoder::NullElement`).
+    /// Writes the request `bytes` that NCBI's object stream wrote before it threw (an element
+    /// stated as `NULL`, `encoder::NullElement`; or a delay buffer's read that failed), its writes
+    /// of its buffer before the throw `pieces` and its `803.7` posts `posts`
+    /// (`ostream::StrategyStream::write_partial`), which the stream ended as `end`.
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()>;
@@ -132,7 +139,9 @@ impl StrategySink for NoSink {
     fn write_partial(
         &mut self,
         _bytes: &[u8],
+        _pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        _end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
@@ -156,11 +165,13 @@ impl StrategySink for CoutStrategy {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        CoutStrategy::write_partial(self, bytes, posts, diagnostics, archive)
+        CoutStrategy::write_partial(self, bytes, pieces, posts, end, diagnostics, archive)
     }
 
     fn attach(&mut self, report: &RequestPoint) {
@@ -187,11 +198,13 @@ impl StrategySink for StrategyStream {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        StrategyStream::write_partial(self, bytes, posts, diagnostics, archive)
+        StrategyStream::write_partial(self, bytes, pieces, posts, end, diagnostics, archive)
     }
 
     fn failed(&self) -> bool {
@@ -240,7 +253,9 @@ impl StrategySink for ReceivedFile {
     fn write_partial(
         &mut self,
         bytes: &[u8],
+        pieces: &[BufferPiece],
         posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
@@ -249,7 +264,7 @@ impl StrategySink for ReceivedFile {
             "a write of the strategy file after its run ended"
         );
         match self.0.as_mut() {
-            Some(stream) => stream.write_partial(bytes, posts, diagnostics, archive),
+            Some(stream) => stream.write_partial(bytes, pieces, posts, end, diagnostics, archive),
             None => Ok(()),
         }
     }
@@ -285,6 +300,10 @@ struct State {
     /// The request mark of each batch encoded (`write_with`), by the run's first query of the
     /// batch, until the run takes it (`take_posts`) to release the request where the batch starts.
     pending: Vec<PendingBatch>,
+    /// The run's first query of the batch whose request NCBI's stream threw in (`write_with`), held
+    /// (`HeldRequest::Partial`) until the run's end writes it with the run's diagnostics, before
+    /// that error (`end_run`).
+    thrown: Option<usize>,
 }
 
 struct Shared {
@@ -301,12 +320,15 @@ struct Shared {
     held: Mutex<HeldSink>,
 }
 
-// No NCBI counterpart: holds an encoded `Blast4-request` (or partial bytes before a `NullElement`
-// throw) until its batch's start is reached in report order; NCBI writes directly in its batch loop.
+// No NCBI counterpart: holds an encoded `Blast4-request` (or the request that NCBI's stream wrote
+// before it threw) until its batch's start is reached in report order; NCBI writes directly in its
+// batch loop.
 /// One encoded request waiting in `HeldSink`.
 enum HeldRequest {
     Complete(EncodedStrategyRequest),
-    Partial(Vec<u8>),
+    /// The request that NCBI's object stream wrote before it threw (`EncodedStrategyRequest`'s
+    /// `thrown`, taken): `StrategySink::write_partial`.
+    Partial(EncodedStrategyRequest),
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-288
@@ -340,9 +362,14 @@ impl HeldSink {
                         diagnostics,
                         archive,
                     )?,
-                    HeldRequest::Partial(bytes) => {
-                        self.sink.write_partial(&bytes, &[], diagnostics, archive)?;
-                    }
+                    HeldRequest::Partial(encoded) => self.sink.write_partial(
+                        &encoded.bytes,
+                        &encoded.pieces,
+                        &encoded.posts,
+                        encoded.end,
+                        diagnostics,
+                        archive,
+                    )?,
                 }
             }
         }
@@ -681,6 +708,7 @@ impl StrategyExport {
                 noted_through: 0,
                 stop: usize::MAX,
                 pending: Vec::new(),
+                thrown: None,
             }),
             held: Mutex::new(HeldSink { sink, requests }),
         }));
@@ -811,7 +839,7 @@ impl StrategyExport {
                 // A big integer of -2^63 (RPS-BLAST's `DbLength` that a batch before set,
                 // `-dbsize`), which NCBI writes as `-0`, is written as its digits
                 // (PD-LOSAT-NCBI-DEFECTS approved exception 17, Int8 -2^63 written as digits).
-                let encoded = encode_strategy_request(
+                let mut encoded = encode_strategy_request(
                     &shared.request,
                     request,
                     &sets,
@@ -819,20 +847,22 @@ impl StrategyExport {
                 )?;
                 state.next_query = queries.end;
                 made_one = true;
-                has_posts |= !encoded.posts.is_empty();
                 // NCBI's stream threw while it wrote this request (an element stated as `NULL` in a
-                // PSSM query, `encoder::NullElement`): NCBI's error ends the run there, after the
-                // bytes its stream flushed, so those partial bytes go to the sink now.
-                if let Some(thrown) = encoded.thrown {
-                    for (_, text) in encoded.posts {
-                        posts.post(ERROR, text);
-                    }
+                // PSSM query, `encoder::NullElement`; or a delay buffer's read that failed): NCBI's
+                // error ends the run there. The request waits for the run's end, which writes it
+                // with the run's diagnostics before the error (`end_run`), wherever the run's error
+                // returns from: its `803.7` posts, which NCBI made as its stream wrote, come between
+                // its stream's writes of its buffer (on the report's standard output, before the
+                // bytes that the stream held at the throw, `ostream::DocumentEnd::end_writes`).
+                if let Some(thrown) = encoded.thrown.take() {
+                    shared.write_held(|at| at < queries.start, &mut std::io::sink(), None)?;
                     hook_lock(&shared.held)
                         .requests
-                        .push_back((queries.start, HeldRequest::Partial(encoded.bytes)));
-                    shared.write_held(|at| at <= queries.start, &mut std::io::sink(), None)?;
+                        .push_back((queries.start, HeldRequest::Partial(encoded)));
+                    state.thrown = Some(queries.start);
                     return Err(thrown.into());
                 }
+                has_posts |= !encoded.posts.is_empty();
                 posts.append(&Posts::request(self.clone(), queries.start));
                 hook_lock(&shared.held)
                     .requests
@@ -1073,9 +1103,35 @@ fn write_held_of(open: &[std::sync::Weak<Shared>]) {
 /// write output", exit status 6 (`cli::NativeError::write_failure`), where NCBI's exit status is
 /// 0 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero); a
 /// run that failed otherwise ends with its own error.
-pub fn end_run(strategy: Option<&StrategyExport>, result: Result<()>) -> Result<()> {
+///
+/// The request that NCBI's stream threw in (`State::thrown`) goes first, with its posts, which
+/// NCBI made before its exception ended the run, on the run's diagnostics `diagnostics` (each a
+/// message of the run's archive `archive`) between its writes: the run's error follows them
+/// wherever it returned from, on the command line, in the library and on LOSAT Web alike. A write
+/// of it that fails (`StrategyWriteFault`, after its write fault's post) ends the run as a failed
+/// write instead (`cli::NativeError::write_failure`, exit status 6; Owner decision RGCUT-1,
+/// 2026-12-04, Q-RGCUT=A).
+pub fn end_run(
+    strategy: Option<&StrategyExport>,
+    diagnostics: &mut dyn Write,
+    archive: Option<&ArchiveHandle>,
+    result: Result<()>,
+) -> Result<()> {
     let Some(strategy) = strategy else {
         return result;
+    };
+    let thrown = strategy.with_state(|state| state.thrown.take());
+    let written = thrown.map_or(Ok(()), |first| {
+        strategy
+            .0
+            .write_held(|at| at <= first, diagnostics, archive)
+    });
+    // A run whose stream threw ends with that exception even where its posts fail to show, or as
+    // a failed write where the request's write fails (below: `failed`).
+    let result = match written {
+        Ok(()) => result,
+        Err(error) if crate::report::ostream::is_strategy_write_fault(&error) => Err(error.into()),
+        Err(error) => result.and(Err(error.into())),
     };
     let ended = end_export(strategy, result);
     let waiting = strategy.with_state(|state| std::mem::take(&mut state.pending));

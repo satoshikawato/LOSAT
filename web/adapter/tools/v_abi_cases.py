@@ -796,23 +796,24 @@ OUT_PSSM_NAMES = [
     # built or installed it writes, runs (`Text file busy`), and another process's `exe` is not followed (M-b).
     "/sys/" + "a" * 256, "/sys/kernel/" + "a" * 256, "/proc/self/exe", "/proc/thread-self/exe", "/proc/1/exe",
     # Procfs's links `/proc/net` (`self/net`) and `/proc/mounts` (`self/mounts`), with `..` after them (M-c).
-    "/proc/net/../status", "/proc/net/../fd/1", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
+    "/proc/net/../status", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
     "/proc/mounts/../x.asn", "/proc/cpuinfo/../x.asn",
 ]
-# The names above that are the CLI's standard output where V-ABI runs it (`/proc/net/..` is `/proc/self`, and fd 1 is the
-# pipe of `spawnSync`): the CLI refuses them before the search ("an -out_pssm file that is also the standard output",
-# `check_pssm_files`, line PS item PS3), so its outfmt 0 file is empty, and LOSAT Web gives the same refusal. NCBI 2.17.0
-# writes the PSSM to that pipe and completes (status 0, line WQA D34, 2026-12-01): the refusal is LOSAT's own.
-OUT_PSSM_STANDARD_OUTPUT = {"/proc/net/../fd/1"}
+# `/proc/net/../fd/1` (the CLI's standard output where V-ABI runs it: `/proc/net/..` is `/proc/self`, and fd 1 is the
+# pipe of `spawnSync`) is not here: NCBI 2.17.0 writes the PSSM to that pipe and completes (status 0), and so do the
+# CLI and LOSAT Web, so it is no failure. LOSAT Web reads the name as its standard output
+# (`run_files_tests.rs` `a_receiver_reads_an_output_name_as_the_command_line_on_linux`), and a PSSM file of a
+# standard stream is appended to the run's file of that stream (`run_files_tests.rs`
+# `a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream`); no V-ABI case runs it.
 
 
 def out_pssm_names() -> list[dict]:
     """PSIBLAST runs whose `-out_pssm` names a file that the run cannot open (line WQA D34 review r1, M2,
     2026-11-28), with the PSSM of each round (`-num_iterations 2`, `rounds::RoundFiles`) and of the last round only
-    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): the CLI refuses after the query's report
-    (NCBI 2.17.0 stops there with its write error, status 0), with the system's words for the name (`No such file
-    or directory (os error 2)`); LOSAT Web's run gives the same error and the same report (`OUT_PSSM_NAMES`). A name
-    that is the CLI's standard output is refused before the search, with no report (`OUT_PSSM_STANDARD_OUTPUT`)."""
+    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): NCBI 2.17.0 stops after the query's
+    report with its serial stream's post of the write fault, status 0, and the CLI then with `BLAST failed to write
+    output`, status 6 (Owner decision RGCUT-1, 2026-12-04: a failed write is never a silent difference); LOSAT Web's
+    run gives the same error and the same report (`OUT_PSSM_NAMES`)."""
     searches = []
     for mode, options in (("rounds", ["-num_iterations", "2"]),
                           ("last", ["-num_iterations", "1", "-save_pssm_after_last_round"])):
@@ -820,8 +821,7 @@ def out_pssm_names() -> list[dict]:
             searches.append({"program": "psiblast", "cwd": str(REPO / "LOSAT/tests/fasta/psiblast"),
                              "argv": ["psiblast", "-query", "q1b_gi.faa", "-subject", "q1_subj_ids.faa", *options,
                                       "-out_pssm", name],
-                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure",
-                             **({"prolog": False} if name in OUT_PSSM_STANDARD_OUTPUT else {})})
+                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure"})
     return searches
 
 

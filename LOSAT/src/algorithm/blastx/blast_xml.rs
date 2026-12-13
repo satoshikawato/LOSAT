@@ -60,6 +60,7 @@ use super::runtime::BatchResults;
 use crate::algorithm::common::database::TaxdbNotes;
 use crate::algorithm::common::database::TaxonomyRefusal;
 use crate::common::GapEditOp;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names::{self, QueryText};
@@ -490,11 +491,9 @@ impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
 
     fn resolve_object(
         &mut self,
-        pieces: &[crate::report::serial::encoder::BufferPiece],
-        object: &[u8],
+        object: &mut dyn crate::report::ostream::ObjectPieces,
     ) -> std::io::Result<()> {
-        self.report
-            .map_or(Ok(()), |report| report.resolve(pieces, object))
+        self.report.map_or(Ok(()), |report| report.resolve(object))
     }
 }
 
@@ -866,6 +865,18 @@ impl SideFiles for HeldSideFiles {
     fn write_file(&mut self, n: u32, report: &[u8]) -> Result<()> {
         self.put(n, report)
     }
+
+    /// A report written in parts goes to the run's side files as it comes while the run does not
+    /// hold them (no copy of the report); else it is taken whole at its last part (`put`).
+    fn open_parts(&mut self, n: u32) -> Result<crate::report::blast_xml2::framing::SideFileParts> {
+        let mut state = self.state();
+        if state.holding || state.discarded {
+            return Ok(crate::report::blast_xml2::framing::SideFileParts::Whole(
+                Vec::new(),
+            ));
+        }
+        state.files.open_parts(n)
+    }
 }
 
 /// No NCBI counterpart: the output streams of a library call in which a later batch may still be
@@ -1159,6 +1170,7 @@ fn query_text_with_messages(
         query.internal_id.as_bytes(),
         query.warning_id(),
         query.believed(),
+        query.seq_loc_believed(),
         &query.title,
         false,
         messages,
@@ -1764,10 +1776,11 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 place.length
             } else {
                 query.bioseq_length_with(place.length)
-            } as i32;
+            } as SubjectPos;
             let masks = query_masks(batch, qidx, query);
+            let shown_id = queries[label].names().query_id();
             let xml_query = XmlQuery {
-                id: label_text.query_id(queries[label].internal_id.as_bytes()),
+                id: label_text.query_id(&shown_id),
                 title: &label_text.title,
                 len: i32::try_from(queries[label].sequence.len())?,
                 stats: query_stats(batch, qidx, options.gapped, &gapped_karlin),
@@ -1779,6 +1792,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 ),
                 masks: &masks,
                 joins_held: show.joins_held,
+                found: false,
             };
             // The texts of the subjects that the query's report reads one by one, written where
             // NCBI loads the subject of each `Hit` (`HitSink::position`, `ReadCursor`).
@@ -1809,7 +1823,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         .get(&first)
                         .context("names of a subject with hits")?
                         .names()?;
-                    let hit = XmlHit::of(names, i32::try_from(subjects[first].placement().length)?);
+                    let hit = XmlHit::of(
+                        names,
+                        i64::from(i32::try_from(subjects[first].placement().length)?),
+                    );
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time.
@@ -1879,12 +1896,12 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                     evalue: seqalign_evalue(hsp.evalue),
                                     query_from,
                                     query_to,
-                                    hit_from: hsp.hsp.s_start + 1 + subject_offset,
-                                    hit_to: hsp.seqalign_ends().1 + subject_offset,
+                                    hit_from: i64::from(hsp.hsp.s_start + 1 + subject_offset),
+                                    hit_to: i64::from(hsp.seqalign_ends().1 + subject_offset),
                                     query_frame: translation_frame(
                                         plus,
-                                        query_from,
-                                        query_to,
+                                        query_from.into(),
+                                        query_to.into(),
                                         query_bioseq_len,
                                     ),
                                     hit_frame: 0,

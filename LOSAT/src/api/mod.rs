@@ -204,6 +204,7 @@ pub use input::{
     QueryError, Role,
 };
 pub use program::Program;
+pub(crate) use run::search_cuts;
 pub use run::{
     run, run_collect, run_to_file, HspRecord, Outcome, QueryRounds, QueryStats, Report, Strand,
 };

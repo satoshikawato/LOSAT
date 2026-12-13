@@ -106,7 +106,7 @@ First check [Differences from NCBI BLAST+](differences.md). A few differences ar
 `psiblast` writes `-outfmt 0` to `16`, `18` and `20` from a FASTA query, `-in_pssm`, `-in_msa` or `-phi_pattern`, at any `-num_iterations`, and `deltablast` writes `0` to `16`, `18` and `20` at any `-num_iterations`. `tblastn -in_pssm` writes every format but `11`.
 
 - With `-phi_pattern`, formats `8`, `9` and `12` get NCBI's own error (exit status 3) where an alignment is found.
-- `tblastn -in_pssm -outfmt 11` stops (exit status 1) after the PSSM is read, because NCBI's own run of it stops with a C++ exception whose report changes from run to run.
+- `tblastn -in_pssm -outfmt 11` stops (exit status 1) after the PSSM is read, because NCBI's own run of it stops with a C++ exception whose report changes from run to run. Where NCBI stops earlier, before the search or at a search strategy's request that its stream cannot write, LOSAT writes NCBI's error and its error archive instead.
 
 Use NCBI BLAST+ if your workflow requires those formats.
 

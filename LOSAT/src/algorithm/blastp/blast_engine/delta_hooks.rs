@@ -362,6 +362,11 @@ impl DeltaRun {
         {
             return None;
         }
+        self.opened_side()
+    }
+
+    /// The domain search's side, where the run's first query opened it (`side`).
+    pub(super) fn opened_side(&self) -> Option<Arc<DomainSide>> {
         self.side
             .lock()
             .expect("deltablast's domain database")
@@ -418,6 +423,9 @@ impl DeltaRun {
         report.sort = args.sort;
         report.num_threads = args.num_threads;
         report.first_query_ordinal = args.first_query_ordinal;
+        // What the scope gives the queries it drops before the reports
+        // (`refuse_held_xml2_reports`), which the domain sections show as the run's reports do.
+        report.dropped_queries = Arc::clone(&args.dropped_queries);
         let database_name = database.map_or_else(Vec::new, |db| db.name().to_vec());
         let shown_db = database.map(|db| db.pairwise_database());
         let filter = crate::report::blast_xml::filter::filter_string(
@@ -860,6 +868,7 @@ impl DomainSide {
                 query_input: &query_input,
                 subject_placements: &seq_range::Placements::default(),
                 x_ordinal_base: 0,
+                shared_batch: None,
                 searched_base: 0,
                 split_search_spaces: None,
             },

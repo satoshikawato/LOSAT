@@ -753,6 +753,55 @@ fn written_finds_follow_each_programs_rule() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// The scope is reset after each batch of FASTA queries whatever the search
+// (`report_write::scope_reset_after_batch`): psiblast `-phi_pattern` resets it after each FASTA
+// query, as NCBI's loop of queries does (the reset comes before NCBI's epilog), so the value of
+// `epilog_scope_kept` pinned here for `-phi_pattern` is not read (no held report; with
+// `-num_iterations 2` or more, two FASTA queries are refused); only psiblast's PSSM query of
+// `-in_pssm` or `-in_msa`, added to the scope outside that loop, is never reset.
+#[test]
+fn the_scope_is_reset_after_each_fasta_query_of_a_phi_pattern_search_too() {
+    let base = make_blastp_args().resolve().expect("resolved blastp args");
+    let case = |app: BlastpApp, pssm_query: bool, phi_pattern: bool| {
+        let mut args = base.clone();
+        args.app = app;
+        args.psi_search = pssm_query.then(|| psi_search_with(None));
+        args.phi_report = phi_pattern.then_some(None);
+        (
+            report_write::scope_reset_after_batch(&args),
+            report_write::epilog_scope_kept(&args, true),
+        )
+    };
+    for (name, app, pssm_query, phi_pattern, expected) in [
+        (
+            "psiblast -phi_pattern",
+            BlastpApp::Psiblast,
+            false,
+            true,
+            (true, true),
+        ),
+        ("psiblast", BlastpApp::Psiblast, false, false, (true, false)),
+        (
+            "psiblast -in_pssm or -in_msa",
+            BlastpApp::Psiblast,
+            true,
+            false,
+            (false, true),
+        ),
+        (
+            "deltablast",
+            BlastpApp::Deltablast,
+            false,
+            false,
+            (true, false),
+        ),
+    ] {
+        assert_eq!(case(app, pssm_query, phi_pattern), expected, "{name}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:87-129
 fn make_poly_a_query_frame() -> QueryFrame {
     QueryFrame {
@@ -3196,6 +3245,80 @@ fn test_x_word_blocks_close_on_the_words_of_a_lowered_threshold() {
     }
 }
 
+// No NCBI counterpart: chooses LOSAT's blocks. EXPERIMENT (LOSAT_X_BPQBLOCK), line RG item
+// X-bxmem-r: whether the plan's one block of letters is split on its words
+// (`x_aa_one_block_splits`) is, for the standard table (words of 3 and of 4), whether
+// `x_word_blocks` closes that block in more than one, with batches of one query each, on one
+// thread and on three; a plan of one batch never splits. The compressed table's one block of
+// letters is never split there (blastp-fast at its threshold and at a lowered one): its blocks
+// are closed in their build by the block search (`x_batch_blocks`), with no count before.
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn test_x_aa_one_block_splits_where_the_word_blocks_split() {
+    let records = x_block_test_records(&[1000usize; 12]);
+    let input = seq_range::QueryInput::whole(&records);
+    let mut args = make_blastp_args();
+    args.task = "blastp-fast".to_string();
+    let fast = args.resolve().expect("resolved blastp-fast args");
+    assert_eq!(
+        fast.lookup_table_type,
+        BlastpLookupTableType::CompressedAaLookupTable
+    );
+    let mut low = fast.clone();
+    low.threshold = 11.0;
+    let standard = make_blastp_args().resolve().expect("resolved blastp args");
+    assert_eq!(
+        standard.lookup_table_type,
+        BlastpLookupTableType::AaLookupTable
+    );
+    let mut four = standard.clone();
+    four.word_size = 4;
+    let whole = [0..records.len()];
+    let mut splits = Vec::new();
+    for (name, args) in [
+        ("blastp-fast", &fast),
+        ("blastp-fast at 11", &low),
+        ("blastp", &standard),
+        ("blastp word size 4", &four),
+    ] {
+        for batch_size in [1u32, 1_000_000] {
+            let batches = input.batches(batch_size);
+            let what = format!("{name}, {} batches", batches.len());
+            assert_eq!(batches.len() == 1, batch_size > 1, "{what}");
+            let split = x_aa_one_block_splits(args, &records, &batches);
+            for threads in [1, 3] {
+                let (blocks, _) =
+                    crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+                        Ok(x_word_blocks(
+                            args, &records, &input, batch_size, &whole, pool,
+                        ))
+                    })
+                    .expect("pool")
+                    .expect("blocks");
+                let standard = args.lookup_table_type == BlastpLookupTableType::AaLookupTable;
+                assert_eq!(
+                    split,
+                    standard && blocks.len() > 1,
+                    "{what}, {threads} threads: {blocks:?}"
+                );
+            }
+            if batches.len() == 1 {
+                assert!(!split, "{what}: one batch splits");
+            }
+            splits.push((name, split));
+        }
+    }
+    let split: Vec<&str> = splits
+        .iter()
+        .filter(|&&(_, split)| split)
+        .map(|&(name, _)| name)
+        .collect();
+    assert_eq!(split, ["blastp word size 4"], "{splits:?}");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
 // EXPERIMENT (LOSAT_X_BPQBLOCK): a batch that NCBI splits adds no word to a block's table
 // (`CallTableWords`): the blocks' words are those of the other batches, in the block search and
@@ -3829,4 +3952,348 @@ fn the_holders_letters_reach_the_end_of_every_position_read() {
     assert_eq!(end((11, 20), Some(vec![Sub(10), Del(4)])), 24);
     // An HSP of length 0 (no column): its start.
     assert_eq!(end((11, 10), Some(Vec::new())), 11);
+}
+
+/// The subjects' records of the database `prot_v4` (line DBID hlb step 2b-2 tests).
+fn prot_v4_shown(oid: u32) -> crate::report::shown_bioseq::ShownBioseq {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
+    let db =
+        crate::seqdb::SeqDb::open(base.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap();
+    crate::report::shown_bioseq::ShownBioseq {
+        record: std::sync::Arc::new(
+            crate::report::db_subject::ParsedSubject::new(db.defline_set(oid).unwrap()).unwrap(),
+        ),
+        source: crate::seqdb::DbSequence::of_unrestricted(oid),
+    }
+}
+
+// A holder's record that the reports of some query batches only write for a subject (line DBID
+// hlb step 2b-2, `report_prep::HeldLetters::batch_pairs`) is read by the pair of each query of
+// those batches whose list reports the subject, with the holder's letters up to the end of that
+// pair's HSPs; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
+// description's record of its pair and leaves the found queries' alone.
+#[test]
+fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
+    let hsp_list = |q_idx: usize, s_idx: usize, s_end: usize| BlastpHspList {
+        oid: s_idx as _,
+        query_index: q_idx as _,
+        hsps: vec![BlastpHsp::from_hit(Hit {
+            identity: 0.0,
+            length: s_end as _,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: s_end as _,
+            s_start: 1,
+            s_end: s_end as _,
+            e_value: 0.0,
+            bit_score: 0.0,
+            num_ident: 0,
+            query_frame: 0,
+            query_length: 20,
+            q_idx: q_idx as _,
+            s_idx: s_idx as _,
+            raw_score: 1,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: 0,
+        })],
+        best_evalue: 0.0,
+    };
+    let list = |lists: Vec<BlastpHspList>| {
+        let mut hit_list = BlastpHitList::new(10);
+        for list in lists {
+            hit_list.update(list);
+        }
+        Some(hit_list)
+    };
+    // Query 0 (scope 0) reports subjects 2 and 5, queries 1 and 2 (scope 1) subject 2; query 3
+    // (scope 1) reports none.
+    let hit_lists = vec![
+        list(vec![hsp_list(0, 2, 4), hsp_list(0, 5, 3)]),
+        list(vec![hsp_list(1, 2, 6)]),
+        list(vec![hsp_list(2, 2, 7)]),
+        None,
+    ];
+    let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
+    let scoped = [(2, vec![1], a.clone()), (5, vec![0], b.clone())];
+    let scope_reports = |scope: u32| if scope == 0 { 0..1 } else { 1..4 };
+    let mut reads = Vec::new();
+    let (letters, records) = report_prep::HeldLetters::batch_pairs(
+        &hit_lists,
+        (&scoped, &scope_reports),
+        |rank, ordinal, end| {
+            reads.push((rank, ordinal, end));
+            Ok(encode_protein_sequence(&vec![b'A'; end]))
+        },
+    )
+    .unwrap();
+    assert_eq!(reads, [(2, 0, 6), (2, 0, 7), (5, 1, 3)]);
+    let pairs = letters
+        .iter()
+        .map(|(pair, letters)| (*pair, letters.aa_len))
+        .collect::<Vec<_>>();
+    assert_eq!(pairs, [((0, 5), 3), ((1, 2), 6), ((2, 2), 7)]);
+    let holder = |records: &[crate::report::pairwise::FoundRecord], pair| {
+        let at = records.iter().position(|(at, _)| *at == pair).unwrap();
+        std::sync::Arc::as_ptr(&records[at].1)
+    };
+    assert_eq!(holder(&records, (0, 5)), std::sync::Arc::as_ptr(&b.record));
+    assert_eq!(holder(&records, (1, 2)), std::sync::Arc::as_ptr(&a.record));
+    // A found query's pair (0, 2) and a description's record of the pair (1, 2).
+    let (found_record, described) = (prot_v4_shown(0).record, prot_v4_shown(1).record);
+    let mut found = vec![((0, 2), encode_protein_sequence(b"KV"))];
+    let mut found_records = vec![
+        ((0, 2), std::sync::Arc::clone(&found_record)),
+        ((1, 2), described),
+    ];
+    report_prep::HeldLetters::join_batch_pairs(
+        (&mut found, &mut found_records),
+        (letters, records),
+    );
+    let found_pairs = found.iter().map(|(pair, _)| *pair).collect::<Vec<_>>();
+    assert_eq!(found_pairs, [(0, 2), (0, 5), (1, 2), (2, 2)]);
+    let record_pairs = found_records
+        .iter()
+        .map(|(pair, _)| *pair)
+        .collect::<Vec<_>>();
+    assert_eq!(record_pairs, found_pairs);
+    assert_eq!(
+        holder(&found_records, (0, 2)),
+        std::sync::Arc::as_ptr(&found_record)
+    );
+    assert_eq!(
+        holder(&found_records, (1, 2)),
+        std::sync::Arc::as_ptr(&a.record)
+    );
+    assert_eq!(
+        holder(&found_records, (2, 2)),
+        std::sync::Arc::as_ptr(&a.record)
+    );
+}
+
+// The refusals of display ids (`report_prep::held_records`, line DBID hlb step 2b-2) read the
+// call's holders, then the call's with each record of some query batches only in its subject's
+// place (by rank, ascending, as `refuse_display_ids_of_queries` searches them).
+#[test]
+fn the_display_id_refusals_read_each_batch_holder_with_the_calls_holders() {
+    let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
+    let call = [(1, a.clone()), (4, b.clone())];
+    assert_eq!(report_prep::held_records(&call, &[]).count(), 1);
+    let scoped = [(3, vec![1], b.clone()), (0, vec![0, 2], a.clone())];
+    let lists = report_prep::held_records(&call, &scoped)
+        .map(|held| held.iter().map(|(rank, _)| *rank).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    assert_eq!(lists, [vec![1, 4], vec![1, 3, 4], vec![0, 1, 4]]);
+    let second = report_prep::held_records(&call, &scoped).nth(1).unwrap();
+    assert_eq!(second[1], (3, b));
+}
+
+// Only the pairwise report and the query-anchored formats (outfmt 0 to 4) read a subject's
+// record by the pair of a query and the subject (line DBID hlb step 2b-2): with any other format
+// the records of some query batches only are refused (`report_prep::refuse_scoped_records`).
+#[test]
+fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_rank() {
+    use crate::report::pairwise::PairwiseView;
+    use report_prep::reads_records_by_rank;
+    let anchored = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: false,
+    };
+    assert!(!reads_records_by_rank(&[]));
+    assert!(!reads_records_by_rank(&[
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Pairwise(anchored),
+    ]));
+    assert!(reads_records_by_rank(&[
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Xml,
+    ]));
+    assert!(reads_records_by_rank(&[BlastpReport::Archive]));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// A repeat's view (line RG-XT item X7-2c, R7a defect A) holds its report under the id of its own
+/// record's Seq-loc (`held_query_id`, `FastaRecord::seq_loc_believed`), not the earlier record's
+/// that it shows: of the batches [`gb|X1.1|ref|NP_2.1|`, `ref|NP_2.1|` (a view of the first)] and
+/// [`gb|X1.1|`], the second batch's query has another Seq-id than the view's and makes its report.
+#[test]
+fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{QueryBatches, RepeatQuery};
+    let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+    let fasta: &[u8] =
+        b">gb|X1.1|ref|NP_2.1| a\nMKVLAW\n>ref|NP_2.1| b\nMKVLAW\n>gb|X1.1| c\nMKVLAW\n";
+    let mut searched = read_all(
+        &mut FastaInputSource::from_bytes(fasta, config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let (first, rest) = searched.split_at_mut(1);
+    RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 6,
+    }
+    .set_up_view(&mut rest[0], &first[0], false);
+    let batches = QueryBatches {
+        warnings: vec![Vec::new(); 3],
+        input_done: 3,
+        searched_done: 3,
+        starts: vec![(0, 0), (2, 2)],
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    let own = held_query_id(&searched[1]);
+    let mut label = Vec::new();
+    crate::seqid::label::fasta(&own, &mut label);
+    assert_eq!(label, b"ref|NP_2.1|");
+    assert_eq!(held_report_maker(&batches, &searched, 1), Some(2));
+    // The id the view shows (the earlier record's best) is the next query's: it would join.
+    let shown = searched[1].believed().unwrap().best.clone();
+    assert!(same_held_id(&shown, &held_query_id(&searched[2])));
+}
+
+/// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with deltablast's
+/// scopes of the run (each searched query its own input record), and their searched queries.
+fn scoped_batches(
+    fasta: &[u8],
+    sizes: &[usize],
+) -> (
+    crate::blastinput::query_batch::QueryBatches,
+    Vec<FastaRecord>,
+) {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{QueryBatches, QueryScopeSpan, QueryScopes};
+    let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+    let searched = read_all(
+        &mut FastaInputSource::from_bytes(fasta, config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST");
+    let mut starts = Vec::new();
+    let mut start = 0;
+    for &size in sizes {
+        let batch = &searched[start..start + size];
+        scopes.add_batch(batch, &vec![false; size], start).unwrap();
+        starts.push((start, start));
+        start += size;
+    }
+    let batches = QueryBatches {
+        warnings: vec![Vec::new(); start],
+        input_done: start,
+        searched_done: start,
+        starts,
+        stop: None,
+        stop_batch: None,
+        query_scopes: Some(scopes),
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    (batches, searched)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-540
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// R7c3 cells `j4`/`j5` (line RG-XT item X7-2c, R7a defect C with rounds): `refuse_rounds_join`
+/// compares the next batch's first query with the batch's first query and the lead of the
+/// batch's trailing joined run (`QueryBatches::held_lead`), the Seq-ids that may lead the report
+/// that ends the batch, not with the batch's last query; and the run's report shows the batch's
+/// first query whose Seq-id matches that lead's (`QueryBatches::report_query`).
+#[test]
+fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead() {
+    // [lcl|x, ref|A|, ref|A.1|] [ref|A.2|] (R7c3 `qJ4`): `ref|A.2|` matches the run's lead
+    // `ref|A|`, neither the batch's first nor its last (`ref|A.1|`).
+    let (batches, searched) = scoped_batches(
+        b">lcl|x a\nMKV\n>ref|NP_000001| b\nMKV\n>ref|NP_000001.1| c\nMKV\n\
+          >ref|NP_000001.2| d\nMKV\n",
+        &[3, 1],
+    );
+    let error = refuse_rounds_join(&batches, &searched, 0..3, "deltablast").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("the query ref|NP_000001| and the first query"),
+        "{error}"
+    );
+    // [ref|A.1|, lcl|x] [ref|A.2|]: neither the first query nor the run's lead (`lcl|x`) matches.
+    let (batches, searched) = scoped_batches(
+        b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001.2| c\nMKV\n",
+        &[2, 1],
+    );
+    refuse_rounds_join(&batches, &searched, 0..2, "deltablast").unwrap();
+    // [ref|A.1|, lcl|x, ref|A|] [lcl|y] (`qL1`): the run's report shows the first query (`S`),
+    // whose later rounds it holds, and the next batch's query of another Seq-id makes it.
+    let (batches, searched) = scoped_batches(
+        b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001| c\nMKV\n>lcl|y d\nMKV\n",
+        &[3, 1],
+    );
+    refuse_rounds_join(&batches, &searched, 0..3, "deltablast").unwrap();
+    assert!(batches.rounds_join(0..3));
+    assert_eq!(batches.report_query(batches.held_lead(2)), 0);
+    assert_eq!(held_report_maker(&batches, &searched, 2), Some(3));
+    // [ref|A.1|] [ref|A|, lcl|x] (R7c `k1`): the second batch's first query joins the report of
+    // the first batch's query, which the report shows.
+    let (batches, _) = scoped_batches(
+        b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001| b\nMKV\n>lcl|x c\nMKV\n",
+        &[1, 2],
+    );
+    assert_eq!(batches.held_lead(1), 0);
+    assert_eq!(batches.report_query(batches.held_lead(1)), 0);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
+/// With rounds (one query per batch), the held report that a batch's call hands on is made by the
+/// first later query of another Seq-id (`NextBatch::after`), not by the next batch's first query
+/// where that one joins the report: of [`gb|AB000001|`] [`gb|AB000001|`] [`lcl|q3`], the third
+/// batch's query makes the first batch's report and so the second's, which joins it; with no later
+/// query of another Seq-id the epilog makes it. The maker's batch is given by its input records
+/// (`QueryBatches::input_span`), which may be more than its searched queries.
+#[test]
+fn a_report_joined_by_the_next_batch_is_made_by_the_first_later_query_of_another_seq_id() {
+    let (mut batches, searched) = scoped_batches(
+        b">gb|AB000001| a\nMKV\n>gb|AB000001| b\nMKV\n>lcl|q3 c\nMKV\n",
+        &[1, 1, 1],
+    );
+    let next = NextBatch::after(&batches, &searched, 0).unwrap();
+    assert_eq!((next.query, next.start, next.end), (2, 2, 3));
+    // As a round's call asks for it where it hands the report on (`ScopeRecords::next`).
+    let asked = LaterMaker {
+        batches: &batches,
+        searched: &searched,
+        last: 0,
+    };
+    let next = asked.batch().unwrap();
+    assert_eq!((next.query, next.start, next.end), (2, 2, 3));
+    let next = NextBatch::after(&batches, &searched, 1).unwrap();
+    assert_eq!((next.query, next.start, next.end), (2, 2, 3));
+    assert!(NextBatch::after(&batches, &searched, 2).is_none());
+    // The second batch's reader read two input records (one that the search drops).
+    batches.starts = vec![(0, 0), (1, 1), (3, 2)];
+    batches.input_done = 4;
+    let next = NextBatch::after(&batches, &searched, 0).unwrap();
+    assert_eq!((next.query, next.start, next.end), (2, 3, 4));
+    // [gb|AB000001|] [gb|AB000001|]: no later query of another Seq-id.
+    let (batches, searched) =
+        scoped_batches(b">gb|AB000001| a\nMKV\n>gb|AB000001| b\nMKV\n", &[1, 1]);
+    assert!(NextBatch::after(&batches, &searched, 0).is_none());
+    // One round, batches [A, B, C] [C, D, E]: the next batch's `C` joins the report that ends the
+    // first batch, and `D`, of that batch, makes it.
+    let (batches, searched) = scoped_batches(
+        b">lcl|A a\nMKV\n>lcl|B b\nMKV\n>lcl|C c\nMKV\n>lcl|C d\nMKV\n>lcl|D e\nMKV\n\
+          >lcl|E f\nMKV\n",
+        &[3, 3],
+    );
+    let next = NextBatch::after(&batches, &searched, 2).unwrap();
+    assert_eq!((next.query, next.start, next.end), (4, 3, 6));
 }

@@ -1,0 +1,166 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "subjects": [
+          "gi|123",
+          "lcl:Subject_2",
+          "NM_000001.1",
+          "gi|124"
+        ]
+      },
+      "params": {
+        "expect": 10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "L;m;"
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "qn1",
+            "query_title": "query one",
+            "query_len": 140,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gi|124|Subject_4",
+                    "title": ""
+                  }
+                ],
+                "len": 140,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 259.651,
+                    "score": 140,
+                    "evalue": 4.64658e-74,
+                    "identity": 140,
+                    "query_from": 1,
+                    "query_to": 140,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 140,
+                    "hit_strand": "Plus",
+                    "align_len": 140,
+                    "gaps": 0,
+                    "qseq": "TGTCTGTTTCGTAATGAACGTTATAGCTATGCTACCCAATGGAATTATGTGCAACCGGGTTGTGAAGAACCGTTTGAAGGTACCAGCTTTCCGTATACCAAATGGGGTCCGGATTGTTGGTGTGGTTGTGGTCTGAAAGA",
+                    "hseq": "TGTCTGTTTCGTAATGAACGTTATAGCTATGCTACCCAATGGAATTATGTGCAACCGGGTTGTGAAGAACCGTTTGAAGGTACCAGCTTTCCGTATACCAAATGGGGTCCGGATTGTTGGTGTGGTTGTGGTCTGAAAGA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "ref|NM_000001.1|",
+                    "accession": "NM_000001",
+                    "title": "w3 three"
+                  }
+                ],
+                "len": 140,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 259.651,
+                    "score": 140,
+                    "evalue": 4.64658e-74,
+                    "identity": 140,
+                    "query_from": 1,
+                    "query_to": 140,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 140,
+                    "hit_strand": "Plus",
+                    "align_len": 140,
+                    "gaps": 0,
+                    "qseq": "TGTCTGTTTCGTAATGAACGTTATAGCTATGCTACCCAATGGAATTATGTGCAACCGGGTTGTGAAGAACCGTTTGAAGGTACCAGCTTTCCGTATACCAAATGGGGTCCGGATTGTTGGTGTGGTTGTGGTCTGAAAGA",
+                    "hseq": "TGTCTGTTTCGTAATGAACGTTATAGCTATGCTACCCAATGGAATTATGTGCAACCGGGTTGTGAAGAACCGTTTGAAGGTACCAGCTTTCCGTATACCAAATGGGGTCCGGATTGTTGGTGTGGTTGTGGTCTGAAAGA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 3,
+                "description": [
+                  {
+                    "id": "other",
+                    "title": "other words here"
+                  }
+                ],
+                "len": 140,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 259.651,
+                    "score": 140,
+                    "evalue": 4.64658e-74,
+                    "identity": 140,
+                    "query_from": 1,
+                    "query_to": 140,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 140,
+                    "hit_strand": "Plus",
+                    "align_len": 140,
+                    "gaps": 0,
+                    "qseq": "TGTCTGTTTCGTAATGAACGTTATAGCTATGCTACCCAATGGAATTATGTGCAACCGGGTTGTGAAGAACCGTTTGAAGGTACCAGCTTTCCGTATACCAAATGGGGTCCGGATTGTTGGTGTGGTTGTGGTCTGAAAGA",
+                    "hseq": "TGTCTGTTTCGTAATGAACGTTATAGCTATGCTACCCAATGGAATTATGTGCAACCGGGTTGTGAAGAACCGTTTGAAGGTACCAGCTTTCCGTATACCAAATGGGGTCCGGATTGTTGGTGTGGTTGTGGTCTGAAAGA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 4,
+                "description": [
+                  {
+                    "id": "gi|123|myword",
+                    "title": "myword rest of title"
+                  }
+                ],
+                "len": 140,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 259.651,
+                    "score": 140,
+                    "evalue": 4.64658e-74,
+                    "identity": 140,
+                    "query_from": 1,
+                    "query_to": 140,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 140,
+                    "hit_strand": "Plus",
+                    "align_len": 140,
+                    "gaps": 0,
+                    "qseq": "TGTCTGTTTCGTAATGAACGTTATAGCTATGCTACCCAATGGAATTATGTGCAACCGGGTTGTGAAGAACCGTTTGAAGGTACCAGCTTTCCGTATACCAAATGGGGTCCGGATTGTTGGTGTGGTTGTGGTCTGAAAGA",
+                    "hseq": "TGTCTGTTTCGTAATGAACGTTATAGCTATGCTACCCAATGGAATTATGTGCAACCGGGTTGTGAAGAACCGTTTGAAGGTACCAGCTTTCCGTATACCAAATGGGGTCCGGATTGTTGGTGTGGTTGTGGTCTGAAAGA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 10,
+              "eff_space": 67600,
+              "kappa": 0.46,
+              "lambda": 1.28,
+              "entropy": 0.85
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

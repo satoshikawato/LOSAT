@@ -873,7 +873,7 @@ fn loc_row(
     Some(LocRow {
         letters,
         residue: move |column: usize| letters[column] != b'-',
-        seq_range: (low as u32, high as u32),
+        seq_range: (low as u64, high as u64),
         plus: step > 0,
         width: 1,
     })
@@ -897,7 +897,7 @@ fn set_query_row_masks<R: Fn(usize) -> bool>(
     let Some(own) = loc_row(letters, first, 1) else {
         return;
     };
-    let meeting = |(low, high): (u32, u32)| {
+    let meeting = |(low, high): (u64, u64)| {
         shown.partition_point(|mask| mask.end <= low as usize)
             ..shown.partition_point(|mask| mask.start <= high as usize)
     };

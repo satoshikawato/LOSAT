@@ -3,18 +3,19 @@
 //! (`Sequences::size`, `AlnMap::seq_string`), as outfmt 0's rows do
 //! (`row_letters::shown_subject_row`).
 
-use super::aln_vec::{AlnMap, MapBuffers};
-use super::{Denseg, Mask, SeqKey, Sequences};
+use super::aln_vec::{AlnMap, MapBuffers, WideRows};
+use super::{Denseg, Mask, SeqKey, Sequences, DENSEG_GAP};
+use crate::core::subject_pos::WidePositions;
 
 /// A query and a subject's holder, whose vector has `size` letters where the subject is held.
 struct Held {
     query: &'static [u8],
     holder: &'static [u8],
-    size: Option<u32>,
+    size: Option<u64>,
 }
 
 impl Sequences for Held {
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(_) => self.holder,
@@ -24,7 +25,7 @@ impl Sequences for Held {
         out.extend_from_slice(letters.get(from as usize..end).unwrap_or_default());
     }
 
-    fn size(&self, seq: SeqKey) -> Option<u32> {
+    fn size(&self, seq: SeqKey) -> Option<u64> {
         match seq {
             SeqKey::Query => None,
             SeqKey::Subject(_) => self.size,
@@ -46,17 +47,22 @@ impl Sequences for Held {
 /// query letter against a gap, 4 aligned columns (on the minus strand the first segment reads
 /// the subject's 4..=7, the last its 0..=3).
 fn denseg(plus: bool) -> Denseg {
-    let subject = if plus { [0, -1, 4] } else { [4, -1, 0] };
+    let subject = if plus {
+        [0, DENSEG_GAP, 4]
+    } else {
+        [4, DENSEG_GAP, 0]
+    };
     Denseg {
         ids: vec![SeqKey::Query, SeqKey::Subject(0)],
         lens: vec![4, 1, 4],
         starts: vec![0, subject[0], 4, subject[1], 5, subject[2]],
+        wide: WidePositions::default(),
         plus: vec![true, plus],
         widths: Vec::new(),
     }
 }
 
-fn subject_row(plus: bool, size: Option<u32>) -> Vec<u8> {
+fn subject_row(plus: bool, size: Option<u64>) -> Vec<u8> {
     let ds = denseg(plus);
     let mut buffers = MapBuffers::default();
     let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
@@ -65,7 +71,9 @@ fn subject_row(plus: bool, size: Option<u32>) -> Vec<u8> {
         holder: b"AACCGG",
         size,
     };
-    map.whole_aln_seq_string(1, 0, &held).unwrap().buffer
+    map.whole_aln_seq_string(1, 0, &held, &mut WideRows::default())
+        .unwrap()
+        .buffer
 }
 
 #[test]
@@ -87,11 +95,12 @@ fn a_plus_row_of_a_held_subject_reads_up_to_the_holders_end() {
 /// One segment of length 0 at position 0 of both rows (a BLASTX HSP of length 0,
 /// `serial::seqalign::empty_row_segments`), the subject on the strand `plus`: the subject row's
 /// letters where its vector has `size` letters.
-fn empty_subject_row(plus: bool, size: Option<u32>) -> Vec<u8> {
+fn empty_subject_row(plus: bool, size: Option<u64>) -> Vec<u8> {
     let ds = Denseg {
         ids: vec![SeqKey::Query, SeqKey::Subject(0)],
         lens: vec![0],
         starts: vec![0, 0],
+        wide: WidePositions::default(),
         plus: vec![true, plus],
         widths: Vec::new(),
     };
@@ -104,13 +113,14 @@ fn empty_subject_row(plus: bool, size: Option<u32>) -> Vec<u8> {
     };
     let mut out = Vec::new();
     let mut reads = Vec::new();
-    // `GetWholeAlnSeqString`'s `stop = start + len - 1` of the segment: `u32::MAX` at 0.
+    // `GetWholeAlnSeqString`'s `stop = start + len - 1` of the segment: `u64::MAX` at 0 on a
+    // subject row (`AlignRow::Subject`).
     map.seq_string_reads(1, |from, to| {
         reads.push((from, to));
         map.seq_string(1, from, to, &held, &mut out)
     })
     .unwrap();
-    assert_eq!(reads, [(0, u32::MAX)]);
+    assert_eq!(reads, [(0, u64::MAX)]);
     out
 }
 

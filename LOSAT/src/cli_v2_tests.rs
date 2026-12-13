@@ -2349,7 +2349,7 @@ fn toolkit_file_options_need_an_application_start() {
     let library = |program: &str, extra: &[&str]| {
         let mut argv = vec!["losat", program, "-query", "q.fa", "-subject", "s.fa"];
         argv.extend(extra);
-        crate::cli::try_parse_with_own_start(argv, &DiagTarget::Stderr)
+        crate::cli::try_parse_with_own_start(argv, &DiagTarget::Stderr, None)
     };
     for (program, upper) in [
         ("blastn", "BLASTN"),
@@ -2435,7 +2435,7 @@ fn toolkit_file_options_need_an_application_start() {
     };
     let makedb = |words: &[&'static str]| try_parse_from(argv(words));
     let library_makedb = |words: &[&'static str]| {
-        crate::cli::try_parse_with_own_start(argv(words), &DiagTarget::Stderr)
+        crate::cli::try_parse_with_own_start(argv(words), &DiagTarget::Stderr, None)
     };
     for (words, name) in [
         (&["-conffile", "c.ini"][..], "-conffile"),

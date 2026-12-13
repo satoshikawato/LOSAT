@@ -487,7 +487,7 @@ impl Masked<'_> {
             if merge_subject_chunk_hsps(
                 &mut purged,
                 &mut chunk_purged,
-                offset,
+                crate::core::subject_pos::ChunkOrigin::from_index(chunk.offset),
                 chunk.overlap as i32,
                 i32::MAX as usize,
                 options.gapped,

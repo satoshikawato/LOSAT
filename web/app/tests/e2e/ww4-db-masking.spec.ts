@@ -339,7 +339,8 @@ test.describe('WW4l GI masks of a database in a folder', () => {
       expect(shown.command).toContain('-db gidb/nt -db_soft_mask 0');
       await chooseRun(page, 1);
       await page.getByTestId('results-view-details').click();
-      await expect(page.getByTestId('run-database-blastdb')).toContainText('BLASTDB=gidb');
+      await expect(page.getByTestId('run-command-0')).toContainText('BLASTDB=gidb losat blastn ');
+      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds gidb/.');
 
       // `../gm2` from the folder on BLASTDB (`proj/dbs`, where gm1 is) is `proj/gm2.gni`: the command finds it, and so
       // does the run, whose engine has the same BLASTDB (line NP WW4l R2, B1 of the review of R1: R1 refused every run).
@@ -357,7 +358,8 @@ test.describe('WW4l GI masks of a database in a folder', () => {
       await chooseRun(page, 2);
       await page.getByTestId('results-view-details').click();
       // The details name the folder to run the command in: the one that holds the chosen folder (N6).
-      await expect(page.getByTestId('run-database-blastdb')).toHaveText('CLI reproduction: run in the folder that holds proj/, with BLASTDB=proj/dbs');
+      await expect(page.getByTestId('run-command-0')).toContainText('BLASTDB=proj/dbs losat blastn ');
+      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds proj/.');
     });
   });
 });
@@ -540,7 +542,10 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
         await chooseRun(page, run);
         await page.getByTestId('results-view-details').click();
         if (c.blastdb === undefined) await expect(page.getByTestId('run-database-blastdb')).toHaveCount(0);
-        else await expect(page.getByTestId('run-database-blastdb')).toContainText(`BLASTDB=${c.blastdb}`);
+        else {
+          await expect(page.getByTestId('run-command-0')).toContainText(`BLASTDB=${c.blastdb} `);
+          await expect(page.getByTestId('run-database-blastdb')).toContainText('Run it in the folder that holds ');
+        }
         await page.getByTestId('tab-search').click();
         await openDbFilters(page);
       }
@@ -678,7 +683,7 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
       // Run details records the OPFS/downloaded WindowMasker provenance even for -db runs.
       await chooseRun(page, 1);
       await page.getByTestId('results-view-details').click();
-      await expect(page.getByTestId('run-window-masker')).toContainText(`SHA-256 ${sha256(countsBytes)}`);
+      await expect(page.getByTestId('run-window-masker')).toHaveAttribute('data-sha256', sha256(countsBytes));
       await expect(page.getByTestId('run-window-masker-url')).toHaveText(WM_URL);
       await page.getByTestId('tab-search').click();
 

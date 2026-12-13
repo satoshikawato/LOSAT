@@ -132,11 +132,11 @@ pub struct DeltablastArgs {
     // (`ResolvedBlastpArgs::inclusion_ethresh`).
     pub inclusion_ethresh: f64,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1156-1160
-    // The file is opened when a PSSM is written (`pssm.rs` `AsnPssmWriter`, as
+    // The file is opened when a PSSM is written (`pssm_save::save_asn`, as
     // `CAutoOutputFileReset`), not by the parser.
     pub out_pssm: Option<PathBuf>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1161-1170
-    // The file is opened when a PSSM is written (`pssm.rs` `write_ascii_pssm_files`, as
+    // The file is opened when a PSSM is written (`pssm_save::save_ascii`, as
     // `CAutoOutputFileReset`), not by the parser.
     pub out_ascii_pssm: Option<PathBuf>,
     pub save_pssm_after_last_round: bool,

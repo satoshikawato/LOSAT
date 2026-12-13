@@ -1,0 +1,154 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/x72c/dmboth_b"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "myprof",
+              "query_title": "cd00002, YbaK_deacylase, This CD includes cysteinyl-tRNA(Pro) deacylases from Haemophilus influenzae and Escherichia coli and other related bacterial proteins. These trans-acting, single-domain proteins are homologs of ProX and also the cis-acting prolyl-tRNA synthetase (ProRS) inserted (INS) editing domain. The bacterial amino acid trans-editing enzyme YbaK is a deacylase that hydrolyzes cysteinyl-tRNA(Pro)'s mischarged by prolyl-tRNA synthetase. YbaK also hydrolyzes glycyl-tRNA's, alanyl-tRNA's, seryl-tRNA's, and prolyl-tRNA's. YbaK is homologous to the INS domain of prolyl-tRNA synthetase (ProRS) as well as the trans-editing enzyme ProX of Aeropyrum pernix which hydrolyzes alanyl-tRNA's and glycyl-tRNA's",
+              "query_len": 18,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "myprof",
+                      "accession": "myprof",
+                      "title": "cd00002, YbaK_deacylase, This CD includes cysteinyl-tRNA(Pro) deacylases from Haemophilus influenzae and Escherichia coli and other related bacterial proteins. These trans-acting, single-domain proteins are homologs of ProX and also the cis-acting prolyl-tRNA synthetase (ProRS) inserted (INS) editing domain.  The bacterial amino acid trans-editing enzyme YbaK is a deacylase that hydrolyzes cysteinyl-tRNA(Pro)'s mischarged by prolyl-tRNA synthetase.   YbaK also hydrolyzes glycyl-tRNA's, alanyl-tRNA's, seryl-tRNA's, and prolyl-tRNA's.  YbaK is homologous to the INS domain of prolyl-tRNA synthetase (ProRS) as well as the trans-editing enzyme ProX of Aeropyrum pernix which hydrolyzes alanyl-tRNA's and glycyl-tRNA's.",
+                      "taxid": 2
+                    }
+                  ],
+                  "len": 18,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 33.1944,
+                      "score": 77,
+                      "evalue": 2.91887e-10,
+                      "identity": 18,
+                      "positive": 18,
+                      "query_from": 1,
+                      "query_to": 18,
+                      "hit_from": 1,
+                      "hit_to": 18,
+                      "align_len": 18,
+                      "gaps": 0,
+                      "qseq": "KTPAIRLLDKAKIPYELH",
+                      "hseq": "KTPAIRLLDKAKIPYELH",
+                      "midline": "KTPAIRLLDKAKIPYELH"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 80,
+                "hsp_len": 0,
+                "eff_space": 1080,
+                "kappa": 0.086330436,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "myprof",
+              "query_title": "cd00002, YbaK_deacylase, This CD includes cysteinyl-tRNA(Pro) deacylases from Haemophilus influenzae and Escherichia coli and other related bacterial proteins. These trans-acting, single-domain proteins are homologs of ProX and also the cis-acting prolyl-tRNA synthetase (ProRS) inserted (INS) editing domain. The bacterial amino acid trans-editing enzyme YbaK is a deacylase that hydrolyzes cysteinyl-tRNA(Pro)'s mischarged by prolyl-tRNA synthetase. YbaK also hydrolyzes glycyl-tRNA's, alanyl-tRNA's, seryl-tRNA's, and prolyl-tRNA's. YbaK is homologous to the INS domain of prolyl-tRNA synthetase (ProRS) as well as the trans-editing enzyme ProX of Aeropyrum pernix which hydrolyzes alanyl-tRNA's and glycyl-tRNA's",
+              "query_len": 18,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "sp|P00002.1|MAIN2",
+                      "accession": "P00002",
+                      "title": "main protein 2"
+                    }
+                  ],
+                  "len": 18,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 30.4249,
+                      "score": 68,
+                      "evalue": 5.63709e-09,
+                      "identity": 18,
+                      "positive": 18,
+                      "query_from": 1,
+                      "query_to": 18,
+                      "hit_from": 1,
+                      "hit_to": 18,
+                      "align_len": 18,
+                      "gaps": 0,
+                      "qseq": "KTPAIRLLDKAKIPYELH",
+                      "hseq": "KTPAIRLLDKAKIPYELH",
+                      "midline": "KTPAIRLLDKAKIPYELH"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "Query_1",
+                      "accession": "Query_1",
+                      "title": "cd00001, PTS_IIB_man, PTS_IIB, PTS system, Mannose/sorbose specific IIB subunit. The bacterial phosphoenolpyruvate: sugar phosphotransferase system (PTS) is a multi-protein system involved in the regulation of a variety of metabolic and transcriptional processes. This family is one of four structurally and functionally distinct group IIB PTS system cytoplasmic enzymes, necessary for the uptake of carbohydrates across the cytoplasmic membrane and their phosphorylation. The active site histidine receives a phosphate group from the IIA subunit and transfers it to the substrate.",
+                      "taxid": 9606
+                    }
+                  ],
+                  "len": 22,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 28.4989,
+                      "score": 63,
+                      "evalue": 3.7951e-08,
+                      "identity": 1,
+                      "positive": 1,
+                      "query_from": 1,
+                      "query_to": 18,
+                      "hit_from": 1,
+                      "hit_to": 18,
+                      "align_len": 18,
+                      "gaps": 0,
+                      "qseq": "KTPAIRLLDKAKIPYELH",
+                      "hseq": "IVLARIDDRLIHGQVATT",
+                      "midline": "   A              "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 80,
+                "hsp_len": 0,
+                "eff_space": 1440,
+                "kappa": 0.0539039620045566,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -8,7 +8,6 @@
 
 use crate::wording::OPTIONS_ERROR;
 use std::borrow::Cow;
-use std::io::Write as _;
 
 use anyhow::Result;
 
@@ -118,10 +117,23 @@ impl Eq for PssmRequest {}
 /// queries and rounds. The clones of one `PssmVersions` share its numbers: the library's
 /// `run_batches`, whose query batches are calls of their own, gives every batch the run's
 /// (`api::batches`); a command line's run has one.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PssmVersions {
     asn: Version,
     ascii: Version,
+    /// The `ofstream` of `-out_ascii_pssm`'s last save (`pssm_save::AsciiStream`).
+    ascii_stream: super::pssm_save::AsciiStream,
+}
+
+/// The two numbers only: the stream is the run's state, not an option of it, and the options'
+/// golden (`cli::reader::options_tests`) lists the options.
+impl std::fmt::Debug for PssmVersions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PssmVersions")
+            .field("asn", &self.asn)
+            .field("ascii", &self.ascii)
+            .finish()
+    }
 }
 
 /// The next number of one PSSM stream, shared by the clones of its `PssmVersions`.
@@ -133,11 +145,19 @@ impl Default for PssmVersions {
         Self {
             asn: first(),
             ascii: first(),
+            ascii_stream: Default::default(),
         }
     }
 }
 
 impl PssmVersions {
+    /// The deletion of the run's `-out_ascii_pssm` stream by the command line's application
+    /// object after a run that ended without an error (`pssm_save::AsciiStream::end`): `Err`
+    /// (`BLAST failed to write output`, exit status 6) where a save of the run failed.
+    pub(crate) fn end(&self) -> Result<()> {
+        self.ascii_stream.end()
+    }
+
     /// The next numbers of the two streams.
     fn next(&self) -> [u32; 2] {
         use std::sync::atomic::Ordering;
@@ -187,6 +207,11 @@ impl PssmRequest {
             stream(self.asn_path.as_deref(), &self.versions.asn),
             stream(self.ascii_path.as_deref(), &self.versions.ascii),
         ]
+    }
+
+    /// The run's stream of `-out_ascii_pssm` since its last save (`pssm_save::save_ascii`).
+    pub(crate) fn ascii_stream(&self) -> super::pssm_save::AsciiStream {
+        self.versions.ascii_stream.clone()
     }
 
     /// The diagnostics the engine computes (`PSIDiagnosticsRequestNewEx` with `SaveAsciiPssm`).
@@ -263,7 +288,7 @@ pub(crate) struct PssmStop {
     pub(crate) query: usize,
     pub(crate) error: anyhow::Error,
     /// The PSSM files of the queries before it, which NCBI has written: LOSAT writes them after
-    /// the reports of the queries up to it (`PssmFiles::commit`).
+    /// the reports of the queries up to it (`PssmFiles::take_read_warnings`).
     pub(crate) files: PssmFiles,
 }
 
@@ -479,12 +504,13 @@ pub(crate) struct PssmQueryRecord<'a> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:150-155
 /// The Seq-id of the PSSM of FASTA query `record`, the `ordinal`-th of the run (1-based): its
 /// Seq-align id, the local id `Query_<ordinal>`, or with `-parse_deflines` the id NCBI's Seq-aligns
-/// take of those it read (`BelievedIds::best`: of `gi|4504347|ref|NP_000549.1|` the gi alone).
+/// take of those it read (`BelievedIds::best`: of `gi|4504347|ref|NP_000549.1|` the gi alone; a
+/// repeated query's own record's, `FastaRecord::seq_loc_believed`).
 pub(crate) fn fasta_query_id(
     record: &crate::blastinput::fasta_reader::FastaRecord,
     ordinal: usize,
 ) -> ParsedSeqId {
-    match record.believed() {
+    match record.seq_loc_believed() {
         Some(ids) => ids.best.clone(),
         None => ParsedSeqId::Local(ObjectId::Str(format!("Query_{ordinal}").into_bytes())),
     }
@@ -513,7 +539,7 @@ pub(crate) struct QueryPssm {
     /// outside the visible ASCII range; `report::serial::pssm::asn_text_posting`), which come
     /// with each write of the file (`file_posts`).
     pub(crate) asn_posts: Vec<ReplacedChar>,
-    pub(crate) ascii: Option<Vec<u8>>,
+    pub(crate) ascii: Option<super::pssm_save::InsertedText>,
     /// The engine's PSSM, which the next round searches (`algorithm::psiblast::rounds`).
     pub(crate) engine: PsiPssm,
 }
@@ -1034,24 +1060,6 @@ pub(super) const RESIDUE_ORDER: [usize; 20] = [
     1, 16, 13, 4, 3, 15, 5, 7, 8, 9, 11, 10, 12, 6, 14, 17, 18, 20, 22, 19,
 ];
 
-/// A double as the C++ stream writes it with `fixed` and `setprecision` of `precision` (the C
-/// library's `%.*f`: correctly rounded, as Rust's formatting; `inf` and `nan` as glibc spells
-/// them).
-fn fixed(value: f64, precision: usize) -> String {
-    if value.is_nan() {
-        return if value.is_sign_negative() {
-            "-nan"
-        } else {
-            "nan"
-        }
-        .to_string();
-    }
-    if value.is_infinite() {
-        return if value < 0.0 { "-inf" } else { "inf" }.to_string();
-    }
-    format!("{value:.precision$}")
-}
-
 /// `CBlastFormatUtil::PrintAsciiPssm` of a computed PSSM.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:191-327
 // The scores matrix of `GetScores` has the 28 rows of NCBIstdaa (pssm_engine.cpp
@@ -1060,7 +1068,11 @@ fn fixed(value: f64, precision: usize) -> String {
 // search's buffer, in which an O is X (cited at `query_pssm`): `query` is that buffer, so an O
 // of the record prints as X and takes the X branch of the gapless weight. The diagnostics it
 // reads are those that `-out_ascii_pssm` asks for (`PssmRequest::diagnostics`).
-pub(crate) fn print_ascii_pssm(pssm: &PsiPssm, query: &[u8], ancillary: PssmAncillary) -> Vec<u8> {
+pub(crate) fn print_ascii_pssm(
+    pssm: &PsiPssm,
+    query: &[u8],
+    ancillary: PssmAncillary,
+) -> super::pssm_save::InsertedText {
     const REQUESTED: &str = "a diagnostic that -out_ascii_pssm requests";
     let diagnostics = &pssm.diagnostics;
     // `vector<int>` of `GetNumMatchingSeqs`: the engine's `Uint4` counts as `int`.
@@ -1127,13 +1139,15 @@ pub(crate) fn write_ascii_pssm(
     query: &[u8],
     long: Option<AsciiPssmDiagnostics<'_>>,
     blocks: &[(&str, KarlinBlk)],
-) -> Vec<u8> {
-    use std::fmt::Write as _;
-    let mut out = String::new();
+) -> super::pssm_save::InsertedText {
+    // Each `str`, `int`, `put` and `padded_char` is one `<<` of NCBI's (`InsertedText`).
+    let mut out = super::pssm_save::InsertedText::default();
     if long.is_some() {
-        out.push_str("\nLast position-specific scoring matrix computed, weighted observed percentages rounded down, information per position, and relative weight of gapless real matches to pseudocounts\n");
+        out.str("\nLast position-specific scoring matrix computed, weighted ");
+        out.str("observed percentages rounded down, information per position, ");
+        out.str("and relative weight of gapless real matches to pseudocounts\n");
     } else {
-        out.push_str("\nLast position-specific scoring matrix computed\n");
+        out.str("\nLast position-specific scoring matrix computed\n");
     }
     let mut max_score: i32 = 0;
     for &score in scores.iter().flatten() {
@@ -1153,31 +1167,35 @@ pub(crate) fn write_ascii_pssm(
         num_digits += 1;
     }
     let width = num_digits + 2;
-    out.push_str("         ");
+    // A row's bytes: number, residue and scores (13 + 20 fields), and with `long` the 20
+    // percentages, the information and the weight; the headers and the Karlin-Altschul blocks.
+    let row_bytes = 13 + 20 * width + if long.is_some() { 100 } else { 0 };
+    out.bytes.reserve(query.len() * row_bytes + 1024);
+    out.str("         ");
     for &c in &RESIDUE_ORDER {
-        let _ = write!(out, "{:>width$}", NCBISTDAA_TO_AMINOACID[c] as char);
+        out.padded_char(width, NCBISTDAA_TO_AMINOACID[c]);
     }
     if long.is_some() {
         for &c in &RESIDUE_ORDER {
-            let _ = write!(out, "   {}", NCBISTDAA_TO_AMINOACID[c] as char);
+            out.str("   ");
+            out.put(NCBISTDAA_TO_AMINOACID[c]);
         }
     }
     for (i, &residue) in query.iter().enumerate() {
         let row = &scores[i];
-        let _ = write!(
-            out,
-            "\n{:>5} {}  ",
-            i + 1,
-            NCBISTDAA_TO_AMINOACID[residue as usize] as char
-        );
+        out.str("\n");
+        out.int(5, (i + 1) as i64);
+        out.str(" ");
+        out.put(NCBISTDAA_TO_AMINOACID[residue as usize]);
+        out.str("  ");
         for &c in &RESIDUE_ORDER {
             if row[c] == BLAST_SCORE_MIN {
-                out.push_str("-I ");
+                out.str("-I ");
             } else {
-                let _ = write!(out, "{:>width$}", row[c]);
+                out.int(width, row[c].into());
             }
         }
-        out.push(' ');
+        out.str(" ");
         let Some(long) = &long else {
             continue;
         };
@@ -1186,27 +1204,28 @@ pub(crate) fn write_ascii_pssm(
                 let mut value = 100.0;
                 value *= long.weighted_residue_freqs[i][c];
                 value = (value + if value > 0.0 { 0.5 } else { -0.5 }) as i32 as f64;
-                let _ = write!(out, "{:>4}", value as i32);
+                out.int(4, (value as i32).into());
             }
         }
-        let _ = write!(out, "  {} ", fixed(long.information_content[i], 2));
+        out.str("  ");
+        out.fixed(long.information_content[i], 2);
+        out.str(" ");
         if long.num_matching_seqs[i] > 1 && residue != ncbistdaa::X {
-            out.push_str(&fixed(long.gapless_column_weights[i], 2));
+            out.fixed(long.gapless_column_weights[i], 2);
         } else {
-            out.push_str("    0.00");
+            out.str("    0.00");
         }
     }
-    out.push_str("\n\n");
-    out.push_str("                      K         Lambda\n");
+    out.str("\n\n");
+    out.str("                      K         Lambda\n");
     for (label, block) in blocks {
-        let _ = writeln!(
-            out,
-            "{label}{}     {}",
-            fixed(block.k, 4),
-            fixed(block.lambda, 4)
-        );
+        out.str(label);
+        out.fixed(block.k, 4);
+        out.str("     ");
+        out.fixed(block.lambda, 4);
+        out.str("\n");
     }
-    out.into_bytes()
+    out
 }
 
 /// NCBI's posts of the bytes replaced in a PSSM's ASN.1 text (`QueryPssm::asn_posts`), which
@@ -1317,26 +1336,17 @@ impl PssmFile {
     }
 }
 
-/// What a PSSM file's name is before the run, for NCBI's `GetStream` on it (`PssmFile::open`).
+/// What a PSSM file's name is before the run: what `PssmFileCheck::check` refuses.
 #[derive(Debug)]
 enum TargetKind {
-    /// No file: `ofstream` makes it in its directory.
-    Absent,
     /// A regular file, also through a symbolic link.
     Regular,
-    /// A character device (`/dev/null`, `/dev/full`): opened for writing as it is; `null`: it is
-    /// `/dev/null`.
-    #[cfg_attr(
-        not(unix),
-        expect(dead_code, reason = "constructed only on unix (special_target_kind)")
-    )]
-    Device { null: bool },
-    /// A directory or a socket: `ofstream` cannot open it.
-    Unopenable,
-    /// A named pipe, a block device or a symbolic link to no file: not supported.
+    /// A named pipe (a pipe other than the standard output and the standard error), a block
+    /// device or a symbolic link to no file: not supported.
     Unsupported(&'static str),
-    /// A name whose directories cannot be read: `ofstream` fails the same way.
-    Unreachable(std::io::Error),
+    /// No file, a character device, a directory, a socket, or a name whose directories cannot
+    /// be read: the open says what NCBI's `ofstream` does with it.
+    Other,
 }
 
 fn target_kind(path: &std::path::Path) -> TargetKind {
@@ -1347,10 +1357,10 @@ fn target_kind(path: &std::path::Path) -> TargetKind {
             if std::fs::symlink_metadata(path).is_ok() {
                 TargetKind::Unsupported("a symbolic link to a missing file")
             } else {
-                TargetKind::Absent
+                TargetKind::Other
             }
         }
-        Err(error) => TargetKind::Unreachable(error),
+        Err(_) => TargetKind::Other,
     }
 }
 
@@ -1358,141 +1368,54 @@ fn target_kind(path: &std::path::Path) -> TargetKind {
 fn special_target_kind(metadata: &std::fs::Metadata) -> TargetKind {
     use std::os::unix::fs::FileTypeExt;
     let file_type = metadata.file_type();
-    if file_type.is_fifo() {
+    if file_type.is_fifo() && !is_standard_stream(metadata) {
         TargetKind::Unsupported("a named pipe")
     } else if file_type.is_block_device() {
         TargetKind::Unsupported("a block device")
-    } else if file_type.is_char_device() {
-        TargetKind::Device {
-            null: device_number(metadata).is_some_and(|rdev| Some(rdev) == null_device()),
-        }
     } else {
-        TargetKind::Unopenable
+        TargetKind::Other
     }
+}
+
+/// Whether the pipe `metadata` is the run's standard output or standard error (`/dev/stdout`,
+/// `/dev/fd/2`, `/proc/self/fd/1` and the like into a pipe): it is open already, so NCBI's
+/// `ofstream` opens it at once and its saves land among the report's writes (`pssm_save`), as in
+/// a file or a character device.
+#[cfg(unix)]
+fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::MetadataExt;
+    let stream = |fd: std::os::fd::BorrowedFd<'_>| {
+        fd.try_clone_to_owned()
+            .ok()
+            .and_then(|fd| std::fs::File::from(fd).metadata().ok())
+    };
+    [
+        stream(std::io::stdout().as_fd()),
+        stream(std::io::stderr().as_fd()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|stream| (stream.dev(), stream.ino()) == (metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(unix))]
 fn special_target_kind(_metadata: &std::fs::Metadata) -> TargetKind {
-    TargetKind::Unopenable
+    TargetKind::Other
 }
 
-/// The device number of a character device.
-#[cfg(unix)]
-fn device_number(metadata: &std::fs::Metadata) -> Option<u64> {
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    metadata
-        .file_type()
-        .is_char_device()
-        .then(|| metadata.rdev())
-}
-
-/// `/dev/null`'s device number.
-#[cfg(unix)]
-fn null_device() -> Option<u64> {
-    std::fs::metadata("/dev/null")
-        .ok()
-        .as_ref()
-        .and_then(device_number)
-}
-
-/// Whether the test open of an existing file failed with `EPERM`: an immutable or append-only file
-/// (`open(2)`), whose name cannot be removed either (`unlink(2)`, `EPERM`).
-#[cfg(unix)]
-fn immutable(error: &std::io::Error) -> bool {
-    rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::PERM)
-}
-
-#[cfg(not(unix))]
-fn immutable(_error: &std::io::Error) -> bool {
-    false
-}
-
-/// Whether removing `path` succeeds, given that its directory takes a new file (the staging file
-/// made there by the user `uid`): in a directory with the sticky bit only the owner of the file or
-/// of the directory, or root, removes a name (`unlink(2)`, `EPERM`).
-#[cfg(unix)]
-fn removable(path: &std::path::Path, directory: &std::path::Path, uid: u32) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let (Ok(entry), Ok(directory)) = (
-        std::fs::symlink_metadata(path),
-        std::fs::metadata(directory),
-    ) else {
-        return false;
-    };
-    directory.mode() & 0o1000 == 0 || uid == 0 || entry.uid() == uid || directory.uid() == uid
-}
-
-/// Elsewhere a file that cannot be opened for writing is taken as one that cannot be removed
-/// either (a refusal where NCBI might remove it).
-#[cfg(not(unix))]
-fn removable(_path: &std::path::Path, _directory: &std::path::Path, _uid: u32) -> bool {
-    false
-}
-
-#[cfg(unix)]
-fn owner(metadata: &std::fs::Metadata) -> u32 {
-    std::os::unix::fs::MetadataExt::uid(metadata)
-}
-
-#[cfg(not(unix))]
-fn owner(_metadata: &std::fs::Metadata) -> u32 {
-    0
-}
-
-/// The PSSM files of a psiblast run (`-out_pssm`, `-out_ascii_pssm`): made with the PSSMs, before
-/// the reports (`add`), and written after them (`commit`), each query's ASN.1 file then its ASCII
-/// one, as psiblast's `SavePssmToFile` after the query's report. The ASCII PSSMs, whose writes
-/// NCBI does not check, are kept in memory.
-///
-/// NCBI ends a run whose ASN.1 file cannot be opened or written after that query's report, so LOSAT
-/// must know before its first report byte whether each file can be written; and a run that fails
-/// before its reports are out (a report write error, a LOSAT refusal) must leave every file as it
-/// was, as NCBI's, which stops before `SavePssmToFile`. So `add` writes the ASN.1 bytes to a
-/// staging file beside the target (`.losat-<pid>-<n>`, a new file in the target's directory, whose
-/// name is short so that any name the target can have is no reason for its failure), which shows
-/// that the directory takes a file and the file system the bytes, and foresees NCBI's open of the
-/// target without changing it; only `commit` writes the targets.
-/// Dropped without `commit`, `PssmFiles` removes the staging files: no target has changed. A
-/// failure in `add` is the refusal of a file that NCBI cannot write either (its stop after that
-/// query's report, `PssmStop`) or that LOSAT cannot write as NCBI does; no partial file is left.
-///
-/// The rule for a target, from what `GetStream` does with it (`PssmFile::open`):
-/// - no file of the name: made in its directory, which takes the staging file;
-/// - a regular file (also through a symbolic link): removed and made again (version 0) or
-///   truncated in place. LOSAT opens it for writing (without truncation); if that fails with
-///   `EPERM` (an immutable or append-only file, whose name cannot be removed either), or fails and
-///   the name cannot be removed (`removable`) or the file is numbered, NCBI's open fails there.
-///   An existing file that opens for writing but beside which no staging file can be made (a
-///   directory that takes no new file) is written in place, as NCBI's version 0, which cannot remove
-///   its name, and a numbered file do: its bytes are kept in memory for `commit` (only the last
-///   query's with version 0), which cannot show before the reports that they fit;
-/// - a character device: opened for writing and written zero bytes, which a device that takes no
-///   bytes refuses (`/dev/full`: ENOSPC), so the run stops at that query as NCBI's. `/dev/null`
-///   gets nothing more; the PSSM of every query for another device is kept in memory (a few MB per
-///   query of some thousand residues) and written by `commit`. A device that takes zero bytes but
-///   not the PSSM's would fail only after the reports;
-/// - a directory or a socket: NCBI's open fails, and so does LOSAT's;
-/// - a name that ends in a directory by its form (`sub/`, `sub/.`, `nodir/..`,
-///   `ends_in_directory`): opened as NCBI opens it, which fails without making a file (`EISDIR`,
-///   or a folder's error);
-/// - a named pipe, a block device, a symbolic link to no file: refused (also before the search,
-///   `check_pssm_files`).
-///
-/// Not foreseen: a file system that fills between `add` and `commit`, or that has no room for the
-/// bytes of a file written in place (LOSAT's peak use is the old file, at most two staged PSSMs of
-/// version 0 and every numbered one); such a failure comes after the reports (`commit`).
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-407
-#[derive(Debug)]
+/// The PSSM files of psiblast's one-round run (`-out_pssm`, `-out_ascii_pssm`): made with the
+/// PSSMs, before the reports (`add`), and saved where NCBI's `SavePssmToFile` saves them, after the
+/// query's report and the messages of its PSSM's reads (`take_read_warnings`: a save among the
+/// posts, `Posts::save`), each query's ASN.1 file then its ASCII one, by the round driver's saver
+/// (`rounds::RoundFiles::write`, `pssm_save`): NCBI's bytes in NCBI's order, also where a file is
+/// a report stream, and NCBI's end where an ASN.1 file cannot be written.
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321, 385-407
 pub(crate) struct PssmFiles {
-    asn: Option<OutputFileReset>,
-    ascii: Option<OutputFileReset>,
-    run_files: crate::report::run_files::RunFiles,
-    pending: Vec<PendingPssm>,
-    /// The entry whose staging file holds the last version-0 ASN.1 PSSM, which the next one
-    /// replaces: of NCBI's writes of one name only the last one's bytes stay, made or truncated
-    /// as each of them would make or truncate it.
-    last_replaced: Option<usize>,
-    staging_count: u64,
+    /// The run's saver, shared by the saves among the posts.
+    files: std::sync::Arc<std::sync::Mutex<super::rounds::RoundFiles>>,
+    /// Each query's PSSM to save, by searched query in the order of the queries.
+    saves: Vec<(usize, PendingPssm)>,
     /// NCBI's messages of each query's PSSM reads (`PssmReadMessages`), by searched query in the
     /// order of the queries: NCBI writes them after that query's report.
     read_warnings: Vec<(usize, PssmReadMessages)>,
@@ -1501,8 +1424,16 @@ pub(crate) struct PssmFiles {
     /// query's read messages.
     file_posts: Vec<(usize, Posts)>,
     /// The files of the queries before a PSSM's stop (`stopped`): the run ends with the stop's
-    /// error after them, which a failed ASCII file does not replace (`commit`).
+    /// error after them, which a failed ASCII file does not replace (`end`).
     stopped: bool,
+}
+
+impl std::fmt::Debug for PssmFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PssmFiles")
+            .field("saves", &self.saves.len())
+            .finish_non_exhaustive()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450 (cited at
@@ -1561,39 +1492,39 @@ impl PssmReadMessages {
     }
 }
 
-/// One query's PSSM files, to be written after the reports.
-#[derive(Debug)]
+/// One query's PSSM to save: its ASN.1 text with its object (`pssm_save::AsnText`) and its ASCII
+/// PSSM, as requested.
 struct PendingPssm {
-    asn: Option<(PssmFile, Staged)>,
-    ascii: Option<Vec<u8>>,
+    asn: Option<(Vec<u8>, Option<std::sync::Arc<PssmWithParameters>>)>,
+    ascii: Option<super::pssm_save::InsertedText>,
 }
 
-#[derive(Debug)]
-enum Staged {
-    /// The bytes in a staging file beside the target.
-    File(std::path::PathBuf),
-    /// The bytes of an existing file in a directory that takes no new file, written in place.
-    InPlace(Vec<u8>),
-    /// The bytes for a character device.
-    Device(Vec<u8>),
-    /// The file of the run and the bytes for `RunFiles::Receiver` (LOSAT Web).
-    Receiver(crate::report::run_files::RunFile, Vec<u8>),
-    /// Nothing: the target is `/dev/null`.
-    Null,
-    /// Written, or replaced by a later query's file of the same name.
-    Done,
+impl PendingPssm {
+    /// The save into `files`, NCBI's posts of it on `diagnostics`.
+    fn save(
+        self,
+        files: &std::sync::Mutex<super::rounds::RoundFiles>,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+    ) -> Result<()> {
+        let asn = self
+            .asn
+            .as_ref()
+            .map(|(bytes, object)| super::pssm_save::AsnText::of(bytes, object.as_deref()));
+        files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .write(asn, self.ascii.as_ref(), diagnostics)
+    }
 }
 
 impl PssmFiles {
-    pub(crate) fn new(request: &PssmRequest) -> Self {
-        let [asn, ascii] = request.streams();
+    /// `app`: the program's name in the refusals (`BlastpApp::ncbi_name`).
+    pub(crate) fn new(request: &PssmRequest, app: &'static str) -> Self {
         Self {
-            asn,
-            ascii,
-            run_files: request.run_files.clone(),
-            pending: Vec::new(),
-            last_replaced: None,
-            staging_count: 0,
+            files: std::sync::Arc::new(std::sync::Mutex::new(super::rounds::RoundFiles::new(
+                request, app,
+            ))),
+            saves: Vec::new(),
             read_warnings: Vec::new(),
             file_posts: Vec::new(),
             stopped: false,
@@ -1602,7 +1533,7 @@ impl PssmFiles {
 
     /// The files of the queries before the PSSM that stops the run (`PssmStop`), written after
     /// the reports of the queries up to it; the run then ends with the stop's error, also where
-    /// one of their ASCII files failed (`commit`), as a stop error comes before them in the
+    /// one of their ASCII files failed (`end`), as a stop error comes before them in the
     /// rounds (`psi_round::search_rounds`).
     pub(crate) fn stopped(mut self) -> Self {
         self.stopped = true;
@@ -1643,331 +1574,64 @@ impl PssmFiles {
         }
     }
 
-    /// What NCBI writes after each query's report as it makes and writes the query's PSSM, by
+    /// What NCBI writes after each query's report as it makes and saves the query's PSSM, by
     /// searched query, in the order of the queries: the messages of the PSSM's reads (lines, each
-    /// a warning), then the posts of its ASN.1 file's write.
+    /// a warning), the posts of its ASN.1 file's write, then the save (`Posts::save`).
     pub(crate) fn take_read_warnings(&mut self) -> Vec<(usize, Posts)> {
-        let mut file_posts = std::mem::take(&mut self.file_posts).into_iter().peekable();
-        let mut taken = Vec::new();
+        let mut by_query: std::collections::BTreeMap<usize, Posts> = Default::default();
         for (query, messages) in std::mem::take(&mut self.read_warnings) {
-            taken.extend(std::iter::from_fn(|| {
-                file_posts.next_if(|&(of, _)| of < query)
-            }));
-            let mut posts = Posts::of_lines(messages.bytes());
-            if let Some((_, written)) = file_posts.next_if(|&(of, _)| of == query) {
-                posts.append(&written);
-            }
-            if !posts.is_empty() {
-                taken.push((query, posts));
-            }
+            by_query
+                .entry(query)
+                .or_default()
+                .append(&Posts::of_lines(messages.bytes()));
         }
-        taken.extend(file_posts);
-        taken
+        for (query, posts) in std::mem::take(&mut self.file_posts) {
+            by_query.entry(query).or_default().append(&posts);
+        }
+        for (query, pending) in std::mem::take(&mut self.saves) {
+            let files = std::sync::Arc::clone(&self.files);
+            by_query
+                .entry(query)
+                .or_default()
+                .append(&Posts::save(move |diagnostics| {
+                    pending.save(&files, diagnostics)
+                }));
+        }
+        by_query
+            .into_iter()
+            .filter(|(_, posts)| !posts.is_empty())
+            .collect()
     }
 
-    /// One query's PSSM: its ASN.1 file staged and its ASCII PSSM kept. `Err` is LOSAT's refusal
-    /// of an ASN.1 file that cannot be written as NCBI does (NCBI stops after that query's report).
-    // NCBI's stream writes through a 4 KiB buffer (`COStreamBuffer`); the first write that fails
-    // throws a `CIOException` (`eWrite`, "write fault"), the object stream reports it once as an
-    // error of its own (`SetFailFlags`: `Error: (802.5) [psiblast] CObjectOStream: error at byte
-    // N: stack is empty: write fault`, N being where the buffer first overflowed), and psiblast's
-    // `CATCH_ALL` ends the run with status 0, without the epilog and the later queries. LOSAT
-    // stops at the same place, with its own refusal instead of NCBI's message and status, and
-    // without NCBI's partial file.
-    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:871-924 and 921-924
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-384
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
-    pub(crate) fn add(&mut self, asn: Option<&[u8]>, ascii: Option<Vec<u8>>) -> Result<()> {
-        let file = asn.and(self.asn.as_mut()).map(OutputFileReset::next_file);
-        let asn = match (file, asn) {
-            (Some(file), Some(bytes)) => {
-                let staged = self.stage(&file, bytes)?;
-                Some((file, staged))
-            }
-            _ => None,
-        };
-        if let Some((file, Staged::File(_) | Staged::InPlace(_) | Staged::Receiver(_, _))) = &asn {
-            if file.replaced {
-                if let Some(previous) = self.last_replaced.replace(self.pending.len()) {
-                    if let Some((_, staged)) = self.pending[previous].asn.as_mut() {
-                        if let Staged::File(staging) = std::mem::replace(staged, Staged::Done) {
-                            let _ = std::fs::remove_file(staging);
-                        }
-                    }
-                }
-            }
-        }
-        self.pending.push(PendingPssm { asn, ascii });
-        Ok(())
-    }
-
-    /// The ASN.1 bytes of `file`, staged (`PssmFiles`).
-    fn stage(&mut self, file: &PssmFile, asn: &[u8]) -> Result<Staged> {
-        let path = &file.path;
-        let cannot_write = |error: std::io::Error| {
-            anyhow::anyhow!(
-                "a -out_pssm file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops after the query's report with a serial-stream write error, is not supported by LOSAT's PSIBLAST",
-                path.display()
-            )
-        };
-        if matches!(
-            self.run_files,
-            crate::report::run_files::RunFiles::Receiver(_)
-        ) {
-            use crate::report::run_files::PssmTarget;
-            return match self
-                .run_files
-                .pssm_target(RunFileOption::OutPssm.flag(), path.as_os_str())
-            {
-                PssmTarget::File(target) => Ok(Staged::Receiver(target, asn.to_vec())),
-                PssmTarget::Discard => Ok(Staged::Null),
-                PssmTarget::Full => Err(cannot_write(crate::utils::os_error_text::oracle_error(
-                    crate::utils::os_error_text::NO_SPACE,
-                ))),
-                PssmTarget::Unopened(failure) => Err(cannot_write(failure.error())),
-                PssmTarget::Refused(reason) => Err(anyhow::anyhow!("{reason}")),
-            };
-        }
-        if ends_in_directory(path) {
-            // No file is made of such a name: the open fails as NCBI's fails (`EISDIR`, or the
-            // error of a folder on the way), and that error is the refusal's. Where a system
-            // opens it all the same, it is a target as any other.
-            if let Err(error) = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(path)
-            {
-                return Err(cannot_write(error));
-            }
-        }
-        let existing = match target_kind(path) {
-            TargetKind::Absent => false,
-            TargetKind::Regular => true,
-            TargetKind::Device { null } => {
-                return test_device(path, null, asn).map_err(cannot_write)
-            }
-            TargetKind::Unopenable => return test_device(path, false, asn).map_err(cannot_write),
-            TargetKind::Unsupported(kind) => {
-                return Err(unsupported_target(path, kind, "psiblast"))
-            }
-            TargetKind::Unreachable(error) => return Err(cannot_write(error)),
-        };
-        let directory = match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => std::path::Path::new("."),
-        };
-        let (staging, uid) = match self.write_staging(directory, asn) {
-            Ok(staged) => staged,
-            Err(_) if existing => {
-                // Where the directory takes no new file, NCBI's version 0 cannot remove the file
-                // either and opens it in place, as a numbered file.
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(path)
-                    .map_err(cannot_write)?;
-                return Ok(Staged::InPlace(asn.to_vec()));
-            }
-            Err(error) => return Err(cannot_write(error)),
-        };
-        if existing {
-            if let Err(error) = std::fs::OpenOptions::new().write(true).open(path) {
-                if immutable(&error) || !(file.replaced && removable(path, directory, uid)) {
-                    let _ = std::fs::remove_file(&staging);
-                    return Err(cannot_write(error));
-                }
-            }
-        }
-        Ok(Staged::File(staging))
-    }
-
-    /// Writes `bytes` to a new staging file `.losat-<pid>-<n>` in the target's `directory`; its
-    /// path and owner. The pid is `utils::process_id` (0 on the Wasm targets, which have none:
-    /// `std::process::id()` panics there).
-    fn write_staging(
+    /// The searched query `query`'s PSSM, saved after its report (`take_read_warnings`): its
+    /// ASN.1 text `asn` with its object, and its ASCII PSSM `ascii`, as requested.
+    pub(crate) fn add(
         &mut self,
-        directory: &std::path::Path,
-        bytes: &[u8],
-    ) -> std::io::Result<(std::path::PathBuf, u32)> {
-        loop {
-            self.staging_count += 1;
-            let staging = directory.join(format!(
-                ".losat-{}-{}",
-                crate::utils::process_id::process_id(),
-                self.staging_count
-            ));
-            let mut file = match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&staging)
-            {
-                Ok(file) => file,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            };
-            let written = file
-                .write_all(bytes)
-                .and_then(|()| file.metadata())
-                .map(|metadata| owner(&metadata));
-            return match written {
-                Ok(uid) => Ok((staging, uid)),
-                Err(error) => {
-                    drop(file);
-                    let _ = std::fs::remove_file(&staging);
-                    Err(error)
-                }
-            };
-        }
+        query: usize,
+        asn: Option<Vec<u8>>,
+        object: Option<std::sync::Arc<PssmWithParameters>>,
+        ascii: Option<super::pssm_save::InsertedText>,
+    ) {
+        let pending = PendingPssm {
+            asn: asn.map(|bytes| (bytes, object)),
+            ascii,
+        };
+        self.saves.push((query, pending));
     }
 
-    /// After the reports: each query's ASN.1 file (`GetStream` on the target, then the staged
-    /// bytes), then its ASCII file (`AsciiWrites`). `Err`: an ASN.1 file that `add` found writable
-    /// failed, after the reports (see `PssmFiles`); or, after every query's files, an ASCII file
-    /// that could not be opened or written (`AsciiWrites::end`), unless a PSSM's stop follows
-    /// these files (`stopped`), whose error ends the run.
-    pub(crate) fn commit(mut self) -> Result<()> {
-        let mut ascii_writes = AsciiWrites::default();
-        for index in 0..self.pending.len() {
-            if let Some((file, staged)) = self.pending[index].asn.as_mut() {
-                let commit_err = |error: std::io::Error| {
-                    anyhow::anyhow!(
-                        "a -out_pssm file that could not be written after the reports ({}: {error}), although LOSAT found it writable before them, is not supported by LOSAT's PSIBLAST",
-                        file.path.display()
-                    )
-                };
-                match std::mem::replace(staged, Staged::Done) {
-                    Staged::Receiver(target, bytes) => {
-                        file.open_in(&self.run_files, &target, RunFileOption::OutPssm)
-                            .and_then(|mut out| out.write_all(&bytes))
-                            .map_err(commit_err)?;
-                    }
-                    other => {
-                        let bytes = match other {
-                            Staged::File(staging) => {
-                                let bytes = std::fs::read(&staging);
-                                let _ = std::fs::remove_file(&staging);
-                                Some(bytes)
-                            }
-                            Staged::InPlace(bytes) | Staged::Device(bytes) => Some(Ok(bytes)),
-                            Staged::Receiver(_, _) | Staged::Null | Staged::Done => None,
-                        };
-                        if let Some(bytes) = bytes {
-                            bytes
-                                .and_then(|bytes| file.open()?.write_all(&bytes))
-                                .map_err(commit_err)?;
-                        }
-                    }
-                }
-            }
-            if let (Some(stream), Some(ascii)) =
-                (self.ascii.as_mut(), self.pending[index].ascii.take())
-            {
-                let file = stream.next_file();
-                ascii_writes.write(&self.run_files, &file, &ascii)?;
-            }
-        }
+    /// The end of the call's saves, after its reports and the last query's posts: `Err` (`BLAST
+    /// failed to write output`, exit status 6) where a save failed and the run went on
+    /// (`rounds::RoundFiles::end`), unless a PSSM's stop follows these files (`stopped`), whose
+    /// error ends the run.
+    pub(crate) fn end(&self) -> Result<()> {
         if self.stopped {
             return Ok(());
         }
-        ascii_writes.end()
+        self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .end()
     }
-}
-
-/// The `-out_ascii_pssm` files of a run (`PssmFiles::commit`, `rounds::RoundFiles::write`). NCBI
-/// writes each through an `ofstream` that it never checks: a file that cannot be opened or
-/// written gets nothing, and the run goes on and ends with exit status 0. LOSAT writes the same
-/// bytes at the same points and goes on too, but a run in which one of these files failed ends,
-/// after its reports and other files, with the failed write's error (`end`), unless an error of
-/// its own ends it (a PSSM's stop, `PssmFiles::stopped`; in the rounds, the stopping batch's):
-/// a failed run ends with a status other than 0 (Owner decision RGCUT-1, 2026-12-04).
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-407 (cited at `PssmFiles`)
-#[derive(Debug, Default)]
-pub(crate) struct AsciiWrites {
-    failed: bool,
-}
-
-impl AsciiWrites {
-    /// Writes `bytes` to `file`: the command line's file, or in LOSAT Web's run the run's file of
-    /// its name (`RunFiles::pssm_target`), where the null device takes them and `/dev/full` or a
-    /// name that the command line cannot open fails. `Err`: LOSAT Web's refusal of the name
-    /// (also before the search, `check_pssm_files`); a failed open or write is noted for `end`.
-    pub(crate) fn write(
-        &mut self,
-        run_files: &crate::report::run_files::RunFiles,
-        file: &PssmFile,
-        bytes: &[u8],
-    ) -> Result<()> {
-        use crate::report::run_files::{PssmTarget, RunFiles};
-        let written = match run_files {
-            RunFiles::Receiver(_) => {
-                match run_files
-                    .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
-                {
-                    PssmTarget::File(target) => file
-                        .open_in(run_files, &target, RunFileOption::OutAsciiPssm)
-                        .and_then(|mut out| out.write_all(bytes))
-                        .is_ok(),
-                    PssmTarget::Discard => true,
-                    PssmTarget::Full | PssmTarget::Unopened(_) => false,
-                    PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
-                }
-            }
-            RunFiles::Disk => file.open().and_then(|mut out| out.write_all(bytes)).is_ok(),
-        };
-        self.failed |= !written;
-        Ok(())
-    }
-
-    /// The end of a run whose reports and other files are written: `Err` (`BLAST failed to write
-    /// output`, exit status 6: `cli::NativeError::write_failure`) when a file failed.
-    pub(crate) fn end(&self) -> Result<()> {
-        if self.failed {
-            return Err(crate::cli::NativeError::write_failure().into());
-        }
-        Ok(())
-    }
-}
-
-impl Drop for PssmFiles {
-    // Out of line: it runs where the function that holds the files returns (`run_call`, or
-    // `report_prep::report_values` on an error after the files are staged).
-    #[cold]
-    #[inline(never)]
-    fn drop(&mut self) {
-        for pending in &self.pending {
-            if let Some((_, Staged::File(staging))) = &pending.asn {
-                let _ = std::fs::remove_file(staging);
-            }
-        }
-    }
-}
-
-/// A character device's test (`PssmFiles`): opened for writing and written zero bytes; what
-/// `commit` writes to it.
-fn test_device(path: &std::path::Path, null: bool, asn: &[u8]) -> std::io::Result<Staged> {
-    let mut device = std::fs::OpenOptions::new().write(true).open(path)?;
-    // A write of zero bytes is passed to the device (`write(2)`).
-    let written = device.write(&[])?;
-    debug_assert_eq!(written, 0);
-    Ok(if null {
-        Staged::Null
-    } else {
-        Staged::Device(asn.to_vec())
-    })
-}
-
-/// Whether the name `path` ends in a directory by its form: a final separator (`sub/`), or a last
-/// component `.` or `..` (`sub/.`, `nodir/..`). The system makes no file of such a name, while
-/// `std::path::Path` reads `sub/` and `sub/.` as `sub`, a file that `PssmFiles::stage` would
-/// foresee in the working directory and the open of `commit` would then fail to make, after the
-/// reports (line WQA D34 review r1, M1).
-fn ends_in_directory(path: &std::path::Path) -> bool {
-    let name = path.as_os_str().as_encoded_bytes();
-    let last = name
-        .rsplit(|byte| std::path::is_separator(char::from(*byte)))
-        .next()
-        .unwrap_or(name);
-    !name.is_empty() && matches!(last, b"" | b"." | b"..")
 }
 
 /// `app`: the program's name (`BlastpApp::ncbi_name`), psiblast or deltablast.
@@ -1979,30 +1643,21 @@ fn unsupported_target(path: &std::path::Path, kind: &str, app: &str) -> anyhow::
     )
 }
 
-/// Before the search: refuses PSSM files that LOSAT cannot write as NCBI does. NCBI writes each
-/// query's files after its report through streams of their own, so a PSSM file that is also the
-/// standard output, the standard error or the `-out` file gets its bytes among the reports' in an
-/// order that their buffers make, which LOSAT does not reproduce (it writes the PSSM files after
-/// all reports). Every name the run can write is checked: `F`, or with `-save_each_pssm` the next
+/// Before the search: refuses PSSM files that LOSAT cannot write as NCBI does (`PssmFileCheck`).
+/// Every name the run can write is checked: `F`, or with `-save_each_pssm` the next
 /// `<number of queries>` names `F.N` of the run (`PssmVersions`: from `F.1` but in the library's
-/// later query batches); a name that does not exist cannot be one of those streams. The same
-/// file is the same device and inode (`metadata` follows `/dev/stdout` to the stream's file),
-/// or for a character device the same device number (`/dev/null` excepted: no order of its bytes
-/// shows); without inode numbers, the same path form as `-out` (`utils::same_file`: the canonical
-/// path, or on WASI the path by name, which does not see a link to the file), or one of the names of the
-/// standard streams (`ReportStreams`, taken once). Also refused, for `-out_pssm`: a named pipe, a
-/// block device and a symbolic link to no file (`PssmFiles`).
+/// later query batches). A PSSM file that is also the standard output, the standard error or the
+/// `-out` file gets NCBI's bytes (`pssm_save`).
 pub(crate) fn check_pssm_files(
     request: &PssmRequest,
     queries: usize,
-    out: Option<&std::path::Path>,
     app: &'static str,
 ) -> Result<()> {
     let is_receiver = matches!(
         request.run_files,
         crate::report::run_files::RunFiles::Receiver(_)
     );
-    let check = (!is_receiver).then(|| PssmFileCheck::new(out, app));
+    let check = (!is_receiver).then(|| PssmFileCheck::new(app));
     for ((option, path), first) in [
         (RunFileOption::OutPssm.flag(), request.asn_path.as_deref()),
         (
@@ -2040,16 +1695,12 @@ pub(crate) fn check_pssm_files(
 /// (`rounds::RoundFiles`), whose numbered names are not known before the search.
 /// `app` is the program's name in the refusals (`BlastpApp::ncbi_name`: psiblast or deltablast).
 pub(crate) struct PssmFileCheck {
-    streams: ReportStreams,
     app: &'static str,
 }
 
 impl PssmFileCheck {
-    pub(crate) fn new(out: Option<&std::path::Path>, app: &'static str) -> Self {
-        Self {
-            streams: ReportStreams::new(out),
-            app,
-        }
+    pub(crate) fn new(app: &'static str) -> Self {
+        Self { app }
     }
 
     /// The program's name in the refusals.
@@ -2058,107 +1709,15 @@ impl PssmFileCheck {
     }
 
     /// The refusal of the file `name` of `option` (`-out_pssm` or `-out_ascii_pssm`) where it
-    /// is a report stream, or for `-out_pssm` a named pipe, a block device or a symbolic link to
-    /// no file.
+    /// is, for `-out_pssm`, a named pipe (not the standard output or the standard error), a block
+    /// device or a symbolic link to no file.
     pub(crate) fn check(&self, option: &str, name: &std::path::Path) -> Result<()> {
-        if let Some(stream) = self.streams.stream_of(name) {
-            anyhow::bail!(
-                "an {option} file that is also {stream} ({}) is not supported by LOSAT's {}",
-                name.display(),
-                self.app.to_ascii_uppercase()
-            );
-        }
         if option == RunFileOption::OutPssm.flag() {
             if let TargetKind::Unsupported(kind) = target_kind(name) {
                 return Err(unsupported_target(name, kind, self.app));
             }
         }
         Ok(())
-    }
-}
-
-/// Whether `path` names a regular file (also through a symbolic link), which a failed write
-/// leaves partly written (`rounds::RoundFiles`).
-pub(crate) fn is_regular_file(path: &std::path::Path) -> bool {
-    matches!(target_kind(path), TargetKind::Regular)
-}
-
-/// The report streams (`check_pssm_files`): the standard output, the standard error (`fstat` of a
-/// copy of each descriptor) and the `-out` file, as files.
-#[cfg(unix)]
-struct ReportStreams {
-    streams: Vec<(&'static str, std::fs::Metadata)>,
-    null: Option<u64>,
-}
-
-#[cfg(unix)]
-impl ReportStreams {
-    fn new(out: Option<&std::path::Path>) -> Self {
-        use std::os::fd::AsFd;
-        let stream = |fd: std::os::fd::BorrowedFd<'_>| {
-            fd.try_clone_to_owned()
-                .ok()
-                .and_then(|fd| std::fs::File::from(fd).metadata().ok())
-        };
-        let streams = [
-            ("the standard output", stream(std::io::stdout().as_fd())),
-            ("the standard error", stream(std::io::stderr().as_fd())),
-            (
-                "the -out file",
-                out.and_then(|out| std::fs::metadata(out).ok()),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(name, metadata)| Some((name, metadata?)))
-        .collect();
-        Self {
-            streams,
-            null: null_device(),
-        }
-    }
-
-    /// The report stream that the file `name` is; `/dev/null`, where no order of bytes shows, is
-    /// none.
-    fn stream_of(&self, name: &std::path::Path) -> Option<&'static str> {
-        use std::os::unix::fs::MetadataExt;
-        let target = std::fs::metadata(name).ok()?;
-        let device = device_number(&target);
-        if device.is_some() && device == self.null {
-            return None;
-        }
-        self.streams.iter().find_map(|(stream, metadata)| {
-            ((metadata.dev(), metadata.ino()) == (target.dev(), target.ino())
-                || device.is_some_and(|rdev| device_number(metadata) == Some(rdev)))
-            .then_some(*stream)
-        })
-    }
-}
-
-#[cfg(not(unix))]
-struct ReportStreams {
-    out: Option<std::path::PathBuf>,
-}
-
-#[cfg(not(unix))]
-impl ReportStreams {
-    fn new(out: Option<&std::path::Path>) -> Self {
-        Self {
-            out: out.and_then(crate::utils::same_file::path_identity),
-        }
-    }
-
-    fn stream_of(&self, name: &std::path::Path) -> Option<&'static str> {
-        match name.to_str() {
-            Some("/dev/stdout" | "/dev/fd/1" | "/proc/self/fd/1") => {
-                return Some("the standard output")
-            }
-            Some("/dev/stderr" | "/dev/fd/2" | "/proc/self/fd/2") => {
-                return Some("the standard error")
-            }
-            _ => {}
-        }
-        let target = crate::utils::same_file::path_identity(name)?;
-        (self.out.as_ref() == Some(&target)).then_some("the -out file")
     }
 }
 

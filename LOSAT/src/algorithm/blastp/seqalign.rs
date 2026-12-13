@@ -25,6 +25,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:518-531
 
+use crate::core::subject_pos::SubjectPos;
 use anyhow::Result;
 
 use super::hsp::BlastpHitList;
@@ -197,8 +198,8 @@ pub(crate) fn query_records<'a>(
                 q_offset: hsp.q_start as i32 - 1 - q_shift,
                 q_end: hsp.q_end as i32 - q_shift,
                 q_left_out: 0,
-                s_offset: hsp.s_start as i32 - 1 - s_shift,
-                s_end: hsp.s_end as i32 - s_shift,
+                s_offset: SubjectPos::from(hsp.s_start as i32 - 1 - s_shift),
+                s_end: SubjectPos::from(hsp.s_end as i32 - s_shift),
                 q_frame: 0,
                 s_frame: 0,
                 score: hsp.raw_score,

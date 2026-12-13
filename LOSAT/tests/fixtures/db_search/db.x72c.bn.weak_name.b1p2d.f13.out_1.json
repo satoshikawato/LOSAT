@@ -1,0 +1,100 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "db": "tests/db_search/kb12c/kcn"
+      },
+      "params": {
+        "expect": 1e-10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "L;m;"
+      },
+      "results": {
+        "search": {
+          "query_id": "KCNAMEE",
+          "query_title": "q weak_name pos2",
+          "query_len": 960,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "kcb4",
+                  "accession": "kcb4",
+                  "title": "kc12c weak_name better"
+                }
+              ],
+              "len": 600,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 1109.11,
+                  "score": 600,
+                  "evalue": 0,
+                  "identity": 600,
+                  "query_from": 1,
+                  "query_to": 600,
+                  "query_strand": "Plus",
+                  "hit_from": 1,
+                  "hit_to": 600,
+                  "hit_strand": "Plus",
+                  "align_len": 600,
+                  "gaps": 0,
+                  "qseq": "TGCTTCTGCGACAACATCTGGATGCGTGCTAACAACTTCCTGCAGTACAAAGCTCGTATGCACCTGAAAACCTACACCTGGAAAATCCTGTCTTACAAATACGACCTGAAACGTATCCTGAAAGGTATCCCGAACTTCCTGCACTCTCTGAAAATCATGATCCTGAACCCGCCGGAAGAATCTCACTACTTCTACTGGAACGAATCTTCTCGTCGTCCGCCGATCACCGGTCACTGCTGCTTCCAGTGGTGGCAGGGTCGTCCGCAGTGGATGCGTCCGGACCAGCGTGGTCAGGTTAAACTGATCAACTCTGAAGCTCACAACTGGTCTGAAGACGAATGCCGTAACCACCCGCAGCACGACCTGTGCCAGATCGTTAACCACTGCGAAGTTCCGCCGTCTCCGAACCCGCTGACCCCGGTTTACGCTCACGACGACAACCACCAGATCACCCACTTCTGCCTGGACTGCCTGAACAAACACGGTTGCCCGGACTACTGGCCGCCGGGTTACGTTGCTTGCGCTATCTGCAAAAACCACGACTCTGCTATGTACTACGAATCTCGTTTCTGGAACCTGCCGTGGCCGCCGGAATACGTT",
+                  "hseq": "TGCTTCTGCGACAACATCTGGATGCGTGCTAACAACTTCCTGCAGTACAAAGCTCGTATGCACCTGAAAACCTACACCTGGAAAATCCTGTCTTACAAATACGACCTGAAACGTATCCTGAAAGGTATCCCGAACTTCCTGCACTCTCTGAAAATCATGATCCTGAACCCGCCGGAAGAATCTCACTACTTCTACTGGAACGAATCTTCTCGTCGTCCGCCGATCACCGGTCACTGCTGCTTCCAGTGGTGGCAGGGTCGTCCGCAGTGGATGCGTCCGGACCAGCGTGGTCAGGTTAAACTGATCAACTCTGAAGCTCACAACTGGTCTGAAGACGAATGCCGTAACCACCCGCAGCACGACCTGTGCCAGATCGTTAACCACTGCGAAGTTCCGCCGTCTCCGAACCCGCTGACCCCGGTTTACGCTCACGACGACAACCACCAGATCACCCACTTCTGCCTGGACTGCCTGAACAAACACGGTTGCCCGGACTACTGGCCGCCGGGTTACGTTGCTTGCGCTATCTGCAAAAACCACGACTCTGCTATGTACTACGAATCTCGTTTCTGGAACCTGCCGTGGCCGCCGGAATACGTT",
+                  "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gb||KCNAMEE",
+                  "accession": "KCNAMEE",
+                  "title": "q weak_name pos2"
+                }
+              ],
+              "len": 960,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 665.914,
+                  "score": 360,
+                  "evalue": 0,
+                  "identity": 95,
+                  "query_from": 601,
+                  "query_to": 960,
+                  "query_strand": "Plus",
+                  "hit_from": 1,
+                  "hit_to": 360,
+                  "hit_strand": "Plus",
+                  "align_len": 360,
+                  "gaps": 0,
+                  "qseq": "TTCTTCCACTACAACTGCACCGACGTTTGGTGCAAACACCTGTGCCGTTGCTCTATGATGCGTGTTCAGCCGTGGCCGCCGAACCCGGGTAACCGTATGTCTCTGCCGGTTAAAGACGCTACCATGAAAATGCGTACCTACAACATCAACATCTCTCAGGACGCTGAAGGTGCTGTTTGCCGTGCTATGCCGCCGGTTTGGTTCTTCCACCACACCGTTATCATGATGCGTATCTTCGAAACCAACGAAAAATGCGACCCGTGGCACCAGGCTCTGGACTGGTTCATGATCATCGACGGTGCTAAATACATGCACCAGTTCTGGTGCGCTAACGACCAGTACACCAAAACCCAGAACAAA",
+                  "hseq": "TGCTTCTGCGACAACATCTGGATGCGTGCTAACAACTTCCTGCAGTACAAAGCTCGTATGCACCTGAAAACCTACACCTGGAAAATCCTGTCTTACAAATACGACCTGAAACGTATCCTGAAAGGTATCCCGAACTTCCTGCACTCTCTGAAAATCATGATCCTGAACCCGCCGGAAGAATCTCACTACTTCTACTGGAACGAATCTTCTCGTCGTCCGCCGATCACCGGTCACTGCTGCTTCCAGTGGTGGCAGGGTCGTCCGCAGTGGATGCGTCCGGACCAGCGTGGTCAGGTTAAACTGATCAACTCTGAAGCTCACAACTGGTCTGAAGACGAATGCCGTAACCACCCGCAGCAC",
+                  "midline": "| ||||  | |||||  |        |     |||   ||||          ||   ||||   |  |  | |   |   |||             |  |     | |        |   |     |    |     |    ||      |       |  |    |     | |       |                     |     |           || |   ||  || |     | |          |  |    |||   |   |                    |        |   ||    |      |   ||  || | ||| | | |   ||   || | |  | "
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 20,
+            "db_len": 9600,
+            "hsp_len": 15,
+            "eff_space": 8788500,
+            "kappa": 0.46,
+            "lambda": 1.28,
+            "entropy": 0.85
+          }
+        }
+      }
+    }
+  }
+}

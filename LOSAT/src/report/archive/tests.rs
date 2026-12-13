@@ -306,6 +306,124 @@ fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
     assert_eq!(plain, b"c\np\n");
 }
 
+fn hold_test_handle() -> ArchiveHandle {
+    ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "blastp",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: None,
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    )
+}
+
+/// A search with several formats writes its queries' posts once, with its first format; where
+/// that is not the archive (the handle muted), the archive saves each query's posts that a run
+/// of the archive alone saves where it reaches the query (`ArchiveHandle::at_query`), each once,
+/// in the archive of the query's own batch. The first format's own posts (`Posts::first_format`:
+/// its prefetch, its result warnings) are not held, a cerr text stays unsaved, what a muted
+/// format writes outside a query's posts stays the other format's, and the end of the formats
+/// drops the posts of the queries that the archive did not reach (`SearchFormats`).
+#[test]
+fn the_archive_saves_the_held_posts_of_its_queries_once_in_their_batch() {
+    use crate::report::diag_log::Posts;
+    let handle = hold_test_handle();
+    let mut seen: Vec<u8> = Vec::new();
+    let formats = handle.formats();
+    // The first format, muted: the posts of queries 0 and 1 (batch 1) and 2 (batch 2), each with
+    // a post of its own after them, a text after the last query, and a post of its own report.
+    handle.set_muted(true);
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        for (query, text) in [(0, &b"q0 line\n"[..]), (1, b"q1 line\n"), (2, b"q2 line\n")] {
+            let mut posts = Posts::of_lines(text.to_vec());
+            posts.first_format_lines(b"own result\n");
+            handle.at_query(query, || {
+                let mut diagnostics = RunDiagnostics::new(&mut tee, Some(&handle));
+                diagnostics.cerr(b"c\n").unwrap();
+                posts.write(&mut tee, Some(&handle)).unwrap();
+            });
+        }
+        handle.at_query(3, || tee.write_all(b"after\n").unwrap());
+        tee.write_all(b"own\n").unwrap();
+    }
+    assert!(handle.take_messages().is_empty());
+    // The archive (unmuted) of batch 1 (queries 0 and 1), then of batch 2 (query 2).
+    handle.set_muted(false);
+    handle.at_query(0, || ());
+    handle.at_query(1, || ());
+    assert_eq!(
+        handle.take_messages(),
+        vec![
+            (WARNING, b"q0 line".to_vec()),
+            (WARNING, b"q1 line".to_vec())
+        ]
+    );
+    // A query reached again saves nothing again.
+    handle.at_query(1, || ());
+    assert!(handle.take_messages().is_empty());
+    handle.at_query(2, || ());
+    assert_eq!(handle.take_messages(), vec![(WARNING, b"q2 line".to_vec())]);
+    // The end of the formats: unmuted, and the posts after the archive's last query dropped.
+    handle.set_muted(true);
+    formats.end();
+    assert!(!handle.with_state(|state| state.muted));
+    assert!(handle.with_state(|state| state.held.is_empty()));
+    assert!(handle.take_messages().is_empty());
+    assert_eq!(
+        seen,
+        b"c\nq0 line\nown result\nc\nq1 line\nown result\nc\nq2 line\nown result\nafter\nown\n"
+    );
+    // Unmuted (the archive is the first format), the first format's own posts are saved, as any.
+    let mut posts = Posts::of_lines(b"q4 line\n".to_vec());
+    posts.first_format_lines(b"own result\n");
+    let mut sink = std::io::sink();
+    let mut tee = DiagTee::new(&mut sink, handle.clone());
+    handle.at_query(4, || posts.write(&mut tee, Some(&handle)).unwrap());
+    assert_eq!(
+        handle.take_messages(),
+        vec![
+            (WARNING, b"q4 line".to_vec()),
+            (WARNING, b"own result".to_vec())
+        ]
+    );
+}
+
+/// Where an error returns before the end of the formats (`SearchFormats` dropped), the posts held
+/// for the archive that it did not reach are dropped, in every program alike: the archive alone
+/// saves a query's posts only where it reaches the query; and what is written after is the
+/// archive's again, as after the end of the formats (`SearchFormats::end`).
+#[test]
+fn an_error_before_the_end_of_the_formats_drops_the_posts_held_for_the_archive() {
+    use crate::report::diag_log::Posts;
+    let handle = hold_test_handle();
+    let mut seen: Vec<u8> = Vec::new();
+    {
+        let _formats = handle.formats();
+        handle.set_muted(true);
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        for query in 0..2 {
+            let posts = Posts::of_lines(format!("q{query} line\n").into_bytes());
+            handle.at_query(query, || posts.write(&mut tee, Some(&handle)).unwrap());
+        }
+        // The archive reaches query 0, then a later format (muted) fails the call.
+        handle.set_muted(false);
+        handle.at_query(0, || ());
+        assert_eq!(handle.take_messages(), vec![(WARNING, b"q0 line".to_vec())]);
+        handle.set_muted(true);
+    }
+    assert!(handle
+        .with_state(|state| { !state.muted && state.held.is_empty() && state.holding.is_none() }));
+    // A later archive of the same handle saves none of them.
+    handle.at_query(1, || ());
+    assert!(handle.take_messages().is_empty());
+    assert_eq!(seen, b"q0 line\nq1 line\n");
+}
+
 /// Line RG-F3 item TAG-D (review R-TAGD-1 H1, deltablast row `db.device.dl.apost.close2.11`): a
 /// post saved without being written again (`ArchiveHandle::post`: deltablast's 802.4 of a PSSM
 /// round whose `Close` alone failed) holds the words that standard error showed for it, NCBI's
@@ -719,8 +837,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
         }
         fn resolve_object(
             &mut self,
-            _pieces: &[crate::report::serial::encoder::BufferPiece],
-            _object: &[u8],
+            _object: &mut dyn crate::report::ostream::ObjectPieces,
         ) -> std::io::Result<()> {
             Ok(())
         }
@@ -803,7 +920,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
     );
 }
 
-/// Every error exit of `write_archive` after `take_messages` (`sink.site` and `archive_pieces`)
+/// Every error exit of `write_archive` after `take_messages` (`sink.site` and `archive_pass`)
 /// restores the archive's messages in front of any posts saved during the write.
 #[test]
 fn write_archive_restores_messages_on_site_and_pieces_errors() {
@@ -849,6 +966,13 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
             Err(std::io::Error::other(
                 crate::report::ostream::ReportWriteFailure::undecided(),
             ))
+        }
+        // As the report's stream does (`ostream::Core::resolve_object`): a pass over the object.
+        fn resolve_object(
+            &mut self,
+            object: &mut dyn crate::report::ostream::ObjectPieces,
+        ) -> std::io::Result<()> {
+            object.pass(&mut crate::report::serial::encoder::FailedWindow::whole())
         }
     }
     let handle = ArchiveHandle::new(
@@ -898,7 +1022,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
     )
     .unwrap_err();
     assert_eq!(handle.take_messages(), vec![before.clone()]);
-    // Failure in `archive_pieces` restores `before` in front of the 803.7 post from the first pass.
+    // Failure in `archive_pass` restores `before` in front of the 803.7 post from the first pass.
     handle.post(before.0, &before.1);
     let mut diag = Vec::new();
     write_archive(
@@ -1359,4 +1483,118 @@ fn an_error_archive_that_fits_the_buffer_faults_at_its_document() {
         }
     }
     assert!(near > 0 && larger > 0, "{fitting} {near} {larger}");
+}
+
+/// Seq-aligns written as the search programs write theirs (`AlignSource`): `count` copies of
+/// `value`, `flush` after each, with the most bytes that the encoder held after one.
+struct CopiedAligns<'v> {
+    value: &'v crate::report::serial::asn_types::Value,
+    count: usize,
+    most: usize,
+}
+
+impl AlignSource for CopiedAligns<'_> {
+    fn write<E: crate::report::serial::encoder::Encoder>(
+        &mut self,
+        enc: &mut E,
+        flush: &mut dyn FnMut(&mut E),
+    ) -> anyhow::Result<()> {
+        use crate::report::serial::asn_types::table::named;
+        let mut values = crate::report::serial::asn_types::write::ValueWriter::new();
+        for _ in 0..self.count {
+            enc.element();
+            values.write(
+                enc,
+                named::SEQ_ALIGN,
+                self.value,
+                writer::FLUSH_BYTES,
+                &mut *flush,
+            );
+            flush(enc);
+            self.most = self.most.max(enc.buffered());
+        }
+        Ok(())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1099
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// Where the device's first write of a psiblast round's archive fails (a full disk), the rest of
+/// it is encoded with as little memory as where it is written (`ArchiveOut::write_with`,
+/// `Encoder::drop_final`), and the second encoding that decides NCBI's end (`archive_pass`) gives
+/// the bytes that the first writes, the round's `Web_StepNumber` and composition-based
+/// statistics included, holding as little. Before, the encoder held every byte after the failed
+/// write, and the second encoding wrote the handle's request and parameters in place of the
+/// round's.
+#[test]
+fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
+    use crate::report::ostream::FailedDevice;
+    use crate::report::serial::asn_types::table::named;
+    let mut inputs = options::OptionInputs::new(options::RequestKind::Psiblast, "psiblast");
+    inputs.num_iterations = Some(3);
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest::for_inputs(&inputs, Some(b"in/db")),
+        OptionsHandle::default(),
+    );
+    let batch = BatchArchive {
+        request: writer::RequestInputs {
+            queries: writer::RequestQueries::Bioseqs(&[]),
+            subjects: &[],
+            required: None,
+            lcase_masks: &[],
+        },
+        masks: &[],
+        ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+        search_space: 0,
+        length_adjustment: 0,
+        searched_space: None,
+        round: Some(writer::ArchiveRound {
+            number: 2,
+            comp_based_stats: Some(1),
+            takes_messages: true,
+        }),
+    };
+    let text = "Seq-align ::= { type partial, dim 2, segs denseg { dim 2, numseg 1, \
+                ids { local id 1, local id 2 }, starts { 0, 0 }, lens { 10 } } }";
+    let (value, posts) = crate::report::serial::asn_types::read::read_document(
+        text.as_bytes(),
+        named::SEQ_ALIGN,
+        crate::report::serial::asn_input::Names::TEST,
+    );
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Seq-align");
+    let count = 2_000;
+    let mut aligns = CopiedAligns {
+        value: &value,
+        count,
+        most: 0,
+    };
+    let (mut archive, mut diagnostics) = (Vec::new(), Vec::new());
+    write_archive(&handle, &batch, &mut aligns, &mut archive, &mut diagnostics).unwrap();
+    let text = String::from_utf8_lossy(&archive);
+    assert!(
+        text.contains("name \"Web_StepNumber\",\n          value integer 2\n")
+            && text.contains("name \"CompositionBasedStats\",\n          value integer 1\n"),
+        "{text}"
+    );
+
+    let mut device = FailedDevice::default();
+    let mut aligns = CopiedAligns {
+        value: &value,
+        count,
+        most: 0,
+    };
+    write_archive(&handle, &batch, &mut aligns, &mut device, &mut diagnostics).unwrap();
+    let [pass] = &device.passes[..] else {
+        panic!("{} passes", device.passes.len());
+    };
+    assert!(
+        pass.bytes == archive,
+        "the second encoding's bytes differ from the archive's"
+    );
+    let bound = writer::FLUSH_BYTES + 4 * archive.len() / count;
+    assert!(archive.len() > 4 * bound, "{} bytes", archive.len());
+    assert!(aligns.most <= bound, "held {} > {bound}", aligns.most);
+    assert!(pass.most <= bound, "the pass held {} > {bound}", pass.most);
 }

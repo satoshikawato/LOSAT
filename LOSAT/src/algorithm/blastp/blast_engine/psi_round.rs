@@ -38,6 +38,7 @@ use crate::algorithm::psiblast::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,
     PssmQueryRecord, PssmScoring, PssmSeqAligns, QueryPssm,
 };
+use crate::algorithm::psiblast::pssm_save::AsnText;
 use crate::algorithm::psiblast::rounds::{
     HandleIndex, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome,
     SetKey,
@@ -51,6 +52,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
 use crate::blastinput::seq_range;
 use crate::core::psi::KarlinBlk;
+use crate::report::archive::RunDiagnostics;
 use crate::report::db_subject::ParsedSubject;
 use crate::stats::KarlinParams;
 
@@ -111,7 +113,7 @@ pub(super) fn search_rounds(
         if let Some((warnings, error)) = batches.stop.as_ref() {
             // The prologs of the first report (the start of the XML2 and JSON documents,
             // `PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288, as in `run_queries`).
-            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+            write_unstarted_prologs(args, subject_source, subject_label, outputs)?;
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288-329
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
             // When NCBI already built a query factory for deltablast's first batch (`stop_batch`
@@ -145,26 +147,29 @@ pub(super) fn search_rounds(
             // (`PsiSearch::stop_before_search`: `SaveSearchStrategy` and `CPsiBlast` before the
             // rounds), but not the query set-up that `CPsiBlast::Run` starts with (the query's
             // invalid residues, `PssmQueryStop::after_round_files`).
-            // The object manager's exception (`PsiSearch::annot_abort`) stops before round 1 too.
-            let search_error = error.downcast_ref::<crate::cli::NativeError>().is_some()
-                && args.psi_search.as_deref().is_some_and(|psi| {
-                    psi.annot.abort.is_none()
-                        && psi
-                            .stop_before_search(
-                                args.strategy.is_some(),
-                                subject_source.database().is_some(),
-                            )
-                            .is_none_or(|stop| stop.after_round_files())
-                });
+            // The object manager's exception (`PsiSearch::annot_abort`) stops before round 1 too,
+            // as does NCBI's throw in the search strategy's request (`PsiSearch::
+            // writes_round_files`). LOSAT's refusal of a value of the PSSM that only the search or
+            // its reports read (`StopError::Refused` of the query set-up's stop, line WQA
+            // DECISIONS 153) comes where NCBI's run would go on past round 1's files: they are
+            // written first, as for NCBI's own error there.
+            let search_error = args.psi_search.as_deref().is_some_and(|psi| {
+                let (strategy, database) =
+                    (args.strategy.is_some(), subject_source.database().is_some());
+                psi.writes_round_files(strategy, database)
+                    && (error.downcast_ref::<crate::cli::NativeError>().is_some()
+                        || psi
+                            .stop_before_search(strategy, database)
+                            .is_some_and(|stop| stop.after_round_files()))
+            });
             if let Some(input) = plan.input.as_ref().filter(|_| search_error) {
                 let files = input.files(&plan.request)?;
                 write_file_posts(args, &files.posts, outputs)?;
-                RoundFiles::new(
-                    &plan.request,
-                    args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-                    args.app.ncbi_name(),
-                )
-                .write(files.asn.as_deref(), files.ascii.as_deref())?;
+                RoundFiles::new(&plan.request, args.app.ncbi_name()).write(
+                    files.asn_text(input.object()),
+                    files.ascii.as_ref(),
+                    &mut RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
+                )?;
                 // NCBI's throw in the ASN.1 file ends the run there, before the search.
                 if let Some(thrown) = files.thrown {
                     return Err(thrown.into());
@@ -174,11 +179,7 @@ pub(super) fn search_rounds(
             write_reports_without_queries(args, subject_source, subject_label, outputs)?;
         }
     } else {
-        let mut files = RoundFiles::new(
-            &plan.request,
-            args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-            args.app.ncbi_name(),
-        );
+        let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
         crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
             run_queries(
                 args,
@@ -213,21 +214,36 @@ pub(super) fn search_rounds(
     files_end
 }
 
+/// The pairwise/tabular prologs when the round driver stops before its first round's report
+/// (`PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288).
+fn write_unstarted_prologs(
+    args: &ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'_>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    write_pairwise_prologs(args, subject_source, subject_label, outputs, false)
+}
+
 /// The start of the XML2 and JSON documents of the run's formats (`PrintProlog`, cited at
 /// `run_queries`), which the driver writes before its query loop: once, through the documents
-/// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; then
-/// flushed, as the first report's start is.
+/// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; on the
+/// command line through `NcbiOstream` without flushing so NCBI's 4 KiB buffer holds the short
+/// prolog until the first report writes (matching NCBI 2.17.0's write order when `-out_pssm` or
+/// `-out_ascii_pssm` shares `/dev/stdout`).
 fn start_round_documents(
     outputs: &mut ReportOutputs<'_>,
-    xml2_carries: &crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
 ) -> Result<()> {
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
             let mut start = Vec::new();
-            xml2_carries.start(format_index, kind, &mut start);
-            let mut writer = format.sink.open()?;
+            xml2_carries.xml2.start(format_index, kind, &mut start);
+            let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             writer.write_all(&start)?;
-            writer.flush()?;
+            if writer.report_handle().is_none() {
+                writer.flush()?;
+            }
         }
     }
     Ok(())
@@ -243,7 +259,14 @@ fn write_round_pssm(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     write_file_posts(args, &current.asn_posts, outputs)?;
-    files.write(current.asn.as_deref(), current.ascii.as_deref())
+    files.write(
+        current
+            .asn
+            .as_deref()
+            .map(|bytes| AsnText::of(bytes, current.object.as_deref())),
+        current.ascii.as_ref(),
+        &mut RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
+    )
 }
 
 /// NCBI's posts of the bytes that its ASN.1 text stream replaces in a PSSM file
@@ -356,7 +379,7 @@ struct RoundsRun<'r> {
     subject_label: &'r str,
     pool: &'r crate::utils::threading::SearchPool<'r>,
     modes: RoundModes,
-    xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'r crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 }
@@ -711,6 +734,7 @@ fn round_io(
         outcome: std::sync::Mutex::new(None),
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
         follows_query: false,
+        follows_section: false,
     }
 }
 
@@ -732,7 +756,7 @@ fn round_reports<'r>(
     query: usize,
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
-    xml2_carries: Option<&'r crate::report::blast_xml2::Xml2Carries>,
+    xml2_carries: Option<&'r crate::algorithm::blastp::held_report::HeldCarries>,
     record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 ) -> BlastpReports<'r> {
     BlastpReports {
@@ -750,12 +774,16 @@ fn round_reports<'r>(
             .as_ref()
             .map(|scopes| scopes.numbered_from(query)),
         all_searched_queries: Some(searched_queries),
+        run_batches: Some(batches),
         scope_records: Some(scope_records),
         strategy_next: None,
         call_requests: None,
         x_plan_blocks: false,
         domain_results: None,
         record_hits: Some(record_hits),
+        batch_pass: &[],
+        pass_made: false,
+        batch_others: super::BatchOthers::default(),
     }
 }
 
@@ -1082,6 +1110,9 @@ fn write_delta_batch_archive(
 struct DeltaCall<'s> {
     query: usize,
     ordinal: usize,
+    /// The input position of the batch's first query, whose scope the round-1 calls of the batch
+    /// share (`BlastpRanges::shared_batch`).
+    batch_base: usize,
     /// The results that the run formatted before this one's (`search_delta_batch`).
     formatted: usize,
     io: PsiRoundIo,
@@ -1098,10 +1129,118 @@ impl DeltaCall<'_> {
             query_input: &self.query_input,
             subject_placements: &self.call_placements,
             x_ordinal_base: self.ordinal,
+            shared_batch: Some(self.batch_base),
             searched_base: self.query,
             split_search_spaces: None,
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
+/// The one prefetch of a deltablast batch's round-1 results (`BlastFormatter_PreFetchSequenceData`
+/// of the batch's results, whose bulk resolves the Seq-align ids of every query's subjects in one
+/// pass, `ScopeWalk::bulk`), where LOSAT holds a call for each query (`held`): the call whose walk
+/// makes it, the batch's first (whose arrival makes the report that the batch before held, after
+/// NCBI's prefetch, also where its query has no hit) where a subject of the batch has parsed
+/// Seq-ids, and the subjects of the calls after it that its walk loads with its own
+/// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
+/// of the run is XML), and, for each call, what the other calls give the prefetch
+/// (`BlastpReports::batch_others`): their Seq-aligns, which its `PRE_FETCH_SEQS_LIMIT` counts
+/// with the call's own (`blastp_seq_aligns`), and whether a subject of theirs fails it (a lookup
+/// that throws on the id): NCBI decides once for the batch, and writes the warning of its failed
+/// prefetch once, which the batch's first call with a subject of parsed Seq-ids does
+/// (`shared::PrefetchWarning`). None and zeros where the batch's calls search no database or are
+/// one.
+fn batch_pass(
+    run: &RoundsRun<'_>,
+    scope_records: super::ScopeRecords<'_>,
+    held: &mut [(DeltaCall<'_>, super::SearchedCall<'_>)],
+    xml: bool,
+) -> (
+    usize,
+    Vec<crate::report::db_subject::PassSubject>,
+    Vec<super::BatchOthers>,
+) {
+    use crate::algorithm::common::database::{BatchPrefetch, PrefetchWarning};
+    let Some(database) = run.subject_source.database().filter(|_| held.len() > 1) else {
+        return (0, Vec::new(), vec![Default::default(); held.len()]);
+    };
+    let own: Vec<(usize, bool)> = held
+        .iter()
+        .map(|(_, searched)| {
+            let ranks = super::database::ListedTitles::reported_ranks(&searched.hit_lists);
+            let fails = searched.titles.as_ref().is_some_and(|titles| {
+                BatchPrefetch::prefetch_fails_among(
+                    ranks.map(|rank| titles.parsed().get(rank).and_then(Option::as_deref)),
+                )
+            });
+            let gapped = !searched.args.ungapped;
+            (super::blastp_seq_aligns(&searched.hit_lists, gapped), fails)
+        })
+        .collect();
+    let total: usize = own.iter().map(|&(seq_aligns, _)| seq_aligns).sum();
+    let failing = own.iter().filter(|&&(_, fails)| fails).count();
+    let others: Vec<super::BatchOthers> = own
+        .iter()
+        .map(|&(seq_aligns, fails)| super::BatchOthers {
+            seq_aligns: total - seq_aligns,
+            prefetch_fails: failing > usize::from(fails),
+        })
+        .collect();
+    let Some(writer) = held.iter().position(|(_, searched)| {
+        searched
+            .titles
+            .as_ref()
+            .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
+    }) else {
+        return (0, Vec::new(), others);
+    };
+    // NCBI's prefetch comes before the batch's first report, whose arrival makes the report that
+    // the batch before held, also where the first query has no hit: the first call's walk takes
+    // it. The warning where it fails is written by the first call that reads a subject's Seq-ids.
+    let first = 0;
+    for (at, (_, searched)) in held.iter_mut().enumerate() {
+        if let Some(titles) = searched.titles.as_mut() {
+            titles.share_prefetch(if at == writer {
+                PrefetchWarning::Taker(others[at].prefetch_fails)
+            } else {
+                PrefetchWarning::Other
+            });
+        }
+    }
+    let (taker, later) = held.split_at_mut(first + 1);
+    // The subjects that the taker's own walk takes (or leaves to another place than `-db`).
+    let taker = &taker[first].1;
+    let mut skip: std::collections::HashSet<u32> = taker
+        .listed_subjects
+        .iter()
+        .flat_map(|listed| {
+            super::database::ListedTitles::walked_subjects(&taker.hit_lists, &[])
+                .map(move |(_, rank)| listed.ordinals[rank])
+        })
+        .collect();
+    let mut pass = Vec::new();
+    for (call, searched) in later {
+        let reports = round_reports(
+            &[],
+            call.formatted,
+            &call.io,
+            run.batches,
+            call.query,
+            run.searched_queries,
+            scope_records,
+            Some(run.xml2_carries),
+            run.record_hits,
+        );
+        pass.extend(super::pass_subjects(
+            searched,
+            std::slice::from_ref(&run.searched_queries[call.query]),
+            (database, xml),
+            (&call.ranges(run.query_records), &reports),
+            &mut skip,
+        ));
+    }
+    (first, pass, others)
 }
 
 /// A domain section of a deltablast batch with `-show_domain_hits` (`search_delta_batch`): the
@@ -1125,13 +1264,71 @@ struct DomainCall<'d> {
     /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
-    xml2_carries: &'d crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'d crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
     record_hits: &'d std::sync::Mutex<crate::report::db_subject::RecordHits>,
     /// Another query's report follows the section in its batch: with rounds, the first query's
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
     followed: bool,
+    /// With rounds NCBI formats the batch's sections before its round 1 is prefetched
+    /// (`DomainResults::before_prefetch`).
+    before_prefetch: bool,
+}
+
+/// The walk of `-db` where a domain section makes a held report (`DomainResults::db_walk`): the
+/// made reports of the walk and their records (`HitLoads::made`, `ReportedPrefetch::made_records`).
+type SectionDbWalk<'w> = (
+    &'w [crate::report::db_subject::HeldMade],
+    &'w [crate::algorithm::blastp::held_report::MadeRecord],
+);
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-375,405-417
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// The walk of `-db` that loads the `-db` `Hit`s of the report that the arrival of the domain
+/// section `section` makes (`DomainResults::db_walk`): that of the `-db` call that the run reports
+/// next (`next`, prefetched), where it is of the section's query. That call's result joins the
+/// section (`PsiRoundIo::follows_section`), so its writer makes no report at its arrival, and its
+/// walk's report there (at the arrival, after the batch's prefetch, with one round; before that
+/// prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
+/// `None` where the next call is another query's (a section of a batch of several queries with
+/// rounds, whose report holds no `-db` `Hit`s) or none follows.
+fn section_db_walk<'p>(
+    section: &DomainCall<'_>,
+    next: Option<&'p (
+        DeltaCall<'_>,
+        super::SearchedCall<'_>,
+        super::CallPrefetch<'_>,
+    )>,
+) -> Option<SectionDbWalk<'p>> {
+    next.filter(|(call, _, _)| call.query == section.query)
+        .map(|(_, _, done)| {
+            (
+                done.prefetched.hit_loads.made(),
+                done.prefetched.made_records.as_slice(),
+            )
+        })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// Notes on the run's carries that the arrival of the `-db` result of query `query`, reported
+/// after the result `before` (its query, and whether it was a domain section), makes the report of
+/// a domain section of another query (with rounds, the first query's round 1 after the sections of
+/// a batch of several queries makes the last section's report): the section's domain `Hit`s, which
+/// the walk of `-db` does not load, are that report's, made first by the next walk of the domain
+/// database (the next batch's first section, as it enters its batch; else the rounds' epilog), and
+/// the writer of that walk's call reads none of them as its own (`HeldCarry::made_first`,
+/// `HeldMade::made_first`), as a section's arrival before its batch's prefetch makes the `-db`
+/// `Hit`s of the report held before it (`report_prep`).
+fn note_section_made(
+    xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
+    before: Option<(usize, bool)>,
+    query: usize,
+) {
+    if before.is_some_and(|(before, section)| section && before != query) {
+        xml2_carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Domain);
+    }
 }
 
 impl DomainCall<'_> {
@@ -1142,18 +1339,22 @@ impl DomainCall<'_> {
             query_input: &self.query_input,
             subject_placements: &self.subject_placements,
             x_ordinal_base: self.ordinal,
+            shared_batch: None,
             searched_base: self.query,
             split_search_spaces: None,
         }
     }
 
     /// The call's reports (`BlastpReports`): a round's (`round_reports`) outside the rounds, with
-    /// the query's hit list of the domain search as the RPS step's results.
+    /// the query's hit list of the domain search as the RPS step's results, and where it writes,
+    /// the walk of `-db` that loads the `-db` `Hit`s of the report that its arrival makes
+    /// (`db_walk`, `section_db_walk`).
     fn reports<'r>(
         &'r self,
         batches: &'r QueryBatches,
         searched_queries: &'r [FastaRecord],
         scope_records: super::ScopeRecords<'r>,
+        db_walk: Option<SectionDbWalk<'r>>,
     ) -> BlastpReports<'r> {
         BlastpReports {
             reader_warnings: &[],
@@ -1170,6 +1371,7 @@ impl DomainCall<'_> {
                 .as_ref()
                 .map(|scopes| scopes.numbered_from(self.query)),
             all_searched_queries: Some(searched_queries),
+            run_batches: Some(batches),
             scope_records: Some(super::ScopeRecords {
                 dropped: scope_records.dropped.filter(|_| !self.followed),
                 ..scope_records
@@ -1181,9 +1383,40 @@ impl DomainCall<'_> {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
                 scope_next: self.scope_next,
+                before_prefetch: self.before_prefetch,
+                db_walk,
             }),
             record_hits: Some(self.record_hits),
+            batch_pass: &[],
+            pass_made: false,
+            batch_others: super::BatchOthers::default(),
         }
+    }
+}
+
+/// The scope records of a deltablast round-1 call (`ScopeRecords::dropped`), one answer for its
+/// prefetch's walk (whether the report that the call holds at its end is made after NCBI drops
+/// the batch, `db_subject::CallReads::dropped`) and for its report. With rounds, a batch of
+/// several queries (`batch_queries`, of the run's `batches`) ends with its first query's later
+/// rounds where that query's round 1 has alignments (`first_has_alignments`, its round's outcome;
+/// `run_queries`), whose query `scope_records` names; those rounds join the report of the round
+/// 1s of the batch's trailing joined run where `QueryBatches::rounds_join`, else the batch's last
+/// report holds those round 1s (`QueryBatches::rounds_dropped_run`). No other round 1 is in the
+/// batch's last report: the next round 1 makes the report of the one before in the batch's scope.
+/// `first_has_alignments` is `None` before the first query's outcome is made (that query's own
+/// call). `alone`: one round or one query, whose `scope_records` hold the answer.
+fn round_one_scope<'r>(
+    scope_records: super::ScopeRecords<'r>,
+    (batches, alone, batch_queries): (&QueryBatches, bool, std::ops::Range<usize>),
+    first_has_alignments: Option<bool>,
+) -> super::ScopeRecords<'r> {
+    super::ScopeRecords {
+        dropped: if alone {
+            scope_records.dropped
+        } else {
+            batches.rounds_dropped_run(batch_queries, first_has_alignments)
+        },
+        ..scope_records
     }
 }
 
@@ -1393,6 +1626,7 @@ fn search_delta_batch(
         let delta_call = |result_index: usize, call_source, call_placements| DeltaCall {
             query,
             ordinal,
+            batch_base: query_input.ordinal(batch_queries.start),
             formatted: round_formatted(index, result_index),
             io: PsiRoundIo {
                 later_subject: result_index > 0,
@@ -1510,6 +1744,7 @@ fn search_delta_batch(
                 xml2_carries,
                 record_hits,
                 followed: !one_round && !alone,
+                before_prefetch: !one_round,
             };
             let searched = search_call(
                 domain.args.clone(),
@@ -1520,7 +1755,7 @@ fn search_delta_batch(
                 pool,
                 None,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records),
+                &call.reports(batches, searched_queries, scope_records, None),
                 super::x_lookup_ahead::XAheadBlock::none(),
             );
             match searched {
@@ -1545,7 +1780,7 @@ fn search_delta_batch(
     // (`BlastFormatter_PreFetchSequenceData` of each); with rounds the domain sections are
     // formatted before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
-    let mut prefetched = Vec::with_capacity(held.len());
+    let mut prefetched: Vec<(DeltaCall<'_>, _, _)> = Vec::with_capacity(held.len());
     let phases = if one_round {
         [false, true]
     } else {
@@ -1565,7 +1800,7 @@ fn search_delta_batch(
                     outputs,
                     pool,
                     &call.ranges(query_records),
-                    &call.reports(batches, searched_queries, scope_records),
+                    &call.reports(batches, searched_queries, scope_records, None),
                 );
                 match done {
                     Ok((searched, done)) => domain_prefetched.push((call, searched, done)),
@@ -1574,8 +1809,54 @@ fn search_delta_batch(
             }
             continue;
         }
-        for (call, searched) in std::mem::take(&mut held) {
+        let xml = crate::blastinput::query_batch::outfmts_have_xml(
+            outputs.formats.iter().map(|format| format.outfmt),
+        );
+        let (pass_call, pass, others) = batch_pass(run, scope_records, &mut held, xml);
+        for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
+            // The first query's round-1 outcome, which its call's prefetch has made by now
+            // (`round_outcome`), as the reports below read it.
+            let first_has_alignments = prefetched
+                .first()
+                .filter(|(first, _, _)| first.query == batch_queries.start)
+                .and_then(|(first, _, _)| {
+                    first
+                        .io
+                        .outcome
+                        .lock()
+                        .expect("the round's outcome")
+                        .as_ref()
+                        .map(|outcome| outcome.has_alignments)
+                });
+            let mut reports = round_reports(
+                &[],
+                call.formatted,
+                &call.io,
+                batches,
+                call.query,
+                searched_queries,
+                round_one_scope(
+                    scope_records,
+                    (batches, one_round || alone, batch_queries.clone()),
+                    first_has_alignments,
+                ),
+                Some(xml2_carries),
+                record_hits,
+            );
+            if at == pass_call {
+                reports.batch_pass = &pass;
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364 (one round)
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490 (rounds)
+                // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
+                // The one round's prefetch makes the handle of each Seq-align id of the batch in
+                // `CSeq_id::CompareOrdered` order before any load; queries read without
+                // `-parse_deflines` have local ids, which no packed handle shares. The rounds'
+                // prefetch follows the iterations' own uses of the ids, whose order LOSAT does
+                // not know (`ScopeWalk::bulk_made`).
+                reports.pass_made = one_round && !args.parse_deflines;
+            }
+            reports.batch_others = others[at];
             let done = prefetch_call(
                 searched,
                 record,
@@ -1584,17 +1865,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &round_reports(
-                    &[],
-                    call.formatted,
-                    &call.io,
-                    batches,
-                    call.query,
-                    searched_queries,
-                    scope_records,
-                    Some(xml2_carries),
-                    record_hits,
-                ),
+                &reports,
             );
             match done {
                 Ok((searched, done)) => prefetched.push((call, searched, done)),
@@ -1626,12 +1897,15 @@ fn search_delta_batch(
     // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
     // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
     let mut domain_sections = domain_prefetched.into_iter().peekable();
-    // The query of the result reported last (`PsiRoundIo::follows_query`).
+    // The query of the result reported last, and whether it was a domain section
+    // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
     let mut reported_query = None;
     if !one_round {
         for (call, searched, done) in domain_sections.by_ref() {
-            reported_query = Some(call.query);
+            reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
+            // The batch's round 1 follows its sections.
+            let db_walk = section_db_walk(&call, prefetched.first());
             let reported = report_call(
                 searched,
                 done,
@@ -1640,7 +1914,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records),
+                &call.reports(batches, searched_queries, scope_records, db_walk),
             );
             if let Err(error) = reported {
                 return Err(domain_call_error(error, domain, outputs)?);
@@ -1671,8 +1945,9 @@ fn search_delta_batch(
         };
         if domain_next {
             let (call, searched, done) = domain_sections.next().expect("a domain section");
-            reported_query = Some(call.query);
+            reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
+            let db_walk = section_db_walk(&call, rounds.peek());
             let reported = report_call(
                 searched,
                 done,
@@ -1681,7 +1956,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records),
+                &call.reports(batches, searched_queries, scope_records, db_walk),
             );
             if let Err(error) = reported {
                 return Err(domain_call_error(error, domain, outputs)?);
@@ -1689,22 +1964,18 @@ fn search_delta_batch(
             continue;
         }
         let (mut call, searched, done) = rounds.next().expect("a round's call");
-        call.io.follows_query = reported_query.replace(call.query) == Some(call.query);
+        let before = reported_query.replace((call.query, false));
+        call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
+        call.io.follows_section = before == Some((call.query, true));
+        note_section_made(xml2_carries, before, call.query);
         let record = std::slice::from_ref(&searched_queries[call.query]);
-        // With rounds, a batch of several queries ends with its first query's later rounds where
-        // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
-        // else with its last query's round 1. No other round 1 is the batch's last report.
-        let round_scope = super::ScopeRecords {
-            dropped: match outcomes.first() {
-                _ if one_round || alone => scope_records.dropped,
-                Some(RoundOutcome {
-                    has_alignments: false,
-                    ..
-                }) => Some(batch_queries.end - 1),
-                _ => None,
-            },
-            ..scope_records
-        };
+        let round_scope = round_one_scope(
+            scope_records,
+            (batches, one_round || alone, batch_queries.clone()),
+            outcomes
+                .first()
+                .map(|outcome: &RoundOutcome| outcome.has_alignments),
+        );
         let reported = report_call(
             searched,
             done,
@@ -1822,8 +2093,14 @@ fn run_queries(
     // The result sets of the rounds so far (BLAST XML's `Iteration`s, `RoundOutcome::result_sets`).
     let mut result_sets = 0usize;
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
-    // formatter holds a query's report across its rounds (`Xml2Carries`).
-    let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
+    // formatter holds a query's report across its rounds (`Xml2Carries`, with the report's kept
+    // `Search`es, which the call that makes it makes: `held_report::HeldCarries`), and the `Hit`s
+    // of the report held across the calls, which the next query's first result or the epilog makes
+    // (`HeldCarries::take_held_hits`; `HitLoads::held_out`, `CallReads::held_in`): every call of
+    // the run takes and hands them on, deltablast's results of round 1 too, and its domain
+    // sections theirs in a carry of their own (`HeldOf::Domain`: their `Hit`s are the domain
+    // database's, which join their query's `-db` report, before its `Hit`s).
+    let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     let record_hits = std::sync::Mutex::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
@@ -1863,15 +2140,25 @@ fn run_queries(
             records: query_records,
             start: input_start,
             end: input_end,
+            skipped: &query_input.skipped,
             in_pssm: args.psi_search.as_deref(),
-            // The query of the batch's last report: the batch's last query (psiblast's batches are
-            // of one query); with rounds, the first query's, whose later rounds (below) end a
-            // deltablast batch of several queries where its round 1 has alignments (else
-            // `search_delta_batch` names the last query's round 1).
+            // The queries of the batch's last report: the batch's trailing joined run
+            // (`QueryBatches::dropped_run`; psiblast's batches are of one query); with rounds, the
+            // first query's, whose later rounds (below) end a deltablast batch of several queries
+            // where its round 1 has alignments (`search_delta_batch` names the run of the round
+            // 1s, also where the later rounds join their report, `QueryBatches::rounds_join`).
             dropped: Some(if delta.is_some() && plan.num_iterations != 1 {
-                batch_queries.start
+                crate::blastinput::query_batch::DroppedRun::one(batch_queries.start)
             } else {
-                batch_queries.end - 1
+                batches.dropped_run(batch_queries.clone())
+            }),
+            // The batch's last report, whose maker's batch (the first later query of another
+            // Seq-id than the report's: the next batch, unless its first query joins the report)
+            // a call asks where it hands that report on.
+            next: Some(super::LaterMaker {
+                batches,
+                searched: searched_queries,
+                last: batch_queries.end - 1,
             }),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {
@@ -1946,6 +2233,7 @@ fn run_queries(
                 query_input: &query_input,
                 subject_placements: &subjects.placements,
                 x_ordinal_base: ordinal,
+                shared_batch: None,
                 searched_base: query,
                 split_search_spaces: None,
             };
@@ -1970,10 +2258,6 @@ fn run_queries(
             // The PSSM that the next round searches (`pssm`, made after the round before); before
             // round 1 of `-in_pssm` the input PSSM (`args.psi_search`), whose files are `input_files`.
             let mut pssm: Option<QueryPssm> = None;
-            let mut input_files = match &plan.input {
-                Some(input) => Some(input.files(&plan.request)?),
-                None => None,
-            };
             // `kbp_psi[0]` and `kbp_gap_psi[0]` of the input PSSM's search, after a round 1 without
             // alignments (`in_pssm_files::InPssmRounds::written_back`).
             let mut searched_input = None;
@@ -1996,6 +2280,14 @@ fn run_queries(
                     phi_second_set_options(args, rounds, batch, &batches.warnings[query], outputs)?;
                 }
             }
+            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248
+            // The input PSSM's files of round 1 (`SavePssmToFile`), made after the request: a
+            // request that NCBI's stream throws in ends the run before them (NCBI BLAST+ 2.17.0,
+            // probes u2.* of line WQA D48: no round file; `PsiSearch::writes_round_files`).
+            let mut input_files = match &plan.input {
+                Some(input) => Some(input.files(&plan.request)?),
+                None => None,
+            };
             // deltablast: round 1 was the batch's (`search_delta_batch`): its outcome, and the
             // query of its PSSM's Bioseq, that of the later PSSMs and of round 2
             // (`CddPssm::query`).
@@ -2037,9 +2329,33 @@ fn run_queries(
                                 // in it, stops the run here.
                                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
                                 write_file_posts(args, &input.posts, outputs)?;
-                                files.write(input.asn.as_deref(), input.ascii.as_deref())?;
-                                if let Some(thrown) = input.thrown.take() {
-                                    return Err(thrown.into());
+                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
+                                // a file that cannot be written, or NCBI's throw in it, stops the
+                                // run here.
+                                let object = plan.input.as_ref().and_then(|input| input.object());
+                                let written = files
+                                    .write(
+                                        input.asn_text(object),
+                                        input.ascii.as_ref(),
+                                        &mut RunDiagnostics::new(
+                                            &mut *outputs.diagnostics,
+                                            args.archive.as_ref(),
+                                        ),
+                                    )
+                                    .and_then(|()| match input.thrown.take() {
+                                        Some(thrown) => Err(thrown.into()),
+                                        None => Ok(()),
+                                    });
+                                if let Err(error) = written {
+                                    if calls == 0 {
+                                        write_unstarted_prologs(
+                                            args,
+                                            subject_source,
+                                            subject_label,
+                                            outputs,
+                                        )?;
+                                    }
+                                    return Err(error);
                                 }
                                 // Only the ASCII PSSM is written again (after a round 1 without
                                 // alignments; the ASN.1 text is then made with the write-back).
@@ -2079,9 +2395,13 @@ fn run_queries(
                             .filter(|_| cdd_query.is_none())
                             .map(|first| first.seq().to_vec());
                         // The result before is the query's round before, but round 1 of the
-                        // batch's last query before deltablast's round 2 in a batch of several.
+                        // batch's last query before deltablast's round 2 in a batch of several,
+                        // whose report round 2 joins where `QueryBatches::rounds_join`.
                         io.follows_query = round > 1
-                            && !(delta.is_some() && round == 2 && batch_queries.len() > 1);
+                            && !(delta.is_some()
+                                && round == 2
+                                && batch_queries.len() > 1
+                                && !batches.rounds_join(batch_queries.clone()));
                         // The library's records of the round (`FormatObserver::round_begin`):
                         // the call's hit list and HSP numbers are the round's.
                         if let Some(observer) = outputs.observer.as_deref_mut() {
@@ -2207,9 +2527,24 @@ fn run_queries(
                 match (&pssm, &plan.input, &input_files, searched_input) {
                     (Some(current), _, _, _) => write_round_pssm(args, files, current, outputs)?,
                     (None, Some(input), Some(round_1), Some((ungapped, gapped))) => {
-                        let (asn, posts) = input.written_back(&plan.request, ungapped, gapped)?;
+                        let (asn, posts, object) =
+                            input.written_back(&plan.request, ungapped, gapped)?;
                         write_file_posts(args, &posts, outputs)?;
-                        files.write(asn.as_deref(), round_1.ascii.as_deref())?;
+                        let asn = asn.as_deref().map(|bytes| AsnText {
+                            bytes,
+                            object: object
+                                .as_ref()
+                                .map(|(object, karlin)| (object, Some(*karlin))),
+                            end: crate::report::ostream::DocumentEnd::Whole,
+                        });
+                        files.write(
+                            asn,
+                            round_1.ascii.as_ref(),
+                            &mut RunDiagnostics::new(
+                                &mut *outputs.diagnostics,
+                                args.archive.as_ref(),
+                            ),
+                        )?;
                     }
                     _ => {}
                 }
@@ -2251,17 +2586,39 @@ fn run_queries(
             };
             strategy.note_searched(batch_queries.clone(), searched)?;
         }
-        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-        if let Some(database) = subject_source.database() {
+        // The loop of FASTA queries resets the scope after each query; psiblast's PSSM query
+        // (`-in_pssm`, `-in_msa`) is added outside it and never reset
+        // (`report_write::scope_reset_after_batch`). The batch's end, after its last call has
+        // handed on its loads: the one check of its dropped queries' Seq-ids against them
+        // (`BlastpDatabase::refuse_dropped_loads`), whose reports NCBI makes after this, then the
+        // scope's reset.
+        if let Some(database) = subject_source
+            .database()
+            .filter(|_| super::report_write::scope_reset_after_batch(args))
+        {
+            database.refuse_dropped_loads(
+                &args.dropped_queries,
+                batches.searched_span(first_query),
+                Vec::new,
+                true,
+            )?;
             database.reset_scope();
         }
     }
     if epilog {
+        // The `Hit`s of the report that the last call held, which the epilog makes.
+        let held = xml2_carries.take_held_hits(crate::algorithm::blastp::held_report::HeldOf::Db);
+        let domain_held =
+            xml2_carries.take_held_hits(crate::algorithm::blastp::held_report::HeldOf::Domain);
         let ends = RoundEnds {
             rounds: formatted,
             result_sets,
             xml2_carries: &xml2_carries,
+            held: &held,
+            domain_held: &domain_held,
             xml_fails_at_end: super::blastp_xml_failing_query(
                 args,
                 outputs,
@@ -2475,11 +2832,77 @@ struct RoundEnds<'a> {
     /// BLAST XML's result sets of the rounds (its `Iteration`s, `RoundOutcome::result_sets`).
     result_sets: usize,
     /// The XML2 and JSON documents of the run's formats, as the rounds' calls left them.
-    xml2_carries: &'a crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'a crate::algorithm::blastp::held_report::HeldCarries,
+    /// The `Hit`s of the report that the last call held, which the epilog makes.
+    held: &'a crate::report::db_subject::HeldCarry,
+    /// The domain database's `Hit`s of that report (deltablast's `-show_domain_hits`: its query's
+    /// domain section), which the epilog makes before `held`.
+    domain_held: &'a crate::report::db_subject::HeldCarry,
     /// Whether the held report of the XML2 and JSON documents fails at the end for a matrix name
     /// that NCBI's XML does not know (`XmlFailingQuery::fails_at_end`: no query of the run made
     /// the report fail before).
     xml_fails_at_end: bool,
+}
+
+/// What the epilog's walk gives the held report: its reads (`CallReads`), its loads, the
+/// exception of the first `Hit` whose load throws, which fails the report there, and the records
+/// of the queries that the epilog's scope finds for `Hit`s (`BlastpDatabase::check_held_in`, for
+/// the writer, `held_report::KeptRecords`).
+type EpilogLoads = (
+    crate::report::db_subject::CallReads,
+    crate::report::db_subject::HitLoads,
+    Option<crate::ncbi_exception::NcbiException>,
+    Vec<crate::algorithm::blastp::held_report::MadeRecord>,
+);
+
+/// The loads of the held report's `Hit`s of `held` in `database`'s walk at the rounds' epilog,
+/// checked as a call's (`BlastpDatabase::check_held_in`, with `making` where the records that
+/// the loads give are made: `-db`'s walk, `epilog_made_loads`), with the epilog's reads, the
+/// exception of the first whose load throws and the made records (`EpilogLoads`): the one making
+/// of the domain database's (deltablast's `-show_domain_hits`) and of `-db`'s. The `Hit`s whose
+/// Seq-align id the epilog's scope finds as a query (`HeldMaking::arrival`) load nothing
+/// (`CallReads::held_found`). `in_scope`: the epilog's scope is the last round's, which NCBI's
+/// formatter keeps (`CallReads::epilog_in_scope`). `Hit`s that a result of the other database made
+/// first (`HeldCarry::made_first`: the last domain section's of a batch of several queries with
+/// rounds, whose report the first query's round 1 made) are not the epilog's report's: a load
+/// that throws among them is refused there (`program`, the one that LOSAT's refusal names), as in
+/// the walk of a later batch's first section (`BlastpDatabase::check_held_in`), and fails no
+/// report.
+fn epilog_held_loads(
+    database: &super::database::BlastpDatabase,
+    held: &crate::report::db_subject::HeldCarry,
+    (making, in_scope): (Option<&super::database::HeldMaking<'_>>, bool),
+    program: &str,
+) -> Result<EpilogLoads> {
+    let call = crate::report::db_subject::CallReads {
+        held: true,
+        epilog: true,
+        epilog_in_scope: in_scope,
+        held_in: held.hits.clone(),
+        held_found: making
+            .map(|making| making.arrival.keys().copied().collect())
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    // The epilog's loads go into no record: its walk's order is not kept.
+    let (loads, _) = database.held_loads((0, None), 0, (held.run, &call));
+    let others_made = held.made_first.then_some(program);
+    let records = database.check_held_in(&call.held_in, &loads, others_made, making)?;
+    let failure = loads.held_failure().cloned();
+    Ok((call, loads, failure, records))
+}
+
+/// `epilog_held_loads` of `-db`'s walk, with the `Hit`s whose Seq-align id the epilog's scope
+/// finds as a query (`HeldMaking`, as a call's, `report_prep::held_made_records`;
+/// `report_prep::epilog_finds`), in the last round's scope where `in_scope`.
+fn epilog_made_loads(
+    args: &ResolvedBlastpArgs,
+    database: &super::database::BlastpDatabase,
+    (held, in_scope): (&crate::report::db_subject::HeldCarry, bool),
+) -> Result<EpilogLoads> {
+    let arrival = super::report_prep::epilog_finds(args.psi_search.as_deref(), &held.hits);
+    let making = super::database::HeldMaking { arrival: &arrival };
+    epilog_held_loads(database, held, (Some(&making), in_scope), args.app.name())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
@@ -2504,6 +2927,66 @@ fn write_round_epilogs(
     let taxdb_found = match subject_source.database() {
         Some(database) => database.taxdb_found(),
         None => args.subject_taxdb_found,
+    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-562
+    // The epilog makes the held report after the last query's `ResetScopeHistory`, where the loop
+    // of queries drops them (`Xml2Run::query_dropped`, the run's XML2 and JSON documents' at the
+    // epilog): its `Hit`s load their subjects in a new scope; psiblast's PSSM query stays in the
+    // last round's scope, where the `Hit`s find what the rounds resolved. The first whose lookup
+    // throws fails the report (`Xml2Document::fail_held`). The first format, where it is one of
+    // these documents, writes the texts of those loads there (`BlastpDatabase::held_arrival`, as
+    // `report_prep` models a call's).
+    let epilog_run = || {
+        super::report_write::blastp_xml2_run(
+            args,
+            subject_source.database().is_some(),
+            subject_source.fasta_records(),
+            super::report_write::epilog_query(args),
+        )
+    };
+    let in_scope =
+        super::report_write::epilog_scope_kept(args, subject_source.database().is_some());
+    let first_xml2 = outputs
+        .formats
+        .first()
+        .is_some_and(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt));
+    // The domain section's `Hit`s of the report come first, in the domain database's walk; one
+    // that throws fails the report there, and none of its `-db` `Hit`s loads. Their loads write
+    // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
+    // Those of a report made before (`HeldCarry::made_first`) fail none (`epilog_held_loads`).
+    let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
+        Some(side) if !ends.domain_held.hits.is_empty() => {
+            let held = ends.domain_held;
+            epilog_held_loads(side.database(), held, (None, in_scope), args.app.name())?.2
+        }
+        _ => None,
+    };
+    let (held_failure, held_arrival, held_made, made_records) = match subject_source.database() {
+        _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
+        Some(database) if !ends.held.hits.is_empty() => {
+            let (call, loads, failure, records) =
+                epilog_made_loads(args, database, (ends.held, in_scope))?;
+            let made = loads.made().first().cloned();
+            let arrival = match made.as_ref().filter(|_| first_xml2) {
+                Some(made) => {
+                    let hits: Vec<crate::report::db_subject::HeldHit> = made
+                        .hits
+                        .iter()
+                        .filter_map(|key| match *key {
+                            crate::report::db_subject::HeldKey::Carried(place) => {
+                                call.held_in.get(place).cloned()
+                            }
+                            crate::report::db_subject::HeldKey::Key(_) => None,
+                        })
+                        .collect();
+                    Some(database.held_arrival(made, &hits, &call.held_found)?)
+                }
+                None => None,
+            };
+            (failure, arrival, made, records)
+        }
+        _ => (None, None, None, Vec::new()),
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
@@ -2552,21 +3035,21 @@ fn write_round_epilogs(
                 let kind = crate::blastinput::app::ReportFormat::from_number(number)
                     .and_then(crate::report::blast_xml2::Xml2Kind::of)
                     .expect("outfmt 13 to 16 are the XML2 and JSON documents");
-                let carry = ends.xml2_carries.take(format_index);
+                // The held report: the `Search`es that the rounds kept (`HeldCarries::take_kept`),
+                // made here, or its bytes, which the carry holds.
+                let carry = ends.xml2_carries.xml2.take(format_index);
+                let kept = ends.xml2_carries.take_kept(format_index);
                 let ended = if ends.xml_fails_at_end {
                     Err(crate::report::blast_xml::matrix::unsupported_score_matrix())
                 } else {
-                    let database = subject_source.database().is_some();
-                    let params = super::report_write::blastp_xml2_run(
-                        args,
-                        database,
-                        subject_source.fasta_records(),
-                        (args.psi_search.is_none(), true),
-                    );
                     super::report_write::write_xml2_round_end(
                         args,
-                        (kind, params),
-                        carry,
+                        (kind, epilog_run()),
+                        (carry, kept, held_made.as_ref(), &made_records),
+                        (
+                            held_failure.as_ref(),
+                            held_arrival.as_ref().filter(|_| format_index == 0),
+                        ),
                         format,
                         &mut *outputs.diagnostics,
                     )
@@ -3095,7 +3578,8 @@ impl PssmMaking<'_> {
     /// Makes the call's PSSMs with what their reads give (`reads`, after
     /// `ListedTitles::pssm_holds`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is the
     /// call's error; `found_refusal` gives LOSAT's refusal of a query's PSSM whose reads take a
-    /// found query's letters, line RG item X7), and the round's next PSSM into its outcome
+    /// found query's letters, line RG item X7; `passes` whether NCBI's run passes a query's
+    /// report, `HitLoads::passes`), and the round's next PSSM into its outcome
     /// (`RoundOutcome::next`, with its read warnings, `next_warnings`), of the round `io`, with the
     /// search's `contexts`, `gapped` Karlin-Altschul parameters and `database` (whose OIDs the
     /// listed subjects have).
@@ -3109,9 +3593,10 @@ impl PssmMaking<'_> {
         ),
         ranges: &BlastpRanges<'_>,
         io: Option<&PsiRoundIo>,
-        (reads, found_refusal): (
+        (reads, found_refusal, passes): (
             &super::database::PssmReads,
             &dyn Fn(usize) -> Option<anyhow::Error>,
+            &dyn Fn(usize) -> bool,
         ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
@@ -3132,7 +3617,7 @@ impl PssmMaking<'_> {
                 self.shown_subjects,
                 contexts,
                 gapped,
-                (keys, found_refusal),
+                (keys, found_refusal, passes),
             )?);
         }
         if let (Some(next), Some(io)) = (&self.next, io) {

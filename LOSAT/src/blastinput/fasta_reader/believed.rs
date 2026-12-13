@@ -152,7 +152,10 @@ impl BelievedIds {
         if let Some(id) = find_best(&self.ids, text_score) {
             label::bare(id, &mut out);
         }
-        String::from_utf8_lossy(&out).into_owned()
+        // `from_utf8_lossy` of the bytes, without a copy where they are UTF-8 (every id but one
+        // of bytes that are not).
+        String::from_utf8(out)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
     }
 }
 

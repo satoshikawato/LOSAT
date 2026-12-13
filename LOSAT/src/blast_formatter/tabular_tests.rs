@@ -69,6 +69,20 @@ fn only_the_covered_programs_are_written() {
     assert!(!covered(EProgram::PhiBlastn));
 }
 
+// A Seq-align of the prefetch (`PrefetchEntry`) keeps dev's 40 bytes with its 64-bit range: the
+// subject's index is held one up, so that `Option` takes no tag of its own.
+#[test]
+fn a_prefetch_entry_keeps_forty_bytes() {
+    use std::num::NonZeroUsize;
+    assert_eq!(
+        std::mem::size_of::<Option<NonZeroUsize>>(),
+        std::mem::size_of::<usize>()
+    );
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(std::mem::size_of::<PrefetchEntry<'static>>(), 40);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:986-1117
 /// The prefetch's `CanResolveRange` makes the map of each subject it reaches and stops at the
@@ -404,7 +418,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
     );
 
     // `QueryLookups::database`: `Ok(None)` falls back to the unresolved query; `Err` refuses.
-    let scope = ScopeBioseqs::new(&entries, &[]);
+    let scope = ScopeBioseqs::new(&entries, &[], &LoaderRun::default());
     let mut ok_lookups = QueryLookups::new();
     let mut ok_subjects = Subjects::default();
     assert_eq!(
@@ -414,7 +428,8 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
                 &local,
                 &ok_inputs,
                 (&ok_name, &ok_db),
-                &mut ok_subjects
+                &mut ok_subjects,
+                Lookup::Handle,
             )
             .unwrap(),
         0
@@ -429,6 +444,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
             &err_inputs,
             (&err_name, &err_db),
             &mut err_subjects,
+            Lookup::Handle,
         )
         .unwrap_err();
     assert!(
@@ -540,8 +556,10 @@ fn current_object_loads_count_toward_map_handles_before_next_object() {
 /// Probe 2 of line DBID item U1d (2026-12-01, NCBI BLAST+ 2.17.0 blast_formatter of the outfmt 11
 /// archives of rpsblast, rpstblastn and deltablast, `-outfmt 0` and `6`, rc 0): a query record
 /// repeated exactly is a second query Bioseq equal to the first, for whose ids the scope finds
-/// the first (its names and letters are the repeat's own); a Bioseq of the same id with other
-/// letters stays several.
+/// the first (its names and letters are the repeat's own). Of a Bioseq of the same id with other
+/// letters the scope finds the first added too (item L2Q of line RG-F3, 2026-12-05: edge archive
+/// `l2q_sevn`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 1, 5, 6, 15, 17 and 18, query 1 for every
+/// row and block: `x_FindBestTSE` keeps the static TSE of the lowest blob order).
 #[test]
 fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     use crate::report::serial::asn_input::Names;
@@ -576,16 +594,556 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[]);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
     // The repeats of the first (2 and 4) find it, as it finds itself.
     assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
     assert_eq!(
-        [0, 2, 4].map(|q| scope.query_found(q)),
-        [0, 0, 0],
+        [0, 2, 4].map(|q| scope.query_bioseq_of(id(q))),
+        [Some(0); 3],
         "the repeats find the first"
     );
-    // The fourth has the second's id with other letters: several, each its own.
-    assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
-    assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
+    // The fourth has the second's id with other letters: the first added of the two.
+    assert_eq!(scope.queries_holding(id(1)), Some(Finds::One(1)));
+    assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
+}
+
+/// What `ScopeBioseqs::new` records for each query Bioseq (`bioseq_found`, asked once with the
+/// keys that the adds made) is what the scope finds for its Seq-id in NCBI's query vector and for
+/// its result's (`query_bioseq_of` of `query_id` and `result_id`), for text and numeric local ids,
+/// an accession with and without its version, a Bioseq whose best id is not its first (finding
+/// itself or an earlier Bioseq), and repeats.
+#[test]
+fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |ids: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {ids} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+             \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let seqs = [
+        seq("local str \"a\"", "MKVL"),
+        seq("local id 9", "MKV"),
+        seq("local str \"9\"", "MKW"),
+        seq("genbank { accession \"X12345\", version 1 }", "MKVA"),
+        seq("genbank { accession \"X12345\" }", "MKVC"),
+        seq(
+            "local str \"m\", genbank { accession \"Y00001\", version 2 }",
+            "MKVD",
+        ),
+        seq("local str \"a\"", "MKVL"),
+        seq("genbank { accession \"Y00001\", version 2 }", "MKVE"),
+        seq(
+            "local str \"m\", genbank { accession \"Y00001\", version 2 }",
+            "MKVD",
+        ),
+        seq("local str \"a\"", "MKVQ"),
+        seq(
+            "local str \"z\", genbank { accession \"X12345\", version 1 }",
+            "MKVF",
+        ),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let queries: Vec<QueryEntry<'_>> = (0..seqs.len())
+        .map(|n| {
+            let bioseq = set
+                .field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap()
+                .choice()
+                .1;
+            QueryEntry::new(Bioseq::of(bioseq), true)
+        })
+        .collect();
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    for (q, query) in queries.iter().enumerate() {
+        let [query_id, result_id] = query.seq_ids();
+        assert_eq!(
+            scope.bioseq_found(q, 0),
+            query_id.and_then(|id| scope.query_bioseq_of(id)),
+            "query id of {q}"
+        );
+        assert_eq!(
+            scope.bioseq_found(q, 1),
+            result_id.and_then(|id| scope.query_bioseq_of(id)),
+            "result id of {q}"
+        );
+        assert_eq!(scope.shown_bioseq(q), scope.bioseq_found(q, 0).unwrap_or(q));
+    }
+    // The repeats and the later Bioseq of the first's id find the first; the multi-id Bioseq's first id is its own, its best id the
+    // Bioseq that adds it first (itself), which the later Bioseq of that id alone finds too.
+    assert_eq!([0, 6, 9].map(|q| scope.bioseq_found(q, 0)), [Some(0); 3]);
+    assert_eq!([5, 8].map(|q| scope.bioseq_found(q, 0)), [Some(5); 2]);
+    assert_eq!([5, 7, 8].map(|q| scope.bioseq_found(q, 1)), [Some(5); 3]);
+    // A Bioseq whose first id and best id find different Bioseqs: its own first id finds itself,
+    // its best id the earlier Bioseq of that accession.
+    assert_eq!(
+        [0, 1].map(|which| scope.bioseq_found(10, which)),
+        [Some(10), Some(3)]
+    );
+}
+
+// Fix round 1 of item L2Q of line RG-F3 (review R-L2Q-1b M-2, M-3; NCBI BLAST+ 2.17.0
+// blast_formatter, probes `p1`, `p5` and `p6`, two runs equal): the query that the XML, XML2 and
+// JSON reports show for a result is the first of the WHOLE query vector whose first id matches the
+// result's best id (blast_format.cpp:710-719): an earlier query, the query itself, or a later one;
+// none where no query's first id matches (`p6`: NCBI exits 139 at -outfmt 5, 15 and 16).
+#[test]
+fn the_shown_query_is_the_first_of_the_whole_vector_that_matches() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let shown = |pairs: &[(&str, &str)]| {
+        let ids: Vec<(ParsedSeqId, ParsedSeqId)> = pairs
+            .iter()
+            .map(|&(first, best)| (id(first), id(best)))
+            .collect();
+        shown_of(
+            &ids.iter()
+                .map(|(first, best)| [Some(first), Some(best)])
+                .collect::<Vec<_>>(),
+        )
+    };
+    // An earlier query whose first id matches (gb `AB000011` matches `AB000011.1`).
+    assert_eq!(
+        shown(&[
+            ("gb|AB000011|", "gb|AB000011|"),
+            ("gb|AB000011.1|", "gb|AB000011.1|")
+        ]),
+        [Some(0), Some(0)]
+    );
+    // A best id that is not the first id: the later query whose first id it is (`p5`).
+    assert_eq!(
+        shown(&[
+            ("lcl|x", "dbj|AB000033.1|"),
+            ("dbj|AB000033.1|", "dbj|AB000033.1|")
+        ]),
+        [Some(1), Some(1)]
+    );
+    // No query's first id matches the first query's best id (`p6`).
+    assert_eq!(
+        shown(&[
+            ("lcl|x", "gb|AB000011.1|"),
+            ("gb|AB000022.1|", "gb|AB000022.1|")
+        ]),
+        [None, Some(1)]
+    );
+    // A query without a result id (an earlier object's location resolved it) shows its own, and
+    // the others do not take it.
+    let local = id("lcl|q");
+    assert_eq!(
+        shown_of(&[[None, None], [Some(&local), Some(&local)]]),
+        [Some(0), Some(1)]
+    );
+    // Many distinct ids: each its own (the index, not a scan per result).
+    let many: Vec<ParsedSeqId> = (0..2000).map(|n| id(&format!("lcl|q{n}"))).collect();
+    let all = shown_of(&many.iter().map(|each| [Some(each); 2]).collect::<Vec<_>>());
+    assert!(all.iter().enumerate().all(|(q, &s)| s == Some(q)));
+}
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): the prefetch reads each Seq-align's subject
+// id once (`prefetch_reads`) and keeps the held ones in one pass (`keep_held`). Against the two
+// passes it replaces (every flipped range of an unheld id first, then the held ids), over every
+// form of four Seq-aligns: the same ids, the same end at the first flipped unheld id, the same
+// first error, and `flipped` asked of the same Seq-aligns up to there.
+#[test]
+fn the_held_ids_are_those_of_the_two_passes() {
+    // 0 held, 1 unheld, 2 unheld and flipped, 3 unheld whose strands do not read.
+    let flipped_of = |kind: u8| -> Result<bool> {
+        match kind {
+            3 => Err(anyhow::anyhow!("unread strands")),
+            kind => Ok(kind == 2),
+        }
+    };
+    let outcome = |result: Result<bool>, ids: Vec<u32>| match result {
+        Ok(true) => Ok(ids),
+        Ok(false) => Err("ends".to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    for form in 0..4u32.pow(4) {
+        let kinds: Vec<u8> = (0..4).map(|n| (form / 4u32.pow(n) % 4) as u8).collect();
+        let all: Vec<u32> = (10..14).collect();
+        let unheld = |id: u32| kinds[(id - 10) as usize] != 0;
+        // The two passes.
+        let mut asked_two = Vec::new();
+        let two = (|| -> Result<bool> {
+            for (at, &kind) in kinds.iter().enumerate() {
+                if unheld(all[at]) {
+                    asked_two.push(at);
+                    if flipped_of(kind)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(true)
+        })();
+        let two_ids: Vec<u32> = all.iter().copied().filter(|&id| !unheld(id)).collect();
+        let two = outcome(two, two_ids);
+        // One pass.
+        let mut ids = all.clone();
+        let mut asked_one = Vec::new();
+        let one = keep_held(&mut ids, 0..4usize, unheld, |&at| {
+            asked_one.push(at);
+            flipped_of(kinds[at])
+        });
+        let one = outcome(one, ids);
+        assert_eq!(one, two, "form {kinds:?}");
+        assert_eq!(asked_one, asked_two, "form {kinds:?}");
+    }
+}
+
+// Fix round 7 of item L2Q of line RG-F3 (2026-12-06): a result whose Seq-id is its query's own
+// (the same reference) is answered by one walk over the index; its answer is the one of the same
+// bytes in another place (the keys read again). Over every form of six queries (two sharing an id,
+// two of ids that match, gb `AB000011` and `AB000011.1`, and others), each result its query's own
+// id, a copy of it, another query's id, or none.
+#[test]
+fn a_result_of_its_query_own_id_shows_what_a_copy_of_the_id_shows() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let queries: Vec<ParsedSeqId> = [
+        "lcl|a",
+        "lcl|a",
+        "gb|AB000011|",
+        "gb|AB000011.1|",
+        "lcl|b",
+        "dbj|AB000033.1|",
+    ]
+    .iter()
+    .map(|text| id(text))
+    .collect();
+    let copies = queries.clone();
+    let n = queries.len();
+    for form in 0..4usize.pow(n as u32) {
+        let kinds: Vec<usize> = (0..n).map(|q| form / 4usize.pow(q as u32) % 4).collect();
+        // The result of query `q`; its own id is the query's (`copy`: a copy of it).
+        let result = |q: usize, copy: bool| match kinds[q] {
+            0 if copy => Some(&copies[q]),
+            0 => Some(&queries[q]),
+            1 => Some(&copies[q]),
+            2 => Some(&queries[(q + 2) % n]),
+            _ => None,
+        };
+        let ids = |copy: bool| -> Vec<_> {
+            (0..n)
+                .map(|q| [Some(&queries[q]), result(q, copy)])
+                .collect()
+        };
+        let own = shown_of(&ids(false));
+        let copied = shown_of(&ids(true));
+        assert_eq!(own, copied, "form {kinds:?}");
+    }
+}
+
+/// Review 1 of line RG-KB item 12i-c, L2: an unresolved Seq-align id that the loads' keys find by
+/// a weak key alone finds a load only where the exact rule of the pair takes it
+/// (`QueryLookups::loaded_sequence`, `seqid::relation::loaded_find`): `gb|KCW91010.1|` does not
+/// find a loaded `gb|KCW91010|` (the lookup goes on to the database), `gb|KCW91010|` finds a loaded
+/// `gb|KCW91010.1|`, and `pir|AB12|` finds a loaded `lcl|AB12 gb||AB12` or not by the other
+/// handles of the run, which LOSAT refuses (`UNSURE_FIND`), with one load or several that hold
+/// it; a loaded `gb|AB34|NAMEX` decides it (not found).
+#[test]
+fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default());
+    let found = |loads: &[&[&str]], asked: &str| {
+        let mut lookups = QueryLookups::new();
+        for (at, texts) in loads.iter().enumerate() {
+            let ids: Vec<ParsedSeqId> = texts.iter().map(|&text| id(text)).collect();
+            let mut entry = QueryEntry::unresolved(&ids[0], false, false);
+            entry.located_ids.clone_from(&ids);
+            lookups.rows.push(entry);
+            lookups.load(&ids, ScopeSequence::Bioseq(at), LoadedFrom::Row(at));
+        }
+        lookups
+            .loaded_sequence(&scope, &[], &id(asked))
+            .map(|from| {
+                from.map(|from| match from {
+                    LoadedFrom::Row(at) => at,
+                    LoadedFrom::Query(_) | LoadedFrom::Subject(_) => usize::MAX,
+                })
+            })
+            .map_err(|what| what.into_owned())
+    };
+    assert_eq!(found(&[&["gb|KCW91010|"]], "gb|KCW91010.1|"), Ok(None));
+    assert_eq!(found(&[&["gb|KCW91010.1|"]], "gb|KCW91010|"), Ok(Some(0)));
+    assert_eq!(found(&[&["gb|KCW91010|"]], "gb|KCW91010|"), Ok(Some(0)));
+    let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
+    let unsure = Err(format!("a query id and a loaded sequence {UNSURE_FIND}"));
+    assert_eq!(found(&[name_alone], "pir|AB12|"), unsure);
+    assert_eq!(
+        found(&[name_alone, &["lcl|AB13", "gb||AB12"]], "pir|AB12|"),
+        unsure
+    );
+    assert_eq!(
+        found(&[name_alone, &["gb|AB34|NAMEX"]], "pir|AB12|"),
+        Ok(None)
+    );
+}
+
+/// Review 1 of line RG-KB item 12i-c, L2: a load whose Bioseq holds the load's id only by a name
+/// alone (`pir|AB12|` of `lcl|AB12 gb||AB12`, the Bioseq of the local form's line) is refused as
+/// one that NCBI's lookup may not give as it is (`load_given_elsewhere`), where nothing but
+/// `seqid::relation::loaded_find` decides it: `Unsure` where no handle of the sequence's lines
+/// blocks the name, `NotFound` where its line `gb|AB34|NAMEX` does; its own `lcl|AB12` is found.
+#[test]
+fn a_load_found_by_a_name_alone_is_refused_by_the_scope_s_find() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let line = |texts: &[&str]| BlastDefline {
+        ids: texts.iter().map(|&text| id(text)).collect(),
+        ..BlastDefline::default()
+    };
+    let subject_of = |lines: &[&[&str]], asked: &ParsedSeqId| {
+        let set = DeflineSet {
+            deflines: lines.iter().map(|&texts| line(texts)).collect(),
+            utf8: false,
+        };
+        ParsedSubject::of_seq_align_id(set, Some(asked)).unwrap()
+    };
+    let find = |subject: &ParsedSubject, asked: &ParsedSeqId| {
+        loaded_find(
+            &subject.bioseq_defline().ids,
+            || subject.deflines().iter().flat_map(|line| line.ids.iter()),
+            asked,
+        )
+    };
+    let name_alone: &[&str] = &["lcl|AB12", "gb||AB12"];
+    let blocker: &[&str] = &["gb|AB34|NAMEX"];
+    let pir = id("pir|AB12|");
+    for (lines, found) in [
+        (&[name_alone][..], LoadedFind::Unsure),
+        (&[blocker, name_alone][..], LoadedFind::NotFound),
+    ] {
+        let loaded = subject_of(lines, &pir);
+        // No other condition of the refusal holds: the Bioseq's line is the one the formatters
+        // show, the loader keeps it and its load does not throw.
+        assert!(loaded.found().is_none());
+        assert!(!loaded.unfetchable());
+        assert!(!loaded.bioseq_load_throws());
+        assert!(!loaded.scope_finds_none());
+        assert_eq!(find(&loaded, &pir), found);
+        assert!(load_given_elsewhere(&loaded, &pir), "{lines:?}");
+    }
+    let own = id("lcl|AB12");
+    let loaded = subject_of(&[name_alone], &own);
+    assert_eq!(find(&loaded, &own), LoadedFind::Found);
+    assert!(!load_given_elsewhere(&loaded, &own));
+}
+
+/// Review 1 of line RG-KB item 12i-c, L2: `database_sequence_of` refuses a database sequence that
+/// NCBI's lookup may not give as it is (`tests/db_search/kb12ic/aA`, `lcl|AB12 gb||AB12 ^A
+/// pir|AB12`): for `pir|AB12|` the loader builds the Bioseq of the local form's line, which holds
+/// the id only by a name alone, while the formatters show the line `pir|AB12` (`unfetchable`); its
+/// own `lcl|AB12` is not refused.
+#[test]
+fn a_database_sequence_found_by_a_name_alone_is_refused() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let path = root.join("db_search/kb12ic/aA");
+    let name = path.to_str().unwrap().as_bytes().to_vec();
+    let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let pir = id("pir|AB12|");
+    let ReportedHeader::Parsed(subject) =
+        read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+    else {
+        panic!("aA has parsed Seq-ids");
+    };
+    assert!(subject.found().is_none());
+    assert!(subject.unfetchable());
+    assert!(load_given_elsewhere(&subject, &pir));
+    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format) else {
+        panic!("pir|AB12| of aA is refused");
+    };
+    assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
+    assert!(database_sequence_of(&db, &headers, &id("lcl|AB12"), (0, false), format).is_ok());
+}
+
+// NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid
+// that `x_SetTaxInfo` reads (`sequence::GetTaxId`) of a subject that the scope finds as a query
+// is the query Bioseq's own: a BioSource on the queries' Bioseq-set, or on a set around one
+// query, is not read, and the reports are those of the archive without it. One on the query
+// Bioseq itself is still refused.
+#[test]
+fn a_biosource_on_a_set_of_the_queries_is_not_read() {
+    const SOURCE: &str =
+        "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    let run = |archive: &str, words: &[&str]| {
+        let mut line: Vec<std::ffi::OsString> = vec!["-archive".into(), "-".into()];
+        line.extend(words.iter().map(std::ffi::OsString::from));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut archive.as_bytes(), &mut out, &mut err);
+        (status, out, String::from_utf8(err).unwrap())
+    };
+    // The `-subject` self-hits of `in/self_subj.asn`: each subject is found as its query.
+    let plain = String::from_utf8(
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/blast_formatter/in/self_subj.asn"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let queries = "queries bioseq-set {\n        seq-set {\n";
+    let first = plain.find(queries).unwrap() + queries.len();
+    let first_end =
+        first + plain[first..].find("\n          },\n").unwrap() + "\n          }".len();
+    let on_set = plain.replacen(
+        queries,
+        &format!("queries bioseq-set {{\n        descr {{ {SOURCE} }},\n        seq-set {{\n"),
+        1,
+    );
+    let on_inner_set = format!(
+        "{}set {{ descr {{ {SOURCE} }}, seq-set {{ {} }} }}{}",
+        &plain[..first],
+        &plain[first..first_end],
+        &plain[first_end..]
+    );
+    let own_descr = "            descr {\n              user {";
+    assert!(plain[first..first_end].contains(own_descr));
+    let on_query = plain.replacen(
+        own_descr,
+        &format!("            descr {{\n              {SOURCE},\n              user {{"),
+        1,
+    );
+    for words in [
+        &["-outfmt", "18"][..],
+        &["-outfmt", "6 qseqid sseqid staxids"],
+    ] {
+        let expected = run(&plain, words);
+        assert_eq!(expected.0, 0, "{words:?}: {}", expected.2);
+        assert_eq!(
+            run(&on_set, words),
+            expected,
+            "{words:?}: on the queries' set"
+        );
+        assert_eq!(
+            run(&on_inner_set, words),
+            expected,
+            "{words:?}: on a set around a query"
+        );
+        let (status, out, err) = run(&on_query, words);
+        assert_ne!(status, 0, "{words:?}: {}", String::from_utf8_lossy(&out));
+        assert!(
+            err.contains(
+                "a subject Bioseq with a BioSource or an Org-ref, whose taxid NCBI BLAST+ shows"
+            ),
+            "{words:?}: {err}"
+        );
+    }
+}
+
+/// The handles that a later object starts with (`LoaderRun::earlier_unpacked`): the unpacked
+/// accessions of the ids that the earlier objects' loads and found lookups registered, not the
+/// current object's, and none of a lookup that NCBI's report does not make (`unregistered`;
+/// review R-WKF-1 H1 and H2, archives MG0 and MU).
+#[test]
+fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let text = |accession: &[u8], name: Option<&[u8]>| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        name: name.map(<[u8]>::to_vec),
+        ..Default::default()
+    };
+    let namex = ParsedSeqId::Genbank(text(b"AB34", Some(b"NAMEX")));
+    let namey = ParsedSeqId::Genbank(text(b"ABXY", Some(b"NAMEY")));
+    let looked = ParsedSeqId::Pir(text(b"CD99", Some(b"CDNAME")));
+    let packed = ParsedSeqId::Genbank(text(b"AB000011", None));
+    let tree = |id: &ParsedSeqId| crate::seqid::mask_handle::unpacked_accession(id).unwrap().0;
+    let database: LoaderDatabase = (b"db".to_vec(), true);
+    let run = LoaderRun::default();
+    run.note_load_in(&database, 3, [&namex, &packed]);
+    // A lookup that NCBI's report does not make registers nothing; a made one does.
+    run.unregistered(|| run.resolve_in(&database, &namey, Some(4), format))
+        .unwrap();
+    assert!(!run.state.borrow().unread);
+    run.resolve_in(&database, &looked, Some(5), format).unwrap();
+    assert!(run.earlier_unpacked(u32::MAX).is_empty());
+    run.next_object();
+    let mut earlier = run.earlier_unpacked(u32::MAX);
+    earlier.sort();
+    let mut expected = vec![
+        (tree(&namex), b"AB34".to_vec().into_boxed_slice()),
+        (tree(&looked), b"CD99".to_vec().into_boxed_slice()),
+    ];
+    expected.sort();
+    assert_eq!(earlier, expected);
+    // Of the trees asked alone (`UnpackedAccessions::in_trees`).
+    assert_eq!(
+        run.earlier_unpacked(1 << tree(&looked)),
+        [(tree(&looked), b"CD99".to_vec().into_boxed_slice())]
+    );
+    // Object 2 notes a load: object 3 starts with it too; object 2 itself does not.
+    run.note_load_in(&database, 4, [&namey]);
+    assert_eq!(run.earlier_unpacked(u32::MAX).len(), 2);
+    run.next_object();
+    assert_eq!(run.earlier_unpacked(u32::MAX).len(), 3);
+}
+
+/// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its
+/// display id can ask the handles: a parsed database sequence one of whose definition lines' ids
+/// asks them (`display_asks`, `relation::asks_name_blockers`); for the others a lookup sees the
+/// same at any moment (line RG-F3 item WKF's cost round: no per-subject moment in archive M1).
+#[test]
+fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let source = |lines: &[&[&str]]| SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(std::sync::Arc::new(
+            crate::report::db_subject::ParsedSubject::new(DeflineSet {
+                deflines: lines
+                    .iter()
+                    .map(|ids| BlastDefline {
+                        ids: ids.iter().map(|text| id(text)).collect(),
+                        ..BlastDefline::default()
+                    })
+                    .collect(),
+                utf8: false,
+            })
+            .unwrap(),
+        )),
+    };
+    assert!(display_asks(&source(&[&["pir|AB12|"]])));
+    assert!(display_asks(&source(&[&["gb|X12345.1|"], &["prf|AB12|"]])));
+    assert!(!display_asks(&source(&[&["sp|P10001.1|N1_HUMAN"]])));
+    assert!(!display_asks(&source(&[
+        &["pir||S12345"],
+        &["pir|AB12.1|"]
+    ])));
+    assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }

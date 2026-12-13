@@ -623,16 +623,27 @@ impl TblastnArgs {
         // The PSSM is read by the last handler of tblastn's options (`CPsiBlastArgs`, after the
         // composition-based statistics, tblastn_args.cpp:128-130), before `Validate`.
         let pssm = match self.in_pssm.as_deref().filter(|_| read_files) {
-            Some(path) => Some(std::sync::Arc::new(super::in_pssm::read(
-                path,
-                &matrix_name,
-                gap_open,
-                gap_extend,
-                self.export_search_strategy.is_some(),
-                self.db.is_some(),
-                self.archive.as_ref(),
-                diagnostics,
-            )?)),
+            Some(path) => {
+                let mut search = super::in_pssm::read(
+                    path,
+                    &matrix_name,
+                    gap_open,
+                    gap_extend,
+                    self.export_search_strategy.is_some(),
+                    self.db.is_some(),
+                    self.archive.as_ref(),
+                    diagnostics,
+                )?;
+                // The XML and JSON reports' query definition that NCBI makes from the query's
+                // annotations, refused where NCBI's report would read it: the query set-up's
+                // stop, after the search strategy's request (line WQA DECISIONS 153, row 22).
+                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                    &mut search,
+                    outfmts.unwrap_or(&own_outfmt),
+                    "TBLASTN",
+                );
+                Some(std::sync::Arc::new(search))
+            }
             None => None,
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1050-1055

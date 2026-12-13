@@ -25,6 +25,7 @@ fn hsp(
         unconverted: false,
         untranslated: false,
         unread_rows: [false; 2],
+        unread_table: false,
     }
 }
 
@@ -538,6 +539,49 @@ fn sort_reads_unconverted_lengths_in_ncbis_call_order() {
         sorted(by(None, Some(1)), true, &swapped).unconverted_read,
         None
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1563-1590
+/// The first HSP whose `seq_` scores do not read (`HspScores::unread_table`) that the hit sort by
+/// percent identity reads as its hit's first (`FailedRead::Scores`), as NCBI BLAST+ 2.17.0 throws
+/// there (line WQA item D43, review r6a's L1: `-sorthits 3` on in/d43_ev2nd_s2.asn ends with an
+/// invalid archive, on in/d43_ev2nd_s1.asn and in/d43_ev2nd_s3.asn it does not): the second hit,
+/// compared with the first, puts its HSP of the highest identity first; the third hit, compared
+/// with it next, reads that HSP. An HSP that is never a hit's first, and the other sorts, read none.
+#[test]
+fn percent_identity_hit_sort_reads_the_seq_scores_of_each_compared_first() {
+    let unread = |mut hsp: HspScores| {
+        hsp.unread_table = true;
+        hsp
+    };
+    let hits = |second: [HspScores; 3]| {
+        vec![
+            vec![hsp(50.0, 1e-5, 10, 20, (0, 19), 0)],
+            second.to_vec(),
+            vec![hsp(30.0, 1e-3, 18, 20, (60, 79), 0)],
+        ]
+    };
+    let low = hsp(40.0, 1e-4, 10, 20, (20, 39), 0);
+    let high = hsp(60.0, 1e-6, 19, 20, (40, 59), 0);
+    let lowest = hsp(20.0, 1e-2, 5, 20, (80, 99), 0);
+    assert_eq!(
+        sorted(by(Some(3), None), false, &hits([low, unread(high), lowest])).unconverted_read,
+        Some((1, 1, FailedRead::Scores))
+    );
+    assert_eq!(
+        sorted(by(Some(3), None), false, &hits([unread(low), high, lowest])).unconverted_read,
+        Some((1, 0, FailedRead::Scores))
+    );
+    assert_eq!(
+        sorted(by(Some(3), None), false, &hits([low, high, unread(lowest)])).unconverted_read,
+        None
+    );
+    for sort in [by(Some(1), None), by(Some(2), Some(3)), by(None, Some(1))] {
+        assert_eq!(
+            sorted(sort, false, &hits([unread(low), unread(high), lowest])).unconverted_read,
+            None
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1403-1458

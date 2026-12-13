@@ -26,6 +26,9 @@ pub struct QueryWarnings<'a> {
     /// The texts of the subjects that the reports read one by one (`with_subject_reads`), and
     /// how many of them are written.
     reads: Option<ReadCursor<'a>>,
+    /// The texts of the loads of the held database reports' `Hit`s where NCBI makes each report
+    /// (`with_held_arrivals`), for the first format's writer, as `reads`.
+    held: &'a [crate::report::blast_xml2::HeldArrival],
     /// The posts of each query whose later lines (`Posts::later`) this format's reports write,
     /// and the format's receiver of them (`with_later`).
     later: Option<(&'a [Posts], &'a mut Vec<u8>)>,
@@ -786,7 +789,16 @@ pub fn write_marked(
                 ..HitPosts::default()
             };
             let QueryWarnings { reads, sink, .. } = warnings;
-            write_reads(&bytes, &posts, query, writer, &mut **sink, reads.as_mut())
+            write_reads(
+                &bytes,
+                &posts,
+                query,
+                writer,
+                &mut **sink,
+                reads.as_mut(),
+                &mut crate::report::ostream::CursorCarry::default(),
+                true,
+            )
         }
         // Marks alone post nothing of their own.
         None => cuts.cursor().write(writer, &bytes, 0, bytes.len()),
@@ -823,6 +835,9 @@ pub struct HitPosts {
     caught: Vec<u8>,
     /// The exception that ends the run after these posts (`DocumentPosts::ends_run`).
     ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    /// The failed write of a side file that ends the run after these posts
+    /// (`DocumentPosts::failed`).
+    failed: Option<crate::cli::NativeError>,
     /// Where NCBI's insertions end in the report, and its regions and flushes
     /// (`DocumentPosts::cuts`).
     cuts: crate::report::ostream::Cuts,
@@ -891,6 +906,7 @@ impl HitPosts {
             posts,
             cut,
             ends_run,
+            failed,
             caught_at: _,
             cuts,
         } = posts;
@@ -906,6 +922,9 @@ impl HitPosts {
         self.cut |= cut;
         if ends_run.is_some() {
             self.ends_run = ends_run;
+        }
+        if failed.is_some() {
+            self.failed = failed;
         }
     }
 
@@ -927,16 +946,21 @@ impl HitPosts {
     /// report) and the texts the writer made there, to `sink` after `writer` is flushed; the
     /// document's posts (`document`) likewise at their places.
     /// The report's bytes are written as NCBI inserts them (`ostream::Cuts`, `cuts`).
+    /// A report written in parts (`write_posts_part`): `report` is the part after those whose
+    /// cursor ended in `carry`, which this one's end replaces; a part that is not the `last`
+    /// carries a failure that NCBI's formatter caught at its end (`CutCursor::write_part_end`).
     pub fn write(
         &self,
         report: &[u8],
         writer: &mut dyn crate::report::ostream::ReportWrite,
         sink: &mut dyn Write,
         mut read: impl FnMut(u32, &mut dyn Write, &mut dyn Write) -> io::Result<()>,
+        carry: &mut crate::report::ostream::CursorCarry,
+        last: bool,
     ) -> io::Result<()> {
         let (mut index, mut from) = (0, 0);
         let mut document = self.document.iter().peekable();
-        let mut cuts = self.cuts.cursor();
+        let mut cuts = self.cuts.cursor_after(*carry);
         let mut written = 0;
         for &(at, subject) in &self.marks {
             while let Some(post) = document.next_if(|post| post.at < at) {
@@ -958,7 +982,12 @@ impl HitPosts {
             written = post.at;
             write_document_post(writer, &mut *sink, post)?;
         }
-        cuts.write(writer, report, written, report.len())
+        if last {
+            return cuts.write(writer, report, written, report.len());
+        }
+        cuts.write_part_end(writer, report, written)?;
+        *carry = cuts.carry();
+        Ok(())
     }
 }
 
@@ -1059,26 +1088,80 @@ pub fn write_posts_to(
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     sink: &mut dyn Write,
-    mut reads: Option<&mut ReadCursor<'_>>,
+    reads: Option<&mut ReadCursor<'_>>,
 ) -> Result<()> {
-    let caught = match write_reads(
+    write_posts_part(
         report,
         hits,
         query,
         writer,
-        &mut *sink,
-        reads.as_deref_mut(),
-    ) {
-        // The catch returns to the formatter, whose region the next insertions are in.
-        Err(error) if crate::report::ostream::is_caught_report_write_failure(&error) => {
-            writer.site(crate::report::ostream::Site::Report)?;
-            true
+        sink,
+        reads,
+        &mut PartCarry::default(),
+        true,
+    )
+}
+
+/// What a structured report written in parts carries from one part to the next
+/// (`write_posts_part`): where the cursor of NCBI's insertions ended (`ostream::CursorCarry`), and
+/// whether a failure that NCBI's writer catches already ended the report (nothing of the later
+/// parts is written; the `last` part writes what follows the report's end).
+#[derive(Debug, Default)]
+pub struct PartCarry {
+    cursor: crate::report::ostream::CursorCarry,
+    caught: bool,
+}
+
+/// `write_posts_to` of a report written in parts, each with its own posts (`hits`, at offsets of
+/// its bytes `report`) as soon as every byte of it is final in NCBI's order (BLAST XML: after
+/// each `Hit`, `HitSink::drain`), the parts before it having ended in `carry`: the bytes and
+/// posts of the whole report, in the same writes, as the one `write_posts_to` of the whole report
+/// with its posts. What follows the report's end (the cut of the reads, the post of a caught
+/// exception, the exception that ends the run) is the `last` part's.
+#[allow(clippy::too_many_arguments)]
+pub fn write_posts_part(
+    report: &[u8],
+    hits: &HitPosts,
+    query: usize,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
+    sink: &mut dyn Write,
+    mut reads: Option<&mut ReadCursor<'_>>,
+    carry: &mut PartCarry,
+    last: bool,
+) -> Result<()> {
+    let caught = carry.caught
+        || match write_reads(
+            report,
+            hits,
+            query,
+            writer,
+            &mut *sink,
+            reads.as_deref_mut(),
+            &mut carry.cursor,
+            last,
+        ) {
+            // The catch returns to the formatter, whose region the next insertions are in.
+            Err(error) if crate::report::ostream::is_caught_report_write_failure(&error) => {
+                writer.site(crate::report::ostream::Site::Report)?;
+                true
+            }
+            written => {
+                written?;
+                false
+            }
+        };
+    carry.caught = caught;
+    // A side file's write that failed ends the run after the posts NCBI made before it, at the
+    // part where it failed; NCBI loads nothing after it (`ReadCursor::end_run`).
+    if let Some(failed) = &hits.failed {
+        if let Some(cursor) = reads {
+            cursor.end_run();
         }
-        written => {
-            written?;
-            false
-        }
-    };
+        return Err(failed.clone().into());
+    }
+    if !last {
+        return Ok(());
+    }
     if let Some(cursor) = reads {
         if hits.ends_run.is_some() && !caught {
             cursor.end_run();
@@ -1095,7 +1178,9 @@ pub fn write_posts_to(
     }
 }
 
-/// `HitPosts::write` of query `query`'s report, the reads' texts through `reads`.
+/// `HitPosts::write` of query `query`'s report (or a part of it, `write_posts_part`), the reads'
+/// texts through `reads`.
+#[allow(clippy::too_many_arguments)]
 fn write_reads(
     report: &[u8],
     hits: &HitPosts,
@@ -1103,13 +1188,20 @@ fn write_reads(
     writer: &mut dyn crate::report::ostream::ReportWrite,
     sink: &mut dyn Write,
     mut reads: Option<&mut ReadCursor<'_>>,
+    carry: &mut crate::report::ostream::CursorCarry,
+    last: bool,
 ) -> io::Result<()> {
-    hits.write(report, writer, sink, |subject, writer, sink| {
-        match reads.as_deref_mut() {
+    hits.write(
+        report,
+        writer,
+        sink,
+        |subject, writer, sink| match reads.as_deref_mut() {
             Some(cursor) => cursor.subject_read(query, subject, writer, sink),
             None => Ok(()),
-        }
-    })
+        },
+        carry,
+        last,
+    )
 }
 
 /// The error of a `-html` pairwise report that posts on the diagnostics without the run's warnings
@@ -1275,6 +1367,25 @@ impl<'a> QueryWarnings<'a> {
         self
     }
 
+    /// These warnings with the model's texts of the loads of the held database reports' `Hit`s
+    /// (`blast_xml2::HeldArrival`, by the arrival where NCBI makes each report), which the first
+    /// format's writer posts there (`blast_xml2::Xml2Document::arrive`), as it writes the texts
+    /// of the reads (`with_subject_reads`).
+    pub fn with_held_arrivals(
+        mut self,
+        held: &'a [crate::report::blast_xml2::HeldArrival],
+    ) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// The model's texts of the loads of the held report that NCBI makes at the arrival of the
+    /// call's report `at` (the number of the call's reports: its epilog), if this format posts
+    /// them (`with_held_arrivals`).
+    pub fn held_arrival(&self, at: usize) -> Option<&'a crate::report::blast_xml2::HeldArrival> {
+        self.held.iter().find(|arrival| arrival.at == at)
+    }
+
     /// Whether the reports of query `query` read a subject that writes a text (a writer that
     /// formats into buffers marks its reads only then, `subject_read`).
     pub fn reads_with_texts(&self, query: usize) -> bool {
@@ -1342,6 +1453,7 @@ impl<'a> QueryWarnings<'a> {
             archive,
             sink,
             reads: None,
+            held: &[],
             later: None,
             html_posts: None,
             report: 0,
@@ -1530,6 +1642,9 @@ impl<'a> QueryWarnings<'a> {
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
     fn before_query_inner(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
+        // The texts of the reads that the reports before did not place are the first format's
+        // own (a run of the archive alone reads no subject one by one): written before the hold
+        // of the query's posts (`ArchiveHandle::at_query`).
         let placed = before_report(
             self.reads.as_mut(),
             self.before.get(index),
@@ -1537,21 +1652,33 @@ impl<'a> QueryWarnings<'a> {
             report,
             &mut *self.sink,
         )?;
-        if let Some(posts) = placed {
+        let archive = self.archive;
+        let sink = &mut *self.sink;
+        let write = || -> io::Result<()> {
+            let Some(posts) = placed else {
+                return Ok(());
+            };
             // Flush `report` once before the first non-empty diagnostic byte written to
-            // `self.sink` (matching NCBI's `cerr.tie(&cout)`): ordinary warnings, `803.7`
+            // `sink` (matching NCBI's `cerr.tie(&cout)`): ordinary warnings, `803.7`
             // replaced-byte posts, and strategy write-failure diagnostics flush `report` before
             // writing, while a silent `Post::Request` leaves `report` unflushed (NCBI's
             // `SaveSearchStrategy` does not flush `cout`).
             let mut tied = TiedDiagnostics {
                 report,
-                sink: &mut *self.sink,
+                sink,
                 flushed: false,
             };
-            posts.write(&mut tied, self.archive)?;
+            posts.write(&mut tied, archive)?;
             if tied.flushed {
                 tied.sink.flush()?;
             }
+            Ok(())
+        };
+        // The BLAST archive's handle saves the query's posts where a run of the archive alone
+        // saves them: where the archive reaches the query (`ArchiveHandle::at_query`).
+        match archive {
+            Some(archive) => archive.at_query(index, write)?,
+            None => write()?,
         }
         // The query's result warnings of a format after a structured first one (`with_later`).
         if let Some((posts, receiver)) = self.later.as_mut() {
@@ -1674,21 +1801,39 @@ fn before_report(
 /// request of its database's OIDs (`search_start`: the lines of the alias files' id lists where
 /// NCBI builds the OID list there, `common::database::search_start_posts`, with the first query
 /// of the batch whose search makes it) come after the request's posts and before the rest.
+/// NCBI's posts of the titles that each batch's Seq-aligns read (`titles`, the same way;
+/// `common::database::batch_title_posts`) come after its first read of a UTF8String header and
+/// before its prefetch's posts. A call with the BLAST archive beside other formats posts them
+/// where every format writes the Seq-aligns as they are
+/// (`common::database::TitleReads::SeqAligns`), and a run of the archive alone makes the same:
+/// they are not the first format's own, and are held for the archive like the reader's
+/// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
+/// `TitleReads::Prefetched`, are of a call of one format only.)
+/// The prefetch's posts and, of every query, the bytes of its lines after `reader(query)` (its
+/// result warnings, the texts of the first format's reads one by one) are the first format's own
+/// (`Posts::first_format`): a run of the BLAST archive alone makes none of them.
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
+    titles: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
     search_start: Option<(usize, Posts)>,
 ) -> Vec<Posts> {
     // A batch's search start after its request, its first read of a UTF8String header after
-    // both, and its prefetch after all (a stable sort keeps the order of each list).
+    // both, its Seq-aligns' title reads after those, and its prefetch after all (a stable sort
+    // keeps the order of each list).
     let mut requests: Vec<(usize, Posts)> = requests
         .into_iter()
         .chain(search_start.filter(|(_, posts)| !posts.is_empty()))
         .chain(header_read)
-        .chain(prefetches)
+        .chain(titles)
+        .chain(prefetches.into_iter().map(|(first, prefetch)| {
+            let mut posts = Posts::new();
+            posts.first_format(&prefetch);
+            (first, posts)
+        }))
         .collect();
     requests.sort_by_key(|&(first, _)| first);
     let mut requests = requests.into_iter().peekable();
@@ -1696,16 +1841,13 @@ pub fn query_posts(
         .into_iter()
         .enumerate()
         .map(|(query, mut lines)| {
-            let Some((_, request)) = requests.next_if(|&(first, _)| first <= query) else {
-                return Posts::of_lines(lines);
-            };
+            // The query's own warnings, after the reader's messages, are the first format's.
             let rest = lines.split_off(reader(query).min(lines.len()));
             let mut posts = Posts::of_lines(lines);
-            posts.append(&request);
             while let Some((_, request)) = requests.next_if(|&(first, _)| first <= query) {
                 posts.append(&request);
             }
-            posts.lines(&rest);
+            posts.first_format_lines(&rest);
             posts
         })
         .collect();
@@ -2024,6 +2166,68 @@ pub fn null_descriptor_error() -> String {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:609-652
 pub fn missing_length_error() -> String {
     setup_error("Cannot get sequence length")
+}
+
+/// The set-up's error of a query whose Seq-inst has a `length` and no Seq-data:
+/// `CBlastQuerySourceBioseqSet::GetBlastSequence` throws `"Cannot get sequence data"` after its
+/// check of the length, a warning of the query as `missing_length_error`'s (NCBI BLAST+ 2.17.0,
+/// psiblast with scores or frequency ratios only and tblastn, line WQA D48 probe I-D48w6a rows
+/// r.nodata, w.nodata and t.nodata).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:322-325
+pub fn missing_data_error() -> String {
+    setup_error("Cannot get sequence data")
+}
+
+/// The set-up's error of a protein query whose letters are in a nucleotide coding (iupacna,
+/// ncbi2na, ncbi4na) with a letter and a `length` above 0: `CBlastSeqVectorFromCSeq_data` holds
+/// them as NCBI4na or NCBI2na (expanded), and `GetSequenceProtein` asks for NCBIstdaa, which
+/// `CSeqConvert` has no conversion to (`writedb::convert::unknown_conversion`); `SetupQueries_OMF`
+/// catches it as a warning of the query, as `invalid_residues_error`'s (NCBI BLAST+ 2.17.0,
+/// psiblast with scores or frequency ratios only and tblastn, mol `aa` or `other`, line WQA D48
+/// probes B-D48b2 rows w5.na.asn and w5.tbn.na and I-D48w6a rows r.na, w.n2na, w.n4na and
+/// w.molother_na). Empty letters or a `length` of 0 convert nothing and throw nothing.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:78-104, 131-152
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:884
+/// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.hpp:61-63
+pub fn unknown_conversion_error() -> String {
+    let exception = crate::writedb::convert::unknown_conversion();
+    setup_error(&crate::wording::quoted_ncbi_message(exception.get_msg()))
+}
+
+/// The set-up's error of a query whose Seq-data is in a coding that NCBI's query source does not
+/// convert at all (ncbi8na, ncbipna, ncbi8aa, ncbipaa or gap; `choice`, NCBI's number of the
+/// Seq-data CHOICE, `CSeq_data::Which()`: 5, 6, 7, 9 or 11): `CBlastSeqVectorFromCSeq_data`
+/// throws `Encoding not handled in <its constructor> <choice>` after the checks of the length and
+/// the Seq-data, whatever the letters and the length, a warning of the query as
+/// `missing_data_error`'s (NCBI BLAST+ 2.17.0, psiblast with scores or frequency ratios only and
+/// tblastn, line WQA D48 probe I-D48w6a2 rows w.8na, w.pna, w.8aa, w.paa, w.gap, r.8aa and
+/// t.8aa). The constructor's name is NCBI's C++ Toolkit's: LOSAT's words name the query's
+/// Seq-data (`crate::wording`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:78-84, 123-126, 316-328
+pub fn unhandled_encoding_error(choice: u8) -> String {
+    let ncbi = format!(
+        "Encoding not handled in ncbi::blast::CBlastSeqVectorFromCSeq_data::CBlastSeqVectorFromCSeq_data(const ncbi::objects::CSeq_data&, ncbi::TSeqPos) {choice}"
+    );
+    setup_error(&crate::wording::internal_names_text(&ncbi))
+}
+
+/// The error of a query Bioseq whose Seq-inst `repr` is not `raw` (`repr`: the name of its value,
+/// `report::serial::pssm::SEQ_INST_REPR`), the first check of NCBI's query source
+/// (`CBlastQuerySourceBioseqSet::x_BioseqSanityCheck`, before the molecule's), which throws it
+/// outside `SetupQueries_OMF`'s catch: the application reports it as `BLAST engine error: <that
+/// text>` (exit status 3; NCBI BLAST+ 2.17.0, psiblast with scores or frequency ratios only and
+/// tblastn, repr `virtual` with mol `aa` or `dna`, `seg` and `other` with mol `aa`, line WQA D48
+/// probes B-D48b2 rows w5.virtual, m1.virtual and c.W and I-D48w6a rows r.virtual, w.seg and
+/// w.rother).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/bioseq_extract_data_priv.cpp:419-433
+pub fn repr_not_supported_error(repr: &str) -> String {
+    format!(
+        "{repr} is not supported for BLAST query sequence data - Use object manager interface or provide raw representation"
+    )
 }
 
 /// The text of the set-up's error of one query whose one message is the warning `message`

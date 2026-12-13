@@ -529,8 +529,9 @@ fn x_compressed_lookup(
         7 => x_bx_build_compressed_lookup::<7>(scaled, query, segments, parts),
         _ => None,
     }
+    .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"))?
     .map(Lookup::Compressed)
-    .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"))
+    .map_err(Into::into)
 }
 
 /// No NCBI counterpart: the word length of either form of the compressed table. Not inlined, so
@@ -749,8 +750,9 @@ impl Lookup {
                 segments,
                 parts,
             )
+            .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"))?
             .map(|table| BxLookup::Wide(Lookup::Compressed(table)))
-            .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"));
+            .map_err(Into::into);
         }
         ensure!(
             (2..=4).contains(&word),

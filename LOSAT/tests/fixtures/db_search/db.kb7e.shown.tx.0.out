@@ -1,0 +1,119 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nucleotide slices of two shrimp viruses for TBLASTX
+           6 sequences; 13,293 total letters
+
+
+
+Query= AB000001.1 q one
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block       85.4    2e-21  1
+
+
+>m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block
+Length=4500
+
+ Score = 85.4 bits (180),  Expect = 2e-21
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = -2/-3
+
+Query  99    TLLNISFHLRHLPPGHIRNRVFQYFLKNRTCSS  1
+             TLLNISFHLRHLPPGHIRNRVFQYFLKNRTCSS
+Sbjct  1099  TLLNISFHLRHLPPGHIRNRVFQYFLKNRTCSS  1001
+
+
+ Score = 84.5 bits (178),  Expect = 5e-21
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = +2/+3
+
+Query  2     DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNV  100
+             DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNV
+Sbjct  1002  DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNV  1100
+
+
+ Score = 83.5 bits (176),  Expect = 9e-21
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = -1/-2
+
+Query  100   HIIKYIFSFTTFTARTHKKSCLSILPEEPYMFI  2
+             HIIKYIFSFTTFTARTHKKSCLSILPEEPYMFI
+Sbjct  1100  HIIKYIFSFTTFTARTHKKSCLSILPEEPYMFI  1002
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 60438
+
+
+Query= AB000001.1 q one
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block       85.4    2e-21  1
+
+
+>m_plus MelaMJNV 37001-41500 with ambiguity codes and an N block
+Length=4500
+
+ Score = 85.4 bits (180),  Expect = 2e-21
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = -2/-3
+
+Query  99    TLLNISFHLRHLPPGHIRNRVFQYFLKNRTCSS  1
+             TLLNISFHLRHLPPGHIRNRVFQYFLKNRTCSS
+Sbjct  1099  TLLNISFHLRHLPPGHIRNRVFQYFLKNRTCSS  1001
+
+
+ Score = 84.5 bits (178),  Expect = 5e-21
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = +2/+3
+
+Query  2     DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNV  100
+             DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNV
+Sbjct  1002  DEHVRFFRKY*KTRFLMCPGGKCRK*KDIFNNV  1100
+
+
+ Score = 83.5 bits (176),  Expect = 9e-21
+ Identities = 33/33 (100%), Positives = 33/33 (100%), Gaps = 0/33 (0%)
+ Frame = -1/-2
+
+Query  100   HIIKYIFSFTTFTARTHKKSCLSILPEEPYMFI  2
+             HIIKYIFSFTTFTARTHKKSCLSILPEEPYMFI
+Sbjct  1100  HIIKYIFSFTTFTARTHKKSCLSILPEEPYMFI  1002
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 60438
+
+
+  Database: nucleotide slices of two shrimp viruses for TBLASTX
+    Posted date:  Oct 16, 2026  12:55 PM
+  Number of letters in database: 13,293
+  Number of sequences in database:  6
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

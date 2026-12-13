@@ -1538,7 +1538,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                     k,
                     xsum[0][bi],
                     eff_query_len as i32,
-                    eff_subject_len as i32,
+                    eff_subject_len as i64,
                     eff_search_space,
                     divisor,
                 );
@@ -1557,7 +1557,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                     k,
                     xsum[1][bi],
                     eff_query_len as i32,
-                    eff_subject_len as i32,
+                    eff_subject_len as i64,
                     eff_search_space,
                     divisor,
                 );
@@ -1582,7 +1582,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                 k,
                 xsum[1][bi],
                 eff_query_len as i32,
-                eff_subject_len as i32,
+                eff_subject_len as i64,
                 eff_search_space,
                 divisor,
             );

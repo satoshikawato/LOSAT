@@ -16,6 +16,7 @@ writes LOSAT's bytes of NCBI's output file to standard output (`map-message` for
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -323,36 +324,67 @@ def _outside_kept(text: bytes) -> list[tuple[bool, bytes]]:
 
 
 # NCBI's serial getters (`wording::serial_getter`, rule S): `C<Type>::Get<Variant>(): ` before the choice's or
-# the member's sentence, the class spelling the ASN.1 type (and, for a member, the method spelling the member).
-_SERIAL_GETTER = re.compile(rb"C([A-Za-z0-9_]*)::Get([A-Z][A-Za-z0-9_]*)\(\): (?:Invalid choice selection: ([A-Za-z0-9-]+)::"
-                            rb"([A-Za-z0-9-]*)\.(not set|[a-z0-9-]*)|Attempt to get unassigned member ([A-Za-z0-9-]+)::"
-                            rb"([A-Za-z0-9-]*)\.([a-z0-9-]+))")
-_LOSAT_CHOICE = re.compile(rb"Invalid choice selection: ([A-Za-z0-9-]+)::([A-Za-z0-9-]*)\.(not set|[a-z0-9-]*) "
+# the member's sentence, the class spelling the ASN.1 type (and, for a member, the method spelling the member). The
+# class of a choice may be nested (`CUser_field::C_Data`, the type `User-field.data`); the type of a member is a name
+# without `.`.
+_SERIAL_GETTER = re.compile(rb"C([A-Za-z0-9_]*(?:::C_[A-Za-z0-9_]*)*)::Get([A-Z][A-Za-z0-9_]*)\(\): "
+                            rb"(Invalid choice selection: |Attempt to get unassigned member )([A-Za-z0-9-]*)::")
+_ASN1_NAME = re.compile(rb"[A-Za-z0-9-]*")
+_MEMBER_NAME = re.compile(rb"[a-z0-9-]*")
+_LOSAT_CHOICE = re.compile(rb"Invalid choice selection: ([A-Za-z0-9-]+)::([A-Za-z0-9.-]*)\.(not set|[a-z0-9-]*) "
                            rb"\(expected ([A-Za-z0-9-]+)\)")
 _LOSAT_UNASSIGNED = re.compile(rb"(?<!\(\): )Attempt to get unassigned member ([A-Za-z0-9-]+)::([A-Za-z0-9-]*)\.([a-z0-9-]+)")
 
 
-def _cxx(name: bytes, upper: bool) -> bytes:
-    """NCBI's C++ spelling of an ASN.1 name: `_` for `-`, the first letter in capitals for a method."""
-    name = name.replace(b"-", b"_")
-    return name[:1].upper() + name[1:] if upper else name
+def serial_identifier(name: bytes) -> bytes:
+    """NCBI's C++ spelling of an ASN.1 type or member name (`wording::serial_identifier`, `SPrintIdentifier`):
+    `_` for `-`, the first letter and the one after each `.` in capitals, `::C_` for each `.`, and a name that ends
+    in `.E` after another `.` without the `.E`, its last `.` before it `::C_E_`."""
+    size, e_pos = len(name), -1
+    if size > 2 and name.endswith(b".E"):
+        e_pos = name.rfind(b".", 0, size - 2)
+        if e_pos >= 0:
+            size -= 2
+    out, capitalize = bytearray(), True
+    for i, c in enumerate(name[:size]):
+        if c == ord("."):
+            out += b"::C_E_" if i == e_pos else b"::C_"
+            capitalize = True
+            continue
+        c = bytes([ord("_") if c == ord("-") else c])
+        out += c.upper() if capitalize else c
+        capitalize = False
+    return bytes(out)
 
 
 def _serial_getter(text: bytes, i: int) -> tuple[int, bytes] | None:
     """The end of the message of an NCBI serial getter at `i` and LOSAT's words for it
     (`wording::serial_getter`), or None."""
     m = _SERIAL_GETTER.match(text, i)
-    if m is None:
+    if m is None or not m.group(4):
         return None
-    if m.group(3) is not None:
-        if not m.group(3) or m.group(1) != _cxx(m.group(4), False):
+    cls, getter, at = m.group(1), m.group(2), m.end()
+    if m.group(3) == b"Attempt to get unassigned member ":
+        type_end = _ASN1_NAME.match(text, at).end()
+        if text[type_end : type_end + 1] != b".":
             return None
-        getter = m.group(2)
-        variant = getter[:1].lower() + getter[1:].replace(b"_", b"-")
-        return m.end(), text[m.start(3) - len(b"Invalid choice selection: ") : m.end()] + b" (expected " + variant + b")"
-    if m.group(1) != _cxx(m.group(7), False) or m.group(2) != _cxx(m.group(8), True):
-        return None
-    return m.start(6) - len(b"Attempt to get unassigned member "), b""
+        member = _MEMBER_NAME.match(text, type_end + 1).group(0)
+        if not member or cls != serial_identifier(text[at:type_end]) or getter != serial_identifier(member):
+            return None
+        return m.start(3), b""
+    # The choice's type: the shortest `<Type>(.<member>)*` that the class spells.
+    type_end = at
+    while True:
+        type_end = _ASN1_NAME.match(text, type_end).end()
+        if text[type_end : type_end + 1] != b".":
+            return None
+        if serial_identifier(text[at:type_end]) == cls:
+            break
+        type_end += 1
+    end = type_end + 1 + (len(b"not set") if text.startswith(b"not set", type_end + 1)
+                          else len(_MEMBER_NAME.match(text, type_end + 1).group(0)))
+    variant = getter[:1].lower() + getter[1:].replace(b"_", b"-")
+    return end, text[m.start(3) : end] + b" (expected " + variant + b")"
 
 
 def _internal_name_starts(text: bytes) -> dict[int, tuple[bytes, bytes]]:
@@ -830,9 +862,9 @@ def _ncbi_names(losat: bytes) -> bytes:
     out = losat
     for ncbi, ours in INTERNAL_NAMES:
         out = out.replace(ours, ncbi)
-    out = _LOSAT_UNASSIGNED.sub(lambda m: b"C" + _cxx(m.group(2), False) + b"::Get" + _cxx(m.group(3), True) + b"(): "
-                                + m.group(0), out)
-    return _LOSAT_CHOICE.sub(lambda m: b"C" + _cxx(m.group(2), False) + b"::Get" + _cxx(m.group(4), True)
+    out = _LOSAT_UNASSIGNED.sub(lambda m: b"C" + serial_identifier(m.group(2)) + b"::Get" + serial_identifier(m.group(3))
+                                + b"(): " + m.group(0), out)
+    return _LOSAT_CHOICE.sub(lambda m: b"C" + serial_identifier(m.group(2)) + b"::Get" + serial_identifier(m.group(4))
                              + b"(): Invalid choice selection: " + m.group(1) + b"::" + m.group(2) + b"." + m.group(3), out)
 
 
@@ -853,6 +885,16 @@ def names_ncbi(output: bytes) -> bytes | None:
             if at >= 0 and not (needle == NCBI_VERSION and part[max(0, at - 11) : at] == b"ncbi-blast-"):
                 return needle
     return None
+
+
+def ncbi_words_sha256(output: bytes) -> str:
+    """What a harness that holds only a hash frozen from LOSAT's output in NCBI's words (v0.1.x, before
+    LOSAT wrote its own version line) compares with that hash: the SHA-256 of `ncbi_hash_form(output)`, or
+    `ncbi-words:<words>` (which matches no hash) when the output still writes NCBI's words (`names_ncbi`)."""
+    found = names_ncbi(output)
+    if found is not None:
+        return "ncbi-words:" + found.decode("ascii", "replace")
+    return hashlib.sha256(ncbi_hash_form(output)).hexdigest()
 
 
 def unescape_sample(field: str) -> str:

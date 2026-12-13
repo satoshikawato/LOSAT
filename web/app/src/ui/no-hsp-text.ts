@@ -1,5 +1,5 @@
-// Why the selected query shows no HSP, in the words of the results' notices (ResultNotices):
-// each notice starts with its sentence here, and the Dot Plot tab shows it in place of a plot.
+// Why the selected query shows no HSP, in the words of the results' notices (ResultNotices)
+// and completion announcements (run-announcements.ts).
 import type { NoHspReason } from '../application/results';
 
 export const NO_HSP_TEXT: Readonly<Record<NoHspReason, string>> = {

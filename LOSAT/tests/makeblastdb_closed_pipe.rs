@@ -11,7 +11,7 @@
 //! ends the build at NCBI's first post there
 //! (`a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends`, line RG item T8c round 4).
 //!
-//! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+//! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114
 //! (the constructor: the output directory, the first lines of the log, `DeleteBlastDb`),
 //! c++/src/app/blastdb/makeblastdb.cpp:1199-1201 (the log: the file of `-logfile`, or `cout`).
 

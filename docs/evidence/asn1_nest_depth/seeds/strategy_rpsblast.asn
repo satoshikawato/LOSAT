@@ -1,0 +1,65 @@
+Blast4-request ::= {
+  body queue-search {
+    program "blastp",
+    service "rpsblast",
+    queries bioseq-set {
+      seq-set {
+        seq {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">qserp mutated serpin consensus"
+                }
+              }
+            },
+            title "qserp mutated serpin consensus"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 364,
+            seq-data ncbieaa "ENNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQL
+RKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAAT
+INNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAED
+EHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKI
+TDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILF
+PGRV"
+          }
+        }
+      }
+    },
+    subject database "tests/db_search/delta/prof_rps",
+    algorithm-options {
+      {
+        name "EvalueThreshold",
+        value cutoff e-value { 1, 10, 1 }
+      },
+      {
+        name "MaskAtHash",
+        value boolean FALSE
+      },
+      {
+        name "SegFiltering",
+        value boolean FALSE
+      },
+      {
+        name "HitlistSize",
+        value integer 500
+      },
+      {
+        name "CompositionBasedStats",
+        value integer 1
+      },
+      {
+        name "SmithWatermanMode",
+        value boolean FALSE
+      }
+    }
+  }
+}

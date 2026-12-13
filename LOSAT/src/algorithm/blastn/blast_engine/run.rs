@@ -5187,7 +5187,7 @@ struct BlastnReportInputs<'a> {
     /// EXPERIMENT (LOSAT_X_PAIRWISEPAR): the pool that formats the outfmt 0 rows and text
     /// (`report::x_pairwise_par`); `None`: the serial writer.
     x_pairwise_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
-    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the outfmt 6 / 7 rows
+    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the tabular rows
     /// (`algorithm::blastn::x_tab_par`); `None`: the serial writer.
     x_tab_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
     /// `-out`: the base of the side files of outfmt 13 and 14 and of the names their master

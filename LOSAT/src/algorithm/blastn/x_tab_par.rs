@@ -1,57 +1,101 @@
-//! EXPERIMENT (LOSAT_X_BNTABPAR): BLASTN's outfmt 6 / 7 rows of a report formatted on the search's
-//! pool.
+//! EXPERIMENT (LOSAT_X_BNTABPAR): the rows of BLASTN's tabular reports (outfmt 6, 7, 10 and 20,
+//! with the default fields or any field list) formatted on the search's pool.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:828-832
 //! NCBI prints the rows of a query's alignments one after another, and the queries of a batch one
-//! after another, on the thread of the application's loop. `write_output_blastn_hitlists_to_writer`
-//! (`hsp.rs`) does the same on the thread of `run_in_pool`'s batch loop, while the other threads of
-//! the search's pool wait: 31,168 cDNAs against 3 Mb with `-task blastn` (1.02 M rows, 90 query
-//! batches written one at a time by LOSAT_X_RPTSTREAM, no query-batch slots) spent 0.88 s in the
-//! report calls at 8, 16 and 32 threads alike (ws, 2026-10-24), 87 % of it in the rows
-//! (`write_hit_fields_bytes`, local perf).
+//! after another, on the thread of the application's loop. LOSAT's serial writers do the same on
+//! the thread of `run_in_pool`'s batch loop, while the other threads of the search's pool wait:
+//! 31,168 cDNAs against 3 Mb with `-task blastn` (1.02 M rows, 90 query batches written one at a
+//! time by LOSAT_X_RPTSTREAM, no query-batch slots) spent 0.88 s in the report calls at 8, 16 and
+//! 32 threads alike (ws, 2026-10-24), 87 % of it in the rows (`write_hit_fields_bytes`, local
+//! perf).
+//!
+//! One writer, two entry points. `write_output` takes the default fields
+//! (`write_output_blastn_hitlists_to_writer`, `hsp.rs`), `write_tabular` a field list, a
+//! delimiter, outfmt 10 and 20 (`write_blastn_tabular`, `tabular.rs`). Both cut the report into
+//! pieces by one rule (below) and format the pieces of a window on the pool; they differ in the
+//! function that formats a piece: the default fields' `write_query_header` and `write_hsp_rows`
+//! (the two parts of the serial function of one query, `write_query_rows`), and for a field list
+//! the serial writer's own function of a query's lines (`TabularLines::write_query_lines`), called
+//! for a part of the query (`QueryPart`) into a sink of the piece (`PieceSink`).
 //!
 //! What the switch changes (read once per process, `mode`), when the caller gives a pool of two
-//! threads or more (`pool`: the search's pool), there is no format observer (`FormatProbe`, which
-//! flushes around every row; the Web adapter), the BLASTN trace is off (`tracing::enabled`; it logs rows in the serial order) and no subject's
-//! rows are written as a failed lookup leaves them or stop (a load that throws, an id that fails:
-//! `write_query_rows`, which carries the result set's rows from one to the next): the rows are cut
-//! into pieces (`Piece`) of at most `PIECE_ROWS` rows of one query, the first piece of each query
-//! with its outfmt 7 header (a query without rows is one piece of no row); the pieces are taken in
-//! windows of at least `ROWS_PER_THREAD` rows per thread of the pool (a piece of no row counts as
-//! one), and the pool formats each piece of a window into a buffer of its own with
-//! `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one query
-//! (`write_query_rows`); the calling thread then writes the window's buffers in order, each
-//! query's warnings (`QueryWarnings`) before its first piece, before the next window is formatted,
-//! each write of the two functions into a buffer one insertion into the stream, as where the
-//! serial writer writes into the stream (`CutBuffer::of_writes`, `query_warnings::write_marked`).
-//! The last line (`write_tabular_epilog`) stays on the calling thread.
+//! threads or more (`pool`: the search's pool; the existing path condition), and no correctness
+//! fallback below holds: the report's rows are cut into pieces (`Piece`) of one query (the first
+//! piece of each query with its outfmt 7 header, `# ` lines, where the report has them; a query
+//! without rows is one piece of no row), each of about `PIECE_BYTES` estimated bytes (`Pieces`:
+//! a piece ends with the row that reaches them, and has one row at least). A row is estimated at
+//! the query's id, the subject's id and `RowBytes::fixed` (`ROW_BYTES` for 12 fields, scaled
+//! by the number of fields, and `TITLE_BYTES` more for each field that shows a definition line),
+//! and `RowBytes::letters` times the HSP's length for each of `qseq` and `sseq`; the first piece of a
+//! report with header lines counts `HEADER_BYTES` and the subject title (or the database's name). The pieces are taken in windows
+//! (`Pieces::window`) of at least `WINDOW_BYTES` estimated bytes per thread of the pool (a piece
+//! counts a row's bytes at least), and the pool formats each piece of a window into a buffer of
+//! its own (`PieceLines`). The calling thread then replays the window's pieces in order, before
+//! the next window is formatted: at the first piece of a query the flush of the query before it
+//! (`~CBlastTabularInfo`, `ncbi_flush`) and the query's warnings (`QueryWarnings::before_query`,
+//! which flush the report written so far and write to their own sink), then the piece's bytes,
+//! each write of the formatting function one insertion into the stream (`CutBuffer::of_writes`,
+//! `write_posted`), as where the serial writer writes into the stream, and last the report's last
+//! line (`write_tabular_epilog`, `TabularLines::write_epilog`).
 //!
-//! Why the bytes are those of the serial writer: the pieces of a query, in order, are its header
-//! and then its HSP lists' rows in order, which is what `write_query_rows` writes for it, into
-//! buffers instead of the writer; the serial writer is that call for each query in order with the
-//! query's warnings before it (`QueryWarnings::before_query`, which flushes the report written so
-//! far and then writes to its own sink, as it does here). A row reads only its HSP, the ids and
-//! the fixed configuration, and the header only its query's title, hit list and the subject
-//! title; no value is carried from one row or query to the next (the running HSP index is read
-//! only by the format observer, which keeps the serial writer). The stream receives the serial
-//! writer's insertions (NCBI's: the fields and delimiters of a row, `write_hit_fields_bytes`), so
-//! its buffer writes where the serial writer's does. Writing to a buffer cannot fail, so a failed
-//! write is one of the writer's, which stops the report as before.
+//! What a piece posts instead of doing. A row of the serial writer can act on the report besides
+//! writing bytes; a piece records each such act at its place among its bytes (`Post`), and the
+//! calling thread makes it there, with the serial writer's sink (`SerialLines`) and the query's
+//! warnings: the read of a subject that writes texts (`Post::SubjectRead`, at the first row of the
+//! subject, for the queries whose reads write texts, `QueryWarnings::reads_with_texts`), the read
+//! of a definition line (`Post::TitleRead`) and the taxonomy lookups of a row whose texts the
+//! warnings write (`Post::Lookups`, the taxids in `PieceLines::lookups`). A piece that reaches an end of
+//! the run (`PieceEnd`: a NCBI exception, a row that stops the query, or an error of its writer)
+//! keeps it with its bytes and posts before it; the calling thread ends the run there, with the
+//! serial writer's functions (`LineSink::run_end`, `LineSink::row_stop_end`), and the pieces
+//! formatted after it are not written.
 //!
-//! Off (the serial writer): the switch off (`LOSAT_X_BNTABPAR=0`); no pool or one of one thread
-//! (`-num_threads 1`, builds without the `parallel` feature, Wasm without threads); a format
-//! observer; the BLASTN trace; a subject whose load throws or whose id fails.
+//! Field lists: the fields `qcovs` and `qcovus` of a row read the coverage of its query's subjects
+//! (`query_coverage`); before each window the coverages of the queries whose rows are in more than
+//! one piece are made on the pool, once for each query, and kept for the pieces of the query in
+//! the next window (`coverages`). Before the report, `finds_every_lookup` asks, for each query's
+//! subjects on the pool, whether every lookup of their rows finds what it asks
+//! (`SubjectValues::finds_every_lookup`).
 //!
-//! Memory: the formatted rows of one window (`ROWS_PER_THREAD` x threads rows plus one piece,
-//! about 6 MiB at 32 threads with the ~100-byte rows of the cDNA input), also for one query of
-//! many rows or many queries without rows, and the ends of their writes, one byte for each of the
-//! ~25 writes of a row (`CutBuffer::of_writes`), about a quarter more.
+//! Why the bytes are those of the serial writer: the pieces of a query, in order, are the parts
+//! of the one part `WHOLE` that the serial writer writes for it (the header and then its HSP
+//! lists' rows in order), formatted by the same function into buffers instead of the writer; a row
+//! reads only its HSP, the subject's values, the ids and the fixed configuration, the header only
+//! its query's title, hit list and the subject title, and the pieces do not carry a value from one
+//! to the next except the ones above (the coverages, made once for the query; the running HSP
+//! index is read only by the format observer, which keeps the serial writer). The serial writer
+//! is the same function for each query in order, with the query's warnings before it. Writing to
+//! a buffer cannot fail, so a failed write is one of the writer, which ends the run as before.
+//!
+//! Off (the serial writer): the switch off (`LOSAT_X_BNTABPAR=0`, every tabular report); no pool
+//! or one of one thread (`-num_threads 1`, builds without the `parallel` feature, Wasm without
+//! threads). Where the pool is there and the report still goes the serial way, a correctness
+//! fallback holds, not a rule on sizes, threads or options. For both writers: a format observer
+//! (`FormatProbe`, which marks every row as it is written; the Web adapter). For the default
+//! fields: the BLASTN trace (`tracing::enabled`; it logs rows in the serial order); a subject
+//! whose load throws or whose id fails, and a `-db` HSP starting left of its query's record (the
+//! serial writer writes such rows as the failed lookup leaves them, or stops, `write_query_rows`,
+//! which carries the result set's rows from one to the next). For a field list: a subject whose
+//! lookups do not all find what they ask (`finds_every_lookup`): its rows show the values of the
+//! last subject found before it, or stop (`report::tabular::TabularRows`), which a piece that
+//! starts after its query's first row does not have. The sizes `ROWS_PER_THREAD`, `ROW_BYTES`,
+//! `PIECE_BYTES`, `WINDOW_BYTES`, `HEADER_BYTES` and `TITLE_BYTES` only size pieces and windows.
+//!
+//! Memory: the formatted bytes of one window (`WINDOW_BYTES` estimated bytes x threads plus one
+//! piece, about 4.5 MiB at 32 threads with the ~100-byte rows of the cDNA input, whose estimate is
+//! near the real bytes), also for one query of many rows or many queries without rows, and the
+//! ends of their writes, one byte for each of the ~25 writes of a row (`CutBuffer::of_writes`),
+//! about a quarter more; with `qseq` or `sseq` the window is cut by the HSPs' lengths, so it
+//! holds about as many bytes, in fewer rows. The coverages of `qcovs` and `qcovus` of the queries
+//! in the window.
 //!
 //! With LOSAT_X_REACH the decision is recorded once per report call of at least one query
-//! (`x_reach!`; the call of the epilog alone formats no row).
+//! (`x_reach!`, in `write_output` and in `write_tabular`; the call of the epilog alone formats no
+//! row).
 //!
-//! No NCBI counterpart for the windows and buffers: they choose where the same bytes are made and
-//! change no value NCBI computes.
+//! No NCBI counterpart for the pieces, windows and buffers: they choose where the same bytes are
+//! made and change no value NCBI computes.
 
 use std::io;
 use std::sync::{Arc, OnceLock};

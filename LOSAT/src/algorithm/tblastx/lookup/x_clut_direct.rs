@@ -6757,7 +6757,10 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                         let first = self.starts[later] as usize;
                         x_prefetch(self.hits.as_ptr().wrapping_add(first));
                         let position = window[0];
-                        emit((position >> 20) as i32, self.cell((position & INDEX) as usize));
+                        emit(
+                            (position >> 20) as i32,
+                            self.cell((position & INDEX) as usize),
+                        );
                     }
                     continue;
                 }

@@ -2060,14 +2060,7 @@ fn dense_aa_two_hit_matches_buffered_units_and_state() {
         ));
         assert!(hits.is_empty());
         assert_eq!(before, fused.x_table());
-        assert!(fused.try_aa_two_hit(
-            &plan.lookup,
-            ranges,
-            frame.frame,
-            23,
-            subject,
-            &mut hits,
-        ));
+        assert!(fused.try_aa_two_hit(&plan.lookup, ranges, frame.frame, 23, subject, &mut hits,));
         assert_eq!(hits, expected, "unit {unit}");
         assert_eq!(fused.x_table(), buffered.x_table(), "unit {unit}");
         total += hits.len();

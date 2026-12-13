@@ -512,6 +512,11 @@ fn bf_scans_equal_the_reference_scans() {
                     assert_eq!(cell, short_state(full, window as u32));
                 }
                 if pp.x_unit_sent(&unit, &inp) {
+                    // These generated groups have unique query positions
+                    // per word and at most six contexts. Exercise the
+                    // prepared scan against every original diagonal.
+                    let chains = group.short.get().unwrap().as_ref().unwrap();
+                    assert!(chains.starts.get().is_some_and(Option::is_some));
                     assert_eq!((offset, chunk.length + 2), (0, s_frame.aa_seq.len()));
                     assert_eq!(s_frame.aa_seq[0], 0);
                     assert_eq!(s_frame.aa_seq[chunk.length + 1], 0);

@@ -26,6 +26,17 @@ use crate::utils::threading::SearchPool;
 
 const MAX_LANES: usize = 4;
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
+// The reports are always consumed in input order. Keep the *same* pool
+// for both searches, including nested work on their database blocks.
+fn psi_pair<T: Send>(
+    pool: &SearchPool<'_>,
+    work: impl Fn(usize, &SearchPool<'_>) -> T + Sync,
+) -> Vec<T> {
+    let (left, right) = pool.install(|| rayon::join(|| work(0, pool), || work(1, pool)));
+    vec![left, right]
+}
+
 /// A plain BL_ORD_ID database has no parsed subject identifiers for the run's scope
 /// to resolve. Rule out header reads that can post once per process, or load taxonomy.
 /// A failed preflight is only a reason to keep the original driver, never a search error.
@@ -121,7 +132,12 @@ pub(super) fn eligible(
 #[derive(Default)]
 struct Report {
     bytes: Vec<u8>,
-    actions: Vec<(Action, usize)>,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
+    // One row has many short insertions. Keep their individual lengths
+    // and flush boundaries in two bytes each. Long writes (including
+    // diagnostics) use a separate length in the same order.
+    actions: Vec<(Action, u8)>,
+    long_lengths: Vec<u32>,
     overflow: bool,
     converged: bool,
 }
@@ -136,7 +152,7 @@ enum Action {
 
 impl Report {
     const MAX_BYTES: usize = 256 * 1024;
-    const MAX_ACTIONS: usize = 16 * 1024;
+    const MAX_ACTIONS: usize = 120 * 1024;
 
     fn record(&mut self, action: Action, bytes: &[u8]) {
         if self.overflow
@@ -147,7 +163,11 @@ impl Report {
             return;
         }
         self.bytes.extend_from_slice(bytes);
-        self.actions.push((action, self.bytes.len()));
+        let len = bytes.len().min(usize::from(u8::MAX)) as u8;
+        if len == u8::MAX {
+            self.long_lengths.push(bytes.len() as u32);
+        }
+        self.actions.push((action, len));
     }
 
     fn replay(self, outputs: &mut ReportOutputs<'_>) -> Result<()> {
@@ -155,7 +175,14 @@ impl Report {
         {
             let mut writer = crate::cli::NcbiOstream::sink(&mut outputs.formats[0].sink)?;
             let mut start = 0;
-            for (action, end) in self.actions {
+            let mut long = self.long_lengths.into_iter();
+            for (action, len) in self.actions {
+                let end = start
+                    + if len == u8::MAX {
+                        long.next().expect("long insertion") as usize
+                    } else {
+                        usize::from(len)
+                    };
                 let bytes = &self.bytes[start..end];
                 match action {
                     Action::Output => writer.write_all(bytes)?,
@@ -244,7 +271,11 @@ pub(super) fn drive(
     // coordinates its iterations with another, so the first scan (a matrix
     // search) and later PSSM searches can both use the same Rayon workers.
     let psi = args.app == BlastpApp::Psiblast;
-    let width = if psi { 2 } else { pool.threads().min(MAX_LANES) };
+    let width = if psi {
+        2
+    } else {
+        pool.threads().min(MAX_LANES)
+    };
     while first < batches {
         let count = (batches - first).min(width);
         if count == 1 || crate::ncbi_exception::main_diag_failbit() {
@@ -291,8 +322,7 @@ pub(super) fn drive(
             (!report.overflow).then_some(report)
         };
         let reports = if psi {
-            let (left, right) = pool.install(|| rayon::join(|| work(0, pool), || work(1, pool)));
-            vec![left, right]
+            psi_pair(pool, work)
         } else {
             pssm_hooks::joined::coordinate(database, pool, count, work)
         };

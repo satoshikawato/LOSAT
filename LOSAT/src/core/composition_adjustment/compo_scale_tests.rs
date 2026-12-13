@@ -156,3 +156,48 @@ fn all_zero_ratios_are_those_at_most_epsilon() {
     row[7] = 0.00011;
     assert!(!freq_ratios_all_zeros(&[row]));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:403-415,1025-1050,1104-1158
+#[test]
+fn prepared_pssm_matches_every_cell_and_ratio_across_subjects() {
+    let mut info = PosMatrixInfo {
+        start_freq_ratios: Vec::new(),
+        start_matrix: Vec::new(),
+        ungapped_lambda: 0.01,
+        gapped_k: 0.04,
+    };
+    for i in 0..37 {
+        let mut ratios = [1.0; BLASTAA_SIZE];
+        let mut start = [-120; BLASTAA_SIZE];
+        for j in 0..BLASTAA_SIZE {
+            ratios[j] = match (i * 3 + j) % 13 {
+                0 => 0.0,
+                1 => -0.0,
+                2 => 1.0,
+                n => n as f64 / 5.0,
+            };
+            if (i + j * 3) % 5 == 0 {
+                start[j] = 55;
+            }
+        }
+        start[ncbistdaa::STOP as usize] = -(i as i32);
+        info.start_freq_ratios.push(ratios);
+        info.start_matrix.push(start);
+    }
+    let prepared = PreparedPssmScale::new(&info).unwrap();
+    let mut actual = vec![[999; BLASTAA_SIZE]; 38];
+    for index in 0..20 {
+        let mut probs = [0.0; BLASTAA_SIZE];
+        for (j, &letter) in TRUE_CHAR_POSITIONS.iter().enumerate() {
+            probs[letter] = ((j + index) % 20 + 1) as f64 / 210.0;
+        }
+        let mut expected = vec![[999; BLASTAA_SIZE]; 38];
+        let original = pssm_composition_based_stats::<XDropRedo>(&mut expected, &info, &probs);
+        let cached = prepared.adjust(&mut actual, &probs);
+        assert_eq!(original.to_bits(), cached.to_bits());
+        assert_eq!(expected, actual);
+    }
+    info.start_freq_ratios
+        .resize(PreparedPssmScale::MAX_ROWS + 1, [1.0; BLASTAA_SIZE]);
+    assert!(PreparedPssmScale::new(&info).is_none());
+}

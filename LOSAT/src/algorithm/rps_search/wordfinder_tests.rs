@@ -562,11 +562,15 @@ fn shared_score_rows_preserve_raw_hsps_with_and_without_diagonal_collisions() {
         let mut b = RpsWordScratch::new(Default::default());
         let mut c = RpsWordScratch::new(Default::default());
         let mut d = RpsWordScratch::new(Default::default());
-        c.prepare_for(count, count as i32, window, 9_000);
-        d.prepare_for(count, count as i32, window, 9_000);
         a.prepare_for(count, count as i32, window, 9_000);
         b.prepare_for(count, count as i32, window, 9_000);
         for len in [240, 9_000, 239] {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-62
+            // Re-size only the packed workers, alternating a ring with
+            // NCBI's full colliding table and then returning to the ring.
+            c.prepare_for(count, count as i32, window, len);
+            d.prepare_for(count, count as i32, window, len);
+            assert_eq!(c.diag.array.len(), if len == 9_000 { 16_384 } else { 4_096 });
             let mut frame = vec![20; len];
             frame[..36].fill(1);
             frame[len - 45..].fill(1);

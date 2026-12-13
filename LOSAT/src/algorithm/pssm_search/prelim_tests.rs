@@ -36,3 +36,50 @@ fn pssm_triplet_hit_matches_scalar_across_signed_boundaries() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99
+#[test]
+fn psi_first_pass_keeps_narrow_inline_and_overflow_chain_order() {
+    let mut cells = vec![BackboneCell16::default(); 1 << 15];
+    cells[1057] = BackboneCell16 {
+        num_used: 5,
+        entries: [0, 0, 0],
+    };
+    cells[2114] = BackboneCell16 {
+        num_used: 3,
+        entries: [1022, 5, 0],
+    };
+    let mut pv = vec![0u32; 1024];
+    for key in [1057usize, 2114] {
+        pv[key >> 5] |= 1 << (key & 31);
+    }
+    let table = BlastAaLookupTable {
+        backbone: cells.into(),
+        overflow: vec![4u16, 2, 1, 3, 0].into(),
+        pv,
+        frame_bases: vec![0],
+        num_contexts: 1,
+        query_length: 1025,
+        word_length: 3,
+        alphabet_size: BLASTAA_SIZE as i32,
+        charsize: 5,
+        mask: 0x7fff,
+        longest_chain: 5,
+        threshold: 11,
+        row_max: Vec::new(),
+    };
+    let packed = PackedTriplets::narrow(&table, 40).unwrap();
+    let mut subject = vec![1; 67];
+    subject.extend_from_slice(&[2; 132]);
+    let mut got = Vec::new();
+    packed.scan(&subject, |q, s| got.push((q, s)));
+    let mut expected = Vec::new();
+    for (s, word) in subject.windows(3).enumerate() {
+        let key = word.iter().fold(0usize, |k, &x| (k << 5) | usize::from(x));
+        for &q in table.backbone[key].hits(&table.overflow) {
+            expected.push((i32::from(q), s as i32));
+        }
+    }
+    assert_eq!(got, expected);
+    assert!(PackedTriplets::narrow(&table, 0).is_none());
+}

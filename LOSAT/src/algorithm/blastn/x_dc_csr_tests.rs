@@ -639,7 +639,9 @@ fn ranked_runs_match_every_ordered_pair_at_all_phases_and_tails() {
             };
             let head = csr.x_packed().unwrap();
             assert_eq!(head.inline, inline);
-            for len in [0usize, 10, 11, 12, 13, 14, 15, 16, 139, 480, 5089, 5090, 5091, 5092] {
+            for len in [
+                0usize, 10, 11, 12, 13, 14, 15, 16, 139, 480, 5089, 5090, 5091, 5092,
+            ] {
                 let packed = &subject[..len.div_ceil(4)];
                 for step in [1, 2, 3, 4, 5, 16, 17, 20] {
                     let mut got = Vec::new();

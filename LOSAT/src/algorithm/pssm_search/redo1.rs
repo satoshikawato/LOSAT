@@ -508,37 +508,55 @@ impl PssmRedo1<'_> {
             .iter()
             .map(|_| BlastCompoHeap::new(self.hitlist_size, self.inclusion_ethresh))
             .collect();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:788-800,3093-3110
+        // The X-drop redo consumes subjects in the already sorted order.
+        // Keep one reusable expansion buffer instead of materializing a
+        // second hit list and a separate allocation for every subject.
+        let mut hsps: Vec<BlastpPreliminaryHsp> = Vec::new();
         for q_idx in 0..preliminary_hit_lists.len() {
-            // A list's HSPs as the redo reads them (`s_ResultHspToDistinctAlign`), with its
-            // subject and best e-value, in the order of the sorted preliminary hit list.
-            let matches = take_preliminary_matches(
-                &mut preliminary_hit_lists[q_idx],
-                &mut compact_hit_lists[q_idx],
-            );
+            let count = compact_hit_lists[q_idx]
+                .as_ref()
+                .map(|list| list.hsplist_count)
+                .or_else(|| {
+                    preliminary_hit_lists[q_idx]
+                        .as_ref()
+                        .map(|list| list.hsplist_count)
+                })
+                .unwrap_or(0);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3254-3258,3525-3532
             // Only the immutable initial matrix is shared across matches.
             // Keep early termination, the previous adjusted matrix and heap
             // updates on the original, sequential path.
-            if matches.len() > 1 && run.prepared.is_none() {
+            if count > 1 && run.prepared.is_none() {
                 run.prepared = PreparedPssmScale::new(self.info);
             }
-            for (oid, best_evalue, hsps) in matches {
-                if hsps.is_empty() {
-                    continue;
-                }
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3532
-                if early_termination(best_evalue, &heaps) {
-                    continue;
+            let mut redo = |oid, best_evalue, hsps: &[BlastpPreliminaryHsp]| -> Result<()> {
+                if hsps.is_empty() || early_termination(best_evalue, &heaps) {
+                    return Ok(());
                 }
                 let Some((hsp_list, best_score, best_evalue)) =
-                    self.redo_match(&mut run, oid, &hsps)?
+                    self.redo_match(&mut run, oid, hsps)?
                 else {
-                    continue;
+                    return Ok(());
                 };
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3705-3720
                 let heap = &mut heaps[q_idx];
                 if heap.would_insert(best_evalue, best_score, oid) {
                     heap.insert(hsp_list, best_evalue, best_score, oid);
+                }
+                Ok(())
+            };
+            if let Some(hit_list) = compact_hit_lists[q_idx].take() {
+                for list in hit_list.hsplist_array.into_iter().take(count) {
+                    hsps.clear();
+                    hsps.extend(list.hsps.iter().map(|hsp| hsp.hsp));
+                    redo(list.oid, list.best_evalue, &hsps)?;
+                }
+            } else if let Some(hit_list) = preliminary_hit_lists[q_idx].take() {
+                for list in hit_list.hsplist_array.into_iter().take(count) {
+                    hsps.clear();
+                    hsps.extend(list.hsps.iter().map(super::traceback0::preliminary_hsp));
+                    redo(list.oid, list.best_evalue, &hsps)?;
                 }
             }
         }
@@ -617,7 +635,7 @@ impl PssmRedo1<'_> {
 
 /// Extracts one query's preliminary matches (subject OID, best e-value and preliminary HSPs)
 /// in the order of its sorted preliminary hit list, taking the list from `compact` or `full`:
-/// one body for `PssmRedo1::run` and `smith_waterman::PssmSwRedo::run`.
+/// `smith_waterman::PssmSwRedo::run` needs to retain the list for its own traversal.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:788-800
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110

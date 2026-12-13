@@ -580,27 +580,39 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
         Ok(())
     );
     assert_eq!(seen.of(1, 1).map(FoundBioseq::length), Some(10));
-    // Two queries whose handles are alike for the id (neither holds its own handle, both of its
-    // version): NCBI's pick follows the addresses of their records, and LOSAT keeps its refusal.
-    let alike = [
-        (believed("gb|AB000011.1|NAMEQ"), &b"one"[..], 10),
-        (believed("gb|AB000011.1|"), &b"again"[..], 12),
-    ];
+    // Two queries that the id matches weakly, neither better (neither holds its own handle, both
+    // of its version): NCBI's set walks the packed `gb|AB000011.1|` before the named one, which it
+    // takes last, in either order of the records (decision KB-60-FOLD of line RG-KB item b5-2:
+    // `QueryIndex::first_added` asks the one owner of that walk, `weak_match_choice_of`; before
+    // the fold no handle better than every other left the holder open, `NoHolder`).
     let other = id("gb|AB000011.1|OTHER");
     let other_keys = crate::seqid::relation::ReportedKeys::of(&other, None);
-    let mut seen = FoundShown::default();
-    assert_eq!(
-        seen.note(
-            0,
-            1,
-            (&other_keys, &other),
-            0..usize::MAX,
-            0..usize::MAX,
-            records(&alike),
-            true
-        ),
-        Err(NotNoted::NoHolder)
-    );
+    for alike in [
+        [
+            (believed("gb|AB000011.1|NAMEQ"), &b"one"[..], 10),
+            (believed("gb|AB000011.1|"), &b"again"[..], 12),
+        ],
+        [
+            (believed("gb|AB000011.1|"), &b"again"[..], 12),
+            (believed("gb|AB000011.1|NAMEQ"), &b"one"[..], 10),
+        ],
+    ] {
+        let mut seen = FoundShown::default();
+        assert_eq!(
+            seen.note(
+                0,
+                1,
+                (&other_keys, &other),
+                0..usize::MAX,
+                0..usize::MAX,
+                records(&alike),
+                true
+            ),
+            Ok(())
+        );
+        // The named record's length.
+        assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(10));
+    }
     // The caller does not have every query of the span.
     let once = [(believed("gb|AAQ00001.1|"), &b"one"[..], 10)];
     let mut seen = FoundShown::default();

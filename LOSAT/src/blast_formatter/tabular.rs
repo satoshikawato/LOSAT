@@ -1386,8 +1386,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// (none for a query location that the database holds, which only the database's loader
     /// gives, or that no place holds), by the one rule of Bioseqs added one by one
     /// (`ScopeIndex::finds_added`: the first added of those that hold `id`'s own handle, else of
-    /// the handles that `id` matches weakly the better one's first added); several where two
-    /// handles are alike.
+    /// the handles that `id` matches weakly the first added of the one that NCBI's walk takes,
+    /// `seqid::relation::weak_match_choice`); several where that walk ends at two.
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.queries_holding_at(id, None)
     }

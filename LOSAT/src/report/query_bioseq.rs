@@ -633,12 +633,12 @@ impl SpanHolders {
     /// The holder that NCBI's scope finds for `id` where the keys of the span's records find
     /// several (a query file that repeats an id, read with `-parse_deflines`): its reader adds
     /// the records to the scope one by one, in the input's order, the skipped ones too, and the
-    /// scope finds the first added that holds the id's own handle, else the better weak handle's
-    /// first added (`QueryIndex::first_added`, the rule that `blast_formatter`'s query Bioseqs
-    /// follow; probe `m53/b5` of line RG-KB item b-5: the first record's title and letters, rc
-    /// 0). `None` where two handles are alike (NCBI's choice follows the addresses of their
-    /// records), and where it would be a searched query past the skipped records that the
-    /// holders hold (`found_holder`).
+    /// scope finds the first added that holds the id's own handle, else the first added of the
+    /// weak handle that NCBI's walk of its set takes (`QueryIndex::first_added`, the rule that
+    /// `blast_formatter`'s query Bioseqs follow; probe `m53/b5` of line RG-KB item b-5: the first
+    /// record's title and letters, rc 0). `None` where that walk ends at two records (NCBI's
+    /// choice follows the addresses of their records), and where it would be a searched query
+    /// past the skipped records that the holders hold (`found_holder`).
     fn first_added<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,

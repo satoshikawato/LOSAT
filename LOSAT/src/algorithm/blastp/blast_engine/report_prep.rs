@@ -423,7 +423,8 @@ impl<'a> MakingScope<'a> {
     /// `records` and `-parse_deflines`); `Some(None)`: none that the numbered scope names. Where
     /// the numbered scope's keys find several records (a query file that repeats an id), the
     /// first added as NCBI's scope finds it (`QueryIndex::first_added`; decision XT-X7-2g,
-    /// settled by item b5-2 of line RG-KB), `Found::Several` where two handles are alike.
+    /// settled by item b5-2 of line RG-KB), `Found::Several` where NCBI's walk of the handles
+    /// ends at two records (`seqid::relation::weak_match_choice`).
     pub(super) fn lookup(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,

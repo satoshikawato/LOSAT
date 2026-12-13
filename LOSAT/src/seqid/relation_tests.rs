@@ -248,10 +248,11 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
         first_added(&named, "gb|AB000011.1|NAMEQ"),
         Some(Finds::One(0))
     );
-    // Neither holds its handle and both are of its version: NCBI's pick follows its set's order.
+    // Neither holds its handle and both are of its version: NCBI's pick follows its set's order,
+    // the packed `gb|AB000011.1|` before the named one, which it takes last (decision KB-60-FOLD).
     assert_eq!(
         first_added(&named, "gb|AB000011.1|OTHER"),
-        Some(Finds::Several)
+        Some(Finds::One(0))
     );
     let unpacked = ["gb|ABCDE12345.1|", "emb|ABCDE12345.1|"].map(id);
     assert_eq!(
@@ -305,6 +306,104 @@ fn finds_added_leaves_the_choice_open_where_a_name_may_match() {
     // A name that does not pack matches surely: two trees, neither better.
     let not_packed = ["pir||ABXY", "gb|ABXY.1|"].map(id);
     assert_eq!(first_added(&not_packed, "pir|ABXY|"), Some(Finds::Several));
+}
+
+// Decision KB-60-FOLD of line RG-KB item b5-2 (Owner-delegated 2026-09-29/10-07): the query
+// Bioseqs added one by one take NCBI's walk of the handles that an id matches weakly from the one
+// owner of that choice (`weak_match_choice_of`), as `blast_formatter`'s `-subject` Bioseqs do. Its
+// set orders the handles by packed value (`CSeq_id_Handle::operator<`): a packed accession (no
+// name, no release) before a named one, which the walk takes last where the one taken before is
+// not better than it (one version, or another tree). Without the fold each of these is `Several`:
+// `AddedHandles::finds` took only a handle better than every other (`better_handle`), and none is.
+#[test]
+fn finds_added_takes_the_handle_that_ncbi_s_walk_ends_at() {
+    // One version with a name and without, in either order: the named record.
+    let named = ["gb|AB000011.1|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(first_added(&named, "gb|AB000011|"), Some(Finds::One(0)));
+    let plain_first = ["gb|AB000011.1|", "gb|AB000011.1|NAMEQ"].map(id);
+    assert_eq!(
+        first_added(&plain_first, "gb|AB000011|"),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        first_added(&plain_first, "gb|AB000011.1|OTHER"),
+        Some(Finds::One(1))
+    );
+    // Two trees, the later version packed: no handle is better than the other's, and the named
+    // one comes last.
+    let trees = ["tpg|AB000011.2|", "gb|AB000011.1|NAMEQ"].map(id);
+    assert_eq!(first_added(&trees, "gb|AB000011|"), Some(Finds::One(1)));
+    let trees = ["gb|AB000011.1|NAMEQ", "tpg|AB000011.2|"].map(id);
+    assert_eq!(first_added(&trees, "gb|AB000011|"), Some(Finds::One(0)));
+    // One tree, the later version named: it is better, as before the fold.
+    let better = ["gb|AB000011.2|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(first_added(&better, "gb|AB000011|"), Some(Finds::One(0)));
+    // Two unpacked handles of two trees: their order follows addresses, still `Several`.
+    let unpacked = ["gb|ABCDE12345.1|", "tpg|ABCDE12345.1|NAMEQ"].map(id);
+    assert_eq!(
+        first_added(&unpacked, "gb|ABCDE12345|"),
+        Some(Finds::Several)
+    );
+    // Every handle's first Bioseq is one record: that record, in each order of the handles (a
+    // record of `gb|AB000011.1|` and `tpg|AB000011.1|`, one packed value, then a repeat of the
+    // `gb` id); and where a `pir` name that may match is that record's too.
+    let find = |bioseqs: &[&[&str]], sought: &str| {
+        let ids: Vec<Vec<ParsedSeqId>> = bioseqs
+            .iter()
+            .map(|texts| texts.iter().map(|&text| id(text)).collect())
+            .collect();
+        let mut index = ScopeIndex::default();
+        for (item, each) in ids.iter().enumerate() {
+            for held in each {
+                index.add(item, held);
+            }
+        }
+        let sought = id(sought);
+        index.finds_added(
+            (&OwnKeys::of(&sought), &sought),
+            NameBlockers::Unknown,
+            &std::cell::OnceCell::new(),
+            || {
+                ids.iter()
+                    .enumerate()
+                    .flat_map(|(item, each)| each.iter().map(move |held| (item, held)))
+            },
+            |item: usize| ids[item].iter(),
+        )
+    };
+    let one_record: &[&[&str]] = &[&["gb|AB000011.1|", "tpg|AB000011.1|"], &["gb|AB000011.1|"]];
+    assert_eq!(find(one_record, "gb|AB000011|"), Some(Finds::One(0)));
+    let two_records: &[&[&str]] = &[&["gb|AB000011.1|"], &["tpg|AB000011.1|"]];
+    assert_eq!(find(two_records, "gb|AB000011|"), Some(Finds::Several));
+    let maybe: &[&[&str]] = &[&["gb|AB12.1|", "pir||AB12"], &["gb|AB12.1|"]];
+    assert_eq!(find(maybe, "pir|AB12|"), Some(Finds::One(0)));
+    let maybe_elsewhere: &[&[&str]] = &[&["gb|AB12.1|"], &["pir||AB12"]];
+    assert_eq!(find(maybe_elsewhere, "pir|AB12|"), Some(Finds::Several));
+}
+
+// The walk where NCBI's set may or may not hold a handle (`weak_match_choice_of`, `sure` false):
+// a holder only where every set ends at it, none where a walk may take no handle; with every
+// handle sure it is `weak_match_choice`.
+#[test]
+fn a_weak_match_that_may_be_held_leaves_the_choice_open() {
+    let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
+    let choice = |ids: &[ParsedSeqId], holders: &[usize], sure: &[bool]| {
+        let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
+        weak_match_choice_of(&held, |at| sure[at])
+    };
+    let versions = ids(&["gb|LOCUSV.1|", "gb|LOCUSV.3|"]);
+    assert_eq!(choice(&versions, &[0, 1], &[true, true]), Some(1));
+    // The better one may be missing: then the other.
+    assert_eq!(choice(&versions, &[0, 1], &[true, false]), None);
+    // The worse one may be missing: the better wins either way.
+    assert_eq!(choice(&versions, &[0, 1], &[false, true]), Some(1));
+    // Only a handle that may be held: a walk may take none.
+    assert_eq!(choice(&versions[..1], &[0], &[false]), None);
+    assert_eq!(choice(&[], &[], &[]), None);
+    // A packed handle, then a name of another tree that may be held: one holder or two.
+    let packed_then_name = ids(&["gb|AB12.1|", "pir||AB12"]);
+    assert_eq!(choice(&packed_then_name, &[0, 1], &[true, false]), None);
+    assert_eq!(choice(&packed_then_name, &[3, 3], &[true, false]), Some(3));
 }
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and

@@ -453,6 +453,84 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
     );
 }
 
+/// Item WKF-L3 of line RG-F3, review 1 M1: a query location's own Seq-id makes no record before
+/// the `-subject` Bioseqs' adds (`x_ExtractQueries` keeps the location; cells `LxU_gp` and
+/// `LxU_pg`, NCBI BLAST+ 2.17.0 rc 0, each twice): of the `-subject` Bioseqs `gb||AB12` and
+/// `prf||AB12`, `pir|AB12|` finds the last added, also after a location `gb||AB12`.
+#[test]
+fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let gb = "genbank { name \"AB12\" }";
+    let prf = "prf { name \"AB12\" }";
+    let locs = [gb, "pir { accession \"AB12\" }"].map(|id| {
+        let text = format!("Seq-loc ::= whole {id}");
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    });
+    let queries = Queries::SeqLocList(locs.into());
+    let pir = queries.seq_locs().nth(1).unwrap().choice().1.seq_id();
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let inputs = ScopeInputs {
+        database: None,
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format: super::super::refusals::TABULAR_FORMATS,
+    };
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {id} }}, descr {{ title \"t\" }}, inst {{ repr raw, mol aa, \
+             length {}, seq-data ncbieaa \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    for order in [[gb, prf], [prf, gb]] {
+        let text = format!(
+            "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
+            seq(order[0], "MKVL"),
+            seq(order[1], "MKVW")
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+        assert!(posts.is_empty(), "{posts:?}");
+        let value = value.unwrap();
+        let set = V::new(named::BIOSEQ_SET, &value);
+        let subjects: Vec<Bioseq<'_>> = (0..2)
+            .map(|n| {
+                let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+                Bioseq::of(item.choice().1)
+            })
+            .collect();
+        let Located::Found(entries) = located_queries(&inputs, &subjects, &queries).unwrap() else {
+            panic!("both locations name a -subject Bioseq ({order:?})");
+        };
+        let place = |entry: &QueryEntry<'_>| entry.bioseq().map(Bioseq::place);
+        let gb_at = usize::from(order[0] != gb);
+        assert_eq!(
+            place(&entries[0]),
+            Some(subjects[gb_at].place()),
+            "{order:?}"
+        );
+        assert_eq!(place(&entries[1]), Some(subjects[1].place()), "{order:?}");
+        let scope = ScopeBioseqs::new(&entries, &subjects, &loaders);
+        assert_eq!(
+            scope.subjects_holding(pir),
+            Some(Finds::One(1)),
+            "{order:?}"
+        );
+        let query = entries
+            .iter()
+            .position(|entry| place(entry) == Some(subjects[1].place()));
+        assert_eq!(
+            scope.queries_holding(pir),
+            query.map(Finds::One),
+            "{order:?}"
+        );
+    }
+}
+
 #[test]
 fn loader_run_defers_indexing_until_next_object_and_tracks_gb_families() {
     let format = super::super::refusals::TABULAR_FORMATS;

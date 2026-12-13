@@ -786,7 +786,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 170] = [
+const REFUSED_ROWS: [RefusedRow; 171] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -981,6 +981,16 @@ const REFUSED_ROWS: [RefusedRow; 170] = [
     RefusedRow {
         program: "blast_formatter",
         name: "wkfl3_M2_c",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    // The same tie in the second object after a first object that LOSAT writes as NCBI does: the
+    // refusal comes after the first object's rows (`refused/wkfl3_M8_c.out`, NCBI's first lines).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_M8_c",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

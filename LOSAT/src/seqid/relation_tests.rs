@@ -1418,31 +1418,29 @@ fn group_picks_end_where_some_order_of_the_group_ends() {
 }
 
 // Item WKF-L3 of line RG-F3: a record's rank is that of the first Seq-id of its info (a packed
-// accession's family shares one), the next where the moment it is made is known, none where not;
+// accession's family shares one), the next rank; none past the first archive object;
 // `AddedHandles::finds` walks the handles in those ranks (`P_pge`: `emb||AB12`, made last).
 #[test]
 fn handle_ranks_follow_the_first_seq_id_of_each_record() {
     let mut ranks = HandleRanks::default();
-    ranks.add(&id("lcl|first"), true);
-    ranks.add(&id("prf||AB12"), true);
-    ranks.add(&id("gb|AB000011.1|"), true);
-    ranks.add(&id("emb||AB12"), false);
-    ranks.add(&id("prf||AB12"), false);
-    ranks.add(&id("emb||AB12"), true);
+    ranks.add(&id("lcl|first"));
+    ranks.add(&id("prf||AB12"));
+    ranks.add(&id("gb|AB000011.1|"));
+    ranks.add(&id("emb||AB12"));
+    ranks.add(&id("prf||AB12"));
     assert_eq!(ranks.rank(&id("lcl|first")), None);
     assert_eq!(ranks.rank(&id("prf||AB12")), Some(0));
     assert_eq!(ranks.rank(&id("gb|AB000011.1|")), Some(1));
     assert_eq!(ranks.rank(&id("emb|AB000099.1|")), Some(1));
     assert_eq!(ranks.rank(&id("gb|AB000011.2|")), None);
-    assert_eq!(ranks.rank(&id("emb||AB12")), None);
+    assert_eq!(ranks.rank(&id("emb||AB12")), Some(2));
     assert_eq!(HandleRanks::default().rank(&id("prf||AB12")), None);
+    let later = HandleRanks::of(false, [&id("prf||AB12")]);
+    assert_eq!(later.rank(&id("prf||AB12")), None);
     let added = ["prf||AB12", "gb|AB12.1|", "emb||AB12"].map(id);
     let ids_of = |item: usize| [&added[item]];
     let handles = AddedHandles::new(added.iter().enumerate(), ids_of);
-    let mut made = HandleRanks::default();
-    for each in &added {
-        made.add(each, true);
-    }
+    let made = HandleRanks::of(true, &added);
     let held = crate::seqid::mask_handle::UnpackedAccessions::of([]);
     let blockers = NameBlockers::Known(&held, held.now());
     let sought = id("pir|AB12|");

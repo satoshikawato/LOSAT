@@ -1344,25 +1344,22 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166, 202-209, 235-240
+    // NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:155-160, 262-266
     /// The ranks of the records of the handles that NCBI's process makes for the request
-    /// (`relation::HandleRanks`), as it makes them: the queries' (`x_ExtractQueries`: each query
-    /// Bioseq's ids, in order; a query location's Seq-id, made at a moment not known), then the
-    /// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`); none past the run's
-    /// first object (`first_object`). Made once, by the first lookup that needs them.
+    /// (`relation::HandleRanks`), as it makes them: the query Bioseqs' ids (`x_ExtractQueries`:
+    /// each query Bioseq's, in order), then the `-subject` Bioseqs' ids, in order
+    /// (`s_ConvertSubjects2TSeqLocVector`); none past the run's first object (`first_object`). A
+    /// query location's Seq-id makes no record there (`CBlastSearchQuery` keeps the location); its
+    /// lookups make one later, which no Bioseq holds, unless a `-subject` Bioseq's add made it: so
+    /// it ranks no handle that a lookup takes (line RG-F3 item WKF-L3, review 1 M1: cells
+    /// `LxU_gp`, `LxU_pg`). Made once, by the first lookup that needs them.
     fn handle_ranks(&self) -> &HandleRanks {
         self.ranks.get_or_init(|| {
-            let queries = self.queries.iter().flat_map(|query| {
-                let bioseq = query.location.is_none().then(|| query.bioseq()).flatten();
-                (query.location.iter().map(|id| (id, false))).chain(
-                    bioseq
-                        .into_iter()
-                        .flat_map(Bioseq::ids)
-                        .map(|id| (id, true)),
-                )
-            });
-            let subjects = (self.subjects.iter())
-                .flat_map(|bioseq| bioseq.ids())
-                .map(|id| (id, true));
+            let queries = (self.queries.iter())
+                .filter(|query| query.location.is_none())
+                .filter_map(QueryEntry::bioseq)
+                .flat_map(Bioseq::ids);
+            let subjects = self.subjects.iter().flat_map(|bioseq| bioseq.ids());
             HandleRanks::of(self.first_object, queries.chain(subjects))
         })
     }
@@ -1539,7 +1536,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.with_blockers(|blockers| self.subjects_holding_with(id, blockers))
     }
 
-    /// `subjects_holding` of a lookup whose handles' unpacked accessions are `blockers`.
+    /// `subjects_holding` of a lookup whose handles' unpacked accessions are `blockers`: what the
+    /// `-subject` Bioseqs' keys find (`subject_ids`), and where those find several, NCBI's walk of
+    /// the handles that `id` matches weakly (`AddedHandles::finds` over `subject_handles`) in the
+    /// ranks of the request's records (`handle_ranks`). The one lookup of the `-subject` Bioseqs,
+    /// of the rows and of the query locations ([`located_queries`]).
     fn subjects_holding_with(&self, id: &ParsedSeqId, blockers: NameBlockers<'_>) -> Option<Finds> {
         match self.subject_ids.finds_with(id, blockers) {
             Some(Finds::Several) => self
@@ -4341,11 +4342,13 @@ pub(super) fn located_queries<'r>(
         })
     };
     let Some((name, db)) = database else {
-        let index = scope_index(subjects.iter().copied());
+        // The scope of the `-subject` Bioseqs alone (no query Bioseq: the queries are these
+        // locations), whose lookup (`ScopeBioseqs::subjects_holding_with`) answers each location.
+        let scope = ScopeBioseqs::new(&[], subjects, inputs.loaders);
         // The handles at these lookups (line RG-F3 item WKF, probe R2s): the `-subject`
         // Bioseqs' ids and the query locations' (`start_handles`), kept where a `-subject`
         // Bioseq has a name alone, of those names' trees (`ScopeBioseqs::handles`).
-        let trees = index.only_name_trees();
+        let trees = scope.subject_ids.only_name_trees();
         let handles = (trees != 0).then(|| {
             let mut held = UnpackedAccessions::in_trees(
                 trees,
@@ -4360,29 +4363,10 @@ pub(super) fn located_queries<'r>(
         let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
             NameBlockers::Known(held, held.now())
         });
-        // Where the keys find several `-subject` Bioseqs: their handles, and the ranks of the
-        // records that the query locations' Seq-ids (at a moment not known) and then the
-        // `-subject` Bioseqs' ids made (`ScopeBioseqs::handle_ranks`), made once.
-        let mut tie: Option<(AddedHandles, HandleRanks)> = None;
         let mut out = Vec::new();
         for id in ids() {
             let id = id?;
-            let found = match index.finds_with(id, blockers) {
-                Some(Finds::Several) => {
-                    let (handles, ranks) = tie.get_or_insert_with(|| {
-                        let located = ids().filter_map(|id| id.ok()).map(|id| (id, false));
-                        let held = subjects.iter().flat_map(|b| b.ids()).map(|id| (id, true));
-                        let first = inputs.loaders.first_object();
-                        (
-                            subject_handles(subjects),
-                            HandleRanks::of(first, located.chain(held)),
-                        )
-                    });
-                    handles.finds(id, blockers, ranks, |at| subjects[at].ids())
-                }
-                found => found,
-            };
-            match found {
+            match scope.subjects_holding_with(id, blockers) {
                 Some(Finds::One(at)) => {
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
@@ -4594,7 +4578,12 @@ fn subject_header_texts(
             Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
             None => match scope.subjects_holding(id) {
                 Some(Finds::One(at)) => scope.subjects[at],
-                _ => {
+                None => {
+                    return Err(refused(
+                        "a subject id that names no -subject Bioseq of the request",
+                    ))
+                }
+                Some(Finds::Several) => {
                     return Err(refused(&format!(
                         "a subject id that names several -subject Bioseqs, {PICKED_BY_ADDRESS}"
                     )))

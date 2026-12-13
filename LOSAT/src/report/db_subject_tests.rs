@@ -8331,6 +8331,95 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
     );
 }
 
+// Line PAUD PRE-FOUNDIN: the found subjects by key (`FoundSubjects`) give `found`, `found_in` and
+// `loaded_in` the answers of the scan of the reports that they replace (a test of the pair per
+// report of the range), for generated sets (empty, one pair, many reports of one key, random)
+// and every range of the reports around them (empty ones and a start past the end too; the
+// start inclusive, the end exclusive), keys absent too, and after `renamed`, which can give
+// two keys one name and drop others.
+#[test]
+fn found_subjects_by_key_answer_as_the_scan_of_the_reports() {
+    type Found = std::collections::HashSet<(usize, usize)>;
+    let scan_found = |found: &Found, report: usize, key: usize| {
+        !found.is_empty() && found.contains(&(report, key))
+    };
+    let scan_in = |found: &Found, mut reports: std::ops::Range<usize>, key: usize| {
+        !found.is_empty() && reports.any(|report| found.contains(&(report, key)))
+    };
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move |bound: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) as usize) % bound
+    };
+    let mut sets: Vec<Found> = vec![
+        Found::new(),
+        Found::from([(0, 0)]),
+        Found::from([(11, 5)]),
+        (0..12).map(|report| (report, 2)).collect(),
+        (0..12).step_by(3).map(|report| (report, 4)).collect(),
+    ];
+    for _ in 0..60 {
+        let pairs = 1 + next(40);
+        sets.push((0..pairs).map(|_| (next(12), next(7))).collect());
+    }
+    let check = |found: &Found, loads: &HitLoads, case: &str| {
+        for key in 0..9 {
+            assert!(loads.loaded(key), "{case} key {key}");
+            for report in 0..14 {
+                assert_eq!(
+                    loads.found(report, key),
+                    scan_found(found, report, key),
+                    "{case} report {report} key {key}"
+                );
+            }
+            for start in 0..14 {
+                for end in 0..14 {
+                    let old = scan_in(found, start..end, key);
+                    assert_eq!(
+                        loads.found_in(start..end, key),
+                        old,
+                        "{case} {start}..{end} key {key}"
+                    );
+                    assert_eq!(
+                        loads.loaded_in(start..end, key),
+                        !old,
+                        "{case} {start}..{end} key {key}"
+                    );
+                }
+            }
+        }
+    };
+    for (index, found) in sets.iter().enumerate() {
+        let pairs: Vec<(usize, usize)> = found.iter().copied().collect();
+        check(
+            found,
+            &HitLoads::default().finding(&pairs),
+            &format!("set {index}"),
+        );
+        // Given twice, in two parts: each pair kept once.
+        let (first, second) = pairs.split_at(pairs.len() / 2);
+        let loads = HitLoads::default()
+            .finding(&pairs)
+            .finding(second)
+            .finding(first);
+        check(found, &loads, &format!("set {index} twice"));
+        // Renamed: keys 0 and 1 named 1, key 3 dropped, the others kept.
+        let rename = |key: usize| match key {
+            0 | 1 => Some(1),
+            3 => None,
+            key => Some(key),
+        };
+        let renamed: Found = found
+            .iter()
+            .filter_map(|&(report, old)| Some((report, rename(old)?)))
+            .collect();
+        let loads = HitLoads::default().finding(&pairs).renamed(rename);
+        check(&renamed, &loads, &format!("set {index} renamed"));
+    }
+}
+
 // Line RG item X7-2a-2, step 0 (rows `db.hr2.bp.gmi3.b1.*`): batch 0 loads S2, whose second line
 // registers X in the loader's `m_Ids`; batch 1's scope finds S3 (Seq-align id X) as a query, batch
 // 2's does not. The found batch loads nothing of S3 and notes nothing for it (one by one and in its
@@ -11273,9 +11362,9 @@ fn a_subjects_record_is_checked_in_each_scope_that_reads_it() {
         [(Some(0), Some(h)), (Some(1), None)]
     );
     assert_eq!(record_scopes(&loads, 7, 0..2), [(None, None)]);
-    loads.found.insert((1, 0));
+    loads = loads.finding(&[(1, 0)]);
     assert_eq!(record_scopes(&loads, 0, 0..2), [(Some(0), Some(h))]);
-    loads.found.insert((0, 0));
+    loads = loads.finding(&[(0, 0)]);
     assert_eq!(record_scopes(&loads, 0, 0..2), [(None, None)]);
     // The holder in the first scope; the second's loads never read the subject.
     let mut loads = writing_loads();

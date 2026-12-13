@@ -26,6 +26,7 @@ const props = defineProps<{
 }>();
 
 const dragging = ref(false);
+const hasCounts = computed(() => props.sessionCounts.length > 0 || props.savedCounts.length > 0);
 
 const infmtField = computed(() => {
   const param = stageBlockParameter(props.state.description, props.state.stage, '-infmt');
@@ -52,9 +53,14 @@ function onDrop(event: DragEvent): void {
 
     <template v-if="state.stage === 'convert'">
       <div class="param-row">
-        <label class="param-label" for="wm-convert-select">
+        <component
+          :is="hasCounts ? 'label' : 'span'"
+          :id="hasCounts ? undefined : 'wm-convert-label'"
+          :for="hasCounts ? 'wm-convert-select' : undefined"
+          class="param-label"
+        >
           Counts file <OptionName class="flag" name="-in" />
-        </label>
+        </component>
         <ToolCountsPicker
           prefix="convert"
           :source="state.convertSource"
@@ -79,9 +85,14 @@ function onDrop(event: DragEvent): void {
   <fieldset v-if="state.stage === 'mask'" class="search-block" data-testid="wm-counts-block">
     <legend>Counts</legend>
     <div class="param-row">
-      <label class="param-label" for="wm-ustat-select">
+      <component
+        :is="hasCounts ? 'label' : 'span'"
+        :id="hasCounts ? undefined : 'wm-ustat-label'"
+        :for="hasCounts ? 'wm-ustat-select' : undefined"
+        class="param-label"
+      >
         Counts file <OptionName class="flag" name="-ustat" />
-      </label>
+      </component>
       <ToolCountsPicker
         prefix="ustat"
         :source="state.ustatSource"

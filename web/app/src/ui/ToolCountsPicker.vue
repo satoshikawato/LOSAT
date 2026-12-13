@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Shared counts-file picker row used by WindowMasker Convert (-in) and Mask (-ustat).
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import type { SessionCountsEntry } from '../application/coordinator';
 import type { ToolCountsChoice } from '../application/tool-draft';
 import { COUNTS_HOST, countsName } from '../domain/counts';
@@ -23,6 +23,7 @@ const emit = defineEmits<{
 }>();
 
 const fileInput = ref<HTMLInputElement | null>(null);
+const hasCounts = computed(() => props.sessionCounts.length > 0 || props.savedCounts.length > 0);
 
 function selectValue(choice: ToolCountsChoice): string {
   if (choice.kind === 'session') return `session:${choice.runId}:${choice.key}`;
@@ -54,7 +55,7 @@ function onFileChange(event: Event): void {
 
 <template>
   <div class="param-control wm-counts-pick">
-    <span v-if="sessionCounts.length > 0 || savedCounts.length > 0" class="select-clip">
+    <span v-if="hasCounts" class="select-clip">
       <select
         :id="`wm-${prefix}-select`"
         :value="selectValue(source)"
@@ -70,7 +71,15 @@ function onFileChange(event: Event): void {
         </option>
       </select>
     </span>
-    <button type="button" :data-testid="`wm-${prefix}-choose`" @click="fileInput?.click()">Choose file…</button>
+    <button
+      :id="`wm-${prefix}-choose`"
+      type="button"
+      :aria-labelledby="hasCounts ? undefined : `wm-${prefix}-choose wm-${prefix}-label`"
+      :data-testid="`wm-${prefix}-choose`"
+      @click="fileInput?.click()"
+    >
+      Choose file…
+    </button>
     <input
       ref="fileInput"
       class="visually-hidden"

@@ -74,6 +74,7 @@
 }
 
 :root {
+  color-scheme: light;
   /* Look B of the redesign (Owner, 2026-11-02, DW-33): a grey-blue ground (--page), white groups
      with a visible edge (--group, --border-strong), white controls, tables and outputs (--bg).
      Bands inside a group (toolbars, table heads) are --band. Text that can be used is at least
@@ -101,8 +102,10 @@
   --panel: #f3f8fa;
   /* The accent and the status colours are Okabe–Ito's colour-universal palette (Owner,
      2026-11-02, 案 4): blue, bluish green, vermillion and yellow, told apart in every common
-     colour vision; the Graphic Summary's score bins (plot-scale.ts) use the same palette. */
-  --accent: #0072b2;
+     colour vision; the Graphic Summary's score bins (plot-scale.ts) use the same palette.
+     Okabe–Ito blue (#0072b2) darkened slightly to #006fae so it reaches 4.63:1 on --page
+     (#e9eef3) and 5.4:1 on white (tests/unit/colour-contrast.test.ts). */
+  --accent: #006fae;
   --accent-hover: #005b8e;
   --accent-bg: #e6f1f9;
   --accent-line: #9ccbe6;
@@ -121,6 +124,7 @@
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
   --radius: 12px;
   --radius-sm: 8px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: 'Inter', 'Noto Sans JP', system-ui, sans-serif;
   font-size: 15px;
   color: var(--fg-2);
@@ -207,18 +211,28 @@ summary:focus-visible {
 }
 
 button.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  min-width: 24px;
   border: none;
   background: none;
   box-shadow: none;
   color: var(--accent);
   font-weight: 600;
   padding: 0;
+  text-align: left;
   text-decoration: underline;
 }
 
 button.link:hover:not(:disabled, [aria-disabled='true']) {
   background: none;
   color: var(--accent-hover);
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.92em;
 }
 
 a {
@@ -247,7 +261,7 @@ select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(0, 114, 178, 0.25);
+  box-shadow: 0 0 0 2px rgba(0, 111, 174, 0.25);
   background: var(--bg);
 }
 
@@ -400,6 +414,21 @@ input[type='radio'] {
 
   .losat-loader-pen {
     stroke-dasharray: none;
+  }
+
+  button,
+  input[type='text'],
+  input[type='search'],
+  select,
+  textarea,
+  .dropzone,
+  .pick-row,
+  .table-row {
+    transition: none;
+  }
+
+  button:active:not(:disabled, [aria-disabled='true']) {
+    transform: none;
   }
 }
 
@@ -605,6 +634,7 @@ input[type='radio'] {
   align-items: baseline;
   gap: 4px 10px;
   margin: 0 0 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .example-title {
@@ -678,6 +708,8 @@ input[type='radio'] {
 }
 
 .entry-label {
+  /* The "?" help floats under the row (.help-tip .help). */
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -956,7 +988,7 @@ input[type='radio'] {
 
 textarea,
 pre.output {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   width: 100%;
   box-sizing: border-box;
 }
@@ -973,6 +1005,14 @@ textarea {
   gap: 8px;
 }
 
+/* Disclosure summaries keep the 24 px minimum target height at every viewport width (WCAG 2.5.8). */
+details > summary {
+  box-sizing: border-box;
+  min-height: 24px;
+  padding-block: 2px;
+  cursor: pointer;
+}
+
 .source {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -981,12 +1021,23 @@ textarea {
   min-width: 0;
 }
 
+.source[data-status='indexing'],
+.source-status {
+  font-variant-numeric: tabular-nums;
+}
+
+.source details + details {
+  margin-top: 2px;
+}
+
 .source p {
   margin: 4px 0;
 }
 
 /* `Make database` (line WUX, WUX-1b): the button and its "?", or the run's status and Cancel, on one line. */
 .make-db-line {
+  /* The "?" help floats under the row (.help-tip .help). */
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1010,7 +1061,7 @@ textarea {
 }
 
 .head pre {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: 0.85em;
   background: var(--panel);
   padding: 6px;
@@ -1076,6 +1127,7 @@ textarea {
   color: var(--muted);
   flex: 0 0 auto;
   min-width: 3.5em;
+  font-variant-numeric: tabular-nums;
 }
 
 .record-id {
@@ -1083,7 +1135,7 @@ textarea {
   min-width: 4em;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
 }
 
 .record-length {
@@ -1149,12 +1201,17 @@ textarea {
 
 .mode label {
   display: block;
+  box-sizing: border-box;
+  min-height: 24px;
+  padding-block: 2px;
 }
 
 .region-bar {
   position: relative;
+  box-sizing: border-box;
   height: 22px;
   margin: 6px 0 2px;
+  border: 1px solid var(--control-line);
   border-radius: 3px;
   background: repeating-linear-gradient(90deg, #dfe5ee 0 9px, #e9edf3 9px 10px);
   cursor: crosshair;
@@ -1165,7 +1222,7 @@ textarea {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: rgba(37, 99, 235, 0.4);
+  background: rgba(0, 111, 174, 0.4);
   border: 1px solid var(--accent);
   box-sizing: border-box;
 }
@@ -1348,16 +1405,13 @@ textarea {
 }
 
 /* A sentence and its trailing "?" (and any inline link between them) flow inline together;
-   reserving the "?" width in padding-right with a matching negative margin-right gives the "?"
-   zero extra advance width so it never wraps alone onto the next line at any width.
-   Every `.hint-line` holds a `.help-tip`, so the padding applies unconditionally.
-   At desktop widths (>800 px), the "?" sits 8 px after the text aligned to the top of the line
-   box by (1lh - 20px) / 2, matching the centered 8 px layout of option rows without expanding
-   the line height. */
+   reserving the "?" width (24 px + 8 px gap = 32 px) in padding-right with a matching negative
+   margin-right gives the "?" zero extra advance width so it never wraps alone onto the next line
+   at any width. Every `.hint-line` holds a `.help-tip`, so the padding applies unconditionally. */
 .hint-line {
   box-sizing: border-box;
   min-width: 0;
-  --hint-tip-space: 28px;
+  --hint-tip-space: 32px;
   padding-right: var(--hint-tip-space);
 }
 
@@ -1372,10 +1426,10 @@ textarea {
 }
 
 .hint-line > .help-tip {
-  margin-top: calc((1lh - 20px) / 2);
+  margin-top: 0;
   margin-left: 8px;
   margin-right: calc(-1 * var(--hint-tip-space));
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 /* A control and its trailing "?" wrap together so a "?" never starts a line alone. */
@@ -1439,6 +1493,7 @@ textarea {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .counts-line > .error,
@@ -1525,7 +1580,7 @@ textarea {
   color: #fff;
   font-weight: 700;
   padding: 8px 18px;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 1px 2px rgba(0, 111, 174, 0.3);
 }
 
 .primary-action:hover:not(:disabled, [aria-disabled='true']),
@@ -1655,10 +1710,13 @@ textarea {
   white-space: pre-line; /* a pair row's help: a line per flag */
 }
 
+/* The "?" stays a 24 px circle at every viewport width (WCAG 2.5.8). */
 .help-toggle {
+  box-sizing: border-box;
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -2079,6 +2137,7 @@ label.inline {
   color: var(--muted);
   font-size: 0.85em;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .pick-row.empty .record-id {
@@ -2466,30 +2525,12 @@ pre.range-text > .output-chunk {
   }
 
   button.link {
-    min-height: 0;
-  }
-
-  /* An input's "First lines" and "Records" are touch targets of 24 px (WCAG 2.5.8; WA2-AX-11). */
-  .source summary {
-    box-sizing: border-box;
     min-height: 24px;
-    padding-block: 2px;
   }
 
-  /* The "?" stays a circle, at the 24 px of WCAG 2.5.8. */
+  /* The "?" stays a 24 px circle instead of taking button's 40 px min-height. */
   .help-toggle {
-    width: 24px;
-    height: 24px;
     min-height: 0;
-  }
-
-  .hint-line {
-    --hint-tip-space: 32px;
-  }
-
-  .hint-line > .help-tip {
-    margin-top: 0;
-    vertical-align: middle;
   }
 
   .parameter-form .param-check-head {
@@ -2506,14 +2547,14 @@ pre.range-text > .output-chunk {
     min-height: 0;
   }
 
-  /* The results' tabs share their rows. */
+  /* The results' tabs share their rows; wrapped tabs keep their natural width instead of stretching. */
   .tabs,
   .program-tabs {
     display: flex;
   }
 
   .tabs button {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     padding: 6px 10px;
   }
 
@@ -2666,6 +2707,11 @@ body {
     border-left: 3px solid Highlight;
     padding-left: 5px;
   }
+
+  .region-bar,
+  .help-toggle {
+    border: 1px solid CanvasText;
+  }
 }
 
 /* WindowMasker tab and tool run results (WW3b). */
@@ -2703,7 +2749,8 @@ body {
 }
 
 .wm-command-line code {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
+  font-size: 1em;
 }
 
 .wm-counts-pick,
@@ -2791,8 +2838,14 @@ body {
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
 }
 
+.replace-dialog:modal {
+  overscroll-behavior: contain;
+}
+
 .replace-dialog::backdrop {
   background: rgb(0 0 0 / 0.35);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .replace-dialog h3 {
@@ -2829,6 +2882,7 @@ body {
 .subject-source-option {
   display: inline-flex;
   align-items: center;
+  min-height: 24px;
   gap: 6px;
   font-weight: 500;
   cursor: pointer;
@@ -2988,6 +3042,7 @@ body {
 .bf-radio-option {
   display: inline-flex;
   align-items: center;
+  min-height: 24px;
   gap: 5px;
   cursor: pointer;
 }
@@ -3034,13 +3089,18 @@ body {
   flex-wrap: wrap;
 }
 
-.bf-outfmt-row > select {
+.bf-outfmt-row > .select-clip {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: calc(100% - 28px);
+  max-width: calc(100% - 30px);
 }
 
-.bf-outfmt-row.custom > select {
+.bf-outfmt-row.custom > .select-clip {
+  max-width: 100%;
+}
+
+.bf-outfmt-row > .select-clip > select {
+  min-width: 0;
   max-width: 100%;
 }
 
@@ -3055,5 +3115,5 @@ body {
 .bf-outfmt-tail > input {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: calc(100% - 28px);
+  max-width: calc(100% - 30px);
 }

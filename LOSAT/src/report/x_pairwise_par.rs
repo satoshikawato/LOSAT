@@ -344,11 +344,12 @@ impl<'h> QueryGroup<'h> {
     }
 
     /// The number of the hits of subject `s_idx` that are its own, not those of the subjects
-    /// shown in its hit (0 for a subject shown in another's hit).
+    /// shown in its hit.
     pub(crate) fn own_hsps(&self, s_idx: u32) -> usize {
-        self.subject_hits.get(&s_idx).map_or(0, |hits| {
-            hits.iter().filter(|hit| hit.hit.s_idx == s_idx).count()
-        })
+        self.subject_hits[&s_idx]
+            .iter()
+            .filter(|hit| hit.hit.s_idx == s_idx)
+            .count()
     }
 
     /// The subjects of the description table (the first `num_descriptions`; psiblast's two-part

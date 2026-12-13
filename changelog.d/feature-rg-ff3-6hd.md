@@ -1,7 +1,7 @@
-- `blast_formatter -archive`: Seq-aligns of a subject that no Bioseq holds (a local or SRA Seq-id that neither the
-  request nor the database holds) next to other Seq-aligns are written as NCBI BLAST+ 2.17.0 writes them: the
-  "Sequence with id ... no longer exists in database...alignment skipped" line names that Seq-align's own id as the
-  archive spells it (for example `NOWHERE` after `nowhere`) at `-outfmt 0` and `0 -html`, and
-  the description lines and the query-anchored reports (`-outfmt` 1 to 4) name each such hit's own id
-  (`NOWHERE Unknown`). With `-html` and a formatter registry whose read fails, the line in place of each alignment
-  names that Seq-align's own id (`900011` for `gi|900011`, not `AB000011` of the same sequence).
+- `blast_formatter -archive`: the "Sequence with id ... no longer exists in database...alignment skipped" line that
+  NCBI BLAST+ 2.17.0 writes in place of an alignment it cannot show (`-outfmt 0`, also with `-html`) names that
+  Seq-align's own id as the archive spells it, as NCBI's does: `NOWHERE` after `nowhere` (a local or SRA Seq-id that
+  neither the request nor the database holds), `AB` among Seq-aligns of a database's `lcl|ab`, and `900011` for
+  `gi|900011` of a database sequence that is also `gb|AB000011.1|`, where LOSAT named the id of the subject's first
+  Seq-align. A separate hit of a subject that no Bioseq holds names its own id in its description line and in the
+  query-anchored reports (`-outfmt` 1 to 4): `NOWHERE Unknown`.

@@ -282,6 +282,7 @@ fn plan_of(
         query_id: None,
         run_ids,
         ids_shared: false,
+        ids_differ: false,
         table_unchecked: false,
         sort_unchecked: false,
         table_rows: 0,
@@ -312,34 +313,14 @@ fn joined_bioseqs_note_each_bioseq_once_per_run_with_its_first_id() {
         ParsedSeqId::Gi(13),
     ];
     let mut joined = JoinedBioseqs::default();
-    assert_eq!(joined.note(0, 7, &ids[0], false, 1), &ids[0]);
-    assert_eq!(joined.note(0, 7, &ids[1], false, 2), &ids[0]);
-    assert_eq!(joined.note(1, 7, &ids[2], false, 4), &ids[2]);
+    assert_eq!(joined.note(0, 7, &ids[0], 1), &ids[0]);
+    assert_eq!(joined.note(0, 7, &ids[1], 2), &ids[0]);
+    assert_eq!(joined.note(1, 7, &ids[2], 4), &ids[2]);
     let (mut runs, mut run_ids) = (vec![4, 5], vec![&ids[2], &ids[2]]);
     let aligns = joined.append_to(&mut runs, &mut run_ids);
     assert_eq!(aligns, vec![(1, 0), (2, 0), (4, 1)]);
     assert_eq!(runs, vec![4, 5, 7, 7]);
     assert_eq!(run_ids, vec![&ids[2], &ids[2], &ids[0], &ids[2]]);
-}
-
-#[test]
-fn joined_bioseqs_note_a_no_bioseq_id_text_once_per_run() {
-    // Run 0 of a source that no Bioseq holds (`lcl|nowhere`) shows `lcl|NOWHERE` at its
-    // Seq-aligns 1 and 3 and `lcl|Nowhere` at 2: one subject of each own id text.
-    use crate::seqid::model::ObjectId;
-    let local = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
-    let ids = [local(b"nowhere"), local(b"NOWHERE"), local(b"Nowhere")];
-    let mut joined = JoinedBioseqs::default();
-    assert_eq!(joined.note(0, 3, &ids[1], true, 1), &ids[1]);
-    assert_eq!(joined.note(0, 3, &ids[2], true, 2), &ids[2]);
-    assert_eq!(joined.note(0, 3, &ids[1], true, 3), &ids[1]);
-    let (mut runs, mut run_ids) = (vec![3], vec![&ids[0]]);
-    assert_eq!(
-        joined.append_to(&mut runs, &mut run_ids),
-        vec![(1, 0), (2, 1), (3, 0)]
-    );
-    assert_eq!(runs, vec![3, 3, 3]);
-    assert_eq!(run_ids, vec![&ids[0], &ids[1], &ids[2]]);
 }
 
 #[test]
@@ -485,8 +466,8 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     // it), and in one where the hits that show it are one (noted twice, or its own).
     let ids = [ParsedSeqId::Gi(11), ParsedSeqId::Gi(12)];
     let mut joined = JoinedBioseqs::default();
-    joined.note(0, 7, &ids[0], false, 1);
-    joined.note(0, 7, &ids[1], false, 2);
+    joined.note(0, 7, &ids[0], 1);
+    joined.note(0, 7, &ids[1], 2);
     let runs = [8u32, 9, 7];
     assert!(!of_runs(&runs));
     let with_joined =
@@ -1176,4 +1157,34 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
         );
         assert_eq!(got, other, "outfmt {outfmt}");
     }
+}
+
+#[test]
+fn run_parsed_gives_another_text_of_a_no_bioseq_id_its_own_subject() {
+    // A source that no Bioseq holds (`lcl|nowhere`) whose run's first Seq-align id is another
+    // text of it (`lcl|NOWHERE`): the run's subject is that id's alone; the source's own text
+    // keeps the source's subject.
+    use crate::seqid::model::ObjectId;
+    let local = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
+    let source = Arc::new(ParsedSubject::no_bioseq(local(b"nowhere")));
+    let shown = SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: Some(Arc::clone(&source)),
+        source: SourceTaxname::default(),
+        length: 0,
+        oid: None,
+    };
+    let own = run_parsed(&shown, &local(b"NOWHERE")).unwrap();
+    assert!(!Arc::ptr_eq(&own, &source));
+    assert!(own.scope_finds_none());
+    assert_eq!(own.alignment_id(), &local(b"NOWHERE"));
+    assert_eq!(own.skipped_id(), b"NOWHERE");
+    let same = run_parsed(&shown, &local(b"nowhere")).unwrap();
+    assert!(Arc::ptr_eq(&same, &source));
+    // A source without a parsed subject stays without one.
+    let unparsed = SourceShown {
+        parsed: None,
+        ..shown
+    };
+    assert!(run_parsed(&unparsed, &local(b"NOWHERE")).is_none());
 }

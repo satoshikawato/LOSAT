@@ -357,6 +357,12 @@ struct PlannedQuery<'a> {
     /// Whether a run's subject id can `Match` one of an earlier run (`MatchingRuns`): the writer's
     /// headings then compare the HSPs' Seq-align ids (`seq_align_ids`).
     ids_shared: bool,
+    /// Whether a Seq-align's subject id is another text than its subject's parsed id: than the
+    /// Seq-align's before it in its run (`lcl|AB` after `lcl|ab`), or than the parsed id of the
+    /// subject it finds (`Subjects::other_ids`: `gi|900011` of a database sequence parsed as
+    /// `gb|AB000011.1|`). NCBI's lines in place of the alignments then name the Seq-aligns' own
+    /// ids (`seq_align_ids`, `report::pairwise::AlignIds`).
+    ids_differ: bool,
     /// Whether `table_steps` held and `table_end` was deferred because the query had neither
     /// discontinuous segments nor an `end` (`validate_object_hits` reads every Seq-align's
     /// segments and scores, the first of each run that the table reads with its scores,
@@ -411,14 +417,14 @@ impl PlannedQuery<'_> {
 
     /// The Seq-align ids that the writer compares (`PairwiseConfig::seq_align_ids`) where a
     /// run's id can `Match` one of an earlier run (`ids_shared`), or that NCBI's lines in place
-    /// of the alignments name (`html_throws`: a `-html` report whose registry's read throws,
-    /// `HtmlReport::links_throw`), else none: each stretch of equal ids once, by the index of
-    /// its first Seq-align, which is its HSP's index in the query's hits (`build_query_hits`
-    /// makes one hit of each Seq-align, in order).
+    /// of the alignments name where one is another text than its subject's (`ids_differ`), else
+    /// none: each stretch of equal ids once, by the index of its first Seq-align, which is its
+    /// HSP's index in the query's hits (`build_query_hits` makes one hit of each Seq-align, in
+    /// order).
     /// (Most queries share no ids: their call leaves `out` empty, inlined.)
     #[inline(always)]
-    fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>, html_throws: bool) {
-        if !self.ids_shared && !html_throws {
+    fn seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
+        if !self.ids_shared && !self.ids_differ {
             if !out.is_empty() {
                 out.clear();
             }
@@ -520,20 +526,17 @@ struct JoinedBioseqs<'a> {
 impl<'a> JoinedBioseqs<'a> {
     /// Notes the Seq-align `align` (subject id `id`) as one of the `-subject` Bioseq `source`
     /// shown in the hit of the run `run`, and gives that Bioseq's id in its first Seq-align.
-    /// `own_id`: the source holds no Bioseq and the Seq-align is its own subject by its id text
-    /// (`run_parsed`), so it joins only the source's Seq-aligns of that id.
     fn note(
         &mut self,
         run: usize,
         source: u32,
         id: &'a ParsedSeqId,
-        own_id: bool,
         align: usize,
     ) -> &'a ParsedSeqId {
         let at = match self
             .joined
             .iter()
-            .rposition(|&(r, s, first)| r == run && s == source && (!own_id || first == id))
+            .rposition(|&(r, s, _)| r == run && s == source)
         {
             Some(at) => at,
             None => {
@@ -543,34 +546,6 @@ impl<'a> JoinedBioseqs<'a> {
         };
         self.aligns.push((align, at));
         self.joined[at].2
-    }
-
-    /// The subject id of the Seq-align `align` (subject id `id`, source `source`) of the run
-    /// `run` (`runs` and `run_ids` of the query): the run's first Seq-align's id, or the id of the
-    /// Bioseq that the Seq-align joins in the run's hit (`note`).
-    /// A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their ids
-    /// match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as the
-    /// search's `-subject` records shown in one hit (`db_subject::joins_in_hit`; NCBI BLAST+
-    /// 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`, review 1 S1 of line
-    /// DBID s7wk). A database's subjects stay their run's (`database`).
-    /// A Seq-align of a subject that no Bioseq holds (`no_bioseq`) under another text of its
-    /// run's id (`lcl|NOWHERE` after `lcl|nowhere`, databases too): NCBI's line in place of its
-    /// alignment names its own id (showalign.cpp:1976-1981), so it is its own subject
-    /// (`run_parsed`), shown in the run's hit (`db_subject::joins_in_hit`).
-    fn subject_id(
-        &mut self,
-        (run, runs, run_ids): (usize, &[u32], &[&'a ParsedSeqId]),
-        (same_hit, database): (bool, bool),
-        (id, source): (&'a ParsedSeqId, u32),
-        no_bioseq: impl FnOnce() -> bool,
-        align: usize,
-    ) -> &'a ParsedSeqId {
-        let own_id = same_hit && runs[run] == source && no_bioseq() && id != run_ids[run];
-        if own_id || (same_hit && !database && runs[run] != source) {
-            self.note(run, source, id, own_id, align)
-        } else {
-            run_ids[run]
-        }
     }
 
     /// The (run, source) of each Bioseq noted: the hits that show it besides their first
@@ -1048,6 +1023,9 @@ pub(super) fn print_object(
         let mut row_ids = HashMap::new();
         let mut joined = JoinedBioseqs::default();
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
+        // A Seq-align id of the query that is another text than the one before it in its run
+        // (`PlannedQuery::ids_differ`).
+        let mut ids_differ = false;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
         // Whether the query has discontinuous segments, and whether a run that the description
@@ -1230,6 +1208,7 @@ pub(super) fn print_object(
                 // Another id of the run (`MatchingRuns`): an id equal to the one before adds no keys.
                 if previous.is_some_and(|(last, _)| last != id) {
                     matching.note(id);
+                    ids_differ = true;
                 }
                 runs.len() - 1
             } else {
@@ -1239,14 +1218,16 @@ pub(super) fn print_object(
                 runs_before += 1;
                 runs.len() - 1
             };
-            // The run's subject id or a joined Bioseq's (`JoinedBioseqs::subject_id`).
-            let subject_id = joined.subject_id(
-                (s_idx, &runs, &run_ids),
-                (same_hit, inputs.database.is_some()),
-                (id, source_at),
-                || matches!(subjects.sources[source], SubjectSource::NoBioseq(_)),
-                align_s_idx.len(),
-            );
+            // A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their
+            // ids match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as
+            // the search's `-subject` records shown in one hit (`db_subject::joins_in_hit`;
+            // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
+            // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
+            let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
+                joined.note(s_idx, source_at, id, align_s_idx.len())
+            } else {
+                run_ids[s_idx]
+            };
             let first_q = *first_query_id.get_or_insert(query_id);
             mask_check.visit(first_q, (query_id, id), subject_id);
             previous = Some((id, source));
@@ -1403,6 +1384,7 @@ pub(super) fn print_object(
             query_id: first_query_id,
             run_ids,
             ids_shared: matching.take(),
+            ids_differ: ids_differ || subjects.other_ids,
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             sort_unchecked: sort.sorts() && !sort_checked,
             table_rows: if table_steps { num_descriptions } else { 0 },
@@ -1758,11 +1740,7 @@ pub(super) fn print_object(
             .end
             .as_deref()
             .map(|(_, exception)| Box::new(exception.clone()));
-        let html_throws = config
-            .html
-            .as_ref()
-            .is_some_and(crate::report::html_ids::HtmlReport::links_throw);
-        pq.seq_align_ids(&mut config.seq_align_ids, html_throws);
+        pq.seq_align_ids(&mut config.seq_align_ids);
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();

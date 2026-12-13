@@ -45,9 +45,10 @@ pub(super) fn x_bn_hand_any() -> bool {
 }
 
 /// No NCBI counterpart (scheduling only): what narrows a window while many bytes of results wait
-/// for the owner. Past `floor` items after the last one handed over, an item is claimed only
+/// to be handed over. Past `floor` items after the last one handed over, an item is claimed only
 /// while `waiting_bytes` (kept by the caller) is at most `max_bytes`. The item at the start of the
-/// window is always within `floor`, so the owner always gets to hand it over.
+/// window is always within `floor`, so it is always claimed and handed over (by the owner, or
+/// with LOSAT_X_BNHANDANY by the thread that stores it).
 pub(super) struct WaitingBound<'a> {
     pub(super) floor: usize,
     pub(super) waiting_bytes: &'a AtomicUsize,
@@ -55,8 +56,8 @@ pub(super) struct WaitingBound<'a> {
 }
 
 /// No NCBI counterpart (scheduling only): items `0..n`, the next one to claim, the count the
-/// owner has handed over, and a ring of `window` slots for the results waiting for it (item
-/// `i` in slot `i % window`).
+/// pass has handed over, and a ring of `window` slots for the results waiting to be handed over
+/// (item `i` in slot `i % window`).
 struct Window<'a, R> {
     n: usize,
     window: usize,
@@ -85,7 +86,7 @@ enum Claim {
 }
 
 // No NCBI counterpart: marks the window as failed if a search unwinds, so that the owner stops
-// waiting for its result.
+// waiting for its result (with LOSAT_X_BNHANDANY, so that the threads of the pass leave).
 struct Searching<'a, 'b, R> {
     window: &'a Window<'b, R>,
     done: bool,
@@ -148,7 +149,7 @@ impl<'a, R> Window<'a, R> {
     }
 
     /// The next item, if it is fewer than `window` items past the `handed` items handed over
-    /// (its slot is then empty: the owner emptied it before handing over item `i - window`).
+    /// (its slot is then empty: the thread that handed item `i - window` over emptied it first).
     fn claim(&self, handed: usize) -> Claim {
         let mut next = self.next.load(Ordering::Relaxed);
         loop {

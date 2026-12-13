@@ -433,6 +433,15 @@ impl QuerySections for RoundSections<'_> {
         (self.config.sort, false)
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
+    /// `BlastpSections::seq_scores`: blast_formatter sorts an archive's psiblast round as any
+    /// other report (`CBlastFormat::PrintOneResultSet`), `-sorthits 3` by the `seq_` scores of
+    /// its Seq-aligns; a search's rounds carry none.
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
+    }
+
     /// `BlastpSections::joins`.
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         crate::report::db_subject::rank_joins_in_hit(

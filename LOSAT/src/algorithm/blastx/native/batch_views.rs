@@ -398,7 +398,7 @@ pub(super) fn query_read_again(args: &BlastxArgs) -> bool {
 /// query read past an earlier record that the batches no longer hold is read again
 /// (`reread_query_records`, in batches of `batch_size` letters with `around` letters on each side
 /// of a `-query_loc` interval, keeping each defline line where the search keeps them,
-/// `keep_defline`) from a query file that can be read again (`query_read_again`); else the
+/// `files`) from a query file that can be read again (`query_read_again`); else the
 /// delivery keeps the records: every one where a later batch's repeat cannot be known ahead
 /// (`QueryScopes::repeats_unknown_ahead` of the run's scopes `scopes`), else those listed. A run
 /// without scopes (`None` without `-parse_deflines`) has no repeat: it lists none, and makes no
@@ -407,12 +407,12 @@ pub(super) fn run_earlier_records<'a>(
     args: &'a BlastxArgs,
     settings: &'a QueryStreamSettings,
     (batch_size, around): (usize, usize),
-    keep_defline: bool,
+    files: crate::api::input::RecordFiles,
     scopes: Option<&QueryScopes>,
 ) -> EarlierRecords<'a, HeldRecord> {
     if scopes.is_some() && query_read_again(args) {
         EarlierRecords::read_again(Box::new(move |inputs: &[usize]| {
-            reread_query_records(args, settings, batch_size, keep_defline, inputs, around)
+            reread_query_records(args, settings, batch_size, files, inputs, around)
         }))
     } else if scopes.is_some_and(QueryScopes::repeats_unknown_ahead) {
         EarlierRecords::held(Keep::Every)
@@ -427,7 +427,7 @@ pub(super) fn run_earlier_records<'a>(
 /// input in the order read, those that `-query_loc` skips among them) of the command line's query
 /// file `args.query`, read again from its start, whole, as the read before the search reads it
 /// (`QueryStreamSettings::stream_before_search` of `settings`, in batches of `batch_size`
-/// letters, keeping each defline line where the search keeps them, `keep_defline`): earlier
+/// letters, keeping each defline line where the search keeps them, `files`): earlier
 /// records that the batches no longer hold, which a repeat reads (`BatchTake::deliver_views`),
 /// where the input can be read again (`query_read_again`), as a repeat reads them (`HeldRecord`;
 /// `around`: the letters on each side of a `-query_loc` interval that the reader keeps).
@@ -437,7 +437,7 @@ pub(super) fn reread_query_records(
     args: &BlastxArgs,
     settings: &QueryStreamSettings,
     batch_size: usize,
-    keep_defline: bool,
+    files: crate::api::input::RecordFiles,
     inputs: &[usize],
     around: usize,
 ) -> Result<Vec<(usize, HeldRecord)>> {
@@ -446,7 +446,7 @@ pub(super) fn reread_query_records(
     else {
         return Ok(Vec::new());
     };
-    let mut stream = settings.stream_before_search(file, keep_defline);
+    let mut stream = settings.stream_before_search(file, files);
     let (mut read, mut records) = (0usize, Vec::with_capacity(inputs.len()));
     // No range: every record is read whole. The read ends at the last record asked, with an error
     // of its own that is dropped.

@@ -23,6 +23,9 @@
 
 use std::process::{Command, Stdio};
 
+mod temp_support;
+use temp_support::empty_home;
+
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// The cases: name (`<case>.<variant>`), taxonomy database (under `tests/seqdb/taxdb`), program,
@@ -236,6 +239,7 @@ fn merged(dir: &RunDir, taxdb: &str, program: &str, words: &[&str]) -> (Vec<u8>,
             command.env_remove(&name);
         }
     }
+    empty_home(&mut command, &dir.0);
     let status = command
         .current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -250,8 +254,6 @@ fn merged(dir: &RunDir, taxdb: &str, program: &str, words: &[&str]) -> (Vec<u8>,
         .stderr(Stdio::from(file))
         .env("BLASTDB", format!("../../seqdb/taxdb/{taxdb}"))
         .env("NCBI_CONFIG_PATH", &dir.0)
-        .env("HOME", &dir.0)
-        .env("USERPROFILE", &dir.0)
         .status()
         .expect("run LOSAT CLI");
     (std::fs::read(&path).unwrap(), status.code().unwrap())
@@ -357,6 +359,7 @@ fn assert_refused(program: &str, words: &[&str], blastdb: &str, reason: &str) {
             command.env_remove(&name);
         }
     }
+    empty_home(&mut command, &dir.0);
     let output = command
         .current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -369,8 +372,6 @@ fn assert_refused(program: &str, words: &[&str], blastdb: &str, reason: &str) {
         .stdin(Stdio::null())
         .env("BLASTDB", blastdb)
         .env("NCBI_CONFIG_PATH", &dir.0)
-        .env("HOME", &dir.0)
-        .env("USERPROFILE", &dir.0)
         .output()
         .expect("run LOSAT CLI");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -684,6 +685,7 @@ fn piped(
             command.env_remove(&variable);
         }
     }
+    empty_home(&mut command, &dir.0);
     command
         .current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -695,9 +697,7 @@ fn piped(
         .args(words)
         .stdin(Stdio::null())
         .env("BLASTDB", format!("../../seqdb/taxdb/{taxdb}"))
-        .env("NCBI_CONFIG_PATH", &dir.0)
-        .env("HOME", &dir.0)
-        .env("USERPROFILE", &dir.0);
+        .env("NCBI_CONFIG_PATH", &dir.0);
     match mode {
         "pipe" => {
             let (mut reader, writer) = std::io::pipe().unwrap();

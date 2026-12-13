@@ -63,7 +63,10 @@ struct AliasLines {
 
 /// File name of `base` with the three-letter extension `{p|n}{ext}`.
 pub(super) fn with_extension(base: &Path, seqtype: SeqType, ext: &str) -> PathBuf {
-    let mut name = base.as_os_str().to_os_string();
+    // One allocation: the name's room is reserved before the extension is added.
+    let base = base.as_os_str();
+    let mut name = std::ffi::OsString::with_capacity(base.len() + 2 + ext.len());
+    name.push(base);
     name.push(".");
     name.push(seqtype.letter());
     name.push(ext);

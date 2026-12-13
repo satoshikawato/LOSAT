@@ -9,7 +9,9 @@
 use anyhow::{bail, Result};
 
 use crate::algorithm::blastp::hsp::BlastpHitList;
-use crate::seqdb::rps::{canonical_volume_path, RpsOpenError, RpsVolumeFault, RpsVolumeFiles};
+use crate::seqdb::rps::{
+    recorded_volume_path, RpsOpenError, RpsVolumeFault, RpsVolumeFiles, VolumeNamed,
+};
 
 /// NCBI's own errors of a volume's files, which its search of a query batch raises (`BLAST
 /// engine error`, exit status 3).
@@ -916,19 +918,34 @@ impl<'a> ProfileLetters<'a> {
 pub(crate) struct RpsVolumeSetup {
     program: &'static str,
     first_costs: Option<(String, i32, i32)>,
-    /// The volumes (`canonical_volume_path`) whose cells `check` or `open` found not in groups of
+    /// The volumes (`recorded_volume_path`) whose cells `check` or `open` found not in groups of
     /// buckets in order and regrouped (`RpsVolumeFiles::is_regrouped`; series PR, item PS12m):
     /// `reopen` regroups them again without reading every hit. This set-up is the one owner of the
     /// fact: a run that reopens volumes keeps the set-up that checked them.
     regrouped: std::collections::BTreeSet<Vec<u8>>,
-    /// The `-db` value of a database of one volume, which NCBI's error of a missing `.freq`
-    /// names (`with_database`); `None`: each volume's path.
-    database_name: Option<Vec<u8>>,
-    /// The volumes (`canonical_volume_path`) whose files `check` or `open` has checked: `open`
+    /// What NCBI's search opens, which names the volumes in its errors of their files
+    /// (`with_database`).
+    opens: SearchOpens,
+    /// The volumes (`recorded_volume_path`) whose files `check` or `open` has checked: `open`
     /// opens them again as `reopen` does (series PR, item PS13a: deltablast's domain search opens
     /// the volume for each query batch, with this set-up kept from search to search,
     /// `engine::RpsRunState`).
     checked: std::collections::BTreeSet<Vec<u8>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529, 594-601
+/// What NCBI's search opens (`CLocalRPSBlast::Run`), which names a volume in its errors of the
+/// volume's files (`CBlastRPSInfo::x_Init`; `rps::recorded_volume_path`).
+#[derive(Debug, PartialEq)]
+enum SearchOpens {
+    /// Each volume by its recorded path (a database of several volumes; a set-up without a
+    /// database, `costs`): the `.freq` error names that path, the errors of the other files that
+    /// path found again (`VolumeNamed::FoundAgain`).
+    EachVolume,
+    /// The database of one volume by its `-db` value: the `.freq` error names that value, the
+    /// errors of the other files the volume's recorded path (`VolumeNamed::AsRecorded`).
+    Database(Vec<u8>),
 }
 
 impl RpsVolumeSetup {
@@ -937,18 +954,23 @@ impl RpsVolumeSetup {
             program,
             first_costs: None,
             regrouped: std::collections::BTreeSet::new(),
-            database_name: None,
+            opens: SearchOpens::EachVolume,
             checked: std::collections::BTreeSet::new(),
         }
     }
 
     /// The set-up of the volumes of the database `name` (the `-db` value as NCBI keeps it) of
     /// `num_volumes` volumes: NCBI searches a database of one volume by its name, so that the
-    /// error of a missing `.freq` names it as given, and each volume of several by its path.
+    /// error of a missing `.freq` names it as given, and each volume of several by its path
+    /// (`SearchOpens`).
     ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-386
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
     pub(crate) fn with_database(mut self, name: &[u8], num_volumes: usize) -> Self {
-        self.database_name = (num_volumes == 1).then(|| name.to_vec());
+        self.opens = if num_volumes == 1 {
+            SearchOpens::Database(name.to_vec())
+        } else {
+            SearchOpens::EachVolume
+        };
         self
     }
 
@@ -968,7 +990,7 @@ impl RpsVolumeSetup {
         pool: Option<&crate::utils::threading::SearchPool<'_>>,
         buffered_loo_check: bool,
     ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
-        let path = canonical_volume_path(volume.base());
+        let path = recorded_volume_path(volume.base());
         if self.checked.contains(&path) {
             return self.reopen(volume, cbs);
         }
@@ -1010,7 +1032,7 @@ impl RpsVolumeSetup {
             Err(error) => return Ok(Err(error)),
         };
         self.check_files(volume, &files)?;
-        self.checked.insert(canonical_volume_path(volume.base()));
+        self.checked.insert(recorded_volume_path(volume.base()));
         Ok(Ok(()))
     }
 
@@ -1052,9 +1074,14 @@ impl RpsVolumeSetup {
             .map_err(|error| {
                 crate::algorithm::common::database::database_error(error, self.program)
             })?;
+        let named = match self.opens {
+            SearchOpens::Database(_) => VolumeNamed::AsRecorded,
+            SearchOpens::EachVolume => VolumeNamed::FoundAgain,
+        };
         let opened = if check_hits {
             RpsVolumeFiles::open_for_in_pool(
                 volume.base(),
+                named,
                 &lengths,
                 self.program,
                 pool,
@@ -1063,8 +1090,8 @@ impl RpsVolumeSetup {
         } else {
             let regroup = self
                 .regrouped
-                .contains(&canonical_volume_path(volume.base()));
-            RpsVolumeFiles::open_checked(volume.base(), &lengths, self.program, regroup)
+                .contains(&recorded_volume_path(volume.base()));
+            RpsVolumeFiles::open_checked(volume.base(), named, &lengths, self.program, regroup)
         };
         let mut files = match opened {
             Ok(files) => files,
@@ -1075,7 +1102,11 @@ impl RpsVolumeSetup {
             Err(RpsVolumeFault::NoMatrix) => return Ok(Err(RpsVolumeError::NoMatrix)),
         };
         if cbs {
-            match files.open_freq(volume.base(), self.program, self.database_name.as_deref()) {
+            let database_name = match &self.opens {
+                SearchOpens::Database(name) => Some(name.as_slice()),
+                SearchOpens::EachVolume => None,
+            };
+            match files.open_freq(volume.base(), self.program, database_name) {
                 Ok(()) => {}
                 Err(RpsOpenError::Refused(text)) => bail!(text),
                 Err(RpsOpenError::Ncbi(text)) => return Ok(Err(RpsVolumeError::Files(text))),
@@ -1091,7 +1122,7 @@ impl RpsVolumeSetup {
     /// LOSAT's refusals of what NCBI's search does not reproducibly run on the volume's files.
     fn check_files(&mut self, volume: &Volume, files: &RpsVolumeFiles) -> Result<()> {
         if files.is_regrouped() {
-            self.regrouped.insert(canonical_volume_path(volume.base()));
+            self.regrouped.insert(recorded_volume_path(volume.base()));
         }
         let aux = &files.aux;
         if aux.matrix != "BLOSUM62" || aux.gap_open != 11 || aux.gap_extend != 1 {

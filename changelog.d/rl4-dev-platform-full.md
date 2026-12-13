@@ -1,0 +1,1 @@
+- CI: Nightly also starts a full Platform checks run (Linux, Windows, macOS) on dev each day when dev's head has none, and fails when the last completed one did not pass. Pull requests into dev run no platform job, and dev's last Windows test run before this was on 2026-11-23.

@@ -125,10 +125,14 @@ pub(crate) struct RequestPolicy {
 
 /// The requests of a run's query batches (or of the batches of one call that writes their
 /// archives): the policy, the `-subject` records as the Bioseqs that every request holds (made
-/// once; `None` for `-db`) and the PSSM of a PSSM query (`with_pssm_query`).
+/// once; `None` for `-db`), the record that the archive lists in each one's place (`with_listing`)
+/// and the PSSM of a PSSM query (`with_pssm_query`).
 pub(crate) struct RunRequests<'a> {
     policy: RequestPolicy,
     subjects: Vec<BioseqInput<'a>>,
+    /// The run's `db_subject::archive_listed` of the `-subject` records, which the archive writes
+    /// (`with_listing`); each record its own for the search strategy and for `-db`.
+    listed: &'a crate::report::db_subject::ArchiveListing,
     /// The PSSM that every request holds in place of the batch's queries (`with_pssm_query`).
     pssm: Option<Arc<PssmWithParameters>>,
 }
@@ -139,6 +143,7 @@ impl<'a> RunRequests<'a> {
     pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
         RunRequests {
             policy,
+            listed: crate::report::db_subject::ArchiveListing::own(),
             subjects: subjects
                 .unwrap_or_default()
                 .iter()
@@ -149,6 +154,16 @@ impl<'a> RunRequests<'a> {
                 .collect(),
             pssm: None,
         }
+    }
+
+    /// The requests of the archive of a run whose `-subject` records the archive lists as
+    /// `listing` (the run's `db_subject::archive_listed`, which the run checked before the search).
+    pub(crate) fn with_listing(
+        mut self,
+        listing: &'a crate::report::db_subject::ArchiveListing,
+    ) -> Self {
+        self.listed = listing;
+        self
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:338-340
@@ -176,6 +191,7 @@ impl<'a> RunRequests<'a> {
             return each(&RequestInputs {
                 queries: RequestQueries::Pssm(pssm),
                 subjects: &self.subjects,
+                listed_subjects: self.listed,
                 required: None,
                 lcase_masks: &[],
             });
@@ -207,6 +223,7 @@ impl<'a> RunRequests<'a> {
         each(&RequestInputs {
             queries: RequestQueries::Bioseqs(&query_inputs),
             subjects: &self.subjects,
+            listed_subjects: self.listed,
             required,
             lcase_masks: &lcase_masks,
         })

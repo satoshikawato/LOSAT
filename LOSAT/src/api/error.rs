@@ -75,7 +75,9 @@ pub enum Error {
     /// named `.gz`, `.bz2` or `.zst` that is not of that format). It may hold a NUL byte where
     /// NCBI writes one: a subject input that does not start with a defline ends with `LOSAT
     /// query/options error: Query input doesn't start with a defline or comment, line N`, a NUL,
-    /// a newline and `Please refer to the LOSAT user manual.` (`read_inputs`).
+    /// a newline and `Please refer to the LOSAT user manual.` (`read_inputs`). A record whose
+    /// refusal depends on the search's format is refused by the search (`Search`,
+    /// `read_input_records`).
     Input(Vec<u8>),
     /// The search, its reports, the start or a tool: a search's NCBI message with its trailing
     /// newlines, LOSAT's refusal without `Error: ` and the newline, or the text of a tool's

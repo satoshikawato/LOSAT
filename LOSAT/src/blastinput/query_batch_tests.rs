@@ -291,7 +291,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
 #[test]
 fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() {
     use super::{QueryScopeSpan, QueryScopes};
-    let low = "A".repeat(100);
+    let low: &str = &"A".repeat(100);
     let two = |first: (&str, &str), second: (&str, &str)| {
         parsed_records(
             format!(
@@ -304,10 +304,10 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
     let (unversioned, versioned) = ("gb|KCW91004|", "gb|KCW91004.1|");
     let dust = Some((20, 64, 1));
     for (records, refused) in [
-        (two((unversioned, "ACGT"), (versioned, &low)), true),
-        (two((versioned, &low), (unversioned, "ACGT")), true),
-        (two((unversioned, &low), (versioned, "ACGT")), false),
-        (two((versioned, "ACGT"), (unversioned, &low)), false),
+        (two((unversioned, "ACGT"), (versioned, low)), true),
+        (two((versioned, low), (unversioned, "ACGT")), true),
+        (two((unversioned, low), (versioned, "ACGT")), false),
+        (two((versioned, "ACGT"), (unversioned, low)), false),
         (two((versioned, "ACGT"), (unversioned, "ACGT")), false),
     ] {
         let version_first = records[0].believed().unwrap().ids[0]
@@ -323,13 +323,11 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
         let added = one_batch(dust, &[false; 2]);
         // `-dust no`, or a `-query_loc` range that skips the record with the version.
         one_batch(None, &[false; 2]).unwrap();
-        let mut version_skipped = [false; 2];
-        version_skipped[usize::from(!version_first)] = true;
-        one_batch(dust, &version_skipped).unwrap();
+        one_batch(dust, &[version_first, !version_first]).unwrap();
         // Two batches of the run's one scope, with the earlier records' letters: as one batch.
         let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust);
         run.add_batch(&records[..1], &[false], 0).unwrap();
-        let after = run.add_batch_after((&records[..1], &[false]), &records[1..], &[false], 1);
+        let after = run.add_batch_after((&records[..1], &[false][..]), &records[1..], &[false], 1);
         assert_eq!(added.is_err(), refused, "{added:?}");
         assert_eq!(after.is_err(), refused, "{after:?}");
         for error in [added, after].into_iter().filter_map(Result::err) {

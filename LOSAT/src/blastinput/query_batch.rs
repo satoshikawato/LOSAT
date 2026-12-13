@@ -2680,7 +2680,7 @@ impl QueryScopes {
         skipped: &[bool],
         first_searched: usize,
     ) -> anyhow::Result<()> {
-        self.add_batch_after((&[], &[]), records, skipped, first_searched)
+        self.add_batch_after((&[][..], &[][..]), records, skipped, first_searched)
     }
 
     /// `add_batch` of a batch after the input records `earlier` (from the run's first input

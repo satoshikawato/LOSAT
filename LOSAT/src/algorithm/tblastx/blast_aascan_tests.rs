@@ -144,6 +144,12 @@ fn scan_order_refuses_hits_the_scan_cannot_give_next() {
 #[test]
 fn out_of_alphabet_residues_above_27_do_not_read_past_pv_or_backbone() {
     let lookup = make_poly_a_lookup();
+    // The words of 0xFF letters have the index `mask`, past the presence vector: the scans read
+    // it with a checked `get`, so a missing check panics here instead of reading past the vector.
+    assert!(
+        (lookup.mask as usize) >> PV_ARRAY_BTS >= lookup.pv.len(),
+        "the test word must lie past the presence vector"
+    );
     let subject = vec![0xFFu8; 12];
     let seq_ranges = [(0, subject.len() as i32)];
     let mut pairs = vec![OffsetPair::default(); 8];
@@ -176,4 +182,42 @@ fn scan_subject_one_range_rejects_range_past_subject_slice() {
     let mut pairs = vec![OffsetPair::default(); 4];
     let mut range = [0, 0, 4];
     let _ = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 4, &mut range);
+}
+
+/// A poly-A table with the presence bit of the first index past its backbone set (a broken
+/// table), and the one-word subject of that index.
+fn make_lookup_with_bit_past_backbone() -> (BlastAaLookupTable, Vec<u8>) {
+    let mut lookup = make_poly_a_lookup();
+    let index = lookup.backbone.len();
+    assert!(
+        index >> PV_ARRAY_BTS < lookup.pv.len(),
+        "the bit must lie in the presence vector"
+    );
+    lookup.pv[index >> PV_ARRAY_BTS] |= 1u32 << (index & PV_ARRAY_MASK);
+    let charsize = lookup.charsize as usize;
+    let word_length = lookup.word_length as usize;
+    let letter_mask = (1usize << charsize) - 1;
+    let subject = (0..word_length)
+        .map(|i| ((index >> (charsize * (word_length - 1 - i))) & letter_mask) as u8)
+        .collect();
+    (lookup, subject)
+}
+
+#[test]
+#[should_panic(expected = "set past the lookup backbone")]
+fn scan_subject_stops_on_presence_bit_past_backbone() {
+    let (lookup, subject) = make_lookup_with_bit_past_backbone();
+    let seq_ranges = [(0, subject.len() as i32)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let _ = s_blast_aa_scan_subject(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+}
+
+#[test]
+#[should_panic(expected = "set past the lookup backbone")]
+fn scan_subject_one_range_stops_on_presence_bit_past_backbone() {
+    let (lookup, subject) = make_lookup_with_bit_past_backbone();
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let _ = s_blast_aa_scan_subject_one_range(&lookup, &subject, &mut pairs, 8, &mut range);
 }

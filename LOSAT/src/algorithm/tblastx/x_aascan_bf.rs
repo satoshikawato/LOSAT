@@ -80,7 +80,9 @@ pub fn print_summary() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 /// `s_blast_aa_scan_subject_one_range` with the presence test
 /// made branch-free (see the module text). Same arguments, same result, same `s_range`;
-/// `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries.
+/// `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries. Unlike that function, this
+/// scan does not check that the scan range lies in `subject` or that its letter codes are below
+/// 28; the caller keeps both.
 pub(crate) fn x_scan_one_range_bf(
     lookup: &BlastAaLookupTable,
     subject: &[u8],
@@ -111,8 +113,10 @@ pub(crate) fn x_scan_one_range_bf(
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107 (ComputeTableIndex)
     let mut index: usize = 0;
     for i in 0..(word_length - 1) {
-        // SAFETY: as in `s_blast_aa_scan_subject_one_range`: the scan range follows NCBI's
-        // sentinel-backed subject contract.
+        // SAFETY: the caller keeps `s_range[2] + word_length <= subject.len()` (its subject
+        // holds a word's letters past the last word it scans) and `s_range[1] <= s_range[2]`
+        // (returned above otherwise), so `s_first + i < subject.len()`. This scan does not
+        // check that bound; `s_blast_aa_scan_subject_one_range` asserts it.
         let ch = unsafe { *subject.get_unchecked(s_first + i) } as usize;
         index = (index << charsize) | ch;
     }

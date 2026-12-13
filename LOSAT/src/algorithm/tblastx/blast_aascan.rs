@@ -113,6 +113,32 @@ fn assert_scan_range_bounds(
     (s_first, s_last)
 }
 
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
+// NCBI reads the presence vector without a check. LOSAT checks the word: a letter code above 27
+// (no translated frame, query or database sequence holds one) puts its high bits into the
+// index, which can then lie past the presence vector; such a word has no bit, so no hit.
+/// Whether the presence vector `pv` has the bit of the word `index`; `false` past its end.
+#[inline(always)]
+fn x_presence_bit(pv: &[u32], index: usize) -> bool {
+    pv.get(index >> PV_ARRAY_BTS)
+        .is_some_and(|&bits| bits & (1u32 << (index & PV_ARRAY_MASK)) != 0)
+}
+
+// No NCBI counterpart: NCBI reads the cell of a set bit without a check
+// (c++/src/algo/blast/core/blast_aascan.c:89-97).
+/// The backbone cell of the word `index`, whose presence bit is set. The builders set no bit past
+/// the backbone, so a bit there is a broken table (a LOSAT bug): the scan stops instead of
+/// dropping the word's hits. Called once per word with a set bit, not per word.
+#[inline(always)]
+fn x_hit_cell<C>(backbone: &[C], index: usize) -> &C {
+    assert!(
+        index < backbone.len(),
+        "presence vector bit {index} set past the lookup backbone of {} cells",
+        backbone.len()
+    );
+    &backbone[index]
+}
+
 /// s_BlastAaScanSubject - scan subject sequence for k-mer hits
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:48-131 s_BlastAaScanSubject
@@ -145,11 +171,9 @@ pub(crate) fn s_blast_aa_scan_subject(
     let charsize = lookup.charsize as usize;
     let mask = lookup.mask as usize;
     assert_scan_output_bounds(word_length, array_size, offset_pairs.len());
-    let pv_len = lookup.pv.len();
-    let backbone_len = lookup.backbone.len();
+    let pv = &lookup.pv[..];
+    let backbone = &lookup.backbone[..];
     let overflow_len = lookup.overflow.len();
-    let pv = lookup.pv.as_ptr();
-    let backbone = lookup.backbone.as_ptr();
     let overflow = lookup.overflow.as_ptr();
 
     // NCBI subject masking support (c++/src/algo/blast/core/masksubj.inl). This walks subject->seq_ranges.
@@ -180,14 +204,8 @@ pub(crate) fn s_blast_aa_scan_subject(
 
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:89-93
             // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57
-            let pv_idx = index >> PV_ARRAY_BTS;
-            // SAFETY: `pv_idx < pv_len` is checked before dereferencing `pv.add(pv_idx)`.
-            if pv_idx < pv_len
-                && (unsafe { *pv.add(pv_idx) } & (1u32 << (index & PV_ARRAY_MASK))) != 0
-                && index < backbone_len
-            {
-                // SAFETY: `index < backbone_len` is checked on entry to this branch.
-                let cell = unsafe { &*backbone.add(index) };
+            if x_presence_bit(pv, index) {
+                let cell = x_hit_cell(backbone, index);
                 let numhits = cell.num_used;
                 assert!(numhits >= 0, "negative backbone cell hit count");
 
@@ -328,11 +346,9 @@ pub(crate) fn s_blast_aa_scan_subject_one_range(
     let charsize = lookup.charsize as usize;
     let mask = lookup.mask as usize;
     assert_scan_output_bounds(word_length, array_size, offset_pairs.len());
-    let pv_len = lookup.pv.len();
-    let backbone_len = lookup.backbone.len();
+    let pv = &lookup.pv[..];
+    let backbone = &lookup.backbone[..];
     let overflow_len = lookup.overflow.len();
-    let pv = lookup.pv.as_ptr();
-    let backbone = lookup.backbone.as_ptr();
     let overflow = lookup.overflow.as_ptr();
 
     let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
@@ -355,15 +371,8 @@ pub(crate) fn s_blast_aa_scan_subject_one_range(
         index = ((index << charsize) | new_char) & mask;
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:89-97
-        let pv_idx = index >> PV_ARRAY_BTS;
-        // SAFETY: `pv_idx < pv_len` guards the `pv` read; `index < backbone_len` guards the
-        // `backbone` read even when out-of-alphabet residues produce an index up to `mask`.
-        if pv_idx < pv_len
-            && (unsafe { *pv.add(pv_idx) } & (1u32 << (index & PV_ARRAY_MASK))) != 0
-            && index < backbone_len
-        {
-            // SAFETY: `index < backbone_len` holds in this branch.
-            let cell = unsafe { &*backbone.add(index) };
+        if x_presence_bit(pv, index) {
+            let cell = x_hit_cell(backbone, index);
             let numhits = cell.num_used;
             assert!(numhits >= 0, "negative one-range cell hit count");
 
@@ -374,9 +383,9 @@ pub(crate) fn s_blast_aa_scan_subject_one_range(
 
                 if count <= AA_HITS_PER_CELL {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-114
+                    // SAFETY: `dest_base + count <= array_size <= offset_pairs.len()`, and
+                    // `count <= AA_HITS_PER_CELL` fits inline `cell.entries`.
                     unsafe {
-                        // SAFETY: `dest_base + count <= array_size <= offset_pairs.len()`, and
-                        // `count <= AA_HITS_PER_CELL` fits inline `cell.entries`.
                         let dest = offset_pairs.as_mut_ptr().add(dest_base);
                         for i in 0..count {
                             (*dest.add(i)) = OffsetPair {
@@ -394,9 +403,9 @@ pub(crate) fn s_blast_aa_scan_subject_one_range(
                             .is_some_and(|end| end <= overflow_len),
                         "one-range overflow cursor exceeds lookup overflow slice"
                     );
+                    // SAFETY: `cursor + count <= overflow_len` and
+                    // `dest_base + count <= array_size <= offset_pairs.len()`.
                     unsafe {
-                        // SAFETY: `cursor + count <= overflow_len` and
-                        // `dest_base + count <= array_size <= offset_pairs.len()`.
                         let src = overflow.add(cursor);
                         let dest = offset_pairs.as_mut_ptr().add(dest_base);
                         for i in 0..count {

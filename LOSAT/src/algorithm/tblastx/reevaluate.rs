@@ -270,11 +270,17 @@ fn reevaluate_ungapped_hit_ncbi_translated_scalar<S: TbxScore>(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:692-705
     //
-    // Safety: bounds were checked above, so q_ptr/s_ptr are valid for hsp_len bytes.
+    // The callers keep `q_off_raw + hsp_len <= query_raw.len()` and
+    // `s_off_raw + hsp_len <= subject_raw.len()`: `reevaluate_ungapped_hit_ncbi_translated` and
+    // `..._with` return `None` before this call otherwise (a check that cannot wrap).
+    // SAFETY: `q_off_raw <= query_raw.len()` by the callers' bound.
     let q_ptr = unsafe { query_raw.as_ptr().add(q_off_raw) };
+    // SAFETY: `s_off_raw <= subject_raw.len()` by the callers' bound.
     let s_ptr = unsafe { subject_raw.as_ptr().add(s_off_raw) };
     for idx in 0..hsp_len {
+        // SAFETY: `idx < hsp_len` and `q_off_raw + hsp_len <= query_raw.len()`.
         let q = unsafe { *q_ptr.add(idx) };
+        // SAFETY: `idx < hsp_len` and `s_off_raw + hsp_len <= subject_raw.len()`.
         let s = unsafe { *s_ptr.add(idx) };
         // Look up the substitution score for the current query residue (masked to a byte) and subject residue.
         sum += sc.score(q, s);
@@ -363,6 +369,9 @@ unsafe fn reevaluate_ungapped_hit_ncbi_translated_wasm_simd128(
 
     macro_rules! step_lane {
         ($lane:expr, $qv:ident, $sv:ident, $pos:ident) => {{
+            // The clamp is the `u8x16_min(.., 31)` of the loads below; on its lanes `& 31`
+            // changes no value and only lets the compiler drop the bounds check of `table`.
+            // `& 31` alone would be wrong: it maps code 32 to 0, the gap row.
             let q = ((i8x16_extract_lane::<$lane>($qv) as u8) & 31) as usize;
             let s = ((i8x16_extract_lane::<$lane>($sv) as u8) & 31) as usize;
             sum += table[q * 32 + s];

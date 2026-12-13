@@ -1,0 +1,6 @@
+- `blast_formatter -archive` of an archive whose `-subject` Bioseq carries BLAST definition lines of its own (a user
+  object `ASN1_BlastDefLine`, which `makeblastdb` writes and NCBI's formatters read) now writes them as NCBI BLAST+
+  2.17.0 does in `-outfmt 5`, `-outfmt 15`, `-outfmt 6` and `-outfmt 7`: the subject ids `sallseqid`, the titles
+  `stitle` and `salltitles` and the taxid `staxid` of the tabular formats, the `Hit_id` and `Hit_def` of the XML
+  (`Hit_accession` stays the Bioseq's) and the `description` of the JSON are those of the definition lines, where LOSAT
+  wrote the Bioseq's own ids and title. `-outfmt 0` and `-outfmt 1` of such an archive are still refused.

@@ -405,6 +405,27 @@ impl SubjectNames {
         }
     }
 
+    // NCBI reference (2.17.0): c++/src/algo/blast/format/blastxml_format.cpp:559,705
+    // NCBI reference (2.17.0): c++/src/algo/blast/format/blastxml2_format.cpp:365-388
+    /// The names of a subject Bioseq of a request that carries definition lines of its own (an
+    /// `ASN1_BlastDefLine` user object, `writedb::deflines::request_deflines`) with the Seq-ids
+    /// `ids`: those of a database sequence of the same lines (`of_parsed`: `Hit_id`, `Hit_def`
+    /// and the `HitDescr` of each line, the taxonomy database not asked), but `Hit_accession`,
+    /// which is the Bioseq's own best id's (`xml_hit` reads the Bioseq's ids). `Err` names what
+    /// LOSAT does not write as NCBI (`ParsedSubject::new`).
+    pub fn of_bioseq_deflines(
+        set: crate::seqid::DeflineSet,
+        ids: &[crate::seqid::ParsedSeqId],
+    ) -> Result<Self, String> {
+        let subject = ParsedSubject::new(set)?;
+        let mut names = Self::of_parsed(&subject, &[]);
+        names.volume_taxids = Vec::new();
+        if !names.defline_thrown && !names.unloaded {
+            names.accession = ParsedSubject::accession_of(ids);
+        }
+        Ok(names)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:370-371
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:380-415,422-428
     /// The names of a database sequence with parsed Seq-ids (`ParsedSubject::xml_hit` and

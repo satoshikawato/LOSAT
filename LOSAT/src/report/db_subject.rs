@@ -7281,11 +7281,17 @@ impl ParsedSubject {
             titled = true;
         }
         let (id, def) = self.set.hit_id_and_def(true);
+        Some((id, def, Self::accession_of(&self.target().ids)))
+    }
+
+    /// The outfmt 5 `Hit_accession` of a subject Bioseq with the Seq-ids `ids`: the label of the
+    /// `Score`-best id without its version (a `general` id's tag; empty for no id).
+    pub(crate) fn accession_of(ids: &[ParsedSeqId]) -> Vec<u8> {
         let mut accession = Vec::new();
-        if let Some(best) = find_best(&self.target().ids, text_score) {
+        if let Some(best) = find_best(ids, text_score) {
             label::format_label(best, false, &mut accession);
         }
-        Some((id, def, accession))
+        accession
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:365-388
